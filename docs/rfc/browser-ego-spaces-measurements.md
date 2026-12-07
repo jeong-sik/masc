@@ -80,13 +80,13 @@ listTaskSpaces()
 | E6 | Space 셋에 `nodejs` 프로세스 셋을 동시에 띄움. 그중 하나는 JS 대화상자를 열어 둠. 별도 프로세스가 user 소유 16 에 `takeOverTaskSpace(16)` | 대화상자가 열린 Space 의 프로세스도 14초 동안 살아 있었고, 다른 두 프로세스의 `evaluate` 는 계속 됐다. `takeOverTaskSpace(16)` 을 부른 프로세스만 SDK 안내문과 함께 끝났고 나머지 셋은 정상 종료했다 |
 | E7 | agent Space 를 `finish({keep: ["p1"]})` 한 뒤 같은 이름으로 `taskSpace(name)`. 그 id 에 `claimTaskSpace` | 끝낸 Space 는 이름이 남은 user 소유가 됐다. `taskSpace(name)` 은 `EGO_TASK_SPACE_NAME_IN_USE` 를 던졌고 오류 객체의 `code` 필드에 들어 있었다. 프로세스는 살아 있었다. 메시지는 "사용자에게 물어보고, 동의하면 `claimTaskSpace(id)` 를 부르고, 아니면 다른 이름을 쓰라"는 내용이다. 이어서 claim 하면 탭은 `openedBy: "agent"` 인데 라벨이 없다 |
 | E8 | 프로필 없이 `taskSpace(name)` 으로 새 Space 만들기 | 그 시점의 `isDefault` Profile(R3 의 새 Profile)에 만들어졌다 |
-| E9 | claim 한 Space 에서 라벨 없는 탭을 `adopt` 한 뒤 `finish({keep: []})` | 미실측. adopt 한 탭이 닫히는지 알아야 claim 한 Space 의 finish 규칙을 정할 수 있다 |
+| E9 | claim 한 15 에서 `openedBy: "unknown"` 인 탭을 `task.adopt(tab.page, {as: "adopted1"})` 한 뒤 `finish({keep: []})` | `adopt` 뒤에도 그 탭의 `openedBy` 는 `unknown` 이었다. `finish({keep: []})` 는 `adopted1` 을 닫지 않고 남겼다(`keptManagedLabels: ["adopted1"]`, `closedManagedLabels: []`). `finish` 전 `tabs()` 는 둘(`adopted1` 과 `openedBy: "agent"` 인 라벨 없는 탭)이었고, `finish` 뒤 `listTaskSpaces()` 행의 `recentTabTitles` 는 하나다. 다른 도구로 잰 값이라 agent 탭이 닫혔다는 것은 추정이다. Space 는 사용자 소유로 돌아갔다 |
 
 관찰에서 읽은 것:
 
 - `claimTaskSpace`, `takeOverTaskSpace`, `handOff` 는 SDK 가 승인 대화상자로 막지 않는다. "after user approval" 은 호출하는 쪽이 지킬 약속이다.
 - user 소유 Space 에 `taskSpace(id)` 나 `takeOverTaskSpace(id)` 를 부르면 그 `nodejs` 프로세스가 끝난다. 이름으로 부르면 `EGO_TASK_SPACE_NAME_IN_USE` 오류로 끝나고 프로세스는 산다. masc 는 user 소유 Space 를 `taskSpace(id)` 로 열기 전에 `listTaskSpaces()` 로 `ownership` 을 읽어야 한다.
-- claim 한 Space 의 원래 탭과 operator 가 연 탭은 `finish` 가 닫지 않는다. 닫히는 것은 agent 가 연 라벨 있는 탭이다.
+- claim 한 Space 의 원래 탭과 operator 가 연 탭은 `finish` 가 닫지 않는다. `adopt` 해도 출처가 `unknown` 으로 남아서 마찬가지다(E9). 닫는 대상은 `openedBy: "agent"` 인 탭으로 보이지만 그 탭이 닫힌 것은 추정이다(E9).
 - 시험 Space 셋(`probe-x-` 이름)은 `finish({keep: []})` 로 닫았다(`closedSpace: true`). 15, 16 은 user 소유 빈 Space 로 남아 있다.
 - 15, 16 은 이름이 비어 있다. masc 의 `Browser_lane.ego_space_of_json` 은 빈 이름을 거절한다(`String.trim name <> ""`).
 

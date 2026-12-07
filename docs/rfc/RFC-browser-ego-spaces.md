@@ -33,7 +33,7 @@ Keeper 는 그중 Space 하나에만 붙고, 나머지는 쓰지 못한다. 원�
 - 로그인은 Space 가 아니라 브라우저 Profile 을 따라간다. `listTaskSpaces()` 행에 `profileId` 가 있다.
 - masc 가 `taskSpace(name)` 으로 만든 Space 는 기본 Profile 에 만들어졌다. masc 는 `profileId` 를 넘긴 적이 없다.
 - `taskSpace(name, {profileId})` 는 새 Space 에만 `profileId` 를 받는다. 값은 `profiles()` 가 돌려주는 `id` 다.
-- user 소유 Space 를 agent 가 쓰는 길은 `claimTaskSpace` 하나다. 소유가 agent 로 바뀐다. 승인이 기술적 조건인지는 미실측(E2)이다.
+- user 소유 Space 를 agent 가 쓰는 길은 `claimTaskSpace` 하나다. 소유가 agent 로 바뀐다.
 - 설치 여러 개의 Keeper 쪽 라우팅은 이미 된다. `Browser_addon_host.resolve` 가 clientId 로 worker 를 고른다.
   브라우저 설치끼리 `browser_command` export 이름이 겹쳐도 충돌이 아니다(`lane_addon_runtime.ml` 의 `serves_public_tools`).
   실제 worker 와 실제 ego 로는 검증된 적이 없다.
@@ -44,7 +44,7 @@ Keeper 는 그중 Space 하나에만 붙고, 나머지는 쓰지 못한다. 원�
 - 프로필 없이 만든 새 Space 는 그 시점의 `isDefault` Profile 에 들어간다(E8). `isDefault` 는 운영자가 바꾸는 상태다(R3).
 - `taskSpace(id)` 나 `takeOverTaskSpace(id)` 를 user 소유 Space 에 부르면 `nodejs` 프로세스가 끝난다(E1).
   이름으로 부르면 `EGO_TASK_SPACE_NAME_IN_USE` 가 `code` 로 오고 프로세스는 산다(E7).
-- `finish` 는 user 나 unknown 출처의 탭을 닫지 않고 Space 를 사용자 소유로 돌린다(E4).
+- `finish` 는 user 나 unknown 출처의 탭을 닫지 않고 Space 를 사용자 소유로 돌린다. `adopt` 한 탭도 출처가 `unknown` 이다(E4, E9).
 - Space 셋을 `nodejs` 프로세스 셋으로 동시에 돌려도 대화상자와 `takeOverTaskSpace` 종료가 프로세스를 넘어 퍼지지 않는다(E6).
 
 ## 3. 결정 (2026-12-07, 운영자)
@@ -87,8 +87,8 @@ type served = { declared : declared list; on_demand : on_demand option }
 - `Claim_operator_space` 는 `ownership` 이 `user` 인 Space 만 claim 한다. 선언이 운영자의 승인이다.
   claim 은 Keeper 가 `recover` 를 부를 때 한 번만 실행한다. worker 를 시작할 때 일괄 claim 하지 않는다.
 - claim 한 Space 에는 `finish` 규칙을 따로 두지 않는다. `finish` 는 user 나 unknown 출처의 탭을 닫지 않는다(E4).
-  남은 위험은 `adopt` 한 탭이다. `adopt` 하면 agent 의 탭이 되어 `finish({keep: []})` 가 닫을 수 있다(E9, 미실측).
-  E9 가 닫힌다고 답하면 claim 한 Space 의 `adopt` 를 막을지, `finish` 를 막을지를 그때 정한다.
+  `adopt` 한 탭도 `openedBy` 가 `unknown` 으로 남아서 닫지 않는다(E9). 닫는 것은 agent 가 연 탭이다.
+  그래서 claim 한 Space 의 `adopt` 와 `finish` 에 규칙을 더하지 않는다.
 
 ### 4.2 owner 와 supervisor 를 Space 별로
 
@@ -145,7 +145,7 @@ native stack 으로 올린다. PR 하나는 출력 20k token 이하다.
 
 | PR | 내용 |
 |---|---|
-| 0 | 이 RFC 와 실측 기록. E1~E7 결과로 `Profile` 모양과 지울 admission 을 정한다 |
+| 0 | 이 RFC 와 실측 기록(E1~E9). `Profile` 은 `profiles()` 의 `id` 문자열이고, 지울 admission 은 없다 |
 | 1 | 타입, 설정, CLI, peer. `default_space` 삭제. worker 는 임시로 slot 하나만 받는다 |
 | 2 | owner 를 slot 별로. `Recover_space`. host 라우팅 |
 | 3 | supervisor 를 slot 별로. 임시 slot 한도를 지운다 |
@@ -157,9 +157,8 @@ native stack 으로 올린다. PR 하나는 출력 20k token 이하다.
 
 ## 7. 열린 질문
 
-- E9: claim 한 Space 에서 `adopt` 한 탭이 `finish({keep: []})` 에 닫히는지. `adopt` 의 호출 모양은 이 측정에서 확인하지 못했다.
 - 이름이 빈 Space(운영자가 Profile 창을 열면 생긴다)는 이름을 붙이기 전에는 쓰지 못한다. 빈 이름을 받게 할지는 Goal Space binding 저장소의 규칙과 함께 정한다.
-- Profile 단위 쿠키 공유는 같은 사이트에 다른 계정으로 로그인한 두 Space 를 같은 Profile 에 두면 서로 덮어쓴다는 뜻이다. `on_demand` 의 Profile 선택이 이를 피하는 유일한 수단이다.
+- Profile 단위 쿠키 공유는 같은 사이트에 다른 계정으로 로그인한 두 Space 를 같은 Profile 에 두면 서로 덮어쓴다는 뜻이다. 선언에서 Space 마다 다른 Profile 을 적는 것이 이를 피하는 수단이다.
 - `on_demand` 선언은 사실상 게이트다. 필요한 이유는 새 Space 의 Profile 을 어디서 받느냐 하나뿐이다. PR 4 전에 다시 판단한다.
 - slot 하나가 보존 상태로 끝나면 모든 Space 의 downloads 가 함께 보존된다(`Browser_addon_downloads` 의 정리 단위). 보수적이지만 거칠다.
 - 서버를 다시 시작한 뒤 Goal 에 묶인 on-demand Space 는 Keeper 가 다시 열 때까지 서빙되지 않는다. 얼마나 자주 일어나는지는 운영해 보고 판단한다.

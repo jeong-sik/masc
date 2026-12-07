@@ -811,11 +811,16 @@ let test_schema_is_closed_nonhierarchical_contract () =
     (schema |> member "additionalProperties" |> to_bool)
 ;;
 
-(* On an account that declares a priority run limit, the HITL judge's flow
-   takes a freed permit ahead of an ordinary request that queued first. The
-   ordinary request, once it holds the permit, reads how many requests the
-   server has received: one means the judge's request went first. *)
-let test_hitl_flow_takes_a_freed_permit_ahead_of_a_standard_request () =
+(* The HITL judge's flow waits for a permit as a [Standard] request: an
+   interactive turn that queues after it takes the freed permit first, and
+   background work that queued before it still waits for it. The queue order
+   is background, judge, interactive; the grant order must be interactive,
+   judge, background. Each of the two other requests, once it holds the
+   permit, reads how many requests the server has received: the interactive
+   one sees none, the background one sees the judge's. A judge queued as
+   [Priority] would let the interactive turn see one; a judge queued as
+   [Background] would let the background work see none. *)
+let test_hitl_flow_takes_a_freed_permit_between_an_interactive_turn_and_background_work () =
   run_eio @@ fun ~sw ~net ~clock ->
   with_temp_dir "hitl-priority-admission" @@ fun base_path ->
   Fun.protect
@@ -862,9 +867,18 @@ let test_hitl_flow_takes_a_freed_permit_ahead_of_a_standard_request () =
        in
        publish_lane [ "hitl-priority" ] snapshot;
        let prepared = prepare_exn (pending_entry ~base_path ()) in
+       let queued_as admission_class =
+         { binding with Llm_provider.Provider_config.admission_class }
+       in
        let occupied, occupied_resolver = Eio.Promise.create () in
        let release, release_resolver = Eio.Promise.create () in
-       let seen_by_standard = ref None in
+       let seen_by_interactive = ref None in
+       let seen_by_background = ref None in
+       let run_and_count admission_class seen =
+         Llm_provider.Provider_admission.with_admission
+           ~config:(queued_as admission_class)
+           (fun () -> seen := Some (List.length (F.request_bodies server)))
+       in
        (* Steps on the permit queue itself, so the arrival order does not
           depend on how fast the machine runs the fibers. *)
        let await_queued count =
@@ -888,8 +902,7 @@ let test_hitl_flow_takes_a_freed_permit_ahead_of_a_standard_request () =
                Eio.Promise.await release))
          ; (fun () ->
              Eio.Promise.await occupied;
-             Llm_provider.Provider_admission.with_admission ~config:binding (fun () ->
-               seen_by_standard := Some (List.length (F.request_bodies server))))
+             run_and_count Llm_provider.Admission_class.Background seen_by_background)
          ; (fun () ->
              Eio.Promise.await occupied;
              await_queued 1;
@@ -902,10 +915,16 @@ let test_hitl_flow_takes_a_freed_permit_ahead_of_a_standard_request () =
          ; (fun () ->
              Eio.Promise.await occupied;
              await_queued 2;
+             run_and_count Llm_provider.Admission_class.Priority seen_by_interactive)
+         ; (fun () ->
+             Eio.Promise.await occupied;
+             await_queued 3;
              Eio.Promise.resolve release_resolver ())
          ];
-       check (option int) "the judge's request was sent before the queued request ran"
-         (Some 1) !seen_by_standard;
+       check (option int) "the interactive turn ran before the judge sent its request"
+         (Some 0) !seen_by_interactive;
+       check (option int) "the judge's request was sent before the background work ran"
+         (Some 1) !seen_by_background;
        check int "the judge sent one request" 1 (List.length (F.request_bodies server)))
 ;;
 
@@ -3604,9 +3623,9 @@ let () =
             `Quick
             test_json_syntax_request_is_prompt_only_and_carries_canonical_domain_schema
         ; test_case
-            "HITL flow takes a freed permit ahead of a standard request"
+            "HITL flow takes a freed permit between an interactive turn and background work"
             `Quick
-            test_hitl_flow_takes_a_freed_permit_ahead_of_a_standard_request
+            test_hitl_flow_takes_a_freed_permit_between_an_interactive_turn_and_background_work
         ; test_case
             "prompt is registry-owned"
             `Quick

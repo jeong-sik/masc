@@ -461,6 +461,100 @@ describe('patchbay-model', () => {
     ).toEqual({ ok: true })
   })
 
+  it('detects cross-patch turnless addon cycles across enabled peers while scoping utilities per patch', () => {
+    const mkCable = (id: string, fromJack: string, toJack: string): PatchbayCable => ({
+      id,
+      fromJack,
+      toJack,
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: false,
+      gate: null,
+      lastDigest: null,
+    })
+    const mkPeer = (
+      id: string,
+      enabled: boolean,
+      cables: readonly PatchbayCable[],
+      peerUtils: readonly PatchbayUtility[] = utils,
+    ): PatchbayPatch => ({
+      id,
+      name: id,
+      description: '',
+      enabled,
+      operatorAuthority: false,
+      toml: '',
+      utilities: peerUtils,
+      cables,
+      inserts: [],
+    })
+
+    // 2-patch direct cycle across shared addon nodes -> turnless_addon_cycle.
+    const p1Direct = mkPeer('p1', true, [
+      mkCable('p1-ab', 'addon:run1/a.out.summary', 'addon:run1/b.in.refresh'),
+    ])
+    expect(
+      canConnectJacks('addon:run1/b.out.summary', 'addon:run1/a.in.refresh', utils, [], 'any', true, [p1Direct]),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+
+    // 2-patch cycle traversing peer utility and candidate utility bridge -> turnless_addon_cycle.
+    const p1ViaUtil = mkPeer('p1', true, [
+      mkCable('p1-au', 'addon:run1/a.out.summary', 'utility:review-gate.in.trigger'),
+      mkCable('p1-ub', 'utility:review-gate.out.fire', 'addon:run1/b.in.refresh'),
+    ])
+    expect(
+      canConnectJacks('addon:run1/b.out.summary', 'addon:run1/a.in.refresh', utils, [], 'any', true, [p1ViaUtil]),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+    const p2Bridge = [
+      mkCable('p2-ua', 'utility:review-gate.out.fire', 'addon:run1/a.in.refresh'),
+      mkCable('p2-bu', 'addon:run1/b.out.summary', 'utility:verdict-switch.in.trigger'),
+    ]
+    expect(
+      canConnectJacks('utility:verdict-switch.out.branch:ok', 'utility:review-gate.in.trigger', utils, p2Bridge, 'any', true, [p1ViaUtil]),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+
+    // 3-patch cycle across enabled peers p1 (a -> b) and p2 (b -> c) with candidate (c -> a).
+    const p2Chain = mkPeer('p2', true, [
+      mkCable('p2-bc', 'addon:run1/b.out.summary', 'addon:run1/c.in.refresh'),
+    ])
+    expect(
+      canConnectJacks('addon:run1/c.out.summary', 'addon:run1/a.in.refresh', utils, [], 'any', true, [p1Direct, p2Chain]),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+
+    // Disabled peer patch is ignored even if passed in peerEnabledPatches.
+    const p1Disabled = mkPeer('p1', false, p1Direct.cables)
+    expect(
+      canConnectJacks('addon:run1/b.out.summary', 'addon:run1/a.in.refresh', utils, [], 'any', true, [p1Disabled]),
+    ).toEqual({ ok: true })
+
+    // Same-named utility IDs in different patches stay isolated (no false cycle).
+    const p1SameUtil = mkPeer('p1', true, [
+      mkCable('p1-uu', 'utility:review-gate.out.fire', 'utility:verdict-switch.in.trigger'),
+    ])
+    expect(
+      canConnectJacks('utility:verdict-switch.out.branch:ok', 'utility:review-gate.in.trigger', utils, [], 'any', true, [p1SameUtil]),
+    ).toEqual({ ok: true })
+
+    // Length-prefixed scope prevents patchId/utilityId delimiter collision (`a` + `b:c` vs `a:b` + `c`).
+    const pA = mkPeer('a', true, [
+      mkCable('pa', 'addon:run1/x.out.summary', 'utility:b:c.in.trigger'),
+    ], [{ id: 'b:c', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] }])
+    const pAB = mkPeer('a:b', true, [
+      mkCable('pab', 'utility:c.out.fire', 'addon:run1/y.in.refresh'),
+    ], [{ id: 'c', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] }])
+    expect(
+      canConnectJacks('addon:run1/y.out.summary', 'addon:run1/x.in.refresh', utils, [], 'any', true, [pA, pAB]),
+    ).toEqual({ ok: true })
+
+    // Cross-patch feedback crossing a turn-bearing group boundary is allowed.
+    const p1Group = mkPeer('p1', true, [
+      mkCable('p1-ag', 'addon:run1/a.out.summary', 'group:reviewers.in.dispatch_one'),
+    ])
+    expect(
+      canConnectJacks('group:reviewers.out.verdict_approved', 'addon:run1/a.in.refresh', utils, [], 'any', true, [p1Group]),
+    ).toEqual({ ok: true })
+  })
+
   it('renders canonical TOML supporting tool:, addon in.refresh/in.act:, escaping, and forcing operator_authority = true on inserts', () => {
     const patch: PatchbayPatch = {
       id: 'tool-addon-patch',
@@ -1100,6 +1194,111 @@ describe('PatchbayRack DOM integration', () => {
     const alert = container.querySelector('[role="alert"][data-testid="patchbay-error"]')
     expect(alert).not.toBeNull()
     expect(alert?.textContent).toContain(refusalReason)
+  })
+
+  it('rejects cross-patch turnless addon cycles on enabled drafts with [NO TURN] and allows wiring once draft is disabled', async () => {
+    const transport = makeMockTransport([])
+    const base = makeFixtureSnapshot()
+    const multiSnap: PatchbaySnapshot = {
+      ...base,
+      availableAddons: [
+        {
+          runId: 'run1',
+          installationId: 'alpha',
+          outputs: ['summary'],
+          actions: [],
+          inPorts: ['refresh'],
+          outPorts: ['summary', 'all'],
+        },
+        {
+          runId: 'run1',
+          installationId: 'beta',
+          outputs: ['summary'],
+          actions: [],
+          inPorts: ['refresh'],
+          outPorts: ['summary', 'all'],
+        },
+      ],
+      patches: [
+        {
+          id: 'p1',
+          name: 'p1',
+          description: '',
+          enabled: true,
+          operatorAuthority: false,
+          toml: '',
+          utilities: makeUtilities(),
+          cables: [
+            {
+              id: 'p1-ab',
+              fromJack: 'addon:run1/alpha.out.summary',
+              toJack: 'addon:run1/beta.in.refresh',
+              wake: 'NOW',
+              whenFilter: 'any',
+              excludeActor: false,
+              gate: null,
+              lastDigest: null,
+            },
+          ],
+          inserts: [],
+        },
+        {
+          id: 'p2',
+          name: 'p2',
+          description: '',
+          enabled: true,
+          operatorAuthority: false,
+          toml: '',
+          utilities: makeUtilities(),
+          cables: [],
+          inserts: [],
+        },
+      ],
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: multiSnap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    // Switch to enabled draft p2; arm beta.out.summary -> alpha.in.refresh must show [NO TURN].
+    const select = container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
+    await act(async () => {
+      fireEvent.change(select, { target: { value: 'p2' } })
+    })
+    const outBeta = container.querySelector('[data-testid="pb-jack-addon:run1/beta.out.summary"]') as HTMLButtonElement
+    const inAlpha = container.querySelector('[data-testid="pb-jack-addon:run1/alpha.in.refresh"]') as HTMLButtonElement
+    const inGroup = container.querySelector('[data-testid="pb-jack-group:reviewers.in.dispatch_one"]') as HTMLButtonElement
+    await act(async () => {
+      fireEvent.click(outBeta)
+    })
+    expect(inAlpha.dataset.compat).toBe('no')
+    expect(inAlpha.getAttribute('aria-label')).toContain('[NO TURN]')
+    expect(inGroup.dataset.compat).toBe('yes')
+
+    await act(async () => {
+      fireEvent.click(inAlpha)
+    })
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(0)
+    expect(container.querySelector('[role="alert"][data-testid="patchbay-error"]')?.textContent).toContain('NO TURN')
+    expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).disabled).toBe(true)
+
+    // Disabling draft p2 bypasses cross-patch union cycle blocking (disabling only removes active edges).
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-toggle-enabled"]') as HTMLButtonElement)
+    })
+    expect(inAlpha.dataset.compat).toBe('yes')
+    await act(async () => {
+      fireEvent.click(inAlpha)
+    })
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(1)
   })
 })
 

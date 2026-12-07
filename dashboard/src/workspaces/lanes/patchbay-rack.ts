@@ -376,6 +376,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const isLocked = draft !== null && isPatchOperatorProtected(draft) && !props.isAdmin
   const isReadOnly = !props.canWrite || isLocked || draft === null
+  const draftId = draft?.id ?? null
+  const draftEnabled = draft?.enabled ?? false
+  const peerEnabledPatches = useMemo(
+    () => (draftId !== null && draftEnabled ? patches.filter((p) => p.enabled && p.id !== draftId) : []),
+    [draftId, draftEnabled, patches],
+  )
 
   const goalPhases = useMemo(() => {
     const map = new Map<string, string>()
@@ -806,7 +812,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const handleClickInJack = (toJack: string) => {
     if (isReadOnly || armedOutJack === null || draft === null) return
-    const check = canConnectJacks(armedOutJack, toJack, utilities, cables, 'any', props.isAdmin)
+    const check = canConnectJacks(armedOutJack, toJack, utilities, cables, 'any', props.isAdmin, peerEnabledPatches)
     if (!check.ok) {
       setOpError(`${rejectReasonCode(check.reason)}: ${shortJackLabel(armedOutJack)} → ${shortJackLabel(toJack)}`)
       return
@@ -868,7 +874,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const ghostWire = useMemo<GhostWireState | null>(() => {
     if (armedOutJack === null) return null
     const compat = hoveredInJack !== null
-      ? canConnectJacks(armedOutJack, hoveredInJack, utilities, cables, 'any', props.isAdmin).ok
+      ? canConnectJacks(armedOutJack, hoveredInJack, utilities, cables, 'any', props.isAdmin, peerEnabledPatches).ok
       : true
     return {
       fromJack: armedOutJack,
@@ -876,7 +882,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       snappedInJack: hoveredInJack !== null && compat ? hoveredInJack : null,
       compatible: compat,
     }
-  }, [armedOutJack, hoveredInJack, pointer, utilities, cables, props.isAdmin])
+  }, [armedOutJack, hoveredInJack, pointer, utilities, cables, props.isAdmin, peerEnabledPatches])
 
   const moduleDimmed = (moduleKey: string): boolean => {
     if (goalScope.activeModuleKeys !== null && !goalScope.activeModuleKeys.has(moduleKey)) {
@@ -960,7 +966,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const isWired = wiredJacks.has(jack)
     const isFlashing = reachedJacks.has(jack)
     const compatResult = armedOutJack !== null
-      ? canConnectJacks(armedOutJack, jack, utilities, cables, 'any', props.isAdmin)
+      ? canConnectJacks(armedOutJack, jack, utilities, cables, 'any', props.isAdmin, peerEnabledPatches)
       : null
     const compatAttr = compatResult === null ? 'idle' : compatResult.ok ? 'yes' : 'no'
     const reasonHint = compatResult !== null && !compatResult.ok

@@ -581,12 +581,21 @@ interface TurnlessNode {
   readonly key: string
 }
 
-function turnlessNodeOf(addr: ParsedModuleAddr): TurnlessNode | null {
+const CANDIDATE_PATCH_SCOPE = 'c'
+
+function peerPatchScope(patchId: string): string {
+  return `p:${patchId}`
+}
+
+function turnlessNodeOf(addr: ParsedModuleAddr, scope: string): TurnlessNode | null {
   switch (addr.kind) {
     case 'utility':
-      return { kind: 'utility', key: `u:${addr.id}` }
+      // Scope utilities per patch with length-prefix so candidate and peer IDs
+      // never collide with each other or with shared add-on vertices.
+      return { kind: 'utility', key: `u:${scope.length}:${scope}:${addr.id}` }
     case 'addon':
-      // Length-prefix runId so arbitrary characters (including `/`) never collide or need re-splitting.
+      // Add-ons are shared across patches; length-prefix runId so arbitrary
+      // characters (including `/`) never collide or need re-splitting.
       return { kind: 'addon', key: `a:${addr.runId.length}:${addr.runId}:${addr.installationId}` }
     case 'keeper':
     case 'group':
@@ -615,13 +624,40 @@ function canReach(
   return false
 }
 
+function pushAdjEdge(adj: Map<string, string[]>, fromKey: string, toKey: string): void {
+  const list = adj.get(fromKey) ?? []
+  list.push(toKey)
+  adj.set(fromKey, list)
+}
+
+function addScopedTurnlessEdges(
+  cables: readonly PatchbayCable[],
+  scope: string,
+  allAdj: Map<string, string[]>,
+  utilAdj: Map<string, string[]> | null,
+): void {
+  for (const cable of cables) {
+    const src = parseOutJack(cable.fromJack)
+    const dst = parseInJack(cable.toJack)
+    if (src === null || dst === null) continue
+    const srcNode = turnlessNodeOf(src.owner, scope)
+    const dstNode = turnlessNodeOf(dst.target, scope)
+    if (srcNode === null || dstNode === null) continue
+    pushAdjEdge(allAdj, srcNode.key, dstNode.key)
+    if (utilAdj !== null && srcNode.kind === 'utility' && dstNode.kind === 'utility') {
+      pushAdjEdge(utilAdj, srcNode.key, dstNode.key)
+    }
+  }
+}
+
 function detectTurnlessCycle(
   fromAddr: ParsedModuleAddr,
   toAddr: ParsedModuleAddr,
   existingCables: readonly PatchbayCable[],
+  peerEnabledPatches: readonly PatchbayPatch[] = [],
 ): 'combinational_cycle' | 'turnless_addon_cycle' | null {
-  const fromNode = turnlessNodeOf(fromAddr)
-  const toNode = turnlessNodeOf(toAddr)
+  const fromNode = turnlessNodeOf(fromAddr, CANDIDATE_PATCH_SCOPE)
+  const toNode = turnlessNodeOf(toAddr, CANDIDATE_PATCH_SCOPE)
   if (fromNode === null || toNode === null) return null
 
   const candidateHasAddon = fromNode.kind === 'addon' || toNode.kind === 'addon'
@@ -631,24 +667,13 @@ function detectTurnlessCycle(
 
   const allAdj = new Map<string, string[]>()
   const utilAdj = candidateHasAddon ? null : new Map<string, string[]>()
-  for (const cable of existingCables) {
-    const src = parseOutJack(cable.fromJack)
-    const dst = parseInJack(cable.toJack)
-    if (src === null || dst === null) continue
-    const srcNode = turnlessNodeOf(src.owner)
-    const dstNode = turnlessNodeOf(dst.target)
-    if (srcNode === null || dstNode === null) continue
-    const allList = allAdj.get(srcNode.key) ?? []
-    allList.push(dstNode.key)
-    allAdj.set(srcNode.key, allList)
-    if (utilAdj !== null && srcNode.kind === 'utility' && dstNode.kind === 'utility') {
-      const utilList = utilAdj.get(srcNode.key) ?? []
-      utilList.push(dstNode.key)
-      utilAdj.set(srcNode.key, utilList)
-    }
+  addScopedTurnlessEdges(existingCables, CANDIDATE_PATCH_SCOPE, allAdj, utilAdj)
+  for (const peer of peerEnabledPatches) {
+    if (!peer.enabled) continue
+    addScopedTurnlessEdges(peer.cables, peerPatchScope(peer.id), allAdj, null)
   }
 
-  // Prefer classifying pure utility loops as `combinational_cycle` when both exist.
+  // Prefer classifying pure same-patch utility loops as `combinational_cycle` when both exist.
   if (utilAdj !== null && canReach(toNode.key, fromNode.key, utilAdj)) {
     return 'combinational_cycle'
   }
@@ -659,13 +684,15 @@ function detectTurnlessCycle(
 }
 
 /**
- * Pure closed-sum jack compatibility checker mirroring `Patchbay_signal.validate_graph`
- * and `Patchbay_toml.authorize_write` (`in.act:<action_id>` requires Operator authority).
+ * Pure closed-sum jack compatibility checker mirroring `Patchbay_signal.validate_graph`,
+ * `Patchbay_signal.validate_patch_union`, and `Patchbay_toml.authorize_write`
+ * (`in.act:<action_id>` requires Operator authority).
  *
  * Feedback cycles crossing turn-bearing actor boundaries (`keeper:`, `group:`)
  * are explicitly allowed (governed by runtime Sample & Hold), while 0-delay
  * `utility: -> ... -> utility:` combinational cycles and turnless cycles composed
- * solely of `addon:` / `utility:` nodes are rejected.
+ * solely of `addon:` / `utility:` nodes (including across enabled peer patches via
+ * shared `addon:` nodes) are rejected.
  */
 export function canConnectJacks(
   fromJack: string,
@@ -674,6 +701,7 @@ export function canConnectJacks(
   existingCables: readonly PatchbayCable[] = [],
   whenFilter = 'any',
   isAdmin = true,
+  peerEnabledPatches: readonly PatchbayPatch[] = [],
 ): JackCompatibility {
   const from = parseOutJack(fromJack)
   if (from === null) {
@@ -765,7 +793,7 @@ export function canConnectJacks(
     return { ok: false, reason: 'duplicate_cable' }
   }
 
-  const cycleReason = detectTurnlessCycle(from.owner, to.target, existingCables)
+  const cycleReason = detectTurnlessCycle(from.owner, to.target, existingCables, peerEnabledPatches)
   if (cycleReason !== null) {
     return { ok: false, reason: cycleReason }
   }

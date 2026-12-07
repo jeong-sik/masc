@@ -152,10 +152,6 @@ val keeper_live_status :
 val activation_label : Wire_fleet.activation_mode -> Say.t
 val turn_lane_label : Wire_fleet.turn_lane -> Say.t
 
-val keeper_infra_tag : Infra_store.t -> string -> string * Theme.status_token
-(** Classify a keeper's sandbox backend from [Infra_store.t] ([vm], [ssh],
-    [dkr], or absent em-dash). *)
-
 val keeper_sandbox_tag :
   model:Model.t -> string -> string * Theme.status_token
 (** Classify a keeper's compact sandbox tag ([vm], [ssh], [dkr], or em-dash),

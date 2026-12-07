@@ -4,18 +4,6 @@ module Attr = Masc_tui_term.Attr
 module Color = Masc_tui_term.Color
 module Style = Masc_tui_term.Style
 
-type surface =
-  | Canvas
-  | Card
-  | Elevated
-  | Selection
-
-let surface_bg (theme : Theme.t) = function
-  | Canvas -> Color.of_rgb theme.surface_0
-  | Card -> Color.of_rgb theme.surface_1
-  | Elevated -> Color.of_rgb theme.surface_2
-  | Selection -> Color.of_rgb theme.selection_bg
-
 let default_bg (theme : Theme.t) bg =
   match bg with Some c -> c | None -> Color.of_rgb theme.surface_1
 
@@ -34,12 +22,6 @@ let structure ?bg ?(bold = false) (theme : Theme.t) =
 let whisper ?bg ?(italic = true) (theme : Theme.t) =
   let attrs = if italic then Attr.italic else Attr.none in
   Style.make ~fg:(Color.of_rgb theme.text_muted) ~bg:(default_bg theme bg) ~attrs ()
-
-let style_of_tier ?bg (theme : Theme.t) = function
-  | Theme.Tier_anchor -> anchor ?bg theme
-  | Theme.Tier_primary -> primary ?bg theme
-  | Theme.Tier_structure -> structure ?bg theme
-  | Theme.Tier_whisper -> whisper ?bg theme
 
 let status ?bg ?(bold = false) ?(italic = false) (theme : Theme.t) tok =
   let attrs =

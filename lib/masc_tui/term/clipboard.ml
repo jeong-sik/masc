@@ -10,13 +10,11 @@ type error =
 
 type reader = {
   name : string;
-  build : dest:string -> string;
   argv : dest:string -> string array;
   stdout_to_dest : bool;
 }
 
 let reader_name reader = reader.name
-let reader_command reader ~dest = reader.build ~dest
 
 let applescript_string path =
   let buf = Buffer.create (String.length path + 8) in
@@ -32,8 +30,6 @@ let applescript_string path =
   Buffer.add_char buf '"';
   Buffer.contents buf
 
-let quiet_stderr = "2>/dev/null"
-
 let osascript =
   let script_lines ~dest =
     let literal = applescript_string dest in
@@ -48,12 +44,6 @@ let osascript =
   in
   {
     name = "osascript";
-    build =
-      (fun ~dest ->
-        let args =
-          List.map (fun line -> "-e " ^ Filename.quote line) (script_lines ~dest)
-        in
-        String.concat " " (("osascript" :: args) @ [ quiet_stderr ]));
     argv =
       (fun ~dest ->
         let pairs =
@@ -66,17 +56,6 @@ let osascript =
 let wl_paste =
   {
     name = "wl-paste";
-    build =
-      (fun ~dest ->
-        String.concat " "
-          [
-            "wl-paste";
-            "--type";
-            "image/png";
-            ">";
-            Filename.quote dest;
-            quiet_stderr;
-          ]);
     argv = (fun ~dest:_ -> [| "wl-paste"; "--type"; "image/png" |]);
     stdout_to_dest = true;
   }
@@ -84,20 +63,6 @@ let wl_paste =
 let xclip =
   {
     name = "xclip";
-    build =
-      (fun ~dest ->
-        String.concat " "
-          [
-            "xclip";
-            "-selection";
-            "clipboard";
-            "-t";
-            "image/png";
-            "-o";
-            ">";
-            Filename.quote dest;
-            quiet_stderr;
-          ]);
     argv =
       (fun ~dest:_ ->
         [| "xclip"; "-selection"; "clipboard"; "-t"; "image/png"; "-o" |]);
@@ -107,9 +72,6 @@ let xclip =
 let pngpaste =
   {
     name = "pngpaste";
-    build =
-      (fun ~dest ->
-        String.concat " " [ "pngpaste"; Filename.quote dest; quiet_stderr ]);
     argv = (fun ~dest -> [| "pngpaste"; dest |]);
     stdout_to_dest = false;
   }

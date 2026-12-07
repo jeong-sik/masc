@@ -45,12 +45,6 @@ type gradient_kind =
   | Efficiency
   | Ai_flow
 
-type typography_tier =
-  | Tier_anchor     (** Tier 1: [text_bright] + Bold (hero KPIs, focused titles, active selection) *)
-  | Tier_primary    (** Tier 2: [text_primary] + Regular (body prose, table values, chat) *)
-  | Tier_structure  (** Tier 3: [text_secondary] + Regular/Bold (headers, labels, inactive tabs) *)
-  | Tier_whisper    (** Tier 4: [text_muted] + Italic (timestamps, empty states, Thinking, hints) *)
-
 type t = {
   preset : preset;
   (* 4-level surface elevation *)
@@ -126,7 +120,6 @@ val text_floors : preset -> text_floors
     of that preset can be. *)
 
 val all_presets : preset list
-val all_status_tokens : status_token list
 val all_gradients : gradient_kind list
 val preset_name : preset -> string
 val preset_label : preset -> Say.t
@@ -208,9 +201,6 @@ val palette_override : preset -> Palette.t option
 val clear_palette_overrides : unit -> unit
 (** Empty the registry; [of_preset] returns to [builtin_palette] for every
     preset. Intended for tests. *)
-
-val tier_fg : t -> typography_tier -> rgb
-(** Foreground RGB ink for the given 4-tier typographic role. *)
 
 val status_color : t -> status_token -> rgb
 val gradient_lut : t -> gradient_kind -> rgb array

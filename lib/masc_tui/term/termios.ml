@@ -105,12 +105,3 @@ let restore_raw_mode session =
     | exception Unix.Unix_error (((Unix.ENOTTY | Unix.EIO) as err), _, _) ->
         Terminal_gone err
     | exception Unix.Unix_error (err, _, _) -> Terminal_gone err
-
-let with_raw_mode_switch ~sw fd =
-  Eio.Switch.check sw;
-  match enter_raw_mode fd with
-  | Error _ as err -> err
-  | Ok session ->
-      Eio.Switch.on_release sw (fun () ->
-          ignore (restore_raw_mode session : restore_outcome));
-      Ok session

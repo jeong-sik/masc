@@ -12,7 +12,6 @@ let make ?(fg = Color.Default) ?(bg = Color.Default) ?(attrs = Attr.none)
     ?(hyperlink_id = 0) () =
   { fg; bg; attrs; hyperlink_id }
 
-let with_fg fg t = { t with fg }
 let with_bg bg t = { t with bg }
 let with_attrs attrs t = { t with attrs }
 let add_attr flag t = { t with attrs = Attr.(t.attrs lor flag) }

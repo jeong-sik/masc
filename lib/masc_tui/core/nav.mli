@@ -268,7 +268,6 @@ val next_settings_tab : settings_tab -> settings_tab
 val prev_settings_tab : settings_tab -> settings_tab
 
 val all_queue_context_tabs : queue_context_tab list
-val queue_context_tab_label : queue_context_tab -> Say.t
 val next_queue_context_tab : queue_context_tab -> queue_context_tab
 val prev_queue_context_tab : queue_context_tab -> queue_context_tab
 

@@ -400,9 +400,6 @@ let take_replay decoder =
     Some byte
   end
 
-let return_replay decoder =
-  decoder.replay_position <- Int.max 0 (decoder.replay_position - 1)
-
 let rec next decoder ~next_raw =
   match take_replay decoder with
   | Some _ as replay -> replay

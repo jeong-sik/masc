@@ -293,9 +293,6 @@ val post_json :
 
 (** {1 Binary Attachment Upload & Fetch ([/api/v1/attachments])} *)
 
-val max_attachment_upload_bytes : int
-(** Client pre-flight size cap for non-video attachments (20 MiB). *)
-
 val max_video_attachment_upload_bytes : int
 (** Client pre-flight size cap for video attachments (50 MiB). *)
 
@@ -332,35 +329,3 @@ val get_attachment_bytes :
   path:string ->
   (string, http_error) result
 (** Fetch raw binary bytes from an authenticated attachment or media URL path. *)
-
-val get_attachment_rendition :
-  io:Io_domain.t ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  endpoint ->
-  attachment_path_or_id:string ->
-  (Wire_attachment.rendition_outcome, http_error) result
-(** Fetch [GET /api/v1/attachments/<id>/rendition] and strictly decode the
-    closed {!Wire_attachment.rendition_outcome}. *)
-
-val get_attachment_page_png :
-  io:Io_domain.t ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  ?max_px:int ->
-  ?max_body_bytes:int ->
-  endpoint ->
-  page:int ->
-  attachment_path_or_id:string ->
-  (string, http_error) result
-(** Fetch [GET /api/v1/attachments/<id>/pages/<page>] PNG bytes. *)
-
-val get_attachment_text :
-  io:Io_domain.t ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  ?max_body_bytes:int ->
-  endpoint ->
-  attachment_path_or_id:string ->
-  (string, http_error) result
-(** Fetch [GET /api/v1/attachments/<id>/text] extracted UTF-8 Markdown. *)

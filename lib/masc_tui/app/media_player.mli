@@ -13,8 +13,6 @@ type os_family =
 type media_kind =
   | Kind_audio
   | Kind_midi
-  | Kind_video
-  | Kind_youtube
 
 type playback_status = {
   label : string;

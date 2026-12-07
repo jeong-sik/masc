@@ -78,7 +78,6 @@ type source_freshness =
     }
 
 val requires_human_action : live_state -> bool
-val is_live_fault : live_state -> bool
 val live_severity_rank : live_state -> int
 (** Higher values indicate higher operational urgency for sorting rosters. *)
 

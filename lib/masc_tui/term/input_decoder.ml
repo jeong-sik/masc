@@ -295,39 +295,6 @@ let paste_feed pd byte =
     None
   end
 
-let shell_escapable_character = function
-  | ' ' | '\t' | '\\' | '\'' | '"' | '(' | ')' | '[' | ']' | '{' | '}' | '&'
-  | ';' | '<' | '>' | '|' | '*' | '?' | '$' | '`' | '!' | '#' | '~' ->
-      true
-  | _ -> false
-
-let unescaped_path text =
-  let trimmed = String.trim text in
-  let len = String.length trimmed in
-  if not (len > 1 && trimmed.[0] = '/' && not (String.contains trimmed '\n')) then
-    None
-  else
-    let out = Buffer.create len in
-    let rec walk i =
-      if i >= len then Some (Buffer.contents out)
-      else
-        match trimmed.[i] with
-        | '\\' when i + 1 < len ->
-            let escaped = trimmed.[i + 1] in
-            if shell_escapable_character escaped then begin
-              Buffer.add_char out escaped;
-              walk (i + 2)
-            end
-            else None
-        | '\\' -> None
-        | ch ->
-            Buffer.add_char out ch;
-            walk (i + 1)
-    in
-    match walk 0 with
-    | Some p when String.length p > 1 -> Some p
-    | Some _ | None -> None
-
 (* ---- SGR and X10 Mouse protocol ---- *)
 let parse_sgr_mouse parameters final =
   match String.split_on_char ';' parameters with
@@ -1029,20 +996,3 @@ let recover_paste t =
   | Utf8 _
   | Draining_paste _ ->
       None
-
-let abandon_draining t =
-  match t.state with
-  | Draining_paste _ -> t.state <- Ground
-  | Ground
-  | Escape_prefix
-  | Csi _
-  | Ss3 _
-  | X10_awaiting_button
-  | X10_awaiting_column _
-  | X10_awaiting_row _
-  | Osc _
-  | Apc_prefix
-  | Apc _
-  | Utf8 _
-  | In_paste _ ->
-      ()

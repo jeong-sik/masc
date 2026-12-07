@@ -12,7 +12,6 @@
 open Masc_tui_core
 open Masc_tui_term
 open Masc_tui_ui
-open Masc_tui_protocol
 open Masc_tui_store
 
 type pill = {
@@ -51,17 +50,12 @@ val whisper_style :
 val accent_style :
   theme:Theme.t -> ?bg:Theme.rgb -> ?attrs:Attr.t -> unit -> Style.t
 
-val ai_style :
-  theme:Theme.t -> ?bg:Theme.rgb -> ?bold:bool -> ?italic:bool -> unit -> Style.t
-
 val status_style :
   theme:Theme.t ->
   ?bg:Theme.rgb ->
   ?attrs:Attr.t ->
   Theme.status_token ->
   Style.t
-
-val selection_style : theme:Theme.t -> ?attrs:Attr.t -> unit -> Style.t
 
 val row_text_style :
   theme:Theme.t ->

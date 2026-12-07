@@ -58,8 +58,6 @@ type paste_event = {
 }
 
 val equal_paste_event : paste_event -> paste_event -> bool
-val unescaped_path : string -> string option
-(** Unescape a single-line shell-escaped absolute path dropped onto the terminal. *)
 
 type terminal_reply =
   | Palette_reply of { slot : Palette.slot; color : Palette.rgb option }
@@ -115,4 +113,3 @@ val idle_timeout_s : pending -> float
 
 val cancel_pending : t -> unit
 val recover_paste : t -> paste_event option
-val abandon_draining : t -> unit

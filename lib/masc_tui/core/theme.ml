@@ -37,12 +37,6 @@ type gradient_kind =
   | Efficiency
   | Ai_flow
 
-type typography_tier =
-  | Tier_anchor
-  | Tier_primary
-  | Tier_structure
-  | Tier_whisper
-
 type t = {
   preset : preset;
   surface_0 : rgb;
@@ -904,16 +898,6 @@ let all_presets =
     Catppuccin_mocha;
   ]
 
-let all_status_tokens =
-  [
-    Status_ok;
-    Status_active;
-    Status_attention;
-    Status_critical;
-    Status_ai;
-    Status_historical;
-  ]
-
 let all_gradients = [ Thermal; Cool_flow; Warm_flow; Efficiency; Ai_flow ]
 
 let preset_name = function
@@ -1069,12 +1053,6 @@ let clear_palette_overrides () = Atomic.set registry builtin_lookup
    so a TOML override applies; this value exists for callers that need a
    compile-time sample theme. *)
 let default = (builtin_lookup Midnight).theme
-
-let tier_fg theme = function
-  | Tier_anchor -> theme.text_bright
-  | Tier_primary -> theme.text_primary
-  | Tier_structure -> theme.text_secondary
-  | Tier_whisper -> theme.text_muted
 
 let status_color theme = function
   | Status_ok -> theme.status_ok

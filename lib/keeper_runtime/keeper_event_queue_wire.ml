@@ -46,6 +46,15 @@ let board_vote_direction_of_string = function
   | "down" -> Ok Vote_down
   | value -> Error (Printf.sprintf "unknown board vote direction: %s" value)
 
+let board_attention_admission_to_string = function
+  | Judged_relevant -> "judged_relevant"
+  | Judgment_failed -> "judgment_failed"
+
+let board_attention_admission_of_string = function
+  | "judged_relevant" -> Ok Judged_relevant
+  | "judgment_failed" -> Ok Judgment_failed
+  | value -> Error (Printf.sprintf "unknown Board attention admission: %s" value)
+
 let option_json f = function
   | Some value -> f value
   | None -> `Null
@@ -199,6 +208,7 @@ let payload_to_yojson = function
     `Assoc
       ([ "kind", `String "board_attention"
        ; "candidate_id", `String attention.candidate_id
+       ; "admission", `String (board_attention_admission_to_string attention.admission)
        ]
        @ board_stimulus_fields attention.signal)
   | Bootstrap -> `Assoc [ "kind", `String "bootstrap" ]
@@ -364,7 +374,7 @@ let payload_of_yojson json =
         let expected =
           ([ "kind"; "board_kind"; "author"; "title"; "content";
              "hearth"; "updated_at_unix"; "audience"; "content_updated_at" ]
-           @ if kind = "board_attention" then [ "candidate_id" ] else [])
+           @ if kind = "board_attention" then [ "candidate_id"; "admission" ] else [])
         in
         let* () = exact_fields ~context ~expected fields in
         let* content_updated_at = float_field ~context "content_updated_at" fields in
@@ -374,7 +384,7 @@ let payload_of_yojson json =
         let expected =
           ([ "kind"; "board_kind"; "author"; "title"; "content";
              "hearth"; "updated_at_unix"; "audience"; "comment_id"; "parent_id" ]
-           @ if kind = "board_attention" then [ "candidate_id" ] else [])
+           @ if kind = "board_attention" then [ "candidate_id"; "admission" ] else [])
         in
         let* () = exact_fields ~context ~expected fields in
         let nonempty_id name =
@@ -439,8 +449,10 @@ let payload_of_yojson json =
     if String.equal candidate_id ""
     then Error "stimulus.payload.candidate_id must not be empty"
     else
+      let* admission_raw = string_field ~context "admission" fields in
+      let* admission = board_attention_admission_of_string admission_raw in
       let* signal = parse_board_stimulus () in
-      Ok (Board_attention { candidate_id; signal })
+      Ok (Board_attention { candidate_id; signal; admission })
   | "tool_result_ready" ->
     let* () = exact_fields ~context ~expected:[ "kind"; "receipt_id"; "channel" ] fields in
     let* receipt_id = string_field ~context "receipt_id" fields in

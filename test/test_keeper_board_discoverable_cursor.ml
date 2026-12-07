@@ -1205,6 +1205,7 @@ let test_existing_durable_comment_candidates_respect_parent_visibility () =
                ; signal =
                    Keeper_world_observation_board_signal.board_stimulus_of_board_signal
                      addressed_comment
+               ; admission = Keeper_event_queue.Judged_relevant
                }
          }
        in

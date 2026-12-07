@@ -586,7 +586,10 @@ let test_completed_snapshot_failure_preserves_remainder_and_replays () =
     { post_id = failing.signal.post_id; urgency = Event_queue.Normal
     ; arrived_at = failing.recorded_at
     ; payload = Event_queue.Board_attention
-        { candidate_id = failing.candidate_id; signal = conflicting_signal }
+        { candidate_id = failing.candidate_id
+        ; signal = conflicting_signal
+        ; admission = Event_queue.Judged_relevant
+        }
     }
   in
   ok "persist conflicting identity"

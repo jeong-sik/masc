@@ -1744,7 +1744,8 @@ let test_public_board_rows_withhold_unverified_identity () = with_workspace @@ f
        content = private_value "BODY"; hearth = Some (private_value "HEARTH");
        updated_at = Some 2.; audience = Audience_targets [private_value "READER"]} in
     let payloads = Keeper_event_queue.
-      [Board_signal board; Board_attention {candidate_id = private_value "CANDIDATE_ID"; signal = board};
+      [Board_signal board; Board_attention {candidate_id = private_value "CANDIDATE_ID"; signal = board;
+                                  admission = Judged_relevant};
        Board_routing_pending board] in
     List.mapi (fun variant_index payload ->
       stimulus ~post_id:(Printf.sprintf "%sPOST_%d_%d" private_marker kind_index variant_index)

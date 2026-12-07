@@ -224,6 +224,7 @@ let board_attention_stimulus ~label ~arrived_at : Q.stimulus =
             ; updated_at = Some post.updated_at
             ; audience = Keeper_event_queue.Audience_discoverable
             }
+        ; admission = Q.Judged_relevant
         }
   }
 ;;

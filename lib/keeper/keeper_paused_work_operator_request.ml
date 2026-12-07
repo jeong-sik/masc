@@ -16,7 +16,7 @@ type t =
   | Ack_source_terminal of Source_terminal.request
 
 open Result.Syntax
-let schema = "masc.keeper.paused-work.operator-request.v5"
+let schema = "masc.keeper.paused-work.operator-request.v6"
 
 let sorted fields =
   List.sort (fun (left, _) (right, _) -> String.compare left right) fields

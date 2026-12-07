@@ -899,7 +899,8 @@ let test_direct_durable_intake_and_model_side_observers () =
        hearth=None;updated_at=Some post.created_at;audience=Audience_targets [meta.name]} in
     let signal : Keeper_event_queue.stimulus =
       {post_id; urgency=Normal;arrived_at=post.created_at;payload=Board_signal bs} in
-    let attention = {signal with payload=Keeper_event_queue.Board_attention {candidate_id="private-candidate";signal=bs}} in
+    let attention = {signal with payload=Keeper_event_queue.Board_attention {candidate_id="private-candidate";signal=bs;
+      admission=Keeper_event_queue.Judged_relevant}} in
     let pending = {signal with payload=Keeper_event_queue.Board_routing_pending bs} in
     let project meta source = Keeper_world_observation.pending_board_event_of_stimulus
       ~base_path:(Sys.getenv "MASC_BASE_PATH") ~meta source in

@@ -428,7 +428,7 @@ let load_planning_cached (config : Workspace_utils.config) =
            invalidate_planning_cache ~base_path ();
            Error unavailable
        | Ok goals ->
-           let snapshot =
+           let snapshot : planning_snapshot =
              {
                generated_at = Masc_domain.now_iso ();
                goals;
@@ -820,10 +820,10 @@ let project_goal_activity config goal_links_lookup =
                      Json_util.get_string ev "ts"))
         in
         let candidates =
-          timestamped "task" task_values
-          @ timestamped "approval" approval_values
-          @ timestamped "runtime" (receipt_values @ runtime_values)
-          @ timestamped "goal_metadata" [ goal.updated_at ]
+          timestamped Gas_task task_values
+          @ timestamped Gas_approval approval_values
+          @ timestamped Gas_runtime (receipt_values @ runtime_values)
+          @ timestamped Gas_goal_metadata [ goal.updated_at ]
           |> List.sort (fun (l, _, _) (r, _, _) -> Float.compare r l)
         in
         match candidates with
@@ -834,15 +834,15 @@ let project_goal_activity config goal_links_lookup =
               :: (rest
                   |> List.filter_map (fun (ts, _, cand_src) ->
                          if Float.equal ts latest_ts then Some cand_src else None))
-              |> List.sort_uniq String.compare
+              |> List.sort_uniq (fun a b ->
+                     String.compare
+                       (goal_activity_source_name a)
+                       (goal_activity_source_name b))
             in
             let source =
               match latest_sources with
-              | [ "task" ] -> Gas_task
-              | [ "approval" ] -> Gas_approval
-              | [ "runtime" ] -> Gas_runtime
-              | [ "goal_metadata" ] -> Gas_goal_metadata
-              | _ -> Gas_multiple
+              | [ single ] -> single
+              | [] | _ :: _ :: _ -> Gas_multiple
             in
             let stagnation_seconds =
               int_of_float (max 0.0 (now_ts -. latest_ts))
@@ -898,7 +898,7 @@ let project_goal_activity config goal_links_lookup =
       in
       Ok lookup
 
-let make_live_ctx ~config ?caller () =
+let make_live_ctx ~(config : Workspace_utils.config) ?caller () =
   let pending_approvals_lookup =
     lazy
       (Keeper_approval_queue.list_pending_dashboard_json_for_workspace
@@ -2771,7 +2771,7 @@ let parse_query_safe query =
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
 let handle_query ~config ?caller ?(allow_mutations = true) ?variables_json
-    ?operation_name ~query () =
+    ?operation_name ~query () : response =
   let operation_name = normalize_operation_name operation_name in
   match parse_variables_json variables_json with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
@@ -2801,7 +2801,7 @@ let handle_query ~config ?caller ?(allow_mutations = true) ?variables_json
                  | Error err_json ->
                      { status = `OK; body = Yojson.Basic.to_string err_json })))
 
-let handle_request ~config ?caller body_str =
+let handle_request ~config ?caller body_str : response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
   | Ok payload ->

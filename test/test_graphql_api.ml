@@ -734,9 +734,7 @@ let test_goals_task_links_unavailable_preserves_goals () =
      | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
   let links_path = Workspace_goal_index.goal_task_links_path config in
   Fs_compat.mkdir_p (Filename.dirname links_path);
-  let oc = open_out links_path in
-  output_string oc "{corrupt-links";
-  close_out oc;
+  write_raw links_path "{corrupt-links";
   let query =
     {|{
         goals {
@@ -763,9 +761,7 @@ let test_goals_task_links_unavailable_preserves_goals () =
 let test_goals_store_unavailable () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let path = Goal_store.goals_path config in
-  let oc = open_out path in
-  output_string oc "{not-json";
-  close_out oc;
+  write_raw path "{not-json";
   let open Yojson.Safe.Util in
   let body =
     exec_ok ~config

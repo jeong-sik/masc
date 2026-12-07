@@ -4110,7 +4110,7 @@ let decode_chat_stream_chunk json =
       in
       let* owner =
         Wire_chat_journal.decode_text_owner_fields ~owner_field:"textResponse"
-          ~scope_field:"textStreamScope" fields
+          fields
       in
       Ok (Chunk_text_delta { operation_id; delta; owner })
   | "text_delta" ->
@@ -4121,10 +4121,7 @@ let decode_chat_stream_chunk json =
         | `Assoc fields -> Ok fields
         | bad -> field_type_error "text_delta" "an object" bad
       in
-      let* owner =
-        Wire_chat_journal.decode_text_owner_fields ~owner_field:"response"
-          ~scope_field:"stream_scope" fields
-      in
+      let* owner = Wire_chat_journal.decode_journal_text_owner fields in
       Ok (Chunk_text_delta { operation_id; delta; owner })
   | "thinking_delta" ->
       let* operation_id = chunk_operation_id json in

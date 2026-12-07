@@ -4162,7 +4162,7 @@ let test_agui_chat_stream_and_history_provenance () =
       } ->
       ()
   | _ -> Alcotest.fail "expected Chunk_text_delta with None operation_id");
-  (* Issue #54530: runtime attempt boundary & textResponse / textStreamScope *)
+  (* Issue #54530: runtime attempt boundary & textResponse *)
   let attempt_started =
     expect_ok "CUSTOM KEEPER_RUNTIME_ATTEMPT_STARTED decodes as Chunk_runtime_attempt_started"
       (Wire_fleet.decode_chat_stream_chunk
@@ -4248,22 +4248,7 @@ let test_agui_chat_stream_and_history_provenance () =
       ()
   | _ -> Alcotest.fail "expected Server_text on TEXT_MESSAGE_CONTENT");
   ignore
-    (expect_err "TEXT_MESSAGE_CONTENT rejects a bare textStreamScope, an older format"
-       (Wire_fleet.decode_chat_stream_chunk
-          (parse_json
-             {|{
-               "type": "TEXT_MESSAGE_CONTENT",
-               "timestamp": 1795252002.3,
-               "delta": "scoped",
-               "metadata": {
-                 "masc": {
-                   "threadId": "keeper:alpha-leader",
-                   "textStreamScope": 4
-                 }
-               }
-             }|})));
-  ignore
-    (expect_err "TEXT_MESSAGE_CONTENT rejects conflicting textResponse + textStreamScope"
+    (expect_err "TEXT_MESSAGE_CONTENT rejects a textResponse named twice"
        (Wire_fleet.decode_chat_stream_chunk
           (parse_json
              {|{
@@ -4273,11 +4258,8 @@ let test_agui_chat_stream_and_history_provenance () =
                "metadata": {
                  "masc": {
                    "threadId": "t",
-                   "textStreamScope": 1,
-                   "textResponse": {
-                     "content_generation": 1,
-                     "stream_scope": 0
-                   }
+                   "textResponse": { "content_generation": 1, "stream_scope": 0 },
+                   "textResponse": { "content_generation": 1, "stream_scope": 1 }
                  }
                }
              }|})));
@@ -4684,7 +4666,7 @@ let test_agui_chat_stream_and_history_provenance () =
   (match
      Wire_fleet.decode_chat_stream_chunk
        (parse_json
-          {|{"type":"TEXT_MESSAGE_CONTENT","delta":"x","runId":"keeper-operation-run-tui-99-1","textStreamScope":0}|})
+          {|{"type":"TEXT_MESSAGE_CONTENT","delta":"x","runId":"keeper-operation-run-tui-99-1"}|})
    with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "decoded a TEXT_MESSAGE_CONTENT without metadata.masc");

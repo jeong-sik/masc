@@ -161,20 +161,14 @@ let apply_custom t (custom : W.custom) =
 
 let apply_frame t (frame : W.frame) =
   match frame with
-  | Text_message_content content -> (
-    let masc = content.metadata.masc in
-    let keep_bytes owner =
-      let ownership, keep = admit t.ownership owner in
-      { t with ownership; text = (if keep then t.text ^ content.delta else t.text) }
+  | Text_message_content content ->
+    let owner =
+      match content.metadata.masc.text_response with
+      | Some response -> Observed response
+      | None -> Server_text
     in
-    match masc.text_response, masc.text_stream_scope with
-    | Some response, None -> keep_bytes (Observed response)
-    | None, None -> keep_bytes Server_text
-    | (Some _ | None), Some _ ->
-      (* A bare textStreamScope is the older format; the TUI refuses the frame
-         (wire_chat_journal.ml [decode_text_owner_fields]). Its bytes are
-         not server text. *)
-      { t with unreadable = t.unreadable @ [ "TEXT_MESSAGE_CONTENT names textStreamScope, an older format" ] })
+    let ownership, keep = admit t.ownership owner in
+    { t with ownership; text = (if keep then t.text ^ content.delta else t.text) }
   | Reasoning_message_content content ->
     let ownership, keep = admit t.ownership (Observed content.metadata.masc.reasoning_response) in
     { t with ownership; thinking = (if keep then t.thinking ^ content.delta else t.thinking) }

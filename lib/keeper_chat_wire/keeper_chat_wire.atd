@@ -44,13 +44,10 @@ type frame_metadata = {
   masc : masc_frame;
 }
 
-(* textStreamScope and textResponse never come together: a delta whose
-   response is observed carries textResponse, any other carries at most
-   textStreamScope. The reader accepts both. The server writes at most one
-   because Ag_ui.text_response is one of the two. *)
+(* textResponse names the provider response a delta belongs to. A delta
+   without it is text the server wrote itself (Ag_ui.Server_text). *)
 type masc_text_content = {
   inherit masc_frame;
-  ?text_stream_scope <json name="textStreamScope"> : int option;
   ?text_response <json name="textResponse"> : response_identity option;
 }
 

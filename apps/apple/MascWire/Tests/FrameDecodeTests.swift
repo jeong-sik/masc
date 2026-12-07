@@ -124,12 +124,13 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     guard case .textMessageContent(let observed) = try frame(cases, "text_message_content, response observed")
     else { Issue.record("not TEXT_MESSAGE_CONTENT"); return }
     #expect(observed.metadata.masc.textResponse != nil)
-    #expect(observed.metadata.masc.textStreamScope == nil)
     // One provider response is one message: its start and content share the id.
     #expect(observed.messageId == start.messageId)
     guard case .textMessageContent(let server) = try frame(cases, "text_message_content, server text")
     else { Issue.record("not TEXT_MESSAGE_CONTENT"); return }
     #expect(server.messageId != start.messageId)
+    // The server's own text names no provider response.
+    #expect(server.metadata.masc.textResponse == nil)
 
     // One thinking block is one reasoning message, apart from the text of
     // the same response.

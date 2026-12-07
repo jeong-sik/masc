@@ -114,18 +114,15 @@ public struct FrameMetadata: Equatable, Sendable, WireValue, WireWritable {
 public struct MascTextContent: Equatable, Sendable, WireValue, WireWritable {
     public let threadId: String
     public let runId: String?
-    public let textStreamScope: Int?
     public let textResponse: ResponseIdentity?
 
     public init(
         threadId: String,
         runId: String? = nil,
-        textStreamScope: Int? = nil,
         textResponse: ResponseIdentity? = nil
     ) {
         self.threadId = threadId
         self.runId = runId
-        self.textStreamScope = textStreamScope
         self.textResponse = textResponse
     }
 
@@ -133,7 +130,6 @@ public struct MascTextContent: Equatable, Sendable, WireValue, WireWritable {
         try wire.requireObject()
         self.threadId = try wire.required("threadId")
         self.runId = try wire.optional("runId")
-        self.textStreamScope = try wire.optional("textStreamScope")
         self.textResponse = try wire.optional("textResponse")
     }
 
@@ -145,7 +141,6 @@ public struct MascTextContent: Equatable, Sendable, WireValue, WireWritable {
         try writer.object([
             ("threadId", .some(self.threadId)),
             ("runId", self.runId),
-            ("textStreamScope", self.textStreamScope),
             ("textResponse", self.textResponse),
         ])
     }

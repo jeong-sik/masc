@@ -256,10 +256,10 @@ related: []
 
 - timestamp: 정수 ms 로 쓴다. 생성 타입은 `int` 다(Swift `Int`, Kotlin `Long`). 서버는 `Time_compat.now ()` 의 초를 ms 로 바꿔 쓴다.
 - 확장 필드: 이벤트의 `metadata.masc` 객체로 옮긴다. ATD 에서는 종류마다 `metadata` record 를 적는다. masc 는 `metadata` 에서 `masc` key 하나만 쓴다.
-  - 옮길 필드: `TEXT_MESSAGE_*`·`TOOL_CALL_*`·`CUSTOM` 의 `threadId`·`runId`, `textStreamScope`, `textResponse`, `toolStreamScope`, `providerMessageId`, `toolCallBlockIndex`.
+  - 옮길 필드: `TEXT_MESSAGE_*`·`TOOL_CALL_*`·`CUSTOM` 의 `threadId`·`runId`, `textResponse`, `toolStreamScope`, `providerMessageId`, `toolCallBlockIndex`.
   - `RUN_ERROR` 의 `threadId`·`runId` 는 지운다. `RunErrorEvent` 에 그 자리가 없고, stream 에 열린 run 이 곧 그 run 이다.
 - id: 서버가 occurrence 로 만든다. provider id 는 id 로 쓰지 않는다. provider message id 는 `metadata.masc.providerMessageId` 에, provider tool call id 는 `metadata.masc.providerToolCallId` 에 싣는다.
-  - `messageId`: `keeper-message-<runId>-<turn>-<textStreamScope>`.
+  - `messageId`: `keeper-message-<runId>-<turn>-<scope>`. `<scope>` 는 `textResponse` 의 `stream_scope` 다.
   - `toolCallId`: `keeper-tool-<runId>-<turn>-<toolStreamScope>-<toolCallBlockIndex>`.
   - reasoning 의 `messageId` 도 thinking 의 response 식별자로 같은 꼴을 쓴다.
   - `<runId>` 는 그 frame 이 속한 run 의 id 다. `chat/stream` 에서는 operation run id 이고(「응답 머리」), autonomous 턴에서는 그 턴의 run id 다. projection 이 가진 값을 그대로 쓴다. run id 에서 operation id 를 문자열로 떼어 내지 않는다.

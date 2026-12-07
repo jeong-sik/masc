@@ -131,12 +131,13 @@ class FrameDecodeTest {
         val observed =
             assertIs<Frame.TextMessageContent>(cases.frame("text_message_content, response observed")).value
         assertNotNull(observed.metadata.masc.textResponse)
-        assertNull(observed.metadata.masc.textStreamScope)
         // One provider response is one message: its start and content share the id.
         assertEquals(start.messageId, observed.messageId)
         val server =
             assertIs<Frame.TextMessageContent>(cases.frame("text_message_content, server text")).value
         assertTrue(server.messageId != start.messageId)
+        // The server's own text names no provider response.
+        assertNull(server.metadata.masc.textResponse)
 
         // One thinking block is one reasoning message, apart from the text of
         // the same response.

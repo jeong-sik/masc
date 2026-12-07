@@ -104,7 +104,7 @@ let request_digest (request : request) =
 
 let external_speaker = function
   | Some { Keeper_chat_store.speaker_authority = External; _ } -> true
-  | Some { speaker_authority = (Owner | Keeper); _ } | None -> false
+  | Some { speaker_authority = (Owner | Keeper | Agent_session); _ } | None -> false
 
 let origin_from_chat ~chat_id (row : Keeper_chat_store.chat_message) =
   if row.id <> chat_id || not (Keeper_chat_store.Role.equal row.role User)

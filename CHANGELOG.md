@@ -40,6 +40,9 @@
 - Replaced the flat per-window quota bar list (`limitView`) with provider-pool grouped rows keyed by typed `credential_source` official-client families (no raw connection-hash spam or regex heuristics), keeping each account's gating and credit windows together on one row, ordering usable pools ahead of exhausted pools, and adding clickable proportional mini-cells with inline per-account expansion (`개별 확인`) using admin setup-inventory email/plan labels or sequential account numbering (#57696).
 - Added per-turn average input tokens (`avgInputPerTurn`, computed over rows reporting input tokens) and disambiguated multi-account runtime labels in the 24-hour token summary, ranked runtime list, and table (#57696).
 - The dashboard's Work > Goals list, when Goals were read but the phase filter or search leaves none, says how many were read and that none match, instead of the message for no Goals at all (#57710).
+- OCaml TUI 공통 크롬·오버레이·`2 Work / Unified Inbox`의 중복 단축키 힌트와 내부 식별자(`Ch 3`, `Json_tree`, `started_at`, `backlog_fenced`, `candle-ledger.jsonl`)를 정리하고, `Settings` 중복 푸터 힌트 제거(전역 푸터 keycap·도움말 유지), `Account` 권한 표 1행 요약 고정, 빈 Inbox 정책 요약 카드 제거를 반영 (#57624).
+- OCaml TUI `1 Pulse`의 우하단 중복 `World Memory & Candle` 푸터 밴드·3중 미귀속 캔들 경고·Wiki lint/브리핑 헤드라인(`3 Knowledge`에 유지)·OCaml 힙 폴백·ENOSPC 누적 횟수·spend 출처 중복 표기를 정리하고, Hero Band #4(Compact·Micro 포함)로 주의 신호를 일원화하며 런타임 스트립을 1행으로 압축 (#57625).
+- OCaml TUI `4 Keepers`의 좌측 레일 과밀 열·유휴 Keeper 활성화 모드 표기(`Idle`/`대기`로 통합, `Config` 탭에 `activation_mode` 유지)·중복 2행 내부 탭 바·확대 화면 중복 수명주기 푸터 힌트·빈 채팅 예시 벽·`Context` 내부 바이트/ckpt/SHA 진단 노이즈를 정리하고 4개 파일 행 예산 SSOT 및 하위 탭 밀도를 개선 (#57626).
 
 ### Removed
 
@@ -126,6 +129,7 @@
   typed size, so a refusal that is not about size, repeated every turn, leaves
   the compaction epoch where it was (#57708).
 - On macOS the server lowers its open-file soft limit to `OPEN_MAX` (10240) at start, so its poll(2) loop never waits on a descriptor number the kernel refuses; an open past the limit now fails with `EMFILE` in that operation instead of ending the server with `Unix_error(EINVAL, "poll", _)` (#57709).
+- A `masc_keeper_msg` or `masc_keeper_delegate` sent by an agent session that is not a Keeper's own turn (an MCP client or an HTTP tool route) is recorded under the new `agent_session` speaker with the name that session gave, instead of as the operator; the dashboard and TUI label it as an agent session and its turn keeps the tool approval gate (#57687).
 
 ### Upgrade notes
 

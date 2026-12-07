@@ -740,6 +740,8 @@ type http_reply =
     }
   | Reply_skill_editor_preview of
       (Wire_runtime.skill_editor_preview, http_error) result
+  | Reply_skill_editor_preview_new of
+      (Wire_runtime.skill_editor_preview, http_error) result
   | Reply_skill_editor_outcome of {
       action : [ `Create | `Save | `Delete ];
       reference : string;
@@ -821,6 +823,8 @@ type http_reply =
       result : (Wire_runtime.addon_declaration_document, http_error) result;
     }
   | Reply_lane_addon_action_receipt of
+      (Wire_runtime.addon_action_receipt, http_error) result
+  | Reply_lane_addon_action_status of
       (Wire_runtime.addon_action_receipt, http_error) result
   | Reply_lane_addon_slice of
       (Wire_runtime.addon_slice_snapshot, http_error) result

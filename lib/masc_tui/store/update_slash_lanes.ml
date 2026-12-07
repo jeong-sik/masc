@@ -454,6 +454,20 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
                  ~en:("answers JSON error: " ^ clean))
               m
           , [] ))
+  | Slash.Addon_status { instance_id; request_id } ->
+      ( Model.with_toast ~now ~level:Model.Toast_info
+          (Say.make
+             ~ko:(Printf.sprintf "애드온 액션 상태 조회 중: %s (%s)" instance_id request_id)
+             ~en:(Printf.sprintf "Fetching addon action status: %s (%s)" instance_id request_id))
+          m
+      , [
+          Cmd.Http_get
+            {
+              epoch = m.epoch;
+              req =
+                Cmd.Get_lane_addon_action_status { instance_id; request_id };
+            };
+        ] )
   | Slash.Addon_operator { instance_id; args_json = None } ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:("애드온 운영자 스키마 조회 중: " ^ instance_id)

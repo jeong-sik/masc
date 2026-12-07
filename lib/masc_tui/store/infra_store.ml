@@ -240,10 +240,47 @@ let empty =
 let contains_ci = Store_scroll.contains_ci
 let clamp_index = Store_scroll.clamp_index
 
+let parse_log_keeper_query raw =
+  let len = String.length raw in
+  let is_ws = function ' ' | '\t' | '\r' | '\n' -> true | _ -> false in
+  let rec collect_tokens i acc =
+    if i >= len then List.rev acc
+    else if is_ws raw.[i] then collect_tokens (i + 1) acc
+    else
+      let j = ref (i + 1) in
+      while !j < len && not (is_ws raw.[!j]) do
+        incr j
+      done;
+      collect_tokens !j (String.sub raw i (!j - i) :: acc)
+  in
+  let rec go keeper rev_rest = function
+    | [] -> (keeper, String.concat " " (List.rev rev_rest))
+    | tok :: tl ->
+        let tlen = String.length tok in
+        if Option.is_none keeper && Char.equal tok.[0] '@' then
+          if tlen > 1 then go (Some (String.sub tok 1 (tlen - 1))) rev_rest tl
+          else go keeper rev_rest tl
+        else go keeper (tok :: rev_rest) tl
+  in
+  go None [] (collect_tokens 0 [])
+
+let log_filter_text t = snd (parse_log_keeper_query t.filter_query)
+
+let keeper_matches ~want k =
+  String.equal (String.lowercase_ascii k) (String.lowercase_ascii want)
+
 let set_tab active_tab t =
+  let log_keeper_filter =
+    if Nav.equal_infra_tab active_tab Nav.Infra_activity_logs then
+      match fst (parse_log_keeper_query t.filter_query) with
+      | Some _ as k -> k
+      | None -> t.log_keeper_filter
+    else t.log_keeper_filter
+  in
   {
     t with
     active_tab;
+    log_keeper_filter;
     sandbox_target = Browse_sandboxes;
     selected_index = 0;
     scroll_offset = 0;
@@ -608,10 +645,13 @@ let log_level_rank = function
   | Wire_infra.Log_error -> 3
 
 let visible_logs t =
-  let q = String.trim t.filter_query in
+  let parsed_k, q = parse_log_keeper_query t.filter_query in
+  let eff_keeper =
+    match parsed_k with Some _ -> parsed_k | None -> t.log_keeper_filter
+  in
   if
     Option.is_none t.log_level_filter
-    && Option.is_none t.log_keeper_filter
+    && Option.is_none eff_keeper
     && String.equal q ""
   then t.logs
   else
@@ -623,11 +663,11 @@ let visible_logs t =
           | Some min_level -> log_level_rank e.level >= log_level_rank min_level
         in
         let keeper_ok =
-          match t.log_keeper_filter with
+          match eff_keeper with
           | None -> true
           | Some want -> (
               match e.keeper with
-              | Some k -> String.equal k want
+              | Some k -> keeper_matches ~want k
               | None -> false)
         in
         let query_ok =
@@ -652,18 +692,21 @@ let activity_kind_label = function
   | Activity_stream_gap -> "GAP"
 
 let visible_activity_events t =
-  let q = String.trim t.filter_query in
-  if Option.is_none t.log_keeper_filter && String.equal q "" then
+  let parsed_k, q = parse_log_keeper_query t.filter_query in
+  let eff_keeper =
+    match parsed_k with Some _ -> parsed_k | None -> t.log_keeper_filter
+  in
+  if Option.is_none eff_keeper && String.equal q "" then
     t.activity_events
   else
     List.filter
       (fun (ev : activity_row) ->
         let keeper_ok =
-          match t.log_keeper_filter with
+          match eff_keeper with
           | None -> true
           | Some want -> (
               match ev.keeper with
-              | Some k -> String.equal k want
+              | Some k -> keeper_matches ~want k
               | None -> false)
         in
         let query_ok =
@@ -1486,8 +1529,18 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
         { t with selected_index; scroll_offset; detail_scroll_offset }
 
 let set_filter filter_query t =
+  let base =
+    if Nav.equal_infra_tab t.active_tab Nav.Infra_activity_logs then
+      let parsed_k, _ = parse_log_keeper_query filter_query in
+      let prev_k, _ = parse_log_keeper_query t.filter_query in
+      if Option.is_some parsed_k then set_log_keeper_filter parsed_k t
+      else if Option.is_some prev_k || String.equal (String.trim filter_query) "" then
+        set_log_keeper_filter None t
+      else t
+    else t
+  in
   {
-    t with
+    base with
     filter_query;
     sandbox_target = Browse_sandboxes;
     selected_index = 0;

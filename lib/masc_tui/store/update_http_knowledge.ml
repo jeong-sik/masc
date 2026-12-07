@@ -266,22 +266,36 @@ let wiki_log ~now
 let wiki_search ~now
     (result : (Wire_knowledge.wiki_search_response, Msg.http_error) result)
     (m : Model.t) =
+  let cur_q = String.lowercase_ascii (String.trim m.knowledge.filter_query) in
   match result with
   | Ok search ->
-      ( {
-          m with
-          knowledge =
-            Knowledge_store.apply_wiki_search ~observed_at:now search m.knowledge;
-        }
-      , [] )
+      let resp_q = String.lowercase_ascii (String.trim search.query) in
+      if String.equal cur_q "" || not (String.equal resp_q cur_q) then (m, [])
+      else
+        let next =
+          {
+            m with
+            knowledge =
+              Knowledge_store.apply_wiki_search ~observed_at:now search
+                m.knowledge;
+          }
+        in
+        (next, View_fetches.selected_wiki_page_fetch next)
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_store.t) ->
-               { x with wiki_search = settle_failed_read x.wiki_search })))
-        ~source:Health.Source_client_http ~ko:"위키 검색"
-        ~en:"Wiki search" err m
+      let already_has_fresh_match =
+        String.equal cur_q ""
+        || Option.is_some
+             (Knowledge_store.wiki_search_matching_query m.knowledge)
+      in
+      if already_has_fresh_match then (m, [])
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_knowledge (fun (x : Knowledge_store.t) ->
+                 { x with wiki_search = settle_failed_read x.wiki_search })))
+          ~source:Health.Source_client_http ~ko:"위키 검색"
+          ~en:"Wiki search" err m
 
 let wiki_lint ~now
     (result : (Wire_knowledge.wiki_lint_report, Msg.http_error) result)

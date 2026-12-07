@@ -665,6 +665,11 @@ val board_display_posts : t -> Wire_knowledge.board_post list
 (** Visual display order of selectable Board posts: collapsed/singleton chains
     yield [[grp.lead]], expanded multi-member chains yield [grp.members]. *)
 
+val wiki_search_matching_query :
+  t -> Wire_knowledge.wiki_search_response option
+(** Returns the observed wiki search response when [t.filter_query] is
+    non-blank and matches [resp.query] case-insensitively after trimming. *)
+
 val wiki_pages_filtered : t -> Wire_knowledge.wiki_page_summary list
 val cluster_wiki_pages :
   Wire_knowledge.wiki_page_summary list ->

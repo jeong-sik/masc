@@ -1918,13 +1918,23 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
                     part ~ko:"그 밖" ~en:"other" other;
                   ]))
   in
+  let wiki_search_label =
+    match Knowledge_store.wiki_search_matching_query k with
+    | Some resp ->
+        Some
+          (Printf.sprintf " · %s %d"
+             (Say.resolve lang (Say.make ~ko:"검색" ~en:"search"))
+             resp.count)
+    | None -> None
+  in
   let mode_pills =
     [
       {
         H.label =
-          Printf.sprintf "%s (%d)"
+          Printf.sprintf "%s (%d)%s"
             (Say.resolve lang (Say.make ~ko:"위키 페이지" ~en:"Wiki Pages"))
-            wiki_n;
+            wiki_n
+            (Option.value ~default:"" wiki_search_label);
         active = true;
         tone = Some Theme.Status_active;
         glyph = Some Glyph.Live_healthy;

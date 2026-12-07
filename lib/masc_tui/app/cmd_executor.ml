@@ -2898,7 +2898,7 @@ let rec execute_get t ~epoch req =
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_lane_addon_action_status _ ->
             let reply =
-              Msg.Reply_lane_addon_action_receipt
+              Msg.Reply_lane_addon_action_status
                 (fetch_and_decode_get t ~path
                    ~decode:Wire_runtime.decode_addon_action_receipt)
             in
@@ -3932,7 +3932,13 @@ let execute_post t ~epoch req =
                   in
                   Some (Msg.Reply_skill_editor_loaded { reference; result }))
             else None
-        | Cmd.Post_skill_editor_preview_new _ | Cmd.Post_skill_editor_preview _ ->
+        | Cmd.Post_skill_editor_preview_new _ ->
+            let result =
+              post_and_decode t ~path ~body
+                ~decode:Wire_runtime.decode_skill_editor_preview
+            in
+            Some (Msg.Reply_skill_editor_preview_new result)
+        | Cmd.Post_skill_editor_preview _ ->
             let result =
               post_and_decode t ~path ~body
                 ~decode:Wire_runtime.decode_skill_editor_preview

@@ -304,6 +304,7 @@ val set_source_filter : activity_source_filter -> t -> t
 val cycle_source_filter : t -> t
 val cycle_log_level_filter : t -> t
 val set_log_keeper_filter : string option -> t -> t
+val log_filter_text : t -> string
 
 val toggle_raw_json : t -> t
 

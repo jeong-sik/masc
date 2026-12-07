@@ -568,7 +568,10 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
       | Slash.Lane_api_concurrency _ ) ->
       Rbac.Admin_only
   | Slash.Addon
-      (Slash.Addon_asks _ | Slash.Addon_slice _ | Slash.Addon_decl_read _) ->
+      ( Slash.Addon_asks _
+      | Slash.Addon_slice _
+      | Slash.Addon_decl_read _
+      | Slash.Addon_status _ ) ->
       Rbac.Workspace_read
   | Slash.Addon
       (Slash.Addon_observe _ | Slash.Addon_act _ | Slash.Addon_evidence _) ->

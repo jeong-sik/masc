@@ -47,8 +47,15 @@ type attached = {
   set_snapshot : snapshot_state -> unit;
 }
 
+(** A Space the scripted ego opens for a worker whose declaration names it:
+    that worker lists [client] and nothing else. A worker told to serve a name
+    that is not listed here, or one listed under another [profile], ends
+    before it answers its start. *)
+type opened_space = { name : string; profile : string; client : Browser_lane.client_info }
+
 val with_workers :
   ?received:(serves:Browser_lane.Backend.t -> route:Browser_lane.route -> unit) ->
+  ?opened:opened_space list ->
   env:Eio_unix.Stdenv.base -> config:Masc.Workspace.config -> workers:worker list ->
   respond:(serves:Browser_lane.Backend.t -> route:Browser_lane.route -> Browser_lane.verb ->
     Browser_lane.answer) ->
@@ -59,4 +66,6 @@ val with_workers :
     client it lists. Every worker that attached is detached and settled when
     [run] returns or a later attach fails. Readiness waits only while startup
     is pending; an observed failed or stopping worker fails the fixture before
-    invoking [run], retaining its native failure detail. *)
+    invoking [run], retaining its native failure detail. [opened] is what an
+    installation attached during [run] with a [space = { name, profile }]
+    binding serves; such an installation is the caller's to detach. *)

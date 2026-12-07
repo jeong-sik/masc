@@ -13,6 +13,7 @@ type attached = {
   commands : unit -> (B.route * B.verb) list;
   set_snapshot : snapshot_state -> unit;
 }
+type opened_space = { name : string; profile : string; client : B.client_info }
 let detach t=t.stop ()
 let require = function Ok value -> value | Error detail -> failwith detail
 let write path data =
@@ -29,6 +30,17 @@ p.add_argument("--backend",required=True)
 p.add_argument("--live-ego-command")
 p.add_argument("--live-ego-space")
 a=p.parse_args()
+# A worker told to serve a Space by name lists that Space's one connection.
+# A name the fixture does not know, or one that lives in another Profile, does
+# not open: the worker ends before it answers, as an ego worker that could not
+# open its Space does.
+space=json.loads(a.live_ego_space) if a.live_ego_space else {}
+opened=None
+if "name" in space:
+    with open(os.path.join(a.root,"spaces.json")) as src: spaces=json.load(src)
+    known=spaces.get(space["name"])
+    if known is None or known["profile"]!=space["profile"]: sys.exit("the scripted ego does not open that Space")
+    opened=known["client"]
 s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.bind(a.socket);s.listen()
 def control(conn):
     with conn:
@@ -55,7 +67,8 @@ def control(conn):
             return
         with open(os.path.join(a.root,"clients.json")) as src: clients=json.load(src)
         ego_refused=[]
-        if os.path.exists(os.path.join(a.root,"unavailable.json")):
+        if opened is not None: clients=[opened]
+        elif os.path.exists(os.path.join(a.root,"unavailable.json")):
             with open(os.path.join(a.root,"unavailable.json")) as src: ego_refused=json.load(src)
         result={"reply":"snapshot","snapshot":{"state":"serving","clients":clients,"unavailable":ego_refused}}
         conn.sendall((json.dumps(result)+"\n").encode())
@@ -180,19 +193,22 @@ let wait ~env predicate = let rec loop ()=if predicate () then () else
 (* One scripted worker under [root]/[name], attached with its own package.
    [backend] is the one source its package names, or none for the package
    that serves every source. Answers [stop] once its worker detached. *)
-let start ~sw ~env ~config ~root ~name ~backend ~exports ~clients ~downloads ~received ~respond =
+let start ~sw ~env ~config ~root ~name ~backend ~exports ~clients ~opened ~downloads ~received ~respond =
   let root=Filename.concat root name in Unix.mkdir root 0o700;
   let requests=Filename.concat root "requests" and answers=Filename.concat root "answers" in
   Unix.mkdir requests 0o700;Unix.mkdir answers 0o700;
   let tool=Browser_addon_tool.definition in
   let current_clients=ref clients and commands=ref [] in
+  let row client=match W.client_to_json client with
+    | `Assoc fields -> `Assoc (("interactions",`List [])::("lastActivities",`List [])::("spaceObservation",`Null)::("spacePresence",(match client.Browser_lane.space with
+        | None -> `Null | Some space -> Browser_ego_space_observation.presence_to_json
+          {space_id=space.id;observed_at=1.;state=Present}))::fields)
+    | value -> value in
   let write_clients clients=write (Filename.concat root "clients.json")
-    (Yojson.Safe.to_string (`List (List.map (fun client -> match W.client_to_json client with
-       | `Assoc fields -> `Assoc (("interactions",`List [])::("lastActivities",`List [])::("spaceObservation",`Null)::("spacePresence",(match client.Browser_lane.space with
-           | None -> `Null | Some space -> Browser_ego_space_observation.presence_to_json
-             {space_id=space.id;observed_at=1.;state=Present}))::fields)
-       | value -> value) clients))) in
+    (Yojson.Safe.to_string (`List (List.map row clients))) in
   write_clients clients;
+  write (Filename.concat root "spaces.json") (Yojson.Safe.to_string (`Assoc (List.map (fun (space:opened_space) ->
+    space.name,`Assoc ["profile",`String space.profile;"client",row space.client]) opened)));
   let unavailable=Filename.concat root "snapshot-unavailable" in
   let ego_refused=Filename.concat root "unavailable.json" in
   let set_snapshot = function
@@ -280,7 +296,7 @@ let serving ~config id = match phase ~config id with
    and runs [run] once every one serves. Every worker that attached is
    detached, each on its own, and the root is removed only when all of them
    settled. *)
-let run_workers ~env ~config ~downloads ~received ~respond workers run =
+let run_workers ~env ~config ~opened ~downloads ~received ~respond workers run =
   with_env ~env ~config (fun ~sw ~root ~settle ->
     let started=ref [] in
     let stop ()=
@@ -292,7 +308,7 @@ let run_workers ~env ~config ~downloads ~received ~respond workers run =
       List.iteri (fun index (worker:worker) ->
         let name=Printf.sprintf "worker-%d" index in
         let attached,stop=start ~sw ~env ~config ~root ~name ~backend:worker.serves ~exports:worker.exports
-          ~clients:worker.clients ~downloads
+          ~clients:worker.clients ~opened ~downloads
           ~received:(received ~serves:worker.serves) ~respond:(respond ~serves:worker.serves) in
         started:=(attached,stop) :: !started) workers;
       let attached=List.rev_map fst !started in
@@ -300,9 +316,9 @@ let run_workers ~env ~config ~downloads ~received ~respond workers run =
       run ~stop attached))
 (* One ego worker that lists [clients], answered by [respond]. *)
 let with_worker ?(clients=[]) ?(downloads=[]) ~env ~config ~respond run =
-  run_workers ~env ~config ~downloads ~received:(fun ~serves:_ ~route:_ -> ())
+  run_workers ~env ~config ~opened:[] ~downloads ~received:(fun ~serves:_ ~route:_ -> ())
     ~respond:(fun ~serves:_ -> respond)
     [{serves=B.Backend.Ego;clients;exports=true}]
     (fun ~stop _ -> run {stop})
-let with_workers ?(received=fun ~serves:_ ~route:_ -> ()) ~env ~config ~workers ~respond run =
-  run_workers ~env ~config ~downloads:[] ~received ~respond workers (fun ~stop:_ attached -> run attached)
+let with_workers ?(received=fun ~serves:_ ~route:_ -> ()) ?(opened=[]) ~env ~config ~workers ~respond run =
+  run_workers ~env ~config ~opened ~downloads:[] ~received ~respond workers (fun ~stop:_ attached -> run attached)

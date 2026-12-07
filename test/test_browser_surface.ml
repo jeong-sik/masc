@@ -422,6 +422,29 @@ let test_a_hand_off_is_checked_before_any_browser () =
     ; "a take-over on the live lane alone goes on to its reclaim",
       act ["lane",`String "live";"action",`String "take_over"] ]
 
+(* open_space names a Space and a Profile and nothing else. In a workspace
+   with no server behind it nothing can be attached, so a request the tool
+   accepts fails before any installation starts. *)
+let test_an_own_space_is_checked_before_any_browser () =
+  let module Cap = Masc.Browser_capabilities in
+  let open_space fields = addon_tool Cap.Act (("action",`String "open_space") :: fields) in
+  let named = ["name",`String "Mine";"profile",`String "Default"] in
+  List.iter (fun (name, result) -> check bool name true (refused_as_input result))
+    [ "a Space with no name", open_space ["profile",`String "Default"]
+    ; "a Space with no Profile", open_space ["name",`String "Mine"]
+    ; "a Profile that is not text", open_space ["name",`String "Mine";"profile",`Int 1]
+    ; "an empty name", open_space ["name",`String "";"profile",`String "Default"]
+    ; "a Space opened on a named connection",
+      open_space (("clientId",`String "0c000000-0000-4000-8000-000000000001") :: named)
+    ; "a Space opened on a lane", open_space (("lane",`String "live") :: named)
+    ; "a Space opened on a tab", open_space (("tabId",`Int 1) :: named) ];
+  match open_space named with
+  | Tool_result.Failed failure ->
+      check bool "a well-formed request goes on to the runtime and starts nothing" true
+        (Tool_result.failure_class (Tool_result.Failed failure) = Some Tool_result.Runtime_failure
+         && failure.effect_disposition = Tool_result.Proven_pre_effect)
+  | Tool_result.Completed _ | Tool_result.Deferred _ -> fail "no Space opens where no server runs"
+
 (* An ego snapshot is read over a live connection only, with its scope and
    root given to that mode alone and a root that is a ref. *)
 let test_a_snapshot_read_is_checked_before_any_browser () =
@@ -460,6 +483,7 @@ let () = run "browser surface" ["behavior",[
   test_case "a snapshot read is checked before any browser" `Quick test_a_snapshot_read_is_checked_before_any_browser;
   test_case "a snapshot target is checked before any browser" `Quick test_a_snapshot_target_is_checked_before_any_browser;
   test_case "a hand-off is checked before any browser" `Quick test_a_hand_off_is_checked_before_any_browser;
+  test_case "an own Space is checked before any browser" `Quick test_an_own_space_is_checked_before_any_browser;
   test_case "an exact inventory source never substitutes ambiguous or unreadable Pages" `Quick test_exact_inventory_tab;
   test_case "unreadable tabs do not block the requested readable tab" `Quick test_partial_inventory_preserves_requested_work;
   test_case "partial inventories remain incomplete without unavailable tabs" `Quick test_partial_inventory_without_unavailable_tabs;

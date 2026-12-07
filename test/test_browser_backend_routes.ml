@@ -12,7 +12,7 @@ let client n browser transport = {B.client_id=require (B.client_id_of_string
 let ego=client 2 B.Ego_lite B.Ego_task_space
 let one backend clients={F.serves=backend;clients;exports=true}
 let tabs=B.Answered (`Assoc ["ok",`Bool true;"data",`Assoc ["tabs",`List []]])
-let run_with workers check_routes =
+let run_with ?opened workers check_routes =
   let base=Filename.temp_dir "browser-backend-routes-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     Eio_main.run (fun env ->
@@ -21,7 +21,7 @@ let run_with workers check_routes =
       (* Every command any worker received, before it checks its clients. *)
       let received=ref [] in
       let respond ~serves:_ ~route:_ _verb=tabs in
-      F.with_workers ~env ~config ~workers ~received:(fun ~serves ~route -> received:=(serves,route) :: !received)
+      F.with_workers ?opened ~env ~config ~workers ~received:(fun ~serves ~route -> received:=(serves,route) :: !received)
         ~respond (fun attached ->
         let host=match Browser_addon_host.connect ~config ~access:Lane_addon_sources.Operator_configuration
             ~principal:(Lane_addon_call_context.Host_actor "backend-routes") ~reserved:[] with
@@ -167,6 +167,94 @@ let unreadable_live_controller_never_authorizes_ego_input () =
       reaches_instance "Goal re-resolves its own Space after client reconnect" attached second_worker (live reconnected) B.Tabs_list
         (goal second_goal B.Tabs_list))
 
+(* RFC-browser-ego-spaces 4.3: a caller opens an ego Space of its own, served
+   by one more installation of the ego package that already runs. *)
+let opened_client n name={(client n B.Ego_lite B.Ego_task_space) with space=Some {B.id=70+n;name}}
+let host_actor=Lane_addon_call_context.Host_actor "backend-routes"
+let open_space ~config ~name ~profile=Browser_addon_host.open_space ~config
+  ~access:(Lane_addon_sources.Keeper "space-opener") ~principal:host_actor ~reserved:[] ~name ~profile
+let opened_or_fail=function
+  | Ok (opened:Browser_addon_host.opened_space) -> opened
+  | Error (Browser_addon_host.Space_refused detail|Space_unavailable detail|Space_failed detail) -> fail detail
+(* Every browser installation, serving or not. *)
+let installations ~config=
+  let reading=Lane_addon_runtime.browser_service_reading ~config ~access:Lane_addon_sources.Operator_configuration in
+  List.sort compare (List.map (fun (service:Lane_addon_runtime.browser_service) -> service.instance_id) reading.services
+    @ List.map (fun (unready:Lane_addon_unready.t) -> unready.instance_id) reading.unready)
+(* The handle a case holds from before an installation attached no longer
+   matches the services, so a connection is asked on one acquired now. *)
+let answers ~config client=
+  let host=match Browser_addon_host.connect ~config ~access:Lane_addon_sources.Operator_configuration
+      ~principal:host_actor ~reserved:[] with
+    | Ok host -> host | Error _ -> fail "the browser services must connect" in
+  match Browser_addon_host.issue host ~preference:(Browser_selection.Exact (live client)) B.Tabs_list with
+  | Ok _ -> ()
+  | Error result -> fail ("the first connection must still answer: " ^ Tool_result.message result)
+(* What a case opened is detached before the fixture settles its own workers. *)
+let run_opening ~opened workers check=
+  run_with ~opened workers (fun ~config ~host:_ ~issue:_ ~attached ->
+    let own=List.sort compare (List.map (fun (worker:F.attached) -> worker.instance_id) attached) in
+    Fun.protect ~finally:(fun () -> List.iter (fun id -> if not (List.mem id own) then
+        ignore (require (Lane_addon_runtime.dispatch ~caller:"backend-routes"
+          ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_runtime.Detach
+          (`Assoc ["instance_id",`String id]) |> Result.map_error Lane_addon_runtime.error_to_string)))
+        (installations ~config))
+      (fun () -> check ~config ~own))
+
+let a_caller_opens_its_own_space () =
+  let mine=opened_client 6 "Keeper space" in
+  run_opening ~opened:[{F.name="Keeper space";profile="Profile 1";client=mine}] [one Ego [ego]] (fun ~config ~own ->
+    let first=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Profile 1") in
+    check bool "the answer is the connection of the installation it attached" true
+      (first.client.client_id=mine.client_id && not first.already_open);
+    check int "one installation was attached for the Space" (List.length own+1) (List.length (installations ~config));
+    let second=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Profile 1") in
+    check bool "a second call answers the same connection as already open" true
+      (second.client.client_id=mine.client_id && second.already_open);
+    (match open_space ~config ~name:"Keeper space" ~profile:"Default" with
+     | Error (Browser_addon_host.Space_refused _) -> ()
+     | Ok _|Error (Browser_addon_host.Space_unavailable _|Space_failed _) -> fail "a Space is not opened in a second Profile");
+    check int "neither call attached another" (List.length own+1) (List.length (installations ~config));
+    answers ~config ego)
+
+let a_space_that_does_not_open_leaves_nothing () =
+  run_opening ~opened:[{F.name="Elsewhere";profile="Profile 1";client=opened_client 6 "Elsewhere"}] [one Ego [ego]]
+    (fun ~config ~own ->
+      List.iter (fun (label,name,profile) ->
+        (match open_space ~config ~name ~profile with
+         | Error (Browser_addon_host.Space_failed _) -> ()
+         | Ok _ -> fail (label ^ ": the Space must not open")
+         | Error (Browser_addon_host.Space_refused detail|Space_unavailable detail) ->
+             fail (label ^ ": its worker's start must be what fails: " ^ detail));
+        check (list string) (label ^ ": the installation started for it is gone") own (installations ~config);
+        (* A failed installation left behind would refuse every ego command. *)
+        answers ~config ego)
+        ["a name ego does not open","Unknown","Profile 1";
+         "a Space that lives in another Profile","Elsewhere","Default"])
+
+let two_callers_at_once_share_one_installation () =
+  let mine=opened_client 6 "Shared space" in
+  run_opening ~opened:[{F.name="Shared space";profile="Default";client=mine}] [one Ego [ego]] (fun ~config ~own ->
+    let opened ()=opened_or_fail (open_space ~config ~name:"Shared space" ~profile:"Default") in
+    let first,second=Eio.Fiber.pair opened opened in
+    check bool "both callers hold the one connection" true
+      (first.client.client_id=mine.client_id && second.client.client_id=mine.client_id);
+    check bool "one of them attached it" true (first.already_open<>second.already_open);
+    check int "one installation serves the Space" (List.length own+1) (List.length (installations ~config)))
+
+(* An installation that names its Space by number is not known by name, so a
+   name that opens the same Space is found only once both list it. *)
+let a_second_controller_of_a_space_is_not_kept () =
+  let held={ego with space=Some {B.id=51;name="Numbered"}} in
+  let again={(client 6 B.Ego_lite B.Ego_task_space) with space=held.space} in
+  run_opening ~opened:[{F.name="Numbered";profile="Default";client=again}] [one Ego [held]] (fun ~config ~own ->
+    (match open_space ~config ~name:"Numbered" ~profile:"Default" with
+     | Error (Browser_addon_host.Space_failed _) -> ()
+     | Ok _ -> fail "a Space another installation serves must not get a second controller"
+     | Error (Browser_addon_host.Space_refused detail|Space_unavailable detail) -> fail detail);
+    check (list string) "the installation started for it is gone" own (installations ~config);
+    answers ~config held)
+
 (* A service that advertises no browser command still serves its source:
    it is counted, so the source is not given to another, and a command to it
    is refused before any worker. *)
@@ -174,4 +262,9 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "every source reaches its own worker" `Slow every_source_reaches_its_own_worker;
   test_case "a user-owned refusal routes its reclaim" `Slow a_user_owned_refusal_routes_its_reclaim;
   test_case "independent Ego Spaces route exact clients and reject duplicate controllers" `Slow independent_ego_spaces_route_exact_clients;
-  test_case "unknown live controllers refuse Ego input and reads before dispatch" `Slow unreadable_live_controller_never_authorizes_ego_input]]
+  test_case "unknown live controllers refuse Ego input and reads before dispatch" `Slow unreadable_live_controller_never_authorizes_ego_input];
+  "a caller opens its own ego Space",[
+  test_case "a Space opens once, is answered again, and stays in its Profile" `Slow a_caller_opens_its_own_space;
+  test_case "a Space that does not open leaves no installation" `Slow a_space_that_does_not_open_leaves_nothing;
+  test_case "two callers at once share one installation" `Slow two_callers_at_once_share_one_installation;
+  test_case "a second controller of a Space is not kept" `Slow a_second_controller_of_a_space_is_not_kept]]

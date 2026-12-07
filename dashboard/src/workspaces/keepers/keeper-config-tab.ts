@@ -403,12 +403,14 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     <div class="kp-scroll-pane" data-keeper-tab="config">
       <section class="kp-card" aria-label="Schema-Driven Keeper TOML 설정 편집기">
         <div class="kp-card-head">
-          <h3>Keeper 설정 (TOML)</h3>
+          <h3
+            title=${schema?.file_sha256 ? `리비전 ${schema.file_sha256.slice(0, 8)} (sha256: ${schema.file_sha256})` : undefined}
+            data-revision=${schema?.file_sha256 ? schema.file_sha256.slice(0, 8) : undefined}
+          >
+            Keeper 설정 (TOML)
+          </h3>
           ${!adminLocked && html`
             <div class="kp-pill-row">
-              <span class="kp-pill" title=${schema?.file_sha256 ? `sha256: ${schema.file_sha256}` : undefined}>
-                리비전 ${schema?.file_sha256.slice(0, 8) || '없음'}
-              </span>
               <span class="kp-pill" data-tone=${pendingChanges.length > 0 ? 'brass' : 'default'}>
                 변경 ${pendingChanges.length}건
               </span>
@@ -461,12 +463,20 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     <div>
                       <div class="kp-roster-name">
                         ${field.label ?? field.full_key}
-                        <span class="kp-pill" data-tone=${field.reload_scope === 'restart_required' ? 'warn' : 'info'}>
-                          ${field.reload_scope}
-                        </span>
+                        ${field.reload_scope !== 'hot_reload' && html`
+                          <span class="kp-pill" data-tone=${field.reload_scope === 'restart_required' ? 'warn' : 'info'}>
+                            ${field.reload_scope}
+                          </span>
+                        `}
                       </div>
                       ${field.description && html`<${MarkdownContent} class="kp-roster-sub" text=${field.description} />`}
-                      <div class="kp-roster-sub">${field.description ? field.provenance : `${field.type} · ${field.provenance}`}</div>
+                      ${(() => {
+                        const showProvenance = field.provenance !== 'default'
+                        const meta = field.description
+                          ? (showProvenance ? field.provenance : null)
+                          : (showProvenance ? `${field.type} · ${field.provenance}` : field.type)
+                        return meta ? html`<div class="kp-roster-sub">${meta}</div>` : null
+                      })()}
                     </div>
                     ${!field.writable
                       ? capBadge
@@ -535,15 +545,17 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         ${!adminLocked && patchResult && html`
           <div>
             <div class="kp-pill-row">
-              <span class="kp-pill" data-tone=${patchResult.applied ? 'ok' : 'info'}>
+              <span
+                class="kp-pill"
+                data-tone=${patchResult.applied ? 'ok' : 'info'}
+                data-snapshot-id=${patchResult.snapshot_id ?? undefined}
+                title=${patchResult.snapshot_id ? `snapshot: ${patchResult.snapshot_id}` : undefined}
+              >
                 ${patchResult.applied ? '적용 완료' : 'Dry-Run 미리보기'}
               </span>
               <span class="kp-pill" data-tone=${patchResult.reload_scope === 'restart_required' ? 'warn' : 'brass'}>
                 reload_scope: ${patchResult.reload_scope}
               </span>
-              ${patchResult.snapshot_id && html`
-                <span class="kp-pill">snapshot: ${patchResult.snapshot_id}</span>
-              `}
             </div>
             ${patchResult.validation_warnings.map((w, i) => html`
               <div key=${i} class="ap-error sev-warn">⚠ ${w}</div>

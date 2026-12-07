@@ -202,9 +202,9 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
         <${RefreshButton} reading=${loading} onRefresh=${() => { setSceneRefresh(value => value + 1); return loadAll() }} />
       </div>
 
-      <div class="kp-notice" data-tone="info" role="note">
-        장신구를 골라 미리 입혀 보세요. 실제 구매와 착용은 Keeper가 자신의 지갑에서 결정합니다.
-      </div>
+      <p class="kp-roster-sub" role="note" title="장신구를 골라 미리 입혀 보세요. 실제 구매와 착용은 Keeper가 자신의 지갑에서 결정합니다.">
+        미리보기 전용 · 실제 구매와 착용은 Keeper가 결정합니다.
+      </p>
 
       <div class="kp-grid-2 kp-wardrobe-grid" data-landscape=${scene !== null}>
         <section class="kp-portrait-stage" aria-label="Keeper 미리보기">

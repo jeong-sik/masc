@@ -127,7 +127,6 @@ import {
   type ChatBlockPrefs,
 } from './chat-blocks'
 import { previewForObservedTurn, retainTurnPreview, type ReceivedTurnPreview } from './chat-turn-progress'
-import { startReasonLabel } from './turn-context'
 import {
   acceptedReplyState,
   appendStreamNotice,
@@ -303,7 +302,7 @@ type QueueRead = {
 } & (
   | { readonly kind: 'loading' }
   | { readonly kind: 'ready'; readonly refreshing?: boolean }
-  | { readonly kind: 'error'; readonly message: string }
+  | { readonly kind: 'error'; readonly message: string; readonly retrying?: boolean }
 )
 
 type KeeperMessagesState = {
@@ -358,6 +357,28 @@ function formatChatSpeakerLabel(msg: ChatTranscriptEntry, keeperName: string, au
   if (memoryOnly) return `${keeperName} · Memory Recall`
   if (msg.toolName) return `Tool · ${msg.toolName}`
   return keeperName
+}
+
+function deliveryBadgeLabel(state: ChatDeliveryState | undefined): string | null {
+  switch (state) {
+    case 'Queued':
+      return '전송 대기'
+    case 'Sending':
+      return '전송 중'
+    case 'Pending_processing':
+      return '응답 대기'
+    case 'Confirming_delivery':
+      return '전송 확인 중'
+    case 'Streaming':
+      return '생성 중'
+    case 'Cut_recovered':
+      return '복구됨'
+    case 'Failed':
+      return '전송 실패'
+    case 'Delivered':
+    default:
+      return null
+  }
 }
 
 function deliveryBadgeTone(state: ChatDeliveryState | undefined): 'ok' | 'warn' | 'bad' | 'info' | 'brass' | undefined {
@@ -778,7 +799,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const [invalidatedTurnData, setInvalidatedTurnData] = useState<
     Extract<TurnSnapshot, { kind: 'value' }>['data'] | undefined
   >()
-  const [lastWorked, setLastWorked] = useState<Extract<KeeperObserverChatSignal, { kind: 'turn_succeeded' }> | null>(null)
 
   const chatListRef = useRef<HTMLDivElement>(null)
   const chatFeedRef = useRef<HTMLDivElement>(null)
@@ -1012,7 +1032,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
     setWaitingInventory(null)
     setTurnPreviews([])
     setInvalidatedTurnData(undefined)
-    setLastWorked(null)
     if (switchedKeeper) {
       setMessagesState({ keeperName: keeper.name, entries: [] })
       setHasMore(false)
@@ -1797,6 +1816,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
           if (sameScope && previous.kind === 'ready') {
             return { ...previous, refreshing: true }
           }
+          if (sameScope && previous.kind === 'error') {
+            return { ...previous, retrying: true }
+          }
           return {
             keeperName: keeper.name,
             epoch,
@@ -2233,7 +2255,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
           invalidateTurn()
           break
         case 'turn_succeeded':
-          setLastWorked((previous) => previous && previous.atUnix >= event.atUnix ? previous : event)
           break
         case 'chat_appended':
           refresh('history', 'delivery')
@@ -2263,7 +2284,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
       setHasMore(false)
       setNextCursor(null)
       setWaitingInventory(null)
-      setLastWorked(null)
       setTurnPreviews([])
       setHistoryError(null)
       setLoadingHistory(true)
@@ -3059,14 +3079,11 @@ function KeeperChatView(props: KeeperChatTabProps) {
     && entry.operationId === sendingOperationRef.current?.operationId && entry.deliveryState === 'Queued')
   const hasActiveObserverStream = scopedMessages.some((entry) => entry.role === 'assistant'
     && entry.id.startsWith('obs-asst-') && entry.deliveryState === 'Streaming')
-  const showLiveTurnCard = (!sending || browserRequestQueued) && !hasActiveObserverStream && hasTurnObservation
   const liveTurnActivity = formatTurnActivityLabel(effectivePreview?.activity)
-  const turnWorkContext = effectivePreview?.work_context ?? null
   // The one line the open-work rows expand: a preparation step, the open work, or the activity's word.
   const liveTurnDoing = effectivePreview ? turnDoing(effectivePreview) : null
   const liveTurnTone = liveTurnDoing?.tone ?? liveTurnActivity.tone
   const liveTurnLaneLabel = activeTurn ? formatTurnLaneLabel(activeTurn.lane) : 'Keeper 턴'
-  const lastObserved = effectivePreview ? formatChatTime(effectivePreview.updated_at_unix) : null
   const snapshotLive = activeTurn !== null && row?.status === 'ok' && turnRead?.kind === 'value'
     && !turnRead.stale && turnRead.data !== invalidatedTurnData
   // A superseded read can publish a new map marked stale. Its matching owner
@@ -3106,7 +3123,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   // attempt failed. The server's sentence says the same in English; it is
   // drawn only for a preview whose list was not sent or could not be read.
   const attemptFailed = effectivePreview?.activity === 'failed'
-  const lastFailure = openWork !== null ? effectivePreview?.last_failure ?? null : null
+  const lastFailure = effectivePreview?.last_failure ?? null
   // The failure of the attempt in view is the line itself, in the tone of a
   // turn that stopped short. One that a later attempt has left behind is said
   // as such, below what that attempt has open, and is not colored: it is not
@@ -3117,7 +3134,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const cardDoing = effectivePreview && openWork !== null && !(attemptFailed && failureLine !== null)
     ? turnDoingBesideRows(effectivePreview)
     : null
-  const workedAt = lastWorked ? new Date(lastWorked.atUnix * 1000) : null
+  const hasLiveCardContent = Boolean(effectivePreview?.text_tail)
+    || (openWork !== null && openWork.length > 0)
+    || failureLine !== null
+  const showLiveTurnCard = (!sending || browserRequestQueued)
+    && !hasActiveObserverStream
+    && hasTurnObservation
+    && hasLiveCardContent
 
   const renderToolPreSection = (
     section: 'args' | 'result',
@@ -3672,14 +3695,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
       <div class="kp-chat-main">
         <div class="kp-chat-toolbar">
           <div class="kp-pill-row">
-            <span class="kp-pill" data-tone="info" title="Origin_bare · AG-UI SSE">실시간 대화</span>
             <${PopoverMenu}
               triggerLabel=${`표시 ▾`}
               triggerClassName="btn-ghost kp-toggle-btn"
               triggerTestId="chat-display-menu"
               popoverTestId="chat-display-popover"
               ariaLabel="채팅 블록 표시 설정"
-              triggerTitle=${`추론: ${thinkingModeLabel(blockPrefs.thinking)} · 도구: ${toolsModeLabel(blockPrefs.tools)} · 메모리·내부: ${internalModeLabel(blockPrefs.internal)}`}
+              triggerTitle=${`추론: ${thinkingModeLabel(blockPrefs.thinking)} · 도구: ${toolsModeLabel(blockPrefs.tools)} · 메모리·내부: ${internalModeLabel(blockPrefs.internal)} · 캐시 적중률: ${internalModeLabel(blockPrefs.cacheHit)}`}
               closeOnSelect=${false}
               items=${[
                 {
@@ -3700,6 +3722,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
                   testId: 'chat-toggle-internal',
                   label: `메모리·내부: ${internalModeLabel(blockPrefs.internal)}${hiddenInternalCount > 0 ? ` (${hiddenInternalCount})` : ''}`,
                   onSelect: () => updateBlockPrefs((cur) => ({ ...cur, internal: nextInternalMode(cur.internal) })),
+                },
+                {
+                  id: 'cacheHit',
+                  testId: 'chat-toggle-cache-hit',
+                  label: `캐시 적중률: ${internalModeLabel(blockPrefs.cacheHit)}`,
+                  onSelect: () => updateBlockPrefs((cur) => ({ ...cur, cacheHit: nextInternalMode(cur.cacheHit) })),
                 },
               ]}
             />
@@ -3828,8 +3856,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
                       ?? (blockPrefs.tools === 'full' || autoOpenedGroupsRef.current.has(turnGroupKey))
                     renderedOpenRef.current.set(turnGroupKey, isTurnGroupOpen)
 
+                    const deliveryLabel = deliveryBadgeLabel(msg.deliveryState)
                     return html`
-                      <article key=${msg.id} class="kp-msg" data-role=${msg.role}>
+                      <article key=${msg.id} class="kp-msg" data-role=${msg.role} data-delivery-state=${msg.deliveryState}>
                         <div class="kp-msg-head">
                           <span>
                             ${formatChatSpeakerLabel(
@@ -3841,7 +3870,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                           </span>
                           <div class="kp-pill-row">
                             ${timeLabel && html`<time class="kp-msg-time tnum">${timeLabel}</time>`}
-                            ${turnCacheHit && html`
+                            ${blockPrefs.cacheHit === 'shown' && turnCacheHit && html`
                               <button
                                 type="button"
                                 class="kp-pill kp-turn-cache-pill mono"
@@ -3865,10 +3894,45 @@ function KeeperChatView(props: KeeperChatTabProps) {
                                 ${runtimeAttemptLabel(msg.runtimeAttempt)}
                               </span>
                             `}
-                            ${msg.deliveryState && html`
+                            ${deliveryLabel && html`
                               <span class="kp-pill" data-tone=${deliveryBadgeTone(msg.deliveryState)}>
-                                ${msg.deliveryState}
+                                ${deliveryLabel}
                               </span>
+                            `}
+                            ${canOpenReplyEvidence && html`
+                              <button
+                                type="button"
+                                class="kp-reply-evidence-trigger"
+                                data-testid="chat-reply-evidence"
+                                ref=${isEvidenceOpen ? replyEvidenceTrigger : undefined}
+                                aria-expanded=${isEvidenceOpen}
+                                aria-controls=${isEvidenceOpen ? replyEvidenceId : undefined}
+                                onClick=${() => {
+                                  if (isEvidenceOpen) {
+                                    closeReplyEvidence()
+                                    return
+                                  }
+                                  const turnRef = msg.turnRef ?? null
+                                  const operationId = msg.replyOperationId ?? msg.operationId
+                                  let target: ReplyEvidenceTarget = { kind: 'turn', turnRef }
+                                  if (msg.deliveryProvenance?.transcript_slot.kind === 'terminal_result') {
+                                    target = { kind: 'reply', replyId: msg.id, turnRef }
+                                  } else if (msg.deliveryProvenance === undefined && operationId !== undefined) {
+                                    target = { kind: 'pending', operationId, turnRef }
+                                  }
+                                  closeCompanion()
+                                  setReplyEvidence({
+                                    keeperName: keeper.name,
+                                    epoch: discordEpoch,
+                                    messageId: msg.id,
+                                    target,
+                                    preview: summarizeCompact(blocks.bodyText, 200),
+                                    time: chatInstant(msg.ts),
+                                  })
+                                }}
+                              >
+                                답변의 근거
+                              </button>
                             `}
                             ${discordOperator && msg.discordReplyOrigin && html`
                               <button type="button" class="btn-ghost"
@@ -4002,43 +4066,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
                             />
                           `
                         })()}
-                        ${canOpenReplyEvidence && html`
-                          <div class="kp-reply-evidence-actions">
-                            <button
-                              type="button"
-                              class="kp-reply-evidence-trigger"
-                              data-testid="chat-reply-evidence"
-                              ref=${isEvidenceOpen ? replyEvidenceTrigger : undefined}
-                              aria-expanded=${isEvidenceOpen}
-                              aria-controls=${isEvidenceOpen ? replyEvidenceId : undefined}
-                              onClick=${() => {
-                                if (isEvidenceOpen) {
-                                  closeReplyEvidence()
-                                  return
-                                }
-                                const turnRef = msg.turnRef ?? null
-                                const operationId = msg.replyOperationId ?? msg.operationId
-                                let target: ReplyEvidenceTarget = { kind: 'turn', turnRef }
-                                if (msg.deliveryProvenance?.transcript_slot.kind === 'terminal_result') {
-                                  target = { kind: 'reply', replyId: msg.id, turnRef }
-                                } else if (msg.deliveryProvenance === undefined && operationId !== undefined) {
-                                  target = { kind: 'pending', operationId, turnRef }
-                                }
-                                closeCompanion()
-                                setReplyEvidence({
-                                  keeperName: keeper.name,
-                                  epoch: discordEpoch,
-                                  messageId: msg.id,
-                                  target,
-                                  preview: summarizeCompact(blocks.bodyText, 200),
-                                  time: chatInstant(msg.ts),
-                                })
-                              }}
-                            >
-                              답변의 근거
-                            </button>
-                          </div>
-                        `}
                         ${msg.providerRetry && html`
                           <div class="kp-stream-notice" data-kind="retry" role="status">
                             ${providerRetryLabel(msg.providerRetry)}
@@ -4071,10 +4098,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 <div class="kp-msg-head">
                   <div class="kp-pill-row">
                     <span class="kp-pill" data-tone="brass" title=${effectivePreview?.status_text || undefined}>${liveTurnLaneLabel}</span>
-                    ${activeTurn?.turn_ref && html`<span class="kp-pill">${activeTurn.turn_ref}</span>`}
-                  </div>
-                  <div class="kp-pill-row">
-                    ${lastObserved && html`<span class="kp-pill">마지막 관측 ${lastObserved}</span>`}
                   </div>
                 </div>
                 <div class="kp-hierarchy-rail">
@@ -4082,9 +4105,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
                     <div class="kp-pill-row">
                       <span class="kp-pill" data-tone="info">${lastToolPill}</span>
                     </div>
-                  `}
-                  ${openWork === null && effectivePreview?.status_text && html`
-                    <div class="kp-live-turn-status">${effectivePreview.status_text}</div>
                   `}
                   ${cardDoing && html`
                     <div class="kp-live-turn-status" data-testid="chat-turn-doing" data-tone=${cardDoing.tone}>${cardDoing.phrase}</div>
@@ -4094,14 +4114,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
                   `}
                   ${failureLine && html`
                     <div class="kp-live-turn-status" data-testid="chat-turn-failure" data-tone=${attemptFailed ? 'bad' : undefined}>${failureLine}</div>
-                  `}
-                  ${turnWorkContext && (turnWorkContext.start_reasons.length > 0 || turnWorkContext.task_id) && html`
-                    <div class="kp-live-turn-status" data-testid="chat-turn-work-context">
-                      ${turnWorkContext.start_reasons.length > 0
-                        && `시작 계기: ${turnWorkContext.start_reasons.map(startReasonLabel).join(' · ')}`}
-                      ${turnWorkContext.start_reasons.length > 0 && turnWorkContext.task_id && ' · '}
-                      ${turnWorkContext.task_id && `시작 시 Task: ${turnWorkContext.task_id}`}
-                    </div>
                   `}
                   ${effectivePreview?.text_tail && html`
                     <div class="kp-live-turn-tail">… ${effectivePreview.text_tail}</div>
@@ -4128,13 +4140,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
           <${KeeperWaitingStrip} inventory=${waitingInventory} nowUnix=${Date.now() / 1000} />
         `}
 
-        ${(queuedOps.length > 0 || !queue || queue.kind !== 'ready') && html`
+        ${(queuedOps.length > 0 || queue?.kind === 'error') && html`
           <${KeeperChatQueueStrip}
             key=${`${discordEpoch}:${keeper.name}`}
             keeperName=${keeper.name}
             queuedOps=${queuedOps}
             queueState=${!queue ? 'loading' : queue.kind}
-            refreshing=${queue?.kind === 'ready' && queue.refreshing === true}
+            refreshing=${(queue?.kind === 'ready' && queue.refreshing === true) || (queue?.kind === 'error' && queue.retrying === true)}
             mutating=${queueMutating}
             errorMessage=${queue?.kind === 'error' ? queue.message : undefined}
             mutationError=${queueMutationError}
@@ -4215,33 +4227,24 @@ function KeeperChatView(props: KeeperChatTabProps) {
           pickerRef=${openAttachmentPickerRef}
           onError=${(message: string) => setHistoryError(message)}
         >
-          ${(hasTurnObservation || lastWorked) && html`
+          ${hasTurnObservation && html`
             <div class="kp-turn-progress">
-              ${hasTurnObservation && html`
-                <div class="kp-turn-progress-active" data-tone=${liveTurnTone} data-live=${turnLive ? 'true' : 'false'}>
-                  ${turnAnimating && html`<span class="kp-live-dot" aria-hidden="true"></span>`}
-                  <span class="kp-turn-progress-line">
-                    <span role="status">
-                      <strong>${progressLabel}</strong>
-                      ${liveTurnDoing && (!turnLive || turnAnimating) && html`<span> · ${liveTurnDoing.phrase}</span>`}
-                    </span>
-                    ${liveTurnDoing && liveTurnDoing.sinceUnix !== null && turnAnimating && html`
-                      <span> · </span><${OpenWorkSince} sinceUnix=${liveTurnDoing.sinceUnix} />
-                    `}
-                    <span> · ${liveTurnLaneLabel}</span>
-                    ${turnStartedAt !== null && turnObservedAt !== undefined && html`
-                      <span> </span><${KeeperTurnElapsed} key=${activeTurn?.owner_key ?? activeTurn?.turn_ref ?? activeTurn?.started_at_unix} startedAt=${turnStartedAt} observedAt=${turnObservedAt} live=${turnAnimating} />
-                    `}
+              <div class="kp-turn-progress-active" data-tone=${liveTurnTone} data-live=${turnLive ? 'true' : 'false'}>
+                ${turnAnimating && html`<span class="kp-live-dot" aria-hidden="true"></span>`}
+                <span class="kp-turn-progress-line">
+                  <span role="status">
+                    <strong>${progressLabel}</strong>
+                    ${liveTurnDoing && (!turnLive || turnAnimating) && html`<span> · ${liveTurnDoing.phrase}</span>`}
                   </span>
-                </div>
-              `}
-              ${lastWorked && workedAt && html`
-                <span class="kp-turn-worked" role="status">
-                  <span aria-hidden="true">✓ </span><strong>Worked</strong>
-                  ${` · ${formatElapsedCompact(lastWorked.elapsedMs / 1000)} · 최근 성공 `}
-                  <time datetime=${workedAt.toISOString()} title=${workedAt.toLocaleString()}>${formatChatTime(lastWorked.atUnix)}</time>
+                  ${liveTurnDoing && liveTurnDoing.sinceUnix !== null && turnAnimating && html`
+                    <span> · </span><${OpenWorkSince} sinceUnix=${liveTurnDoing.sinceUnix} />
+                  `}
+                  <span> · ${liveTurnLaneLabel}</span>
+                  ${turnStartedAt !== null && turnObservedAt !== undefined && html`
+                    <span> </span><${KeeperTurnElapsed} key=${activeTurn?.owner_key ?? activeTurn?.turn_ref ?? activeTurn?.started_at_unix} startedAt=${turnStartedAt} observedAt=${turnObservedAt} live=${turnAnimating} />
+                  `}
                 </span>
-              `}
+              </div>
             </div>
           `}
 
@@ -4249,7 +4252,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             ref=${composerRef}
             class="kp-textarea"
             rows=${3}
-            placeholder=${`${keeper.name}에게 메시지 전송 (Enter: Queue · ⌘↵: Steer · ${canAttach ? '이미지 붙여넣기/드롭 · ' : ''}/btw <질문>)`}
+            placeholder=${`${keeper.name}에게 메시지 입력…`}
             aria-label="Keeper 채팅 입력"
             value=${draft}
             onInput=${(e: Event) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}

@@ -59,6 +59,8 @@ describe('KeeperChatQueueStrip (Option A + Pattern Atlas)', () => {
     `)
 
     const strip = view.getByTestId('chat-queue-strip')
+    expect(strip.getAttribute('data-expanded')).toBe('false')
+    fireEvent.click(view.getByTestId('chat-queue-toggle'))
     expect(strip.getAttribute('data-expanded')).toBe('true')
     expect(view.getAllByTestId('chat-queue-item')).toHaveLength(2)
 
@@ -147,8 +149,10 @@ describe('KeeperChatQueueStrip (Option A + Pattern Atlas)', () => {
     `)
 
     const strip = view.getByTestId('chat-queue-strip')
-    expect(strip.getAttribute('data-expanded')).toBe('true')
+    expect(strip.getAttribute('data-expanded')).toBe('false')
     expect(strip.textContent).toContain('최장 1m')
+    fireEvent.click(view.getByTestId('chat-queue-toggle'))
+    expect(strip.getAttribute('data-expanded')).toBe('true')
 
     // Draining the queue clears data-expanded synchronously on render
     view.rerender(html`
@@ -187,6 +191,7 @@ describe('KeeperChatQueueStrip (Option A + Pattern Atlas)', () => {
     `)
 
     expect(view.getByText('이전에 조회한 대기열입니다.')).toBeTruthy()
+    fireEvent.click(view.getByTestId('chat-queue-toggle'))
     expect(view.getByRole('button', { name: '지금 실행' }).hasAttribute('disabled')).toBe(true)
     expect(view.getByRole('button', { name: '취소' }).hasAttribute('disabled')).toBe(true)
   })
@@ -210,6 +215,8 @@ describe('KeeperChatQueueStrip (Option A + Pattern Atlas)', () => {
       />
     `)
 
+    // Expand the default-collapsed strip before checking item rows & detail drawer stability
+    fireEvent.click(view.getByTestId('chat-queue-toggle'))
     // Whitespace-only message falls back to operationId cleanly
     expect(view.getAllByTestId('chat-queue-item')[0]!.textContent).toContain(ops3[0]!.operationId)
     // Mutation error renders inline with role="alert" and mutating disables row buttons

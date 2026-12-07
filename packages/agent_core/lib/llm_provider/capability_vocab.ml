@@ -886,8 +886,6 @@ let media_carrier_table =
   ]
 ;;
 
-let media_carrier_values = List.map fst media_carrier_table
-
 let media_carrier_of_string raw =
   match normalize raw with
   | "" -> None
@@ -909,8 +907,6 @@ let tool_result_media_mode_table =
   ]
 ;;
 
-let tool_result_media_mode_values = List.map fst tool_result_media_mode_table
-
 let tool_result_media_mode_of_string raw =
   match normalize raw with
   | "" -> None
@@ -930,8 +926,6 @@ let images_api_dialect_table =
   ; "gemini_imagen_predict", Gemini_imagen_predict
   ]
 ;;
-
-let images_api_dialect_values = List.map fst images_api_dialect_table
 
 let images_api_dialect_of_string raw =
   match normalize raw with

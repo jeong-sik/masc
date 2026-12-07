@@ -266,10 +266,6 @@ let dashboard_gate_http_payload request ~base_path : Dashboard_cache.cached_payl
     cache_key ~ttl:dashboard_projection_cache_ttl_s compute
 ;;
 
-let dashboard_gate_http_json request ~base_path : Yojson.Safe.t =
-  (dashboard_gate_http_payload request ~base_path).json
-;;
-
 (** Read the optional [?window=<minutes>] query param.
     Defaults to 60 minutes; clamped to [5..1440]. *)
 let dashboard_gate_tool_events_http_json request ~base_path : Yojson.Safe.t =
@@ -780,10 +776,6 @@ let install_goal_projection_observer () =
   Atomic.set Workspace_hooks.on_goal_projection_mutation_fn (fun ~base_path ->
     Server_dashboard_http_core_cache.invalidate_planning_projections ~base_path ();
     Goal_projection_broadcast.changed ())
-;;
-
-let dashboard_goals_tree_http_json ~(config : Workspace.config) : Yojson.Safe.t =
-  Dashboard_goals.dashboard_goals_tree_json ~config
 ;;
 
 let goals_view_scope scope = function

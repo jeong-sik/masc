@@ -79,18 +79,6 @@ val invalid_query : string -> Httpun.Status.t * Yojson.Safe.t
 (** How the byte routes answer an [Error] of {!parse_fetch_query}: 400
     [invalid_query] with that reason. *)
 
-val serve_stored :
-  delivery:delivery ->
-  store:Attachment_store.t ->
-  meta:Attachment_store.meta ->
-  Httpun.Request.t ->
-  Http_reqd.t ->
-  unit
-(** The stored bytes of [meta] for a caller the route has already admitted for
-    this attachment, with its media type, [ETag], conditional [304] and byte
-    [Range] as the single-user route answers them. Query parameters are not
-    read: no thumbnail, poster or format change is made. *)
-
 val upload_permission : Masc_domain.permission
 val read_permission : Masc_domain.permission
 

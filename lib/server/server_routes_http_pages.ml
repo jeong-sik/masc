@@ -540,9 +540,6 @@ let get_server_state_result () =
   | Some s -> Ok s
   | None -> Error "server state not initialized"
 
-let server_state_error_json message =
-  Yojson.Safe.to_string (`Assoc [ ("error", `String message) ])
-
 (* The nonce lets the playground's boot script run, so
    it comes from the CSPRNG draw every server page uses ({!Csp_nonce}). *)
 let handle_get_graphql_playground _request reqd =

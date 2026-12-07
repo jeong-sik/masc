@@ -130,10 +130,6 @@ type memo
 
 val create_memo : unit -> memo
 
-(** Encoded byte count of the messages [memo] currently holds, or [0] when
-    empty. *)
-val memo_encoded_bytes : memo -> int
-
 (** What a load or a save knows about the head it read or wrote: that head's
     content digest, the chain over its messages and, one per position, the
     messages the caller holds for it. {!load_proven} makes one for the messages it returns, and a plan for

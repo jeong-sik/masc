@@ -30,29 +30,12 @@ val list_with_authors : base_path:string -> (listing, error) result
     or establish current editor presence. *)
 val read : base_path:string -> id:string -> revision:int option ->
   (Published_artifact.t * Published_artifact.revision * string, error) result
-val latest_revisions : base_path:string -> ids:string list ->
-  ((string * (Published_artifact.revision, error) result) list, error) result
-(** The latest revision of each of [ids], in their order, reading the metadata
-    of those artifacts only and no revision body. [Error] when the artifact
-    directory cannot be read. Each result is [Missing] for an id no artifact
-    has, and every id is [Missing] when the directory does not exist. *)
 val exists : base_path:string -> id:string -> (bool, error) result
 (** [Ok true] iff [id] is a valid artifact id whose metadata file exists and
     decodes cleanly under [<base_path>/.masc/published_artifacts]. Returns
     [Ok false] when [id] is invalid or absent, and [Error] on read or decode
     failure so callers (such as {!Wiki_lint}) do not misreport an unreadable
     artifact as missing. Does not read revision body blobs. *)
-val with_latest_locked : base_path:string -> id:string -> expected_revision:int ->
-  f:(Published_artifact.revision -> string -> 'a) -> ('a, error) result
-(** Acquire the same per-artifact lock as [publish], then read and validate the
-    current revision and its exact source before calling [f]. The callback is
-    not called if the current revision differs from [expected_revision]. Its
-    value is preserved if lock release reports an error; exceptions, including
-    cancellation, are propagated after release. The callback runs in a system
-    thread and must use blocking operations only, without Eio effects; it must
-    not publish or acquire this artifact's publication lock recursively. This only locks
-    the publication: callers coordinating another store must also use that
-    store's own concurrency boundary. *)
 val is_shared : base_path:string -> id:string -> (bool, error) result
 val set_shared : base_path:string -> id:string -> shared:bool -> (bool, error) result
 

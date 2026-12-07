@@ -314,9 +314,6 @@ val not_initialized_status : [ `Service_unavailable ]
 val not_initialized_headers : (string * string) list
 (** A short HTTP retry hint for an otherwise healthy listener. *)
 
-val not_initialized_response : string -> string
-(** JSON body returned with {!not_initialized_status} while the server warms up. *)
-
 type read_workspace_precondition = Workspace_read_unbound | Workspace_read_matched
 
 val validate_read_workspace_precondition :

@@ -151,22 +151,8 @@ let build_focus_command payload =
          | None -> ());
         Some (String.concat "; " (List.rev !parts))
 
-(** Escape string for AppleScript *)
-let escape_applescript s =
-  let buf = Buffer.create (String.length s * 2) in
-  String.iter (fun c ->
-    match c with
-    | '"' -> Buffer.add_string buf "\\\""
-    | '\\' -> Buffer.add_string buf "\\\\"
-    | '\n' | '\r' -> Buffer.add_char buf ' '
-    | c when Char.code c < 0x20 -> Buffer.add_char buf ' '
-    | _ -> Buffer.add_char buf c
-  ) s;
-  Buffer.contents buf
-
-(** Remove control characters from text passed as an argv value. Unlike
-    [escape_applescript], this does not quote characters: argv values are
-    already outside AppleScript source and must arrive unchanged. *)
+(** Remove control characters from text passed as an argv value without quoting:
+    argv values stay outside AppleScript source and must arrive unchanged. *)
 let sanitize_notification_text s =
   let buf = Buffer.create (String.length s) in
   String.iter (fun c ->
@@ -177,26 +163,9 @@ let sanitize_notification_text s =
   ) s;
   Buffer.contents buf
 
-(** Agent emoji mapping for visual distinction.
-    The table starts with only ["system"]; operator code registers
-    per-agent emoji via {!register_agent_emoji} during init. The
-    server holds no closed roster of MCP client names. *)
-let agent_emoji_table : (string, string) Hashtbl.t =
-  let t = Hashtbl.create 8 in
-  Hashtbl.replace t "system" "⚙️";
-  t
-
-(** Register an agent-name → emoji mapping at startup.
-    Call this from your provider adapter's init hook to extend the table
-    without touching notify.ml. *)
-let register_agent_emoji name emoji =
-  Hashtbl.replace agent_emoji_table name emoji
-
-(** Read-only lookup. Returns "🤖" for unknown agents. *)
+(** Read-only lookup. Returns ["⚙️"] for ["system"] and ["🤖"] otherwise. *)
 let agent_emoji name =
-  match Hashtbl.find_opt agent_emoji_table name with
-  | Some emoji -> emoji
-  | None -> "🤖"
+  if String.equal name "system" then "⚙️" else "🤖"
 
 (** Send notification via terminal-notifier (preferred) *)
 let send_via_terminal_notifier ~title ~subtitle ~message ~sound ~focus_cmd =

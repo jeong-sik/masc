@@ -17,13 +17,6 @@ let operator_snapshot_recent_completed_limit () =
 
 let safe_member = Safe_ops.safe_member
 
-let keeper_tail_lines_or_empty ~site path ~max_bytes ~max_lines =
-  match Keeper_memory_recall.read_file_tail_lines_result path ~max_bytes ~max_lines with
-  | Ok lines -> lines
-  | Error exn_class ->
-      Keeper_memory_recall.record_memory_recall_read_error ~site path exn_class;
-      []
-
 (* Lift the silent [| _ -> default] catch-all through
    [Json_field.{list,string,assoc} |> to_option] so a Wrong_shape
    payload disappears with the same default (preserving caller

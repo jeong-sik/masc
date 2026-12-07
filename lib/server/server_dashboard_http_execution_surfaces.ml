@@ -2281,17 +2281,6 @@ let dashboard_execution_trust_http_prepared ~state ~sw ~clock request =
     prepared
 ;;
 
-let dashboard_transport_health_http_json ~state:_ =
-  (* An explicit HTTP read observes current mirror/delivery costs too. Keep
-     its formatting cell local: a manual sample must not overwrite or signal
-     the asynchronous source worker's publication. *)
-  let json = Transport_metrics.transport_health_json () in
-  let response = Server_dashboard_http_cache.create_cached_surface json in
-  Server_dashboard_http_cache.mark_cached_surface_success response json;
-  Server_dashboard_http_cache.cached_surface_json response
-  |> with_transport_health_metadata ~source:"live_read"
-;;
-
 type cached_transport_health_http = {
   th_raw : Yojson.Safe.t;
   th_built_at : float;

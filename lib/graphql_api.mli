@@ -2,9 +2,9 @@
     (RFC a-client-asks-by-name-and-the-shape-is-written-once, Stage 1).
 
     Exposes a single schema rooted at [Query] with Relay [Node] / [node(id:)],
-    [planning : PlanningResult!], and [goals : GoalsResult!], built with
-    closed-sum enums and unions (no payload-carrying enum types, no flat status
-    strings).
+    [planning : PlanningResult!], [goals : GoalsResult!], and
+    [keeperGroups : KeeperGroupsSnapshot!], built with closed-sum enums and
+    unions (no payload-carrying enum types, no flat status strings).
 
     SDL output ({!sdl}) and pre-execution document validation
     ({!validate_document}) derive directly from the schema's own [__schema]

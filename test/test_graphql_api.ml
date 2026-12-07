@@ -44,6 +44,14 @@ let id_or_fail label = function
   | Error (err : Authz_id.error) ->
       Alcotest.failf "%s: %s" label (Authz_id.error_to_string err)
 
+let rec mkdir_p path =
+  if path = "" || path = "/" || path = "." then ()
+  else if Sys.file_exists path then ()
+  else begin
+    mkdir_p (Filename.dirname path);
+    try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
 let write_raw path content =
   Out_channel.with_open_bin path (fun oc -> output_string oc content)
 
@@ -471,6 +479,16 @@ let test_permission_set_narrowing_denies_reads () =
   Alcotest.(check bool)
     "narrowed worker gets goals error" true
     (List.length goals_errors >= 1);
+  let denied_keeper_groups =
+    exec_ok ~config ~caller:narrowed_caller
+      "{ keeperGroups { configuredKeeperNames } }"
+  in
+  let keeper_groups_errors =
+    denied_keeper_groups |> member "errors" |> to_list
+  in
+  Alcotest.(check bool)
+    "narrowed worker gets keeperGroups error" true
+    (List.length keeper_groups_errors >= 1);
   let gid = Graphql_api.encode_global_id ~type_name:"Goal" "missing-goal" in
   let denied_node =
     exec_ok ~config ~caller:narrowed_caller
@@ -482,7 +500,7 @@ let test_permission_set_narrowing_denies_reads () =
     "narrowed worker gets node(id:) error" true
     (List.length node_errors >= 1);
   Alcotest.(check bool)
-    "field_permissions declares planning, goals, and node" true
+    "field_permissions declares planning, goals, keeperGroups, and node" true
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "planning" && perm = Masc_domain.CanReadState)
@@ -490,6 +508,12 @@ let test_permission_set_narrowing_denies_reads () =
      && List.exists
           (fun (parent, field, perm) ->
             parent = "Query" && field = "goals" && perm = Masc_domain.CanReadState)
+          Graphql_api.field_permissions
+     && List.exists
+          (fun (parent, field, perm) ->
+            parent = "Query"
+            && field = "keeperGroups"
+            && perm = Masc_domain.CanReadState)
           Graphql_api.field_permissions
      && List.exists
           (fun (parent, field, perm) ->
@@ -511,6 +535,8 @@ let test_pre_execution_validation_and_mutation_gate () =
   in
   assert_bad_request "unknown field inside empty goals list"
     "{ planning { ... on PlanningSnapshot { goals { bogusField } } } }";
+  assert_bad_request "unknown field inside empty keeperGroups list"
+    "{ keeperGroups { groups { bogusField } } }";
   assert_bad_request "unknown field inside unvisited union branch"
     "{ planning { ... on GoalStoreUnavailable { bogusField } } }";
   assert_bad_request "mutation disallowed on GET" ~allow_mutations:false
@@ -788,6 +814,111 @@ let test_goals_player_denied_worker_allowed () =
   Alcotest.(check bool) "player denied on Query.goals" true
     (List.length errs >= 1)
 
+(* 12. Query.keeperGroups normalizes and sorts groups (null last), preserves
+       literal names like "General"/"ungrouped", includes declarations missing
+       instructions, retains unreadable names in configuredKeeperNames, and
+       reflects deletion immediately. *)
+let test_keeper_groups_snapshot_semantics () =
+  with_workspace @@ fun ~base_path ~config ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p keepers_dir;
+  let query =
+    "{ keeperGroups { groups { name keepers } configuredKeeperNames } }"
+  in
+  let open Yojson.Safe.Util in
+  let read_snapshot () =
+    exec_ok ~config ~allow_mutations:false query
+    |> member "data" |> member "keeperGroups"
+  in
+  let decode_groups snap =
+    snap |> member "groups" |> to_list
+    |> List.map (fun row ->
+           ( row |> member "name" |> to_string_option
+           , row |> member "keepers" |> to_list |> List.map to_string ))
+  in
+  let decode_names snap =
+    snap |> member "configuredKeeperNames" |> to_list |> List.map to_string
+  in
+  let empty = read_snapshot () in
+  Alcotest.(check (list (pair (option string) (list string))))
+    "empty groups" [] (decode_groups empty);
+  Alcotest.(check (list string))
+    "empty configuredKeeperNames" [] (decode_names empty);
+  let write_keeper file content =
+    write_raw (Filename.concat keepers_dir file) content
+  in
+  write_keeper "keeper-z.toml"
+    "[keeper]\nname = \"keeper-z\"\ngroup = \"  zeta  \"\ninstructions = \"hi\"\n";
+  write_keeper "keeper-a2.toml"
+    "[keeper]\nname = \"keeper-a2\"\ngroup = \"alpha\"\ninstructions = \"hi\"\n";
+  write_keeper "keeper-a1.toml"
+    "[keeper]\nname = \"keeper-a1\"\ngroup = \"alpha\"\n";
+  write_keeper "keeper-general.toml"
+    "[keeper]\nname = \"keeper-general\"\ngroup = \"General\"\n";
+  write_keeper "keeper-explicit.toml"
+    "[keeper]\nname = \"keeper-explicit\"\ngroup = \"ungrouped\"\n";
+  write_keeper "keeper-blank.toml"
+    "[keeper]\nname = \"keeper-blank\"\ngroup = \"   \"\n";
+  write_keeper "keeper-none.toml"
+    "[keeper]\nname = \"keeper-none\"\n";
+  write_keeper "unreadable.toml" "[keeper\n";
+  let populated = read_snapshot () in
+  Alcotest.(check (list (pair (option string) (list string))))
+    "sorted named groups with explicit null group last"
+    [ (Some "General", [ "keeper-general" ])
+    ; (Some "alpha", [ "keeper-a1"; "keeper-a2" ])
+    ; (Some "ungrouped", [ "keeper-explicit" ])
+    ; (Some "zeta", [ "keeper-z" ])
+    ; (None, [ "keeper-blank"; "keeper-none" ])
+    ]
+    (decode_groups populated);
+  Alcotest.(check (list string))
+    "configuredKeeperNames retains unreadable declaration"
+    [ "keeper-a1"
+    ; "keeper-a2"
+    ; "keeper-blank"
+    ; "keeper-explicit"
+    ; "keeper-general"
+    ; "keeper-none"
+    ; "keeper-z"
+    ; "unreadable"
+    ]
+    (decode_names populated);
+  Unix.unlink (Filename.concat keepers_dir "keeper-z.toml");
+  let after_delete = read_snapshot () in
+  Alcotest.(check bool)
+    "deleted keeper group disappears immediately" false
+    (List.exists
+       (fun (name, _) -> Option.equal String.equal name (Some "zeta"))
+       (decode_groups after_delete));
+  Alcotest.(check bool)
+    "deleted keeper name disappears immediately" false
+    (List.mem "keeper-z" (decode_names after_delete))
+
+(* 13. Multi-account RBAC: Player is denied on Query.keeperGroups while Worker is allowed. *)
+let test_keeper_groups_player_denied_worker_allowed () =
+  with_workspace @@ fun ~base_path ~config ->
+  mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let open Yojson.Safe.Util in
+  let ok_resp =
+    exec_ok ~config ~caller:worker
+      "{ keeperGroups { groups { name keepers } configuredKeeperNames } }"
+  in
+  Alcotest.(check (list string))
+    "worker allowed on Query.keeperGroups" []
+    (ok_resp |> member "data" |> member "keeperGroups"
+     |> member "configuredKeeperNames" |> to_list |> List.map to_string);
+  let denied =
+    exec_ok ~config ~caller:player
+      "{ keeperGroups { configuredKeeperNames } }"
+  in
+  let errs = denied |> member "errors" |> to_list in
+  Alcotest.(check bool)
+    "player denied on Query.keeperGroups" true
+    (List.length errs >= 1)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -811,11 +942,17 @@ let () =
         ; test_case "corrupt goals.json returns GoalStoreUnavailable on Query.goals"
             `Quick test_goals_store_unavailable
         ] )
+    ; ( "keeperGroups"
+      , [ test_case "grouping, trimming, null-last ordering, unreadable retention, delete visibility"
+            `Quick test_keeper_groups_snapshot_semantics
+        ] )
     ; ( "auth"
-      , [ test_case "permission set narrowing denies planning, goals, and node" `Quick
-            test_permission_set_narrowing_denies_reads
+      , [ test_case "permission set narrowing denies planning, goals, keeperGroups, and node"
+            `Quick test_permission_set_narrowing_denies_reads
         ; test_case "player denied and worker allowed on Query.goals" `Quick
             test_goals_player_denied_worker_allowed
+        ; test_case "player denied and worker allowed on Query.keeperGroups" `Quick
+            test_keeper_groups_player_denied_worker_allowed
         ] )
     ; ( "validation"
       , [ test_case "unknown fields, depth ceiling, mutation gate, bad variables"

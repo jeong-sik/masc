@@ -56,11 +56,14 @@ class RunLocalExecutableBindingTest(unittest.TestCase):
         tools = root / "tools"
         tools.mkdir()
         node = tools / "node"
+        # Real node cannot read a pnpm that is a shell launcher or a native
+        # binary, so this one refuses any script it is handed. A binding that
+        # runs pnpm through node fails here as it does on such a machine.
         node.write_text(
             "#!/bin/sh\n"
             'if [ "$1" = "--version" ]; then echo v26.3.0; '
             'elif [ "$1" = "-p" ]; then printf \'darwin\\narm64\\n\'; '
-            'else exec "$@"; fi\n'
+            "else echo 'SyntaxError: Invalid or unexpected token' >&2; exit 1; fi\n"
         )
         node.chmod(0o700)
         pnpm = tools / "pnpm"

@@ -118,8 +118,11 @@ if [ -n "$EXPECTED_PM_EXECUTABLE" ]; then
     echo "[dashboard] expected package-manager executable is unavailable." >&2
     exit 1
   fi
+  # A pnpm executable runs as it is; node cannot read a standalone launcher or
+  # pnpm 12's native bin. corepack is a node script. Same rule as
+  # package_manager_command in run-local-executable-binding.py.
   case "$EXPECTED_PM_KIND" in
-    pnpm) dashboard_pm=("$EXPECTED_NODE_EXECUTABLE" "$EXPECTED_PM_EXECUTABLE") ;;
+    pnpm) dashboard_pm=("$EXPECTED_PM_EXECUTABLE") ;;
     corepack) dashboard_pm=("$EXPECTED_NODE_EXECUTABLE" "$EXPECTED_PM_EXECUTABLE" pnpm) ;;
     *)
       echo "[dashboard] expected package-manager invocation kind is invalid." >&2

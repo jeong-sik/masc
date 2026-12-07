@@ -757,8 +757,8 @@ let row_key = Shared_types.Task_row_key.to_string
 let decode_task_status_fields kind obj =
   let k =
     match kind with
-    | "todo" | "claimed" | "in_progress" | "inprogress"
-    | "awaiting_verification" | "awaitingverification" | "done" | "cancelled" ->
+    | "todo" | "claimed" | "in_progress"
+    | "awaiting_verification" | "done" | "cancelled" ->
         kind
     | _ -> String.lowercase_ascii kind
   in
@@ -768,11 +768,11 @@ let decode_task_status_fields kind obj =
       let* assignee = required_string_field obj (row_key Assignee) in
       let* claimed_at = required_nonblank_string obj (row_key Claimed_at) in
       Ok (Claimed { assignee; claimed_at })
-  | "in_progress" | "inprogress" ->
+  | "in_progress" ->
       let* assignee = required_string_field obj (row_key Assignee) in
       let* started_at = required_nonblank_string obj (row_key Started_at) in
       Ok (InProgress { assignee; started_at })
-  | "awaiting_verification" | "awaitingverification" ->
+  | "awaiting_verification" ->
       let* assignee = required_string_field obj (row_key Assignee) in
       let* started_at = required_nonblank_string obj (row_key Started_at) in
       let* submitted_at = required_nonblank_string obj (row_key Submitted_at) in
@@ -792,36 +792,14 @@ let decode_task_status_fields kind obj =
       Ok (Cancelled { cancelled_by; cancelled_at; reason })
   | other -> Error (Printf.sprintf "unknown task_status %S" other)
 
-(* "task_status" and "kind" are spelled here: they belong to an older shape
-   that carried the status as its own object. The server's Task row has
-   neither, so [Shared_types.Task_row_key] does not list them. *)
 let decode_task_status json =
-  let ts_opt =
-    match json with
-    | `Assoc fields -> List.assoc_opt "task_status" fields
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-        None
-  in
-  match ts_opt with
-  | Some (`String kind) -> decode_task_status_fields kind json
-  | Some (`Assoc _ as obj) ->
-      let* kind =
-        if has_field obj "kind" then required_nonblank_string obj "kind"
-        else required_nonblank_string obj (row_key Status)
-      in
+  match required_member json (row_key Status) with
+  | Ok (`String kind) -> decode_task_status_fields kind json
+  | Ok (`Assoc _ as obj) ->
+      let* kind = required_nonblank_string obj "kind" in
       decode_task_status_fields kind obj
-  | Some (`List [ `String kind ]) -> decode_task_status_fields kind json
-  | Some (`List [ `String kind; (`Assoc _ as obj) ]) ->
-      decode_task_status_fields kind obj
-  | Some bad -> field_type_error "task_status" "a status string or object" bad
-  | None -> (
-      match required_member json (row_key Status) with
-      | Ok (`String kind) -> decode_task_status_fields kind json
-      | Ok (`Assoc _ as obj) ->
-          let* kind = required_nonblank_string obj "kind" in
-          decode_task_status_fields kind obj
-      | Ok bad -> field_type_error (row_key Status) "a task status" bad
-      | Error _ as err -> err)
+  | Ok bad -> field_type_error (row_key Status) "a task status" bad
+  | Error _ as err -> err
 
 let decode_task json =
   match json with
@@ -830,7 +808,6 @@ let decode_task json =
       let f_title = ref None in
       let f_description = ref None in
       let f_priority = ref None in
-      let f_task_status = ref None in
       let f_status = ref None in
       let f_goal_id = ref None in
       let f_created_at = ref None in
@@ -884,9 +861,7 @@ let decode_task json =
               | Detail_level
               | Description_revision ) ->
               ()
-          (* The status as its own object is not a row key: an older shape
-             [decode_task_status] still reads. *)
-          | None -> if String.equal k "task_status" then set_once f_task_status v)
+          | None -> ())
         fields;
       try
         let id = task_req_nonblank (row_key Id) !f_id in
@@ -896,9 +871,8 @@ let decode_task json =
         let decode_flat_status kind =
           let k =
             match kind with
-            | "todo" | "claimed" | "in_progress" | "inprogress"
-            | "awaiting_verification" | "awaitingverification" | "done"
-            | "cancelled" ->
+            | "todo" | "claimed" | "in_progress"
+            | "awaiting_verification" | "done" | "cancelled" ->
                 kind
             | _ -> String.lowercase_ascii kind
           in
@@ -908,11 +882,11 @@ let decode_task json =
               let assignee = task_req_str (row_key Assignee) !f_assignee in
               let claimed_at = task_req_nonblank (row_key Claimed_at) !f_claimed_at in
               Claimed { assignee; claimed_at }
-          | "in_progress" | "inprogress" ->
+          | "in_progress" ->
               let assignee = task_req_str (row_key Assignee) !f_assignee in
               let started_at = task_req_nonblank (row_key Started_at) !f_started_at in
               InProgress { assignee; started_at }
-          | "awaiting_verification" | "awaitingverification" ->
+          | "awaiting_verification" ->
               let assignee = task_req_str (row_key Assignee) !f_assignee in
               let started_at = task_req_nonblank (row_key Started_at) !f_started_at in
               let submitted_at =
@@ -941,22 +915,17 @@ let decode_task json =
               raise (Task_decode_err (Printf.sprintf "unknown task_status %S" other))
         in
         let status =
-          match !f_task_status with
+          match !f_status with
           | Some (`String kind) -> decode_flat_status kind
-          | Some (`List [ `String kind ]) -> decode_flat_status kind
-          | Some _ -> fail_task_result (decode_task_status json)
-          | None -> (
-              match !f_status with
-              | Some (`String kind) -> decode_flat_status kind
-              | Some (`Assoc _ as obj) ->
-                  let kind =
-                    fail_task_result (required_nonblank_string obj "kind")
-                  in
-                  fail_task_result (decode_task_status_fields kind obj)
-              | Some bad ->
-                  fail_task_result
-                    (field_type_error (row_key Status) "a task status" bad)
-              | None -> fail_task_result (missing_field (row_key Status)))
+          | Some (`Assoc _ as obj) ->
+              let kind =
+                fail_task_result (required_nonblank_string obj "kind")
+              in
+              fail_task_result (decode_task_status_fields kind obj)
+          | Some bad ->
+              fail_task_result
+                (field_type_error (row_key Status) "a task status" bad)
+          | None -> fail_task_result (missing_field (row_key Status))
         in
         let goal_id = task_opt_nonblank (row_key Goal_id) !f_goal_id in
         let goal_link =

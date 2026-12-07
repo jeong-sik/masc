@@ -48,13 +48,6 @@ type command_id =
   | Cmd_restart
   | Cmd_quit
 
-type category =
-  | Slash_navigation
-  | Slash_pickers
-  | Slash_interaction
-  | Slash_display
-  | Slash_session
-
 type tools_mode =
   | Tools_compact
   | Tools_results
@@ -160,6 +153,7 @@ type addon_action =
       answers_json : string;
     }
   | Addon_operator of { instance_id : string; args_json : string option }
+  | Addon_status of { instance_id : string; request_id : string }
 
 type browser_action =
   | Browser_scene of {
@@ -242,7 +236,6 @@ type spec = {
   name : string;
   arg_hint : Say.t option;
   description : Say.t;
-  category : category;
 }
 
 let command_id_rank = function
@@ -293,15 +286,6 @@ let command_id_rank = function
   | Cmd_page -> 44
 
 let equal_command_id a b = Int.equal (command_id_rank a) (command_id_rank b)
-
-let category_rank = function
-  | Slash_navigation -> 0
-  | Slash_pickers -> 1
-  | Slash_interaction -> 2
-  | Slash_display -> 3
-  | Slash_session -> 4
-
-let equal_category a b = Int.equal (category_rank a) (category_rank b)
 
 let tools_mode_rank = function
   | Tools_compact -> 0
@@ -524,6 +508,7 @@ let addon_action_rank = function
   | Addon_asks _ -> 9
   | Addon_ask_answer _ -> 10
   | Addon_operator _ -> 11
+  | Addon_status _ -> 12
 
 let equal_addon_action a b =
   if not (Int.equal (addon_action_rank a) (addon_action_rank b)) then false
@@ -558,6 +543,9 @@ let equal_addon_action a b =
     | Addon_operator x, Addon_operator y ->
         String.equal x.instance_id y.instance_id
         && Option.equal String.equal x.args_json y.args_json
+    | Addon_status x, Addon_status y ->
+        String.equal x.instance_id y.instance_id
+        && String.equal x.request_id y.request_id
     | ( Addon_attach _
       | Addon_detach _
       | Addon_observe _
@@ -569,7 +557,8 @@ let equal_addon_action a b =
       | Addon_slice _
       | Addon_asks _
       | Addon_ask_answer _
-      | Addon_operator _ ),
+      | Addon_operator _
+      | Addon_status _ ),
       _ ->
         false
 
@@ -791,8 +780,8 @@ let equal_parse_error a b =
     _ ->
       false
 
-let mk id name ?arg_hint ~ko ~en category =
-  { id; name; arg_hint; description = Say.make ~ko ~en; category }
+let mk id name ?arg_hint ~ko ~en () =
+  { id; name; arg_hint; description = Say.make ~ko ~en }
 
 (* The preset names [/theme] accepts, joined by [sep]. They come from
    [Theme.all_presets], so a new preset needs no edit here. *)
@@ -801,190 +790,175 @@ let theme_names ~sep =
 
 let all : spec list =
   [
-    mk Cmd_pulse "/pulse" ~ko:"펄스 대시보드 열기" ~en:"Jump to Pulse cockpit"
-      Slash_navigation;
+    mk Cmd_pulse "/pulse" ~ko:"펄스 대시보드 열기" ~en:"Jump to Pulse cockpit" ();
     mk Cmd_work "/work" ~ko:"작업(목표·태스크·승인·Candle) 열기"
-      ~en:"Jump to Work workspace" Slash_navigation;
+      ~en:"Jump to Work workspace" ();
     mk Cmd_knowledge "/knowledge" ~ko:"지식(보드·위키·기억 Diff) 열기"
-      ~en:"Jump to Knowledge workspace" Slash_navigation;
+      ~en:"Jump to Knowledge workspace" ();
     mk Cmd_keepers "/keepers" ~ko:"키퍼 플릿 및 라이브 채팅 열기"
-      ~en:"Jump to Keepers workspace" Slash_navigation;
+      ~en:"Jump to Keepers workspace" ();
     mk Cmd_runtime "/runtime" ~ko:"런타임(한도·효율·페일오버·도구) 열기"
-      ~en:"Jump to Runtime workspace" Slash_navigation;
+      ~en:"Jump to Runtime workspace" ();
     mk Cmd_infra "/infra" ~ko:"인프라(샌드박스·리포·로그) 열기"
-      ~en:"Jump to Infra workspace" Slash_navigation;
+      ~en:"Jump to Infra workspace" ();
     mk Cmd_keeper "/keeper"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
       ~ko:"키퍼 전환기 열기 또는 지정 키퍼로 바로 진입"
-      ~en:"Open Keeper switcher or jump to named keeper" Slash_pickers;
+      ~en:"Open Keeper switcher or jump to named keeper" ();
     mk Cmd_model "/model"
       ~arg_hint:(Say.make ~ko:"[레인]" ~en:"[lane]")
       ~ko:"런타임/모델 전환기 열기"
-      ~en:"Open Model/Runtime switcher" Slash_pickers;
+      ~en:"Open Model/Runtime switcher" ();
     mk Cmd_config "/config"
       ~arg_hint:(Say.make ~ko:"[검색어]" ~en:"[query]")
       ~ko:"7-탭 설정 오버레이 열기"
-      ~en:"Open 7-tab Settings overlay" Slash_pickers;
+      ~en:"Open 7-tab Settings overlay" ();
     mk Cmd_incidents "/incidents" ~ko:"과거 장애·진단 이력 서랍 열기"
-      ~en:"Open Historical Incidents drawer" Slash_pickers;
+      ~en:"Open Historical Incidents drawer" ();
     mk Cmd_jump "/jump" ~ko:"가장 긴급한 대기/차단 항목으로 점프"
-      ~en:"Teleport to highest-priority blocked item" Slash_interaction;
+      ~en:"Teleport to highest-priority blocked item" ();
     mk Cmd_voice "/voice" ~ko:"음성 입력(PTT) 토글"
-      ~en:"Toggle Voice Push-to-Talk" Slash_interaction;
+      ~en:"Toggle Voice Push-to-Talk" ();
     mk Cmd_attach "/attach"
       ~arg_hint:(Say.make ~ko:"<경로>" ~en:"<path>")
       ~ko:"로컬 이미지·문서(PDF·HWP·Office)·오디오·MIDI·비디오 파일 첨부"
-      ~en:"Attach a local image, document (PDF/HWP/Office), audio, MIDI, or video file"
-      Slash_interaction;
+      ~en:"Attach a local image, document (PDF/HWP/Office), audio, MIDI, or video file" ();
     mk Cmd_detach "/detach"
       ~arg_hint:(Say.make ~ko:"[번호|all]" ~en:"[index|all]")
       ~ko:"작성 중인 첨부 제거"
-      ~en:"Remove draft attachment(s)" Slash_interaction;
+      ~en:"Remove draft attachment(s)" ();
     mk Cmd_paste_image "/paste-image"
       ~ko:"클립보드 이미지 첨부 (Ctrl+V)"
-      ~en:"Attach image from system clipboard (Ctrl+V)" Slash_interaction;
+      ~en:"Attach image from system clipboard (Ctrl+V)" ();
     mk Cmd_play "/play"
       ~arg_hint:(Say.make ~ko:"[번호|ID|경로]" ~en:"[index|att_id|path]")
       ~ko:"채팅 오디오·MIDI·비디오 첨부 또는 로컬 파일 재생"
-      ~en:"Play latest chat audio/MIDI/video attachment or local media file"
-      Slash_interaction;
+      ~en:"Play latest chat audio/MIDI/video attachment or local media file" ();
     mk Cmd_stop "/stop"
       ~ko:"재생 중인 오디오·MIDI 중지"
-      ~en:"Stop active audio/MIDI playback" Slash_interaction;
+      ~en:"Stop active audio/MIDI playback" ();
     mk Cmd_page "/page"
       ~arg_hint:(Say.make ~ko:"<쪽> [번호|ID|파일명]" ~en:"<page> [index|att_id|name]")
       ~ko:"채팅 문서 미리보기 페이지 전환"
-      ~en:"Switch rendered page of a chat document preview"
-      Slash_interaction;
+      ~en:"Switch rendered page of a chat document preview" ();
     mk Cmd_music "/music"
       ~arg_hint:(Say.make ~ko:"[open|midi <경로>]" ~en:"[open|midi <path>]")
       ~ko:"이 워크스페이스의 Music Studio 레인에서 프로젝트나 악보 열기"
-      ~en:"Open the workspace Music Studio Lane, a score or MIDI file"
-      Slash_interaction;
+      ~en:"Open the workspace Music Studio Lane, a score or MIDI file" ();
     mk Cmd_discord_reply "/discord-reply"
       ~ko:"키퍼 채팅에서 Discord 원본을 골라 답장"
-      ~en:"Select a Discord message in Keeper chat and reply" Slash_interaction;
+      ~en:"Select a Discord message in Keeper chat and reply" ();
     mk Cmd_btw "/btw"
       ~arg_hint:(Say.make ~ko:"<질문>" ~en:"<question>")
       ~ko:"현재 대화 흐름을 깨지 않는 일회성 사이드 질문"
-      ~en:"Ask an ephemeral side-query without polluting thread" Slash_interaction;
+      ~en:"Ask an ephemeral side-query without polluting thread" ();
     mk Cmd_wake "/wake"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
       ~ko:"키퍼 깨우기 · 온라인 전환 · 일시정지 해제"
-      ~en:"Wake, bring online, or resume a keeper" Slash_interaction;
+      ~en:"Wake, bring online, or resume a keeper" ();
     mk Cmd_up "/up"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
       ~ko:"키퍼 온라인 부팅 (/boot 별칭 · 일시정지 시 자동 재개)"
-      ~en:"Bring keeper online (alias /boot; auto-resumes if paused)"
-      Slash_interaction;
+      ~en:"Bring keeper online (alias /boot; auto-resumes if paused)" ();
     mk Cmd_resume "/resume"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
       ~ko:"일시정지·중지된 키퍼 재개"
-      ~en:"Resume a paused or stopped keeper" Slash_interaction;
+      ~en:"Resume a paused or stopped keeper" ();
     mk Cmd_pause "/pause"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
       ~ko:"키퍼 일시정지"
-      ~en:"Pause a keeper" Slash_interaction;
+      ~en:"Pause a keeper" ();
     mk Cmd_down "/down"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
       ~ko:"키퍼 중지 (오프라인)"
-      ~en:"Shut down a keeper (offline)" Slash_interaction;
+      ~en:"Shut down a keeper (offline)" ();
     mk Cmd_queue "/queue" ~ko:"키퍼 큐 서랍 열기"
-      ~en:"Open Keeper Queue drawer" Slash_interaction;
+      ~en:"Open Keeper Queue drawer" ();
     mk Cmd_context "/context" ~ko:"키퍼 컨텍스트 윈도우 및 캐시 서랍 열기"
-      ~en:"Open Keeper Context & Cache drawer" Slash_display;
+      ~en:"Open Keeper Context & Cache drawer" ();
     mk Cmd_ctl "/ctl"
       ~arg_hint:
         (Say.make
            ~ko:"<boot|up|shutdown|pause|resume|wakeup|reset|clear|checkpoints|purge-preview|purge-apply|delete-history|note|run-next> [대상]"
            ~en:"<boot|up|shutdown|pause|resume|wakeup|reset|clear|checkpoints|purge-preview|purge-apply|delete-history|note|run-next> [target]")
       ~ko:"키퍼 수명주기·체크포인트·운영자 노트·우선실행 제어"
-      ~en:"Keeper lifecycle, checkpoints, operator note, and run-next control"
-      Slash_interaction;
+      ~en:"Keeper lifecycle, checkpoints, operator note, and run-next control" ();
     mk Cmd_gate "/gate"
       ~arg_hint:
         (Say.make
            ~ko:"<mode|external-mode|del-rule|approve-always|retry|keeper-mode|ack-uncertain|restore-late> ..."
            ~en:"<mode|external-mode|del-rule|approve-always|retry|keeper-mode|ack-uncertain|restore-late> ...")
       ~ko:"HITL 게이트 모드·규칙·재시도·키퍼 승인모드·지연승인 복구"
-      ~en:"HITL gate mode, always-approve rules, retry, keeper approval mode & recovery"
-      Slash_interaction;
+      ~en:"HITL gate mode, always-approve rules, retry, keeper approval mode & recovery" ();
     mk Cmd_exec "/exec"
       ~arg_hint:
         (Say.make ~ko:"<tool_name> [json_args]" ~en:"<tool_name> [json_args]")
       ~ko:"MCP 도구 대화형 실행 (POST /mcp tools/call)"
-      ~en:"Execute MCP tool interactively via POST /mcp tools/call"
-      Slash_interaction;
+      ~en:"Execute MCP tool interactively via POST /mcp tools/call" ();
     mk Cmd_skill "/skill"
       ~arg_hint:
         (Say.make ~ko:"<refresh|new|read|edit|delete> [ref]"
            ~en:"<refresh|new|read|edit|delete> [ref]")
       ~ko:"스킬 카탈로그 새로고침 · 생성 · 열람 · 편집 · 삭제"
-      ~en:"Refresh, create, read, edit, or delete Skill packages"
-      Slash_interaction;
+      ~en:"Refresh, create, read, edit, or delete Skill packages" ();
     mk Cmd_prompt "/prompt"
       ~arg_hint:
         (Say.make ~ko:"<set|clear|param-set|param-clear> <key> [value]"
            ~en:"<set|clear|param-set|param-clear> <key> [value]")
       ~ko:"프롬프트 오버라이드 및 런타임 파라미터 설정/해제"
-      ~en:"Override/clear prompts and set/clear runtime parameters"
-      Slash_interaction;
+      ~en:"Override/clear prompts and set/clear runtime parameters" ();
     mk Cmd_preset "/preset"
       ~arg_hint:
         (Say.make ~ko:"<list|show|save|create|restore|delete> [name]"
            ~en:"<list|show|save|create|restore|delete> [name]")
       ~ko:"프롬프트 프리셋 조회 · 저장 · 생성 · 복원 · 삭제"
-      ~en:"List, inspect, save, create, restore, or delete prompt presets"
-      Slash_interaction;
+      ~en:"List, inspect, save, create, restore, or delete prompt presets" ();
     mk Cmd_lane "/lane"
       ~arg_hint:
         (Say.make
            ~ko:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview|concurrency> ..."
            ~en:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview|concurrency> ...")
       ~ko:"런타임 페일오버·Exact 레인 CRUD/재정렬, 실행 드릴다운, 격리 복구"
-      ~en:"Failover/Exact lane CRUD & reorder, run drill-down, quarantine recovery"
-      Slash_interaction;
+      ~en:"Failover/Exact lane CRUD & reorder, run drill-down, quarantine recovery" ();
     mk Cmd_addon "/addon"
       ~arg_hint:
         (Say.make
-           ~ko:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator> ..."
-           ~en:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator> ...")
+           ~ko:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status> ..."
+           ~en:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status> ...")
       ~ko:"레인 애드온 운영 제어 (attach/detach/observe/act/선언/질문 응답)"
-      ~en:"Lane Add-ons operator control (attach, detach, observe, act, decl, asks)"
-      Slash_interaction;
+      ~en:"Lane Add-ons operator control (attach, detach, observe, act, decl, asks)" ();
     mk Cmd_browser "/browser"
       ~arg_hint:
         (Say.make ~ko:"<scene|screenshot|interact|command> ..."
            ~en:"<scene|screenshot|interact|command> ...")
       ~ko:"브라우저 레인 제어 (장면 조회 · 스크린샷 · 인터랙션 · 명령)"
-      ~en:"Browser lane control (scene, screenshot, interact, command)"
-      Slash_interaction;
+      ~en:"Browser lane control (scene, screenshot, interact, command)" ();
     mk Cmd_tools "/tools"
       ~arg_hint:(Say.make ~ko:"[compact|results|full]" ~en:"[compact|results|full]")
       ~ko:"도구 상세 표시 모드 전환"
-      ~en:"Toggle or set tool call detail mode" Slash_display;
+      ~en:"Toggle or set tool call detail mode" ();
     mk Cmd_clear "/clear" ~ko:"현재 컴포저 초안 또는 화면 필터 초기화"
-      ~en:"Clear active composer draft or filter" Slash_display;
+      ~en:"Clear active composer draft or filter" ();
     mk Cmd_theme "/theme"
       ~arg_hint:
         (let names = "[" ^ theme_names ~sep:"|" ^ "]" in
          Say.make ~ko:names ~en:names)
       ~ko:"테마 프리셋 변경"
-      ~en:"Switch color theme preset" Slash_display;
+      ~en:"Switch color theme preset" ();
     mk Cmd_lang "/lang"
       ~arg_hint:(Say.make ~ko:"[ko|en]" ~en:"[ko|en]")
       ~ko:"UI 언어 전환 (한국어/English)"
-      ~en:"Switch UI language (ko/en)" Slash_display;
+      ~en:"Switch UI language (ko/en)" ();
     mk Cmd_account "/account"
       ~ko:"계정·세션·토큰 전환 및 다중 계정 프로바이더 오버레이 열기"
-      ~en:"Open Account, Session, Token & Multi-Account Provider overlay"
-      Slash_session;
+      ~en:"Open Account, Session, Token & Multi-Account Provider overlay" ();
     mk Cmd_help "/help" ~ko:"동적 단축키 및 명령 도움말 열기"
-      ~en:"Open dynamic keymap & command help" Slash_session;
+      ~en:"Open dynamic keymap & command help" ();
     mk Cmd_restart "/restart" ~ko:"TUI 세션 안전 재시작 요청"
-      ~en:"Request graceful TUI restart" Slash_session;
+      ~en:"Request graceful TUI restart" ();
     mk Cmd_quit "/quit" ~ko:"MASC TUI 안전 종료"
-      ~en:"Quit MASC TUI cleanly" Slash_session;
+      ~en:"Quit MASC TUI cleanly" ();
+
   ]
 
 let tools_mode_of_string s =
@@ -1734,7 +1708,7 @@ let parse raw =
             invalid
               ~expected:
                 (Say.literal
-                   "attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator")
+                   "attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status")
               ""
         | Some raw_arg -> (
             let sub_raw, rest = split_command_and_arg raw_arg in
@@ -1906,11 +1880,29 @@ let parse raw =
                 Ok (Addon (Addon_operator { instance_id; args_json }))
             | "operator", None ->
                 invalid ~expected:(Say.literal "<instance_id> [args_json]") ""
+            | "status", Some a -> (
+                let instance_id, r1 = split_first_token a in
+                match r1 with
+                | Some s1 -> (
+                    let request_id, extra = split_first_token s1 in
+                    match extra with
+                    | None ->
+                        Ok (Addon (Addon_status { instance_id; request_id }))
+                    | Some tok ->
+                        Error
+                          (Unexpected_argument
+                             { command = "/addon status"; arg = tok }))
+                | None ->
+                    invalid
+                      ~expected:(Say.literal "<instance_id> <request_id>")
+                      a)
+            | "status", None ->
+                invalid ~expected:(Say.literal "<instance_id> <request_id>") ""
             | other, _ ->
                 invalid
                   ~expected:
                     (Say.literal
-                       "attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator")
+                       "attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status")
                   other))
     | "/browser" -> (
         let invalid ~expected got =
@@ -2395,6 +2387,7 @@ let complete ~prefix =
             "asks";
             "answer";
             "operator";
+            "status";
           ]
     | "/browser" ->
         complete_args ~cmd ~arg_prefix

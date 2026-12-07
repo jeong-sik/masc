@@ -380,7 +380,6 @@ val equal_memory_diagram_kind :
 val equal_memory_diagram_mode :
   memory_diagram_mode -> memory_diagram_mode -> bool
 val next_memory_diagram_mode : memory_diagram_mode -> memory_diagram_mode
-val equal_vote_target : vote_target -> vote_target -> bool
 
 val set_tab : Nav.knowledge_tab -> t -> t
 val cycle_tab : Keymap.cycle_dir -> t -> t
@@ -431,7 +430,6 @@ val clear_artifact_doc_tabs : t -> t
 val toggle_signal_only : t -> t
 val set_board_sort : Wire_knowledge.board_sort -> t -> t
 val cycle_board_sort : t -> t
-val set_board_hearth : string option -> t -> t
 val cycle_board_hearth : t -> t
 val toggle_succession_chain : root_id:string -> t -> t
 val is_succession_chain_expanded : root_id:string -> t -> bool
@@ -493,7 +491,6 @@ val cycle_memory_diff_window : t -> t
 val set_memory_diff_keeper : string option -> t -> t
 val set_memory_view_mode : memory_view_mode -> t -> t
 val cycle_memory_view_mode : t -> t
-val set_memory_facts_sort : memory_facts_sort -> t -> t
 val toggle_memory_facts_sort : t -> t
 val reading_turn : memory_reading_entry -> (string * Memory_turns.t) option
 val next_reading_turn : t -> t
@@ -668,6 +665,11 @@ val board_display_posts : t -> Wire_knowledge.board_post list
 (** Visual display order of selectable Board posts: collapsed/singleton chains
     yield [[grp.lead]], expanded multi-member chains yield [grp.members]. *)
 
+val wiki_search_matching_query :
+  t -> Wire_knowledge.wiki_search_response option
+(** Returns the observed wiki search response when [t.filter_query] is
+    non-blank and matches [resp.query] case-insensitively after trimming. *)
+
 val wiki_pages_filtered : t -> Wire_knowledge.wiki_page_summary list
 val cluster_wiki_pages :
   Wire_knowledge.wiki_page_summary list ->
@@ -680,11 +682,8 @@ val wiki_display_pages : t -> Wire_knowledge.wiki_page_summary list
 
 val filtered_memory_conflicts : t -> Wire_knowledge.memory_conflict list
 val filtered_librarian_writers : t -> Wire_knowledge.librarian_writer_row list
-val memory_left_rows : t -> memory_left_row list
 val selected_memory_left_row : t -> memory_left_row option
 val memory_change_time : rev:int option -> at:float option -> string
-
-val memory_diff_matches_filter : t -> string -> bool
 
 val health_row_for_keeper :
   keeper:string -> t -> Wire_knowledge.keeper_memory_health_row option
@@ -727,9 +726,6 @@ val filtered_memory_diff_items : t -> memory_diff_item list
 val selected_memory_diff_item_for :
   keeper_opt:string option -> t -> memory_diff_item option
 
-val selected_memory_diff_item : t -> memory_diff_item option
-
-val memory_diff_entry_count : t -> int
 val memory_diff_line_count : t -> int
 (** Exact flattened visual line count of {!filtered_memory_diff_items} for
     line-level scrolling in [3 Knowledge > Memory]. *)
@@ -834,9 +830,6 @@ val select_artifact_by_id : id_or_sha:string -> t -> t
 (** Select [id_or_sha] on [Knowledge_artifacts], clearing [filter_query] if
     hidden and resetting in-document search state. *)
 
-val artifact_by_id : t -> string -> Wire_knowledge.artifact_entry option
-(** Look up a loaded artifact by its exact [id]. *)
-
 val move_selection :
   ?pane_index:int ->
   ?viewport_rows:int ->
@@ -850,7 +843,6 @@ val mark_stale_all : t -> t
 
 val equal_memory_subview : memory_subview -> memory_subview -> bool
 val cycle_memory_subview : t -> t
-val set_memory_subview : memory_subview -> t -> t
 val equal_keeper_memory_subview :
   keeper_memory_subview -> keeper_memory_subview -> bool
 val cycle_keeper_memory_subview : t -> t

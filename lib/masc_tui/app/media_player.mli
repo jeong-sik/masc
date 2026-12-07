@@ -16,8 +16,6 @@ type media_kind =
   | Kind_video
   | Kind_youtube
 
-val equal_media_kind : media_kind -> media_kind -> bool
-
 type playback_status = {
   label : string;
   kind : media_kind;
@@ -39,9 +37,6 @@ type t
 
 val create : unit -> t
 (** Create a playback controller with no active process. *)
-
-val detect_os : unit -> os_family
-(** Detect host OS family ([Os_macos] on Darwin, [Os_linux] otherwise). *)
 
 val find_soundfont :
   ?getenv:(string -> string option) ->

@@ -52,9 +52,6 @@ val rebuild :
     [selected_id] / [triage_index], [auto_advance], and [in_flight_ids] for
     still-present items. *)
 
-val upsert_entry : entry -> t -> t
-val remove_by_id : string -> t -> t
-
 val top_fast_path : ?query:string -> ?eligible:(entry -> bool) -> t -> entry option
 (** Highest-urgency item (within [filtered_items ~query t]) not currently in
     flight that satisfies [eligible], when supplied. *)

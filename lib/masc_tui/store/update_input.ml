@@ -2897,12 +2897,51 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
     | None -> (
         (* 1. Active filter box text capture *)
         if m.nav.filter_focused then
+          let norm_q s = String.lowercase_ascii (String.trim s) in
+          let with_wiki_search ?prev_q (next_m, cmds) =
+            if
+              Nav.equal_workspace next_m.Model.nav.workspace Nav.Knowledge
+              && Nav.equal_knowledge_tab next_m.knowledge.active_tab
+                   Nav.Knowledge_wiki
+            then
+              let q = String.trim next_m.knowledge.filter_query in
+              let nq = String.lowercase_ascii q in
+              let unchanged =
+                match prev_q with
+                | Some pq -> String.equal (norm_q pq) nq
+                | None -> false
+              in
+              if String.equal q "" || unchanged then (next_m, cmds)
+              else
+                let already_matched =
+                  Option.is_some
+                    (Knowledge_store.wiki_search_matching_query
+                       next_m.knowledge)
+                in
+                if already_matched then (next_m, cmds)
+                else
+                  ( next_m
+                  , cmds
+                    @ [
+                        Cmd.Http_get
+                          {
+                            epoch = next_m.epoch;
+                            req =
+                              Cmd.Get_wiki_search
+                                { query = q; limit = Some 30 };
+                          };
+                      ] )
+            else (next_m, cmds)
+          in
           match norm.key with
           | Keymap.Input.Escape ->
               let cleared, cmds = Update_nav.set_active_filter_query "" m in
               ( { cleared with nav = { cleared.nav with filter_focused = false } }
               , cmds )
-          | Keymap.Input.Enter | Keymap.Input.Tab ->
+          | Keymap.Input.Enter ->
+              with_wiki_search
+                ({ m with nav = { m.nav with filter_focused = false } }, [])
+          | Keymap.Input.Tab ->
               ({ m with nav = { m.nav with filter_focused = false } }, [])
           | Keymap.Input.Up when (not norm.mods.ctrl) && not norm.mods.alt ->
               Update_nav_move.apply_move m Keymap.Up
@@ -2913,13 +2952,13 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
           | Keymap.Input.Page_down when (not norm.mods.ctrl) && not norm.mods.alt ->
               Update_nav_move.apply_move m Keymap.Page_down
           | Keymap.Input.Backspace ->
-              let q =
-                Update_nav.drop_last_utf8 (Update_nav.current_filter_query m)
-              in
-              Update_nav.set_active_filter_query q m
+              let prev_q = Update_nav.current_filter_query m in
+              let q = Update_nav.drop_last_utf8 prev_q in
+              with_wiki_search ~prev_q (Update_nav.set_active_filter_query q m)
           | Keymap.Input.Char s when is_printable_key norm ->
-              let q = Update_nav.current_filter_query m ^ s in
-              Update_nav.set_active_filter_query q m
+              let prev_q = Update_nav.current_filter_query m in
+              let q = prev_q ^ s in
+              with_wiki_search ~prev_q (Update_nav.set_active_filter_query q m)
           | Keymap.Input.Char _
           | Keymap.Input.Delete
           | Keymap.Input.Insert
@@ -3377,8 +3416,14 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     Int.max 0 (Int.min (String.length cur_val) m.nav.modal_edit_cursor)
                   in
                   let apply_modal_edit (next_val, next_cur) =
+                    let runtime =
+                      if Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form then
+                        { m.runtime with skill_editor_preview = Observed.absent }
+                      else m.runtime
+                    in
                     ( {
                         m with
+                        runtime;
                         inline_modal =
                           Some
                             (Model.modal_update_active_field
@@ -3447,6 +3492,94 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             };
                         }
                       , [] )
+                  | Keymap.Input.Char "p"
+                    when editable && norm.mods.ctrl && (not norm.mods.alt)
+                         && (not norm.mods.shift)
+                         && Nav.equal_inline_action_kind modal.kind
+                              Nav.Skill_create_form -> (
+                      match Rbac.decide m.auth_session Rbac.Admin_only with
+                      | Rbac.Denied reason ->
+                          ( Model.with_toast ~now ~level:Model.Toast_warning
+                              (Rbac.deny_reason_say reason) m
+                          , [] )
+                      | Rbac.Allowed -> (
+                          let set_modal_error err =
+                            ( {
+                                m with
+                                runtime =
+                                  {
+                                    m.runtime with
+                                    skill_editor_preview = Observed.absent;
+                                  };
+                                inline_modal =
+                                  Some { modal with error = Some err };
+                              }
+                            , [] )
+                          in
+                          let source_id =
+                            String.trim
+                              (Model.modal_field_value ~key:"source_id" modal)
+                          in
+                          let package_id =
+                            String.trim
+                              (Model.modal_field_value ~key:"package_id" modal)
+                          in
+                          let kind_raw =
+                            String.lowercase_ascii
+                              (String.trim
+                                 (Model.modal_field_value ~key:"kind" modal))
+                          in
+                          let source_text =
+                            Model.modal_field_raw_value ~key:"source_text" modal
+                          in
+                          let kind_res =
+                            match kind_raw with
+                            | "instruction" -> Ok `Instruction
+                            | "composition" ->
+                                Error
+                                  "Only 'instruction' skills are supported (composition skills are retired)"
+                            | _ -> Error "Kind must be 'instruction'"
+                          in
+                          if String.equal source_id "" then
+                            set_modal_error "source_id is required"
+                          else if String.equal package_id "" then
+                            set_modal_error "package_id is required"
+                          else if String.equal (String.trim source_text) "" then
+                            set_modal_error "source_text is required"
+                          else
+                            match kind_res with
+                            | Error msg -> set_modal_error msg
+                            | Ok kind ->
+                                let cleared =
+                                  {
+                                    m with
+                                    runtime =
+                                      {
+                                        m.runtime with
+                                        skill_editor_preview = Observed.absent;
+                                      };
+                                    inline_modal =
+                                      Some { modal with error = None };
+                                  }
+                                in
+                                ( Model.with_toast ~now ~level:Model.Toast_info
+                                    (Say.make ~ko:"스킬 미리보기 검증 중…"
+                                       ~en:"Validating skill preview…")
+                                    cleared
+                                , [
+                                    Cmd.Http_post
+                                      {
+                                        epoch = m.epoch;
+                                        req =
+                                          Cmd.Post_skill_editor_preview_new
+                                            {
+                                              source_id;
+                                              package_id;
+                                              kind;
+                                              source_text;
+                                            };
+                                      };
+                                  ] )))
                   | Keymap.Input.Char "v"
                     when editable && norm.mods.ctrl && (not norm.mods.alt)
                          && Nav.equal_inline_action_kind modal.kind
@@ -3522,6 +3655,21 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                          && Nav.equal_inline_action_kind modal.kind Nav.Btw_query
                          && is_printable_key norm ->
                       Update_nav_move.apply_move m Keymap.End
+                  | Keymap.Input.Escape
+                    when Nav.equal_inline_action_kind modal.kind
+                           Nav.Skill_create_form ->
+                      let cleared =
+                        {
+                          m with
+                          runtime =
+                            {
+                              m.runtime with
+                              skill_editor_preview = Observed.absent;
+                            };
+                        }
+                      in
+                      Update_actions.execute_action ~now cleared
+                        Keymap.Pop_back_or_close
                   | Keymap.Input.Char _
                   | Keymap.Input.Enter
                   | Keymap.Input.Tab
@@ -4660,8 +4808,35 @@ let apply_paste ~now (m : Model.t) text =
         (m, [])
     | None ->
         if m.nav.filter_focused then
-          let q = Update_nav.current_filter_query m ^ strip_newlines text in
-          Update_nav.set_active_filter_query q m
+          let prev_q = Update_nav.current_filter_query m in
+          let q = prev_q ^ strip_newlines text in
+          let next_m, cmds = Update_nav.set_active_filter_query q m in
+          let trimmed = String.trim next_m.knowledge.filter_query in
+          let norm_next = String.lowercase_ascii trimmed in
+          let norm_prev = String.lowercase_ascii (String.trim prev_q) in
+          let already_matched =
+            Option.is_some
+              (Knowledge_store.wiki_search_matching_query next_m.knowledge)
+          in
+          if
+            Nav.equal_workspace next_m.nav.workspace Nav.Knowledge
+            && Nav.equal_knowledge_tab next_m.knowledge.active_tab
+                 Nav.Knowledge_wiki
+            && (not (String.equal trimmed ""))
+            && (not (String.equal norm_next norm_prev))
+            && not already_matched
+          then
+            ( next_m
+            , cmds
+              @ [
+                  Cmd.Http_get
+                    {
+                      epoch = next_m.epoch;
+                      req =
+                        Cmd.Get_wiki_search { query = trimmed; limit = Some 30 };
+                    };
+                ] )
+          else (next_m, cmds)
         else if Model.personal_memory_confirming m then
           ( { m with
               personal_memory =

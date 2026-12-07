@@ -33,7 +33,6 @@ type t =
   | Prompt_caret            (** › U+203A *)
   | External_arrow          (** ◀ U+25C0 *)
   | Tool_square             (** ■ U+25A0 *)
-  | Spark_mark              (** * U+002A *)
   | Warning_triangle        (** △ U+25B3 *)
   | Check_mark              (** ✓ U+2713 *)
   | Ellipsis                (** … U+2026 *)
@@ -58,11 +57,6 @@ type t =
   | Box_heavy_br            (** ┛ U+251B — focused card corner *)
   | Box_heavy_h             (** ━ U+2501 — focused card border *)
   | Box_heavy_v             (** ┃ U+2503 — focused card border *)
-  | Box_tee_l               (** ├ U+251C *)
-  | Box_tee_r               (** ┤ U+2524 *)
-  | Box_tee_t               (** ┬ U+252C *)
-  | Box_tee_b               (** ┴ U+2534 *)
-  | Box_cross               (** ┼ U+253C *)
 
 val to_utf8 : t -> string
 (** Unambiguous width-1 UTF-8 string for [t]. *)

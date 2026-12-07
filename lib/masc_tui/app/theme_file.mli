@@ -23,6 +23,3 @@ val load_overrides :
     valid ones with [Theme.set_palette_overrides]. Returns per-file warnings
     (empty when every file is valid or absent). A missing directory or file is
     not a warning. *)
-
-val themes_dir_of_cli : base_path:string -> string option -> string
-(** [Option.value ~default:(default_dir ~base_path) themes_dir]. *)

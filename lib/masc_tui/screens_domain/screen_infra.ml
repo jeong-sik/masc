@@ -2493,11 +2493,12 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
          ]
      | None -> [])
     @
-    if String.equal (String.trim inf.filter_query) "" then []
+    let residual_q = Infra_store.log_filter_text inf in
+    if String.equal residual_q "" then []
     else
       [
         {
-          H.label = "/" ^ inf.filter_query;
+          H.label = "/" ^ residual_q;
           active = true;
           tone = Some Theme.Status_active;
           glyph = None;

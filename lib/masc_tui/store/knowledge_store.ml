@@ -808,6 +808,18 @@ let board_display_posts t =
       if is_group_expanded t grp then grp.members else [ grp.lead ])
     groups
 
+let wiki_search_matching_query t =
+  let q = String.trim t.filter_query in
+  if String.equal q "" then None
+  else
+    match Observed.to_option t.wiki_search with
+    | Some resp
+      when String.equal
+             (String.lowercase_ascii (String.trim resp.query))
+             (String.lowercase_ascii q) ->
+        Some resp
+    | Some _ | None -> None
+
 let wiki_pages_filtered t =
   let pages =
     match Observed.to_option t.wiki_index with Some idx -> idx.pages | None -> []
@@ -815,12 +827,44 @@ let wiki_pages_filtered t =
   let q = String.trim t.filter_query in
   if String.equal q "" then pages
   else
-    List.filter
-      (fun (p : Wire_knowledge.wiki_page_summary) ->
-        contains_ci ~needle:q p.title
-        || contains_ci ~needle:q p.slug
-        || contains_ci ~needle:q p.summary)
-      pages
+    match wiki_search_matching_query t with
+    | Some resp ->
+        let by_slug =
+          List.fold_left
+            (fun acc (p : Wire_knowledge.wiki_page_summary) ->
+              String_map.add p.slug p acc)
+            String_map.empty pages
+        in
+        List.map
+          (fun (r : Wire_knowledge.wiki_search_result) ->
+            match String_map.find_opt r.slug by_slug with
+            | Some p -> p
+            | None ->
+                {
+                  Wire_knowledge.slug = r.slug;
+                  file = r.slug ^ ".md";
+                  title = r.title;
+                  summary = r.summary;
+                  source = r.source;
+                  author = "";
+                  created = r.updated;
+                  updated = r.updated;
+                  revision = r.revision;
+                  tags = r.tags;
+                  backlink_count = 0;
+                  outgoing_link_count = 0;
+                  sources_count = 0;
+                  hearsay_count = 0;
+                  sha256 = "";
+                })
+          resp.results
+    | None ->
+        List.filter
+          (fun (p : Wire_knowledge.wiki_page_summary) ->
+            contains_ci ~needle:q p.title
+            || contains_ci ~needle:q p.slug
+            || contains_ci ~needle:q p.summary)
+          pages
 
 let wiki_display_pages t =
   cluster_wiki_pages (wiki_pages_filtered t) |> List.concat_map snd
@@ -2374,11 +2418,18 @@ let apply_wiki_log ~observed_at log t =
   { t with wiki_log = Observed.settle (Observed.answer ~observed_at log) t.wiki_log }
 
 let apply_wiki_search ~observed_at search t =
-  {
-    t with
-    wiki_search =
-      Observed.settle (Observed.answer ~observed_at search) t.wiki_search;
-  }
+  let updated =
+    {
+      t with
+      wiki_search =
+        Observed.settle (Observed.answer ~observed_at search) t.wiki_search;
+    }
+  in
+  if Nav.equal_knowledge_tab updated.active_tab Nav.Knowledge_wiki then
+    let display = wiki_display_pages updated in
+    let selected_index = clamp_index (List.length display) updated.selected_index in
+    { updated with selected_index; scroll_offset = Int.min updated.scroll_offset selected_index }
+  else updated
 
 let apply_wiki_lint ~observed_at lint t =
   { t with wiki_lint = Observed.settle (Observed.answer ~observed_at lint) t.wiki_lint }
@@ -3638,9 +3689,6 @@ let selected_memory_diff_item_for ~keeper_opt t =
   let items = filtered_memory_diff_items_for ~keeper_opt t in
   List.nth_opt items (clamp_index (List.length items) t.selected_diff_index)
 
-let selected_memory_diff_item t =
-  selected_memory_diff_item_for ~keeper_opt:t.memory_diff_keeper t
-
 let move_memory_diff_cursor ~delta t =
   let len = memory_diff_entry_count t in
   let selected_diff_index = clamp_index len (t.selected_diff_index + delta) in
@@ -3903,9 +3951,18 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
         | Some (Left_conflict _) | None -> moved
 
 let set_filter filter_query t =
+  let wiki_search =
+    if
+      String.equal
+        (String.lowercase_ascii (String.trim filter_query))
+        (String.lowercase_ascii (String.trim t.filter_query))
+    then t.wiki_search
+    else Observed.absent
+  in
   {
     t with
     filter_query;
+    wiki_search;
     armed_vote = None;
     pending_artifact_revision = None;
     pending_wiki_jump_slug = None;

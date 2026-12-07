@@ -22,7 +22,6 @@ type t =
   | Prompt_caret
   | External_arrow
   | Tool_square
-  | Spark_mark
   | Warning_triangle
   | Check_mark
   | Ellipsis
@@ -45,11 +44,6 @@ type t =
   | Box_heavy_br
   | Box_heavy_h
   | Box_heavy_v
-  | Box_tee_l
-  | Box_tee_r
-  | Box_tee_t
-  | Box_tee_b
-  | Box_cross
 
 let working_frames = [| "◐"; "◓"; "◑"; "◒" |]
 let working_ascii_frames = [| "|"; "/"; "-"; "\\" |]
@@ -82,7 +76,6 @@ let to_utf8 = function
   | Prompt_caret -> "›"
   | External_arrow -> "◀"
   | Tool_square -> "■"
-  | Spark_mark -> "*"
   | Warning_triangle -> "△"
   | Check_mark -> "✓"
   | Ellipsis -> "…"
@@ -105,11 +98,6 @@ let to_utf8 = function
   | Box_heavy_br -> "┛"
   | Box_heavy_h -> "━"
   | Box_heavy_v -> "┃"
-  | Box_tee_l -> "├"
-  | Box_tee_r -> "┤"
-  | Box_tee_t -> "┬"
-  | Box_tee_b -> "┴"
-  | Box_cross -> "┼"
 
 let to_ascii_fallback = function
   | Action_required -> "!"
@@ -135,7 +123,6 @@ let to_ascii_fallback = function
   | Prompt_caret -> ">"
   | External_arrow -> "<"
   | Tool_square -> "#"
-  | Spark_mark -> "*"
   | Warning_triangle -> "!"
   | Check_mark -> "+"
   | Ellipsis -> "."
@@ -158,11 +145,6 @@ let to_ascii_fallback = function
   | Box_heavy_br -> "+"
   | Box_heavy_h -> "="
   | Box_heavy_v -> "|"
-  | Box_tee_l -> "+"
-  | Box_tee_r -> "+"
-  | Box_tee_t -> "+"
-  | Box_tee_b -> "+"
-  | Box_cross -> "+"
 
 let all =
   [
@@ -192,7 +174,6 @@ let all =
     Prompt_caret;
     External_arrow;
     Tool_square;
-    Spark_mark;
     Warning_triangle;
     Check_mark;
     Ellipsis;
@@ -215,9 +196,4 @@ let all =
     Box_heavy_br;
     Box_heavy_h;
     Box_heavy_v;
-    Box_tee_l;
-    Box_tee_r;
-    Box_tee_t;
-    Box_tee_b;
-    Box_cross;
   ]

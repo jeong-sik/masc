@@ -2953,6 +2953,22 @@ let test_rich_media_callouts_code_blocks_and_json_copy () =
     "copy_payload_of_line keeps redacted secrets masked" ("$.api_key", "[REDACTED]")
     (Json_tree.copy_payload_of_line secret_line)
 
+let test_slash_addon_status () =
+  (match Slash.parse "/addon status inst-1 req-9" with
+  | Ok (Slash.Addon (Slash.Addon_status { instance_id; request_id })) ->
+      Alcotest.(check string) "instance_id" "inst-1" instance_id;
+      Alcotest.(check string) "request_id" "req-9" request_id
+  | Ok _ | Error _ ->
+      Alcotest.fail "expected Ok (Addon (Addon_status { instance_id; request_id }))");
+  Alcotest.(check bool) "/addon status rejects 0 args" true
+    (Result.is_error (Slash.parse "/addon status"));
+  Alcotest.(check bool) "/addon status rejects 1 arg" true
+    (Result.is_error (Slash.parse "/addon status inst-1"));
+  Alcotest.(check bool) "/addon status rejects 3 args" true
+    (Result.is_error (Slash.parse "/addon status inst-1 req-9 extra"));
+  Alcotest.(check bool) "/addon st completes to /addon status" true
+    (List.mem "/addon status" (Slash.complete ~prefix:"/addon st"))
+
 let () =
   Alcotest.run "masc_tui_keymap_ui"
     [
@@ -2975,6 +2991,8 @@ let () =
             `Quick test_slash_37_commands;
           Alcotest.test_case "trailing-space argument completion (/theme /lang /tools)"
             `Quick test_slash_trailing_space_completion;
+          Alcotest.test_case "/addon status parsing, arity rejection & completion"
+            `Quick test_slash_addon_status;
         ] );
       ( "layout_and_card",
         [

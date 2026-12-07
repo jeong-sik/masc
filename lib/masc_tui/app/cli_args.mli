@@ -15,7 +15,6 @@
 
 open Masc_tui_core
 
-val default_scheme : string
 val default_host : string
 val default_port : int
 
@@ -50,21 +49,8 @@ type parse_outcome =
 val help_text : string
 (** Complete usage text documenting all supported CLI flags. *)
 
-val parse_theme : string -> Theme.preset option
-(** Strict parser accepting every [Theme.preset_name] (underscores may be
-    hyphens) plus the short names [arcade] and [paper]. Returns [None] for any
-    other string. *)
-
-val parse_lang : string -> Say.lang option
-(** Strict parser accepting [ko] and [en]. Returns [None] for any other string. *)
-
 val parse_port : string -> (int, string) result
 (** Strict parser accepting integers in [[1; 65535]]. *)
-
-val parse_url : string -> (string * string * int option, string) result
-(** Parse an [http://host[:port]] or [https://host[:port]] URL into
-    [(scheme, host, port_opt)], rejecting unsupported schemes, blank hosts,
-    trailing paths, or out-of-range ports. *)
 
 val parse :
   ?version:string ->

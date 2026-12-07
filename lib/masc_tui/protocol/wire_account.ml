@@ -83,12 +83,6 @@ type provider_account_kind =
   | Provider_login
   | Provider_key of provider_key_state
 
-let equal_provider_account_kind a b =
-  match (a, b) with
-  | Provider_login, Provider_login -> true
-  | Provider_key x, Provider_key y -> equal_provider_key_state x y
-  | Provider_login, Provider_key _ | Provider_key _, Provider_login -> false
-
 type provider_removal_state =
   | Removal_start_given_up
   | Removal_key_not_removed
@@ -115,10 +109,6 @@ let provider_removal_state_of_string = function
 
 type provider_replacement_state =
   | Replacement_start_given_up
-
-let equal_provider_replacement_state a b =
-  match (a, b) with
-  | Replacement_start_given_up, Replacement_start_given_up -> true
 
 let provider_replacement_state_to_string = function
   | Replacement_start_given_up -> "start_given_up"
@@ -435,11 +425,6 @@ type verification_result = {
 type runtime_record_outcome =
   | Runtime_made
   | Runtime_existing
-
-let equal_runtime_record_outcome a b =
-  match (a, b) with
-  | Runtime_made, Runtime_made | Runtime_existing, Runtime_existing -> true
-  | Runtime_made, Runtime_existing | Runtime_existing, Runtime_made -> false
 
 let runtime_record_outcome_to_string = function
   | Runtime_made -> "made"

@@ -1948,6 +1948,30 @@ let test_operator_account_removal_in_account_overlay () =
   Alcotest.(check bool) "an admin may read the removal" true
     (Rbac_policy.can_post Rbac.admin_session preview_req)
 
+let test_slash_addon_status_rbac () =
+  let parsed =
+    Slash.Addon
+      (Slash.Addon_status { instance_id = "inst-1"; request_id = "req-9" })
+  in
+  let req =
+    Cmd.Get_lane_addon_action_status
+      { instance_id = "inst-1"; request_id = "req-9" }
+  in
+  check_verdict "worker_session allowed /addon status" Rbac.Allowed
+    (Rbac_policy.decide_slash_parsed Rbac.worker_session parsed);
+  check_verdict "service_worker allowed /addon status" Rbac.Allowed
+    (Rbac_policy.decide_slash_parsed Rbac.service_worker parsed);
+  check_verdict "player_session denied /addon status"
+    (Rbac.Denied Rbac.Requires_worker_or_admin)
+    (Rbac_policy.decide_slash_parsed Rbac.player_session parsed);
+  check_verdict "worker_session allowed Get_lane_addon_action_status"
+    Rbac.Allowed (Rbac_policy.decide_get Rbac.worker_session req);
+  check_verdict "service_worker allowed Get_lane_addon_action_status"
+    Rbac.Allowed (Rbac_policy.decide_get Rbac.service_worker req);
+  check_verdict "player_session denied Get_lane_addon_action_status"
+    (Rbac.Denied Rbac.Requires_worker_or_admin)
+    (Rbac_policy.decide_get Rbac.player_session req)
+
 let () =
   Alcotest.run "masc_tui_v2_rbac"
     [
@@ -1962,6 +1986,8 @@ let () =
       , [
           Alcotest.test_case "SSE stream policy & D2/D4 route elevations" `Quick
             test_streams_and_d4_elevations;
+          Alcotest.test_case "/addon status slash & GET RBAC (Workspace_read)"
+            `Quick test_slash_addon_status_rbac;
         ] );
       ( "bootstrap_and_lifecycle"
       , [

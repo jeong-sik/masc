@@ -71,9 +71,6 @@ val empty : t
 
 (** {1 Masked Token Editor Helpers} *)
 
-val sanitize_token_chunk : string -> string
-(** Strip CR, LF, NUL, and ASCII control bytes from pasted or typed token text. *)
-
 val masked_draft_display : token_editor -> string
 (** Return strictly masked bullets plus character count (never a single
     character from [draft]). *)

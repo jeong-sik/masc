@@ -10,15 +10,6 @@ type media_kind =
   | Kind_video
   | Kind_youtube
 
-let equal_media_kind a b =
-  match (a, b) with
-  | Kind_audio, Kind_audio
-  | Kind_midi, Kind_midi
-  | Kind_video, Kind_video
-  | Kind_youtube, Kind_youtube ->
-      true
-  | (Kind_audio | Kind_midi | Kind_video | Kind_youtube), _ -> false
-
 type playback_status = {
   label : string;
   kind : media_kind;

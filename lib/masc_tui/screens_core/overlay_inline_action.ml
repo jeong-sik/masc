@@ -617,6 +617,13 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                ~en:"[Tab] Field · [Enter] Submit · [Esc] Cancel")
     in
     let hotkey =
+      if Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form then
+        hotkey
+        ^ Say.resolve lang
+            (Say.make ~ko:" · [Ctrl+P] 미리보기" ~en:" · [Ctrl+P] Preview")
+      else hotkey
+    in
+    let hotkey =
       if Option.is_some multiline_field then
         hotkey
         ^ Say.resolve lang
@@ -832,6 +839,13 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Fusion_launch_form
             | Nav.Board_new_post ->
                 if inner.h - status_rows >= 6 then 1 else 0
+            | Nav.Skill_create_form ->
+                if
+                  inner.h - status_rows >= 6
+                  && Option.is_some
+                       (Observed.to_option model.runtime.skill_editor_preview)
+                then 1
+                else 0
             | Nav.Board_goal_proposal
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
@@ -854,7 +868,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Keeper_clear_form _
                 | Nav.Keeper_operator_note_form _
                 | Nav.Tool_execute_form _
-                | Nav.Skill_create_form
                 | Nav.Skill_edit_form _
                 | Nav.Skill_delete_confirm _
                 | Nav.Prompt_override_form _
@@ -1114,6 +1127,39 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                            ~y:(er.y + idx) ~style
                            (Grapheme.truncate_to_width ~max_width:er.w line)))
                   discord_rows
+            | Nav.Skill_create_form -> (
+                match Observed.to_option model.runtime.skill_editor_preview with
+                | None -> ()
+                | Some prev ->
+                    let style, msg =
+                      match prev.diagnostics with
+                      | [] ->
+                          ( ok_st
+                          , Glyph.to_utf8 Glyph.Check_mark
+                            ^ " "
+                            ^ Say.resolve lang
+                                (Say.make ~ko:"미리보기 검증 통과 (진단 없음)"
+                                   ~en:"Preview valid (0 diagnostics)") )
+                      | first :: rest ->
+                          let n = 1 + List.length rest in
+                          let sanitized =
+                            Chat_transcript.scrub_secrets_in_text first
+                            |> String.map (function
+                                 | '\r' | '\n' | '\t' -> ' '
+                                 | c -> c)
+                          in
+                          ( attn_st
+                          , Printf.sprintf "%s %s: %s"
+                              (Glyph.to_utf8 Glyph.Warning_triangle)
+                              (Say.resolve lang
+                                 (Say.make
+                                    ~ko:(Printf.sprintf "진단 %d건" n)
+                                    ~en:(Printf.sprintf "%d diag(s)" n)))
+                              sanitized )
+                    in
+                    ignore
+                      (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y ~style
+                         (Grapheme.truncate_to_width ~max_width:er.w msg)))
             | Nav.Board_goal_proposal
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
@@ -1136,7 +1182,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Keeper_clear_form _
                 | Nav.Keeper_operator_note_form _
                 | Nav.Tool_execute_form _
-                | Nav.Skill_create_form
                 | Nav.Skill_edit_form _
                 | Nav.Skill_delete_confirm _
                 | Nav.Prompt_override_form _

@@ -2714,7 +2714,7 @@ let test_the_space_goes_to_the_operator_and_back () =
     (contains (before_effect "a needless take-over" (act Lane.Action.Take_over)) "already holds");
   check string "and ego is not asked to take it" "[]" (seen ());
   let open_owned_by owner = Peer.open_space ~run_native:(fun _ -> Error (Peer.Unstarted "no native command in this fixture")) ~downloads:no_downloads ~run:(fun ~window_s:_ _ -> answered (obj ["spaceId",`Int 52;"name",str "SDK Space";"ownership",str owner]))
-      ~now ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) in
+      ~now ~admission:(Browser_configuration.Agent_space 52) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) in
   check bool "a space handed to the operator still opens, so take_over can bring it back" true
     (Result.is_ok (open_owned_by "agentDelegatedToUser"));
   check bool "a space the operator made does not" true (Result.is_error (open_owned_by "user"))

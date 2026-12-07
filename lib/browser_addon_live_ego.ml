@@ -400,8 +400,11 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (configuration : Br
     let session = session ~sw ~env ~command ~directory in
     let ended outcome = Eio.Cancel.protect (fun () -> end_session session); outcome in
     (* The listing is read before anything opens: a Space the operator owns
-       is claimed back by the Keeper's take_over, never opened, since opening
-       one by its number ends the SDK process. *)
+       is never opened, since opening one by its number ends the SDK process.
+       Only a Space declared with operator_space_id is claimed back, by the
+       Keeper's take_over. A Space declared by number is not opened when the
+       listing cannot be read: by name ego refuses a taken name without
+       harm, by number there is no such refusal. *)
     let label,by = match admission with
       | Browser_configuration.Profiled_space {name; _} -> name,Peer.By_name name
       | Agent_space id | Claim_operator_space id -> Printf.sprintf "id %d" id,Peer.By_id id in
@@ -411,11 +414,14 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (configuration : Br
        Log.Server.warn "browser Add-on could not inspect ego task space %s: %s" label detail
      | Peer.No_user_owned_match | Peer.User_owned_matches _ -> ());
     ended @@ match admission,observation with
-    | (Browser_configuration.Profiled_space _ | Claim_operator_space _),Peer.User_owned_matches ids ->
+    | Browser_configuration.Claim_operator_space _,Peer.User_owned_matches ids ->
       Ok (User_owned_name {space=label; ids; observed_at=Eio.Time.now (Eio.Stdenv.clock env)})
-    | Agent_space id,Peer.User_owned_matches _ ->
-      Error (Printf.sprintf "ego task space %d belongs to the operator; declare it with operator_space_id so the Keeper can claim it" id)
-    | _,(Peer.No_user_owned_match | Peer.Listing_unavailable _) ->
+    | (Profiled_space _ | Agent_space _),Peer.User_owned_matches _ ->
+      Error (Printf.sprintf "ego task space %s belongs to the operator; declare it with operator_space_id so the Keeper can claim it" label)
+    | (Agent_space _ | Claim_operator_space _),Peer.Listing_unavailable detail ->
+      Error (Printf.sprintf "ego task space %s was not opened: ego's task space listing could not be read (%s), and opening a Space the operator owns by its number ends the ego process" label detail)
+    | (Profiled_space _ | Agent_space _ | Claim_operator_space _),Peer.No_user_owned_match
+    | Profiled_space _,Peer.Listing_unavailable _ ->
     let* peer = Peer.open_space ~admission ~version ~capture_directory:directory ~downloads
         ~now:(fun () -> Eio.Time.now (Eio.Stdenv.clock env))
         ~run:(runner session) ~run_native:(native_runner session) in

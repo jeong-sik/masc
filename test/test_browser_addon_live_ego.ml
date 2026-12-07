@@ -60,20 +60,23 @@ let test_the_table_declares_spaces () =
 let test_installations_declare_their_own_spaces () =
   let module I=Masc.Browser_ego_installation in
   let default={Browser_configuration.command="/opt/ego-browser";spaces=[profiled "workspace" "p0"]} in
-  let resolve fields=I.target (`Assoc fields)
-    |> Result.map (I.resolve ~default) in
+  let resolve ?(default=default) fields=Result.bind (I.target (`Assoc fields)) (I.resolve ~default) in
   check bool "omission alone keeps the workspace default" true (resolve []=Ok default);
   check bool "an installation's list replaces the whole default" true
-    (resolve ["spaces",`List [`Assoc ["agent_space_id",`Int 52]; `Assoc ["name",`String "first Goal";"profile",`String "p1"]]]
-     =Ok {default with spaces=[Browser_configuration.Agent_space 52; profiled "first Goal" "p1"]});
-  check bool "an empty list leaves the installation without a Space" true
-    (resolve ["spaces",`List []]=Ok {default with spaces=[]});
+    (resolve ["spaces",`List [`Assoc ["name",`String "first Goal";"profile",`String "p1"]]]
+     =Ok {default with spaces=[profiled "first Goal" "p1"]});
+  check bool "a workspace default without a Space starts no worker" true
+    (Result.is_error (resolve ~default:{default with spaces=[]} []));
   List.iter (fun value -> check bool "an invalid explicit list never resolves to the default" true
     (Result.is_error (resolve ["spaces",value])))
-    [`Null;`String "masc";`Int 52;`Assoc [];`List [`Null];`List [`Assoc ["name",`String "masc"]];
-     `List [`Assoc ["agent_space_id",`Float 52.]];`List [`Assoc ["agent_space_id",`Int (-1)]]];
+    [`Null;`String "masc";`Int 52;`Assoc [];`List [];`List [`Null];`List [`Assoc ["name",`String "masc"]];
+     `List [`Assoc ["agent_space_id",`Float 52.]];`List [`Assoc ["agent_space_id",`Int (-1)]];
+     `List [`Assoc ["agent_space_id",`Int 1];`Assoc ["agent_space_id",`Int 2]]];
+  check bool "the retired space key is refused, not read" true
+    (Result.is_error (resolve ["space",`String "masc"])
+     && Result.is_error (resolve ["space",`Int 52;"spaces",`List [`Assoc ["agent_space_id",`Int 52]]]));
   check bool "duplicate spaces fields are refused" true
-    (Result.is_error (resolve ["spaces",`List [];"spaces",`List []]));
+    (Result.is_error (resolve ["spaces",`List [`Assoc ["agent_space_id",`Int 1]];"spaces",`List [`Assoc ["agent_space_id",`Int 2]]]));
   check bool "caller does not mutate configured default" true (default.spaces=[profiled "workspace" "p0"])
 
 let failure_name = function
@@ -298,11 +301,13 @@ def run(script,answer):
     with open(root/'steps','a') as log:log.write(step+'\n')
     # missing: ego no longer lists the bound Space, so taskSpace throws for
     # every step bound to it; reopening by name makes Space 52.
-    space_id=52 if (root/'reopened').exists() else 51
+    # A step bound by number answers that number: the claimed Space is 36.
+    bound=re.search(r'taskSpace\((\d+)',script)
+    space_id=int(bound.group(1)) if bound else (52 if (root/'reopened').exists() else 51)
     if (root/'gone').exists() and step not in ['space.inspect','space.open','space.status','space.claim']:
         answer(error='task space not found: 51',unopened=True);return
     if step=='space.inspect':
-        if mode=='inspect-fails-in-use':answer(error='listing unavailable')
+        if mode in ['inspect-fails-in-use','inspect-fails-by-number']:answer(error='listing unavailable')
         elif mode in ['user-owned','operator-claim']:answer([{'id':36,'createdBy':'user','ownership':'user'}])
         else:answer([])
     elif step=='space.claim':
@@ -416,6 +421,7 @@ let answered = function
    Space in a declared Profile in every other. *)
 let declared_spaces = function
   | "operator-claim" -> [Browser_configuration.Claim_operator_space 36]
+  | "inspect-fails-by-number" -> [Browser_configuration.Agent_space 36]
   | _ -> [Browser_configuration.Profiled_space {name="masc"; profile_id="p0"}]
 
 let scenario mode =
@@ -489,8 +495,8 @@ let scenario mode =
                  String_util.contains_substring message "ego task space 51 was gone from ego before its connection ended"
              | W.Service_refusal {disposition=W.Not_started;_}
              | W.Receipt|W.Issue_result _|Snapshot_result _|Download_reply _|Poll_result _ -> false))
-        else if mode = "user-owned" || mode = "operator-claim" then (
-          let label = if mode = "operator-claim" then "id 36" else "masc" in
+        else if mode = "operator-claim" then (
+          let label = "id 36" in
           check bool "the worker keeps serving" false (Owner.is_retired owner);
           check bool "the exact unavailability is published" true
             (match (ok (Masc.Browser_addon_observation.decode_snapshot (Owner.snapshot owner))).unavailable with
@@ -713,14 +719,16 @@ let scenario mode =
       let failure = try Ego.run ~env ~owner ~downloads:(Broker.downloads_directory ~directory:root) {command; spaces=declared_spaces mode} work; None with
         | Invalid_argument detail | Sys_error detail -> Some detail in
       (match mode, failure with
-       | ("normal" | "retained" | "late" | "retire" | "recovery" | "user-owned" | "operator-claim" | "missing"), None -> ()
-       | ("normal" | "retained" | "late" | "retire" | "recovery" | "user-owned" | "operator-claim" | "missing"), Some detail -> failf "the connection failed: %s" detail
-       | ("no-version" | "in-use" | "inspect-fails-in-use" | "wrong-profile"), Some detail ->
+       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing"), None -> ()
+       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing"), Some detail -> failf "the connection failed: %s" detail
+       | ("no-version" | "in-use" | "inspect-fails-in-use" | "wrong-profile" | "user-owned" | "inspect-fails-by-number"), Some detail ->
          check bool "says why" true
            (String_util.contains_substring detail
               (match mode with
                | "no-version" -> "not signed in"
                | "wrong-profile" -> "declared Profile"
+               | "user-owned" -> "operator_space_id"
+               | "inspect-fails-by-number" -> "listing could not be read"
                | _ -> "EGO_TASK_SPACE_NAME_IN_USE"))
        | _, None -> failf "%s started" mode
        | _, Some detail -> failf "%s: %s" mode detail);
@@ -763,11 +771,9 @@ let scenario mode =
       check bool "caller work never ran" false !entered;
       check (list string) "no script ran" [] steps;
       check int "no session process started" 0 processes
-    | "user-owned" ->
-      check bool "caller work ran" true !entered;
-      check (list string) "inspection, claim, reconnection, Profile check and completion are the only steps"
-        ["space.inspect";"space.claim";"space.inspect";"space.open";"space.profile";"space.finish"] steps;
-      check int "each SDK session ran its own process" 3 processes
+    | "user-owned" | "inspect-fails-by-number" ->
+      check bool "caller work never ran" false !entered;
+      check (list string) "the listing is the only step: the Space is neither opened nor claimed" ["space.inspect"] steps
     | "operator-claim" ->
       check bool "caller work ran" true !entered;
       check (list string) "a Space declared by its number is inspected by it, claimed, opened by it and not Profile-checked"
@@ -813,9 +819,10 @@ let () =
       test_case "a result delivered after the caller stopped waiting does not end the connection" `Quick (child "late");
       test_case "retirement stops a running command and preserves the Space" `Quick (child "retire");
       test_case "an ego that names no version fails the start" `Quick (child "no-version");
-      test_case "a user-owned name leaves the owner serving after SDK cleanup" `Quick (child "user-owned");
+      test_case "a named Space the operator owns is refused and never claimed" `Quick (child "user-owned");
       test_case "an operator Space declared by number is claimed by take_over and opened by number" `Quick (child "operator-claim");
       test_case "a Space in another Profile than declared fails the start" `Quick (child "wrong-profile");
       test_case "a missing Space ends its connection until take_over reopens the name" `Quick (child "missing");
       test_case "a stale listing preserves the SDK refusal" `Quick (child "in-use");
-      test_case "an unreadable listing preserves the SDK refusal" `Quick (child "inspect-fails-in-use") ] ]
+      test_case "an unreadable listing preserves the SDK refusal" `Quick (child "inspect-fails-in-use");
+      test_case "a Space declared by number is not opened when the listing is unreadable" `Quick (child "inspect-fails-by-number") ] ]

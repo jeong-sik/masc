@@ -140,14 +140,14 @@ contributions=["observe"]
 [resources]
 max_reply_bytes=4096
 |};
-  let invalid=Printf.sprintf "id=\"invalid-ego\"\nrun_id=\"test\"\nmanifest_path=%S\n[binding]\nsources=[]\nspace=-1\n" manifest_path in
+  let invalid=Printf.sprintf "id=\"invalid-ego\"\nrun_id=\"test\"\nmanifest_path=%S\n[binding]\nsources=[]\nspaces=[{agent_space_id=-1}]\n" manifest_path in
   let response=Runtime.save_declaration ~config (request ~mode:"create" ~file_name:"invalid-ego.toml" invalid) in
   check bool "invalid Space rejected before declaration write" true
     (match response with Error {Editor.code=Editor.Invalid_declaration;_} -> true | Ok _|Error _ -> false);
   check bool "invalid declaration never appeared" false (Sys.file_exists (Filename.concat directory "invalid-ego.toml"));
   check bool "manual attach uses the same target validator before worker allocation" true
     (Result.is_error (Runtime.dispatch ~config ~operation:Runtime.Attach (`Assoc ["manifest_path",`String manifest_path;
-      "run_id",`String "invalid-ego";"binding",`Assoc ["sources",`List [];"space",`Int (-1)]])));
+      "run_id",`String "invalid-ego";"binding",`Assoc ["sources",`List [];"spaces",`List [`Assoc ["agent_space_id",`Int (-1)]]]])));
   check (Alcotest.list Alcotest.string) "neither path started a worker" [] !started)
 
 let test_keeper_create_operator_read_and_edit () = with_fixture (fun clock config directory _root started ->

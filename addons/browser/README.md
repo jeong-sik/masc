@@ -58,13 +58,18 @@ sources = []
 spaces = [{ name = "unique-own-goal-space", profile = "Default" }]
 ```
 
-`space` is a nonblank native name to create/resume, or a nonnegative
-JavaScript-safe integer to resume that exact existing Space. Numeric text is a
-name. Omission uses the existing workspace Space; an invalid explicit value
-never falls back. The host still chooses the configured Ego executable. This
-setting participates in the installation revision and grants no claim, adoption
-or takeover of a user-owned Space. Declaration save and manual attach validate
-it before worker allocation.
+Each entry of `spaces` declares one Space in one of three forms. `name` with
+`profile` (the Profile id `profiles()` lists) creates the Space in that Profile
+or resumes it, and refuses a Space that lives in another Profile.
+`agent_space_id` resumes that exact existing agent Space. `operator_space_id`
+names a Space the operator made, which the Keeper claims with take_over; only
+this form grants a claim. A Space the operator owns is never opened through
+`name` or `agent_space_id`. A worker serves one declared Space until the
+supervisor serves several. Omission uses the workspace's `[browser.live.ego]`
+Spaces; an invalid explicit value never falls back, and the retired `space`
+key is refused. The host still chooses the configured Ego executable. The list
+participates in the installation revision. Declaration save and manual attach
+validate it before worker allocation.
 
 Discover the resulting live clients and retain the exact client UUID/Space.
 Distinct Spaces on distinct workers remain visible; an automatic ambiguous

@@ -14,6 +14,7 @@
   masc_tui_net
   masc_tui_store
   masc.server_lifecycle
+  masc.config_dir_resolver
   masc.cli_editor
   masc.sse_wire
   masc.build_version

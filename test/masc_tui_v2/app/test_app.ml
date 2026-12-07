@@ -1091,6 +1091,23 @@ let test_cmd_executor_mappings_and_url_safety () =
     (Cmd_executor.editor_file_path ~base_path:"/tmp/base"
        (Cmd.Edit_wiki_page "arch"))
 
+(* The editor opens the declaration the server reads, so MASC_CONFIG_DIR moves
+   it out of the workspace folder exactly as it moves the server's. *)
+let test_keeper_editor_path_follows_config_dir () =
+  let root = Filename.temp_dir "masc-tui-keeper-editor" "" in
+  let config = Filename.concat root "elsewhere-config" in
+  let saved = Sys.getenv_opt "MASC_CONFIG_DIR" in
+  Unix.putenv "MASC_CONFIG_DIR" config;
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.putenv "MASC_CONFIG_DIR" (Option.value saved ~default:""))
+    (fun () ->
+      Alcotest.(check (option string))
+        "keeper declaration under MASC_CONFIG_DIR"
+        (Some (Filename.concat (Filename.concat config "keepers") "alpha.toml"))
+        (Cmd_executor.editor_file_path ~base_path:root
+           (Cmd.Edit_keeper_toml "alpha")))
+
 let test_cmd_executor_dispatch_and_cancellation () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -5534,6 +5551,8 @@ let () =
             `Quick test_cmd_executor_auth_and_headers;
           Alcotest.test_case "stream mappings, URL safety & editor paths" `Quick
             test_cmd_executor_mappings_and_url_safety;
+          Alcotest.test_case "keeper editor path follows MASC_CONFIG_DIR" `Quick
+            test_keeper_editor_path_follows_config_dir;
           Alcotest.test_case "async dispatch, Ui_bus replies & cancellation"
             `Quick test_cmd_executor_dispatch_and_cancellation;
           Alcotest.test_case

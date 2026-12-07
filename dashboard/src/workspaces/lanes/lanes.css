@@ -308,6 +308,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ln-search-input {
@@ -1132,6 +1134,17 @@
 .ln-pill[data-tone="info"] { background: var(--info-soft, var(--selection-bg)); border-color: var(--info-border, var(--selection-border)); color: var(--info-fg, var(--fg-1)); }
 .ln-pill[data-tone="err"],
 .ln-pill[data-tone="bad"] { background: var(--err-soft); border-color: var(--err-border); color: var(--err-fg); }
+
+.ln-pill--interactive {
+  display: inline-block;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.ln-pill--interactive:hover {
+  text-decoration: underline;
+  filter: brightness(1.06);
+}
 
 .ln-wake-btn {
   font-size: var(--fs-10);

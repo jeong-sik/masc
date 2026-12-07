@@ -12,7 +12,12 @@ import { decodeSubscriptionConfig, SUBSCRIPTIONS_PATH } from '../runtime/addon-s
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/types'
 import { decodeSchedulesResponse, type ScheduleRow } from '../work/schedule-observation'
 import type { GoalItem, TaskItem } from '../work/types'
-import { buildWorkflowLanes, matchesLaneLens, shortRuntimeLabel } from './lanes-model'
+import {
+  buildWorkflowLanes,
+  classifyNonUrgentKeeperActivity,
+  matchesLaneLens,
+  shortRuntimeLabel,
+} from './lanes-model'
 import { WorkflowsTab } from './workflows-tab'
 
 const AUTH_METHODS = { google: false, github: false, local_operator: true } as const
@@ -918,6 +923,184 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect([...seenKeepers].sort()).toEqual(inputKeepers.map((k) => k.name).sort())
     expect(snap.idleKeepers.map((k) => k.name)).toEqual(['rev-idle'])
   })
+
+  it('aligns row ordering and classifyNonUrgentKeeperActivity with Spotlight precedence and disambiguates duplicate fallback team titles', () => {
+    const dir = (id: string, requester: string, target: string): ScheduleRow => ({
+      ...makeSchedule(id, {
+        kind: 'keeper',
+        keeper: target,
+        message: 'run',
+        title: `${requester} -> ${target}`,
+        urgency: null,
+        delivery: null,
+        watch: null,
+      }),
+      requestedBy: requester,
+      requestedByKind: 'automated_actor',
+    })
+
+    // 1. Unified priority ordering inside a single Goal card using STRICTLY DESCENDING
+    // lexicographical names (`k-k-*` down to `k-a-*`) so `localeCompare` opposes every tier.
+    const orderSnap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [dir('s-out', 'k-b-outbound', 'k-ext-target')],
+      keepers: [
+        makeKeeper('k-a-idle'),
+        makeKeeper('k-b-outbound'),
+        makeKeeper('k-ext-target', { group: 'ext' }),
+        makeKeeper('k-c-resting', {
+          runtime_path_rest: { status: 'resting', runtime_id: 'rt-1', release_at: null, release_basis: null },
+        }),
+        // Overlapping waitingUnavailable + resting -> verifies waiting_error > resting.
+        makeKeeper('k-d-wait-err', {
+          waiting_summary: { unavailable: true, reason: 'locked' },
+          runtime_path_rest: { status: 'resting', runtime_id: 'rt-1', release_at: null, release_basis: null },
+        }),
+        makeKeeper('k-e-working'),
+        // Queued-only Keeper (`Todo`, activeTaskCount === 0) with name AFTER `k-e-working`
+        // strictly verifies `queued > working` sorting (not masked by activeTaskCount).
+        makeKeeper('k-f-queued-only', {
+          waiting_summary: { state: 'waiting', count: 1, state_holding_count: 1, primary_reason: 'pending', due_at: null, heads: [] },
+        }),
+        // Overlapping queued + InProgress -> ranks above queued-only via secondary activeTaskCount tie-break & classifies as `queued`.
+        makeKeeper('k-g-queued-overlap', {
+          waiting_summary: { state: 'waiting', count: 1, state_holding_count: 1, primary_reason: 'pending', due_at: null, heads: [] },
+        }),
+        // Overlapping awaitingVerification + queued -> classifies as `awaiting_verification`.
+        makeKeeper('k-h-verify', {
+          waiting_summary: { state: 'waiting', count: 1, state_holding_count: 1, primary_reason: 'pending', due_at: null, heads: [] },
+        }),
+        makeKeeper('k-i-needs-start', {
+          keepalive_running: false,
+          health: 'offline',
+          phase: 'offline',
+          waiting_summary: {
+            state: 'waiting',
+            count: 1,
+            state_holding_count: 1,
+            primary_reason: 'start',
+            due_at: null,
+            heads: [{ source: 'schedule', what: 'start needed', next_action: 'operator_start_keeper', due_at: null }],
+          },
+        }),
+        makeKeeper('k-j-failing', { health: 'failing', runtime_blocker_summary: 'err' }),
+        makeKeeper('k-k-running', {
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 100,
+            preview: { status_text: 'running', activity: 'streaming', updated_at_unix: 101, preparation: null, open_activities: [], work_context: null, text_tail: '', last_tool: null, last_failure: null, revision: 1 },
+          },
+        }),
+      ],
+      goals: [makeGoal('g-order', '우선순위 정렬', 'Executing')],
+      tasks: [
+        makeTask('to-1', 't', 'Todo', 'k-k-running', 'g-order'),
+        makeTask('to-2', 't', 'Todo', 'k-j-failing', 'g-order'),
+        makeTask('to-3', 't', 'Todo', 'k-i-needs-start', 'g-order'),
+        makeTask('to-4', 't', 'AwaitingVerification', 'k-h-verify', 'g-order'),
+        makeTask('to-5', 't', 'InProgress', 'k-g-queued-overlap', 'g-order'),
+        makeTask('to-6', 't', 'Todo', 'k-f-queued-only', 'g-order'),
+        makeTask('to-7', 't', 'InProgress', 'k-e-working', 'g-order'),
+        makeTask('to-8', 't', 'Todo', 'k-d-wait-err', 'g-order'),
+        makeTask('to-9', 't', 'Todo', 'k-c-resting', 'g-order'),
+        makeTask('to-10', 't', 'Todo', 'k-b-outbound', 'g-order'),
+        makeTask('to-11', 't', 'Todo', 'k-a-idle', 'g-order'),
+      ],
+    })
+
+    const gOrderLane = orderSnap.lanes.find((l) => l.id === 'lane:goal:g-order')!
+    expect(gOrderLane.keepers.map((k) => k.name)).toEqual([
+      'k-k-running',
+      'k-j-failing',
+      'k-i-needs-start',
+      'k-h-verify',
+      'k-g-queued-overlap',
+      'k-f-queued-only',
+      'k-e-working',
+      'k-d-wait-err',
+      'k-c-resting',
+      'k-b-outbound',
+      'k-a-idle',
+    ])
+    const nodeBy = (name: string) => gOrderLane.keepers.find((k) => k.name === name)!
+    expect(classifyNonUrgentKeeperActivity(nodeBy('k-h-verify'))).toBe('awaiting_verification')
+    expect(classifyNonUrgentKeeperActivity(nodeBy('k-g-queued-overlap'))).toBe('queued')
+    expect(classifyNonUrgentKeeperActivity(nodeBy('k-f-queued-only'))).toBe('queued')
+    expect(classifyNonUrgentKeeperActivity(nodeBy('k-e-working'))).toBe('working')
+    expect(classifyNonUrgentKeeperActivity(nodeBy('k-d-wait-err'))).toBe('waiting_error')
+    expect(classifyNonUrgentKeeperActivity(nodeBy('k-c-resting'))).toBe('resting')
+    expect(classifyNonUrgentKeeperActivity(nodeBy('k-a-idle'))).toBeNull()
+    expect(orderSnap.spotlight.find((s) => s.name === 'k-g-queued-overlap')?.statusKind).toBe('queued')
+    expect(orderSnap.spotlight.find((s) => s.name === 'k-f-queued-only')?.statusKind).toBe('queued')
+
+    // 2. Disambiguate duplicate fallback `<group> 팀 흐름` titles both across two fallback
+    // team cards (stopped `runId === null` Add-on) and against a non-fallback Goal title.
+    const stoppedDecl: LaneAddonDeclaration = {
+      id: 'dup-mod',
+      source_path: '/cfg/dup-mod.toml',
+      enabled: true,
+      instance_id: null,
+      source_revision: 'src-dup',
+      desired_revision: 'rev-dup',
+      application: { kind: 'inactive' },
+      title: 'dup-mod',
+      ui_category: 'analysis',
+    }
+    const stoppedRack = rackOf(
+      { configuration: { directory: '/cfg', complete: true, issues: [], declarations: [stoppedDecl] }, instances: [], rows: [], coverage: [] },
+      [],
+    )
+    const stoppedSubs = decodeSubscriptionConfig({
+      source_path: '/cfg/lane-subscriptions.toml',
+      source_revision: 'r1',
+      subscriptions: [
+        { keeper_name: 'dup-hub-target', run_id: 'r-stop', installation_id: 'dup-mod', output_id: 'out', wake: false },
+        { keeper_name: 'dup-sub-mate', run_id: 'r-stop', installation_id: 'dup-mod', output_id: 'out', wake: false },
+      ],
+      reader_states: [],
+    })
+    const dupSnap = buildWorkflowLanes({
+      rack: stoppedRack,
+      subscriptions: stoppedSubs,
+      schedules: [
+        dir('s-dup-1', 'ext-dir', 'dup-hub-target'),
+        dir('s-dup-2', 'ext-dir', 'dup-solo'),
+      ],
+      keepers: [
+        makeKeeper('ext-dir'),
+        makeKeeper('dup-hub-target', { group: 'dup' }),
+        makeKeeper('dup-sub-mate', { group: 'dup' }),
+        makeKeeper('dup-solo', { group: 'dup' }),
+        makeKeeper('dup-mate-a', { group: 'dup' }),
+        makeKeeper('dup-mate-b', { group: 'dup' }),
+        makeKeeper('clash-a', { group: 'clash' }),
+        makeKeeper('clash-b', { group: 'clash' }),
+        makeKeeper('goal-owner'),
+      ],
+      goals: [makeGoal('g-clash', 'clash 팀 흐름', 'Executing')],
+      tasks: [
+        makeTask('td-1', 'hub task', 'InProgress', 'dup-hub-target', null),
+        makeTask('td-2', 'mate a task', 'InProgress', 'dup-mate-a', null),
+        makeTask('td-3', 'mate b task', 'Claimed', 'dup-mate-b', null),
+        makeTask('tc-1', 'clash a task', 'InProgress', 'clash-a', null),
+        makeTask('tc-2', 'clash b task', 'Claimed', 'clash-b', null),
+        makeTask('tc-g', 'goal task', 'InProgress', 'goal-owner', 'g-clash'),
+      ],
+    })
+    const dupSubLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'dup-hub-target'))!
+    const dupTeamLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'dup-mate-a'))!
+    expect(dupSubLane.id).not.toBe(dupTeamLane.id)
+    expect(dupSubLane.title).toBe('dup 팀 흐름 (dup-hub-target 외 1명)')
+    expect(dupTeamLane.title).toBe('dup 팀 흐름 (dup-mate-a 외 1명)')
+    expect(dupSnap.spotlight.find((s) => s.name === 'dup-hub-target')?.laneTitle).toBe(dupSubLane.title)
+    expect(dupSnap.spotlight.find((s) => s.name === 'dup-mate-a')?.laneTitle).toBe(dupTeamLane.title)
+    // Fallback card colliding with an explicit Goal title is suffixed while the Goal keeps its title.
+    const clashGoalLane = dupSnap.lanes.find((l) => l.id === 'lane:goal:g-clash')!
+    const clashTeamLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'clash-a'))!
+    expect(clashGoalLane.title).toBe('clash 팀 흐름')
+    expect(clashTeamLane.title).toBe('clash 팀 흐름 (clash-a 외 1명)')
+  })
 })
 
 describe('WorkflowsTab DOM integration', () => {
@@ -1787,9 +1970,9 @@ describe('WorkflowsTab DOM integration', () => {
             // h-verify-b has awaiting-verification + in-progress + queued items to verify single highest-priority count.
             { id: 'th-6a', title: 'verify fold', status: 'AwaitingVerification', priority: 1, assignee: 'h-verify-b', goal_id: 'g-hints' },
             { id: 'th-6b', title: 'active overlap', status: 'InProgress', priority: 2, assignee: 'h-verify-b', goal_id: 'g-hints' },
-            // h-active has in-progress + queued items to verify active > queued exclusivity.
+            // h-queued has both InProgress + queued items to verify queued > working exclusivity (matching Spotlight).
             { id: 'th-7', title: 'active fold', status: 'InProgress', priority: 2, assignee: 'h-active', goal_id: 'g-hints' },
-            { id: 'th-8', title: 'queued fold', status: 'Todo', priority: 2, assignee: 'h-queued', goal_id: 'g-hints' },
+            { id: 'th-8', title: 'queued overlap fold', status: 'InProgress', priority: 2, assignee: 'h-queued', goal_id: 'g-hints' },
             { id: 'th-9', title: 'resting fold', status: 'Todo', priority: 2, assignee: 'h-rest', goal_id: 'g-hints' },
           ],
         })
@@ -1839,7 +2022,7 @@ describe('WorkflowsTab DOM integration', () => {
               name: 'h-active',
               status: 'ok',
               active_turn: null,
-              waiting: { state: 'waiting', waiting_count: 1, state_holding_count: 1, due_at: null, waiting_heads: [] },
+              waiting: { state: 'idle', waiting_count: 0, state_holding_count: 0, due_at: null, waiting_heads: [] },
             },
             {
               name: 'h-queued',
@@ -1866,9 +2049,19 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       const moreBtn = container.querySelector('[data-testid="lane-keepers-more-lane:goal:g-hints"]')
       expect(moreBtn?.textContent?.trim()).toBe(
-        '+4명 작업자 더 보기 (검증 대기 1명 · 작업 진행 1명 · 대기 큐 1명 · 휴식 1명)',
+        '+4명 작업자 더 보기 (검증 대기 1명 · 대기 큐 1명 · 작업 진행 1명 · 휴식 1명)',
       )
     })
+
+    // Fold button exposes aria-expanded="false" and WCAG 2.5.3 Label-in-Name with card scope.
+    const moreBtn = container.querySelector('[data-testid="lane-keepers-more-lane:goal:g-hints"]') as HTMLButtonElement
+    expect(moreBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(moreBtn.getAttribute('aria-label')).toContain('접힘 힌트 목표')
+    expect(moreBtn.getAttribute('aria-label')).toContain(moreBtn.textContent!.trim())
+
+    // Spotlight agrees 1:1 with the folded hints: h-queued is `대기 1건`, h-active is `작업 진행`.
+    expect(container.querySelector('[data-testid="lanes-spotlight-card-h-queued"]')?.textContent).toContain('대기 1건')
+    expect(container.querySelector('[data-testid="lanes-spotlight-card-h-active"]')?.textContent).toContain('작업 진행')
 
     // 4 urgent + 1st awaiting-verification Keeper remain visible; remaining 4 are folded.
     expect(container.querySelector('[data-testid="lane-keeper-h-verify-a"]')).not.toBeNull()
@@ -1876,6 +2069,15 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('[data-testid="lane-keeper-h-active"]')).toBeNull()
     expect(container.querySelector('[data-testid="lane-keeper-h-queued"]')).toBeNull()
     expect(container.querySelector('[data-testid="lane-keeper-h-rest"]')).toBeNull()
+
+    // Expanding exposes aria-expanded="true" on the card-scoped collapse button.
+    await act(async () => {
+      fireEvent.click(moreBtn)
+    })
+    const lessBtn = container.querySelector('[data-testid="lane-keepers-less-lane:goal:g-hints"]') as HTMLButtonElement
+    expect(lessBtn).not.toBeNull()
+    expect(lessBtn.getAttribute('aria-expanded')).toBe('true')
+    expect(lessBtn.getAttribute('aria-label')).toBe('접힘 힌트 목표 작업자 접기')
   })
 
   it('surfaces waiting-read failure count on folded Keepers when /turns reports waiting_errors', async () => {
@@ -1939,6 +2141,166 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       const moreBtn = container.querySelector('[data-testid="lane-keepers-more-lane:goal:g-werr"]')
       expect(moreBtn?.textContent?.trim()).toBe('+1명 작업자 더 보기 (대기 조회 실패 1명)')
+    })
+  })
+
+  it('renders interactive team filter chips for multi-card groups and filters strictly by exact group without substring collisions', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [
+            // Substring trap 1: task title contains "QA", keeper belongs to group `single`.
+            { id: 't-other-qa', title: '랜딩 QA 점검', status: 'InProgress', priority: 1, assignee: 'other-bot', goal_id: null },
+            // Substring trap 2: group name `qa-ops` starts with `qa`, must NOT match exact group `qa`.
+            { id: 't-qaops', title: '운영 점검', status: 'InProgress', priority: 1, assignee: 'qaops-bot', goal_id: null },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({
+          status: 'ok',
+          schedule_store_known: true,
+          requests: [
+            {
+              schedule_id: 's-qa-1',
+              status: 'scheduled',
+              requested_by: { id: 'ext-coord', kind: 'automated_actor' },
+              payload: { kind: 'masc.keeper_wake', body: { keeper_name: 'qa-1', title: 'QA 1', message: 'go' } },
+            },
+            {
+              schedule_id: 's-qa-2',
+              status: 'scheduled',
+              requested_by: { id: 'ext-coord', kind: 'automated_actor' },
+              payload: { kind: 'masc.keeper_wake', body: { keeper_name: 'qa-2', title: 'QA 2', message: 'go' } },
+            },
+          ],
+          total_count: 2,
+          truncated: false,
+          next_cursor: null,
+          keeper_targets: ['qa-1', 'qa-2'],
+          counts: { active: 2, due: 0, delivered: 0, terminal_without_success: 0 },
+        })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [
+            { name: 'ext-coord', status: 'active', phase: 'ready', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'qa-1', status: 'active', phase: 'ready', health: 'ok', group: 'qa', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'qa-2', status: 'active', phase: 'ready', health: 'ok', group: 'qa', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'other-bot', status: 'active', phase: 'ready', health: 'ok', group: 'single', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'qaops-bot', status: 'active', phase: 'ready', health: 'ok', group: 'qa-ops', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+          ],
+        })
+      }
+      if (url.includes('/turns')) {
+        return jsonResponse({
+          keepers: [
+            {
+              name: 'qa-1',
+              status: 'ok',
+              active_turn: { lane: 'main', started_at_unix: 100, preview: { status_text: '실행 중', activity: 'streaming', updated_at_unix: 101, preparation: null } },
+            },
+          ],
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lane-keeper-other-bot"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lane-keeper-qaops-bot"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lane-keeper-qa-2"]')).toBeNull()
+    })
+
+    // Single-card team `single` stays a static <span> (not an interactive chip button).
+    expect(container.querySelector('[data-testid="lane-group-chip-lane:keeper:other-bot-single"]')).toBeNull()
+    const singlePill = Array.from(container.querySelectorAll('span.ln-pill')).find((el) => el.textContent?.trim() === '팀:single')
+    expect(singlePill).toBeDefined()
+
+    // Multi-card team chip displays count, aria-pressed="false", and WCAG Label-in-Name.
+    const qaChip = container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement
+    expect(qaChip.textContent?.trim()).toBe('팀:qa · 2개 흐름')
+    expect(qaChip.getAttribute('aria-pressed')).toBe('false')
+    expect(qaChip.getAttribute('aria-label')).toContain('팀:qa · 2개 흐름')
+
+    // Pre-existing searchQuery is cleared when activating the team chip so all `N` team flows appear.
+    const search = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
+    await act(async () => {
+      fireEvent.change(search, { target: { value: 'qa-1' } })
+    })
+
+    // Clicking switches to `all` lens, reveals standby qa-2, and filters out both `other-bot` ("QA" task) and `qaops-bot` (`qa-ops` group).
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lanes-lens-all"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(search.value).toBe('')
+    expect(container.querySelector('[data-testid="lane-keeper-qa-1"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-qa-2"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-other-bot"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-qaops-bot"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-ext-coord"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]')?.getAttribute('aria-pressed')).toBe('true')
+
+    // Zero nested buttons in the rendered DOM.
+    expect(container.querySelectorAll('button button')).toHaveLength(0)
+
+    // Filter bar clear chip pronounces cleanly (decorative `×` is aria-hidden) and clears filter.
+    const clearBtn = container.querySelector('[data-testid="lanes-team-filter-clear"]') as HTMLButtonElement
+    expect(clearBtn).not.toBeNull()
+    expect(clearBtn.getAttribute('aria-label')).toBe('팀:qa 필터 해제')
+    await act(async () => {
+      fireEvent.click(clearBtn)
+    })
+    expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-other-bot"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-qaops-bot"]')).not.toBeNull()
+
+    // Re-clicking active team chip toggles the filter off directly.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).toBeNull()
+
+    // Jumping to a filtered-out card via Spotlight clears the active team filter.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lane-keeper-other-bot"]')).toBeNull()
+    const otherSpotBtn = container.querySelector('[data-testid="lanes-spotlight-card-other-bot"] button.ln-spot-main') as HTMLButtonElement
+    await act(async () => {
+      fireEvent.click(otherSpotBtn)
+    })
+    expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-other-bot"]')).not.toBeNull()
+
+    // Session epoch change resets active teamFilter.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).not.toBeNull()
+    await act(async () => {
+      sessionEpoch.value += 1
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).toBeNull()
     })
   })
 })

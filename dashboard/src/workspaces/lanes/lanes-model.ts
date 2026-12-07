@@ -505,13 +505,34 @@ function compareBoolDesc(a: boolean, b: boolean): number {
   return a === b ? 0 : a ? -1 : 1
 }
 
+export type NonUrgentKeeperActivityKind =
+  | 'awaiting_verification'
+  | 'queued'
+  | 'working'
+  | 'waiting_error'
+  | 'resting'
+
+/** Single-priority classification for non-urgent Keeper rows, aligned with `SPOTLIGHT_ORDER`
+ *  (`awaiting_verification > queued > working`) plus degraded observation (`waiting_error > resting`). */
+export function classifyNonUrgentKeeperActivity(k: LaneKeeperNode): NonUrgentKeeperActivityKind | null {
+  if (k.awaitingVerificationCount > 0) return 'awaiting_verification'
+  if (k.queuedHoldingCount > 0) return 'queued'
+  if (k.activeTaskCount > 0) return 'working'
+  if (k.waitingUnavailable !== null) return 'waiting_error'
+  if (k.resting) return 'resting'
+  return null
+}
+
 function compareKeepersInLane(a: LaneKeeperNode, b: LaneKeeperNode): number {
   return (
     compareBoolDesc(a.running, b.running)
-    || compareBoolDesc(a.failing || a.needsOperatorStart, b.failing || b.needsOperatorStart)
+    || compareBoolDesc(a.failing, b.failing)
+    || compareBoolDesc(a.needsOperatorStart, b.needsOperatorStart)
     || compareBoolDesc(a.awaitingVerificationCount > 0, b.awaitingVerificationCount > 0)
-    || compareBoolDesc(a.activeTaskCount > 0, b.activeTaskCount > 0)
     || compareBoolDesc(a.queuedHoldingCount > 0, b.queuedHoldingCount > 0)
+    || compareBoolDesc(a.activeTaskCount > 0, b.activeTaskCount > 0)
+    || compareBoolDesc(a.waitingUnavailable !== null, b.waitingUnavailable !== null)
+    || compareBoolDesc(a.resting, b.resting)
     || compareBoolDesc(a.outboundDirectives.length > 0, b.outboundDirectives.length > 0)
     || a.name.localeCompare(b.name)
   )
@@ -661,28 +682,38 @@ function buildSpotlightActor(
     statusKind = 'needs_start'
     statusLabel = '기동 필요'
     tone = 'warn'
-  } else if (k.awaitingVerificationCount > 0) {
-    statusKind = 'awaiting_verification'
-    statusLabel = '검증 대기'
-    tone = 'warn'
-  } else if (k.queuedHoldingCount > 0) {
-    statusKind = 'queued'
-    statusLabel = `대기 ${k.queuedHoldingCount}건`
-    tone = 'warn'
-  } else if (k.activeTaskCount > 0) {
-    statusKind = 'working'
-    statusLabel =
-      k.actorKind === 'external_agent'
-        ? '외부 에이전트'
-        : k.actorKind === 'unlisted_keeper'
-          ? '미등록 Keeper'
-          : '작업 진행'
-    tone =
-      k.actorKind === 'external_agent'
-        ? 'info'
-        : k.actorKind === 'unlisted_keeper'
-          ? 'warn'
-          : 'ok'
+  } else {
+    switch (classifyNonUrgentKeeperActivity(k)) {
+      case 'awaiting_verification':
+        statusKind = 'awaiting_verification'
+        statusLabel = '검증 대기'
+        tone = 'warn'
+        break
+      case 'queued':
+        statusKind = 'queued'
+        statusLabel = `대기 ${k.queuedHoldingCount}건`
+        tone = 'warn'
+        break
+      case 'working':
+        statusKind = 'working'
+        statusLabel =
+          k.actorKind === 'external_agent'
+            ? '외부 에이전트'
+            : k.actorKind === 'unlisted_keeper'
+              ? '미등록 Keeper'
+              : '작업 진행'
+        tone =
+          k.actorKind === 'external_agent'
+            ? 'info'
+            : k.actorKind === 'unlisted_keeper'
+              ? 'warn'
+              : 'ok'
+        break
+      case 'waiting_error':
+      case 'resting':
+      case null:
+        break
+    }
   }
 
   if (statusKind === null) return null
@@ -1313,6 +1344,26 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       taskCounts: countTasks(tasks),
       goals,
     })
+  }
+
+  // Disambiguate fallback `<group> 팀 흐름` titles when they collide with any other
+  // card title (another fallback team card from a stopped `runId === null` Add-on,
+  // or a Goal/Schedule/Add-on sharing the same text) before sorting & Spotlight generation.
+  const isFallbackTeamTitle = (lane: WorkflowLaneCard): boolean =>
+    lane.goals.length === 0
+    && lane.runIds.length === 0
+    && lane.groups.length === 1
+    && lane.keepers.length > 1
+  const titleCounts = new Map<string, number>()
+  for (const lane of lanes) {
+    titleCounts.set(lane.title, (titleCounts.get(lane.title) ?? 0) + 1)
+  }
+  for (let i = 0; i < lanes.length; i += 1) {
+    const lane = lanes[i]!
+    if (isFallbackTeamTitle(lane) && (titleCounts.get(lane.title) ?? 0) > 1) {
+      const lead = lane.keepers[0]!.name
+      lanes[i] = { ...lane, title: `${lane.title} (${lead} 외 ${lane.keepers.length - 1}명)` }
+    }
   }
 
   lanes.sort(compareLanes)

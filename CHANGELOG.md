@@ -126,6 +126,7 @@
 - Unused core entity declarations in `dashboard/src/types/core.ts`, orphaned `keeper-turn-pulse` and `keeper-cost-coverage` helper modules (with tests), dead `formatCompactCount` in `workspaces/work/types.ts`, 14 unused dashboard schema/wire type aliases, and stale `not_initialized_response` comment citations (#57755)
 - Six zero-caller shell functions in harness scripts, unused Python helper `merged_squashes`, five unused Python imports, and stale `status_of_wire_name` / `Unrecognised_repository_status` citations in `docs/spec/00-glossary.md` (#57764)
 - Remaining 28 unreferenced legacy Keeper types and helpers in `dashboard/src/types/core.ts` along with the orphaned `dashboard/src/lib/keeper-runtime-walk.{ts,test.ts}` module (#57768)
+- 22 zero-caller homonym exports (plus 8 cascading private helpers and `Palette.snapshot`) and 19 internal-only `.mli` value exports across `lib/masc_tui/` (#57773)
 
 ### Fixed
 
@@ -212,6 +213,7 @@
 - An installation that carries its own Space in its binding is found by that Space while the `[browser.live.ego]` table of `runtime.toml` cannot be read (#57758).
 - The warning a Keeper memory digest logs when it leaves out the empty-state line names the fragment, and carries the failure line with its reason when that is what was left out. The digest's interface describes what a bound smaller than the header and the overflow reserve gives. The empty-epoch test checks the line at the bound and one byte under it. (#57767)
 - `masc runtime-verify` and the model check of `masc setup` load the managed prompts from the binary before verifying, so an installed binary no longer reports `invalid_configuration` with "Prompt 'runtime_verification.challenge' is missing" (#57775).
+- The runtime agent streaming test reads generated media through the attachment store. It had resolved the media reference with the media directory lookup, which finds nothing for an attachment URL, so seven cases failed on main. (#57776)
 
 ### Upgrade notes
 

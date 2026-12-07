@@ -32,8 +32,10 @@ permissions:
 # Push and the merge worker's dispatch share a group: both mean "main moved",
 # and separate groups built the same commit twice side by side. The schedule
 # keeps its own group so a waiting scheduled run is never replaced.
+# Branch workflow_dispatch proof runs get their own concurrency group so they
+# neither queue main push builds behind them nor get replaced when main moves.
 concurrency:
-  group: main-minimal-build-${{ github.event_name == 'schedule' && 'schedule' || 'main-moved' }}
+  group: main-minimal-build-${{ github.ref != 'refs/heads/main' && github.ref || (github.event_name == 'schedule' && 'schedule' || 'main-moved') }}
   cancel-in-progress: false
 
 jobs:

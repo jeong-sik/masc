@@ -4811,14 +4811,10 @@
  (deps ../bin/masc_native_addon_launcher.exe)
  (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe})))
 
-; masc_test_host_access publishes test operator access at start. Without it
-; the process has published no access, and since #57605 a Lane instance read,
-; Detach or Attach in such a process is refused as "caller is not authorized
-; for this Keeper".
 (test
  (name test_lane_addon_native_runtime)
  (modules test_lane_addon_native_runtime)
- (libraries masc_test_host_access masc masc.native_addon_lease masc_process masc.fs_compat masc.masc_eio_context alcotest eio eio.unix eio_main yojson unix uuidm)
+ (libraries masc masc.native_addon_lease masc_process masc.fs_compat masc.masc_eio_context alcotest eio eio.unix eio_main yojson unix uuidm)
  (deps ../bin/masc_native_addon_launcher.exe)
  (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe})))
 

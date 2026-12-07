@@ -448,7 +448,14 @@ let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.Test_operator_access -> require_read access visibility
   | Runtime_account_access.No_keeper_access ->
-    Error "caller is not authorized for this Keeper"
+    (* A process that published no Keeper access judges no Keeper, so an
+       instance some Keeper or the operator owns stays closed. A Shared
+       instance names no Keeper: no judgment applies to it, as under
+       [Multi_account_zone] below, so its Act, Detach and reads pass. *)
+    (match visibility with
+     | Shared -> Ok ()
+     | Operator_only | Keeper_only (_ : string) ->
+       Error "caller is not authorized for this Keeper")
   | Runtime_account_access.Multi_account_zone _ ->
     (match visibility with
      | Shared -> Ok ()

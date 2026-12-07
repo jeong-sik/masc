@@ -78,6 +78,8 @@ describe('MusicOpenButton', () => {
     await press()
     await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith('/runtime/addons/studio-a/studio?project=p1'))
     expect(music.command).toHaveBeenCalledWith({ op: 'import', name: 'song.mid', data: 'Ynl0ZXM=' })
+    // A click reads the list as it is now, past any cached read.
+    expect(addons.read).toHaveBeenCalledWith('manual')
   })
 
   const failedRead: Observed<LaneAddonsPayload> = {

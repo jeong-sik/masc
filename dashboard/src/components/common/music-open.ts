@@ -58,11 +58,14 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
       const command = await bindMusicCommands(owner.signal)
       // The studio opens under the Add-on installation that holds the active
       // Music lane. The address comes first, so a click that cannot open the
-      // studio imports nothing: every import creates a new project.
+      // studio imports nothing: every import creates a new project. The click
+      // reads the Add-on list as it is now: a lane that restarted under a new
+      // worker is not in a list read before it, and not every restart sends
+      // the event that marks that read stale.
       const lane = activeMusicCapability()?.lane
       const studio: StudioAddress = lane === undefined
         ? { ok: false, reason: '실행 중인 Music Studio Lane 이 없어 가져오지 않았습니다.' }
-        : studioAddressOf(await readLaneAddons('mount'), lane.instance_id)
+        : studioAddressOf(await readLaneAddons('manual'), lane.instance_id)
       if (owner.signal.aborted || currentSessionEpoch() !== epoch) return
       if (!studio.ok) {
         setError(studio.reason)

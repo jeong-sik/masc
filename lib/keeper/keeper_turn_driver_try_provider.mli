@@ -617,9 +617,6 @@ val attempt_stalled :
     pre-#28417 behaviour, so a lost progress signal cannot silently disable
     enforcement. *)
 
-val default_context_overflow_shrink_capacity : capacity:int -> int
-(** See {!Keeper_context_overflow.default_shrink_capacity}. *)
-
 val context_overflow_shrink_sequence :
   ?shrink_capacity:
     (capacity:int -> default_capacity:int -> int) ->

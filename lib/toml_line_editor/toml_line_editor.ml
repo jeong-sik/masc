@@ -55,17 +55,6 @@ let scalar_line ~key ~value =
   Printf.sprintf "%s = \"%s\"" (render_key key) (escape_string value)
 ;;
 
-(* Single-line array rendering (used by the runtime string-array editor). Fusion
-   multi-line arrays are rendered by [multiline_array_lines]. *)
-let string_array_line ~key ~values =
-  let rendered =
-    values
-    |> List.map (fun value -> Printf.sprintf "\"%s\"" (escape_string value))
-    |> String.concat ", "
-  in
-  Printf.sprintf "%s = [%s]" (render_key key) rendered
-;;
-
 (* Multi-line array block: [key = \[], one indented quoted element per line, then
    a closing []]. Mirrors the checked-in runtime.toml panel layout. *)
 let multiline_array_lines ~key ~values =

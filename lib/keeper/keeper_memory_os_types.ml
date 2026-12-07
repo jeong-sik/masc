@@ -10,24 +10,13 @@ let wire_field_category = "category"
 let wire_field_first_seen = "first_seen"
 let wire_field_last_seen = "last_seen"
 let wire_field_origin = "origin"
-let wire_field_memory_id = "memory_id"
 let wire_field_reason = "reason"
 let wire_field_basis = "basis"
-let wire_field_supersedes = "supersedes"
-let wire_field_absorbs = "absorbs"
-let wire_field_evidence = "evidence"
-let wire_evidence_conversation = "conversation"
-let wire_evidence_tools = "tools"
-let wire_evidence_counterpart = "counterpart"
-let wire_evidence_task_contexts = "task_contexts"
 let wire_field_kind = "kind"
 let wire_field_derivations = "derivations"
 let wire_field_board = "board"
 let wire_field_post_id = "post_id"
-(** Optional librarian claim fields naming a Board source. *)
 let wire_field_comment_id = "comment_id"
-let wire_field_board_post_id = "board_post_id"
-let wire_field_board_comment_id = "board_comment_id"
 let wire_field_rule_id = "rule_id"
 let wire_field_premise_ids = "premise_ids"
 let wire_field_trace_id = "trace_id"
@@ -285,34 +274,6 @@ let fact_wire_fields =
     ]
 ;;
 
-let wire_librarian_claim_fields =
-  [ wire_field_claim
-  ; wire_field_category
-  ; wire_field_board_post_id
-  ; wire_field_board_comment_id
-  ; wire_field_supersedes
-  ; wire_field_absorbs
-  ; wire_field_evidence
-  ]
-;;
-
-let wire_evidence_fields =
-  [ wire_evidence_conversation
-  ; wire_evidence_tools
-  ; wire_evidence_counterpart
-  ; wire_evidence_task_contexts
-  ]
-;;
-
-let wire_librarian_dropped_fields =
-  [ wire_field_memory_id; wire_field_reason ]
-;;
-
-type dropped_statement =
-  { memory_id : string
-  ; reason : string
-  }
-
 type absorbed_statement =
   { absorbed : string
   ; into : string
@@ -333,55 +294,10 @@ let evidence ~conversation ~tools ~counterpart ~task_contexts =
   }
 ;;
 
-let no_evidence = evidence ~conversation:[] ~tools:[] ~counterpart:false ~task_contexts:false
-
-let union_evidence left right =
-  evidence
-    ~conversation:(left.conversation @ right.conversation)
-    ~tools:(left.tools @ right.tools)
-    ~counterpart:(left.counterpart || right.counterpart)
-    ~task_contexts:(left.task_contexts || right.task_contexts)
-;;
-
 type revision =
   { superseded : string
   ; superseded_by : string
   }
-
-let dropped_statement_to_json (d : dropped_statement) =
-  if not (is_memory_id d.memory_id) || not (non_empty_string d.reason)
-  then invalid_arg "dropped statement must name a memory identity and non-empty reason";
-  `Assoc
-    [ wire_field_memory_id, `String d.memory_id
-    ; wire_field_reason, `String d.reason
-    ]
-;;
-
-(* The inverse of [dropped_statement_to_json], kept beside it so the pair
-   cannot drift. Field-exact: a statement carrying anything beyond
-   memory_id/reason is a shape this build does not know and is rejected
-   rather than read past. *)
-let dropped_statement_of_json = function
-  | `Assoc fields ->
-    let* () =
-      exact_fields_result (wire_field_set wire_librarian_dropped_fields) fields
-    in
-    let* memory_id = wire_string_field wire_field_memory_id fields in
-    let* reason = wire_string_field wire_field_reason fields in
-    let* () =
-      if is_memory_id memory_id
-      then Ok ()
-      else wire_fail [ Wire_field wire_field_memory_id ] (Not_a_memory_id memory_id)
-    in
-    let+ () =
-      if non_empty_string reason
-      then Ok ()
-      else wire_fail [ Wire_field wire_field_reason ] Blank_string
-    in
-    { memory_id; reason }
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-    wire_here Expected_object
-;;
 
 (* Categories label memory content; they grant no retention or mutation
    authority. Familiar labels have presentation styles; new topics retain

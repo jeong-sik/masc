@@ -435,9 +435,6 @@ val observed_image_prompt : driver:driver -> cli_path:string -> bool option
 (** Last live [promptCapabilities.image] observed for [(driver, cli_path)],
     or [None] before any handshake has completed for that binary. *)
 
-val clear_observed_capabilities_for_tests : unit -> unit
-(** Clear process-wide observed ACP capability probe cache (for unit tests). *)
-
 type config_option =
   { id : string
   ; name : string
@@ -662,19 +659,6 @@ val should_allow_tool_call
     {!Shared_or_multi_server}, which rejects unqualified {!Implicit_mcp_kind}
     calls unless the caller proves {!Single_pinned_server} isolation from a
     live client handle via {!mcp_server_isolation}. *)
-
-val is_masc_mcp_tool
-  :  driver:driver
-  -> mcp_server_name:string
-  -> allowed_tool_names:string list
-  -> title:string
-  -> kind:tool_kind option
-  -> bool
-(** Strict membership predicate for callers that only hold [(driver, title, kind)].
-    Evaluates fail-closed under {!Shared_or_multi_server} (rejecting unqualified
-    {!Implicit_mcp_kind} because no live isolated client handle is presented).
-    Prefer matching on {!tool_call_identity} from {!Tool_call_started} with
-    {!mcp_server_isolation} from the live client handle. *)
 
 val is_read_only_tool_kind : tool_kind option -> bool
 (** True for read-only local ACP tool kinds ({!Tool_read}, {!Tool_search},

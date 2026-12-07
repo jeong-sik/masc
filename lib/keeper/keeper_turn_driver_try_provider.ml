@@ -4366,7 +4366,6 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
     result, checkpoint_after, None
 ;;
 
-let default_context_overflow_shrink_capacity = Keeper_context_overflow.default_shrink_capacity
 let context_overflow_shrink_sequence = Keeper_context_overflow.retry
 
 (* The front a refusal moved stays when the request sent instead was

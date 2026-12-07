@@ -46,10 +46,6 @@ let compact_observation (observation : Dashboard_projection_read.observation) =
   {observation with json = project_compact_runtime_trust observation.json}
 ;;
 
-let compact_keeper_runtime_trust_observation ~config ~meta =
-  Keeper_runtime_trust_snapshot.summary_observation ~config ~meta |> compact_observation
-;;
-
 let read_compact ~read_policy ~config ~meta read =
   let runtime_trust =
     match read_policy with
@@ -118,8 +114,4 @@ let fleet_readers ~profile_snapshot ~read_policy ~config =
   let observe, attention = Keeper_runtime_trust_snapshot.fleet_readers
       ~read_policy ~profile_snapshot ~config in
   observe_row ~observe ~read_policy ~config, attention
-;;
-
-let fleet_reader ~profile_snapshot ~read_policy ~config =
-  fst (fleet_readers ~profile_snapshot ~read_policy ~config)
 ;;

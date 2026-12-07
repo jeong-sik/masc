@@ -75,7 +75,6 @@ let held = size_independent
 let historical_size = execution ~historical_range_size:true ~named_input_capacity:false
 let input_size = execution ~historical_range_size:true ~named_input_capacity:true
 let provider_input_size refusal = { input_size with provider_input_refusals = [refusal] }
-let of_input_refusal = provider_input_size
 
 (* The stored refusal. Not [Exact_output.provider_refusal] itself: a stored
    tag tells apart only what the readers of a walk receipt tell apart, so a

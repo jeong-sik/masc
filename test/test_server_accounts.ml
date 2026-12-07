@@ -1935,31 +1935,37 @@ let test_builds_a_client_from_its_secret_file () =
           (holds "secret-of-the-file"))
 ;;
 
+(* [judge_boot] binds nothing: the port only names the listener of the policy. *)
+let judged_port = 8935
+
 (* masc restart asks [judge_boot] before it stops a running server. It judges
    the login clients of the workspace by the functions of the boot: the
    secret through [getenv], then the redirect against the base URL the
    operator set. Each case is one refusal the boot stops on, or none. *)
 let test_judges_the_login_clients_as_the_boot_does () =
-  let judged ?(getenv = fun (_ : string) -> None) ?operator_base_url auth_config =
+  let judge ?(getenv = fun (_ : string) -> None) ?operator_base_url base =
+    match
+      Server_account_login.judge_boot
+        ~base_path:base
+        ~getenv
+        ~operator_base_url
+        ~bind_host:"127.0.0.1"
+        ~bind_port:judged_port
+    with
+    | Ok () -> "judged as the boot would start"
+    | Error (Server_account_login.Config_refused (_ : Authz_boot_mode.refusal)) ->
+      "config.json refused"
+    | Error (Server_account_login.Login_refused refusal) ->
+      refusal_label (Server_accounts.Login_client_refused refusal)
+    | Error
+        (Server_account_login.Trust_policy_refused
+           (_ : Server_request_authority.trust_policy_error)) -> "base URL refused"
+  in
+  let judged ?getenv ?operator_base_url auth_config =
     with_installation
       ~auth_config
       (fun (_ : Eio_unix.Stdenv.base) { base; config = _; store = _; multi_account = _ } ->
-      match
-        Server_account_login.judge_boot
-          ~base_path:base
-          ~getenv
-          ~operator_base_url
-          ~bind_host:"127.0.0.1"
-          ~bind_port:(free_port ())
-      with
-      | Ok () -> "judged as the boot would start"
-      | Error (Server_account_login.Config_refused (_ : Authz_boot_mode.refusal)) ->
-        "config.json refused"
-      | Error (Server_account_login.Login_refused refusal) ->
-        refusal_label (Server_accounts.Login_client_refused refusal)
-      | Error
-          (Server_account_login.Trust_policy_refused
-             (_ : Server_request_authority.trust_policy_error)) -> "base URL refused")
+        judge ?getenv ?operator_base_url base)
   in
   let github_client =
     with_github_client ~redirect_uri:https_redirect ~client_secret_env:github_secret_env
@@ -1989,10 +1995,15 @@ let test_judges_the_login_clients_as_the_boot_does () =
     "the base URL is not an origin"
     "base URL refused"
     (judged ~getenv:secret ~operator_base_url:"not a url" github_client);
+  (* The installation is judged on its config.json when it is made, so the
+     file the boot does not read is written after that. *)
   Alcotest.(check string)
     "config.json holds a member the boot does not read"
     "config.json refused"
-    (judged {|{"gitlab":{}}|})
+    (with_installation
+       (fun (_ : Eio_unix.Stdenv.base) { base; config = _; store = _; multi_account = _ } ->
+          write_file (Auth.auth_config_file base) {|{"gitlab":{}}|};
+          judge base))
 ;;
 
 let () =

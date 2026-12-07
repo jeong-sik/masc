@@ -183,14 +183,15 @@ chmod 600 /<absolute path>/github-client-secret
 - The server reads the file when it starts. The file has to be a regular
   file, not a link, owned by the user of the server, with no permission
   for its group or others. It holds the secret alone on one line, not a
-  JSON document. The newline that ends the line is taken off.
+  JSON document. Blanks and line breaks around the secret are taken off.
 - `google` takes the same members, with the redirect
   `https://<host>/auth/oidc/callback`.
 - The server does not start when `client_id` is empty, when the variable
   that `client_secret_env` names is unset or empty, when the file that
   `client_secret_file` names is missing, empty, a link, owned by another
   user, has any permission for its group or others, or holds a second
-  line, when a redirect is not an https URL with a host and no query or fragment, when its path is not
+  line, a tab or a carriage return inside the secret, when a redirect is
+  not an https URL with a host and no query or fragment, when its path is not
   the callback of its provider, or when its origin is not that of the
   base URL of the server (step 3), when one is set.
 - A redirect is read as it is written. The path has to be the callback

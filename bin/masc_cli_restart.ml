@@ -127,17 +127,17 @@ let login_client_remedy : Server_account_login.refusal -> string = function
   | Server_account_login.Client_secret_file_refused _ ->
     "The replacement reads the file as this command did. Fix the file and run restart \
      again."
+  | Server_account_login.Redirect_not_on_the_base_url _ ->
+    Printf.sprintf
+      "The redirect in config.json or the base URL is wrong. The replacement reads the \
+       base URL as this command did: %s. Fix the wrong one and run restart again."
+      Env_config_core.http_base_url_setting_names
   | Server_account_login.Google_client_refused
       (Login_client.Client_refused
         (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))
   | Server_account_login.Github_client_refused
       (Login_client.Client_refused
         (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))
-  | Server_account_login.Redirect_not_on_the_base_url _ ->
-    Printf.sprintf
-      "The redirect in config.json or the base URL is wrong. The replacement reads the \
-       base URL as this command did: %s. Fix the wrong one and run restart again."
-      Env_config_core.http_base_url_setting_names
   | Server_account_login.Redirect_not_the_callback _
   | Server_account_login.Redirect_not_read _ ->
     "Edit the login client in config.json and run restart again."

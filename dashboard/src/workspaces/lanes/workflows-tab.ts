@@ -103,6 +103,7 @@ const ASKS_CACHE_KEY = 'runtime:lane-addons-asks'
 const GOALS_CACHE_KEY = 'lanes:goals'
 
 const SPOTLIGHT_COLLAPSED_LIMIT = 8
+const KEEPERS_COLLAPSED_LIMIT = 5
 const TASKS_COLLAPSED_LIMIT = 4
 const UNASSIGNED_TASKS_LIMIT = 6
 
@@ -588,6 +589,16 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     [schedules, rack, subConfig, mergedKeepers, rosterKnown, goals, tasks],
   )
 
+  const laneIdByKeeper = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const card of snapshot.lanes) {
+      for (const k of card.keepers) {
+        map.set(k.name, card.id)
+      }
+    }
+    return map
+  }, [snapshot.lanes])
+
   const autoShowingAll =
     lens === 'active'
     && snapshot.summary.activeFlowCount === 0
@@ -622,10 +633,17 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     if (lens === 'all' && searchQuery === '') {
       pendingScrollLaneRef.current = null
     }
-  }, [snapshot.lanes, visibleLanes, focusedLaneId, lens, searchQuery])
+  }, [snapshot.lanes, visibleLanes, focusedLaneId, lens, searchQuery, expandedTaskBuckets])
 
   const jumpToLane = useCallback(
-    (laneId: string) => {
+    (laneId: string, revealKeepers = false) => {
+      const keepersKey = `keepers:${laneId}`
+      const needsReveal = revealKeepers && !expandedTaskBuckets[keepersKey]
+      if (needsReveal) {
+        setExpandedTaskBuckets((prev) =>
+          prev[keepersKey] ? prev : { ...prev, [keepersKey]: true },
+        )
+      }
       const isVisible = visibleLanes.some((c) => c.id === laneId)
       pendingScrollLaneRef.current = laneId
       setFocusedLaneId(laneId)
@@ -634,13 +652,14 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         setSearchQuery('')
         return
       }
+      if (needsReveal) return
       const el = laneCardElsRef.current.get(laneId)
       if (el) {
         pendingScrollLaneRef.current = null
         scrollLaneIntoView(el)
       }
     },
-    [visibleLanes],
+    [visibleLanes, expandedTaskBuckets],
   )
 
   const toggleTaskBucket = useCallback((bucketKey: string) => {
@@ -746,7 +765,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       <button
         type="button"
         className="ln-spot-main"
-        onClick=${() => jumpToLane(item.laneId)}
+        onClick=${() => jumpToLane(item.laneId, true)}
         title=${`${item.laneTitle} 흐름으로 이동`}
       >
         <span className="ln-spot-head">
@@ -920,25 +939,40 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                 ${k.inboundSchedules.map(({ row, directedByKeeper }) => {
                   const [stText, stTone] = scheduleStatus(row.status)
                   const [runText] = runStatus(row.lastWake, row.queueStatus)
+                  const peerLaneId = directedByKeeper !== null ? laneIdByKeeper.get(directedByKeeper) : undefined
+                  const isCrossCard = peerLaneId !== undefined && peerLaneId !== card.id
                   return html`
-                    <button
-                      key=${scheduleKey(row)}
-                      type="button"
-                      className="ln-node ln-node--clickable ln-node--compact"
-                      data-tone=${stTone}
-                      onClick=${() => inspectSchedule(row)}
-                    >
-                      ${directedByKeeper !== null && html`
-                        <span className="ln-directive-tag mono">지령 · ${directedByKeeper} →</span>
+                    <div key=${scheduleKey(row)} className="ln-inbound-item">
+                      ${directedByKeeper !== null && isCrossCard && html`
+                        <button
+                          type="button"
+                          className="ln-peer-jump mono"
+                          data-testid=${`lane-directive-from-${k.name}-${directedByKeeper}`}
+                          aria-label=${`${directedByKeeper} 흐름으로 이동`}
+                          onClick=${() => jumpToLane(peerLaneId, true)}
+                          title=${`${directedByKeeper} 흐름으로 이동`}
+                        >
+                          지령 · ${directedByKeeper} ↗
+                        </button>
                       `}
-                      <span className="ln-node-top">
-                        <span className="ln-node-title">${scheduleTitle(row)}</span>
-                        <span className="ln-pill" data-tone=${stTone}>${stText}</span>
-                      </span>
-                      <span className="ln-node-sub tnum">
-                        ${scheduleRepeatText(row)}${row.nextDueAt ? ` · 다음 ${scheduleTime(row.nextDueAt)}` : ''} · ${runText}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        className="ln-node ln-node--clickable ln-node--compact"
+                        data-tone=${stTone}
+                        onClick=${() => inspectSchedule(row)}
+                      >
+                        ${directedByKeeper !== null && !isCrossCard && html`
+                          <span className="ln-directive-tag mono">지령 · ${directedByKeeper} →</span>
+                        `}
+                        <span className="ln-node-top">
+                          <span className="ln-node-title">${scheduleTitle(row)}</span>
+                          <span className="ln-pill" data-tone=${stTone}>${stText}</span>
+                        </span>
+                        <span className="ln-node-sub tnum">
+                          ${scheduleRepeatText(row)}${row.nextDueAt ? ` · 다음 ${scheduleTime(row.nextDueAt)}` : ''} · ${runText}
+                        </span>
+                      </button>
+                    </div>
                   `
                 })}
 
@@ -1114,17 +1148,34 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
 
           ${k.outboundDirectives.length > 0 && html`
             <div className="ln-outbound-row">
-              ${k.outboundDirectives.map(({ toKeeper, row }) => html`
-                <button
-                  key=${scheduleKey(row)}
-                  type="button"
-                  className="ln-outbound-chip"
-                  onClick=${() => inspectSchedule(row)}
-                >
-                  <span className="ln-truncate mono">지령 → ${toKeeper}</span>
-                  <span className="ln-truncate">${scheduleTitle(row)}</span>
-                </button>
-              `)}
+              ${k.outboundDirectives.map(({ toKeeper, row }) => {
+                const peerLaneId = laneIdByKeeper.get(toKeeper)
+                const isCrossCard = peerLaneId !== undefined && peerLaneId !== card.id
+                return html`
+                  <span key=${scheduleKey(row)} className="ln-outbound-item">
+                    <button
+                      type="button"
+                      className="ln-outbound-chip"
+                      onClick=${() => inspectSchedule(row)}
+                    >
+                      <span className="ln-truncate mono">지령 → ${toKeeper}</span>
+                      <span className="ln-truncate">${scheduleTitle(row)}</span>
+                    </button>
+                    ${isCrossCard && html`
+                      <button
+                        type="button"
+                        className="ln-peer-jump mono"
+                        data-testid=${`lane-directive-to-${k.name}-${toKeeper}`}
+                        aria-label=${`${toKeeper} 흐름으로 이동`}
+                        onClick=${() => jumpToLane(peerLaneId, true)}
+                        title=${`${toKeeper} 흐름으로 이동`}
+                      >
+                        흐름 ↗
+                      </button>
+                    `}
+                  </span>
+                `
+              })}
             </div>
           `}
         </div>
@@ -1184,6 +1235,17 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     const donePct = card.taskCounts.total > 0
       ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
       : 0
+    const keepersKey = `keepers:${card.id}`
+    const keepersUserExpanded = Boolean(expandedTaskBuckets[keepersKey])
+    const hasSearch = searchQuery.trim() !== ''
+    const urgentKeeperCount = card.keepers.filter(
+      (k) => k.running || k.failing || k.needsOperatorStart,
+    ).length
+    const keepersVisibleLimit = Math.max(KEEPERS_COLLAPSED_LIMIT, urgentKeeperCount)
+    const keepersExpanded = keepersUserExpanded || hasSearch
+    const visibleKeepers = keepersExpanded ? card.keepers : card.keepers.slice(0, keepersVisibleLimit)
+    const hiddenKeeperCount = card.keepers.length - visibleKeepers.length
+
     const unassignedKey = `unassigned:${card.id}`
     const unassignedExpanded = Boolean(expandedTaskBuckets[unassignedKey])
     const visibleUnassigned = unassignedExpanded
@@ -1248,7 +1310,26 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                   <span></span>
                   <span>3. 맡은 Task · 진행</span>
                 </div>
-                ${card.keepers.map((k) => renderSwimlaneRow(card, k))}
+                ${visibleKeepers.map((k) => renderSwimlaneRow(card, k))}
+                ${hiddenKeeperCount > 0 && html`
+                  <button
+                    type="button"
+                    className="btn-ghost ln-wake-btn ln-more-btn"
+                    data-testid=${`lane-keepers-more-${card.id}`}
+                    onClick=${() => toggleTaskBucket(keepersKey)}
+                  >
+                    +${hiddenKeeperCount}명 작업자 더 보기
+                  </button>
+                `}
+                ${keepersUserExpanded && !hasSearch && card.keepers.length > keepersVisibleLimit && html`
+                  <button
+                    type="button"
+                    className="btn-ghost ln-wake-btn ln-more-btn"
+                    onClick=${() => toggleTaskBucket(keepersKey)}
+                  >
+                    작업자 접기
+                  </button>
+                `}
               </div>
             `
           : html`

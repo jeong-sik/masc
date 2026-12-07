@@ -550,6 +550,7 @@ function deriveFlowPulse(
     || modules.some((m) => m.live)
     || goals.some(isGoalOpen)
     || tasks.some((t) => t.status === 'Todo')
+    || keepers.some((k) => k.outboundDirectives.length > 0)
   ) {
     return 'standby'
   }
@@ -583,7 +584,15 @@ export function matchesLaneQuery(card: WorkflowLaneCard, rawQuery: string): bool
         k.name.toLowerCase().includes(q)
         || (k.runtimeLabel?.toLowerCase().includes(q) ?? false)
         || (k.activeTurnDoing?.phrase.toLowerCase().includes(q) ?? false)
-        || (k.blockerText?.toLowerCase().includes(q) ?? false),
+        || (k.blockerText?.toLowerCase().includes(q) ?? false)
+        || k.inboundSchedules.some((inb) => inb.directedByKeeper?.toLowerCase().includes(q) ?? false)
+        || k.outboundDirectives.some(
+          (d) =>
+            d.toKeeper.toLowerCase().includes(q)
+            || d.row.scheduleId.toLowerCase().includes(q)
+            || (d.row.summary?.toLowerCase().includes(q) ?? false)
+            || (d.row.definition?.kind === 'keeper' && (d.row.definition.title?.toLowerCase().includes(q) ?? false)),
+        ),
     )
   ) {
     return true
@@ -837,6 +846,10 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   const linkedGoalIds = new Set<string>()
   const inboundByKeeper = new Map<string, LaneInboundSchedule[]>()
   const outboundByKeeper = new Map<string, LaneOutboundDirective[]>()
+  const distinctTargetsByRequester = new Map<string, Set<string>>()
+  const distinctRequestersByTarget = new Map<string, Set<string>>()
+  const crossKeeperPairKeys = new Set<string>()
+  const crossKeeperDirectives: Array<{ readonly requester: string; readonly wakeTarget: string }> = []
 
   // 1. Add-on modules & live/stopped intra-run lane_output cables.
   for (const mod of modules) {
@@ -879,7 +892,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       ds.union(sKey, kKeeper(wakeTarget))
       const requester = row.requestedBy?.trim() ?? ''
       const isCrossKeeper =
-        row.requestedByKind !== 'human_operator'
+        row.requestedByKind === 'automated_actor'
         && requester !== ''
         && requester !== wakeTarget
         && rosterByName.has(requester)
@@ -891,10 +904,21 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       if (isCrossKeeper) {
         participatingKeepers.add(requester)
         keeperTargetNames.add(requester)
-        ds.union(kKeeper(requester), kKeeper(wakeTarget))
+        ds.add(kKeeper(requester))
         const outbound = outboundByKeeper.get(requester) ?? []
         outbound.push({ toKeeper: wakeTarget, row })
         outboundByKeeper.set(requester, outbound)
+        const targets = distinctTargetsByRequester.get(requester) ?? new Set<string>()
+        targets.add(wakeTarget)
+        distinctTargetsByRequester.set(requester, targets)
+        const requesters = distinctRequestersByTarget.get(wakeTarget) ?? new Set<string>()
+        requesters.add(requester)
+        distinctRequestersByTarget.set(wakeTarget, requesters)
+        const pairKey = `${requester}\0${wakeTarget}`
+        if (!crossKeeperPairKeys.has(pairKey)) {
+          crossKeeperPairKeys.add(pairKey)
+          crossKeeperDirectives.push({ requester, wakeTarget })
+        }
       }
     } else if (row.definition?.kind === 'lane') {
       ds.union(sKey, kInstall(row.definition.installation))
@@ -938,30 +962,79 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     }
   }
 
+  // 4.5 Join 1-to-1 ungrouped cross-Keeper directives without collapsing multi-target
+  // fan-out hubs, different team groups, distinct open Goals, or distinct Add-on run_ids.
+  // Same-group directives are deferred to Step 5 so the team's Goals/runs check applies uniformly.
+  const inspectComponents = () => {
+    const meta = new Map<
+      string,
+      { readonly compGroups: Set<string>; readonly compOpenGoals: Set<string>; readonly compRuns: Set<string> }
+    >()
+    for (const [root, nodes] of ds.groups()) {
+      const compGroups = new Set<string>()
+      const compOpenGoals = new Set<string>()
+      const compRuns = new Set<string>()
+      for (const node of nodes) {
+        if (node.startsWith('keeper:')) {
+          const roster = rosterByName.get(node.slice(7))
+          const grp = roster ? keeperGroupName(roster.group) : null
+          if (grp !== null) compGroups.add(grp)
+        } else if (node.startsWith('goal:')) {
+          compOpenGoals.add(node.slice(5))
+        } else if (node.startsWith('run:')) {
+          compRuns.add(node.slice(4))
+        } else if (node.startsWith('mod:')) {
+          const mod = moduleById.get(node.slice(4))
+          if (mod?.runId !== null && mod?.runId !== undefined) compRuns.add(mod.runId)
+        }
+      }
+      meta.set(root, { compGroups, compOpenGoals, compRuns })
+    }
+    return meta
+  }
+
+  if (crossKeeperDirectives.length > 0) {
+    const compMeta = inspectComponents()
+    const tentative = new DisjointSet()
+    for (const { requester, wakeTarget } of crossKeeperDirectives) {
+      if ((distinctTargetsByRequester.get(requester)?.size ?? 0) !== 1) continue
+      if ((distinctRequestersByTarget.get(wakeTarget)?.size ?? 0) !== 1) continue
+      const rootA = ds.find(kKeeper(requester))
+      const rootB = ds.find(kKeeper(wakeTarget))
+      if (rootA === rootB) continue
+      const metaA = compMeta.get(rootA)
+      const metaB = compMeta.get(rootB)
+      if (!metaA || !metaB) continue
+      // Any grouped component (including same-group directives) is handled uniformly in Step 5.
+      if (metaA.compGroups.size > 0 || metaB.compGroups.size > 0) continue
+      tentative.union(rootA, rootB)
+    }
+    for (const roots of tentative.groups().values()) {
+      if (roots.length <= 1) continue
+      const allGoals = new Set<string>()
+      const allRuns = new Set<string>()
+      for (const root of roots) {
+        const meta = compMeta.get(root)
+        if (!meta) continue
+        for (const g of meta.compOpenGoals) allGoals.add(g)
+        for (const r of meta.compRuns) allRuns.add(r)
+      }
+      if (allGoals.size <= 1 && allRuns.size <= 1) {
+        const anchor = roots[0]!
+        for (let i = 1; i < roots.length; i += 1) {
+          ds.union(anchor, roots[i]!)
+        }
+      }
+    }
+  }
+
   // 5. Join single-group participating components without collapsing distinct open Goals,
   // distinct Add-on run_ids, or transitively snowballing across different team groups.
   const compsByGroup = new Map<
     string,
     Array<{ readonly root: string; readonly compOpenGoals: Set<string>; readonly compRuns: Set<string> }>
   >()
-  for (const [root, nodes] of ds.groups()) {
-    const compGroups = new Set<string>()
-    const compOpenGoals = new Set<string>()
-    const compRuns = new Set<string>()
-    for (const node of nodes) {
-      if (node.startsWith('keeper:')) {
-        const roster = rosterByName.get(node.slice(7))
-        const grp = roster ? keeperGroupName(roster.group) : null
-        if (grp !== null) compGroups.add(grp)
-      } else if (node.startsWith('goal:')) {
-        compOpenGoals.add(node.slice(5))
-      } else if (node.startsWith('run:')) {
-        compRuns.add(node.slice(4))
-      } else if (node.startsWith('mod:')) {
-        const mod = moduleById.get(node.slice(4))
-        if (mod?.runId !== null && mod?.runId !== undefined) compRuns.add(mod.runId)
-      }
-    }
+  for (const [root, { compGroups, compOpenGoals, compRuns }] of inspectComponents()) {
     if (compGroups.size !== 1) continue
     const [soleGroup] = compGroups
     if (soleGroup === undefined) continue
@@ -1138,7 +1211,9 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     const sortedRuns = [...runIds].sort((a, b) => a.localeCompare(b))
     const sortedGroups = [...groupSet].sort((a, b) => a.localeCompare(b, 'ko'))
 
-    const triggerActive = schedules.some(isScheduleActiveNow)
+    const triggerActive =
+      schedules.some(isScheduleActiveNow)
+      || keeperNodes.some((k) => k.outboundDirectives.some((d) => isScheduleActiveNow(d.row)))
     const addonActive = groupModules.some((m) => m.openAsks > 0)
       || keeperNodes.some((k) => k.subscriptions.some((p) => subscriptionState(p) === 'unread'))
     const keeperActive = keeperNodes.some((k) => k.running)

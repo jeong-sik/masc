@@ -435,7 +435,7 @@ let test_goal_confirmation_h1_h2 () =
       ["unavailable read", both gateway ~auth:admin path;
        "unavailable write", both gateway ~auth:admin ~meth:`POST ~body:(payload ()) endpoint])
 
-let test_access_and_preconditions () = with_gateway (fun ~base_path:_ ~worker ~player ~admin ~admin_actor gateway ->
+let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~player ~admin ~admin_actor gateway ->
   let created = request H2 gateway ~auth:admin ~meth:`POST ~body:(publication_body "version one") list in
   check_status "Admin publishes over H2" 201 created;
   let artifact = member "artifact" (json created) in
@@ -443,13 +443,36 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path:_ ~worker ~p
   let digest = member "body" artifact |> member "_blob" |> field_string "sha256" in
   check string "publication records authenticated actor" admin_actor (field_string "author" artifact);
   let doc = list ^ "/" ^ id in
-  List.iter (fun (label, auth, expected) ->
-    pair_status label expected (both gateway ~auth list);
-    pair_status (label ^ " checks") expected (both gateway ~auth checks))
-    ["Admin", admin, 200; "Worker", worker, 403; "Player", player, 403; "anonymous", [], 401; "invalid token", invalid_auth, 401];
+  (* A Human member (Admin or Worker) reads the catalog and a private document;
+     a Player or service credential does not. The check inventory stays Admin's. *)
+  List.iter (fun (label, auth, catalog_status, checks_status) ->
+    pair_status label catalog_status (both gateway ~auth list);
+    pair_status (label ^ " checks") checks_status (both gateway ~auth checks))
+    ["Admin", admin, 200, 200; "Worker", worker, 200, 403; "Player", player, 403, 403;
+     "anonymous", [], 401, 401; "invalid token", invalid_auth, 401, 401];
   List.iter (fun (label, auth, expected) -> pair_status label expected (both gateway ~auth doc))
-    ["private Admin", admin, 200; "private Worker", worker, 403; "private Player", player, 403;
+    ["private Admin", admin, 200; "private Worker", worker, 200; "private Player", player, 403;
      "private anonymous", [], 401; "private invalid token", invalid_auth, 401];
+  (* Only an Admin session is told which store file failed and why. *)
+  let corrupt_id = "artifact-" ^ String.make 32 'c' in
+  let corrupt_file = Filename.concat
+    (Filename.concat (Filename.concat base_path ".masc") "published_artifacts") (corrupt_id ^ ".json") in
+  Fs_compat.save_file corrupt_file "{corrupt";
+  let catalog label auth =
+    let h1, h2 = both gateway ~auth list in
+    pair_status label 200 (h1, h2);
+    check_json (label ^ " same over H1 and H2") (json h1) (json h2);
+    json h2 in
+  let ids name value = member name value |> Yojson.Safe.Util.to_list |> List.map (field_string "id") in
+  let worker_catalog = catalog "Worker catalog with an unreadable file" worker in
+  check (Alcotest.list string) "Worker lists the artifact" [id] (ids "artifacts" worker_catalog);
+  check_json "Worker is not told which file failed or why"
+    (`List [`Assoc ["id", `String "withheld"; "error", `String "artifact store unavailable"]])
+    (member "diagnostics" worker_catalog);
+  let admin_catalog = catalog "Admin catalog with an unreadable file" admin in
+  check (Alcotest.list string) "Admin session is told which file failed" [corrupt_id ^ ".json"]
+    (ids "diagnostics" admin_catalog);
+  Sys.remove corrupt_file;
   let h1, h2 = both gateway ~auth:admin doc in
   check_json "same exact source and metadata over both transports" (json h1) (json h2);
   List.iter (fun reply -> check (option string) "private no-store" (Some "private, no-store") (header "cache-control" reply)) [h1; h2];

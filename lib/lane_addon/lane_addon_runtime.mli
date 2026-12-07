@@ -396,7 +396,9 @@ val open_ego_space : replacing:string option -> config:Workspace.config -> acces
     not learn, is not an end: the observation that follows it leaves it
     behind, or fails and ends the installation. A worker that never answers
     its start is waited for until the caller is cancelled; the host bounds
-    that wait ([Browser_addon_host.open_space]).
+    that wait ([Browser_addon_host.open_space]). What a cancelled call
+    attached is detached, also when the cancellation arrived after the wait
+    was over and only the answer was lost.
 
     An installation opened here that ended and is still attached, under any
     name, is detached before a worker is started: while it stays the host
@@ -419,12 +421,18 @@ val ego_space_declared_by_number : config:Workspace.config -> except:string -> i
 (** Whether an ego installation other than [except] is told to serve the
     Space of this number ([agent_space_id], [operator_space_id]), in its
     binding or by [runtime.toml]. Every installation is looked at, whoever
-    reads it. *)
+    reads it. The host asks this when a Space is opened by name. An
+    installation that declares the same Space by number and is attached
+    afterwards is not looked for: the runtime does not know the number of a
+    Space opened by name, and the operator who attaches it reads ego's Space
+    list, which shows the Space as an agent's. *)
 
 val abandon_ego_space : config:Workspace.config -> opened_ego_space -> (bool, error) result
 (** Detaches the installation when a caller opened it, waits for its cleanup
     and answers [true]. An installation the operator attached, and one that
-    is gone, is left alone and answers [false]. *)
+    is gone, is left alone and answers [false]. A caller cancelled before
+    the detach began or while this waits leaves the detach to the server, as
+    {!discard_ego_space} does. *)
 
 val discard_ego_space : config:Workspace.config -> opened_ego_space -> unit
 (** {!abandon_ego_space} for a caller that is leaving: the detach runs on

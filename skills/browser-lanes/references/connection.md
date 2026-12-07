@@ -106,7 +106,7 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
 - `profile`은 ego가 나열하는 브라우저 Profile의 id다(예: `Default`). 표시 이름이 아니다.
   같은 Profile의 Space는 로그인을 같이 쓴다.
 - 이름 하나가 Space 하나다. 이미 열린 이름이면 그 연결을 `alreadyOpen: true`로 답한다.
-- 이름은 Keeper 사이에 공유된다. 다른 Keeper가 연 이름을 부르면 그 Space의 연결을 받는다.
+- 이름은 Keeper 사이에 공유된다. 다른 Keeper가 연 이름을 부르면 그 Space의 연결을 받는다. 내가 쓸 수 없는 설치가 맡은 이름은 거절되니 다른 이름을 고른다.
   혼자 쓸 Space는 이름에 자기 Keeper 이름을 넣는다. `alreadyOpen: true`로 받은 Space가
   내 것이 아니면 `finish_space`로 닫지 않고, 내가 연 탭만 닫는다.
 - Space는 만든 Profile에 남는다. 다른 Profile을 주면 열리지 않는다.

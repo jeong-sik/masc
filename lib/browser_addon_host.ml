@@ -254,7 +254,11 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
     | Ok host ->
       match gather host ~reach:(fun served -> Browser_addon_observation.serves_live served.service.backend) with
       | Error (Snapshot_unavailable detail|Snapshot_unreadable detail) ->
-          again (fun () -> dropped ~second_controller:false ("its connection could not be read: " ^ detail))
+          again (fun () ->
+            (* What a worker answered is the operator's to read, as in the
+               connection inventory. *)
+            Log.Misc.warn "Browser services could not be read after ego Space %s opened: %s" (quoted name) detail;
+            dropped ~second_controller:false "its connection could not be read; the operator reads why in the server log")
       | Ok gathered ->
         let id (client:Browser_lane.client_info)=Browser_lane.client_id_to_string client.client_id in
         let mine=List.filter_map (fun (held,(served:served)) ->
@@ -294,7 +298,10 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
      call attached is detached by the server. *)
   match confirm () with
   | answer -> answer
-  | exception exn -> (if opened.attached then R.discard_ego_space ~config opened); raise exn in
+  | exception exn ->
+      let backtrace=Printexc.get_raw_backtrace () in
+      (if opened.attached then R.discard_ego_space ~config opened);
+      Printexc.raise_with_backtrace exn backtrace in
   (* Neither a worker's start nor another installation's has a time limit of
      its own. The call is answered within the window a take_over is, the
      control that has a worker open its Space; past it the wait is cancelled,
@@ -305,9 +312,19 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
   (* Without a clock the wait has no bound, so nothing is started. *)
   | None -> Error (Space_unavailable "an ego Space is opened only inside the running server, whose clock bounds the wait; nothing was started")
   | Some clock ->
-    match Eio.Time.with_timeout clock window (fun () -> Ok (attempt ~replacing:None)) with
+    (* The window can run out in the very step the attempt finishes. The
+       attempt is then not cancelled anywhere and nothing is detached, so
+       its answer stands. *)
+    let finished=ref None in
+    match Eio.Time.with_timeout clock window (fun () ->
+        let answer=attempt ~replacing:None in
+        finished:=Some answer;
+        Ok answer) with
     | Ok answer -> answer
-    | Error `Timeout -> Error (Space_failed (Printf.sprintf
+    | Error `Timeout ->
+      match !finished with
+      | Some answer -> answer
+      | None -> Error (Space_failed (Printf.sprintf
         "ego Space %s did not open within %.0f seconds, the window a take_over is answered in. What this call attached, if anything, is being detached. An ego installation that has not answered its start holds the others back; BrowserTabs mode=connections lists it"
         (quoted name) window))
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;

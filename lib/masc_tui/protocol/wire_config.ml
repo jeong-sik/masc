@@ -116,19 +116,13 @@ let settings_tab_of_category = function
 
 let config_category_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
-  | "general_ui" | "general_server" | "observability_ops" -> Some Cat_general_ui
-  | "providers_models" | "providers_accounts" | "runtime_providers" ->
-      Some Cat_providers_models
-  | "routing_failover" | "runtime_cascades" -> Some Cat_routing_failover
-  | "keepers_companies" | "keepers_fleet" | "keepers_autonomy" ->
-      Some Cat_keepers_companies
-  | "sandbox_ssh" | "sandbox_ssh_microvm" | "sandbox_infra" ->
-      Some Cat_sandbox_ssh
-  | "voice_integrations" | "voice_audio" | "connectors" | "economy_connectors" ->
-      Some Cat_voice_integrations
-  | "board_memory_candle" | "memory_librarian" | "board_candle"
-  | "memory_knowledge" ->
-      Some Cat_board_memory_candle
+  | "general_ui" | "observability_ops" -> Some Cat_general_ui
+  | "providers_models" | "runtime_providers" -> Some Cat_providers_models
+  | "routing_failover" -> Some Cat_routing_failover
+  | "keepers_companies" | "keepers_autonomy" -> Some Cat_keepers_companies
+  | "sandbox_ssh" | "sandbox_infra" -> Some Cat_sandbox_ssh
+  | "voice_integrations" | "economy_connectors" -> Some Cat_voice_integrations
+  | "board_memory_candle" | "memory_knowledge" -> Some Cat_board_memory_candle
   | _ -> None
 
 let config_category_to_string = function

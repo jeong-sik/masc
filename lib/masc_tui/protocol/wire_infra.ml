@@ -191,7 +191,7 @@ let host_storage_status_of_string raw =
     | "warning" | "warn" | "low" -> Some Storage_warning
     | "degraded" -> Some Storage_degraded
     | "critical" | "exhausted" | "full" -> Some Storage_critical
-    | "error" | "failed" | "probe_error" -> Some (Storage_error s)
+    | "error" | "failed" -> Some (Storage_error s)
     | other -> Some (Storage_unknown other)
 
 let json_assoc_opt key = function

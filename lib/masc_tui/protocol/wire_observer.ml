@@ -494,7 +494,7 @@ let decode_typed_event type_name json =
     | "schedule_store_invalidated"
     | "scheduled_automation_changed" ->
         Ok Schedule_store_changed
-    | "pending_confirms_changed" | "operator_pending_confirm_invalidated" ->
+    | "operator_pending_confirm_invalidated" ->
         Ok Pending_confirms_changed
     | "goal_projection_changed" -> Ok Goal_projection_changed
     | "runtime_config_changed" -> Ok Runtime_config_changed

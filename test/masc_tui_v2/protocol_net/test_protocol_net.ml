@@ -669,7 +669,7 @@ let test_wire_work () =
   (* Task missing priority MUST fail (zero silent default) *)
   ignore
     (expect_err "reject task missing priority"
-       (Wire_work.decode_task (parse_json {|{ "id": "t-1", "title": "No prio", "task_status": "todo" }|}))
+       (Wire_work.decode_task (parse_json {|{ "id": "t-1", "title": "No prio", "status": "todo" }|}))
       : string);
   let task_linked =
     expect_ok "linked task"
@@ -677,7 +677,7 @@ let test_wire_work () =
          (parse_json
             {|{
               "id": "task-10", "title": "Verify", "priority": 2, "goal_id": "goal-1",
-              "task_status": { "kind": "awaiting_verification", "assignee": "m2", "started_at": "2026-11-21T18:00:00Z", "submitted_at": "2026-11-21T18:30:00Z", "verification_id": "ver-99" }
+              "status": "awaiting_verification", "assignee": "m2", "started_at": "2026-11-21T18:00:00Z", "submitted_at": "2026-11-21T18:30:00Z", "verification_id": "ver-99"
             }|}))
   in
   ignore (expect_err "already linked refused" (Wire_work.check_goal_link_assignable task_linked) : string);
@@ -690,7 +690,7 @@ let test_wire_work () =
       (parse_json
          (Printf.sprintf
             {|{ "id": "task-11", "title": "Sent back", "priority": 2,
-                "task_status": "in_progress", "assignee": "m2",
+                "status": "in_progress", "assignee": "m2",
                 "started_at": "2026-11-21T18:00:00Z",
                 "unanswered_rejection": %s }|}
             rejection))

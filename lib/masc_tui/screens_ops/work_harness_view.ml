@@ -74,9 +74,11 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         with
         badge = status_badge;
         hotkey =
-          Some
-            (Ops_common.say model ~ko:"[y] 승인 · [n] 반려 · [H] 해시"
-               ~en:"[y] Approve · [n] Reject · [H] Hash");
+          (if Model.pane_focused model 0 then
+             Some
+               (Ops_common.say model ~ko:"[y] 승인 · [n] 반려"
+                  ~en:"[y] Approve · [n] Reject")
+           else None);
         focused = Model.pane_focused model 0;
       }
     in
@@ -190,14 +192,13 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         with
         badge = (if Rect.is_empty left_rect then status_badge else None);
         hotkey =
-          Some
-            (if Model.is_zoomed_active model then
-               Ops_common.say model
-                 ~ko:"[↑↓] 스크롤 · [y] 승인 · [n] 반려 · [z/Esc] 뒤로"
-                 ~en:"[↑↓] Scroll · [y] Approve · [n] Reject · [z/Esc] Back"
-             else
-               Ops_common.say model ~ko:"[Tab] 상세 스크롤 · [z] 확대"
-                 ~en:"[Tab] Scroll · [z] Zoom");
+          (if Model.is_zoomed_active model then
+             Some
+               (Ops_common.say model ~ko:"[y] 승인 · [n] 반려 · [z/Esc]"
+                  ~en:"[y] Approve · [n] Reject · [z/Esc]")
+           else if Model.detail_pane_focused ~detail_index:1 model then
+             Some (Ops_common.say model ~ko:"[z] 확대" ~en:"[z] Zoom")
+           else None);
         focused = Model.detail_pane_focused ~detail_index:1 model;
       }
     in

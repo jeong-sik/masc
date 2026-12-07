@@ -1167,8 +1167,9 @@ let test_work_all_4_subtabs_and_empty_inbox () =
                   Alcotest.(check bool) "shows bash_exec tool" true
                     (contains_sub ~needle:"bash_exec" text)
               | Nav.Work_candle_scorecard ->
-                  Alcotest.(check bool) "shows root cause backlog_fenced" true
-                    (contains_sub ~needle:"backlog_fenced" text)
+                  Alcotest.(check bool) "shows localized backlog hold" true
+                    (contains_sub ~needle:"백로그 보류" text
+                     || contains_sub ~needle:"backlog hold" text)
               | Nav.Work_harness -> ())
             Nav.all_work_tabs;
           (* Empty Inbox renders Recent Decisions Audit (24h) + Policy Summary, never black void *)

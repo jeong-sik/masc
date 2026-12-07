@@ -5601,7 +5601,7 @@ let queue_intro_rows (m : Model.t) ~keeper =
     | rows -> List.length rows + 2
   in
   let attention = Attention.count m.attention in
-  let attention_rows = if attention > 0 then attention + 3 else 0 in
+  let attention_rows = if attention > 0 then attention + 2 else 0 in
   overview_rows + attention_rows
 
 type queue_run_next = {

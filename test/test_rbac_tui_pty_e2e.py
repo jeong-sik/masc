@@ -366,7 +366,7 @@ def main() -> int:
             s.send(b",")
             locked_set = s.wait_for_any(["Admin role is required"], timeout=STEP_TIMEOUT_SEC)
             assert "Admin role is required" in locked_set
-            assert_not_present(locked_set, ["Settings · Configuration"], "ma_worker_pat_settings_blocked")
+            assert_not_present(locked_set, ["General & UI Preferences", "[Ctrl+S] Save"], "ma_worker_pat_settings_blocked")
             # Switch to Infra (6) -> locked workspace screen for MA Worker.
             s.send(b"6")
             locked_infra = s.wait_for_any(["Sandboxes"], timeout=STEP_TIMEOUT_SEC)

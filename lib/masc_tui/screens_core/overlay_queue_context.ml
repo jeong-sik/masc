@@ -81,8 +81,8 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     let title =
       Say.resolve lang
         (Say.make
-           ~ko:(Printf.sprintf "Ctrl+T · @%s 대기열 · 컨텍스트 · 일정" display_keeper)
-           ~en:(Printf.sprintf "Ctrl+T · @%s Queue, Context & Schedules" display_keeper))
+           ~ko:(Printf.sprintf "@%s 대기열 · 컨텍스트 · 일정" display_keeper)
+           ~en:(Printf.sprintf "@%s Queue, Context & Schedules" display_keeper))
     in
     let inner =
       Card.draw ~cache grid ~rect:modal_r ~theme
@@ -226,23 +226,8 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     (Printf.sprintf "  %s%s %s%s%s" kind_tag keeper_s entry.title
                        status_s detail))
                 model.attention.items;
-              push whisper_st
-                (Say.resolve lang
-                   (if Model.equal_breakpoint model.breakpoint Model.Micro then
-                      Say.make
-                        ~ko:"  [Esc] 닫기 · 승인·처리는 터미널을 80x24 이상으로 넓혀 진행하세요"
-                        ~en:"  [Esc] close · enlarge terminal >= 80x24 to approve or resolve"
-                    else
-                      Say.make
-                        ~ko:"  [Esc] 닫기 · 상단 바 [Y]/[N] 또는 [2 Work > Inbox]에서 처리"
-                        ~en:"  [Esc] close · resolve via [Y]/[N] strip or [2 Work > Inbox]"));
               push pri_st ""
             end;
-            let show_batch = Option.iter (fun id ->
-                let execution = Keeper_chat_operation.Operation_id.to_string id in
-                push struct_st (Say.resolve lang
-                  (Say.make ~ko:("    묶음 실행 · " ^ execution)
-                     ~en:("    Batch execution · " ^ execution)))) in
             let queue, txs = Model.drawer_queue ~keeper model in
             let draft = Drafts.draft_for ~keeper model.drafts in
             let one_line = String.map (function '\n' | '\r' -> ' ' | c -> c) in
@@ -260,9 +245,8 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   Say.make ~ko:(Printf.sprintf "요청 %d개" batch.member_count)
                     ~en:(Printf.sprintf "%d requests" batch.member_count)
                 in
-                let id = Keeper_chat_operation.Operation_id.to_string batch.execution_id in
                 push pri_st (Say.resolve lang
-                  (Say.concat ~sep:Typography.sep_dot [ label; size; Say.literal id ])))
+                  (Say.concat ~sep:Typography.sep_dot [ label; size ])))
               queue.running_batch;
             (match queue.read with
              | Observed.Value _ as obs ->
@@ -299,8 +283,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                      ~en:"[n] Run next") in
                     push acc_st (Printf.sprintf "  › %s · %s" action (String.trim body))
                 | Some _ | None ->
-                    push pri_st (Printf.sprintf "  %d. %s  %s" (index + 1) body request_id));
-               show_batch op.batch_execution_id)
+                    push pri_st (Printf.sprintf "  %d. %s" (index + 1) body)))
               queue.operations;
             if txs <> [] then begin
               push (Typography.anchor ~bg theme)
@@ -342,23 +325,19 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     String.map (function '\n' | '\r' -> ' ' | c -> c) tx.body
                   in
                   push st_style
-                    (Printf.sprintf "  %s %s (%s) · %s" mode_s st_s tx.request_id
-                       body_one);
-                  show_batch tx.batch_execution_id)
+                    (Printf.sprintf "  %s %s · %s" mode_s st_s body_one))
                 txs
             end;
-            push pri_st "";
-            push (Typography.anchor ~bg theme)
-              (Say.resolve lang
-                 (Say.make ~ko:"보존 초안 (Carry)" ~en:"Preserved Draft (Carry)"));
             let draft_empty = String.equal (String.trim draft.text) "" in
-            if draft_empty then
-              push whisper_st
-                (Say.resolve lang (Say.make ~ko:"  비어 있음" ~en:"  Empty"))
-            else
+            if not draft_empty then begin
+              push pri_st "";
+              push (Typography.anchor ~bg theme)
+                (Say.resolve lang
+                   (Say.make ~ko:"보존 초안" ~en:"Saved Draft"));
               push pri_st
                 ("  "
-                 ^ String.map (function '\n' | '\r' -> ' ' | c -> c) draft.text);
+                 ^ String.map (function '\n' | '\r' -> ' ' | c -> c) draft.text)
+            end;
             let others = Drafts.other_keepers_draft_count model.drafts in
             if others > 0 then
               push whisper_st
@@ -637,21 +616,26 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             (let ckpt_s =
                 match Observed.to_option ctx_st.checkpoints with
                 | Some inv ->
-                    Printf.sprintf "ckpt:%s(%d hist)" inv.current_status
-                      (List.length inv.history)
+                    say
+                      ~ko:(Printf.sprintf "체크포인트 %s (%d)" inv.current_status
+                             (List.length inv.history))
+                      ~en:(Printf.sprintf "Checkpoint %s (%d)" inv.current_status
+                             (List.length inv.history))
                 | None -> ""
               in
               let note_s =
                 match Observed.to_option ctx_st.operator_note with
-                | Some n when n.pending -> "note:PENDING"
-                | Some _ -> "note:consumed"
+                | Some n when n.pending ->
+                    say ~ko:"운영 메모 대기" ~en:"Note pending"
+                | Some _ -> ""
                 | None -> ""
               in
               let mos_s =
                 match Observed.to_option ctx_st.turn_records with
                 | Some { memory_os = Some mo; _ } ->
-                    Printf.sprintf "mem_os:r%d(%df)" mo.revision
-                      mo.facts_current
+                    say
+                      ~ko:(Printf.sprintf "기억 %d건" mo.facts_current)
+                      ~en:(Printf.sprintf "Memory %d facts" mo.facts_current)
                 | Some { memory_os = None; _ } | None -> ""
               in
               let parts =
@@ -733,24 +717,33 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                    match messages with
                                    | Message_list_change.Appended { kept; added }
                                      ->
-                                       Printf.sprintf "Appended(%d,+%d)" kept
-                                         added
+                                       say
+                                         ~ko:(Printf.sprintf "유지 %d · +%d" kept added)
+                                         ~en:(Printf.sprintf "kept %d · +%d" kept added)
                                    | Message_list_change.Tail_removed _ ->
-                                       "Tail_removed"
+                                       say ~ko:"끝부분 제거" ~en:"tail trimmed"
                                    | Message_list_change.Block_dropped _ ->
-                                       "Block_dropped"
+                                       say ~ko:"블록 제외" ~en:"block dropped"
                                    | Message_list_change.Rewritten_in_place _ ->
-                                       "Rewritten"
+                                       say ~ko:"내용 재작성" ~en:"rewritten"
                                    | Message_list_change.Diverged_at { index; _ }
                                      ->
-                                       Printf.sprintf "Diverged@%d" index
+                                       say
+                                         ~ko:(Printf.sprintf "분기 #%d" index)
+                                         ~en:(Printf.sprintf "diverged #%d" index)
                                  in
-                                 Printf.sprintf "sys=%s tools=%s %s"
-                                   (if system_changed then "CHG" else "ok")
-                                   (if tools_changed then "CHG" else "ok")
-                                   m_s
+                                 let changed =
+                                   (if system_changed then
+                                      [ say ~ko:"시스템 변경" ~en:"system changed" ]
+                                    else [])
+                                   @
+                                   if tools_changed then
+                                     [ say ~ko:"도구 변경" ~en:"tools changed" ]
+                                   else []
+                                 in
+                                 String.concat " · " (changed @ [ m_s ])
                              | Keeper_cache_outcome_reading.Not_compared _ ->
-                                 "uncompared"
+                                 say ~ko:"미비교" ~en:"uncompared"
                            in
                            Printf.sprintf "Cache: %s · %s" ttl_s pref_s)
                  in
@@ -760,22 +753,18 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              | Some fc ->
                  let next_s =
                    match (fc.walk, fc.candidates) with
-                   | Wire_keeper_context.Walk_order { lane_id; _ }, c :: _ ->
-                       let carry =
-                         match c.carried with
-                         | Some cr ->
-                             Printf.sprintf "carry %d/%d (%s)" cr.kept_atoms
-                               c.history_atoms
-                               (Format_val.format_value Format_val.Bytes
-                                  (float_of_int cr.transmitted_bytes))
-                         | None -> Printf.sprintf "%d atoms" c.history_atoms
-                       in
-                       Printf.sprintf "Next: %s -> %s · %s" lane_id c.runtime_id
-                         carry
+                   | Wire_keeper_context.Walk_order _, c :: _ ->
+                       say
+                         ~ko:(Printf.sprintf "다음 요청: %s" c.runtime_id)
+                         ~en:(Printf.sprintf "Next: %s" c.runtime_id)
                    | Wire_keeper_context.Walk_order { lane_id; _ }, [] ->
-                       Printf.sprintf "Next: %s (no candidates)" lane_id
+                       say
+                         ~ko:(Printf.sprintf "다음 요청: %s (후보 없음)" lane_id)
+                         ~en:(Printf.sprintf "Next: %s (no candidates)" lane_id)
                    | Wire_keeper_context.Walk_refused reason, _ ->
-                       "Next refused: " ^ reason
+                       say
+                         ~ko:("다음 요청 거부: " ^ reason)
+                         ~en:("Next refused: " ^ reason)
                  in
                  put_body_line ~style:struct_st next_s
              | None -> ());

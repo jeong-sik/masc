@@ -148,16 +148,16 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | true, Some inc ->
           Say.resolve lang
             (Say.make
-               ~ko:(Printf.sprintf "%s 장애 상세 #%d (Ch 3)"
+               ~ko:(Printf.sprintf "%s 장애 상세 #%d"
                       (Glyph.to_utf8 Glyph.Historical_incident) inc.id)
-               ~en:(Printf.sprintf "%s Incident Detail #%d (Ch 3)"
+               ~en:(Printf.sprintf "%s Incident Detail #%d"
                       (Glyph.to_utf8 Glyph.Historical_incident) inc.id))
       | true, None | false, (Some _ | None) ->
           Say.resolve lang
             (Say.make
-               ~ko:(Printf.sprintf "%s 장애 · 진단 이력 (Ch 3)"
+               ~ko:(Printf.sprintf "%s 장애 · 진단 이력"
                       (Glyph.to_utf8 Glyph.Historical_incident))
-               ~en:(Printf.sprintf "%s Incident & Diagnostics Ledger (Ch 3)"
+               ~en:(Printf.sprintf "%s Incident & Diagnostics Ledger"
                       (Glyph.to_utf8 Glyph.Historical_incident)))
     in
     let dismissed_tag =
@@ -178,8 +178,10 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         {
           glyph = Some Glyph.Historical_incident;
           text =
-            (if model.incidents.show_raw_json then "[Space] Json_tree ON"
-             else "[Space] Json_tree");
+            Say.resolve lang
+              (if model.incidents.show_raw_json then
+                 Say.make ~ko:"[Space] 원문 트리 ON" ~en:"[Space] Raw tree ON"
+               else Say.make ~ko:"[Space] 원문 트리" ~en:"[Space] Raw tree");
           tone =
             Some
               (if model.incidents.show_raw_json then Theme.Status_active
@@ -232,20 +234,7 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           ~w:(Int.max 0 (inner.w - (2 * pad_x)))
           ~h:1
       in
-      let note =
-        Say.resolve lang
-          (Say.make
-             ~ko:"과거/해결 이력은 실시간 상태 표시줄을 붉게 물들이지 않습니다."
-             ~en:"Historical Channel-3 trail — never taints live SSOT health.")
-      in
-      if zoomed then begin
-        if hdr_r.w > 8 then
-          ignore
-            (Cell_grid.put_text ~clip:hdr_r grid ~x:hdr_r.x ~y:inner.y
-               ~style:whisper_st
-               (Grapheme.truncate_to_width ~max_width:hdr_r.w note))
-      end
-      else begin
+      if not zoomed then begin
         let q_inc = String.trim model.incidents.filter_query in
         let tail_window ~max_w s =
           if Grapheme.display_width s <= max_w then s
@@ -269,12 +258,6 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               whisper_st )
         in
         let fp_w = Grapheme.display_width filter_pill in
-        let note_max = Int.max 0 (hdr_r.w - fp_w - 2) in
-        if note_max > 8 then
-          ignore
-            (Cell_grid.put_text ~clip:hdr_r grid ~x:hdr_r.x ~y:inner.y
-               ~style:whisper_st
-               (Grapheme.truncate_to_width ~max_width:note_max note));
         let fpx = Int.max hdr_r.x (Rect.right hdr_r - fp_w) in
         ignore
           (Cell_grid.put_text ~clip:hdr_r grid ~x:fpx ~y:inner.y

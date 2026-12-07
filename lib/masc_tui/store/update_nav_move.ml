@@ -131,21 +131,18 @@ let queue_context_max_scroll (m : Model.t) tab =
     match tab with
     | Nav.Drawer_queue ->
         let queue, txs = Model.drawer_queue ~keeper m in
-        let server_rows =
-          List.fold_left (fun rows (op : Wire_fleet.chat_operation) ->
-            rows + if Option.is_some op.batch_execution_id then 2 else 1)
-            0 queue.operations
-        in
-        let local_rows =
-          List.fold_left (fun rows (tx : Drafts.pending_message) ->
-            rows + if Option.is_some tx.batch_execution_id then 2 else 1)
-            0 txs
-        in
+        let server_rows = List.length queue.operations in
+        let local_rows = List.length txs in
         let others = Drafts.other_keepers_draft_count m.drafts in
         let running_rows = if Option.is_some queue.running_batch then 1 else 0 in
+        let draft_rows =
+          if String.equal (String.trim (Drafts.draft_for ~keeper m.drafts).text) ""
+          then 0
+          else 3
+        in
         queue_intro_rows m ~keeper + running_rows + 1 + server_rows
         + (if txs = [] then 0 else 1 + local_rows)
-        + 3 + (if others > 0 then 1 else 0)
+        + draft_rows + (if others > 0 then 1 else 0)
     | Nav.Drawer_schedules -> List.length (Work_store.schedules_list m.work)
     | Nav.Drawer_context ->
         let keeper_opt = Fleet_store.find_keeper ~name:keeper m.fleet in

@@ -137,10 +137,8 @@ let draw_goal_pipeline_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
         Card.draw_left_rail ~bg ~tone:htok grid ~x:rect.x ~y:(rect.y + 1) ~h:1
           ~theme;
         let note =
-          Printf.sprintf "%s %s (%s)" (Glyph.to_utf8 hg)
+          Printf.sprintf "%s %s" (Glyph.to_utf8 hg)
             (Say.resolve model.lang hsay)
-            (Ops_common.say model ~ko:"이전 진행 단계 보존됨"
-               ~en:"prior progress preserved")
         in
         let st =
           match htok with
@@ -1832,20 +1830,14 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 match g.due_date, g.updated_at with
                 | Some d, _ -> Printf.sprintf "due %s" d
                 | None, Some u -> u
-                | None, None ->
-                    (match g.criterion_revision with Some r -> r | None -> g.id)
-              in
-              let rev_part =
-                match g.criterion_revision with
-                | Some r -> Typography.sep_dot ^ r
-                | None -> ""
+                | None, None -> ""
               in
               Card.draw_section_band ~pad_x grid
                 ~rect:(Rect.make ~x:r_inner.x ~y:!y ~w:r_inner.w ~h:2)
                 ~theme
                 ~left_title:(Printf.sprintf "P%d  %s" g.priority g.title)
                 ~right_meta
-                ~subtitle:(crit_txt ^ rev_part)
+                ~subtitle:crit_txt
                 ();
               y := !y + 2 + (if r_inner.h >= 16 then 1 else 0)
             end
@@ -1873,22 +1865,6 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             (match Work_store.linked_task_completion model.work linked,
                    Observed.observed_at model.work.planning with
             | Some (done_count, total), Some observed_at when body_bot - !y >= 5 ->
-              let awaiting =
-                List.fold_left
-                  (fun count (task : Wire_work.task) ->
-                    if Ops_common.task_is_awaiting_verification task.status then
-                      count + 1
-                    else count)
-                  0 linked
-              in
-              let reset_hint =
-                Some
-                  (Say.make
-                     ~ko:(Printf.sprintf "표시된 연결 작업 %d건 · 완료 %d · 검증 대기 %d"
-                            total done_count awaiting)
-                     ~en:(Printf.sprintf "%d linked rows shown · %d done · %d awaiting verification"
-                            total done_count awaiting))
-              in
               let gauge_rect = Rect.make ~x:content.x ~y:!y ~w:content.w ~h:2 in
               let gauge_spec : Chart.Spec.t =
                 {
@@ -1900,7 +1876,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                         limit = Observed.known ~observed_at (Float.of_int total);
                         unit = Format_val.Count;
                         gradient = Chart.Gradient.Efficiency;
-                        reset_hint;
+                        reset_hint = None;
                       };
                   hotkey_hint = None;
                 }
@@ -2231,7 +2207,8 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
           end;
           if !y < body_bot then begin
             Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg
-              ~label_w:14 ~key:"started_at"
+              ~label_w:14
+              ~key:(Ops_common.say model ~ko:"시작 시각" ~en:"Started")
               ~value:
                 (match Ops_common.task_started_at_opt tk.status with
                 | Some s -> s
@@ -2718,6 +2695,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                 tone = Theme.Status_attention;
               }
           in
+          let goals_list = Work_store.goals model.work in
           let row_at idx =
             let tk = Array.unsafe_get tasks_arr idx in
             let g, tok, lbl = Ops_common.task_badge tk in
@@ -2728,7 +2706,17 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
             in
             let goal_cell =
               match tk.goal_link with
-              | Wire_work.Linked gid -> Table.text_cell ~fg:ok_fg gid
+              | Wire_work.Linked gid ->
+                  let label =
+                    match
+                      List.find_opt
+                        (fun (goal : Wire_work.goal) -> String.equal goal.id gid)
+                        goals_list
+                    with
+                    | Some goal -> goal.title
+                    | None -> gid
+                  in
+                  Table.text_cell ~fg:ok_fg label
               | Wire_work.Unlinked -> unlinked_cell
             in
             let age_cells =
@@ -2755,7 +2743,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                     } )
                 :: age_cells
                 @ [
-                    ("title", Table.text_cell (tk.id ^ " " ^ tk.title));
+                    ("title", Table.text_cell tk.title);
                     ("who", Table.text_cell ~fg:sec_fg who);
                     ("goal", goal_cell);
                   ];
@@ -2837,7 +2825,9 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
               in
               if !y < bot then begin
                 Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
-                  ~bg:card_bg ~label_w:12 ~key:"started_at" ~value:started_str
+                  ~bg:card_bg ~label_w:12
+                  ~key:(Ops_common.say model ~ko:"시작 시각" ~en:"Started")
+                  ~value:started_str
                   ~val_fg:theme.text_muted ~val_attrs:Attr.italic ();
                 incr y
               end;
@@ -3031,32 +3021,10 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                            ~y:!y ~max_w:(Int.max 0 (content.w - 2))
                            ~style:(Typography.whisper ~bg:card_bg theme)
                            (Ops_common.say model
-                              ~ko:"목표 미연결 · 완료 시 캔들 미귀속 ([Enter/z] 확대)"
-                              ~en:"Unlinked · unattributed Candle on completion ([Enter/z] Zoom)"));
+                              ~ko:"목표 미연결 · 완료 시 캔들 미귀속"
+                              ~en:"Unlinked · unattributed Candle on completion"));
                       incr y
-                    end;
-                    let active_goals =
-                      Work_store.goals model.work
-                      |> List.filter (fun (g : Wire_work.goal) ->
-                             match g.phase with
-                             | Wire_work.Executing | Wire_work.Verifying
-                             | Wire_work.Awaiting_confirmation ->
-                                 true
-                             | Wire_work.Completed | Wire_work.Dropped
-                             | Wire_work.Paused _ | Wire_work.Blocked _ ->
-                                 false)
-                      |> List.take 3
-                    in
-                    List.iter
-                      (fun (g : Wire_work.goal) ->
-                        if !y < bot then begin
-                          Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
-                            ~bg:card_bg ~label_w:12
-                            ~key:(Printf.sprintf "P%d %s" g.priority g.id)
-                            ~value:g.title ~val_fg:theme.text_secondary ();
-                          incr y
-                        end)
-                      active_goals);
+                    end);
                 (match matching_v with
                 | Some v when !y < bot && v.completion_contract <> [] ->
                     List.iter

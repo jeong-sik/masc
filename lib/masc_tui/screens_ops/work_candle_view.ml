@@ -129,9 +129,13 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
       subtitle =
         Some
           (if fenced_n > 0 then
-             Printf.sprintf "Circulating %s · %d backlog_fenced" circ_str
-               fenced_n
-           else Printf.sprintf "Circulating %s" circ_str);
+             Ops_common.say model
+               ~ko:(Printf.sprintf "유통 %s · 백로그 보류 %d" circ_str fenced_n)
+               ~en:(Printf.sprintf "Circulating %s · %d backlog hold" circ_str fenced_n)
+           else
+             Ops_common.say model
+               ~ko:(Printf.sprintf "유통 %s" circ_str)
+               ~en:(Printf.sprintf "Circulating %s" circ_str));
       badge =
         Some
           {
@@ -142,8 +146,8 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
       footer_hint =
         Some
           (Ops_common.say model
-             ~ko:"계약: 초상화 장신구 전용 · 추가 전용 원장 (candle-ledger.jsonl)"
-             ~en:"Contract: portrait accessories only · append-only candle-ledger.jsonl");
+             ~ko:"초상화 장신구 전용"
+             ~en:"Portrait accessories only");
     }
   in
   let inner = Card.draw ~cache grid ~rect ~theme spec in
@@ -175,8 +179,11 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let diag_hero, diag_st, diag_sub =
       if unattrib_n > 0 || fenced_n > 0 || unlinked_n > 0 then
-        ( Printf.sprintf "%s %d backlog_fenced"
-            (Glyph.to_utf8 Glyph.Warning_triangle) fenced_n
+        ( Printf.sprintf "%s %s"
+            (Glyph.to_utf8 Glyph.Warning_triangle)
+            (Ops_common.say model
+               ~ko:(Printf.sprintf "백로그 보류 %d" fenced_n)
+               ~en:(Printf.sprintf "%d backlog hold" fenced_n))
         , Typography.status ~bg ~bold:true theme Theme.Status_attention
         , Ops_common.say model
             ~ko:(Printf.sprintf "미귀속 %d · 미연결 작업 %d건" unattrib_n unlinked_n)
@@ -459,25 +466,11 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                       weight = 2;
                       align = Table.Right;
                     };
-                    {
-                      id = "items";
-                      header = Say.make ~ko:"장신구" ~en:"Ornaments";
-                      priority = 2;
-                      min_width = 8;
-                      max_width = Some 16;
-                      weight = 2;
-                      align = Table.Left;
-                    };
                   ]
                 in
                 let rows =
                   List.map
                     (fun (b : Wire_work.candle_balance_row) ->
-                      let items_s =
-                        if b.owned_items = [] then
-                          Glyph.to_utf8 Glyph.Missing_absent
-                        else String.concat ", " b.owned_items
-                      in
                       let ratio =
                         Float.max 0.0
                           (Float.min 1.0
@@ -499,9 +492,6 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                             , Table.text_cell ~fg:(Color.of_rgb theme.status_ai)
                                 ~attrs:Attr.bold
                                 (Ops_common.format_milli_candles b.balance_milli) );
-                            ( "items"
-                            , Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                                ~attrs:Attr.italic items_s );
                           ];
                       })
                     filtered_balances
@@ -524,13 +514,12 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                  (Ops_common.say model ~ko:"원장 이벤트"
                     ~en:"Ledger Events"))
             with
-            subtitle = Some "candle-ledger.jsonl";
+            subtitle = None;
             hotkey =
-              Some
-                (if Model.pane_focused model 1 then
-                   Ops_common.say model ~ko:"[↑↓] 스크롤 · [Tab] 잔액"
-                     ~en:"[↑↓] Scroll · [Tab] Balances"
-                 else Ops_common.say model ~ko:"[Tab] 원장" ~en:"[Tab] Events");
+              (if Model.pane_focused model 1 then
+                 Some
+                   (Ops_common.say model ~ko:"[↑↓] 스크롤" ~en:"[↑↓] Scroll")
+               else None);
             focused = Model.pane_focused model 1;
           }
         in
@@ -636,8 +625,8 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             footer_hint =
               (if Rect.is_empty kpi_rect then
                  Some
-                   (Ops_common.say model ~ko:"초상화 전용 · backlog_fenced 진단"
-                      ~en:"Portrait only · backlog_fenced diagnostics")
+                   (Ops_common.say model ~ko:"초상화 전용 · 백로그 보류 진단"
+                      ~en:"Portrait only · backlog hold diagnostics")
                else None);
           }
         in

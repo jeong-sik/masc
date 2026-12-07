@@ -44,9 +44,9 @@ let format_integration_line (it : Wire_account.person_integration) =
   in
   let calls_str =
     match it.calls with
-    | Wire_account.Calls_allowed -> "calls=allowed"
+    | Wire_account.Calls_allowed -> "OK"
     | Wire_account.Calls_refused r ->
-        "calls=refused(" ^ Wire_account.integration_refusal_to_string r ^ ")"
+        "refused: " ^ Wire_account.integration_refusal_to_string r
   in
   let models_str =
     match it.models with
@@ -315,69 +315,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
             next_line ()
         | Some _ | None -> ())
       end;
-      (* Section 2: Capability Matrix *)
-      if line_ok () then begin
-        let hdr =
-          Say.resolve lang (Say.make ~ko:"권한 매트릭스" ~en:"Capabilities")
-        in
-        Card.draw_hairline ~pad_x ~label:hdr ~focused:false ~bg grid ~rect:inner
-          ~y:!y ~theme;
-        next_line ()
-      end;
-      let cap_rows = Rbac.capability_rows_of_session session in
-      let format_cap (row : Rbac.capability_row) =
-        match row.verdict with
-        | Rbac.Allowed -> (ok_st, Printf.sprintf "[OK] %s" row.key)
-        | Rbac.Denied reason ->
-            let why = Say.resolve lang (Rbac.short_deny_reason_say reason) in
-            (whisper_st, Printf.sprintf "[NO] %s (%s)" row.key why)
-      in
-      let two_col = content_w >= 68 in
-      if two_col then begin
-        let col_w = content_w / 2 in
-        let rec draw_pairs = function
-          | [] -> ()
-          | a :: b :: rest ->
-              if line_ok () then begin
-                let st_a, txt_a = format_cap a in
-                let st_b, txt_b = format_cap b in
-                let left_clip =
-                  Rect.make ~x:content_x ~y:!y ~w:(col_w - 1) ~h:1
-                in
-                let right_clip =
-                  Rect.make ~x:(content_x + col_w) ~y:!y
-                    ~w:(content_w - col_w) ~h:1
-                in
-                ignore
-                  (put_clipped grid ~clip:left_clip ~x:content_x ~y:!y
-                     ~style:st_a txt_a);
-                ignore
-                  (put_clipped grid ~clip:right_clip ~x:(content_x + col_w)
-                     ~y:!y ~style:st_b txt_b);
-                next_line ();
-                draw_pairs rest
-              end
-          | [ a ] ->
-              if line_ok () then begin
-                let st_a, txt_a = format_cap a in
-                ignore
-                  (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:st_a txt_a);
-                next_line ()
-              end
-        in
-        draw_pairs cap_rows
-      end
-      else
-        List.iter
-          (fun row ->
-            if line_ok () then begin
-              let st, txt = format_cap row in
-              ignore (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y ~style:st txt);
-              next_line ()
-            end)
-          cap_rows;
-      (* Section 3: Multi-Account Own-Provider Management *)
+      (* Section 2: Multi-Account Own-Provider Management *)
       if line_ok () then begin
         let hdr =
           Say.resolve lang
@@ -491,9 +429,17 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 | Wire_account.Verify_failed | Wire_account.Verify_unavailable ->
                     warn_st
               in
+              let mark ok lbl = (if ok then "✓" else "✗") ^ lbl in
               let checks =
-                Printf.sprintf "resp=%b tool=%b rt=%b" v.checks.response
-                  v.checks.tool_called v.checks.tool_roundtrip
+                String.concat " "
+                  [
+                    mark v.checks.response
+                      (Say.resolve lang (Say.make ~ko:"응답" ~en:"resp"));
+                    mark v.checks.tool_called
+                      (Say.resolve lang (Say.make ~ko:"도구" ~en:"tool"));
+                    mark v.checks.tool_roundtrip
+                      (Say.resolve lang (Say.make ~ko:"왕복" ~en:"rt"));
+                  ]
               in
               let tail =
                 match v.failure with
@@ -630,7 +576,45 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                      ~style:warn_st ("  " ^ line.text)));
             next_line ()
           end)
-        (Operator_accounts.viewport_lines ~height:(Int.max 0 (body_bottom - !y)) model operator_lines);
+        (let op_rem = Int.max 0 (body_bottom - !y) in
+         let op_h =
+           if (not operator_detail) && op_rem >= 2 then op_rem - 1 else op_rem
+         in
+         Operator_accounts.viewport_lines ~height:op_h model operator_lines);
+      (* Collapsed capability summary below accounts *)
+      if !y < body_bottom then begin
+        let cap_rows = Rbac.capability_rows_of_session session in
+        let allowed_n, denied_items =
+          List.fold_left
+            (fun (ok_n, denied) (row : Rbac.capability_row) ->
+              match row.verdict with
+              | Rbac.Allowed -> (ok_n + 1, denied)
+              | Rbac.Denied reason ->
+                  let item =
+                    Printf.sprintf "%s (%s)" row.key
+                      (Say.resolve lang (Rbac.short_deny_reason_say reason))
+                  in
+                  (ok_n, item :: denied))
+            (0, []) cap_rows
+        in
+        let denied_n = List.length denied_items in
+        let summary =
+          if denied_n = 0 then
+            Say.resolve lang
+              (Say.make
+                 ~ko:(Printf.sprintf "권한: 전체 허용 (%d/%d)" allowed_n (allowed_n + denied_n))
+                 ~en:(Printf.sprintf "Capabilities: all allowed (%d/%d)" allowed_n (allowed_n + denied_n)))
+          else
+            let preview = String.concat ", " (List.rev denied_items) in
+            Say.resolve lang
+              (Say.make
+                 ~ko:(Printf.sprintf "권한: 허용 %d · 제한 %d (%s)" allowed_n denied_n preview)
+                 ~en:(Printf.sprintf "Capabilities: %d allowed · %d restricted (%s)" allowed_n denied_n preview))
+        in
+        let st = if denied_n = 0 then ok_st else whisper_st in
+        ignore (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y ~style:st summary);
+        next_line ()
+      end;
       (* Bottom truthful action bar *)
       if footer_h > 0 then begin
         let fy = Rect.bottom inner - 1 in

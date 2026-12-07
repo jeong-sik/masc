@@ -106,17 +106,3 @@ val render_multi_lines :
   line list
 (** Exhaustive semantic Formation Tree renderer across all
     {!Memory_lineage.multi_diagram} variants. *)
-
-val draw_multi :
-  Cell_grid.t ->
-  rect:Rect.t ->
-  theme:Theme.t ->
-  ?tz_offset_sec:int ->
-  ko:bool ->
-  ?now:float ->
-  ?keeper_name:string ->
-  ?scroll:int ->
-  Memory_lineage.multi_diagram ->
-  int
-(** Paint any {!Memory_lineage.multi_diagram} Formation Tree onto [Cell_grid.t]
-    and return total line count. *)

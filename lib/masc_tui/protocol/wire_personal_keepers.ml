@@ -120,15 +120,6 @@ type make_record =
   | Record_made
   | Record_existing
 
-let equal_make_record a b =
-  match (a, b) with
-  | Record_made, Record_made | Record_existing, Record_existing -> true
-  | Record_made, Record_existing | Record_existing, Record_made -> false
-
-let make_record_to_string = function
-  | Record_made -> "made"
-  | Record_existing -> "existing"
-
 type made_keeper = {
   keeper_id : string;
   record : make_record;
@@ -137,19 +128,6 @@ type made_keeper = {
 type assign_record =
   | Record_assigned
   | Record_assign_existing
-
-let equal_assign_record a b =
-  match (a, b) with
-  | Record_assigned, Record_assigned
-  | Record_assign_existing, Record_assign_existing ->
-      true
-  | Record_assigned, Record_assign_existing
-  | Record_assign_existing, Record_assigned ->
-      false
-
-let assign_record_to_string = function
-  | Record_assigned -> "assigned"
-  | Record_assign_existing -> "existing"
 
 type assigned_keeper = {
   keeper_id : string;
@@ -160,11 +138,6 @@ type assigned_keeper = {
 type conversation_deletion =
   | Deletion_kept
   | Deletion_failed
-
-let equal_conversation_deletion a b =
-  match (a, b) with
-  | Deletion_kept, Deletion_kept | Deletion_failed, Deletion_failed -> true
-  | Deletion_kept, Deletion_failed | Deletion_failed, Deletion_kept -> false
 
 type conversation_summary = {
   conversation_id : string;
@@ -183,47 +156,6 @@ type turn_failure =
   | Failure_no_answer
   | Failure_unrecognised of string
 
-let turn_failure_rank = function
-  | Failure_not_signed_in -> 0
-  | Failure_key_refused -> 1
-  | Failure_no_quota -> 2
-  | Failure_silent -> 3
-  | Failure_not_started -> 4
-  | Failure_configuration_refused -> 5
-  | Failure_no_answer -> 6
-  | Failure_unrecognised _ -> 7
-
-let equal_turn_failure a b =
-  if not (Int.equal (turn_failure_rank a) (turn_failure_rank b)) then false
-  else
-    match (a, b) with
-    | Failure_not_signed_in, Failure_not_signed_in
-    | Failure_key_refused, Failure_key_refused
-    | Failure_no_quota, Failure_no_quota
-    | Failure_silent, Failure_silent
-    | Failure_not_started, Failure_not_started
-    | Failure_configuration_refused, Failure_configuration_refused
-    | Failure_no_answer, Failure_no_answer ->
-        true
-    | Failure_unrecognised x, Failure_unrecognised y -> String.equal x y
-    | ( ( Failure_not_signed_in
-        | Failure_key_refused
-        | Failure_no_quota
-        | Failure_silent
-        | Failure_not_started
-        | Failure_configuration_refused
-        | Failure_no_answer
-        | Failure_unrecognised _ )
-      , ( Failure_not_signed_in
-        | Failure_key_refused
-        | Failure_no_quota
-        | Failure_silent
-        | Failure_not_started
-        | Failure_configuration_refused
-        | Failure_no_answer
-        | Failure_unrecognised _ ) ) ->
-        false
-
 let turn_failure_of_string = function
   | "not_signed_in" -> Failure_not_signed_in
   | "key_refused" -> Failure_key_refused
@@ -233,16 +165,6 @@ let turn_failure_of_string = function
   | "configuration_refused" -> Failure_configuration_refused
   | "no_answer" -> Failure_no_answer
   | other -> Failure_unrecognised other
-
-let turn_failure_to_string = function
-  | Failure_not_signed_in -> "not_signed_in"
-  | Failure_key_refused -> "key_refused"
-  | Failure_no_quota -> "no_quota"
-  | Failure_silent -> "silent"
-  | Failure_not_started -> "not_started"
-  | Failure_configuration_refused -> "configuration_refused"
-  | Failure_no_answer -> "no_answer"
-  | Failure_unrecognised raw -> raw
 
 let turn_failure_say = function
   | Failure_not_signed_in ->
@@ -325,19 +247,6 @@ type vendor_copy_state =
   | Vendor_copy_removed
   | Vendor_copy_none
   | Vendor_copy_may_remain
-
-let vendor_copy_state_rank = function
-  | Vendor_copy_removed -> 0
-  | Vendor_copy_none -> 1
-  | Vendor_copy_may_remain -> 2
-
-let equal_vendor_copy_state a b =
-  Int.equal (vendor_copy_state_rank a) (vendor_copy_state_rank b)
-
-let vendor_copy_state_to_string = function
-  | Vendor_copy_removed -> "removed"
-  | Vendor_copy_none -> "none"
-  | Vendor_copy_may_remain -> "may_remain"
 
 let vendor_copy_state_of_string = function
   | "removed" -> Ok Vendor_copy_removed

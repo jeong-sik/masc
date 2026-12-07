@@ -147,20 +147,6 @@ let observed_int ~observed_at json key =
       | bad -> field_type_error key "an integer" bad)
     json key
 
-let observed_string ~observed_at json key =
-  observed_of_json ~observed_at
-    (function
-      | `String s -> Ok s
-      | bad -> field_type_error key "a string" bad)
-    json key
-
-let observed_bool ~observed_at json key =
-  observed_of_json ~observed_at
-    (function
-      | `Bool b -> Ok b
-      | bad -> field_type_error key "a boolean" bad)
-    json key
-
 (* Pure civil date <-> days since 1970-01-01 (Howard Hinnant's algorithm). *)
 let days_from_civil ~year ~month ~day =
   let y = if month <= 2 then year - 1 else year in

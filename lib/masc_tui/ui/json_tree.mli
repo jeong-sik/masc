@@ -25,7 +25,6 @@ type line = {
 }
 
 val equal_value_display : value_display -> value_display -> bool
-val equal_line : line -> line -> bool
 
 val is_secret_key : string -> bool
 (** [true] for key names indicating sensitive credentials (e.g. [api_key],

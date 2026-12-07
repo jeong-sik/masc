@@ -73,18 +73,6 @@ val observed_int :
   string ->
   (int Observed.t, string) result
 
-val observed_string :
-  observed_at:Clock.Mono.t ->
-  Yojson.Safe.t ->
-  string ->
-  (string Observed.t, string) result
-
-val observed_bool :
-  observed_at:Clock.Mono.t ->
-  Yojson.Safe.t ->
-  string ->
-  (bool Observed.t, string) result
-
 val observed_of_json :
   observed_at:Clock.Mono.t ->
   (Yojson.Safe.t -> ('a, string) result) ->

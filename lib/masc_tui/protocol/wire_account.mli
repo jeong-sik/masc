@@ -26,7 +26,6 @@ type provider_key_state =
   | Key_unreadable
   | Key_not_looked_at
 
-val equal_provider_key_state : provider_key_state -> provider_key_state -> bool
 val provider_key_state_to_string : provider_key_state -> string
 
 type provider_account_kind =
@@ -38,8 +37,6 @@ type provider_removal_state =
   | Removal_key_not_removed
   | Removal_home_not_removed
 
-val equal_provider_removal_state :
-  provider_removal_state -> provider_removal_state -> bool
 val provider_removal_state_to_string : provider_removal_state -> string
 
 type provider_replacement_state =
@@ -64,8 +61,6 @@ type runtime_unread_reason =
   | Unread_key_missing
   | Unread_key_unreadable
 
-val equal_runtime_unread_reason :
-  runtime_unread_reason -> runtime_unread_reason -> bool
 val runtime_unread_reason_to_string : runtime_unread_reason -> string
 
 type provider_runtime_model =
@@ -106,8 +101,6 @@ type integration_refusal =
   | Refusal_native_tools_reach_person_homes
   | Refusal_person_homes_unread
 
-val equal_integration_refusal :
-  integration_refusal -> integration_refusal -> bool
 val integration_refusal_to_string : integration_refusal -> string
 
 type integration_calls =
@@ -137,8 +130,6 @@ type verification_status =
   | Verify_failed
   | Verify_unavailable
 
-val equal_verification_status :
-  verification_status -> verification_status -> bool
 val verification_status_to_string : verification_status -> string
 
 type verification_checks = {

@@ -68,9 +68,6 @@ val rows_of_source : language:language option -> string -> segment list list
 (** Normalize CRLF to LF, tokenize with [language] (or emit plain text when
     [None]), and split into rows. *)
 
-val row_has_assignment : segment list -> bool
-(** [true] when a lexed row contains ['='] outside strings and comments. *)
-
 val style_of_token : theme:Theme.t -> bg:Color.t -> token_kind -> Style.t
 (** Map a {!token_kind} to a WCAG AA compliant {!Style.t} from [theme]. *)
 

@@ -761,25 +761,6 @@ let equal_parsed a b =
       _ ->
         false
 
-let equal_parse_error a b =
-  match (a, b) with
-  | Not_a_slash_command, Not_a_slash_command -> true
-  | Empty_command, Empty_command -> true
-  | Unknown_command x, Unknown_command y -> String.equal x y
-  | Unexpected_argument x, Unexpected_argument y ->
-      String.equal x.command y.command && String.equal x.arg y.arg
-  | Invalid_argument x, Invalid_argument y ->
-      String.equal x.command y.command
-      && Say.equal x.expected y.expected
-      && String.equal x.got y.got
-  | ( Not_a_slash_command
-    | Empty_command
-    | Unknown_command _
-    | Unexpected_argument _
-    | Invalid_argument _ ),
-    _ ->
-      false
-
 let mk id name ?arg_hint ~ko ~en () =
   { id; name; arg_hint; description = Say.make ~ko ~en }
 

@@ -47,14 +47,6 @@ let equal_value_display a b =
     _ ->
       false
 
-let equal_line a b =
-  String.equal a.path b.path
-  && Int.equal a.depth b.depth
-  && Option.equal String.equal a.key b.key
-  && Bool.equal a.collapsible b.collapsible
-  && Bool.equal a.expanded b.expanded
-  && equal_value_display a.value b.value
-
 let contains_substring ~needle ~haystack =
   let n_len = String.length needle in
   let h_len = String.length haystack in

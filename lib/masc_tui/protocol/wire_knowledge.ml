@@ -2027,11 +2027,6 @@ let world_edge_kind_of_string raw =
   | "contradicts" -> Some World_edge_contradicts
   | _ -> None
 
-let world_edge_kind_to_string = function
-  | World_edge_supersedes -> "supersedes"
-  | World_edge_refines -> "refines"
-  | World_edge_contradicts -> "contradicts"
-
 type world_memory_edge = {
   from_fact_id : string;
   to_fact_id : string;

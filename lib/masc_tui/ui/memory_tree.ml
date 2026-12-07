@@ -659,13 +659,3 @@ let render_multi_lines ?tz_offset_sec ~ko ?now ?keeper_name ~max_width = functio
                b.merged_or_revised b.removed_or_invalidated))
         mc.buckets;
       List.rev !acc
-
-let draw_multi grid ~(rect : Rect.t) ~(theme : Theme.t) ?tz_offset_sec ~ko ?now
-    ?keeper_name ?(scroll = 0) diag =
-  if rect.w <= 0 || rect.h <= 0 then 0
-  else
-    let lines =
-      render_multi_lines ?tz_offset_sec ~ko ?now ?keeper_name ~max_width:rect.w
-        diag
-    in
-    draw_lines grid ~rect ~theme ~scroll lines

@@ -133,7 +133,6 @@ val role_to_string : role -> string
 val principal_kind_of_string : string -> (principal_kind, string) result
 val principal_kind_to_string : principal_kind -> string
 val binding_kind_of_string : string -> (binding_kind, string) result
-val binding_kind_to_string : binding_kind -> string
 
 (** {1 Session Fixtures & Classification} *)
 

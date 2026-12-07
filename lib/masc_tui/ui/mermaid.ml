@@ -246,9 +246,6 @@ let parse_with_source_labels_internal text =
     | _ -> Incomplete {mapped=List.rev mapped; missing=List.rev missing} in
   Ok ({diagram; source_mapping}, List.rev !undrawn)
 
-let parse_with_source_labels text =
-  Result.map fst (parse_with_source_labels_internal text)
-
 (* ── Canvas ────────────────────────────────────────────────────────────── *)
 
 let up = 1

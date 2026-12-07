@@ -465,13 +465,6 @@ let scope_rank = function
 
 let equal_scope a b = Int.equal (scope_rank a) (scope_rank b)
 
-let tier_rank = function
-  | Bare_unfocused -> 0
-  | Universal_ctrl -> 1
-  | Modern_accel -> 2
-
-let equal_tier a b = Int.equal (tier_rank a) (tier_rank b)
-
 let category_rank = function
   | Cat_navigation -> 0
   | Cat_actions -> 1

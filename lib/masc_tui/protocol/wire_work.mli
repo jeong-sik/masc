@@ -278,9 +278,6 @@ type task_transition_action =
   | Task_release
   | Task_submit_for_verification
 
-val equal_task_transition_action :
-  task_transition_action -> task_transition_action -> bool
-
 val task_transition_action_to_string : task_transition_action -> string
 val task_transition_action_of_string : string -> task_transition_action option
 
@@ -960,7 +957,6 @@ type gate_mode =
 
 val gate_mode_of_string : string -> gate_mode option
 val gate_mode_to_string : gate_mode -> string
-val equal_gate_mode : gate_mode -> gate_mode -> bool
 
 type gate_mode_status = {
   mode : gate_mode;
@@ -1058,8 +1054,6 @@ type keeper_tool_approval_mode =
 val keeper_tool_approval_mode_of_string :
   string -> keeper_tool_approval_mode option
 val keeper_tool_approval_mode_to_string : keeper_tool_approval_mode -> string
-val equal_keeper_tool_approval_mode :
-  keeper_tool_approval_mode -> keeper_tool_approval_mode -> bool
 
 type tool_approval_modes_snapshot = {
   overrides : (string * keeper_tool_approval_mode) list;

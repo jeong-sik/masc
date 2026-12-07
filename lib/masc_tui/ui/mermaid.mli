@@ -224,19 +224,6 @@ type source_mapping =
   | Complete of sourced_label list
   | Incomplete of { mapped : sourced_label list; missing : missing_label list }
 
-type parsed_with_sources = { diagram : diagram; source_mapping : source_mapping }
-
-val parse_with_source_labels : string -> (parsed_with_sources, failure) result
-(** Parse with parser-owned semantic label identities and absolute source byte
-    ranges. Edge/group/event indices are parsed occurrence indices, not canvas rows.
-    Ranges track source positions through normalization; canonical command
-    casing and aliases such as [and] to [else] need not have identical bytes.
-    The original [parse] result is unchanged. Consumers must handle [Incomplete]
-    explicitly: a missing map is not generated decoration or an absent label.
-    Tracing covers flowchart, sequence and state semantic labels. [Incomplete]
-    remains an explicit integrity boundary if an added or changed parser path
-    has not supplied a matching source map. *)
-
 val direction_word : direction -> string
 (** The header word for a direction, so a message can name one as the source
     writes it. [TD] for {!Top_down}, which a header may also spell [TB]. *)

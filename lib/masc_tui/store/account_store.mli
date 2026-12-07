@@ -14,8 +14,6 @@ type token_source =
   | Token_runtime_set
   | Token_runtime_cleared
 
-val equal_token_source : token_source -> token_source -> bool
-
 type token_editor = {
   active : bool;
   draft : string;

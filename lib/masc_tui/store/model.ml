@@ -1328,9 +1328,6 @@ let sidebar_visible_data_rows_for ~rows ~inner_h ~start =
   if sidebar_has_below_overflow_for ~rows ~inner_h ~start then inner_h - 1
   else inner_h
 
-let sidebar_visible_data_rows ~inner_h ~start =
-  sidebar_visible_data_rows_for ~rows:sidebar_visual_rows ~inner_h ~start
-
 let sidebar_hidden_below_sections_for ~rows ~inner_h ~start =
   let cutoff = start + sidebar_visible_data_rows_for ~rows ~inner_h ~start in
   let add_unique acc sec =

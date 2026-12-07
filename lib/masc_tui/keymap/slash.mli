@@ -263,7 +263,6 @@ val equal_addon_action : addon_action -> addon_action -> bool
 val equal_browser_action : browser_action -> browser_action -> bool
 val equal_music_action : music_action -> music_action -> bool
 val equal_parsed : parsed -> parsed -> bool
-val equal_parse_error : parse_error -> parse_error -> bool
 
 val parse : string -> (parsed, parse_error) result
 (** Strictly parse a slash command string (leading/trailing whitespace trimmed). *)

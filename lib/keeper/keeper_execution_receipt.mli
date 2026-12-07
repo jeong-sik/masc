@@ -328,6 +328,9 @@ type latest_receipt_summary =
   ; latest_error_message : string option
     (** [error.message]; [to_json] writes the error as a nested object. *)
   ; latest_ended_at : string
+  ; latest_runtime_lane : runtime_lane_observation
+    (** The same row's candidate walk, read by
+        {!runtime_lane_observation_of_receipt_json}. *)
   }
 
 (** What the receipt store says about a Keeper's newest turn. The store being

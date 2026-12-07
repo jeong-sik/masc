@@ -892,7 +892,62 @@ let test_turn_failures_summary_names_the_newest_failed_receipt () =
         long_cause
         (String.sub long_summary
            (String.length long_summary - String.length long_cause)
-           (String.length long_cause)))
+           (String.length long_cause));
+      (* #57730: a walk that tried two candidates and left a third uncalled
+         inside the time its provider stated names all three, not only the
+         failure it ended on. *)
+      let module Evidence = Keeper_runtime_walk_evidence in
+      let first_error = Agent_core.Error.Internal "first candidate refused" in
+      let payment =
+        Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message = "budget exhausted" })
+      in
+      let stated_until = 1796628184. in
+      let walked =
+        { (receipt_row
+             ~keeper_name
+             ~outcome:`Error
+             ~terminal_reason:(Keeper_terminal_reason.Failed payment)
+             ~error_message:(Some "budget exhausted")
+             ~ended_at:"2026-09-23T03:00:00Z")
+          with
+          runtime_lane_evidence =
+            Some
+              { Evidence.failures =
+                  [ Evidence.observe_failure ~runtime_id:"first.runtime" ~attempt:0
+                      ~dispatch:Runtime_attempt_dispatch.Dispatched first_error
+                  ; Evidence.observe_failure ~runtime_id:"second.runtime" ~attempt:1
+                      ~dispatch:Runtime_attempt_dispatch.Dispatched payment
+                  ]
+              ; terminal =
+                  Evidence.observe_terminal ~runtime_id:"second.runtime" ~attempt:1
+                    ~held:[ { Evidence.runtime_id = "third.runtime"; until = stated_until } ]
+                    payment
+              }
+        }
+      in
+      Dated_jsonl.append store (Keeper_execution_receipt.to_json walked);
+      let walked_summary = summary () in
+      List.iter
+        (fun (label, needle) ->
+          Alcotest.(check bool) label true (contains walked_summary needle))
+        [ "keeps the cause's message", "budget exhausted"
+        ; "names the first failed candidate with its failure"
+        , "first.runtime failed: "
+          ^ Keeper_request_failure.summary (Keeper_request_failure.of_core_error first_error)
+        ; "names the candidate the turn ended on by its kind"
+        , "second.runtime ended the turn ("
+          ^ Keeper_request_failure.Failure_kind.to_wire
+              (Keeper_request_failure.failure_kind
+                 (Keeper_request_failure.of_core_error payment))
+          ^ ")"
+        ; "names the uncalled candidate", "third.runtime not called"
+        ; "names the time its provider stated"
+        , Runtime_candidate_standing.provider_hold_until_text stated_until
+        ];
+      Alcotest.(check bool)
+        "does not repeat the ending candidate's message"
+        false
+        (contains walked_summary "second.runtime failed"))
 ;;
 
 let () =

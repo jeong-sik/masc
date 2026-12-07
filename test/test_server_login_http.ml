@@ -5628,8 +5628,22 @@ let play_events_sse_binding_revocation_and_expiry () =
 ;;
 
 let local_operator_setup_resume_imp_directory_authorization () =
+  (* The process has one Board store, and [create_state_eio] binds it to the
+     first BasePath it opens. A second root in the same process is refused
+     (#47388). Each check below opens its own root and deletes it on the way
+     out, so each one starts and ends with no Board store bound. *)
+  let with_unbound_board f =
+    Fun.protect ~finally:Masc.Board.reset_global_for_test
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
+    @@ fun () ->
+    Masc.Board.reset_global_for_test ();
+    Masc.Board_dispatch.reset_for_test ();
+    f ()
+  in
   let check_oauth_admin_refused () =
     with_installation (fun t ->
+      with_unbound_board @@ fun () ->
       Eio.Switch.run (fun sw ->
         let clock = Eio.Stdenv.clock t.env in
         let mono_clock = Eio.Stdenv.mono_clock t.env in
@@ -5813,6 +5827,7 @@ let local_operator_setup_resume_imp_directory_authorization () =
             ; env
             }
           in
+          with_unbound_board @@ fun () ->
           Eio.Switch.run (fun sw ->
             let clock = Eio.Stdenv.clock env in
             let mono_clock = Eio.Stdenv.mono_clock env in

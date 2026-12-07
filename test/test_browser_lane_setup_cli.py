@@ -60,7 +60,10 @@ def declared(base):
 EGO_TABLE = """
 [browser.live.ego]
 command = "/fixture/ego-browser"
-space = "masc-keepers"
+
+[[browser.live.ego.spaces]]
+name = "masc-keepers"
+profile = "fixture-profile"
 """
 
 
@@ -73,16 +76,12 @@ def workspace(root, name="workspace"):
 
 # What ego lite 0.6.0.16 prints for --version once its onboarding is done.
 EGO_VERSION = "ego-browser 0.6.0.16\n  chromium 154.0.8037.44\n  node v24.21.0"
-# The one answer line of the space listing setup runs with `nodejs`: no task
-# space of that name in ego lite yet.
-EGO_NO_SPACES = 'masc-ego-result {"ok":true,"value":[]}'
 
 
 def fake_ego(directory, script=None):
     path = directory / "ego-browser"
     path.parent.mkdir(parents=True, exist_ok=True)
-    answers = ("case \"$1\" in\n  nodejs) printf '%s\\n' '" + EGO_NO_SPACES + "' ;;\n"
-               "  *) printf '%s\\n' '" + EGO_VERSION.replace("\n", "' '") + "' ;;\nesac")
+    answers = "printf '%s\\n' '" + EGO_VERSION.replace("\n", "' '") + "'"
     path.write_text("#!/bin/sh\n" + (script or answers) + "\n")
     path.chmod(0o755)
     return path
@@ -191,14 +190,15 @@ class BrowserLaneSetupCommand(unittest.TestCase):
         root = self.scratch()
         base = workspace(root)
         ego = fake_ego(root / "ego")
-        arguments = ("--mode", "ego", "--base-path", str(base), "--ego-command", str(ego), "--ego-space", "work")
+        arguments = ("--mode", "ego", "--base-path", str(base), "--ego-command", str(ego))
         first = masc(root, *arguments)
         self.assertEqual(first.returncode, 0, first.stderr)
         text = runtime_toml(base).read_text()
         self.assertTrue(text.startswith(RUNTIME_TOML), "what was there is kept, then the table follows")
         self.assertIn("[browser.live.ego]", text.splitlines())
         self.assertIn('command = "' + str(ego) + '"', text)
-        self.assertIn('space = "work"', text)
+        self.assertNotIn("spaces", text, "no Space is written: the operator declares them")
+        self.assertIn("none declared", first.stdout)
         self.assertIn("answered ego lite 0.6.0.16, Chromium 154.0.8037.44", first.stdout)
         self.assertIn("Restart the MASC server", first.stdout)
         before = runtime_toml(base).read_bytes()
@@ -206,12 +206,12 @@ class BrowserLaneSetupCommand(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(runtime_toml(base).read_bytes(), before)
 
-    def test_an_existing_table_is_left_as_it_is_unless_a_value_is_named(self):
+    def test_an_existing_table_is_left_as_it_is_unless_the_command_is_named(self):
         root = self.scratch()
         base = workspace(root)
         ego = fake_ego(root / "ego")
-        table = (f'\n# the space the Keepers work in\n[browser.live.ego]\n'
-                 f'command = "{ego}"\nspace = "work"\n')
+        table = (f'\n# the spaces the Keepers work in\n[browser.live.ego]\n'
+                 f'command = "{ego}"\n\n[[browser.live.ego.spaces]]\nname = "work"\nprofile = "p0"\n')
         runtime_toml(base).write_text(RUNTIME_TOML + table)
         before = runtime_toml(base).read_text()
         arguments = ("--mode", "ego", "--base-path", str(base))
@@ -219,9 +219,12 @@ class BrowserLaneSetupCommand(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(runtime_toml(base).read_text(), before)
         self.assertIn("left as it is", result.stdout)
-        changed = masc(root, *arguments, "--ego-space", "play")
+        self.assertIn("work, in Profile p0", result.stdout)
+        other = fake_ego(root / "other-ego")
+        changed = masc(root, *arguments, "--ego-command", str(other))
         self.assertEqual(changed.returncode, 0, changed.stderr)
-        self.assertEqual(runtime_toml(base).read_text(), before.replace('space = "work"', 'space = "play"'))
+        self.assertEqual(runtime_toml(base).read_text(), before.replace(f'command = "{ego}"', f'command = "{other}"'),
+                         "only the command changes; the declared Space stays")
 
     # ego lite's onboarding links ego-browser into ~/.local/bin, which a
     # setup started from another shell may not have on PATH.
@@ -233,7 +236,6 @@ class BrowserLaneSetupCommand(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         text = runtime_toml(base).read_text()
         self.assertIn('command = "' + str(ego) + '"', text)
-        self.assertIn('space = "masc-keepers"', text)
         self.assertFalse(lane(base).exists(), "ego writes no browser-lane files")
         self.assertTrue(package(base, "ego").is_dir(), "the route declares its browser Add-on")
 
@@ -254,8 +256,6 @@ class BrowserLaneSetupCommand(unittest.TestCase):
         before = runtime_toml(base).read_text()
         for arguments, sentence in (
             (("--mode", "addon", "--ego-command", "/bin/sh"), "--ego-command only applies with --mode ego"),
-            (("--mode", "addon", "--ego-space", "work"), "--ego-space only applies with --mode ego"),
-            (("--ego-space", "work"), "--ego-space only applies with --mode ego"),
         ):
             with self.subTest(arguments):
                 result = masc(root, "--base-path", str(base), *arguments)

@@ -62,6 +62,11 @@ let read_config ~base_path =
 
 let check_config ~base_path = B.check_config (read_config ~base_path)
 
+let read_login_clients ~base_path =
+  let config, members = read_config_and_members ~base_path in
+  B.check_config config |> Result.map (fun () -> members.login_clients)
+;;
+
 type store_read =
   | Store_unreadable of string
   | No_store

@@ -20,6 +20,8 @@ type refusal =
   | Owner_unverifiable of string
   | Replacement_stores_refused of Store_boot.refusal list
   | Replacement_runtime_toml_refused of Keeper_runtime_config.load_failure
+  | Replacement_config_refused of Authz_boot_mode.refusal
+  | Replacement_login_client_refused of Server_account_login.refusal
   | Stop_refused of { pid : int; error : Upgrade.error }
   | Log_unopenable of { path : string; reason : string }
   | Spawn_failed of string
@@ -110,6 +112,28 @@ let observe ~clock ~run_dir ~base_path ~port =
      | Ok Upgrade.Port_busy -> Error Port_held_by_unknown_process
      | Error error -> Error (Owner_unverifiable (stop_error_message error)))
 
+(* What to change before restarting again. A secret variable comes from the
+   environment of this command; everything else is in config.json. *)
+let login_client_remedy : Server_account_login.refusal -> string = function
+  | Server_account_login.Google_client_refused
+      (Login_client.Secret_variable_unset (_ : string)
+      | Login_client.Client_refused Login_client.Client_secret_empty)
+  | Server_account_login.Github_client_refused
+      (Login_client.Secret_variable_unset (_ : string)
+      | Login_client.Client_refused Login_client.Client_secret_empty) ->
+    "The replacement starts with the environment of this command. Export the secret \
+     variable here and run restart again."
+  | Server_account_login.Google_client_refused
+      (Login_client.Client_refused
+        (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))
+  | Server_account_login.Github_client_refused
+      (Login_client.Client_refused
+        (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))
+  | Server_account_login.Redirect_not_the_callback _
+  | Server_account_login.Redirect_not_on_the_base_url _
+  | Server_account_login.Redirect_not_read _ ->
+    "Edit the login client in config.json and run restart again."
+
 let refusal_message ~run_dir ~base_path ~port = function
   | Host_not_an_address host ->
     Printf.sprintf "--host %s is not an IP address, and the replacement could not bind it. \
@@ -150,6 +174,16 @@ let refusal_message ~run_dir ~base_path ~port = function
     ^ Keeper_runtime_config.load_failure_to_string failure
     ^ "\nEdit the file and run restart again. The changelog's Upgrade notes name the keys \
        a release stops reading."
+  | Replacement_config_refused refusal ->
+    "Restart left the running server in place because the replacement would refuse to \
+     start on the workspace's config.json:\n"
+    ^ Authz_boot_mode_read.refused_line ~base_path refusal
+  | Replacement_login_client_refused refusal ->
+    "Restart left the running server in place because the replacement would refuse to \
+     start on a login client of the workspace's config.json:\n"
+    ^ Server_account_login.refusal_to_string refusal
+    ^ "\n"
+    ^ login_client_remedy refusal
   | Stop_refused { pid = (_ : int); error = Upgrade.Not_confirmed { listener; departure } } ->
     Upgrade.departure_sentence listener departure ^ " Nothing was stopped or started."
   | Stop_refused { pid; error = Upgrade.Admin_required } ->
@@ -288,6 +322,21 @@ let check_replacement_runtime_toml ~base_path =
   Keeper_runtime_config.judge_file ~base_path
   |> Result.map_error (fun failure -> Replacement_runtime_toml_refused failure)
 
+(* The replacement's boot builds the login clients of config.json from its
+   environment and stops on a refusal ([Server_accounts.run]). The
+   environment it gets is this process's, so the clients are built here the
+   same way, with the same [getenv]. The built clients are dropped: only the
+   refusal is asked. *)
+let check_replacement_login_clients ~base_path =
+  let open Result.Syntax in
+  let* login_clients =
+    Authz_boot_mode_read.read_login_clients ~base_path
+    |> Result.map_error (fun refusal -> Replacement_config_refused refusal)
+  in
+  Server_account_login.clients_of_config ~getenv:Sys.getenv_opt login_clients
+  |> Result.map (fun (_ : Server_account_login.clients) -> ())
+  |> Result.map_error (fun refusal -> Replacement_login_client_refused refusal)
+
 let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
   let open Result.Syntax in
   let* () = check_host host in
@@ -301,6 +350,7 @@ let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
     | This_workspace { version; pid } ->
       let* () = check_replacement_stores ~base_path in
       let* () = check_replacement_runtime_toml ~base_path in
+      let* () = check_replacement_login_clients ~base_path in
       let* () =
         Upgrade.stop_account_server ~run_dir ~base_path ~port ~expected_pid:pid ()
         |> Result.map_error (fun error -> Stop_refused { pid; error })

@@ -1,5 +1,6 @@
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { graphql, readInlineData } from 'relay-runtime'
 import goalsTabFallbackGoalFragment, {
@@ -44,6 +45,8 @@ import {
   parseKeeperTurnPreviewEvent,
   readKeeperRosterSources,
 } from '../keepers/keepers-api'
+import { isWaitingUnavailable } from '../keepers/turn-context'
+import { KeeperTurnElapsed } from '../keepers/turn-elapsed'
 import { readLaneAddons } from '../runtime/addon-address'
 import { rackOf, type RackLamp, type RackModule } from '../runtime/addon-rack'
 import {
@@ -81,13 +84,27 @@ import {
 } from '../work/types'
 import type { WorkspaceViewProps } from '../types'
 import { LanesComposer } from './lanes-composer'
-import { buildWorkflowLanes, type LaneKeeperNode, type WorkflowLaneCard } from './lanes-model'
+import {
+  buildWorkflowLanes,
+  matchesLaneLens,
+  matchesLaneQuery,
+  type LaneFilterLens,
+  type LaneFlowPulse,
+  type LaneKeeperNode,
+  type LaneModuleEdge,
+  type SpotlightActor,
+  type WorkflowLaneCard,
+} from './lanes-model'
 import './lanes.css'
 
 const SCHEDULES_CACHE_KEY = 'lanes:schedules'
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
 const ASKS_CACHE_KEY = 'runtime:lane-addons-asks'
 const GOALS_CACHE_KEY = 'lanes:goals'
+
+const SPOTLIGHT_COLLAPSED_LIMIT = 8
+const TASKS_COLLAPSED_LIMIT = 4
+const UNASSIGNED_TASKS_LIMIT = 6
 
 const RELEVANT_TOPICS = new Set([
   'lane_addons',
@@ -131,6 +148,23 @@ const LAMP_TONE: Readonly<Record<RackLamp, 'ok' | 'info' | 'idle' | 'err'>> = {
   busy: 'info',
   off: 'idle',
   trouble: 'err',
+}
+
+const PULSE_META: Readonly<Record<LaneFlowPulse, { readonly label: string; readonly tone: 'info' | 'bad' | 'warn' | 'idle' }>> = {
+  running: { label: '실행 중', tone: 'info' },
+  blocked: { label: '막힘 · 오류', tone: 'bad' },
+  attention: { label: '진행 · 주의', tone: 'warn' },
+  standby: { label: '대기', tone: 'idle' },
+  dormant: { label: '유휴', tone: 'idle' },
+}
+
+const TASK_STATUS_META: Readonly<Record<TaskItem['status'], { readonly label: string; readonly tone: 'info' | 'warn' | 'ok' | 'idle' }>> = {
+  InProgress: { label: '진행', tone: 'info' },
+  AwaitingVerification: { label: '검증대기', tone: 'warn' },
+  Claimed: { label: '선점', tone: 'info' },
+  Todo: { label: '대기', tone: 'idle' },
+  Done: { label: '완료', tone: 'ok' },
+  Cancelled: { label: '취소', tone: 'idle' },
 }
 
 function decodeLaneAddonAsksPayload(raw: unknown): LaneAddonAsksResponse {
@@ -241,19 +275,99 @@ function scheduleRepeatText(row: ScheduleRow): string {
   }
 }
 
+function isRowScheduleLive(row: ScheduleRow): boolean {
+  const s = row.status?.toLowerCase()
+  return s === 'due' || s === 'running' || row.queueStatus === 'matched_pending'
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+function scrollLaneIntoView(el: HTMLElement): void {
+  if (typeof el.scrollIntoView !== 'function') return
+  el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' })
+}
+
 function keeperTone(node: LaneKeeperNode): 'info' | 'bad' | 'warn' | 'idle' {
-  if (node.failing) return 'bad'
+  if (node.failing || (node.running && node.activeTurnDoing?.tone === 'bad')) return 'bad'
   if (node.running) return 'info'
-  if (node.resting) return 'warn'
+  if (
+    node.needsOperatorStart
+    || node.resting
+    || node.actorKind === 'unlisted_keeper'
+    || node.waitingUnavailable !== null
+  ) {
+    return 'warn'
+  }
+  if (node.actorKind === 'external_agent') return node.activeTaskCount > 0 ? 'info' : 'idle'
+  if (node.queuedHoldingCount > 0) return 'warn'
   return 'idle'
 }
 
 function keeperStatusText(node: LaneKeeperNode): string {
+  if (node.running && node.failing) return '실행 중 · 오류'
   if (node.failing) return '오류'
   if (node.running) return '실행 중'
+  if (node.needsOperatorStart) return '기동 필요'
   if (node.resting) return '휴식'
-  if (node.roster === null) return '미등록'
-  return node.roster.paused ? '일시정지' : '대기'
+  if (node.actorKind === 'external_agent') return '외부 에이전트'
+  if (node.actorKind === 'unlisted_keeper') return '미등록 Keeper'
+  if (node.actorKind === 'unknown') return '확인 중'
+  if (node.paused) return '일시정지'
+  if (node.offline) return '오프라인'
+  if (node.queuedHoldingCount > 0) return `대기 ${node.queuedHoldingCount}`
+  return '대기'
+}
+
+/** Order Add-on modules with upstream producers placed left of their consumers. */
+function orderModulesForChain(
+  modules: readonly RackModule[],
+  edges: readonly LaneModuleEdge[],
+): readonly RackModule[] {
+  if (modules.length <= 1 || edges.length === 0) return modules
+  const byId = new Map(modules.map((m) => [m.id, m]))
+  const inDegree = new Map(modules.map((m) => [m.id, 0]))
+  const outgoing = new Map<string, string[]>()
+  for (const edge of edges) {
+    if (edge.fromModuleId === null || edge.fromModuleId === edge.toModuleId) continue
+    if (!byId.has(edge.fromModuleId) || !byId.has(edge.toModuleId)) continue
+    const list = outgoing.get(edge.fromModuleId) ?? []
+    if (!list.includes(edge.toModuleId)) {
+      list.push(edge.toModuleId)
+      outgoing.set(edge.fromModuleId, list)
+      inDegree.set(edge.toModuleId, (inDegree.get(edge.toModuleId) ?? 0) + 1)
+    }
+  }
+  const ready = modules
+    .filter((m) => (inDegree.get(m.id) ?? 0) === 0)
+    .map((m) => m.id)
+    .sort((a, b) => a.localeCompare(b))
+  const ordered: RackModule[] = []
+  const visited = new Set<string>()
+  while (ready.length > 0) {
+    const id = ready.shift()!
+    if (visited.has(id)) continue
+    visited.add(id)
+    const mod = byId.get(id)
+    if (mod) ordered.push(mod)
+    for (const next of outgoing.get(id) ?? []) {
+      const deg = (inDegree.get(next) ?? 1) - 1
+      inDegree.set(next, deg)
+      if (deg === 0 && !visited.has(next)) {
+        ready.push(next)
+        ready.sort((a, b) => a.localeCompare(b))
+      }
+    }
+  }
+  for (const mod of modules) {
+    if (!visited.has(mod.id)) ordered.push(mod)
+  }
+  return ordered
 }
 
 export function WorkflowsTab(props: WorkspaceViewProps) {
@@ -264,10 +378,17 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const canWrite = canWriteWorkspaceContent(session)
   const mountedRef = useRef(true)
   const savingWakeOwnerRef = useRef<symbol | null>(null)
+  const pendingScrollLaneRef = useRef<string | null>(null)
+  const laneCardElsRef = useRef<Map<string, HTMLElement>>(new Map())
 
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)
   const [composerInit, setComposerInit] = useState<{ keeper?: string; goalId?: string } | null>(null)
+  const [lens, setLens] = useState<LaneFilterLens>('active')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [showAllSpotlight, setShowAllSpotlight] = useState(false)
+  const [expandedTaskBuckets, setExpandedTaskBuckets] = useState<Readonly<Record<string, boolean>>>({})
+  const [focusedLaneId, setFocusedLaneId] = useState<string | null>(null)
 
   const loadAll = useCallback(async (
     reason: FetchReason,
@@ -331,6 +452,12 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   useEffect(() => {
     setTurnPreviews(NO_FLEET_TURN_PREVIEWS)
     setComposerInit(null)
+    setLens('active')
+    setSearchQuery('')
+    setShowAllSpotlight(false)
+    setExpandedTaskBuckets({})
+    setFocusedLaneId(null)
+    pendingScrollLaneRef.current = null
     savingWakeOwnerRef.current = null
     setSavingWake(false)
     if (!isMember) return
@@ -386,6 +513,11 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const execTasksObs = resourceCache.observe<ExecutionTasks>(executionKey).value
   const { roster: listingObs, turns: turnsObs } = readKeeperRosterSources()
 
+  const turnsObservation = useMemo(
+    () => (turnsObs.kind === 'value' ? { observedAt: turnsObs.updatedAt, live: !turnsObs.stale } : null),
+    [turnsObs],
+  )
+
   const mergedKeepers = useMemo(() => {
     if (listingObs.kind !== 'value') return []
     const turnMap = turnsObs.kind === 'value' ? turnsObs.data : null
@@ -431,7 +563,17 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   if (goalsObs.kind === 'failed') sourceWarnings.push(`Goal 목록: ${goalsObs.error.message}`)
   if (execTasksObs.kind === 'failed') sourceWarnings.push(`Task 목록: ${execTasksObs.error.message}`)
   if (listingObs.kind === 'failed') sourceWarnings.push(`Keeper 목록: ${listingObs.error.message}`)
+  if (turnsObs.kind === 'failed') {
+    sourceWarnings.push(`Keeper 실행 상태: ${turnsObs.error.message}`)
+  } else if (turnsObs.kind === 'value') {
+    const firstUnavailable = mergedKeepers.find((k) => isWaitingUnavailable(k.waiting_summary))
+    if (firstUnavailable && isWaitingUnavailable(firstUnavailable.waiting_summary)) {
+      const reason = firstUnavailable.waiting_summary.reason
+      sourceWarnings.push(`대기 큐 조회 실패${reason ? `: ${reason}` : ''}`)
+    }
+  }
 
+  const rosterKnown = listingObs.kind === 'value'
   const snapshot = useMemo(
     () =>
       buildWorkflowLanes({
@@ -439,11 +581,71 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         rack,
         subscriptions: subConfig,
         keepers: mergedKeepers,
+        rosterKnown,
         goals,
         tasks,
       }),
-    [schedules, rack, subConfig, mergedKeepers, goals, tasks],
+    [schedules, rack, subConfig, mergedKeepers, rosterKnown, goals, tasks],
   )
+
+  const autoShowingAll =
+    lens === 'active'
+    && snapshot.summary.activeFlowCount === 0
+    && snapshot.lanes.length > 0
+
+  const lensCounts = {
+    active: snapshot.summary.activeFlowCount,
+    blocked: snapshot.summary.attentionFlowCount,
+    all: snapshot.lanes.length,
+  }
+
+  const visibleLanes = useMemo(() => {
+    const effectiveLens: LaneFilterLens = autoShowingAll ? 'all' : lens
+    return snapshot.lanes.filter(
+      (card) => matchesLaneLens(card, effectiveLens) && matchesLaneQuery(card, searchQuery),
+    )
+  }, [snapshot.lanes, autoShowingAll, lens, searchQuery])
+
+  useEffect(() => {
+    const targetId = pendingScrollLaneRef.current
+    if (targetId === null) return
+    if (!snapshot.lanes.some((c) => c.id === targetId)) {
+      pendingScrollLaneRef.current = null
+      return
+    }
+    const el = laneCardElsRef.current.get(targetId)
+    if (el) {
+      pendingScrollLaneRef.current = null
+      scrollLaneIntoView(el)
+      return
+    }
+    if (lens === 'all' && searchQuery === '') {
+      pendingScrollLaneRef.current = null
+    }
+  }, [snapshot.lanes, visibleLanes, focusedLaneId, lens, searchQuery])
+
+  const jumpToLane = useCallback(
+    (laneId: string) => {
+      const isVisible = visibleLanes.some((c) => c.id === laneId)
+      pendingScrollLaneRef.current = laneId
+      setFocusedLaneId(laneId)
+      if (!isVisible) {
+        setLens('all')
+        setSearchQuery('')
+        return
+      }
+      const el = laneCardElsRef.current.get(laneId)
+      if (el) {
+        pendingScrollLaneRef.current = null
+        scrollLaneIntoView(el)
+      }
+    },
+    [visibleLanes],
+  )
+
+  const toggleTaskBucket = useCallback((bucketKey: string) => {
+    setExpandedTaskBuckets((prev) => ({ ...prev, [bucketKey]: !prev[bucketKey] }))
+  }, [])
 
   const refreshAfterMutation = useCallback(() => {
     resourceCache.invalidateKey(SUBSCRIPTIONS_CACHE_KEY)
@@ -512,183 +714,630 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     })
   }
 
-  const renderLaneCard = (card: WorkflowLaneCard) => {
-    const isLive = card.stageActivity.keeperActive || card.stageActivity.triggerActive || card.stageActivity.addonActive
-    const donePct = card.taskCounts.total > 0
-      ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
-      : 0
+  const renderTaskChip = (task: TaskItem) => {
+    const meta = TASK_STATUS_META[task.status]
+    const rejected = task.unansweredRejection !== null
     return html`
-      <article key=${card.id} className="ln-card" data-testid="lane-workflow-card" data-live=${isLive ? 'true' : 'false'}>
-        <header className="ln-card-head">
-          <h2 className="ln-card-title">${card.title}</h2>
-          <div className="ln-card-meta">
-            ${card.runIds.map((r) => html`<span key=${r} className="ln-pill mono">run:${r}</span>`)}
-            ${card.stageActivity.keeperActive && html`<span className="ln-pill" data-tone="info">Keeper 실행 중</span>`}
-            ${card.stageActivity.addonActive && html`<span className="ln-pill" data-tone="warn">새 관측 대기</span>`}
-            ${card.stageActivity.goalAttention && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
-          </div>
-        </header>
+      <button
+        key=${task.id}
+        type="button"
+        className="ln-task-chip"
+        data-testid=${`lane-task-${task.id}`}
+        data-tone=${rejected ? 'bad' : meta.tone}
+        onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, task.id))}
+      >
+        <span className="ln-task-chip-top">
+          <span className="ln-pill" data-tone=${meta.tone}>${meta.label}</span>
+          <span className="ln-task-id mono">${task.id}</span>
+          ${rejected && html`<span className="ln-pill" data-tone="bad">반려됨</span>`}
+        </span>
+        <span className="ln-task-title">${task.title}</span>
+      </button>
+    `
+  }
 
-        <div className="ln-stages">
-          <section className="ln-stage" data-stage="trigger" data-active=${card.stageActivity.triggerActive ? 'true' : 'false'} aria-label="트리거 및 예약">
-            <div className="ln-stage-head">
-              <span>1. Trigger · Schedule</span>
-              <span className="ln-stage-dot" aria-hidden="true"></span>
-            </div>
-            ${card.schedules.length === 0
-              ? html`
-                  <div className="ln-empty-slot">
-                    ${canWrite
-                      ? html`
-                          <button type="button" className="btn-ghost ln-wake-btn"
-                            onClick=${() => setComposerInit({ keeper: card.keepers[0]?.name, goalId: card.goals[0]?.id })}>
-                            + 스케줄 달기
-                          </button>
-                        `
-                      : '예약 없음'}
-                  </div>
-                `
-              : card.schedules.map((row) => {
+  const renderSpotlightCard = (item: SpotlightActor) => html`
+    <div
+      key=${item.key}
+      className="ln-spot-card"
+      data-testid=${`lanes-spotlight-card-${item.name}`}
+      data-tone=${item.tone}
+    >
+      <button
+        type="button"
+        className="ln-spot-main"
+        onClick=${() => jumpToLane(item.laneId)}
+        title=${`${item.laneTitle} 흐름으로 이동`}
+      >
+        <span className="ln-spot-head">
+          <span className="ln-spot-identity">
+            <span className="ln-badge-deco" aria-hidden="true">
+              <${KeeperBadge} id=${item.name} size="sm" variant="sigil" title="" beat=${item.statusKind === 'running'} />
+            </span>
+            <span className="ln-spot-name">${item.name}</span>
+          </span>
+          <span className="ln-spot-status">
+            <span className="ln-pill" data-tone=${item.tone}>${item.statusLabel}</span>
+            ${item.startedAtMs !== null && turnsObservation !== null && html`
+              <${KeeperTurnElapsed}
+                startedAt=${item.startedAtMs}
+                observedAt=${turnsObservation.observedAt}
+                live=${turnsObservation.live}
+              />
+            `}
+          </span>
+        </span>
+        <span className="ln-spot-where" title=${`${item.whereText} · ${item.laneTitle}`}>
+          <span className="ln-truncate mono">${item.whereText}</span>
+          <span aria-hidden="true">·</span>
+          <span className="ln-truncate">${item.laneTitle}</span>
+        </span>
+        <span className="ln-spot-what" data-tone=${item.tone}>${item.whatText}</span>
+        ${item.taskSummaryText !== null && html`
+          <span className="ln-spot-task mono">${item.taskSummaryText}</span>
+        `}
+        ${item.whyText !== null && html`
+          <span className="ln-spot-why">${item.whyText}</span>
+        `}
+      </button>
+
+      ${item.actorKind === 'keeper' && html`
+        <div className="ln-spot-foot">
+          <button
+            type="button"
+            className="btn-ghost ln-wake-btn"
+            onClick=${() => props.onNavigate(keeperPath(item.name, 'chat'))}
+          >
+            채팅
+          </button>
+        </div>
+      `}
+    </div>
+  `
+
+  const renderModulePipeline = (card: WorkflowLaneCard) => {
+    const ordered = orderModulesForChain(card.modules, card.moduleEdges)
+    const edgeStateByPair = new Map<string, LaneModuleEdge['state']>()
+    for (const e of card.moduleEdges) {
+      if (e.fromModuleId !== null) {
+        edgeStateByPair.set(`${e.fromModuleId}\0${e.toModuleId}`, e.state)
+      }
+    }
+
+    return html`
+      <div className="ln-module-bar" aria-label="Add-on 모듈 파이프라인">
+        <span className="ln-module-bar-label">Add-on 체인</span>
+        <div className="ln-module-chain">
+          ${card.laneSchedules.map((row) => {
+            const [stText, stTone] = scheduleStatus(row.status)
+            return html`
+              <span key=${scheduleKey(row)} className="ln-chain-group">
+                <button
+                  type="button"
+                  className="ln-mod-chip ln-mod-chip--sched"
+                  data-tone=${stTone}
+                  onClick=${() => inspectSchedule(row)}
+                >
+                  <span>${scheduleTitle(row)}</span>
+                  <span className="ln-pill" data-tone=${stTone}>${stText}</span>
+                  <span className="ln-mod-chip-sub tnum">${scheduleRepeatText(row)}</span>
+                </button>
+                ${ordered.length > 0 && html`
+                  <span className="ln-chain-arrow" data-live=${isRowScheduleLive(row) ? 'true' : 'false'} aria-hidden="true">→</span>
+                `}
+              </span>
+            `
+          })}
+          ${ordered.map((mod, idx) => {
+            const prev = idx > 0 ? ordered[idx - 1]! : null
+            const edgeState = prev !== null ? edgeStateByPair.get(`${prev.id}\0${mod.id}`) : undefined
+            const hasDirectEdge = edgeState !== undefined
+            const edgeLive = edgeState === 'connected'
+            return html`
+              <span key=${mod.id} className="ln-chain-group">
+                ${idx > 0 && html`
+                  <span
+                    className="ln-chain-arrow"
+                    data-live=${edgeLive ? 'true' : 'false'}
+                    data-kind=${hasDirectEdge ? 'cable' : 'run'}
+                    aria-hidden="true"
+                  >
+                    ${hasDirectEdge ? '──▶' : '·'}
+                  </span>
+                `}
+                <button
+                  type="button"
+                  className="ln-mod-chip"
+                  data-tone=${LAMP_TONE[mod.lamp]}
+                  onClick=${() =>
+                    mod.installationId
+                      ? props.onNavigate(entityPath(ROUTE.lanesAddons, mod.installationId))
+                      : inspectModule(mod)}
+                >
+                  <span className="ln-mod-chip-title">${mod.title}</span>
+                  <span className="ln-pill" data-tone=${LAMP_TONE[mod.lamp]}>${LAMP_TEXT[mod.lamp]}</span>
+                  <span className="ln-mod-chip-sub mono">
+                    ${mod.instance ? `seq ${mod.instance.observation_seq} · ${mod.instance.rows_count}건` : '미실행'}
+                    ${mod.openAsks > 0 ? ` · 질문 ${mod.openAsks}` : ''}
+                  </span>
+                </button>
+              </span>
+            `
+          })}
+        </div>
+      </div>
+    `
+  }
+
+  const renderSwimlaneRow = (card: WorkflowLaneCard, k: LaneKeeperNode) => {
+    const tone = keeperTone(k)
+    const hasUnreadSub = k.subscriptions.some((p) => subscriptionState(p) === 'unread')
+    const hasLiveInbound = k.inboundSchedules.some((item) => isRowScheduleLive(item.row))
+    const inLive = hasLiveInbound || hasUnreadSub || (k.running && k.turnStartReasons.length > 0)
+    const outLive = (k.running && (k.assignedTasks.length > 0 || k.turnTaskId !== null)) || k.activeTaskCount > 0
+
+    const taskBucketKey = `keeper:${card.id}::${k.name}`
+    const tasksExpanded = Boolean(expandedTaskBuckets[taskBucketKey])
+    const visibleTasks = tasksExpanded ? k.assignedTasks : k.assignedTasks.slice(0, TASKS_COLLAPSED_LIMIT)
+    const hiddenTaskCount = k.assignedTasks.length - visibleTasks.length
+    const defaultGoalId = k.assignedTasks.find((t) => t.goalId !== null)?.goalId ?? card.goals[0]?.id
+
+    const hasQueueDisplay =
+      k.waitingUnavailable !== null || k.queuedHoldingCount > 0 || k.waitingHeads.length > 0
+    const hasAnyInput =
+      k.inboundSchedules.length > 0 || k.subscriptions.length > 0 || hasQueueDisplay
+    const emptyInputLabel =
+      k.actorKind === 'external_agent'
+        ? '외부 도구 세션'
+        : k.actorKind === 'unknown'
+          ? 'Keeper 확인 중'
+          : '직접 지시 · 자율'
+
+    return html`
+      <div
+        key=${k.name}
+        className="ln-flow-row"
+        data-running=${k.running ? 'true' : 'false'}
+        data-tone=${tone}
+      >
+        <div className="ln-cell ln-cell--in" aria-label=${`${k.name} 입력 트리거 및 대기 큐`}>
+          ${!hasAnyInput
+            ? html`
+                <div className="ln-empty-slot ln-empty-slot--compact">
+                  <span>${emptyInputLabel}</span>
+                  ${canWrite && k.actorKind === 'keeper' && html`
+                    <button
+                      type="button"
+                      className="btn-ghost ln-wake-btn"
+                      onClick=${() => setComposerInit({ keeper: k.name, goalId: defaultGoalId })}
+                    >
+                      + 예약
+                    </button>
+                  `}
+                </div>
+              `
+            : html`
+                ${k.inboundSchedules.map(({ row, directedByKeeper }) => {
                   const [stText, stTone] = scheduleStatus(row.status)
                   const [runText] = runStatus(row.lastWake, row.queueStatus)
                   return html`
-                    <button key=${scheduleKey(row)} type="button" className="ln-node ln-node--clickable" data-tone=${stTone}
-                      onClick=${() => inspectSchedule(row)}>
+                    <button
+                      key=${scheduleKey(row)}
+                      type="button"
+                      className="ln-node ln-node--clickable ln-node--compact"
+                      data-tone=${stTone}
+                      onClick=${() => inspectSchedule(row)}
+                    >
+                      ${directedByKeeper !== null && html`
+                        <span className="ln-directive-tag mono">지령 · ${directedByKeeper} →</span>
+                      `}
                       <span className="ln-node-top">
-                        <span>${scheduleTitle(row)}</span>
+                        <span className="ln-node-title">${scheduleTitle(row)}</span>
                         <span className="ln-pill" data-tone=${stTone}>${stText}</span>
                       </span>
-                      <span className="ln-node-sub tnum">${scheduleRepeatText(row)}${row.nextDueAt ? ` · 다음 ${scheduleTime(row.nextDueAt)}` : ''}</span>
-                      <span className="ln-node-sub">${runText}</span>
+                      <span className="ln-node-sub tnum">
+                        ${scheduleRepeatText(row)}${row.nextDueAt ? ` · 다음 ${scheduleTime(row.nextDueAt)}` : ''} · ${runText}
+                      </span>
                     </button>
                   `
                 })}
-          </section>
 
-          <section className="ln-stage" data-stage="addon" data-active=${card.stageActivity.addonActive ? 'true' : 'false'} aria-label="Add-on 모듈">
-            <div className="ln-stage-head">
-              <span>2. Add-on Modules</span>
-              <span className="ln-stage-dot" aria-hidden="true"></span>
-            </div>
-            ${card.modules.length === 0
-              ? html`
-                  <div className="ln-empty-slot">
-                    <button type="button" className="btn-ghost ln-wake-btn" onClick=${() => props.onNavigate(ROUTE.lanesAddons)}>
-                      + 모듈 끼워넣기
-                    </button>
-                  </div>
-                `
-              : card.modules.map((mod) => html`
-                  <div key=${mod.id} className="ln-node" data-tone=${LAMP_TONE[mod.lamp]}>
-                    <div className="ln-node-top">
-                      <button type="button" className="btn-ghost ln-wake-btn" style=${{ padding: 0, fontWeight: 600 }}
-                        onClick=${() => mod.installationId ? props.onNavigate(entityPath(ROUTE.lanesAddons, mod.installationId)) : inspectModule(mod)}>
-                        ${mod.title}
-                      </button>
-                      <span className="ln-pill" data-tone=${LAMP_TONE[mod.lamp]}>${LAMP_TEXT[mod.lamp]}</span>
-                    </div>
-                    <span className="ln-node-sub mono">
-                      ${mod.instance ? `seq ${mod.instance.observation_seq} · ${mod.instance.rows_count}건` : '미실행'}
-                      ${mod.openAsks > 0 ? ` · 질문 ${mod.openAsks}` : ''}
-                    </span>
-                  </div>
-                `)}
-          </section>
-
-          <section className="ln-stage" data-stage="keeper" data-active=${card.stageActivity.keeperActive ? 'true' : 'false'} aria-label="Keeper 실행 상태">
-            <div className="ln-stage-head">
-              <span>3. Keepers · 실시간</span>
-              <span className="ln-stage-dot" aria-hidden="true"></span>
-            </div>
-            ${card.keepers.length === 0
-              ? html`
-                  <div className="ln-empty-slot">
-                    ${canWrite
-                      ? html`
-                          <button type="button" className="btn-ghost ln-wake-btn" onClick=${() => setComposerInit({ goalId: card.goals[0]?.id })}>
-                            + Keeper 배치
-                          </button>
-                        `
-                      : '배치된 Keeper 없음'}
-                  </div>
-                `
-              : card.keepers.map((k) => {
-                  const tone = keeperTone(k)
+                ${k.subscriptions.map((patch) => {
+                  const state = subscriptionState(patch)
+                  const sub = patch.subscription
+                  const unread = state === 'unread' && patch.reading?.kind === 'reading'
+                    ? patch.reading.latestSequence - patch.reading.afterSequence
+                    : 0
+                  const subKey = JSON.stringify([sub.runId, sub.installationId, sub.outputId])
+                  const brokenNote = state === 'keeper_cannot_read'
+                    ? ' (권한 없음)'
+                    : state === 'unavailable'
+                      ? ' (끊김)'
+                      : ''
                   return html`
-                    <div key=${k.name} className="ln-node" data-testid=${`lane-keeper-${k.name}`} data-tone=${tone}>
-                      <div className="ln-node-top">
-                        <button type="button" className="btn-ghost ln-wake-btn" style=${{ padding: 0, fontWeight: 600 }}
-                          onClick=${() => props.onNavigate(keeperPath(k.name, 'chat'))}>
-                          ${k.name}
-                        </button>
-                        <span className="ln-pill" data-tone=${tone}>${keeperStatusText(k)}</span>
-                      </div>
-                      ${k.activeTurnDoing !== null
-                        ? html`<span className="ln-doing" data-testid=${`lane-keeper-doing-${k.name}`} data-tone=${k.activeTurnDoing.tone}>${k.activeTurnDoing.phrase}</span>`
-                        : html`<span className="ln-node-sub">진행 Task ${k.activeTaskCount}건${k.awaitingVerificationCount > 0 ? ` · 검증대기 ${k.awaitingVerificationCount}건` : ''}</span>`}
-                      ${k.subscriptions.map((patch) => {
-                        const state = subscriptionState(patch)
-                        const sub = patch.subscription
-                        const unread = state === 'unread' && patch.reading?.kind === 'reading'
-                          ? patch.reading.latestSequence - patch.reading.afterSequence
-                          : 0
-                        const subKey = JSON.stringify([sub.runId, sub.installationId, sub.outputId])
-                        const brokenNote = state === 'keeper_cannot_read'
-                          ? ' (권한 없음)'
-                          : state === 'unavailable'
-                            ? ' (끊김)'
-                            : ''
-                        return html`
-                          <div key=${subKey} className="ln-sub-row">
-                            <span className="mono">
-                              ${sub.installationId}/${sub.outputId}
-                              ${unread > 0 ? ` (+${unread})` : brokenNote}
-                            </span>
-                            ${isAdmin && subConfig !== null
-                              ? html`
-                                  <button
-                                    type="button"
-                                    className="btn-ghost ln-wake-btn"
-                                    disabled=${savingWake}
-                                    aria-pressed=${sub.wake}
-                                    aria-label=${`Keeper ${sub.keeperName} 의 ${sub.installationId}/${sub.outputId} (${sub.runId}) 구독 자동 깨우기`}
-                                    data-testid=${`lane-wake-toggle-${sub.keeperName}-${sub.installationId}-${sub.outputId}`}
-                                    onClick=${() => void handleToggleWake(sub, !sub.wake)}
-                                  >
-                                    ${sub.wake ? '깨우기 ON' : '참조만'}
-                                  </button>
-                                `
-                              : html`<span className="ln-pill">${sub.wake ? '깨우기 ON' : '참조만'}</span>`}
-                          </div>
-                        `
-                      })}
+                    <div
+                      key=${subKey}
+                      className="ln-sub-chip"
+                      data-tone=${unread > 0 ? 'warn' : brokenNote ? 'bad' : 'idle'}
+                    >
+                      <span className="mono ln-sub-label">
+                        구독 ${sub.installationId}/${sub.outputId}${unread > 0 ? ` (+${unread})` : brokenNote}
+                      </span>
+                      ${isAdmin && subConfig !== null
+                        ? html`
+                            <button
+                              type="button"
+                              className="btn-ghost ln-wake-btn"
+                              disabled=${savingWake}
+                              aria-pressed=${sub.wake}
+                              aria-label=${`Keeper ${sub.keeperName} 의 ${sub.installationId}/${sub.outputId} (${sub.runId}) 구독 자동 깨우기`}
+                              data-testid=${`lane-wake-toggle-${sub.keeperName}-${sub.installationId}-${sub.outputId}`}
+                              onClick=${() => void handleToggleWake(sub, !sub.wake)}
+                            >
+                              ${sub.wake ? '깨우기 ON' : '참조만'}
+                            </button>
+                          `
+                        : html`<span className="ln-pill">${sub.wake ? '깨우기 ON' : '참조만'}</span>`}
                     </div>
                   `
                 })}
-          </section>
 
-          <section className="ln-stage" data-stage="goal" data-active=${card.stageActivity.goalAttention ? 'true' : 'false'} aria-label="Task 및 Goal 도달">
-            <div className="ln-stage-head">
-              <span>4. Tasks · Goal 도달</span>
-              <span className="ln-stage-dot" aria-hidden="true"></span>
+                ${hasQueueDisplay && html`
+                  <div
+                    className="ln-queue-box"
+                    data-tone=${k.needsOperatorStart || k.waitingUnavailable !== null ? 'warn' : 'idle'}
+                  >
+                    ${k.waitingUnavailable !== null
+                      ? html`
+                          <span className="ln-queue-head">대기 목록 읽기 실패</span>
+                          ${k.waitingUnavailable.reason && html`
+                            <span className="ln-queue-item" title=${k.waitingUnavailable.reason}>
+                              ${k.waitingUnavailable.reason}
+                            </span>
+                          `}
+                        `
+                      : html`
+                          <span className="ln-queue-head tnum">
+                            대기 큐 ${k.queuedHoldingCount}건
+                            ${k.needsOperatorStart && html`<span className="ln-pill" data-tone="warn">기동 필요</span>`}
+                          </span>
+                          ${k.waitingHeads.map((head, idx) => html`
+                            <span
+                              key=${`${head.source}-${idx}`}
+                              className="ln-queue-item"
+                              title=${head.what}
+                            >
+                              ${head.what}
+                            </span>
+                          `)}
+                        `}
+                  </div>
+                `}
+              `}
+        </div>
+
+        <div className="ln-connector" data-live=${inLive ? 'true' : 'false'} aria-hidden="true">
+          <span className="ln-connector-line"></span>
+          <span className="ln-connector-head"></span>
+        </div>
+
+        <div
+          className="ln-cell ln-cell--actor ln-node"
+          data-testid=${`lane-keeper-${k.name}`}
+          data-tone=${tone}
+        >
+          <div className="ln-actor-top">
+            <div className="ln-actor-id">
+              <span className="ln-badge-deco" aria-hidden="true">
+                <${KeeperBadge} id=${k.name} size="sm" variant="sigil" title="" beat=${k.running} />
+              </span>
+              ${k.actorKind === 'keeper'
+                ? html`
+                    <button
+                      type="button"
+                      className="ln-actor-link"
+                      onClick=${() => props.onNavigate(keeperPath(k.name, 'chat'))}
+                    >
+                      ${k.name}
+                    </button>
+                  `
+                : html`<span className="ln-actor-name mono">${k.name}</span>`}
             </div>
-            ${card.goals.map((goal) => {
-              const gTone = goalPhaseTone(goal.phase)
-              return html`
-                <button key=${goal.id} type="button" className="ln-node ln-node--clickable" data-tone=${gTone}
-                  data-testid=${`lane-goal-${goal.id}`}
-                  onClick=${() => props.onNavigate(goal.phase === 'Awaiting_confirmation' ? ROUTE.workInbox : entityPath(ROUTE.workGoals, goal.id))}>
-                  <span className="ln-node-top">
-                    <span>${goal.title}</span>
-                    <span className="ln-pill" data-tone=${gTone}>${goalPhaseLabel(goal.phase)}</span>
+            <div className="ln-actor-badges">
+              <span className="ln-pill" data-tone=${tone}>${keeperStatusText(k)}</span>
+              ${k.activeTurnStartedAtMs !== null && turnsObservation !== null && html`
+                <${KeeperTurnElapsed}
+                  startedAt=${k.activeTurnStartedAtMs}
+                  observedAt=${turnsObservation.observedAt}
+                  live=${turnsObservation.live}
+                />
+              `}
+            </div>
+          </div>
+
+          ${(k.whereSummary.length > 0 || (k.group !== null && card.groups.length > 1)) && html`
+            <div className="ln-where-row">
+              ${k.whereSummary.map((part) => html`<span key=${part} className="ln-where-chip mono">${part}</span>`)}
+              ${k.group !== null && card.groups.length > 1 && html`
+                <span className="ln-where-chip">${k.group}</span>
+              `}
+            </div>
+          `}
+
+          ${k.running && k.activeTurnDoing !== null
+            ? html`
+                <div className="ln-actor-activity">
+                  ${(k.turnStartReasons.length > 0 || k.turnTaskId !== null) && html`
+                    <div className="ln-reason-row">
+                      ${k.turnStartReasons.map((reason) => html`
+                        <span key=${reason} className="ln-reason-chip">${reason}</span>
+                      `)}
+                      ${k.turnTaskId !== null && html`
+                        <button
+                          type="button"
+                          className="ln-reason-chip ln-reason-chip--link mono"
+                          onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, k.turnTaskId!))}
+                        >
+                          ${k.turnTaskId}
+                        </button>
+                      `}
+                    </div>
+                  `}
+                  <span
+                    className="ln-doing"
+                    data-testid=${`lane-keeper-doing-${k.name}`}
+                    data-tone=${k.activeTurnDoing.tone}
+                  >
+                    ${k.activeTurnDoing.phrase}
                   </span>
-                  ${goal.measureText && html`<span className="ln-node-sub">${goal.measureText}</span>`}
-                  ${goal.phase === 'Awaiting_confirmation' && html`<span className="ln-node-sub">최종 확인 대기 · Inbox에서 확정</span>`}
-                </button>
+                  ${k.failing && k.blockerText !== null && html`
+                    <span className="ln-doing" data-tone="bad">${k.blockerText}</span>
+                  `}
+                  ${k.turnTextTail !== null && html`<span className="ln-tail">${k.turnTextTail}</span>`}
+                </div>
               `
-            })}
+            : k.failing && k.blockerText !== null
+              ? html`<span className="ln-doing" data-tone="bad">${k.blockerText}</span>`
+              : k.needsOperatorStart
+                ? html`
+                    <span className="ln-doing" data-tone="warn">
+                      오프라인 상태 · Keeper를 기동하면 대기 ${k.queuedHoldingCount}건이 실행됩니다
+                    </span>
+                  `
+                : html`
+                    <span className="ln-node-sub tnum">
+                      진행 Task ${k.activeTaskCount}건
+                      ${k.awaitingVerificationCount > 0 ? ` · 검증대기 ${k.awaitingVerificationCount}건` : ''}
+                      ${k.turns24h !== null && k.turns24h > 0 ? ` · 24h ${k.turns24h}턴` : ''}
+                    </span>
+                  `}
+
+          ${k.outboundDirectives.length > 0 && html`
+            <div className="ln-outbound-row">
+              ${k.outboundDirectives.map(({ toKeeper, row }) => html`
+                <button
+                  key=${scheduleKey(row)}
+                  type="button"
+                  className="ln-outbound-chip"
+                  onClick=${() => inspectSchedule(row)}
+                >
+                  <span className="ln-truncate mono">지령 → ${toKeeper}</span>
+                  <span className="ln-truncate">${scheduleTitle(row)}</span>
+                </button>
+              `)}
+            </div>
+          `}
+        </div>
+
+        <div className="ln-connector" data-live=${outLive ? 'true' : 'false'} aria-hidden="true">
+          <span className="ln-connector-line"></span>
+          <span className="ln-connector-head"></span>
+        </div>
+
+        <div className="ln-cell ln-cell--tasks" aria-label=${`${k.name} 담당 Task`}>
+          ${k.assignedTasks.length === 0
+            ? html`
+                <div className="ln-empty-slot ln-empty-slot--compact">
+                  <span>할당 Task 없음</span>
+                  ${canWrite && k.actorKind === 'keeper' && html`
+                    <button
+                      type="button"
+                      className="btn-ghost ln-wake-btn"
+                      onClick=${() => setComposerInit({ keeper: k.name, goalId: defaultGoalId })}
+                    >
+                      + 배치
+                    </button>
+                  `}
+                </div>
+              `
+            : html`
+                <div className="ln-task-list">
+                  ${visibleTasks.map(renderTaskChip)}
+                  ${hiddenTaskCount > 0 && html`
+                    <button
+                      type="button"
+                      className="btn-ghost ln-wake-btn ln-more-btn"
+                      onClick=${() => toggleTaskBucket(taskBucketKey)}
+                    >
+                      +${hiddenTaskCount}건 더 보기
+                    </button>
+                  `}
+                  ${tasksExpanded && k.assignedTasks.length > TASKS_COLLAPSED_LIMIT && html`
+                    <button
+                      type="button"
+                      className="btn-ghost ln-wake-btn ln-more-btn"
+                      onClick=${() => toggleTaskBucket(taskBucketKey)}
+                    >
+                      접기
+                    </button>
+                  `}
+                </div>
+              `}
+        </div>
+      </div>
+    `
+  }
+
+  const renderLaneCard = (card: WorkflowLaneCard) => {
+    const pulse = PULSE_META[card.flowPulse]
+    const isLive = card.flowPulse === 'running' || card.stageActivity.triggerActive || card.stageActivity.addonActive
+    const donePct = card.taskCounts.total > 0
+      ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
+      : 0
+    const unassignedKey = `unassigned:${card.id}`
+    const unassignedExpanded = Boolean(expandedTaskBuckets[unassignedKey])
+    const visibleUnassigned = unassignedExpanded
+      ? card.unassignedTasks
+      : card.unassignedTasks.slice(0, UNASSIGNED_TASKS_LIMIT)
+    const hiddenUnassigned = card.unassignedTasks.length - visibleUnassigned.length
+
+    return html`
+      <article
+        key=${card.id}
+        ref=${(el: HTMLElement | null) => {
+          if (el) laneCardElsRef.current.set(card.id, el)
+          else laneCardElsRef.current.delete(card.id)
+        }}
+        className="ln-card"
+        data-testid="lane-workflow-card"
+        data-pulse=${card.flowPulse}
+        data-live=${isLive ? 'true' : 'false'}
+        data-focused=${focusedLaneId === card.id ? 'true' : 'false'}
+      >
+        <header className="ln-card-head">
+          <div className="ln-card-head-left">
+            <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
+            ${card.flowPulse === 'running' && card.hasBlocker && html`
+              <span className="ln-pill" data-tone="bad">차단 · 오류 동반</span>
+            `}
+            <h2 className="ln-card-title">${card.title}</h2>
+            <div className="ln-card-meta">
+              ${card.groups.map((g) => html`<span key=${g} className="ln-pill">팀:${g}</span>`)}
+              ${card.runIds.map((r) => html`<span key=${r} className="ln-pill mono">run:${r}</span>`)}
+              ${card.stageActivity.addonActive && html`<span className="ln-pill" data-tone="warn">새 관측 대기</span>`}
+              ${card.stageActivity.goalAttention && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
+            </div>
+          </div>
+          <div className="ln-card-actions">
+            ${isAdmin && card.modules.length === 0 && html`
+              <button type="button" className="btn-ghost ln-wake-btn" onClick=${() => props.onNavigate(ROUTE.lanesAddons)}>
+                + 모듈 연결
+              </button>
+            `}
+            ${canWrite && html`
+              <button
+                type="button"
+                className="btn-ghost ln-wake-btn"
+                onClick=${() => setComposerInit({ keeper: card.keepers.find((k) => k.actorKind === 'keeper')?.name, goalId: card.goals[0]?.id })}
+              >
+                + 작업 · 예약 추가
+              </button>
+            `}
+          </div>
+        </header>
+
+        ${(card.modules.length > 0 || card.laneSchedules.length > 0) && renderModulePipeline(card)}
+
+        ${card.keepers.length > 0
+          ? html`
+              <div className="ln-flow-table">
+                <div className="ln-flow-columns" aria-hidden="true">
+                  <span>1. 입구 · 트리거 / 대기 큐</span>
+                  <span></span>
+                  <span>2. 작업자 · 누가 / 어디서 / 지금 무엇을</span>
+                  <span></span>
+                  <span>3. 맡은 Task · 진행</span>
+                </div>
+                ${card.keepers.map((k) => renderSwimlaneRow(card, k))}
+              </div>
+            `
+          : html`
+              <div className="ln-empty-slot">
+                <span>배치된 Keeper 없음</span>
+                ${canWrite && html`
+                  <button
+                    type="button"
+                    className="btn-ghost ln-wake-btn"
+                    onClick=${() => setComposerInit({ goalId: card.goals[0]?.id })}
+                  >
+                    + Keeper 배치
+                  </button>
+                `}
+              </div>
+            `}
+
+        ${card.unassignedTasks.length > 0 && html`
+          <div className="ln-unassigned-strip" aria-label="미할당 대기 Task">
+            <span className="ln-unassigned-label tnum">미할당 대기 Task (${card.unassignedTasks.length})</span>
+            <div className="ln-unassigned-list">
+              ${visibleUnassigned.map(renderTaskChip)}
+              ${hiddenUnassigned > 0 && html`
+                <button
+                  type="button"
+                  className="btn-ghost ln-wake-btn"
+                  onClick=${() => toggleTaskBucket(unassignedKey)}
+                >
+                  +${hiddenUnassigned}건 더
+                </button>
+              `}
+              ${unassignedExpanded && card.unassignedTasks.length > UNASSIGNED_TASKS_LIMIT && html`
+                <button
+                  type="button"
+                  className="btn-ghost ln-wake-btn"
+                  onClick=${() => toggleTaskBucket(unassignedKey)}
+                >
+                  접기
+                </button>
+              `}
+            </div>
+          </div>
+        `}
+
+        <footer
+          className="ln-goal-foot"
+          data-active=${card.stageActivity.goalAttention ? 'true' : 'false'}
+          aria-label="Goal 도달 및 검증"
+        >
+          <span className="ln-goal-foot-label">4. 도달 · Goal & 검증</span>
+          <div className="ln-goal-foot-body">
+            ${card.goals.length > 0
+              ? html`
+                  <div className="ln-goal-list">
+                    ${card.goals.map((goal) => {
+                      const gTone = goalPhaseTone(goal.phase)
+                      return html`
+                        <button
+                          key=${goal.id}
+                          type="button"
+                          className="ln-goal-chip"
+                          data-tone=${gTone}
+                          data-testid=${`lane-goal-${goal.id}`}
+                          onClick=${() =>
+                            props.onNavigate(
+                              goal.phase === 'Awaiting_confirmation'
+                                ? ROUTE.workInbox
+                                : entityPath(ROUTE.workGoals, goal.id),
+                            )}
+                        >
+                          <span className="ln-node-top">
+                            <span className="ln-node-title">${goal.title}</span>
+                            <span className="ln-pill" data-tone=${gTone}>${goalPhaseLabel(goal.phase)}</span>
+                          </span>
+                          ${goal.measureText && html`<span className="ln-node-sub">${goal.measureText}</span>`}
+                          ${goal.phase === 'Awaiting_confirmation' && html`
+                            <span className="ln-goal-cta">최종 확인 대기 · Inbox에서 확정 →</span>
+                          `}
+                        </button>
+                      `
+                    })}
+                  </div>
+                `
+              : card.taskCounts.total === 0
+                ? html`<span className="ln-goal-solo">Goal · Task 없이 단독 동작 중</span>`
+                : html`<span className="ln-goal-solo">연결된 Goal 없음 (단독 Task 흐름)</span>`}
+
             ${card.taskCounts.total > 0 && html`
-              <div className="ln-node">
+              <div className="ln-goal-progress">
                 <div className="ln-node-top tnum">
                   <span>Task 진행</span>
                   <span>${card.taskCounts.done}/${card.taskCounts.total} (${donePct}%)</span>
@@ -701,22 +1350,24 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                 </span>
               </div>
             `}
-            ${card.goals.length === 0 && card.taskCounts.total === 0 && html`
-              <div className="ln-empty-slot">Goal·Task 없이 단독 동작 중</div>
-            `}
-          </section>
-        </div>
+          </div>
+        </footer>
       </article>
     `
   }
+
+  const visibleSpotlight = showAllSpotlight
+    ? snapshot.spotlight
+    : snapshot.spotlight.slice(0, SPOTLIGHT_COLLAPSED_LIMIT)
+  const hiddenSpotlightCount = snapshot.spotlight.length - visibleSpotlight.length
 
   return html`
     <section className="ln-root" data-workspace="lanes" data-testid="lanes-workflows-root" aria-label="Lanes 워크플로우 보드">
       <header className="ln-hero">
         <div>
-          <h1 className="ln-hero-title">Lanes · 작업 흐름과 도달</h1>
+          <h1 className="ln-hero-title">Lanes · 실시간 작업 흐름</h1>
           <p className="ln-hero-sub">
-            Schedule · Add-on 모듈 · Keeper · Goal/Task가 강결합 없이 이어집니다. 어느 조각이 빠져도 단독으로 동작합니다.
+            지금 누가 · 어디서 · 어떤 Task와 Goal을 향해 움직이는지, 예약 · 지령 · Add-on 구독 · 대기 큐와 함께 한눈에 봅니다.
           </p>
         </div>
         <div className="ln-hero-actions">
@@ -745,22 +1396,139 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
 
       <dl className="ln-kpi-strip" aria-label="흐름 요약">
         <div className="ln-kpi">
-          <dt>활성 흐름</dt>
-          <dd className="tnum">${anyInitialLoading && snapshot.summary.laneCount === 0 ? '…' : snapshot.summary.laneCount}</dd>
+          <dt>활성 흐름 / 전체</dt>
+          <dd className="tnum">
+            ${anyInitialLoading && snapshot.summary.laneCount === 0
+              ? '…'
+              : `${snapshot.summary.activeFlowCount} / ${snapshot.summary.laneCount}`}
+          </dd>
         </div>
         <div className="ln-kpi" data-tone=${snapshot.summary.runningKeeperCount > 0 ? 'info' : undefined}>
           <dt>실행 중 Keeper</dt>
-          <dd className="tnum">${listingObs.kind === 'loading' ? '…' : listingObs.kind === 'failed' ? '—' : snapshot.summary.runningKeeperCount}</dd>
+          <dd className="tnum">
+            ${listingObs.kind === 'loading' || turnsObs.kind === 'loading'
+              ? '…'
+              : listingObs.kind === 'failed' || turnsObs.kind === 'failed'
+                ? '—'
+                : snapshot.summary.runningKeeperCount}
+          </dd>
+        </div>
+        <div
+          className="ln-kpi"
+          data-tone=${snapshot.summary.blockedCount > 0 ? 'bad' : snapshot.summary.attentionFlowCount > 0 ? 'warn' : undefined}
+        >
+          <dt>막힘 · 주의 흐름</dt>
+          <dd className="tnum">
+            ${anyInitialLoading && snapshot.summary.laneCount === 0 ? '…' : snapshot.summary.attentionFlowCount}
+          </dd>
         </div>
         <div className="ln-kpi" data-tone=${snapshot.summary.pendingSignalCount > 0 ? 'warn' : undefined}>
           <dt>대기 관측 · 예약</dt>
-          <dd className="tnum">${schedObs.kind === 'loading' && addonsObs.kind === 'loading' ? '…' : snapshot.summary.pendingSignalCount}</dd>
+          <dd className="tnum">
+            ${schedObs.kind === 'loading' && addonsObs.kind === 'loading' ? '…' : snapshot.summary.pendingSignalCount}
+          </dd>
         </div>
         <div className="ln-kpi" data-tone=${!goalsKnown ? undefined : snapshot.summary.attentionGoalCount > 0 ? 'warn' : 'ok'}>
           <dt>검증 · 확인 대기 Goal</dt>
-          <dd className="tnum">${goalsObs.kind === 'loading' ? '…' : goalsObs.kind === 'failed' ? '—' : snapshot.summary.attentionGoalCount}</dd>
+          <dd className="tnum">
+            ${goalsObs.kind === 'loading' ? '…' : goalsObs.kind === 'failed' ? '—' : snapshot.summary.attentionGoalCount}
+          </dd>
         </div>
       </dl>
+
+      ${snapshot.spotlight.length > 0 && html`
+        <section className="ln-spotlight" data-testid="lanes-live-spotlight" aria-label="지금 누가 어디서 무엇을">
+          <header className="ln-spotlight-head">
+            <div className="ln-spotlight-title-wrap">
+              <h2 className="ln-spotlight-title">지금 누가 · 어디서 · 무엇을</h2>
+              <span className="ln-pill tnum" data-tone=${snapshot.summary.runningKeeperCount > 0 ? 'info' : 'warn'}>
+                ${snapshot.spotlight.length}명 가동 · 주목
+              </span>
+            </div>
+            ${(hiddenSpotlightCount > 0 || (showAllSpotlight && snapshot.spotlight.length > SPOTLIGHT_COLLAPSED_LIMIT)) && html`
+              <button
+                type="button"
+                className="btn-ghost ln-wake-btn"
+                onClick=${() => setShowAllSpotlight((v) => !v)}
+              >
+                ${showAllSpotlight ? '접기' : `+${hiddenSpotlightCount}명 더 보기`}
+              </button>
+            `}
+          </header>
+          <div className="ln-spotlight-grid">
+            ${visibleSpotlight.map(renderSpotlightCard)}
+          </div>
+        </section>
+      `}
+
+      ${snapshot.lanes.length > 0 && html`
+        <div className="ln-filter-bar" data-testid="lanes-filter-bar" role="region" aria-label="흐름 필터 및 검색">
+          <div className="ln-lens-group" role="group" aria-label="흐름 보기 기준">
+            <button
+              type="button"
+              className="ln-lens-btn"
+              data-testid="lanes-lens-active"
+              aria-pressed=${lens === 'active'}
+              onClick=${() => {
+                pendingScrollLaneRef.current = null
+                setLens('active')
+              }}
+            >
+              활성 흐름 <span className="tnum">${lensCounts.active}</span>
+            </button>
+            <button
+              type="button"
+              className="ln-lens-btn"
+              data-testid="lanes-lens-blocked"
+              data-tone=${lensCounts.blocked > 0 ? 'warn' : undefined}
+              aria-pressed=${lens === 'blocked'}
+              onClick=${() => {
+                pendingScrollLaneRef.current = null
+                setLens('blocked')
+              }}
+            >
+              막힘 · 주의 <span className="tnum">${lensCounts.blocked}</span>
+            </button>
+            <button
+              type="button"
+              className="ln-lens-btn"
+              data-testid="lanes-lens-all"
+              aria-pressed=${lens === 'all'}
+              onClick=${() => {
+                pendingScrollLaneRef.current = null
+                setLens('all')
+              }}
+            >
+              전체 <span className="tnum">${lensCounts.all}</span>
+            </button>
+          </div>
+          <div className="ln-filter-right">
+            ${autoShowingAll && html`
+              <span className="ln-pill">활성 흐름 없음 · 전체 표시 중</span>
+            `}
+            ${snapshot.summary.hiddenAddonCount > 0 && html`
+              <span
+                className="ln-pill"
+                title="선언되지 않고 종료된 과거 Add-on 인스턴스는 흐름 보드에서 자동 숨김됩니다. 모듈 랙에서 확인할 수 있습니다."
+              >
+                종료 Add-on ${snapshot.summary.hiddenAddonCount}건 숨김
+              </span>
+            `}
+            <input
+              type="search"
+              className="ln-search-input"
+              data-testid="lanes-search-input"
+              aria-label="흐름, Keeper, Task, Goal, 예약, Add-on 검색"
+              placeholder="Keeper · Task ID · Goal · 예약 검색…"
+              value=${searchQuery}
+              onChange=${(e: SyntheticEvent<HTMLInputElement>) => {
+                pendingScrollLaneRef.current = null
+                setSearchQuery(e.currentTarget.value)
+              }}
+            />
+          </div>
+        </div>
+      `}
 
       <div className="ln-board">
         ${snapshot.lanes.length === 0
@@ -782,10 +1550,34 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                   <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workGoals)}>
                     Goals 보기
                   </button>
+                  ${snapshot.summary.hiddenAddonCount > 0 && html`
+                    <span
+                      className="ln-pill"
+                      title="선언되지 않고 종료된 과거 Add-on 인스턴스는 흐름 보드에서 자동 숨김됩니다. 모듈 랙에서 확인할 수 있습니다."
+                    >
+                      종료 Add-on ${snapshot.summary.hiddenAddonCount}건 숨김
+                    </span>
+                  `}
                 </div>
               </div>
             `
-          : snapshot.lanes.map(renderLaneCard)}
+          : visibleLanes.length === 0
+            ? html`
+                <div className="ap-card ln-filter-empty" data-testid="lanes-filter-empty">
+                  <p className="ap-muted">현재 필터 조건에 맞는 작업 흐름이 없습니다.</p>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick=${() => {
+                      setLens('all')
+                      setSearchQuery('')
+                    }}
+                  >
+                    전체 ${snapshot.lanes.length}개 흐름 보기
+                  </button>
+                </div>
+              `
+            : visibleLanes.map(renderLaneCard)}
       </div>
 
       ${(snapshot.unassignedGoals.length > 0 || snapshot.idleKeepers.length > 0) && html`
@@ -796,7 +1588,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
               <div className="ln-dock-list">
                 ${snapshot.unassignedGoals.map((g) => html`
                   <div key=${g.id} className="ln-dock-row">
-                    <span>${g.title} <span className="ln-pill" data-tone=${goalPhaseTone(g.phase)}>${goalPhaseLabel(g.phase)}</span></span>
+                    <span className="ln-dock-label">
+                      ${g.title} <span className="ln-pill" data-tone=${goalPhaseTone(g.phase)}>${goalPhaseLabel(g.phase)}</span>
+                    </span>
                     ${canWrite && html`
                       <button type="button" className="btn-ghost ln-wake-btn" onClick=${() => setComposerInit({ goalId: g.id })}>
                         Keeper 배치
@@ -814,7 +1608,16 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
               <div className="ln-dock-list">
                 ${snapshot.idleKeepers.map((k) => html`
                   <div key=${k.name} className="ln-dock-row">
-                    <span className="mono">${k.name}</span>
+                    <button
+                      type="button"
+                      className="ln-actor-link ln-dock-keeper"
+                      onClick=${() => props.onNavigate(keeperPath(k.name, 'chat'))}
+                    >
+                      <span className="ln-badge-deco" aria-hidden="true">
+                        <${KeeperBadge} id=${k.name} size="sm" variant="sigil" title="" />
+                      </span>
+                      <span className="ln-truncate mono">${k.name}</span>
+                    </button>
                     ${canWrite && html`
                       <button type="button" className="btn-ghost ln-wake-btn" onClick=${() => setComposerInit({ keeper: k.name })}>
                         흐름 시작

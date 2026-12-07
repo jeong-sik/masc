@@ -281,7 +281,12 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
             attempt ~replacing:(Some opened.ego_service.instance_id)
         | [] -> again (fun () -> dropped ~second_controller:false "the installation that declares it lists no connection")
         | _::_::_ -> dropped ~second_controller:false "the installation that declares it lists more than one connection" in
-  confirm () in
+  (* A caller that leaves before its connection is confirmed leaves an
+     installation that may be a second controller of its Space. What this
+     call attached is detached by the server. *)
+  match confirm () with
+  | answer -> answer
+  | exception exn -> (if opened.attached then R.discard_ego_space ~config opened); raise exn in
   attempt ~replacing:None
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
   raw_result:Mcp_protocol.Mcp_types.tool_result}

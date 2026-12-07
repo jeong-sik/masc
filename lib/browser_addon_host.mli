@@ -51,9 +51,10 @@ type space_failure =
   | Space_failed of string
       (** An installation declares the Space, started by this call or already
           there, and no connection of it can be answered. What this call
-          started is detached again, and so is an installation a caller
-          opened that turns out to be a second controller of its Space; the
-          text says which. ego may hold the Space. *)
+          started is detached and its cleanup awaited before this returns,
+          and so is an installation a caller opened that turns out to be a
+          second controller of its Space; the text says when one was removed
+          or could not be. ego may hold the Space. *)
 type opened_space = { client : Browser_lane.client_info; already_open : bool }
 val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
   principal:Lane_addon_call_context.principal -> reserved:string list ->
@@ -68,7 +69,9 @@ val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
     reading that could not be answered. An
     installation that declares the Space and lists no connection, as one
     whose Space was finished does, is replaced by a new one when a caller
-    opened it. An anonymous [principal] is refused before anything starts. *)
+    opened it. An anonymous [principal] is refused before anything starts.
+    A caller cancelled while it waits leaves nothing it attached: the server
+    detaches it. *)
 val act_route : Browser_selection.preference -> Browser_lane.Action.t -> (unit, string) result
 (** Whether a Page action may run on [preference]. Control actions name their
     observed client, and so does open_tab on lane=live; open_tab without a

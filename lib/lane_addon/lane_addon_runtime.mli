@@ -341,13 +341,19 @@ val open_ego_space : replacing:string option -> config:Workspace.config -> acces
 (** Trusted host boundary, not a Keeper tool
     (RFC-browser-ego-spaces 4.3). Attaches one more installation of the ego
     package, with the binding [space = { name, profile }], and returns once
-    its worker serves or ends. [access] is a Keeper or the operator.
+    its worker serves, or with an error once the installation is known not
+    to serve. What the call attached and cannot answer for is detached, and
+    its cleanup awaited, before the error returns. [access] is a Keeper or
+    the operator. The caller's cancellation reaches the wait.
 
     The package, and so the command that starts on the host, comes from an
     ego installation the operator attached whose worker runs, never from one
     opened here; only the Space name and the Profile id come from the
     caller. The new installation has no declaration, reads as [access]
     and is read by whoever reads the installation its package came from.
+    Nothing is started while an ego installation the operator attached is
+    failed and stays so: the host refuses every ego command until it is
+    replaced, this Space's too.
 
     One name is one installation. Calls are served one at a time under the
     lock every Attach and Detach holds, so a second call for a name finds the
@@ -368,14 +374,13 @@ val open_ego_space : replacing:string option -> config:Workspace.config -> acces
       attached it.
 
     An installation opened here is detached when it ends: a start that
-    failed, a worker that ended, or a caller that left before its worker
-    served. One left standing would count as a live controller nobody can
-    observe and refuse every ego command. A failure reported while the
-    worker lives is not an end: the next observation leaves it behind, at
-    once after a command whose outcome is unknown. Until an observation
-    comes the installation stays failed, as one the operator attached does.
-    A worker that never answers its start is waited for until the caller is
-    cancelled. Nothing is stored beyond the installation itself:
+    failed, a worker that ended, an observation of its own that failed, or a
+    caller that left before its worker served. One left standing would count
+    as a live controller nobody can observe and refuse every ego command. A
+    failure a command reports while the worker lives, an outcome it could
+    not learn, is not an end: the observation that follows it leaves it
+    behind, or fails and ends the installation. A worker that never answers
+    its start is waited for until the caller is cancelled. Nothing is stored beyond the installation itself:
     after a server restart the Space is opened again by its name. *)
 
 val await_ego_installations_settled : config:Workspace.config -> unit
@@ -383,12 +388,17 @@ val await_ego_installations_settled : config:Workspace.config -> unit
     then a reading of the browser services cannot tell who controls which
     Space. An installation a caller opened that ended is detached here when
     its own watcher has not done so yet. An installation that is failed and
-    stays is not waited for. *)
+    stays is not waited for. The caller's cancellation reaches the wait. *)
 
 val abandon_ego_space : config:Workspace.config -> opened_ego_space -> (bool, error) result
 (** Detaches the installation when a caller opened it, waits for its cleanup
     and answers [true]. An installation the operator attached, and one that
     is gone, is left alone and answers [false]. *)
+
+val discard_ego_space : config:Workspace.config -> opened_ego_space -> unit
+(** {!abandon_ego_space} for a caller that is leaving: the detach runs on
+    the server's own fiber and is not waited for, so it is not cut short by
+    the caller's cancellation. A failure is logged. *)
 val call_browser_service : config:Workspace.config -> access:Lane_addon_sources.access ->
   service:browser_service -> command:Browser_addon_wire.command ->
   (Browser_addon_wire.reply, Browser_addon_client.error) result

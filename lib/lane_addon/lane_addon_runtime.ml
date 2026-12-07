@@ -206,6 +206,10 @@ type entry = {
   mutable last_committed_sources : string option;
   mutable unchanged_source_refreshes : int;
   mutable running : bool; mutable started : bool; mutable active_tool_calls : int; persistence_mutex : Eio.Mutex.t;
+  (* The run loop's last observation failed and none has begun since. The
+     loop then waits to be asked again, unlike after a failure a command
+     reports, which asks for an observation itself. *)
+  mutable observation_failed : bool;
   mutable coalesced_wakes : int;
   mutable cancel_worker : (unit -> unit) option;
   (* The cancel function of each exact call now running, by request id. *)
@@ -1756,6 +1760,7 @@ let run ~sw ~read_browser_document backend m e =
                     ()
                   else (
                     let previous_state = e.state in
+                    e.observation_failed <- false;
                     if request=Observe_now then observing m e;
                     let result =
                       let* sources = backend.acquire ~access:e.source_access ~store:m.store ~package:e.package ~binding:e.binding
@@ -1778,7 +1783,10 @@ let run ~sw ~read_browser_document backend m e =
                         let* () = commit_output m e ~sources output in
                         e.last_committed_sources <- fingerprint;
                         Ok ()) in
-                    match result with Ok () -> () | Error message -> failed m e (Lifecycle.Worker_failed message));
+                    match result with Ok () -> () | Error message ->
+                      failed m e (Lifecycle.Worker_failed message);
+                      e.observation_failed <- true;
+                      Eio.Condition.broadcast e.changed);
                   loop ()))
             in loop ());
     with
@@ -3937,6 +3945,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~source_acc
     stopping = false; cleanup_running = false; changed = Eio.Condition.create (); wake = promise; resolver; pending = Idle;
     refresh_interest; source_access; visibility; caller_opened; last_committed_sources=None; unchanged_source_refreshes=0;
     running = true; started = false; active_tool_calls = 0; persistence_mutex = Eio.Mutex.create (); coalesced_wakes = 0;
+    observation_failed = false;
     action_queue = Queue.create (); current_action = None;
     host_due = false; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };
     host_cycle_resolved_asks = None;
@@ -3998,25 +4007,34 @@ let is_ego (e : entry) = match e.package.worker_service with
   | Mcp_tools -> false
 
 (* Where an installation stands for a caller that wants it to serve.
-   [Failed] is two things. A failure reported while the worker lives and the
-   run loop runs leaves the entry able to serve: the loop's next observation
-   leaves the failure behind ([observing]), as it does at once after a
-   command whose outcome is unknown. A start that failed, a worker that
-   ended and a run loop that ended do not serve again. *)
+   [Failed] is two things. A failure a command reports while the worker
+   lives, an outcome it could not learn, is followed by an observation, and
+   that observation leaves the failure behind ([observing]). A start that
+   failed, a worker that ended, a run loop that ended, an entry told to stop
+   and an observation of the run loop's own that failed are followed by
+   nothing: the entry serves again only when someone replaces it or asks it
+   to observe. *)
 type standing =
   | Serving of owned_connection
   | Coming_up
   | Recovering of Lane_addon_unready.reason
   | Ended of Lane_addon_unready.reason
-  | Leaving of Lane_addon_unready.reason
+  | Leaving
   | Removed
 let standing (e : entry) = match readiness e with
   | Ready connection -> Serving connection
   | Unready Lane_addon_unready.Starting -> Coming_up
   | Unready (Lane_addon_unready.Failed _ as reason) ->
-      if e.running && e.started && not e.stopping then Recovering reason else Ended reason
-  | Unready ((Lane_addon_unready.Stopping | Lane_addon_unready.Detaching) as reason) -> Leaving reason
+      if e.running && e.started && not e.stopping && not e.observation_failed
+      then Recovering reason else Ended reason
+  | Unready (Lane_addon_unready.Stopping as reason) -> Ended reason
+  | Unready Lane_addon_unready.Detaching -> Leaving
   | Gone -> Removed
+(* Why an installation failed. A detach keeps the failure until its cleanup
+   is done; a detached entry no longer says. *)
+let failure_cause (e : entry) = match e.state with
+  | Lifecycle.Failed failed | Lifecycle.Detaching (Some failed) -> Some (Lifecycle.failed_to_string failed)
+  | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching None | Lifecycle.Detached _ -> None
 
 (* Detaches an installation and waits for its cleanup, or waits for a detach
    someone else began. [ended_only] leaves alone one that serves or may
@@ -4025,7 +4043,7 @@ let retire ~sw m (e : entry) ~ended_only =
   let detach () = Result.map (fun (_ : Yojson.Safe.t) -> true) (detach_entry ~sw m e) in
   let* detaching = Eio.Mutex.use_ro m.configuration_mutex (fun () -> match standing e with
     | Removed -> Ok false
-    | Leaving _ -> Ok true
+    | Leaving -> Ok true
     | Ended _ -> detach ()
     | Serving _ | Coming_up | Recovering _ -> if ended_only then Ok false else detach ()) in
   if detaching then await_settled e else Ok ()
@@ -4055,15 +4073,14 @@ let for_caller_opened ~sw (e : entry) ~doing work =
 let retire_when_ended ~sw m (e : entry) =
   let rec serving () = match standing e with
     | Serving _ | Coming_up | Recovering _ -> Eio.Condition.await_no_mutex e.changed; serving ()
-    | Ended _ | Leaving _ | Removed -> () in
+    | Ended _ | Leaving | Removed -> () in
   for_caller_opened ~sw e ~doing:"the detach after it ended" (fun () ->
     serving ();
     retire ~sw m e ~ended_only:true)
 
-let open_ego_space ~replacing ~config ~access ~name ~profile = Eio_context.run_on_owner_domain (fun () ->
+let open_ego_space ~replacing ~config ~access ~name ~profile =
   let requested = { Browser_configuration.name; profile_id = profile } in
   let refused detail = Error (Ego_space_not_started (Request_rejected detail)) in
-  let started =
   let* () = Browser_configuration.validate_admission (Profiled_space requested)
     |> Result.map_error (fun detail -> Ego_space_not_started (Request_rejected ("an ego Space to open " ^ detail))) in
   (* Starting a host process is the operator's to allow. A Keeper is allowed
@@ -4075,34 +4092,52 @@ let open_ego_space ~replacing ~config ~access ~name ~profile = Eio_context.run_o
   let* sw = match Eio_context.get_root_switch_opt () with
     | Some sw -> Ok sw
     | None -> Error (Ego_space_not_started (Runtime_failed "server background owner unavailable")) in
+  (* A tool call: its caller's cancellation reaches the waits below. *)
+  with_tool_call_owner (fun () ->
   let m = manager config in
   (* The mutex every Attach and Detach holds. Two callers that ask for one
      name at once are served one after the other: the second finds the
      installation the first attached and waits for the same start. *)
-  let* e, attached = Eio.Mutex.use_ro m.configuration_mutex (fun () ->
+  let started = Eio.Mutex.use_ro m.configuration_mutex (fun () ->
     let egos = List.filter (fun (e : entry) -> is_ego e && match standing e with
-      | Serving _ | Coming_up | Recovering _ | Ended _ | Leaving _ -> true
+      | Serving _ | Coming_up | Recovering _ | Ended _ | Leaving -> true
       | Removed -> false) (entries m) in
+    (* While an ego installation is failed and stays so, the host cannot tell
+       who controls which Space and refuses every ego command, this Space's
+       too. No worker is started to learn that. One a caller opened is on
+       its way out and is not counted. *)
+    let stays_failed = List.find_map (fun (e : entry) ->
+      if e.caller_opened || not (can_read access e.visibility) then None else match standing e with
+        | Ended reason -> Some (unready_message e reason)
+        | Serving _ | Coming_up | Recovering _ | Leaving | Removed -> None) egos in
     (* The package comes from an installation the operator attached and
        that has a worker: never from one a caller opened, so nothing is
        opened once the operator's own ego installations are gone. *)
     let attach () =
-      match List.filter (fun (e : entry) -> not e.caller_opened && can_read access e.visibility
+      match stays_failed, List.filter (fun (e : entry) -> not e.caller_opened && can_read access e.visibility
           && match standing e with
              | Serving _ | Coming_up | Recovering _ -> true
-             | Ended _ | Leaving _ | Removed -> false) egos with
-      | [] -> refused
+             | Ended _ | Leaving | Removed -> false) egos with
+      | Some failed, _ -> refused (Printf.sprintf
+          "no ego Space is opened while an ego installation is failed, because no ego command is served until the operator replaces or detaches it: %s"
+          failed)
+      | None, [] -> refused
           "no ego browser installation the operator attached is running, so there is no ego package to open a Space with"
-      | (source : entry) :: _ ->
+      | None, (source : entry) :: _ ->
           let binding = `Assoc ["sources", `List [];
             "space", Browser_configuration.admission_to_json (Profiled_space requested)] in
           let* () = Browser_ego_installation.validate source.package.worker_service binding
             |> Result.map_error (fun detail -> Ego_space_not_started (Request_rejected detail)) in
-          let* e = attach_live_entry ~sw m ~run_id:source.run_id ~package:source.package ~binding
-              ~configuration:None ~source_access:access ~visibility:source.visibility
-              ~max_exact_in_flight:source.max_exact_in_flight ~caller_opened:true
+          (* The attach does not wait for the worker. A caller cancelled in
+             the middle of it would leave an installation nobody watches, so
+             the attach and its watcher are one step. *)
+          let* e = Eio.Cancel.protect (fun () ->
+            let* e = attach_live_entry ~sw m ~run_id:source.run_id ~package:source.package ~binding
+                ~configuration:None ~source_access:access ~visibility:source.visibility
+                ~max_exact_in_flight:source.max_exact_in_flight ~caller_opened:true in
+            retire_when_ended ~sw m e;
+            Ok e)
             |> Result.map_error (fun detail -> Ego_space_not_started (Runtime_failed detail)) in
-          retire_when_ended ~sw m e;
           Ok (e, true) in
     (* Opens the Space on a new installation once [old], which a caller
        opened, is gone. From here this call has stopped something, so a
@@ -4153,29 +4188,33 @@ let open_ego_space ~replacing ~config ~access ~name ~profile = Eio_context.run_o
             declaration. One that was about to recover is replaced too. *)
          | Recovering reason | Ended reason ->
              if e.caller_opened then replace e ~detach:true else operators e reason
-         | Leaving reason -> if e.caller_opened then replace e ~detach:false else operators e reason
+         | Leaving ->
+             if e.caller_opened then replace e ~detach:false else operators e Lane_addon_unready.Detaching
          | Removed -> attach ())) in
-  Ok (sw, m, e, attached) in
   match started with
   | Error error -> Error error
-  | Ok (sw, m, (e : entry), attached) ->
-  let unserved what = Error (Ego_space_start_failed (Printf.sprintf "ego Space %S did not open: %s" name what)) in
+  | Ok ((e : entry), attached) ->
   let rec answer () = match standing e with
     | Coming_up -> Eio.Condition.await_no_mutex e.changed; answer ()
     | Serving connection ->
         (match browser_service_of e connection with
          | Some ego_service -> Ok { ego_service; attached }
          | None -> Error (Ego_space_start_failed "the installation opened for the ego Space is not a browser service"))
-    | Leaving _ | Removed -> unserved "its installation was detached before it served"
-    | (Recovering reason | Ended reason) when not attached -> unserved (unready_message e reason)
-    (* What this call attached and cannot answer for is removed. *)
-    | Recovering reason | Ended reason ->
+    | Recovering _ | Ended _ | Leaving | Removed ->
+        (* The watcher, or another caller's reading, may have begun the
+           detach already. The failure is read before that detach is done. *)
+        let cause = Option.value (failure_cause e) ~default:"its installation was detached before it served" in
+        if not attached then
+          Error (Ego_space_start_failed (Printf.sprintf "ego Space %S did not open: %s" name cause))
+        else
+        (* What this call attached and cannot answer for is gone before the
+           call returns. *)
         let removal = match retire ~sw m e ~ended_only:false with
           | Ok () -> "The installation started for it was removed"
           | Error detail -> "The installation started for it was not removed: " ^ detail in
         Error (Ego_space_start_failed (Printf.sprintf
           "ego Space %S did not open in Profile %S: %s. %s. A worker that started says why in the server log under instance %s. ego does not open a Space whose name a Space the operator made holds, one that already lives in another Profile, or one in a Profile id it does not list"
-          name profile (unready_message e reason) removal e.instance_id)) in
+          name profile cause removal e.instance_id)) in
   match answer () with
   | answer -> answer
   (* A caller that leaves while its worker comes up leaves an installation
@@ -4193,35 +4232,53 @@ let open_ego_space ~replacing ~config ~access ~name ~profile = Eio_context.run_o
    is done here as well, so a reading does not find it between its end and
    its detach. One whose detach failed is not tried twice. *)
 type unsettled = Awaited of entry | Retired_here of entry
-let await_ego_installations_settled ~config = Eio_context.run_on_owner_domain (fun () ->
-  match Hashtbl.find_opt managers (store_directory config), Eio_context.get_root_switch_opt () with
-  | None, (Some _ | None) | Some _, None -> ()
-  | Some m, Some sw ->
-      let rec settle ~unretired =
-        let unsettled (e : entry) = if not (is_ego e) then None else match standing e with
-          | Coming_up | Leaving _ -> Some (Awaited e)
-          | Ended _ when e.caller_opened && not (List.mem e.instance_id unretired) -> Some (Retired_here e)
-          | Serving _ | Recovering _ | Ended _ | Removed -> None in
-        match List.find_map unsettled (entries m) with
-        | None -> ()
-        | Some (Awaited e) -> Eio.Condition.await_no_mutex e.changed; settle ~unretired
-        | Some (Retired_here e) ->
-            (match retire ~sw m e ~ended_only:true with
-             | Ok () -> settle ~unretired
-             | Error (_ : string) -> settle ~unretired:(e.instance_id :: unretired)) in
-      settle ~unretired:[])
+let await_ego_installations_settled ~config =
+  match Eio_context.get_root_switch_opt () with
+  | None -> ()
+  | Some sw -> with_tool_call_owner (fun () ->
+      match Hashtbl.find_opt managers (store_directory config) with
+      | None -> ()
+      | Some m ->
+          let rec settle ~unretired =
+            let unsettled (e : entry) = if not (is_ego e) then None else match standing e with
+              | Coming_up | Leaving -> Some (Awaited e)
+              | Ended _ when e.caller_opened && not (List.mem e.instance_id unretired) -> Some (Retired_here e)
+              | Serving _ | Recovering _ | Ended _ | Removed -> None in
+            match List.find_map unsettled (entries m) with
+            | None -> ()
+            | Some (Awaited e) -> Eio.Condition.await_no_mutex e.changed; settle ~unretired
+            | Some (Retired_here e) ->
+                (match retire ~sw m e ~ended_only:true with
+                 | Ok () -> settle ~unretired
+                 | Error (_ : string) -> settle ~unretired:(e.instance_id :: unretired)) in
+          settle ~unretired:[])
 
-let abandon_ego_space ~config (opened : opened_ego_space) = Eio_context.run_on_owner_domain (fun () ->
-  match Hashtbl.find_opt managers (store_directory config), Eio_context.get_root_switch_opt () with
-  | None, (Some _ | None) -> Ok false
-  | Some _, None -> Error (Runtime_failed "server background owner unavailable")
-  | Some m, Some sw ->
-      (match Hashtbl.find_opt m.entries opened.ego_service.instance_id with
-       | None -> Ok false
-       | Some e when not e.caller_opened -> Ok false
-       | Some e ->
-           let* () = runtime_result (retire ~sw m e ~ended_only:false) in
-           Ok true))
+let abandon_ego_space ~config (opened : opened_ego_space) =
+  match Eio_context.get_root_switch_opt () with
+  | None -> Error (Runtime_failed "server background owner unavailable")
+  | Some sw -> with_tool_call_owner (fun () ->
+      match Hashtbl.find_opt managers (store_directory config) with
+      | None -> Ok false
+      | Some m ->
+          (match Hashtbl.find_opt m.entries opened.ego_service.instance_id with
+           | None -> Ok false
+           | Some e when not e.caller_opened -> Ok false
+           | Some e ->
+               let* () = runtime_result (retire ~sw m e ~ended_only:false) in
+               Ok true))
+
+let discard_ego_space ~config (opened : opened_ego_space) =
+  match Eio_context.get_root_switch_opt () with
+  | None -> ()
+  | Some sw -> Eio.Cancel.protect (fun () -> Eio_context.run_on_owner_domain (fun () ->
+      match Hashtbl.find_opt managers (store_directory config) with
+      | None -> ()
+      | Some m ->
+          (match Hashtbl.find_opt m.entries opened.ego_service.instance_id with
+           | Some e when e.caller_opened ->
+               for_caller_opened ~sw e ~doing:"the detach after its caller left" (fun () ->
+                 retire ~sw m e ~ended_only:false)
+           | Some _ | None -> ())))
 
 let configuration_directory config =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in

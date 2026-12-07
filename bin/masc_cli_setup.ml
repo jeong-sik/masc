@@ -66,7 +66,10 @@ let workspace_preflight_at_root ~root =
        | Ok () -> []
        | Error detail -> [{path; kind = Invalid_state; detail}])
   in
-  let directory = Filename.concat root "config/keepers" in
+  let directory =
+    Config_dir_resolver.keepers_dir_in_config_root
+      ~config_root:(Filename.concat root Config_dir_resolver.config_dirname)
+  in
   let keeper_issues =
     match Unix.opendir directory with
     | handle ->
@@ -393,7 +396,17 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
         let base_path = Unix.realpath base_path in
         print_endline (start_line (Printf.sprintf "Preparing imp in %s" base_path));
         let module Sandbox = Masc.Sandbox_readiness in
-        let path = Keeper_sandbox_config.keeper_toml_path ~base_path ~agent_name:"imp" in
+        (* The workspace's own config root, not this terminal's
+           MASC_CONFIG_DIR: it is the root setup initialized and the one a
+           server setup starts is given ([prepare_server]). A server that
+           was already running confirms it reads imp from the same directory
+           before the selection is committed ([expected_imp_directory]). *)
+        let path =
+          Config_dir_resolver.keeper_toml_path_in_config_root
+            ~config_root:(Config_dir_resolver.base_path_config_root
+                            ~cwd:(Sys.getcwd ()) base_path)
+            "imp"
+        in
         let original = In_channel.with_open_text path In_channel.input_all in
         let host = Sandbox.detect_host ~run:Sandbox.system_runner in
         (* imp.toml is checked before the model is called: a keeper file the

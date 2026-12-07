@@ -454,6 +454,32 @@ let test_runtime_toml_path_uses_explicit_base_path () =
       "/x/.masc/config/runtime.toml"
       (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:"/x"))
 
+(* #53090: the server reads a Keeper declaration from the config root the
+   workspace resolves to, so MASC_CONFIG_DIR moves it. Setup reads and
+   writes imp in the workspace's own root, the one it starts its server
+   with, and that path does not move. *)
+let test_keeper_declaration_path_follows_config_dir () =
+  let own_root = Config_dir_resolver.base_path_config_root ~cwd:"/x" "/x" in
+  let own_declaration =
+    Config_dir_resolver.keeper_toml_path_in_config_root ~config_root:own_root "imp"
+  in
+  check string "the workspace's own root" "/x/.masc/config/keepers/imp.toml"
+    own_declaration;
+  with_env "MASC_CONFIG_DIR" None (fun () ->
+    check string "without MASC_CONFIG_DIR the server reads the workspace's own root"
+      own_declaration
+      (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:"/x" "imp"));
+  with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "true") (fun () ->
+    with_env "MASC_CONFIG_DIR" (Some "/selected/config") (fun () ->
+      check string "with MASC_CONFIG_DIR the server reads the selected root"
+        "/selected/config/keepers/imp.toml"
+        (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:"/x" "imp");
+      check string "and the workspace's own root stays where setup writes"
+        "/x/.masc/config/keepers/imp.toml"
+        (Config_dir_resolver.keeper_toml_path_in_config_root
+           ~config_root:(Config_dir_resolver.base_path_config_root ~cwd:"/x" "/x")
+           "imp")))
+
 let test_child_workspace_does_not_inherit_parent_config () =
   let inherited =
     [| "PATH=/bin"; "MASC_CONFIG_DIR=/mounted/read-only-config";
@@ -750,6 +776,8 @@ let () =
             test_rfc0121_repositories_toml;
           test_case "runtime.toml uses explicit workspace config root" `Quick
             test_runtime_toml_path_uses_explicit_base_path;
+          test_case "keeper declaration path follows MASC_CONFIG_DIR" `Quick
+            test_keeper_declaration_path_follows_config_dir;
           test_case "child workspace does not inherit parent config" `Quick
             test_child_workspace_does_not_inherit_parent_config;
           test_case "masc_root agrees with Common" `Quick

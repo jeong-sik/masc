@@ -280,6 +280,76 @@ let test_the_declaration_edit_answers_a_text () =
     check string "the declaration file is as it was" declaration (In_channel.with_open_bin file In_channel.input_all);
     check (list string) "and nothing else was written beside it" [ "consumer.toml" ] (Array.to_list (Sys.readdir directory)))
 
+let test_lane_addons_inspect_projects_binding_by_role () =
+  with_routes [] (fun ~config ~store:_ ~fx:_ ~call ~worker ->
+    let rec make_directory path =
+      if not (Sys.file_exists path) then (make_directory (Filename.dirname path); Unix.mkdir path 0o700) in
+    let write_file path content =
+      Out_channel.with_open_bin path (fun channel -> output_string channel content) in
+    let base = config.Masc.Workspace.base_path in
+    let manifest_path = Filename.concat base "package.toml" in
+    write_file manifest_path
+      {|id = "http-scope-pkg"
+revision = "1"
+title = "HTTP Scope Fixture"
+contributions = ["observe"]
+image = "fixture/image"
+command = ["fixture"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+|};
+    let directory = Masc.Lane_addon_runtime.configuration_directory config in
+    make_directory directory;
+    let snap_path = Filename.concat base "private-snap.json" in
+    write_file (Filename.concat directory "shared.toml")
+      (Printf.sprintf
+         {|id = "shared-http"
+enabled = false
+run_id = "http-world"
+manifest_path = %S
+[binding]
+secret_token = "http-secret"
+[[binding.sources]]
+source_id = "snap"
+kind = "snapshot_file"
+path = %S
+[[binding.records]]
+source_id = "repo"
+kind = "repository"
+repository_id = "private-repo"
+paths = ["lib/private/"]
+|} manifest_path snap_path);
+    ignore (require (Masc.Lane_addon_runtime.reconcile_configuration ~config ~directory));
+    let decl_of body =
+      match member "configuration" body |> member "declarations" |> Yojson.Safe.Util.to_list with
+      | [ d ] -> d
+      | other -> failf "expected 1 declaration, got %d" (List.length other) in
+    let status, admin_body = call "/api/v1/lane-addons" in
+    check int "admin inspect ok" 200 status;
+    let admin_decl = decl_of admin_body in
+    check string "admin sees title" "HTTP Scope Fixture" (text "title" admin_decl);
+    check string "admin sees run_id" "http-world" (text "run_id" admin_decl);
+    check string "admin sees package id" "http-scope-pkg" (text "id" (member "package" admin_decl));
+    check string "admin sees full binding secret" "http-secret" (text "secret_token" (member "binding" admin_decl));
+    let status, worker_body = call ~headers:worker "/api/v1/lane-addons" in
+    check int "worker inspect ok" 200 status;
+    let worker_decl = decl_of worker_body in
+    check string "worker sees title" "HTTP Scope Fixture" (text "title" worker_decl);
+    check string "worker sees run_id" "http-world" (text "run_id" worker_decl);
+    check string "worker sees package id" "http-scope-pkg" (text "id" (member "package" worker_decl));
+    check bool "worker sees shared visibility" true
+      (Yojson.Safe.equal (`Assoc [ "kind", `String "shared" ]) (member "visibility" worker_decl));
+    let expected_binding =
+      `Assoc
+        [ "sources", `List [ `Assoc [ "source_id", `String "snap"; "kind", `String "snapshot_file" ] ]
+        ; "records", `List [ `Assoc [ "source_id", `String "repo"; "kind", `String "repository" ] ] ] in
+    check string "worker receives projected wiring-only binding"
+      (Yojson.Safe.to_string (Yojson.Safe.sort expected_binding))
+      (Yojson.Safe.to_string (Yojson.Safe.sort (member "binding" worker_decl))))
+
 let () =
   run "Lane_addon_ask_routes"
     [ "routes",
@@ -287,4 +357,6 @@ let () =
           test_the_list_shows_open_questions_in_the_keeper_form
       ; test_case "the operator answers once" `Quick test_the_operator_answers_once
       ; test_case "a withdrawn question refuses its answer" `Quick test_a_withdrawn_question_refuses_its_answer
-      ; test_case "the declaration edit answers a text" `Quick test_the_declaration_edit_answers_a_text ] ]
+      ; test_case "the declaration edit answers a text" `Quick test_the_declaration_edit_answers_a_text
+      ; test_case "GET /api/v1/lane-addons projects declaration binding by role" `Quick
+          test_lane_addons_inspect_projects_binding_by_role ] ]

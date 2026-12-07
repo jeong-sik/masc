@@ -5590,6 +5590,8 @@
 
 (include stanzas/test_server_memory_log.inc)
 
+(include stanzas/test_nofile_poll_ceiling.inc)
+
 
 (rule
  (alias runtest)

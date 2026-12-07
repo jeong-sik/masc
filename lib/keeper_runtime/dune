@@ -17,6 +17,7 @@
   keeper_runtime_config
   keeper_disk_pressure
   keeper_fd_pressure
+  nofile_poll_ceiling
   keeper_provider_attempt_effect_core
   keeper_request_failure_core
   keeper_terminal_effect_detail

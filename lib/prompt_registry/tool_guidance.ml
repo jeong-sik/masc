@@ -6,6 +6,7 @@ type t =
   | Workspace_message_delivery_rejected
   | Post_execution_hook_failed
   | Mcp_outcome_unknown
+  | Terminal_tool_completed
   | Reject_verdict_requires_reason
   | No_metrics_found_for_agent of { agent : string }
   | Invalid_agent_card_action of
@@ -21,6 +22,7 @@ let key = function
     Prompt_names.tool_guidance_workspace_message_delivery_rejected
   | Post_execution_hook_failed -> Prompt_names.tool_guidance_post_execution_hook_failed
   | Mcp_outcome_unknown -> Prompt_names.tool_guidance_mcp_outcome_unknown
+  | Terminal_tool_completed -> Prompt_names.tool_guidance_terminal_tool_completed
   | Reject_verdict_requires_reason ->
     Prompt_names.tool_guidance_reject_verdict_requires_reason
   | No_metrics_found_for_agent _ -> Prompt_names.tool_guidance_no_metrics_found_for_agent
@@ -32,6 +34,7 @@ let vars = function
   | Broadcast_content_required | Workspace_message_delivery_rejected -> []
   | Post_execution_hook_failed -> []
   | Mcp_outcome_unknown -> []
+  | Terminal_tool_completed -> []
   | Reject_verdict_requires_reason -> []
   | No_metrics_found_for_agent { agent } -> [ "agent", agent ]
   | Invalid_agent_card_action { action_quoted; valid_actions } ->
@@ -48,6 +51,7 @@ let fallback t =
   | Workspace_message_delivery_rejected
   | Post_execution_hook_failed
   | Mcp_outcome_unknown
+  | Terminal_tool_completed
   | Reject_verdict_requires_reason -> key t
   | No_metrics_found_for_agent { agent } -> "agent=" ^ agent
   | Invalid_agent_card_action { action_quoted; valid_actions = _ } ->

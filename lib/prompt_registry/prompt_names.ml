@@ -143,6 +143,13 @@ let keeper_vision_extraction_query = "keeper.vision.extraction_query"
 let keeper_postcard_subject = "keeper.postcard.subject"
 let keeper_postcard_memory = "keeper.postcard.memory"
 let keeper_postcard_visit = "keeper.postcard.visit"
+let keeper_paste_delivery_correction_inlined = "keeper.paste_delivery.correction_inlined"
+
+let keeper_paste_delivery_correction_unreadable =
+  "keeper.paste_delivery.correction_unreadable"
+;;
+
+let runtime_verification_challenge = "runtime_verification.challenge"
 let keeper_fleet_diagnose = "keeper.fleet.diagnose"
 let keeper_antigravity_workspace_shared = "keeper.antigravity.workspace_shared"
 let keeper_antigravity_workspace_private = "keeper.antigravity.workspace_private"
@@ -718,6 +725,7 @@ let tool_guidance_workspace_message_delivery_rejected =
 
 let tool_guidance_post_execution_hook_failed = "tool_guidance.post_execution_hook_failed"
 let tool_guidance_mcp_outcome_unknown = "tool_guidance.mcp_outcome_unknown"
+let tool_guidance_terminal_tool_completed = "tool_guidance.terminal_tool_completed"
 
 let tool_guidance_reject_verdict_requires_reason =
   "tool_guidance.reject_verdict_requires_reason"

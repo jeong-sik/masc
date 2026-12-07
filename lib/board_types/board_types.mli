@@ -160,9 +160,8 @@ val keeper_authored_origin :
 
 type post_close_state = {
   closed_by : Agent_id.t;
-  (** Who closed the post: the author, the operator, or a configured
-      moderator. Reopening replaces this with [None]; it does not mutate
-      the record in place. *)
+  (** Who closed the post. Reopening replaces this with [None]; it does not
+      mutate the record in place. *)
   closed_at : float;
   successor_id : Post_id.t option;
   (** The post that continues this thread, when the closer names one. A

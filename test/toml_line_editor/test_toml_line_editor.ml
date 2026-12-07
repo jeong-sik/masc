@@ -758,7 +758,11 @@ let test_a_value_line_renders_each_type () =
   Alcotest.(check string) "nor does a larger one" "t = 3600.0"
     (render "t" (Toml_line_editor.Float 3600.0));
   Alcotest.(check string) "a fraction keeps its shortest form" "t = 90.5"
-    (render "t" (Toml_line_editor.Float 90.5))
+    (render "t" (Toml_line_editor.Float 90.5));
+  Alcotest.(check string) "an empty string array" "paths = []"
+    (render "paths" (Toml_line_editor.String_list []));
+  Alcotest.(check string) "a string array on one line, each element escaped" {|paths = ["lib/", "a\"b"]|}
+    (render "paths" (Toml_line_editor.String_list [ "lib/"; {|a"b|} ]))
 
 let test_a_header_comment_is_read_by_the_grammar () =
   let comment = Toml_line_editor.header_trailing_comment in

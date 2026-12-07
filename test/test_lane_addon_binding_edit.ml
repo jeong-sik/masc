@@ -1,7 +1,7 @@
-(* One binding.sources entry put into or taken out of a declaration text
-   (docs/guides/lane-declaration-editor.md). Every text the edit
-   answers is read back with the loader's parser and judged here by a reading
-   of its own, not by the module's. *)
+(* One binding.sources or binding.records entry put into or taken out of a
+   declaration text (docs/guides/lane-declaration-editor.md). Every text the
+   edit answers is read back with the loader's parser and judged here by a
+   reading of its own, not by the module's. *)
 open Alcotest
 module Edit = Lane_addon_binding_edit
 module Editor = Toml_line_editor
@@ -31,14 +31,16 @@ let sources text =
   | Some (`List entries) -> entries
   | Some other -> failf "binding.sources is %s" (show other)
   | None -> failf "the text has no binding.sources:\n%s" text
-(* The document with binding.sources taken out: what an edit must leave alone. *)
-let outside_sources text =
+(* The document with binding.<key> taken out: what an edit must leave alone. *)
+let outside_binding key text =
   match read text with
   | `Assoc root ->
-      `Assoc (List.map (fun (key, value) -> match key, value with
-        | "binding", `Assoc binding -> key, `Assoc (List.remove_assoc "sources" binding)
-        | _ -> key, value) root)
+      `Assoc (List.map (fun (name, value) -> match name, value with
+        | "binding", `Assoc binding -> name, `Assoc (List.remove_assoc key binding)
+        | _ -> name, value) root)
   | other -> other
+let outside_sources = outside_binding "sources"
+let outside_records = outside_binding "records"
 let lines text = fst (Editor.split_lines text)
 
 let entry id fields = `Assoc (List.sort compare (("source_id", `String id) :: fields))
@@ -59,6 +61,12 @@ let edited label text change =
 
 let check_json label expected actual = check string label (show expected) (show actual)
 let check_sources label expected text = check_json label (`List expected) (`List (sources text))
+let records text =
+  match Option.bind (member "binding" (read text)) (member "records") with
+  | Some (`List entries) -> entries
+  | Some other -> failf "binding.records is %s" (show other)
+  | None -> failf "the text has no binding.records:\n%s" text
+let check_records label expected text = check_json label (`List expected) (`List (records text))
 
 (* Every line of [original] except [dropped] stands in [result] in the same order. *)
 let check_lines_kept label ?(dropped = []) original result =
@@ -72,6 +80,15 @@ let check_lines_kept label ?(dropped = []) original result =
 
 let head = "id = \"consumer\"\nrun_id = \"world\"\nmanifest_path = \"package/lane.toml\"\n"
 let toml_entry id body = "[[binding.sources]]\nsource_id = \"" ^ id ^ "\"\n" ^ body
+let toml_record id body = "[[binding.records]]\nsource_id = \"" ^ id ^ "\"\n" ^ body
+
+let board_fields =
+  [ "kind", Editor.String "board"; "visibilities", Editor.String_list [ "public"; "internal" ] ]
+let board_entry id =
+  entry id [ "kind", `String "board"; "visibilities", `List [ `String "public"; `String "internal" ] ]
+let add_record id = Edit.Add_record { source_id = id; fields = board_fields }
+let replace_record id = Edit.Replace_record { source_id = id; fields = board_fields }
+let remove_record id = Edit.Remove_record { source_id = id }
 
 (* ── texts that are edited ───────────────────────────────────────────── *)
 
@@ -170,6 +187,63 @@ let test_line_endings () =
   check bool "the result ends with a newline" true (String.ends_with ~suffix:"\n" added);
   let crlf = String.concat "\r\n" (String.split_on_char '\n' (head ^ "\n[binding]\nsources = []\n")) in
   check_sources "a CRLF text is edited and still read" [lane_output_entry "probe"] (edited "CRLF" crlf (add "probe"))
+
+let test_string_arrays_are_written_on_one_line () =
+  let text = head ^ "\n[binding]\nsources = []\n" in
+  let added = edited "string arrays" text
+    (Edit.Add_source { source_id = "typed"; fields =
+       [ "kind", Editor.String "x"; "paths", Editor.String_list [ "lib/"; "a \"b\"" ];
+         "none", Editor.String_list [] ] }) in
+  check_sources "an array of strings is written as one"
+    [ entry "typed" [ "kind", `String "x"; "paths", `List [ `String "lib/"; `String "a \"b\"" ];
+                      "none", `List [] ] ] added;
+  check bool "on one line" true (List.mem {|paths = ["lib/", "a \"b\""]|} (lines added));
+  check bool "and an empty one as []" true (List.mem "none = []" (lines added))
+
+(* ── binding.records ───────────────────────────────────────────────────── *)
+
+let with_records = head ^ "\n[binding]\nlanguage = \"ko\"\n\n" ^ toml_entry "first" "kind = \"msx_capture\"\n"
+  ^ "\n" ^ toml_record "board" "kind = \"board\"\nvisibilities = [\"public\"]\n"
+  ^ "\n[tool_hooks]\nx = 1\n"
+let public_board = entry "board" [ "kind", `String "board"; "visibilities", `List [ `String "public" ] ]
+
+let test_records_are_added_and_removed () =
+  let added = edited "add a record" with_records (add_record "quiz") in
+  check_records "the grant is the last one" [ public_board; board_entry "quiz" ] added;
+  check_json "nothing outside binding.records changed" (outside_records with_records) (outside_records added);
+  check_lines_kept "add a record" with_records added;
+  check string "added and removed, the bytes are the original" with_records
+    (edited "remove the added record" added (remove_record "quiz"));
+  let emptied = edited "remove the last record" with_records (remove_record "board") in
+  check_records "an emptied records is written as an empty array" [] emptied;
+  check_json "binding.sources is as it was" (`List (sources with_records)) (`List (sources emptied));
+  check bool "the grant's header is gone" false (List.mem "[[binding.records]]" (lines emptied));
+  let inline = head ^ "\n[binding]\nsources = []\nrecords = []  # none yet\n" in
+  let filled = edited "records = []" inline (add_record "board") in
+  check_records "the empty array becomes entries" [ board_entry "board" ] filled;
+  check bool "sources = [] stays" true (List.mem "sources = []" (lines filled));
+  let bare = edited "no records key at all" head (add_record "board") in
+  check_records "the grant is there" [ board_entry "board" ] bare
+
+let test_a_record_replacement_is_the_whole_grant () =
+  let wiki = edited "a board grant becomes a wiki grant" with_records
+    (Edit.Replace_record { source_id = "board"; fields = [ "kind", Editor.String "wiki" ] }) in
+  check_records "visibilities is gone with the kind it served" [ entry "board" [ "kind", `String "wiki" ] ] wiki;
+  check_json "binding.sources is as it was" (`List (sources with_records)) (`List (sources wiki));
+  let repository = head ^ "\n[binding]\nsources = []\n\n" ^ toml_record "repo"
+    "kind = \"repository\"\nrepository_id = \"masc\"\npaths = [\n  \"lib/\",\n  \"docs/\",\n]  # granted\nnote = \"old\"\n" in
+  let narrowed = Edit.Replace_record { source_id = "repo"; fields =
+    [ "kind", Editor.String "repository"; "repository_id", Editor.String "masc";
+      "paths", Editor.String_list [ "lib/" ] ] } in
+  let replaced = edited "a multi-line array narrowed" repository narrowed in
+  check_records "the grant holds the request's fields and nothing else"
+    [ entry "repo" [ "kind", `String "repository"; "repository_id", `String "masc";
+                     "paths", `List [ `String "lib/" ] ] ] replaced;
+  check bool "the array is one line, the comment after its bracket kept" true
+    (List.mem {|paths = ["lib/"]  # granted|} (lines replaced));
+  check bool "no line of the old array is left" false (List.mem {|  "docs/",|} (lines replaced));
+  check string "the values the grant already holds leave the bytes alone" replaced
+    (edited "the same values" replaced narrowed)
 
 (* ── texts that are refused ──────────────────────────────────────────── *)
 
@@ -279,10 +353,32 @@ let test_the_id_is_judged_after_the_form () =
   check_form "so does one the line editor reads as open: an id it holds" Edit.Value_left_open open_value (add "held");
   check_form "and an id it does not hold" Edit.Value_left_open open_value (remove "absent");
   check (list string) "each refusal has its code"
-    [ "invalid_request"; "no_such_source"; "source_exists"; "uneditable_form" ]
+    [ "invalid_request"; "no_such_source"; "source_exists"; "no_such_record"; "record_exists"; "uneditable_form" ]
     (List.map Edit.refusal_code
        [ Edit.Invalid_request "x"; Edit.No_such_source "x"; Edit.Source_exists "x";
-         Edit.Uneditable_form Edit.Text_does_not_parse ])
+         Edit.No_such_record "x"; Edit.Record_exists "x"; Edit.Uneditable_form Edit.Text_does_not_parse ])
+
+let test_records_are_refused_by_their_own_form () =
+  check_form "records as an inline array with entries" Edit.Records_is_an_inline_array_with_entries
+    (head ^ "[binding]\nsources = []\nrecords = [{ source_id = \"a\", kind = \"wiki\" }]\n") (add_record "b");
+  check_form "a standard table at binding.records" Edit.Records_is_not_an_array
+    (head ^ "[binding.records]\nx = 1\n") (add_record "a");
+  check_form "a grant without an id" Edit.Record_entry_without_a_one_line_source_id
+    (head ^ "[[binding.records]]\nkind = \"wiki\"\n") (add_record "a");
+  check_form "two grants with one id" Edit.Record_entries_share_a_source_id
+    (head ^ toml_record "a" "kind = \"wiki\"\n" ^ toml_record "a" "kind = \"wiki\"\n") (replace_record "a");
+  check_refusal "add a grant id the text holds" (Edit.Record_exists "board") with_records (add_record "board");
+  check_refusal "replace a grant id the text does not hold" (Edit.No_such_record "absent") with_records
+    (replace_record "absent");
+  check_refusal "remove a grant id the text does not hold" (Edit.No_such_record "absent") with_records
+    (remove_record "absent");
+  check_refusal "a source's id names no grant" (Edit.No_such_record "first") with_records (remove_record "first");
+  check_refusal "and a grant's id names no source" (Edit.No_such_source "board") with_records (remove "board");
+  (* Only the array a change names is judged: a source is added beside grants
+     written inline. *)
+  let inline_records = head ^ "[binding]\nsources = []\nrecords = [{ source_id = \"a\", kind = \"wiki\" }]\n" in
+  check_sources "a source beside inline grants" [ lane_output_entry "probe" ]
+    (edited "a source beside inline grants" inline_records (add "probe"))
 
 (* ── the request ─────────────────────────────────────────────────────── *)
 
@@ -298,6 +394,17 @@ let test_request () =
   check bool "a removal is read" true
     (parse {|{"source_text":"t","change":{"kind":"remove_source","source_id":"a"}}|}
      = Ok { Edit.source_text = "t"; change = Edit.Remove_source { source_id = "a" } });
+  check bool "a grant is read with its arrays of strings" true
+    (parse {|{"source_text":"t","change":{"kind":"add_record","source_id":"b","fields":{"kind":"board","visibilities":["public","internal"],"paths":[]}}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Add_record { source_id = "b"; fields =
+         [ "kind", Editor.String "board"; "visibilities", Editor.String_list [ "public"; "internal" ];
+           "paths", Editor.String_list [] ] } });
+  check bool "a grant replacement is read" true
+    (parse {|{"source_text":"t","change":{"kind":"replace_record","source_id":"b","fields":{}}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Replace_record { source_id = "b"; fields = [] } });
+  check bool "a grant removal is read" true
+    (parse {|{"source_text":"t","change":{"kind":"remove_record","source_id":"b"}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Remove_record { source_id = "b" } });
   List.iter (fun (label, text) ->
     match parse text with
     | Ok _ -> failf "%s: accepted" label
@@ -308,7 +415,9 @@ let test_request () =
       "a key given twice in the change", {|{"source_text":"t","change":{"kind":"remove_source","source_id":"a","source_id":"b"}}|};
       "a key given twice in the fields", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"kind":"x","kind":"y"}}}|};
       "source_id inside the fields", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"source_id":"b"}}}|};
-      "an array field", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"visibilities":["public"]}}}|};
+      "an array with a number in it", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"visibilities":[1]}}}|};
+      "an array mixing strings and booleans", {|{"source_text":"t","change":{"kind":"add_record","source_id":"a","fields":{"visibilities":["public",true]}}}|};
+      "fields on a grant removal", {|{"source_text":"t","change":{"kind":"remove_record","source_id":"a","fields":{}}}|};
       "a null field", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"output_id":null}}}|};
       "a number that is not finite", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"r":1e999}}}|};
       "an integer too large to write", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"n":123456789012345678901234567890}}}|};
@@ -324,6 +433,10 @@ let () = run "lane_addon_binding_edit" [ "edit", [
   test_case "a text without a binding header" `Quick test_a_text_without_a_binding_header;
   test_case "a replacement is the whole entry" `Quick test_replace_is_the_whole_entry;
   test_case "values keep their kind" `Quick test_values_keep_their_kind;
+  test_case "string arrays are written on one line" `Quick test_string_arrays_are_written_on_one_line;
+  test_case "records are added and removed" `Quick test_records_are_added_and_removed;
+  test_case "a record replacement is the whole grant" `Quick test_a_record_replacement_is_the_whole_grant;
+  test_case "records are refused by their own form" `Quick test_records_are_refused_by_their_own_form;
   test_case "line endings" `Quick test_line_endings;
   test_case "the four conditions refuse a text" `Quick test_the_four_conditions;
   test_case "the comparison after the edit refuses what the line editor gets wrong" `Quick

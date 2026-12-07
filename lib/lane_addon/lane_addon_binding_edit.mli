@@ -1,6 +1,7 @@
-(** One [binding.sources] entry of a Lane Add-on declaration, put into or taken
-    out of the declaration's TOML text
-    (docs/guides/lane-declaration-editor.md).
+(** One [binding.sources] or [binding.records] entry of a Lane Add-on
+    declaration, put into or taken out of the declaration's TOML text
+    (docs/guides/lane-declaration-editor.md). An entry of either array is
+    named by its [source_id].
 
     Text in, text out. Nothing here reads a file, loads a package or takes a
     lock, and nothing decides whether the edited declaration is valid: the
@@ -20,9 +21,17 @@ type change =
       (** The entry with this id holds [source_id] and [fields] afterwards and
           nothing else. Refused when no entry has the id. *)
   | Remove_source of { source_id : string }
+  | Add_record of { source_id : string; fields : (string * Toml_line_editor.value) list }
+      (** {!Add_source} for a [binding.records] grant. *)
+  | Replace_record of { source_id : string; fields : (string * Toml_line_editor.value) list }
+      (** {!Replace_source} for a [binding.records] grant. *)
+  | Remove_record of { source_id : string }
+      (** Taking out the last grant leaves [records = []], as taking out the
+          last source leaves [sources = []]. *)
 
 (** Why a text is not edited. The first group is read off the text as it was
-    given; the second is found only after the lines were changed. *)
+    given, judging only the array the change names; the second is found only
+    after the lines were changed. *)
 type uneditable =
   | Text_does_not_parse
   | Value_left_open
@@ -37,6 +46,10 @@ type uneditable =
   | Sources_is_not_an_array
   | Entry_without_a_one_line_source_id
   | Entries_share_a_source_id
+  | Records_is_an_inline_array_with_entries
+  | Records_is_not_an_array
+  | Record_entry_without_a_one_line_source_id
+  | Record_entries_share_a_source_id
   | Line_editor_refused
   | Edited_text_does_not_parse
   | Edited_text_reads_differently
@@ -47,6 +60,8 @@ type refusal =
   | Invalid_request of string
   | No_such_source of string
   | Source_exists of string
+  | No_such_record of string
+  | Record_exists of string
   | Uneditable_form of uneditable
 
 type request = { source_text : string; change : change }
@@ -55,8 +70,8 @@ val request_of_json : Yojson.Safe.t -> (request, refusal) result
 (** [{"source_text", "change": {"kind", "source_id", "fields"}}]. An unknown
     key, a key given twice, an unknown [kind], [fields] on a removal, a
     [source_id] inside [fields] and a field value that is not a string, an
-    integer, a float or a boolean are each an {!Invalid_request}. The keys of
-    [fields] are not chosen here. *)
+    integer, a float, a boolean or an array of strings are each an
+    {!Invalid_request}. The keys of [fields] are not chosen here. *)
 
 val edit : string -> change -> (string, refusal) result
 (** The text with the change applied. The form of the text is judged before
@@ -65,7 +80,7 @@ val edit : string -> change -> (string, refusal) result
     answers the given text byte for byte. *)
 
 val refusal_code : refusal -> string
-(** ["invalid_request"], ["no_such_source"], ["source_exists"] or
-    ["uneditable_form"]. *)
+(** ["invalid_request"], ["no_such_source"], ["source_exists"],
+    ["no_such_record"], ["record_exists"] or ["uneditable_form"]. *)
 
 val refusal_message : refusal -> string

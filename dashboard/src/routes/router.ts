@@ -22,6 +22,8 @@ import {
   entityPath,
   KEEPER_ENTITY_TABS,
   keeperPath,
+  MUSIC_STUDIO_SEGMENT,
+  musicStudioPath,
   ROUTE,
   settingsSectionPath,
   type KeeperEntityTab,
@@ -131,7 +133,6 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
       { id: 'goals', label: 'Goals', path: ROUTE.workGoals, access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'tasks', label: 'Tasks', path: ROUTE.workTasks, access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'inbox', label: 'Inbox', path: ROUTE.workInbox, access: 'member', defaultProvenance: 'LIVE SSE' },
-      { id: 'music', label: 'Music', path: ROUTE.workMusic, access: 'admin', defaultProvenance: 'SYNCED' },
       { id: 'candle', label: 'Candle', path: ROUTE.workCandle, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
     ],
   },
@@ -251,7 +252,6 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'work-goals', workspace: 'work', subroute: 'goals', path: ROUTE.workGoals, label: '2 Work → Goals', keywords: ['goal', 'criterion', 'verification', '목표'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-tasks', workspace: 'work', subroute: 'tasks', path: ROUTE.workTasks, label: '2 Work → Tasks & Schedules', keywords: ['task', 'schedule', 'backlog', 'cron', '작업', '일정'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-inbox', workspace: 'work', subroute: 'inbox', path: ROUTE.workInbox, label: '2 Work → Unified Inbox (HITL)', keywords: ['inbox', 'approval', 'ask', 'gate', '승인', '질문', '인박스'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
-  { id: 'work-music', workspace: 'work', subroute: 'music', path: ROUTE.workMusic, label: 'Work → Music Studio', keywords: ['guitar pro', 'midi', '피아노롤', '악보', '음악'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-candle', workspace: 'work', subroute: 'candle', path: ROUTE.workCandle, label: '2 Work → Candle & Scorecard', keywords: ['candle', 'ledger', 'reward', 'scorecard', '캔들'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'knowledge-board', workspace: 'knowledge', subroute: 'board', path: ROUTE.knowledgeBoard, label: '3 Knowledge → Board', keywords: ['board', 'hearth', 'post', 'comment', '게시판'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'knowledge-wiki', workspace: 'knowledge', subroute: 'wiki', path: ROUTE.knowledgeWiki, label: '3 Knowledge → Librarian Wiki', keywords: ['wiki', 'lint', 'librarian', '위키'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
@@ -434,6 +434,22 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
     // (see docs/guides/lane-addon-interface.md). Only the Add-ons tab owns an
     // entity segment; a stray id under another subtab falls back to that tab.
     const entityId = tab.id === 'addons' && segments[2] ? decodeURIComponent(segments[2]) : undefined
+    // `#/runtime/addons/<installation_id>/studio` opens the Music Studio of
+    // that installation. The Music API answers operators only, so the studio
+    // asks for the admin role while the Add-ons tab asks for member.
+    if (entityId !== undefined && segments[3]?.toLowerCase() === MUSIC_STUDIO_SEGMENT) {
+      return {
+        path: musicStudioPath(entityId),
+        workspace: 'runtime',
+        subroute: tab.id,
+        entityId,
+        entityTab: MUSIC_STUDIO_SEGMENT,
+        query,
+        access: 'admin',
+        supportsTimeWindow: false,
+        defaultProvenance: 'SYNCED',
+      }
+    }
     return {
       path: entityId ? entityPath(tab.path, entityId) : tab.path,
       workspace: 'runtime',

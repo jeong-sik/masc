@@ -1,9 +1,10 @@
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { bindMusicCommands, musicBytesToBase64, useMusicInstallation } from '../../api/music'
+import { activeMusicCapability, bindMusicCommands, musicBytesToBase64, useMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { navigate } from '../../routes/router'
-import { ROUTE } from '../../routes/paths'
+import { musicStudioPath } from '../../routes/paths'
+import { installationAddressOf, readLaneAddons } from '../../workspaces/runtime/addon-address'
 
 interface Props {
   name: string
@@ -46,8 +47,19 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
         name: file,
         data: musicBytesToBase64(source),
       })
-      if (!owner.signal.aborted && currentSessionEpoch() === epoch)
-        navigate(`${ROUTE.workMusic}?project=` + encodeURIComponent(result.id))
+      // The studio opens under the Add-on installation that holds the active
+      // Music lane, so the address comes from the Add-on list.
+      const lane = activeMusicCapability()?.lane
+      const addons = await readLaneAddons('mount')
+      const address = lane !== undefined && addons.kind === 'value'
+        ? installationAddressOf(addons.data, lane.instance_id)
+        : undefined
+      if (owner.signal.aborted || currentSessionEpoch() !== epoch) return
+      if (address === undefined) {
+        setError('프로젝트는 가져왔지만 Music Studio Add-on 주소를 찾지 못했습니다. Runtime → Add-ons 에서 여세요.')
+        return
+      }
+      navigate(`${musicStudioPath(address)}?project=` + encodeURIComponent(result.id))
     } catch (e) {
       if (!owner.signal.aborted) setError(e instanceof Error ? e.message : String(e))
     } finally {

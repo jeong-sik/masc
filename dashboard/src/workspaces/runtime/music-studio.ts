@@ -1,4 +1,5 @@
 import '../../components/common/rich-code-preview.css'
+import './music-studio.css'
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
@@ -26,8 +27,15 @@ import {
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
 import { studioNotePreview, type NoteTiming } from './music-preview'
 
-export function MusicTab() {
-  const available = useMusicInstallation()
+/**
+ * The Music Studio of one Add-on installation, at
+ * `#/runtime/addons/<installation_id>/studio`. The companion serves the studio
+ * module; this view loads it into the host node and hands it the active Music
+ * lane. The view follows the lane's lifecycle itself, so a restarted lane
+ * remounts the studio while it is open.
+ */
+export function MusicStudio({ installationId }: { installationId: string }) {
+  const available = useMusicInstallation(true)
   const host = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
   const project = currentRoute.value.query.project
@@ -106,7 +114,9 @@ export function MusicTab() {
       style.remove()
     }
   }, [available, project, epoch, revision, instance, incarnation])
-  return html`<div class="wk-music wk-scroll-body">
+  // The companion's studio.css sizes the host through `.wk-music > div:last-child`,
+  // so the wrapper keeps that class name wherever the studio is mounted.
+  return html`<div class="wk-music rt-music-studio">
     ${available === 'loading' && html`<p role="status">Music 설치 확인 중…</p>`}
     ${(available === 'absent' || available === 'inactive' || available === 'unavailable') &&
     html`<p>
@@ -116,8 +126,8 @@ export function MusicTab() {
           ? `Music Studio 동반 프로그램(${latestCapability?.state === 'inactive' ? latestCapability.revision.slice(0, 12) : '설치됨'})은 준비되었으나 일치하는 Music Studio Lane이 실행 중이지 않습니다. Runtime → Add-ons에서 연결 상태와 리비전을 확인하세요.`
         : 'Music 애드온을 확인할 수 없습니다.'}
       ${available === 'inactive' && html`
-        <button type="button" onClick=${() => navigate(entityPath(ROUTE.runtimeAddons, 'music-studio'))}>
-          Runtime → Add-ons 열기
+        <button type="button" onClick=${() => navigate(entityPath(ROUTE.runtimeAddons, installationId))}>
+          Add-on 설치 보기
         </button>
       `}
       <button type="button" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>

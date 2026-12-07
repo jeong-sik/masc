@@ -462,11 +462,9 @@ function ProvenancePill(): VNode {
   `
 }
 
-import { useMusicInstallation } from '../api/music'
 import { ROUTE, entityPath, keeperPath } from '../routes/paths'
 
 export function TopBar(): VNode {
-  const music = useMusicInstallation(true)
   const route = currentRoute.value
   const session = authSession.value
   const navDef = WORKSPACE_NAV_BY_ID[route.workspace]
@@ -495,7 +493,6 @@ export function TopBar(): VNode {
     : route.workspace === 'account' && session.kind !== 'signed_in'
       ? []
       : navDef.subtabs
-        .filter((tab) => tab.id !== 'music' || music === 'active' || music === 'inactive')
         .map((tab) => ({
           id: tab.id,
           label: tab.label,

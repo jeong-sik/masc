@@ -1,6 +1,10 @@
 import { html } from 'htm/preact'
+import { Suspense } from 'preact/compat'
 import { useEffect, useState } from 'preact/hooks'
 import { sessionEpoch } from '../../core'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import { MUSIC_STUDIO_SEGMENT } from '../../routes/paths'
+import { WorkspaceLoading } from '../workspace-loading'
 import { AddonsTab } from './addons-tab'
 import { EfficiencyTab } from './efficiency-tab'
 import { LanesTab } from './lanes-tab'
@@ -15,6 +19,11 @@ import {
   type WorkspaceViewProps,
 } from './types'
 
+// The studio loads the score engine, so it loads only when its address opens.
+const MusicStudio = createPreloadableLazy<{ installationId: string }>(
+  async () => (await import('./music-studio')).MusicStudio,
+)
+
 export {
   normalizeRuntimeSubroute,
   type RuntimeSubroute,
@@ -22,7 +31,7 @@ export {
   type WorkspaceViewProps,
 }
 
-function renderRuntimeTab(active: RuntimeSubroute, props: WorkspaceViewProps) {
+function renderRuntimeTab(active: RuntimeSubroute, props: WorkspaceViewProps, epoch: number) {
   switch (active) {
     case 'quotas':
       return html`<${QuotasTab} ...${props} />`
@@ -37,7 +46,13 @@ function renderRuntimeTab(active: RuntimeSubroute, props: WorkspaceViewProps) {
     case 'prompts':
       return html`<${PromptsTab} ...${props} />`
     case 'addons':
-      return html`<${AddonsTab} ...${props} />`
+      return props.entityTab === MUSIC_STUDIO_SEGMENT && props.entityId !== undefined
+        ? html`
+          <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
+            <${MusicStudio.Component} key=${epoch} installationId=${props.entityId} />
+          <//>
+        `
+        : html`<${AddonsTab} ...${props} />`
   }
 }
 
@@ -50,7 +65,7 @@ export function RuntimeWorkspace(props: WorkspaceViewProps) {
   }, [active, epoch])
 
   return html`
-    ${renderRuntimeTab(active, props)}
+    ${renderRuntimeTab(active, props, epoch)}
     ${(configEpoch === epoch || active === 'config') && html`
       <div hidden=${active !== 'config'}><${RuntimeConfigTab} /></div>
     `}

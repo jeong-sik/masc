@@ -1,0 +1,33 @@
+(* TUI read model for GraphQL [Query.mcpClients] (RFC #57418 §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [mcp_clients_graphql_query.ml] and [mcp_clients_graphql_query.mli]. *)
+
+type agent_status = [
+  | ACTIVE <json name="ACTIVE">
+  | BUSY <json name="BUSY">
+  | LISTENING <json name="LISTENING">
+  | INACTIVE <json name="INACTIVE">
+] <ocaml repr="classic">
+
+type mcp_client = {
+  name : string;
+  agent_type <json name="agentType"> : string;
+  keeper_name <json name="keeperName"> : string nullable;
+  keeper_id <json name="keeperId"> : string nullable;
+  status : agent_status;
+  current_task <json name="currentTask"> : string nullable;
+  session_bound_at <json name="sessionBoundAt"> : string nullable;
+  last_seen <json name="lastSeen"> : string nullable;
+  capabilities : string list;
+}
+
+type mcp_clients_snapshot = {
+  clients : mcp_client list;
+  read_failures <json name="readFailures"> : string list;
+}
+
+type query_root = {
+  mcp_clients <json name="mcpClients"> : mcp_clients_snapshot;
+}

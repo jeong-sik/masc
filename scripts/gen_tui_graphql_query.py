@@ -53,6 +53,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiGoalVerificationRunsQuery",
         description="goal verification runs",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/mcp_clients_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/mcp_clients_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/mcp_clients_graphql_query.ml",
+        operation_name="TuiMcpClientsQuery",
+        description="MCP client roster",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

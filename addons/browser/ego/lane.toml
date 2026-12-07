@@ -27,16 +27,13 @@ binding_schema = '''{
   "type": "object",
   "properties": {
     "sources": {"type": "array", "items": {"type": "object", "properties": {}, "additionalProperties": false}, "maxItems": 0},
-    "spaces": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "oneOf": [
-          {"type": "object", "properties": {"name": {"type": "string"}, "profile": {"type": "string"}}, "required": ["name", "profile"], "additionalProperties": false},
-          {"type": "object", "properties": {"agent_space_id": {"type": "integer"}}, "required": ["agent_space_id"], "additionalProperties": false},
-          {"type": "object", "properties": {"operator_space_id": {"type": "integer"}}, "required": ["operator_space_id"], "additionalProperties": false}
-        ]
-      }
+    "space": {
+      "type": "object",
+      "oneOf": [
+        {"type": "object", "properties": {"name": {"type": "string"}, "profile": {"type": "string"}}, "required": ["name", "profile"], "additionalProperties": false},
+        {"type": "object", "properties": {"agent_space_id": {"type": "integer"}}, "required": ["agent_space_id"], "additionalProperties": false},
+        {"type": "object", "properties": {"operator_space_id": {"type": "integer"}}, "required": ["operator_space_id"], "additionalProperties": false}
+      ]
     }
   },
   "required": ["sources"],

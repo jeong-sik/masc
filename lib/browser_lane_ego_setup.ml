@@ -133,9 +133,9 @@ let named path =
     | Browser_runtime_dependencies.Failed { detail; _ } -> Error (Ego_unusable { path; detail })
     | Browser_runtime_dependencies.Started { output; _ } -> versions_of ~path output
 
-(* A table that is not there is written with the command alone: the Spaces it
-   serves are the operator's to declare, with the Profile of each, and no name
-   stands in for them. A table that is there keeps its values and changes only
+(* A table that is not there is written with the command alone: the Space it
+   serves is the operator's to declare, with its Profile, and no name stands
+   in for it. A table that is there keeps its values and changes only
    what was named and differs from what it holds. The command written is
    started once to read its versions; a command the table keeps is not started
    for them. *)
@@ -146,7 +146,7 @@ let decide ~find_ego request = function
       | Some path -> let* versions = named path in Ok (path, versions)
       | None -> discovered ~find_ego
     in
-    Ok ({ Browser_configuration.command; spaces = [] }, [ Command ], Created, Some versions)
+    Ok ({ Browser_configuration.command; space = None }, [ Command ], Created, Some versions)
   | Some (current : Browser_configuration.live_ego) ->
     let command = Option.value request.command ~default:current.command in
     let set = if String.equal command current.command then [] else [ Command ] in

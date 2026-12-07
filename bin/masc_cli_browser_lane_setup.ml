@@ -52,11 +52,11 @@ let describe_space = function
   | Agent_space id -> Printf.sprintf "#%d (existing agent Space)" id
   | Claim_operator_space id -> Printf.sprintf "#%d (the operator's, claimed when the Keeper asks)" id
 
-let print_spaces = function
-  | [] -> print_endline "  spaces   none declared; add [[browser.live.ego.spaces]] tables to runtime.toml"
-  | spaces -> List.iter (fun space -> Printf.printf "  space    %s\n" (describe_space space)) spaces
+let print_space = function
+  | None -> print_endline "  space    none declared; add a [browser.live.ego.space] table to runtime.toml"
+  | Some space -> Printf.printf "  space    %s\n" (describe_space space)
 
-(* Without a mode nothing is written: this says which ego lite task spaces
+(* Without a mode nothing is written: this says which ego lite task space
    runtime.toml declares. *)
 let show ~base_path ~(store : Masc.Runtime_table_edit.store) =
   Printf.printf "Browser lane for %s\n" base_path;
@@ -70,16 +70,16 @@ let show ~base_path ~(store : Masc.Runtime_table_edit.store) =
       | Error detail -> Printf.printf "%s does not parse: %s\n" store.path detail
       | Ok { Browser_configuration.live_ego = None } ->
         Printf.printf "%s has no [browser.live.ego] table; --mode ego writes it.\n" store.path
-      | Ok { Browser_configuration.live_ego = Some { command; spaces } } ->
+      | Ok { Browser_configuration.live_ego = Some { command; space } } ->
         Printf.printf "[browser.live.ego] in %s:\n" store.path;
         Printf.printf "  command  %s\n" command;
-        print_spaces spaces));
+        print_space space));
   0
 
 let ego_key_names keys = String.concat ", " (List.map Ego_setup.key_name keys)
 
 let print_ego ~runtime_config_path plan =
-  let { Browser_configuration.command; spaces } = Ego_setup.table plan in
+  let { Browser_configuration.command; space } = Ego_setup.table plan in
   print_endline "";
   (match Ego_setup.change plan with
    | Ego_setup.Created -> Printf.printf "Wrote [browser.live.ego] to %s:\n" runtime_config_path
@@ -91,7 +91,7 @@ let print_ego ~runtime_config_path plan =
         command, name it with --ego-command:\n"
        runtime_config_path);
   Printf.printf "  command  %s\n" command;
-  print_spaces spaces;
+  print_space space;
   Option.iter (fun (version, engine) -> Printf.printf "  answered ego lite %s, Chromium %s\n" version engine)
     (Ego_setup.versions plan);
   print_endline "";
@@ -104,11 +104,11 @@ let print_ego ~runtime_config_path plan =
      the Space or discarding browser-backed files. Complete a successful task explicitly \
      with the finish_space browser action.";
   print_endline
-    "  Declare each Space the Add-on serves in runtime.toml, with the Profile it lives in \
-     (ego lite's profiles() id, not its name): name and profile for a Space the Add-on \
-     creates or resumes there, agent_space_id for an existing agent Space, operator_space_id \
-     for a Space you made, which the Keeper claims when asked. The Add-on refuses to start \
-     until one is declared.";
+    "  Declare the Space the Add-on serves as [browser.live.ego.space] in runtime.toml, with \
+     the Profile it lives in (ego lite's profiles() id, not its name): name and profile for \
+     a Space the Add-on creates or resumes there, agent_space_id for an existing agent Space, \
+     operator_space_id for a Space you made, which the Keeper claims when asked. The Add-on \
+     does not start until one is declared.";
   print_endline
     "Keepers act only on the pages the space opens, with the cookies of your ego lite \
      profile: they can read and post as you on the sites you are logged in to there."

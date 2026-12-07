@@ -2,12 +2,12 @@
     file is read while parsing.
 
     [live_ego] ([\[browser.live.ego\]], RFC-browser-live-ego §7,
-    RFC-browser-ego-spaces §4.1): the ego lite task spaces the browser Add-on
+    RFC-browser-ego-spaces §4.2): the ego lite browser the browser Add-on
     serves as live connections. [command] is the absolute path of
-    [ego-browser]; each [\[\[browser.live.ego.spaces\]\]] table is one
-    {!admission}. A table without [spaces] declares none, and the worker
-    refuses to start until one is added. Nothing here grants takeover
-    authority beyond what a declaration says. *)
+    [ego-browser]; the [\[browser.live.ego.space\]] table is the
+    {!admission} of the Space an installation serves when its own binding
+    declares none. One installation serves one Space. Nothing here grants
+    takeover authority beyond what a declaration says. *)
 
 type profiled = { name : string; profile_id : string }
 [@@deriving show, eq]
@@ -39,15 +39,17 @@ val admission_of_json : Yojson.Safe.t -> (admission, string) result
     A key outside the three forms, a mix of forms, a repeated key and a
     value of the wrong type fail. *)
 
-val admissions_of_json : Yojson.Safe.t -> (admission list, string) result
-(** A JSON array of declarations. The message names the position of the one
-    that fails. *)
-
 val admission_to_json : admission -> Yojson.Safe.t
-val admissions_to_json : admission list -> Yojson.Safe.t
 
-type live_ego = { command : string; spaces : admission list }
+type live_ego = { command : string; space : admission option }
 [@@deriving show, eq]
+(** [space] is [None] when the table declares no Space: an installation then
+    serves only the Space its own binding declares. *)
+
+type served_ego = { executable : string; admission : admission }
+[@@deriving show, eq]
+(** What one worker is started with: the configured [ego-browser] and the one
+    Space it serves. *)
 type t = {
   live_ego : live_ego option;
 }

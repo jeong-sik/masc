@@ -56,17 +56,6 @@ let admission_of_fields fields =
   let* () = validate_admission admission in
   Ok admission
 
-(* The first declaration that does not read ends the list. [position] says
-   which one in the message. *)
-let read_each ~position read items =
-  let rec go index declared = function
-    | [] -> Ok (List.rev declared)
-    | item :: rest ->
-        (match read item with
-         | Ok admission -> go (index + 1) (admission :: declared) rest
-         | Error detail -> Error (position index ^ " " ^ detail)) in
-  go 0 [] items
-
 let field_of_json : Yojson.Safe.t -> field = function
   | `String value -> Text value
   | `Int value -> Number value
@@ -77,19 +66,14 @@ let admission_of_json : Yojson.Safe.t -> (admission, string) result = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       Error "must be an object"
 
-let admissions_of_json : Yojson.Safe.t -> (admission list, string) result = function
-  | `List items -> read_each ~position:(Printf.sprintf "[%d]") admission_of_json items
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
-      Error "must be an array of Space declarations"
-
 let admission_to_json : admission -> Yojson.Safe.t = function
   | Agent_space id -> `Assoc [agent_space_key, `Int id]
   | Claim_operator_space id -> `Assoc [operator_space_key, `Int id]
   | Profiled_space {name; profile_id} -> `Assoc [name_key, `String name; profile_key, `String profile_id]
 
-let admissions_to_json spaces : Yojson.Safe.t = `List (List.map admission_to_json spaces)
-
-type live_ego = { command : string; spaces : admission list }
+type live_ego = { command : string; space : admission option }
+[@@deriving show, eq]
+type served_ego = { executable : string; admission : admission }
 [@@deriving show, eq]
 type t = {
   live_ego : live_ego option;
@@ -134,36 +118,33 @@ let field_of_toml = function
           | TomlLocalDate _ | TomlLocalTime _ | TomlArray _ | TomlTable _
           | TomlInlineTable _ | TomlTableArray _) -> Unsupported
 
-let admission_of_toml = function
-  | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
-      admission_of_fields (List.map (fun (key, value) -> key, field_of_toml value) entries)
-  | Otoml.(TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _
-          | TomlOffsetDateTime _ | TomlLocalDateTime _ | TomlLocalDate _
-          | TomlLocalTime _ | TomlArray _ | TomlTableArray _) -> Error "must be a table"
-
-(* [[browser.live.ego.spaces]] tables, or an inline array of tables. A table
-   with no [spaces] declares none: the worker refuses to start without one. *)
-let spaces ~path entries =
-  let path = path ^ ".spaces" in
-  match List.assoc_opt "spaces" entries with
-  | None -> Ok []
-  | Some (Otoml.TomlTableArray items | Otoml.TomlArray items) ->
-      read_each ~position:(fun index -> Printf.sprintf "%s[%d]" path index) admission_of_toml items
+(* The [browser.live.ego.space] table, or an inline table. A table without it
+   declares no Space. A string or a number, the way a Space was once named,
+   is not a declaration: it says neither the Profile nor whose the Space is. *)
+let space ~path entries =
+  let path = path ^ ".space" in
+  match List.assoc_opt "space" entries with
+  | None -> Ok None
+  | Some (Otoml.TomlTable declared | Otoml.TomlInlineTable declared) ->
+      admission_of_fields (List.map (fun (key, value) -> key, field_of_toml value) declared)
+      |> Result.map Option.some
+      |> Result.map_error (fun detail -> path ^ " " ^ detail)
   | Some
       Otoml.(
         TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _
         | TomlOffsetDateTime _ | TomlLocalDateTime _ | TomlLocalDate _
-        | TomlLocalTime _ | TomlTable _ | TomlInlineTable _) ->
-    Error (path ^ " must be an array of tables")
+        | TomlLocalTime _ | TomlArray _ | TomlTableArray _) ->
+    Error (Printf.sprintf "%s must be a table that declares %s with %s, or %s, or %s"
+      path name_key profile_key agent_space_key operator_space_key)
 
 (* A table that is there names an ego-browser to run, so [command] is needed. *)
 let parse_live_ego ~path = function
   | None -> Ok None
   | Some entries ->
     let* command = absolute ~path entries "command" in
-    let* spaces = spaces ~path entries in
+    let* space = space ~path entries in
     (match command with
-     | Some command -> Ok (Some { command; spaces })
+     | Some command -> Ok (Some { command; space })
      | None -> Error (path ^ ".command is required when the table is configured"))
 
 let live_path = browser_table ^ ".live"
@@ -176,7 +157,7 @@ let parse toml =
   let root = fields root in
   let* live_table = table ~path:live_path ~keys:["ego"] (List.assoc_opt "live" root) in
   let* live_ego_table = table ~path:live_ego_path
-    ~keys:["command"; "spaces"] (List.assoc_opt "ego" (fields live_table)) in
+    ~keys:["command"; "space"] (List.assoc_opt "ego" (fields live_table)) in
   let* live_ego = parse_live_ego ~path:live_ego_path live_ego_table in
   Ok { live_ego }
 

@@ -1,9 +1,9 @@
 (** [masc browser-lane-setup]: connect this workspace's browser lane to an
     ego lite browser.
 
-    Without a mode it writes nothing and says which task spaces runtime.toml
+    Without a mode it writes nothing and says which task space runtime.toml
     declares. [--mode ego] writes the [\[browser.live.ego\]] table's [command];
-    the operator declares the Spaces the browser Add-on serves
+    the operator declares the Space the browser Add-on serves
     ({!Masc.Browser_lane_ego_setup}). Besides asking [ego-browser] for its
     versions, it starts no browser.
 

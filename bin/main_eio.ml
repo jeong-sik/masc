@@ -1903,8 +1903,8 @@ let browser_lane_setup_cmd =
               --no-addon skips it."
          ; `P
              "--mode ego writes [browser.live.ego]: the ego-browser the browser Add-on runs, \
-              after checking that it answers --version. It writes no Space. Declare each Space \
-              the Add-on serves as a [[browser.live.ego.spaces]] table in runtime.toml, with \
+              after checking that it answers --version. It writes no Space. Declare the Space \
+              the Add-on serves as the [browser.live.ego.space] table in runtime.toml, with \
               the Profile it lives in. An existing table keeps its values unless they are \
               named. The server reads the table when it starts."
          ; `P

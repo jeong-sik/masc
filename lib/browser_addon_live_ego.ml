@@ -3,9 +3,9 @@ module Peer = Browser_ego_peer
 module Live = Browser_live_peer
 open Result.Syntax
 
-let arguments (configuration : Browser_configuration.live_ego) =
-  ["--live-ego-command";configuration.command;
-   "--live-ego-spaces";Yojson.Safe.to_string (Browser_configuration.admissions_to_json configuration.spaces)]
+let arguments (served : Browser_configuration.served_ego) =
+  ["--live-ego-command";served.executable;
+   "--live-ego-space";Yojson.Safe.to_string (Browser_configuration.admission_to_json served.admission)]
 
 (* A stopped run gets TERM, then KILL after this long, with its process
    group. The foreground manager waits this long even when the run ends at
@@ -316,14 +316,8 @@ type space_missing = { space : B.ego_space; observed_at : float }
 type connection_end = Connected | User_owned_name of user_owned_name
   | Space_missing of space_missing * unit Eio.Promise.t
 
-let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (configuration : Browser_configuration.live_ego) work =
-  let command = configuration.command in
-  (* WORKAROUND: the owner and this supervisor hold one connection per worker
-     until they are made per Space. 근본 해결: RFC-browser-ego-spaces §6, PRs 2 and 3. *)
-  let admission = match configuration.spaces with
-    | [admission] -> admission
-    | [] -> invalid_arg "ego connection: no Space is declared; add a [[browser.live.ego.spaces]] table to runtime.toml"
-    | _ :: _ :: _ -> invalid_arg "ego connection: this worker serves one declared Space until the supervisor serves several" in
+let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_configuration.served_ego) work =
+  let command = served.executable and admission = served.admission in
   let downloads = {Peer.root = Filename.concat downloads downloads_folder;
     publish = (fun path -> Eio_unix.run_in_systhread (fun () -> Browser_addon_owner.publish_download owner path))} in
   let startup, started = Eio.Promise.create () in

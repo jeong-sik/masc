@@ -6,11 +6,11 @@
     finishing the task space or undoing dispatched browser effects. This
     requires a responsive Node event loop. *)
 
-(** The worker's arguments that carry [configuration], its Space declarations
-    as one JSON array. Ego owns the browser;
+(** The worker's arguments that carry what it serves, the Space declaration
+    as one JSON object. Ego owns the browser;
     the worker owns its SDK session through IPC lifetime. No separate browser
     process cleanup descriptor is used. *)
-val arguments : Browser_configuration.live_ego -> string list
+val arguments : Browser_configuration.served_ego -> string list
 
 (** Runs [command] with [arguments], writes [stdin] to it and answers
     everything it wrote on stdout and stderr together. A run that outlives
@@ -58,15 +58,15 @@ val end_session : session -> unit
     [agent_space_id] the operator owns fails the start. A connection whose
     bound Space ego no longer lists ends after that answer and is published as
     missing; a clientId-less take_over then opens a Space declared by name
-    again, never one declared by number. The worker serves one declared Space
-    until the supervisor is made per Space (RFC-browser-ego-spaces §6); no
-    declaration, or several, fails its start.
+    again, never one declared by number. A Space declared by number is not
+    opened when ego's listing cannot be read. One worker serves one Space
+    (RFC-browser-ego-spaces §4.1).
     Screenshots pass through a private directory this run creates and
     removes. Downloads its agent pages start are saved under [downloads],
     the worker's download folder, and published through [owner]. *)
 val run : ?on_lane_ended:(unit -> unit) -> env:Eio_unix.Stdenv.base -> owner:Browser_addon_owner.t ->
   downloads:string ->
-  Browser_configuration.live_ego -> (unit -> unit) -> unit
+  Browser_configuration.served_ego -> (unit -> unit) -> unit
 (** [on_lane_ended] runs when a recovery cycle fails after the run started:
     the owner is already retired and the lane cannot re-serve, so the worker
     host should stop. The worker binary passes its stop switch; an embedded

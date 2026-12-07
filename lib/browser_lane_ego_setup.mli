@@ -1,9 +1,10 @@
-(** The [\[browser.live.ego\]] table of [runtime.toml]: the ego lite task
-    spaces the browser Add-on serves as live connections (RFC-browser-live-ego
-    §7). [masc browser-lane-setup --mode ego] writes its [command]. The Spaces
-    are the operator's to declare as [\[\[browser.live.ego.spaces\]\]] tables,
-    each with the Profile it lives in (RFC-browser-ego-spaces §4.1): no name
-    is written for them, and the worker refuses to start until one is there.
+(** The [\[browser.live.ego\]] table of [runtime.toml]: the ego lite browser
+    the browser Add-on serves as live connections (RFC-browser-live-ego §7).
+    [masc browser-lane-setup --mode ego] writes its [command]. The Space is
+    the operator's to declare as the [\[browser.live.ego.space\]] table, with
+    the Profile it lives in (RFC-browser-ego-spaces §4.2): no name is written
+    for it, and an installation that declares none of its own does not start
+    until it is there.
 
     The table belongs to the operator. A table that is there keeps its values;
     a value changes only when the operator names it. An [ego-browser] this
@@ -79,7 +80,7 @@ val installed_ego : unit -> Browser_runtime_dependencies.check
     can be refused without writing: a [runtime.toml] that does not load, no
     [ego-browser] to name, one that does not name its versions, a table that
     would not load or would load as another one. Nothing is written. A table
-    it writes declares no Space; the operator adds them.
+    it writes declares no Space; the operator adds it.
 
     [find_ego] is asked only when the table is not there and no command is
     named: a table that is there needs none, and asking starts a program. *)

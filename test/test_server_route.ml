@@ -1040,6 +1040,60 @@ let test_music_studio_routes () =
   check int "private command module has no asset route" 404 (asset revision "studio-command.mjs").status
 ;;
 
+(* The capability tells the companion on PATH from the one this build was
+   made from, and says so when it cannot read which one it is (#57537). *)
+let test_music_companion_revision () =
+  with_authentication @@ fun ~base_path ~fx ~clock:_ ->
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let bin = Filename.concat base_path "bin" in
+  Unix.mkdir bin 0o700;
+  let previous = Sys.getenv_opt "PATH" in
+  Fun.protect ~finally:(fun () ->
+    match previous with None -> Unix.unsetenv "PATH" | Some path -> Unix.putenv "PATH" path)
+  @@ fun () ->
+  Unix.putenv "PATH" bin;
+  let router = Server_routes_http_routes_music.add_routes (Router.create ()) in
+  let open Yojson.Safe.Util in
+  let state () =
+    let response = dispatch ~headers:admin router "/api/v1/music/capabilities" in
+    check int "capability" 200 response.status;
+    Yojson.Safe.from_string response.body |> member "companion_revision" in
+  let field name json = json |> member name |> to_string in
+  let expected = Server_routes_http_routes_music.For_testing.expected_companion_revision in
+  check bool "the build carries a revision" true
+    (String.length expected = 64
+     && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) expected);
+  let write path data = Out_channel.with_open_bin path (fun ch -> output_string ch data) in
+  let link = Filename.concat bin "masc-alphatex" in
+  let install name =
+    let dir = Filename.concat base_path name in
+    Unix.mkdir dir 0o700;
+    let viewer = Filename.concat dir "viewer.mjs" in
+    write viewer ""; Unix.chmod viewer 0o700;
+    (try Unix.unlink link with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
+    Unix.symlink viewer link in
+  let unknown = state () in
+  check string "nothing on PATH" "unknown" (field "state" unknown);
+  check string "nothing on PATH reason" "not_on_path" (field "reason" unknown);
+  check string "unknown keeps the build's revision" expected (field "expected" unknown);
+  install expected;
+  check string "same revision" "matches" (field "state" (state ()));
+  check string "same revision named" expected (field "revision" (state ()));
+  let other = String.make 64 (if expected.[0] = 'a' then 'b' else 'a') in
+  install other;
+  let differs = state () in
+  check string "another revision" "differs" (field "state" differs);
+  check string "differs expects the build's" expected (field "expected" differs);
+  check string "differs names the installed one" other (field "actual" differs);
+  install "unversioned";
+  let unread = state () in
+  check string "bundle without a revision" "unknown" (field "state" unread);
+  check string "bundle without a revision reason" "not_revisioned" (field "reason" unread);
+  check string "names the bundle it read" (Unix.realpath (Filename.concat base_path "unversioned"))
+    (field "detail" unread);
+  check bool "an unknown revision is not filled in" true (member "actual" unread = `Null)
+;;
+
 let test_music_lane_selection () =
   let module Lane = Lane_addon_runtime in
   let name = "music-studio" and revision = String.make 64 'a' in
@@ -1465,6 +1519,8 @@ let () =
         ; test_case "music routes protect songs and serve versioned assets" `Quick
             test_music_studio_routes
         ; test_case "music admits the canonical ready Lane and companion revision" `Quick test_music_lane_selection
+        ; test_case "music capability compares the companion with the build's revision" `Quick
+            test_music_companion_revision
         ; test_case "world export requires Admin and preserves full documents" `Quick
             test_world_export_authority_and_documents
         ] )

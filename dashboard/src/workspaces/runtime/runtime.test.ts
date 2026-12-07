@@ -1541,6 +1541,7 @@ describe('workspaces/runtime', () => {
       }
       if (url === '/api/v1/music/capabilities') return jsonResponse({
         protocol: 1, installed: true, revision: 'a'.repeat(64),
+        companion_revision: { state: 'matches', revision: 'a'.repeat(64) },
         lanes: detached ? [] : [{ instance_id: id, incarnation: id }],
       })
       if (url === '/api/v1/lane-addons') return jsonResponse({
@@ -1573,6 +1574,7 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (url === '/api/v1/music/capabilities') return jsonResponse({
         protocol: 1, installed: true, revision: 'a'.repeat(64), lanes: [{ instance_id: id, incarnation: id }],
+        companion_revision: { state: 'matches', revision: 'a'.repeat(64) },
       })
       if (url === '/api/v1/lane-addons') return jsonResponse({
         configuration: {
@@ -1601,6 +1603,7 @@ describe('workspaces/runtime', () => {
       requested.push(url)
       if (url === '/api/v1/music/capabilities') return jsonResponse({
         protocol: 1, installed: true, revision: 'b'.repeat(64), lanes: [],
+        companion_revision: { state: 'matches', revision: 'b'.repeat(64) },
       })
       return jsonResponse({})
     }) as typeof fetch
@@ -1627,6 +1630,7 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       if (url === '/api/v1/music/capabilities') return jsonResponse({
         protocol: 1, installed: true, revision: newRev, lanes: [],
+        companion_revision: { state: 'matches', revision: newRev },
         workspace: { base_path: '/tmp/ws', masc_root: '/tmp/ws/.masc' },
       })
       if (url === '/api/v1/lane-addons') return jsonResponse({

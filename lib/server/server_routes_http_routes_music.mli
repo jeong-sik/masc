@@ -7,4 +7,8 @@ module For_testing : sig
   val active_lane :
     revision:string -> ready:(Lane_addon_runtime.inventory_instance -> bool) ->
     Lane_addon_runtime.inventory_instance list -> Lane_addon_runtime.inventory_instance option
+
+  val expected_companion_revision : string
+  (** The Music companion revision this build was made from:
+      [scripts/install-alphatex.sh --revision] at build time. *)
 end

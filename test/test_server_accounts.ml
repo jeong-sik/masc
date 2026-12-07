@@ -334,6 +334,14 @@ let refusal_label : Server_accounts.refusal -> string = function
   | Server_accounts.Login_client_refused
       (Server_account_login.Redirect_not_read { provider = Login_routes.Google; redirect_uri }) ->
     Printf.sprintf "google redirect not read: %S" redirect_uri
+  | Server_accounts.Login_client_refused
+      (Server_account_login.Client_secret_file_refused
+         { provider = Login_routes.Github; path = _; error = _ }) ->
+    "github client secret file unreadable"
+  | Server_accounts.Login_client_refused
+      (Server_account_login.Client_secret_file_refused
+         { provider = Login_routes.Google; path = _; error = _ }) ->
+    "google client secret file unreadable"
   | Server_accounts.Https_listener_refused _ -> "HTTPS listener refused"
   | Server_accounts.Listener_not_bound { host; port = _; reason = _ } ->
     "listener not bound on " ^ host
@@ -834,7 +842,7 @@ let test_reads_a_redirect_as_it_is_written () =
     Some
       { Masc_domain.client_id = "client-of-the-case"
       ; redirect_uri
-      ; client_secret_env = github_secret_env
+      ; client_secret = Masc_domain.Client_secret_env github_secret_env
       }
   in
   let github = Server_login_http.github_callback_path in
@@ -905,7 +913,7 @@ let test_compares_a_redirect_with_the_base_url () =
             Some
               { Masc_domain.client_id = "client-of-the-case"
               ; redirect_uri = https_redirect
-              ; client_secret_env = github_secret_env
+              ; client_secret = Masc_domain.Client_secret_env github_secret_env
               }
         }
     with
@@ -1735,13 +1743,13 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
           Some
             { Masc_domain.client_id = "google-id"
             ; redirect_uri = "https://masc.example/auth/oidc/callback"
-            ; client_secret_env = "TEST_GOOGLE_SECRET_MISSING"
+            ; client_secret = Masc_domain.Client_secret_env "TEST_GOOGLE_SECRET_MISSING"
             }
       ; github =
           Some
             { Masc_domain.client_id = "github-id"
             ; redirect_uri = "https://other.example/auth/github/callback"
-            ; client_secret_env = "TEST_GITHUB_SECRET_SET"
+            ; client_secret = Masc_domain.Client_secret_env "TEST_GITHUB_SECRET_SET"
             }
       }
   in
@@ -1779,7 +1787,7 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
         Some
           { Masc_domain.client_id = "github-id"
           ; redirect_uri = "https://operator:" ^ sentinel_secret ^ "@masc.example/auth/github/callback"
-          ; client_secret_env = "TEST_GITHUB_SECRET_SET"
+          ; client_secret = Masc_domain.Client_secret_env "TEST_GITHUB_SECRET_SET"
           }
     }
   in
@@ -1810,7 +1818,7 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
           Some
             { Masc_domain.client_id = "google-id"
             ; redirect_uri = "https://masc.example/auth/oidc/callback"
-            ; client_secret_env = "TEST_GOOGLE_SECRET_EMPTY"
+            ; client_secret = Masc_domain.Client_secret_env "TEST_GOOGLE_SECRET_EMPTY"
             }
       ; github = None
       }
@@ -1829,6 +1837,73 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
    | Server_account_login.Enabled, Server_account_login.Disabled _
    | Server_account_login.Disabled _, Server_account_login.Enabled ->
      Alcotest.fail "both providers should be disabled")
+;;
+
+(* A member that names a client_secret_file is built from that file, read at
+   the call by the check of every credential file: the environment is not
+   asked, so the shell that starts the server does not decide whether its
+   login works. A file that is missing or that another user can read is
+   refused, and the boot stops on it. *)
+let test_builds_a_client_from_its_secret_file () =
+  let root = Filename.temp_dir "server-accounts-secret-" "" in
+  Fun.protect
+    ~finally:(fun () -> remove_tree root)
+    (fun () ->
+      let path = Filename.concat root "github-client-secret" in
+      let configured =
+        { Read.google = None
+        ; github =
+            Some
+              { Masc_domain.client_id = "client-of-the-case"
+              ; redirect_uri = https_redirect
+              ; client_secret = Masc_domain.Client_secret_file path
+              }
+        }
+      in
+      let outcome () =
+        match
+          Server_account_login.clients_of_config ~getenv:(fun (_ : string) -> None) configured
+        with
+        | Ok { Server_account_login.google = None; github = Some _ } -> "built"
+        | Ok { Server_account_login.google = Some _; github = _ }
+        | Ok { Server_account_login.google = None; github = None } -> "built another client"
+        | Error
+            (Server_account_login.Client_secret_file_refused
+               { provider = Login_routes.Github; path = refused; error }) ->
+          Alcotest.(check string) "the refusal names the file" path refused;
+          Server_account_login.disabled_reason_code
+            (Server_account_login.Secret_file_unreadable { path = refused; error })
+        | Error refusal -> Server_account_login.refusal_to_string refusal
+      in
+      Alcotest.(check string) "a missing file" "secret_file_unreadable" (outcome ());
+      Out_channel.with_open_gen
+        [ Open_wronly; Open_creat; Open_trunc ]
+        0o600
+        path
+        (fun channel -> output_string channel "secret-of-the-file\n");
+      Unix.chmod path 0o600;
+      Alcotest.(check string) "a private file" "built" (outcome ());
+      Unix.chmod path 0o644;
+      Alcotest.(check string) "a file others can read" "secret_file_unreadable" (outcome ());
+      match
+        Server_account_login.clients_of_config ~getenv:(fun (_ : string) -> None) configured
+      with
+      | Ok _ -> Alcotest.fail "a file others can read was taken"
+      | Error refusal ->
+        let message = Server_account_login.refusal_to_string refusal in
+        let holds sub =
+          let length = String.length sub in
+          let rec from index =
+            index + length <= String.length message
+            && (String.equal (String.sub message index length) sub || from (index + 1))
+          in
+          from 0
+        in
+        Alcotest.(check bool) "the refusal names the file" true (holds path);
+        Alcotest.(check bool)
+          "the refusal holds nothing of the content"
+          false
+          (holds "secret-of-the-file"))
 ;;
 
 let () =
@@ -1910,6 +1985,10 @@ let () =
             "login preflight reports structured reasons without leaking secrets"
             `Quick
             test_login_preflight_reports_structured_reasons_without_secrets
+        ; Alcotest.test_case
+            "a client is built from its secret file"
+            `Quick
+            test_builds_a_client_from_its_secret_file
         ; Alcotest.test_case "it serves its table alone" `Quick test_serves_its_table_alone
         ] )
     ]

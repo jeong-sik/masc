@@ -79,7 +79,7 @@ let read_and_written_back member () =
        = Some
            { D.client_id = "test-client.apps.example"
            ; redirect_uri = "https://masc.example/auth/callback"
-           ; client_secret_env = "MASC_CLIENT_SECRET"
+           ; client_secret = D.Client_secret_env "MASC_CLIENT_SECRET"
            });
     (* The encoder writes the client back as it was read. *)
     (match decode (D.auth_config_to_yojson cfg) with
@@ -104,7 +104,8 @@ let variable_names member () =
   let accepts name =
     match decode (with_member member (client_with "client_secret_env" (`String name))) with
     | Ok cfg ->
-      Option.map (fun (client : D.login_client) -> client.client_secret_env) (member.read cfg) = Some name
+      Option.map (fun (client : D.login_client) -> client.client_secret) (member.read cfg)
+      = Some (D.Client_secret_env name)
     | Error _ -> false
   in
   List.iter
@@ -113,6 +114,46 @@ let variable_names member () =
   List.iter
     (fun name -> Alcotest.(check bool) ("refuses " ^ String.escaped name) false (accepts name))
     [ "2SECRET"; "MASC-SECRET"; "MASC SECRET"; "$MASC"; "MASC=x"; "M\xc3\x84SC" ]
+;;
+
+(* A member names its secret by a variable or by a file, never by both and
+   never by neither. A file is an absolute path, written back as it was read. *)
+let secret_file member () =
+  let with_file path =
+    match client_without "client_secret_env" with
+    | `Assoc fields -> `Assoc (fields @ [ "client_secret_file", `String path ])
+  in
+  (match decode (with_member member (with_file "/etc/masc/github-client-secret")) with
+   | Error message -> Alcotest.fail message
+   | Ok cfg ->
+     Alcotest.(check bool)
+       "the file"
+       true
+       (Option.map (fun (client : D.login_client) -> client.client_secret) (member.read cfg)
+        = Some (D.Client_secret_file "/etc/masc/github-client-secret"));
+     (match decode (D.auth_config_to_yojson cfg) with
+      | Error message -> Alcotest.fail message
+      | Ok back -> Alcotest.(check bool) "kept by a rewrite" true (member.read back = member.read cfg)));
+  let refused_naming field label json =
+    refused member label json;
+    match decode json with
+    | Ok _ -> ()
+    | Error message ->
+      Alcotest.(check bool)
+        (Printf.sprintf "%s %s: names %s" member.name label field)
+        true
+        (String_util.contains_substring message field)
+  in
+  refused_naming "client_secret_file" "a relative file" (with_member member (with_file "secrets/github"));
+  refused_naming
+    "client_secret_file"
+    "a file under ~"
+    (with_member member (with_file "~/github-client-secret"));
+  refused_naming "client_secret_file" "an empty file" (with_member member (with_file ""));
+  refused_naming
+    "are both present"
+    "both a variable and a file"
+    (with_member member (client_and "client_secret_file" (`String "/etc/masc/github-client-secret")))
 ;;
 
 (* Each member keeps its own client: one is never read as the other, and a
@@ -151,6 +192,7 @@ let cases member =
     ; Alcotest.test_case "read and written back" `Quick (read_and_written_back member)
     ; Alcotest.test_case "shape refused" `Quick (shape_refused member)
     ; Alcotest.test_case "variable names" `Quick (variable_names member)
+    ; Alcotest.test_case "secret file" `Quick (secret_file member)
     ] )
 ;;
 

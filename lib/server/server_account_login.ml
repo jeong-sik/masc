@@ -5,6 +5,11 @@ let ( let* ) = Result.bind
 type refusal =
   | Google_client_refused of Login_client.environment_error
   | Github_client_refused of Login_client.environment_error
+  | Client_secret_file_refused of
+      { provider : Login_routes.provider
+      ; path : string
+      ; error : Runtime_api_key_file.file_error
+      }
   | Redirect_not_the_callback of
       { provider : Login_routes.provider
       ; callback_path : string
@@ -28,6 +33,10 @@ let provider_name = function
 type disabled_reason =
   | Not_configured
   | Secret_env_missing of { env_var : string }
+  | Secret_file_unreadable of
+      { path : string
+      ; error : Runtime_api_key_file.file_error
+      }
   | Client_id_empty
   | Client_secret_empty of { env_var : string option }
   | Redirect_uri_not_https
@@ -41,9 +50,24 @@ type disabled_reason =
       ; redirect_origin : string
       }
 
+(* What the file of a [client_secret_file] fails, after its path. The check
+   is the one of every credential file ({!Runtime_api_key_file.read_file}). *)
+let secret_file_error_sentence = function
+  | Runtime_api_key_file.Relative_path -> "is not an absolute path"
+  | Runtime_api_key_file.Not_an_owned_regular_file ->
+    "could not be opened as a regular file by the user of the server: it is a link, a \
+     folder, or a file this user cannot open"
+  | Runtime_api_key_file.Missing -> "is missing"
+  | Runtime_api_key_file.Not_private ->
+    "must be owned by the user of the server, with no permission for its group or others"
+  | Runtime_api_key_file.Empty -> "is empty"
+  | Runtime_api_key_file.Json_document -> "holds a JSON document, not the secret alone"
+;;
+
 let disabled_reason_code = function
   | Not_configured -> "not_configured"
   | Secret_env_missing _ -> "secret_env_missing"
+  | Secret_file_unreadable _ -> "secret_file_unreadable"
   | Client_id_empty -> "client_id_empty"
   | Client_secret_empty _ -> "client_secret_empty"
   | Redirect_uri_not_https -> "redirect_uri_not_https"
@@ -56,6 +80,8 @@ let disabled_reason_detail = function
   | Not_configured -> "no OAuth login client block is configured in config.json"
   | Secret_env_missing { env_var } ->
     Printf.sprintf "client secret environment variable %s is unset" env_var
+  | Secret_file_unreadable { path; error } ->
+    Printf.sprintf "client secret file %s %s" path (secret_file_error_sentence error)
   | Client_id_empty -> "client_id in config.json is empty"
   | Client_secret_empty { env_var = Some env_var } ->
     Printf.sprintf "client secret environment variable %s is empty" env_var
@@ -83,6 +109,7 @@ let disabled_reason_to_json reason =
     match reason with
     | Not_configured | Client_id_empty | Redirect_uri_not_https | Redirect_uri_malformed -> []
     | Secret_env_missing { env_var } -> [ "env_var", `String env_var ]
+    | Secret_file_unreadable { path; error = _ } -> [ "path", `String path ]
     | Client_secret_empty { env_var = Some env_var } -> [ "env_var", `String env_var ]
     | Client_secret_empty { env_var = None } -> []
     | Redirect_uri_callback_mismatch { expected_path; actual_path } ->
@@ -113,6 +140,8 @@ let disabled_reason_of_config_refusal ?env_var = function
     Login_routes.Google, disabled_reason_of_environment_error ?env_var error
   | Github_client_refused error ->
     Login_routes.Github, disabled_reason_of_environment_error ?env_var error
+  | Client_secret_file_refused { provider; path; error } ->
+    provider, Secret_file_unreadable { path; error }
   | Redirect_not_the_callback { provider; callback_path; redirect_path } ->
     ( provider
     , Redirect_uri_callback_mismatch
@@ -135,6 +164,12 @@ let refusal_to_string refusal =
     | Github_client_refused error ->
       "the github login client of config.json is refused: "
       ^ Login_client.environment_error_to_string error
+    | Client_secret_file_refused { provider; path; error } ->
+      Printf.sprintf
+        "the %s login client of config.json is refused: the client_secret_file %s %s"
+        (provider_name provider)
+        path
+        (secret_file_error_sentence error)
     | Redirect_not_the_callback { provider; callback_path; redirect_path } ->
       Printf.sprintf
         "the redirect_uri of the %s login client of config.json has the path %S; the callback of \
@@ -224,24 +259,39 @@ let has_malformed_https_origin redirect_uri =
         | Some _ | None -> false))
 ;;
 
-let client ~getenv provider (configured : Masc_domain.login_client) =
+let client_refusal provider (configured : Masc_domain.login_client) error =
   let client_refused error =
     match provider with
     | Login_routes.Google -> Google_client_refused error
     | Login_routes.Github -> Github_client_refused error
   in
-  Login_client.of_environment
-    ~getenv
-    ~client_id:configured.client_id
-    ~redirect_uri:configured.redirect_uri
-    ~client_secret_env:configured.client_secret_env
-  |> Result.map_error (function
-    | Login_client.Client_refused Redirect_uri_not_https as error ->
-      if has_malformed_https_origin configured.redirect_uri
-      then Redirect_not_read { provider; redirect_uri = configured.redirect_uri }
-      else client_refused error
-    | (Login_client.Client_refused (Client_id_empty | Client_secret_empty)
-      | Login_client.Secret_variable_unset _) as error -> client_refused error)
+  match error with
+  | Login_client.Client_refused Redirect_uri_not_https as error ->
+    if has_malformed_https_origin configured.redirect_uri
+    then Redirect_not_read { provider; redirect_uri = configured.redirect_uri }
+    else client_refused error
+  | (Login_client.Client_refused (Client_id_empty | Client_secret_empty)
+    | Login_client.Secret_variable_unset _) as error -> client_refused error
+;;
+
+(* The secret comes from the environment of this process or from a file, as
+   the member names it. A file is read here, at this call, by the check of
+   every credential file. *)
+let client ~getenv provider (configured : Masc_domain.login_client) =
+  let client_id = configured.client_id in
+  let redirect_uri = configured.redirect_uri in
+  match configured.client_secret with
+  | Masc_domain.Client_secret_env client_secret_env ->
+    Login_client.of_environment ~getenv ~client_id ~redirect_uri ~client_secret_env
+    |> Result.map_error (client_refusal provider configured)
+  | Masc_domain.Client_secret_file path ->
+    let* client_secret =
+      Runtime_api_key_file.read_file path
+      |> Result.map_error (fun error -> Client_secret_file_refused { provider; path; error })
+    in
+    Login_client.make ~client_id ~client_secret ~redirect_uri
+    |> Result.map_error (fun error ->
+      client_refusal provider configured (Login_client.Client_refused error))
 ;;
 
 let redirect_of provider client =
@@ -335,10 +385,12 @@ let preflight_provider ~getenv ~base_url provider = function
   | Some (configured : Masc_domain.login_client) ->
     (match client ~getenv provider configured with
      | Error refusal ->
-       Disabled
-         (snd (disabled_reason_of_config_refusal
-                 ~env_var:configured.client_secret_env
-                 refusal))
+       let env_var =
+         match configured.client_secret with
+         | Masc_domain.Client_secret_env variable -> Some variable
+         | Masc_domain.Client_secret_file (_ : string) -> None
+       in
+       Disabled (snd (disabled_reason_of_config_refusal ?env_var refusal))
      | Ok built ->
        (match on_the_callback provider built with
         | Error refusal -> Disabled (snd (disabled_reason_of_refusal refusal))

@@ -15,7 +15,8 @@ val run :
     runtime.toml the replacement's boot loads, as that boot judges it
     ({!Keeper_runtime_config.judge_file}). It also builds the login clients
     of the workspace's config.json from this command's environment, which the
-    replacement inherits, as that boot builds them
+    replacement inherits, and from the files they name, as that boot builds
+    them
     ({!Server_account_login.clients_of_config}). Any of these refusals leaves
     the server running.
     The replacement is

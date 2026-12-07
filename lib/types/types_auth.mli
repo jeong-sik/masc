@@ -104,25 +104,35 @@ val account_mode_label : account_mode -> string
     another case, or another JSON kind is [None]. *)
 val account_mode_of_json : Yojson.Safe.t -> account_mode option
 
-(** A client that a multi-account installation registered at a login provider
-    (plans C2a-5 and C2b-3). Only the multi-account login reads it.
+(** Where the server finds the secret of a login client. The secret is not
+    in [config.json]: backups copy that file. A member names exactly one of
+    the two. *)
+type login_client_secret =
+  | Client_secret_env of string
+      (** [client_secret_env]: the environment variable of the server process
+          that holds the secret. A POSIX name: letters, digits and
+          underscores, not beginning with a digit. *)
+  | Client_secret_file of string
+      (** [client_secret_file]: the absolute path of a file that holds the
+          secret alone. The server reads it at boot, so it does not depend
+          on the shell that started the server. *)
+[@@deriving show]
 
-    The secret is not in the file: backups copy it, so [client_secret_env]
-    names the environment variable that holds the secret. *)
+(** A client that a multi-account installation registered at a login provider
+    (plans C2a-5 and C2b-3). Only the multi-account login reads it. *)
 type login_client = {
   client_id : string;
   redirect_uri : string;  (** Where the provider sends the browser back. *)
-  client_secret_env : string;
-      (** A POSIX name: letters, digits and underscores, not beginning with a
-          digit. *)
+  client_secret : login_client_secret;
 }
 [@@deriving show]
 
 type auth_config = {
   google : login_client option;  [@default None]
       (** The Google client. [None] when the file has no [google] member, which the encoder also
-          writes only for [Some]. A member is an object with exactly the three
-          fields, each a non-empty string. *)
+          writes only for [Some]. A member is an object with [client_id],
+          [redirect_uri], and one of [client_secret_env] and
+          [client_secret_file], each a non-empty string. *)
   github : login_client option;  [@default None]
       (** The GitHub client, read and written as [google] is, under the member
           [github]. *)

@@ -45,9 +45,10 @@
     {b The login clients.} They are the [google] and the [github] member of
     the [config.json] that the boot judged
     ({!Authz_boot_mode_read.multi_account_login_clients}); the file is not
-    read again. A client is built by {!Login_client.of_environment}: its
-    secret is read from the environment variable the member names, and its
-    redirect is an [https] URL. A member whose client is refused stops the
+    read again. A client is built by
+    {!Server_account_login.clients_of_config}: its secret is read from the
+    environment variable or the file the member names, and its redirect is
+    an [https] URL. A member whose client is refused stops the
     boot ({!Login_client_refused}). A provider with no member is not
     configured, and its start and its callback answer 404; with neither
     member nobody logs in, and the boot says so in the log. A redirect whose

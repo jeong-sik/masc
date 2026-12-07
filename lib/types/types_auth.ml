@@ -82,13 +82,18 @@ let account_mode_of_json = function
   | `String "Multi_account" -> Some Multi_account
   | _ -> None
 
-(* A client that a multi-account installation registered at a login provider.
-   The secret is not here: backups copy the file, so it names the environment
-   variable that holds it. *)
+(* Where the secret of a login client is. The secret is not in config.json:
+   backups copy the file, so a member names a variable or a file. *)
+type login_client_secret =
+  | Client_secret_env of string
+  | Client_secret_file of string
+[@@deriving show]
+
+(* A client that a multi-account installation registered at a login provider. *)
 type login_client = {
   client_id: string;
   redirect_uri: string;
-  client_secret_env: string;
+  client_secret: login_client_secret;
 } [@@deriving show]
 
 (** config.json: the login clients of the installation *)
@@ -106,7 +111,9 @@ let login_client_member name = function
       , `Assoc
           [ ("client_id", `String client.client_id)
           ; ("redirect_uri", `String client.redirect_uri)
-          ; ("client_secret_env", `String client.client_secret_env)
+          ; (match client.client_secret with
+             | Client_secret_env variable -> ("client_secret_env", `String variable)
+             | Client_secret_file path -> ("client_secret_file", `String path))
           ] )
     ]
 
@@ -115,7 +122,8 @@ let auth_config_to_yojson c =
 
 let auth_config_field_names = [ "google"; "github" ]
 
-let login_client_field_names = [ "client_id"; "redirect_uri"; "client_secret_env" ]
+let login_client_field_names =
+  [ "client_id"; "redirect_uri"; "client_secret_env"; "client_secret_file" ]
 
 let validate_object_fields ~context ~names = function
   | `Assoc fields ->
@@ -177,21 +185,47 @@ let is_environment_variable_name text =
          | _ -> false)
        text
 
+(* A member names its secret by exactly one of the two fields. *)
+let login_client_secret_of_fields ~context fields =
+  let open Result.Syntax in
+  match List.mem_assoc "client_secret_env" fields, List.mem_assoc "client_secret_file" fields with
+  | true, true ->
+    Error
+      (Printf.sprintf
+         "%s: fields \"client_secret_env\" and \"client_secret_file\" are both present; \
+          a client names one"
+         context)
+  | false, false ->
+    Error
+      (Printf.sprintf
+         "%s: field \"client_secret_env\" or \"client_secret_file\" is missing"
+         context)
+  | true, false ->
+    let* name = login_client_string ~context fields "client_secret_env" in
+    if is_environment_variable_name name
+    then Ok (Client_secret_env name)
+    else
+      Error
+        (Printf.sprintf
+           "%s: field \"client_secret_env\" must be an environment variable name: letters, \
+            digits and underscores, not beginning with a digit"
+           context)
+  | false, true ->
+    let* path = login_client_string ~context fields "client_secret_file" in
+    if Filename.is_relative path
+    then
+      Error
+        (Printf.sprintf "%s: field \"client_secret_file\" must be an absolute path" context)
+    else Ok (Client_secret_file path)
+
 let login_client_of_json ~member json =
   let open Result.Syntax in
   let context = member_context member in
   let* fields = validate_object_fields ~context ~names:login_client_field_names json in
   let* client_id = login_client_string ~context fields "client_id" in
   let* redirect_uri = login_client_string ~context fields "redirect_uri" in
-  let* client_secret_env = login_client_string ~context fields "client_secret_env" in
-  if is_environment_variable_name client_secret_env
-  then Ok { client_id; redirect_uri; client_secret_env }
-  else
-    Error
-      (Printf.sprintf
-         "%s: field \"client_secret_env\" must be an environment variable name: letters, \
-          digits and underscores, not beginning with a digit"
-         context)
+  let* client_secret = login_client_secret_of_fields ~context fields in
+  Ok { client_id; redirect_uri; client_secret }
 
 let auth_config_of_yojson json =
   let open Result.Syntax in

@@ -191,4 +191,6 @@ val snapshot_of_read : private_jsonl_read -> private_jsonl_snapshot
   - (가) 그대로 둔다.
   - (나) mmap 과 `memcmp` 로 상수를 줄인다. C stub 이 하나 는다.
   - 이미 확인한 바이트를 건너뛰는 방법은 B 와 같아진다. 같은 길이의 제자리 고침을 놓치므로 고르지 않는다.
+  - 정함(운영자, 12-08): (가) 그대로 둔다. 층 2 를 설치한 뒤 다시 잰다.
 - **Q2. append 가 새 snapshot 을 돌려줄지.** 지금 append 는 cursor 만 돌려주고, 호출자가 content 를 붙여 snapshot 을 만든다. Fs_compat 가 `{ content; cursor }` 를 같이 돌려주면 cursor 와 content 의 짝이 어긋날 수 없다. 대신 at-snapshot append 를 부르는 곳의 반환 타입이 모두 바뀐다.
+  - 정함(운영자, 12-08): append 가 `{ content; cursor }` 를 같이 돌려준다. 층 2 가 호출처를 옮길 때 같이 바꾼다.

@@ -66,7 +66,7 @@ status: reference
 - `GET /api/v1/memory/world`, `GET /api/v1/memory/diff`, `GET /api/v1/keepers/<name>/memory-facts`, `GET /api/v1/dashboard/keeper-memory-health`
   - world memory graph/claims (with typed `edges` and Pele compound clusters), temporal memory diffs, per-Keeper facts (`merged_from` provenance, `CanAdmin`), and per-Keeper memory health
 - `GET /graphql?query=...` (`Query.planning`, `Query.goals`), `GET /api/v1/candle/ledger`
-  - planning + goal tree and fleet Candle ledger
+  - planning + goals GraphQL reads and fleet Candle ledger
 - `GET /api/v1/repositories`, `GET /api/v1/ide/repository-activity`
   - workspace repository registry and repository write activity
 - `GET /api/v1/infra/sandboxes`

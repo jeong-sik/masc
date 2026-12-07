@@ -671,7 +671,7 @@ let test_fusion_workspace_admission () =
 
 
 let test_goal_reads_follow_task_commits () =
-  with_gateway ~make_routes:production (fun ~player:_ ~reader client ->
+  with_gateway ~make_routes:production (fun ~player ~reader client ->
     let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
     let config = Masc.Mcp_server.workspace_config state in
     let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config
@@ -691,6 +691,9 @@ let test_goal_reads_follow_task_commits () =
       Uri.with_query (Uri.of_string "/graphql") [ "query", [ query ] ] |> Uri.to_string in
     let goals_path =
       gql_path "{ goals { ... on GoalsSnapshot { goals { goalId linkedTaskCount linkedTasks { taskId status } } } } }" in
+    let player_code, _, _ =
+      request_with_headers ~token:player ~meth:`GET client goals_path in
+    check int "Player is denied on GraphQL goals read" 403 player_code;
     let planning_path =
       gql_path "{ planning { ... on PlanningSnapshot { taskBacklog { todo cancelled } } } }" in
     let get ?(headers = []) path =

@@ -185,7 +185,15 @@ let test_graphql_goals_compresses_before_capacity_reservation () =
     check (option string) "selected gzip" (Some "gzip") (H2.Headers.get zipped.response.headers "content-encoding");
     let body = read_complete zipped in
     check bool "gzip stream is present" true
-      (String.length body >= 2 && Char.code body.[0] = 0x1f && Char.code body.[1] = 0x8b))
+      (String.length body >= 2 && Char.code body.[0] = 0x1f && Char.code body.[1] = 0x8b);
+    List.iter (fun headers ->
+      let resp = request ~headers client ~port path |> response in
+      check int "repeated accept-encoding lines fit capacity" 200 (H2.Status.to_code resp.response.status);
+      check (option string) "repeated lines combine without re-enabling zstd" (Some "gzip")
+        (H2.Headers.get resp.response.headers "content-encoding");
+      ignore (read_complete resp))
+      [ [ "accept-encoding", "zstd;q=0"; "accept-encoding", "*;q=1" ]
+      ; [ "accept-encoding", "*;q=1"; "accept-encoding", "zstd;q=0" ] ])
 
 let test_listener_shares_capacity mode () =
   let released,release=Eio.Promise.create () in

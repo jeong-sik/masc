@@ -1,6 +1,6 @@
 import type { KeeperGroupName } from '../lib/keeper-group'
 import type { KeeperActivationMode } from '../lib/keeper-activation-mode'
-import type { StopCause } from './core'
+import type { StopCause, TrustDisposition } from './core'
 import type { PendingConfirmSummary } from './gate'
 
 // --- Dashboard projection responses ---
@@ -427,6 +427,74 @@ export interface DashboardExecutionResponse {
   task_counts?: unknown
   messages?: unknown[]
   keepers?: unknown[]
+}
+
+export interface GoalKeeperTrustLatestEvent {
+  kind: string
+  ts: string
+  ts_unix?: number | null
+  keeper_turn_id?: number | null
+  task_id?: string | null
+  goal_ids?: string[]
+  title: string
+  summary: string
+  severity: 'ok' | 'warn' | 'bad' | string
+  next_human_action?: string | null
+  // OTel/Jaeger trace id of the causal event (keeper_runtime_trust_timeline.ml),
+  // for deep-linking the latest event to its distributed trace.
+  trace_id?: string | null
+}
+
+export interface GoalKeeperTrustApprovalState {
+  state?: string | null
+  summary?: string | null
+  pending_count?: number | null
+  pending_first?: {
+    id?: string | null
+    tool_name?: string | null
+    task_id?: string | null
+    blocker_class?: string | null
+  } | null
+  // ISO8601 timestamp of the last approval-audit event
+  // (keeper_runtime_trust_snapshot.ml) — when the approval state last changed,
+  // not derivable from `state` alone.
+  latest_event_at?: string | null
+}
+
+export interface GoalKeeperTrustExecutionSummary {
+  provider_attempt_count?: number | null
+  provider_fallback_applied?: boolean | null
+  provider_selected_model?: string | null
+  runtime_outcome?: string | null
+  sandbox_summary?: string | null
+  sandbox_root?: string | null
+  completion_observation_summary?: string | null
+  latest_receipt_at?: string | null
+}
+
+export interface GoalKeeperTrustTerminalReason {
+  code?: string | null
+  source?: string | null
+  severity?: 'ok' | 'warn' | 'bad' | string | null
+  summary?: string | null
+  next_action?: string | null
+}
+
+export interface GoalKeeperTrustSummary {
+  snapshot_status?: string | null
+  snapshot_error?: string | null
+  disposition?: TrustDisposition | null
+  disposition_reason?: string | null
+  operator_disposition?: string | null
+  operator_disposition_reason?: string | null
+  needs_attention?: boolean | null
+  attention_reason?: string | null
+  next_human_action?: string | null
+  approval_state?: GoalKeeperTrustApprovalState | null
+  execution_summary?: GoalKeeperTrustExecutionSummary | null
+  latest_terminal_reason?: GoalKeeperTrustTerminalReason | null
+  latest_next_action?: string | null
+  latest_causal_event?: GoalKeeperTrustLatestEvent | null
 }
 
 export interface ServerStatus {

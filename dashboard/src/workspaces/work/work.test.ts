@@ -775,6 +775,18 @@ describe('workspaces/work', () => {
       expect(container.textContent).toContain('Read once')
     })
 
+    it('says an answer that breaks the schema cannot be read, and stays up', async () => {
+      // The schema makes `goals` non-null.
+      goalsReply = () => jsonResponse({ data: { goals: null } })
+      openTab()
+      await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('목표 목록 조회 불가'))
+
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
+      pressReread()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+    })
+
     it('waits for the read of the reopening when the store was left without this tab\'s fields', async () => {
       openTab()
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))

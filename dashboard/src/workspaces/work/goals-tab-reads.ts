@@ -140,9 +140,15 @@ export function goalsAnswerWithoutListError(answer: GoalsAnswerWithoutList): Api
     }
     case 'ApprovalQueueUnavailable':
       return unreadableGoalsAnswer('approval_queue_unavailable', `${answer.title}: ${answer.operatorDetail}`)
-    // A member this build does not know. Its run-time name is not '%other'.
-    default:
-      return unreadableGoalsAnswer('invalid_goals_union', '응답에서 목표 목록을 확인할 수 없습니다.')
+    // A member this build does not know. For the compiler only '%other' is
+    // left here, so a member the query names later needs a case above; at run
+    // time the value is that member's own name.
+    default: {
+      const unnamedMember: '%other' = answer.__typename
+      return unreadableGoalsAnswer('invalid_goals_union', '응답에서 목표 목록을 확인할 수 없습니다.', {
+        typename: unnamedMember,
+      })
+    }
   }
 }
 

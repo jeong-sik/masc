@@ -428,8 +428,10 @@ const goalsTabGoalsQuery = graphql`
 
 /** The answer in the Relay store, as the list this tab shows. */
 function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError> {
-  if (!goalsAnswerHoldsList(answer)) return err(goalsAnswerWithoutListError(answer))
+  // The schema makes the answer non-null. One that breaks it is caught below
+  // and said to be unreadable, as any other answer this tab cannot map.
   try {
+    if (!goalsAnswerHoldsList(answer)) return err(goalsAnswerWithoutListError(answer))
     switch (answer.__typename) {
       case 'GoalTaskLinksUnavailable': {
         const goals = answer.goals.map((ref) =>

@@ -703,6 +703,14 @@ export interface LaneAddonDeclaration {
   readonly title: string | null
   /** The package's `ui_category`, which the Add-on menu groups by; null when the package declares none and the server omits it. */
   readonly ui_category: string | null
+  /** Declared run bundle (`#57822`); omitted by legacy fixtures. */
+  readonly run_id?: string
+  /** Declared package summary (`#57822`); omitted by legacy fixtures. */
+  readonly package?: LaneAddonInstanceRow['package']
+  /** Resolved read visibility (`#57822`), or `null` when upstream producer is unresolved / outside read access. */
+  readonly visibility?: unknown
+  /** Full binding for admins, sanitized connection-only `{ sources, records? }` projection for non-admins, or `null` when unparsable (`#57822`). */
+  readonly binding?: unknown
 }
 
 export interface LaneAddonConfiguration {

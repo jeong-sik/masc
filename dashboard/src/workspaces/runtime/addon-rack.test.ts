@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { decodeWiring, effectsOf, modulesOf, rackOf, runMoveOf, type Rack, type RackModule } from './addon-rack'
+import { decodeLaneAddonConfiguration } from './addon-configuration'
+import { decodeDeclarationWiring, decodeWiring, effectsOf, modulesOf, rackOf, runMoveOf, type Rack, type RackModule } from './addon-rack'
 import type { LaneAddonApplication, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
 const dir = '/w/.masc/config/lane-addons'
@@ -446,5 +447,205 @@ describe('runMoveOf', () => {
     ), [])
     expect(rack.cables.flatMap((cable) => (cable.kind === 'lane_output' ? [cable.state] : []))).toEqual(['connected', 'producer_missing', 'visibility_refused'])
     expect(runMoveOf(find(rack, 'own'), 'r2', rack, null)).toMatchObject({ inputsLost: [], inputsGained: [], readersLost: [], readersGained: [], unknown: [] })
+  })
+})
+
+describe('worker-less declared module placement and wiring (#57822)', () => {
+  const pkgSummary = (over: Partial<NonNullable<LaneAddonInstanceRow['package']>> = {}): NonNullable<LaneAddonInstanceRow['package']> => ({
+    outputs: { report: { kind: 'json' } },
+    exported_tools: ['summarize'],
+    contributions: ['derive'],
+    refresh_policy: 'source_changes',
+    model_access: 'disabled',
+    ...over,
+  })
+
+  it('places worker-less admin declarations into shared/solo runs and draws lane_output, source, and record cables', () => {
+    const config = decodeLaneAddonConfiguration({
+      directory: dir,
+      complete: true,
+      issues: [],
+      declarations: [
+        {
+          id: 'producer',
+          source_path: `${dir}/producer.toml`,
+          enabled: false,
+          instance_id: null,
+          source_revision: 's-prod',
+          desired_revision: 'r-prod',
+          title: 'Producer Title',
+          run_id: 'bundle-a',
+          package: pkgSummary({ outputs: { feed: {} }, exported_tools: [], contributions: ['observe'] }),
+          visibility: { kind: 'shared' },
+          binding: { sources: [{ source_id: 'snap', kind: 'snapshot_file', path: '/secret/snap.json' }] },
+          application: { kind: 'inactive' },
+        },
+        {
+          id: 'consumer',
+          source_path: `${dir}/consumer.toml`,
+          enabled: false,
+          instance_id: null,
+          source_revision: 's-cons',
+          desired_revision: 'r-cons',
+          title: 'Consumer Title',
+          run_id: 'bundle-a',
+          package: pkgSummary(),
+          visibility: { kind: 'operator' },
+          binding: {
+            sources: [
+              { source_id: 'from-prod', kind: 'lane_output', installation_id: 'producer', output_id: 'feed', selection: 'latest_completed' },
+              { source_id: 'doc', kind: 'browser_document', installation_id: 'br', lane: 'live', client_id: 'c1', tab_id: 1 },
+            ],
+            records: [
+              { source_id: 'board-read', kind: 'board', visibilities: ['public'] },
+              { source_id: 'repo-read', kind: 'repository', repository_id: 'masc', paths: ['lib/'] },
+            ],
+          },
+          application: { kind: 'inactive' },
+        },
+        {
+          id: 'solo-decl',
+          source_path: `${dir}/solo-decl.toml`,
+          enabled: false,
+          instance_id: null,
+          source_revision: 's-solo',
+          desired_revision: 'r-solo',
+          title: 'Solo',
+          run_id: 'bundle-solo',
+          package: pkgSummary(),
+          visibility: { kind: 'shared' },
+          binding: { sources: [] },
+          application: { kind: 'inactive' },
+        },
+      ],
+    }, 'GET /api/v1/lane-addons')!
+
+    const built = rackOf({ configuration: config, instances: [], rows: [], coverage: [] }, [])
+    expect(built.shared).toHaveLength(1)
+    expect(built.shared[0]?.runId).toBe('bundle-a')
+    expect(built.shared[0]?.modules.map((m) => m.id)).toEqual(['producer', 'consumer'])
+    expect(built.solo.map((m) => m.id)).toEqual(['solo-decl'])
+    expect(built.unplaced).toEqual([])
+    expect(find(built, 'producer').title).toBe('Producer Title')
+    expect(built.cables).toEqual([
+      { kind: 'source', toModuleId: 'producer', sourceId: 'snap', source: 'snapshot_file' },
+      { kind: 'lane_output', toModuleId: 'consumer', sourceId: 'from-prod', installationId: 'producer', outputId: 'feed', fromModuleId: 'producer', state: 'producer_stopped' },
+      { kind: 'source', toModuleId: 'consumer', sourceId: 'doc', source: 'browser_document' },
+      { kind: 'record', toModuleId: 'consumer', sourceId: 'board-read', record: 'board' },
+      { kind: 'record', toModuleId: 'consumer', sourceId: 'repo-read', record: 'repository' },
+    ])
+  })
+
+  it('places and wires non-admin sanitized connection-only binding projections identically', () => {
+    const built = rackOf(payload([
+      declaration('up', {
+        run_id: 'r1',
+        package: pkgSummary({ outputs: { out: {} }, exported_tools: [] }),
+        visibility: { kind: 'keeper', keeper: 'k1' },
+        binding: { sources: [{ source_id: 'f', kind: 'fusion_run' }] },
+      }),
+      declaration('down', {
+        run_id: 'r1',
+        package: pkgSummary(),
+        visibility: { kind: 'keeper', keeper: 'k1' },
+        binding: {
+          sources: [
+            { source_id: 'all', kind: 'lane_output', installation_id: 'up' },
+            { source_id: 'port', kind: 'lane_output', installation_id: 'up', output_id: 'out' },
+            { source_id: 'msx', kind: 'msx_capture' },
+            { source_id: 'dos', kind: 'dos_capture' },
+            { source_id: 'br', kind: 'browser_document', installation_id: 'ego' },
+          ],
+          records: [{ source_id: 'w', kind: 'wiki' }, { source_id: 'p', kind: 'github_pulls' }],
+        },
+      }),
+    ], []), [])
+
+    expect(built.shared[0]?.modules.map((m) => m.id)).toEqual(['up', 'down'])
+    expect(built.cables).toEqual([
+      { kind: 'source', toModuleId: 'up', sourceId: 'f', source: 'fusion_run' },
+      { kind: 'lane_output', toModuleId: 'down', sourceId: 'all', installationId: 'up', outputId: null, fromModuleId: 'up', state: 'producer_stopped' },
+      { kind: 'lane_output', toModuleId: 'down', sourceId: 'port', installationId: 'up', outputId: 'out', fromModuleId: 'up', state: 'producer_stopped' },
+      { kind: 'source', toModuleId: 'down', sourceId: 'msx', source: 'msx_capture' },
+      { kind: 'source', toModuleId: 'down', sourceId: 'dos', source: 'dos_capture' },
+      { kind: 'source', toModuleId: 'down', sourceId: 'br', source: 'browser_document' },
+      { kind: 'record', toModuleId: 'down', sourceId: 'w', record: 'wiki' },
+      { kind: 'record', toModuleId: 'down', sourceId: 'p', record: 'github_pulls' },
+    ])
+  })
+
+  it('handles visibility: null honestly without throwing or falsely claiming visibility_refused', () => {
+    const built = rackOf(payload([
+      declaration('priv-up', { instance_id: 'i-up' }),
+      declaration('pending', {
+        run_id: 'r1',
+        package: pkgSummary({ exported_tools: ['t1'] }),
+        visibility: null,
+        binding: { sources: [{ source_id: 'w', kind: 'lane_output', installation_id: 'priv-up', output_id: 'screen' }] },
+      }),
+    ], [worker({ instanceId: 'i-up', declarationId: 'priv-up', run: 'r1', visibility: { kind: 'operator' } })]), [])
+
+    const pending = find(built, 'pending')
+    expect(pending.runId).toBe('r1')
+    expect(pending.wiring?.ok).toBe(true)
+    if (pending.wiring?.ok) expect(pending.wiring.value.visibility).toBeNull()
+    expect(built.cables).toEqual([
+      { kind: 'lane_output', toModuleId: 'pending', sourceId: 'w', installationId: 'priv-up', outputId: 'screen', fromModuleId: 'priv-up', state: 'connected' },
+    ])
+    expect(effectsOf(pending, built)).toContainEqual({ kind: 'tools_offered', count: 1, readers: 'unknown', clashing: [] })
+  })
+
+  it('fails closed on binding: null or unknown non-null visibility, keeps omitted fields unplaced, and prefers live worker record', () => {
+    const broken = declaration('broken', {
+      run_id: 'r1',
+      package: pkgSummary(),
+      visibility: { kind: 'shared' },
+      binding: null,
+    })
+    const brokenWiring = decodeDeclarationWiring(broken)
+    expect(brokenWiring).toEqual({ ok: false, error: 'binding is null' })
+
+    const unknownVis = declaration('bad-vis', {
+      run_id: 'r1',
+      package: pkgSummary(),
+      visibility: { kind: 'future_scope' },
+      binding: { sources: [] },
+    })
+    expect(decodeDeclarationWiring(unknownVis)?.ok).toBe(false)
+
+    const legacy = declaration('legacy')
+    expect(decodeDeclarationWiring(legacy)).toBeNull()
+
+    const liveOverDecl = declaration('live-mod', {
+      instance_id: 'i-live',
+      run_id: 'decl-run',
+      package: pkgSummary({ outputs: { decl_port: {} } }),
+      visibility: { kind: 'operator' },
+      binding: { sources: [] },
+    })
+    const built = rackOf(payload(
+      [broken, legacy, liveOverDecl],
+      [worker({ instanceId: 'i-live', declarationId: 'live-mod', run: 'worker-run', visibility: { kind: 'shared' } })],
+    ), [])
+
+    expect(find(built, 'broken').runId).toBe('r1')
+    expect(find(built, 'broken').wiring?.ok).toBe(false)
+    expect(built.unplaced.map((m) => m.id)).toEqual(['legacy'])
+    expect(find(built, 'live-mod').runId).toBe('worker-run')
+    const liveWiring = find(built, 'live-mod').wiring
+    expect(liveWiring?.ok && liveWiring.value.outputs).toEqual(['screen'])
+    expect(liveWiring?.ok && liveWiring.value.visibility).toEqual({ kind: 'shared' })
+  })
+
+  it('rejects non-object declaration package in decodeLaneAddonConfiguration', () => {
+    expect(() => decodeLaneAddonConfiguration({
+      directory: dir,
+      complete: true,
+      issues: [],
+      declarations: [{
+        id: 'bad', source_path: `${dir}/bad.toml`, enabled: true, instance_id: null,
+        application: { kind: 'inactive' }, package: 'not-an-object',
+      }],
+    }, 'GET /api/v1/lane-addons')).toThrow(/package/)
   })
 })

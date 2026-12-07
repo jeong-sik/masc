@@ -148,7 +148,11 @@ export function inputCandidatesOf(installationId: string | null, runId: string, 
     if (!module.live || module.lamp !== 'on' || module.wiring === null || !module.wiring.ok) continue
     const producerVisibility = module.wiring.value.visibility
     for (const outputId of [null, ...module.wiring.value.outputs]) {
-      const candidate: InputCandidate = { installationId: producer, outputId, producerVisibility }
+      const candidate: InputCandidate = {
+        installationId: producer,
+        outputId,
+        ...(producerVisibility === null ? {} : { producerVisibility }),
+      }
       // Two records under one installation id offer the same outputs once.
       if (!offered.has(candidateKey(candidate))) offered.set(candidateKey(candidate), candidate)
     }

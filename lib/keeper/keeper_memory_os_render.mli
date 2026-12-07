@@ -121,38 +121,41 @@ val notify_molt_if_recommended :
     invoke this ONLY after all Memory OS locks have unwound. *)
 
 (** A Recall sentence kept under [config/prompts], as one reading of the
-    prompt registry found it. *)
+    prompt registry found it: wording that renders with the variables its line
+    supplies, or the reason there is none. *)
 type resolved_fragment
 
-(** Reads the registry once. An exception from the registry becomes the
-    reading's error; only cancellation is raised. *)
-val resolve_fragment : string -> resolved_fragment
+(** Reads the registry once and decides the reading against [variables], the
+    names every line from it will supply. The reading holds no wording when
+    the registry raises (only cancellation is raised further), has no text for
+    the key, leaves out one of [required_variables], or names a variable
+    outside [variables]. *)
+val resolve_fragment
+  :  ?required_variables:string list
+  -> variables:string list
+  -> string
+  -> resolved_fragment
 
-(** What the reading found: the effective template, or why it could not be
-    read. Two readings of one fragment with the same identity render the same
-    text for the same values and required variables. The key is not part of
-    the identity. *)
+(** What the reading found: the wording, or the reason there is none. Two
+    readings of one fragment with the same identity give the same line for the
+    same values. The key is not part of the identity. *)
 val fragment_identity : resolved_fragment -> string
 
-(** The line for these values: [Ok] with the rendered text, or [Error] with
-    the failure line. When the fragment could not be read, does not render, or
-    leaves out one of [required_variables], the failure line holds the key,
-    the reason and each [name=value] of the values. Logs nothing, for a caller
+(** The line for these values, which name the variables the reading was
+    decided against: [Ok] with the rendered text, or [Error] with the failure
+    line. The failure line of a reading without wording holds the key, the
+    reason and each [name=value] of the values. Logs nothing, for a caller
     that renders a line only to measure it. *)
 val resolved_fragment_line
-  :  ?required_variables:string list
-  -> resolved_fragment
+  :  resolved_fragment
   -> (string * string) list
   -> (string, string) result
 
 (** The line that goes to the keeper: {!resolved_fragment_line} with either
     result as text. A failure line is the result as it is, and a warning is
     logged. *)
-val render_resolved_fragment
-  :  ?required_variables:string list
-  -> resolved_fragment
-  -> (string * string) list
-  -> string
+val render_resolved_fragment : resolved_fragment -> (string * string) list -> string
 
-(** [fragment key vars] is {!render_resolved_fragment} over a new reading. *)
+(** [fragment key vars] is {!render_resolved_fragment} over a new reading
+    decided against the names in [vars]. *)
 val fragment : string -> (string * string) list -> string

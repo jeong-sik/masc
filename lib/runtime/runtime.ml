@@ -136,15 +136,16 @@ let exact_lane_cli_slot_references
    to nothing; this is the other half of what [Keeper_lane_cli_oneshot.run]
    requires before it will dispatch a cli_slots id: an official client
    ([Fusion_official_client.is_official_client] /
-   [Runtime_execution.checkpoint_owner]) that can hold its answer to the
-   output schema every call hands it
-   ([Runtime_schema.api_format_output_schema_channel]). It is reported as its
+   [Runtime_execution.checkpoint_owner]). A client without an output-schema
+   channel ([Runtime_schema.api_format_output_schema_channel]) is not refused:
+   the runner puts the schema in the prompt and parses the returned text
+   strictly, so a reply that is not the asked JSON fails that slot like any
+   other. It is reported as its
    own case rather than folded into [Reference_unresolved]: the id is not
    missing, so "not found among N runtimes" would misdescribe it the same way
    the run-time message this closes ("is not an official-client runtime",
    conflating unknown and wrong-kind) misdescribed an unknown id.
-   A resolved official client lacking the schema channel is equally invalid
-   in [slots]. Other [slots] targets remain owned by the catalog path.
+   Other [slots] targets remain owned by the catalog path.
    A [cli_slots] official client must also declare [max-concurrent] on its
    binding: every call starts a client process here and no provider stops an
    overflow, so the lane counts its seats (RFC exact-request-waits-only-for-a-seat
@@ -168,20 +169,13 @@ let exact_lane_cli_slot_gaps
                ; reason
                }
            in
-           (match
-              ( Runtime_execution.checkpoint_owner r.execution
-              , Runtime_schema.api_format_output_schema_channel
-                  r.provider.Runtime_schema.api_format )
-            with
-            | Runtime_execution.Official_client, Runtime_schema.Holds_output_schema ->
+           (match Runtime_execution.checkpoint_owner r.execution with
+            | Runtime_execution.Official_client ->
               (match cli_slot, r.binding.Runtime_schema.max_concurrent with
                | true, None -> gap Seats_undeclared
                | true, Some (_ : int) | false, (Some _ | None) -> None)
-            | Runtime_execution.Official_client, Runtime_schema.No_output_schema_channel ->
-              gap Client_without_output_schema
-            | ( Runtime_execution.Masc_agent_core
-              , (Runtime_schema.Holds_output_schema | Runtime_schema.No_output_schema_channel) )
-              -> if cli_slot then gap Not_an_official_client else None)
+            | Runtime_execution.Masc_agent_core ->
+              if cli_slot then gap Not_an_official_client else None)
        in
        List.filter_map (check_slot ~cli_slot:true) lane.cli_slot_ids
        @ List.filter_map (check_slot ~cli_slot:false) lane.slot_ids)
@@ -3821,7 +3815,7 @@ let set_runtime_default ?runtime_config_path ~runtime_id () =
 ;;
 
 let exact_slot_list_key_of_api_format api_format =
-  Option.map Lane_edit.exact_slot_list_key (Lane_edit.exact_slot_list_admitting api_format)
+  Lane_edit.exact_slot_list_key (Lane_edit.exact_slot_list_for api_format)
 ;;
 
 (* The text with the first-run runtime selected: [[runtime]].default, the
@@ -3858,19 +3852,16 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
         (Ok ()) candidate_ids
     in
     let slots, cli_slots =
-      match Lane_edit.exact_slot_list_admitting runtime.provider.api_format with
-      | Some Lane_edit.Catalog_slots -> [ runtime_id ], []
+      match Lane_edit.exact_slot_list_for runtime.provider.api_format with
+      | Lane_edit.Catalog_slots -> [ runtime_id ], []
       (* A cli slot runs within the seats its binding declares, and only the
          operator knows how many client processes the account takes, so an
          official client whose binding declares no [max-concurrent] becomes
          the default without being written into any slot, as below. *)
-      | Some Lane_edit.Cli_slots ->
+      | Lane_edit.Cli_slots ->
         (match runtime.binding.Runtime_schema.max_concurrent with
          | Some (_ : int) -> [], [ runtime_id ]
          | None -> [], [])
-      (* A client with no output-schema channel becomes the
-         default and its lane without being written into any slot. *)
-      | None -> [], []
     in
     let* next =
       update_runtime_scalar_text content ~key:"default" ~runtime_id:(Some runtime_id)

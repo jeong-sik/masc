@@ -4509,6 +4509,50 @@ let test_a_cli_slot_whose_binding_declares_seats_loads () =
   | Ok _ -> ()
 ;;
 
+let acp_client_bindings =
+  {|[providers.muse_acp]
+protocol = "acp"
+driver = "muse_code"
+command = "/usr/bin/true"
+args = ["acp"]
+
+[models.ember]
+api-name = "muse-ember-1.0"
+max-context = 400000
+
+[muse_acp.ember]
+max-concurrent = 2
+|}
+;;
+
+(* An ACP client has no output-schema channel. The CLI runner puts the schema
+   in the prompt and parses the reply strictly, so the client stands in an
+   exact lane's cli_slots like any official client whose binding declares
+   seats, and the lane editor writes it there. *)
+let test_an_acp_client_with_declared_seats_is_a_cli_slot () =
+  let config =
+    String.concat
+      "\n\n"
+      [ String.trim runtime_config
+      ; String.trim acp_client_bindings
+      ; "[runtime.exact_output_lanes.librarian_exact]\ncli_slots = [\"muse_acp.ember\"]"
+      ]
+  in
+  (match load_lane_config config with
+   | Error msg -> Alcotest.failf "an ACP cli slot with declared seats must load: %s" msg
+   | Ok _ -> ());
+  with_official_client_runtime_file
+    ~lane:(String.trim acp_client_bindings
+           ^ "\n\n[runtime.exact_output_lanes.board_attention_exact]\nslots = [\"catalog.only\"]")
+    (fun path ->
+       Runtime.append_exact_output_lane_slot ~runtime_config_path:path
+         ~lane:Runtime.Board_attention ~slot:"muse_acp.ember" ()
+       |> lane_write_ok "append an ACP client";
+       Alcotest.(check (list string)) "the ACP client is a CLI slot"
+         [ "muse_acp.ember" ]
+         (exact_lane_cli_slots path "board_attention_exact"))
+;;
+
 (* One official client account runs its client processes under one number,
    so its runtimes declare the same [max-concurrent] (RFC
    exact-lane-walks-one-slot-list section 3.6). Two numbers on one account
@@ -5056,6 +5100,9 @@ let () =
         ; Alcotest.test_case
             "a cli slot whose binding declares seats loads" `Quick
             test_a_cli_slot_whose_binding_declares_seats_loads
+        ; Alcotest.test_case
+            "an ACP client with declared seats is a cli slot" `Quick
+            test_an_acp_client_with_declared_seats_is_a_cli_slot
         ; Alcotest.test_case
             "official client runtimes of one account declaring two numbers are refused"
             `Quick

@@ -7,20 +7,15 @@ let exact_slot_list_key = function
   | Catalog_slots -> "slots"
   | Cli_slots -> "cli_slots"
 
-let exact_slot_list_admitting api_format =
-  match Runtime_schema.api_format_output_schema_channel api_format with
-  | Runtime_schema.No_output_schema_channel -> None
-  | Runtime_schema.Holds_output_schema ->
-    Some
-      (match api_format with
-       | Runtime_schema.Codex_app_server_runtime
-       | Runtime_schema.Claude_code_runtime
-       | Runtime_schema.Acp_runtime -> Cli_slots
-       | Runtime_schema.Messages_api
-       | Runtime_schema.Chat_completions_api
-       | Runtime_schema.Ollama_api
-       | Runtime_schema.Gemini_api
-       | Runtime_schema.Vertex_gemini_api -> Catalog_slots)
+let exact_slot_list_for = function
+  | Runtime_schema.Codex_app_server_runtime
+  | Runtime_schema.Claude_code_runtime
+  | Runtime_schema.Acp_runtime -> Cli_slots
+  | Runtime_schema.Messages_api
+  | Runtime_schema.Chat_completions_api
+  | Runtime_schema.Ollama_api
+  | Runtime_schema.Gemini_api
+  | Runtime_schema.Vertex_gemini_api -> Catalog_slots
 
 type exact_slot_move = Move_slot_up | Move_slot_down | Move_slot_first
 type table_operation = Rename_table | Remove_table
@@ -37,7 +32,6 @@ type error =
   | Exact_lane_unaddressable of Standalone_lane.t
   | Slot_already_declared of { lane_id : string; slot : string; list : exact_slot_list }
   | Slot_requires_cli of { lane_id : string; slot : string }
-  | Slot_has_no_schema_channel of { lane_id : string; slot : string }
   | Slot_absent of { lane_id : string; slot : string; declared : string list }
   | Last_slot of { lane_id : string; slot : string }
   | Slot_at_boundary of { lane_id : string; slot : string; move : exact_slot_move }
@@ -74,11 +68,6 @@ let error_to_string = function
       (match list with Catalog_slots -> "" | Cli_slots -> "CLI ") lane_id
   | Slot_requires_cli { lane_id; slot } ->
     Printf.sprintf "%s is an official client, so it can only be a CLI slot of %s"
-      slot lane_id
-  | Slot_has_no_schema_channel { lane_id; slot } ->
-    Printf.sprintf
-      "%s has no output-schema channel, and every exact-output call hands its client \
-       a JSON Schema to answer to, so %s cannot list it"
       slot lane_id
   | Slot_absent { lane_id; slot; declared } ->
     Printf.sprintf "%s is not a slot of %s; the lane declares %s" slot lane_id
@@ -243,11 +232,11 @@ let exact_slot_list_of_new_slot (config : Runtime_schema.config) slot =
   match List.find_opt
       (fun (binding : Runtime_schema.binding) -> String.equal (Runtime_schema.binding_key binding) slot)
       config.bindings with
-  | None -> Some Catalog_slots
+  | None -> Catalog_slots
   | Some binding ->
     (match Runtime_schema.provider_of_id config binding.provider_id with
-     | None -> Some Catalog_slots
-     | Some provider -> exact_slot_list_admitting provider.api_format)
+     | None -> Catalog_slots
+     | Some provider -> exact_slot_list_for provider.api_format)
 
 let write_exact_slots ~content ~lane ~list ~values =
   Toml_line_editor.edit_table_multiline_array content
@@ -263,9 +252,8 @@ let plan_set_exact_slots ~content config ~lane ~slots =
   | None ->
     let refusal slot =
       match exact_slot_list_of_new_slot config slot with
-      | Some Catalog_slots -> None
-      | Some Cli_slots -> Some (Slot_requires_cli { lane_id; slot })
-      | None -> Some (Slot_has_no_schema_channel { lane_id; slot })
+      | Catalog_slots -> None
+      | Cli_slots -> Some (Slot_requires_cli { lane_id; slot })
     in
     (match List.find_map refusal slots with
      | Some error -> Error error
@@ -281,10 +269,9 @@ let plan_append_exact_slot ~content config ~lane ~slot =
   then Error (Slot_already_declared { lane_id; slot; list = Cli_slots })
   else
     match exact_slot_list_of_new_slot config slot with
-    | None -> Error (Slot_has_no_schema_channel { lane_id; slot })
-    | Some Catalog_slots ->
+    | Catalog_slots ->
       write_exact_slots ~content ~lane ~list:Catalog_slots ~values:(slots @ [ slot ])
-    | Some Cli_slots ->
+    | Cli_slots ->
       write_exact_slots ~content ~lane ~list:Cli_slots ~values:(cli_slots @ [ slot ])
 
 (* Locate and edit only the containing declared list. Keeping the other list
@@ -338,26 +325,22 @@ let plan_replace_exact_slot ~content config ~lane ~slot ~replacement =
   let current = Option.bind (exact_lane_decl config lane) (fun decl ->
     if List.mem slot decl.slot_ids then Some Catalog_slots
     else if List.mem slot decl.cli_slot_ids then Some Cli_slots else None) in
-  (* Transport/schema refusal precedes table addressability and duplicate
-     checks, including when the named original slot is absent. *)
   match current, exact_slot_list_of_new_slot config replacement with
-  | (Some (Catalog_slots | Cli_slots) | None), None ->
-    Error (Slot_has_no_schema_channel { lane_id = Standalone_lane.to_id lane; slot = replacement })
-  | Some Catalog_slots, Some Catalog_slots
-  | Some Cli_slots, Some Cli_slots ->
+  | Some Catalog_slots, Catalog_slots
+  | Some Cli_slots, Cli_slots ->
     with_declared_exact_slots ~content config ~lane ~slot
       (fun ~lane_id:_ ~slots ~other ~position ->
          if List.mem replacement (slots @ other)
          then Error (Replacement_already_declared replacement)
          else Ok (List.mapi (fun index declared ->
            if index = position then replacement else declared) slots))
-  | None, Some (Catalog_slots | Cli_slots) ->
+  | None, (Catalog_slots | Cli_slots) ->
     (* Preserve table-addressability / [Slot_absent] errors instead of
        misreporting an absent original slot as [Replacement_changes_group]. *)
     with_declared_exact_slots ~content config ~lane ~slot
       (fun ~lane_id:_ ~slots ~other:_ ~position:_ -> Ok slots)
-  | Some Catalog_slots, Some Cli_slots
-  | Some Cli_slots, Some Catalog_slots ->
+  | Some Catalog_slots, Cli_slots
+  | Some Cli_slots, Catalog_slots ->
     Error Replacement_changes_group
 
 let plan ~content config = function

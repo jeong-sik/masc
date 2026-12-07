@@ -244,7 +244,7 @@ let runtime_resolution_json ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
           (match rt.execution with
            | Runtime_execution.Agent_core _ -> rt.binding.max_concurrent
            | Codex_app_server _ | Claude_code _ | Acp _ -> None) )
-    ; "exact_slot_group", string_opt_json exact_slot_group
+    ; "exact_slot_group", `String exact_slot_group
       (* An exact HTTP slot on this runtime would be refused on save: its
          provider declares no exact-body-timeout-s (rule 3, #38779). The
          lane pickers read this instead of discovering it from the 400. *)

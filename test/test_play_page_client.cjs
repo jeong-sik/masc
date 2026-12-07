@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
+const zlib = require('node:zlib');
 const { createSseParser, isSseResponse } = require('../dashboard/src/lib/sse-wire.mjs');
 
 const source = fs.readFileSync(path.join(__dirname,
@@ -11,12 +12,74 @@ const source = fs.readFileSync(path.join(__dirname,
 const script = source.match(/let page_script =\s*\{play\|([\s\S]*?)<\/script>/)?.[1];
 assert.ok(script, 'the script served by /play exists');
 
+// Frames are PNGs (#49804): eight-bit RGB, one filter-None row per scanline,
+// the layout the server's encoder writes.
+// https://www.w3.org/TR/png-3/#5PNG-file-signature
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const CRC_TABLE = Array.from({ length:256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = bytes => {
+  let c = 0xffffffff;
+  for (const byte of bytes) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+const pngChunk = (kind, data) => {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(kind, 4, 'latin1');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, crc]);
+};
+function pngOf(width, height, rgb) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; header[9] = 2;
+  const rows = [];
+  for (let row = 0; row < height; row += 1)
+    rows.push(Buffer.from([0]), Buffer.from(rgb.slice(row * width * 3, (row + 1) * width * 3)));
+  return Buffer.concat([PNG_SIGNATURE, pngChunk('IHDR', header),
+    pngChunk('IDAT', zlib.deflateSync(Buffer.concat(rows))), pngChunk('IEND', Buffer.alloc(0))]).toString('base64');
+}
+// What the browser's createImageBitmap does for the page: only an image/png
+// blob is decoded, and its pixels come out as RGBA.
+function decodePng(blob) {
+  if (blob.type !== 'image/png') throw new Error('the frame blob is not announced as image/png');
+  const bytes = Buffer.concat(blob.parts.map(part => Buffer.from(part)));
+  if (!bytes.subarray(0, 8).equals(PNG_SIGNATURE)) throw new Error('not a PNG');
+  let width = 0, height = 0;
+  const data = [];
+  for (let at = 8; at < bytes.length;) {
+    const length = bytes.readUInt32BE(at);
+    const kind = bytes.toString('latin1', at + 4, at + 8);
+    const body = bytes.subarray(at + 8, at + 8 + length);
+    if (kind === 'IHDR') { width = body.readUInt32BE(0); height = body.readUInt32BE(4); }
+    if (kind === 'IDAT') data.push(body);
+    at += 12 + length;
+  }
+  const rows = zlib.inflateSync(Buffer.concat(data));
+  const pixels = [];
+  for (let row = 0; row < height; row += 1)
+    for (let column = 0; column < width; column += 1) {
+      const at = row * (width * 3 + 1) + 1 + column * 3;
+      pixels.push(rows[at], rows[at + 1], rows[at + 2], 255);
+    }
+  return { width, height, pixels, close() {} };
+}
+const RED = pngOf(1, 1, [255, 0, 0]);
+const GREEN = pngOf(1, 1, [0, 255, 0]);
+const BLACK = pngOf(1, 1, [0, 0, 0]);
+
 const activity = [{ at: 1, who: 'operator', action: 'pass minsu' }];
 const seat = { name: 'minsu', connected:true, machine: true, controller: 'minsu', controller_recoverable: false, saves_name: 'game' };
 const roster = { participants: ['minsu', 'operator'] };
 const PARTICIPANTS_PATH = '/api/v1/play/participants';
 const frame = { state: 'changed', change_count: 3, incarnation: 'machine-1',
-  screen: { format: 'rgb8', width: 1, height: 1, rgb_base64: '/wAA' }, activity };
+  screen: { format: 'png', width: 1, height: 1, png_base64: RED }, activity };
 const layout = { saves_name: 'game', buttons: [
   { button: 'BTN_SOUTH', label: '결정', keys: ['return'] },
 ] };
@@ -27,7 +90,7 @@ const gameReply = ({ url }) => response(url === '/api/v1/play/seat' ? seat : url
   : url === PARTICIPANTS_PATH ? roster : frame);
 
 function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamType = 'text/event-stream', roomReply = () => response(emptyRoom),
-  sessionReply = ({ body }) => response({ ok:true, connected:body.connected }) } = {}) {
+  sessionReply = ({ body }) => response({ ok:true, connected:body.connected }), decode = decodePng } = {}) {
   const nodes = new Map();
   function element() {
     let disabled = false;
@@ -66,8 +129,7 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamTy
   get('screen').width = 320;
   get('screen').height = 200;
   get('screen').getContext = () => ({
-    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData: image => rendered.push([...image.data]),
+    drawImage: picture => rendered.push([...picture.pixels]),
     clearRect: () => { clears += 1; },
   });
   const timers = [];
@@ -126,6 +188,8 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamTy
     AbortController,
     requestAnimationFrame() {},
     atob,
+    Blob: class { constructor(parts, options) { this.parts = parts; this.type = options?.type ?? ''; } },
+    createImageBitmap: async blob => decode(blob),
     performance: { now: () => now },
     setTimeout: (callback, delay) => {
       const timer = { callback, delay };
@@ -356,7 +420,7 @@ test('MSX observation uses the same room and never takes the DOS controller', as
 
 test('a late DOS frame cannot repaint the selected MSX view', async () => {
   let finish, oldSignal;
-  const msx = { ...frame, screen:{ ...frame.screen, rgb_base64:'AP8A' } };
+  const msx = { ...frame, screen:{ ...frame.screen, png_base64:GREEN } };
   const page = fixture((request, signal) => {
     if (request.url.includes('dos_capture')) {
       oldSignal = signal;
@@ -375,6 +439,24 @@ test('a late DOS frame cannot repaint the selected MSX view', async () => {
   assert.deepEqual(page.rendered, [[0, 255, 0, 255]], 'the late aborted response does not repaint');
   await page.snapshotChanged();
   assert.equal(page.rendered.length, 2, 'only the replacement poll loop remains');
+});
+
+test('a DOS frame still decoding when the view switches to MSX does not paint over it', async () => {
+  const held = [];
+  const msx = { ...frame, screen:{ ...frame.screen, png_base64:GREEN } };
+  const page = fixture(request => request.url.includes('msx_capture') ? response(msx) : gameReply(request), {
+    decode: blob => held.length === 0
+      ? new Promise(resolve => held.push(() => resolve(decodePng(blob)))) : decodePng(blob),
+  });
+  await page.settle();
+  assert.equal(held.length, 1, 'the DOS frame is still decoding');
+  page.get('machine-view').value = 'msx';
+  page.get('machine-view').handlers.change();
+  await page.settle();
+  assert.deepEqual(page.rendered, [[0, 255, 0, 255]], 'the MSX frame is drawn');
+  held[0]();
+  await page.settle();
+  assert.deepEqual(page.rendered, [[0, 255, 0, 255]], 'the late DOS picture is not drawn');
 });
 
 test('default DOS frames keep updating and can switch machines while seat reads stay pending', async () => {
@@ -721,8 +803,9 @@ test('a failed seat read retries without a new move and restores playable contro
 });
 
 for (const [name, badScreen] of [
-  ['wrong byte count', { ...frame.screen, width: 2 }],
-  ['invalid base64', { ...frame.screen, rgb_base64: '!' }],
+  ['a size its picture does not have', { ...frame.screen, width: 2 }],
+  ['invalid base64', { ...frame.screen, png_base64: '!' }],
+  ['raw rgb8 pixels', { format: 'rgb8', width: 1, height: 1, rgb_base64: '/wAA' }],
 ]) {
   test(`a frame rejected for ${name} is fetched again before acknowledging its mark`, async () => {
     let liveReads = 0;
@@ -822,7 +905,7 @@ test('a malformed frame does not prevent new activity from refreshing the contro
     if (url === '/api/v1/play/seat') return response(corrupt ? { ...seat, controller: 'operator' } : seat);
     if (url === '/api/v1/play/pad') return response(layout);
     return response(corrupt ? { ...frame, change_count: 4,
-      screen: { ...frame.screen, rgb_base64: '!' },
+      screen: { ...frame.screen, png_base64: '!' },
       activity: [{ at: 2, who: 'minsu', action: 'pass operator' }] } : frame);
   });
   await page.settle();
@@ -2562,7 +2645,7 @@ test('a stalled periodic seat read cannot stop live frames or admit stale contro
     if (method === 'POST') return response({ ok: true });
     liveReads += 1;
     return response({ ...frame, change_count: liveReads,
-      screen: { ...frame.screen, rgb_base64: liveReads >= 3 ? 'AAAA' : '/wAA' },
+      screen: { ...frame.screen, png_base64: liveReads >= 3 ? BLACK : RED },
       activity: [{ at: liveReads, who: 'operator', action: 'frame-' + liveReads }] });
   });
   await page.settle();
@@ -3377,14 +3460,14 @@ test('quiet observation retries a settled transient reconnect refusal through a 
   assert.equal(page.idleTimerCount, 0);
 });
 
-for (const failure of ['http', 'schema', 'rgb']) {
+for (const failure of ['http', 'schema', 'png']) {
   test(`a quiet ${failure} frame failure recovers through observation without input effects`, async () => {
     let bad = true;
     const page = fixture(request => {
       if (bad && request.url.startsWith('/api/v1/lane-addons/live')) {
         if (failure === 'http') return response({}, 409);
         if (failure === 'schema') return response({ state:'unexpected' });
-        return response({ ...frame, screen:{ ...frame.screen, rgb_base64:'!' } });
+        return response({ ...frame, screen:{ ...frame.screen, png_base64:'!' } });
       }
       return gameReply(request);
     });

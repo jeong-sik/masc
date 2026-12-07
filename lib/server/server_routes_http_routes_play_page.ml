@@ -1010,33 +1010,38 @@ function pollGamepads() {
 }
 
 // Whether the frame was drawn; a frame that was not says why in the status.
-function draw(screen) {
-  if (!screen || screen.format !== 'rgb8') { setStatus('frame', '이 화면 형식은 아직 그릴 수 없어요'); return false; }
-  try {
-    const raw = atob(screen.rgb_base64);
-    const width = screen.width;
-    const height = screen.height;
-    // An rgb8 frame is width * height pixels of three bytes. A frame that says
-    // otherwise is not drawn, rather than drawn from missing bytes.
-    if (!(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0 && raw.length === width * height * 3)) {
-      setStatus('frame', '화면을 읽지 못했어요 (' + width + 'x' + height + ', ' + raw.length + ' bytes)');
-      return false;
-    }
-    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-    const image = ctx.createImageData(width, height);
-    for (let pixel = 0, source = 0; pixel < width * height; pixel += 1, source += 3) {
-      const target = pixel * 4;
-      image.data[target] = raw.charCodeAt(source);
-      image.data[target + 1] = raw.charCodeAt(source + 1);
-      image.data[target + 2] = raw.charCodeAt(source + 2);
-      image.data[target + 3] = 255;
-    }
-    ctx.putImageData(image, 0, 0);
-    return true;
-  } catch (_) {
-    setStatus('frame', '화면을 읽지 못했어요. 다시 읽고 있어요.');
+// The frame is a PNG and the browser decodes it. Decoding waits, so nothing is
+// painted once current() says this read's view has moved on.
+async function draw(screen, current) {
+  if (!screen || screen.format !== 'png' || typeof screen.png_base64 !== 'string') {
+    setStatus('frame', '이 화면 형식은 아직 그릴 수 없어요');
     return false;
   }
+  let picture;
+  try {
+    const raw = atob(screen.png_base64);
+    const bytes = new Uint8Array(raw.length);
+    for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+    picture = await createImageBitmap(new Blob([bytes], { type:'image/png' }));
+  } catch (_) {
+    if (current()) setStatus('frame', '화면을 읽지 못했어요. 다시 읽고 있어요.');
+    return false;
+  }
+  try {
+    if (!current()) return false;
+    // A picture that is not the size the frame names is not drawn.
+    if (picture.width !== screen.width || picture.height !== screen.height) {
+      setStatus('frame', '화면을 읽지 못했어요 (' + screen.width + 'x' + screen.height
+        + ', 그림 ' + picture.width + 'x' + picture.height + ')');
+      return false;
+    }
+    if (canvas.width !== picture.width || canvas.height !== picture.height) {
+      canvas.width = picture.width;
+      canvas.height = picture.height;
+    }
+    ctx.drawImage(picture, 0, 0);
+    return true;
+  } finally { picture.close(); }
 }
 
 function renderActivity(activity) {
@@ -1248,6 +1253,7 @@ async function readFrame(revision, signal) {
       return;
     }
     let seatAuthorityChanged = false;
+    let drawing = null;
     if (live.state === 'no_machine') {
       since = null;
       if (watched === 'dos') {
@@ -1281,10 +1287,8 @@ async function readFrame(revision, signal) {
           showPad(undefined, []);
         }
       }
-      if (draw(live.screen)) {
-        since = { count: live.change_count, incarnation: live.incarnation };
-        setStatus('frame', '');
-      } else observationReadFailed();
+      // Decoding waits; the seat and activity below do not wait for it.
+      drawing = draw(live.screen, () => !ended && !signal.aborted && revision === viewRevision);
     }
     const activity = live.activity || [];
     renderActivity(activity);
@@ -1299,6 +1303,13 @@ async function readFrame(revision, signal) {
     if (activityChanged || seatAuthorityChanged)
       refreshFrameSeat(revision, signal, activityChanged || seatAuthorityChanged, seatAuthorityChanged);
     if (watched === 'dos') refreshFramePad(revision, signal);
+    if (drawing === null) return;
+    const drawn = await drawing;
+    if (ended || signal.aborted || revision !== viewRevision) return;
+    if (drawn) {
+      since = { count: live.change_count, incarnation: live.incarnation };
+      setStatus('frame', '');
+    } else observationReadFailed();
   }
 }
 

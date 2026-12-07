@@ -3387,6 +3387,11 @@
  (libraries masc_test_deps masc.goal_measure masc_tui_core masc_tui_protocol yojson))
 
 (test
+ (name test_tui_graphql_verification_runs)
+ (modules test_tui_graphql_verification_runs)
+ (libraries masc_test_deps masc.goal_measure masc_tui_protocol yojson))
+
+(test
  (name test_misc_coverage)
  (modules test_misc_coverage)
  (libraries masc_test_deps))

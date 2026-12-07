@@ -2,8 +2,8 @@
 
     The server reads every repository registered in
     [.masc/config/repositories.toml] whose remote is on the configured GitHub
-    host, one GraphQL query per repository page, with the token of the Keeper
-    named by runtime.toml [\[repositories\] pr_reader]. Nothing here is
+    host, one GraphQL query per repository page, with the token in the file
+    named by runtime.toml [\[repositories\] github_token_file]. Nothing here is
     persisted: GitHub is the source of these facts, so a restart starts at
     [Repository_pulls.Pulls_not_read] and the next read replaces it. The data
     types, the JSON projection and the published snapshot are in
@@ -12,17 +12,22 @@
     The host and the GraphQL endpoint are operator configuration, not code:
     [\[repositories\]] accepts optional [github_host] (a bare hostname, read
     in lower case, default {!default_github_host}) and [graphql_url] (an [https://] URL,
-    default {!default_graphql_url}). A GitHub Enterprise host sets both; the
-    token is then read from the reader Keeper's [github-cli/hosts.yml]
-    section for that host. A non-default [github_host] without [graphql_url]
+    default {!default_graphql_url}). A GitHub Enterprise host sets both, and
+    the token file then holds a token of that host. A non-default
+    [github_host] without [graphql_url]
     is invalid: its slugs posted to the default endpoint could only answer
     NOT_FOUND.
 
-    The reader is resolved again on every refresh. runtime.toml, the Keeper
-    declaration and the Keeper's [github-cli/hosts.yml] token are all read at
-    that moment and nothing is kept between refreshes, so a Keeper that logs
-    in again or out is followed by the next read. When the reader cannot be
-    used, no repository is read with any other credential. *)
+    The token file passes the check of every credential file
+    ({!Runtime_api_key_file.read_file}): an absolute path to a regular file
+    the server's user owns, with no permission for its group or others, one
+    line, not a JSON document. No Keeper's login is read: the server's own
+    work does not depend on where a Keeper runs.
+
+    The reader is resolved again on every refresh. runtime.toml and the token
+    file are both read at that moment and nothing is kept between refreshes,
+    so a token the operator replaces is sent from the next read on. When the
+    reader cannot be used, no repository is read with any other credential. *)
 
 (** {1 Transport} *)
 
@@ -109,7 +114,7 @@ val lane_addon_github :
     resolves the reader again, as {!refresh} does, finds the registered
     repository and its [owner/repo] on the configured host, and returns a
     [post] that sends one GraphQL request to the configured endpoint with the
-    reader Keeper's token. The token never leaves this module. A reader that
+    reader's token. The token never leaves this module. A reader that
     is not ready, an unregistered repository or a remote on another host is
     [Error]; so is an answer that {!refresh} would read as a failure. *)
 
@@ -128,9 +133,9 @@ type rest_failure =
 val rest_get :
   http_get:http_get -> config:Workspace.config -> path:string -> (response, rest_failure) result
 (** One GET of [path] on [https://api.github.com], the REST endpoint of
-    {!default_github_host}, with the token of the reader declared in
-    runtime.toml [\[repositories\] pr_reader]. The reader is resolved again on
-    every call, as {!refresh} does, and the token never leaves this module.
+    {!default_github_host}, with the token in the file runtime.toml
+    [\[repositories\] github_token_file] names. The reader is resolved again
+    on every call, as {!refresh} does, and the token never leaves this module.
     [path] starts with ['/'] and the caller built it from parts that cannot
     change its shape. Any HTTP status is [Ok]: what a status means is the
     caller's to read, for instance with {!failure_of_status}. *)

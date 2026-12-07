@@ -555,7 +555,7 @@ One section in `runtime.toml`, read by `Voice_config`:
 [voice.session]         endpoints          # realtime; empty unless configured
 [voice.local_playback]  enabled, agents
 [voice.capture]         calibration_seconds, trigger_margin_db, trailing_silence_seconds, speech_margin_db, noise_reduction
-[voice.gate]            always_allow, exempt_agents
+[voice.gate]            always_allow
 ```
 
 ### `[voice.stt] send_on_stop`
@@ -586,12 +586,12 @@ left with no model at all fails the load naming the endpoint and the section.
 `[voice.capture]` and `[voice.gate]` are read as strictly as an endpoint is: a
 key the section does not know, or a value of the wrong type, fails the load
 naming `capture.<key>` or `gate.<key>`, and an absent key takes the default.
-For capture that is the measured value; for gate it is `always_allow = false`
-and no exemptions, so every speak goes to the Gate: `auto_judge` allows it as
-a local output without a judge turn, `manual` parks it for the operator.
-`gate.exempt_agents` is a list of agent ids, and an element that is not a
-non-blank string is refused by its index, as `gate.exempt_agents[1]`. Field
-errors name `<section>.<key>`; a section that is not a table is named
+For capture that is the measured value; for gate it is `always_allow = false`,
+so every speak goes to the Gate: `auto_judge` allows it as a local output
+without a judge turn, `manual` parks it for the operator. `[voice.gate]` names
+no agent. One Keeper skips the Gate through its own `voice_always_allow`
+(or `always_allow`) in its Keeper settings. Field errors name
+`<section>.<key>`; a section that is not a table is named
 `root.<section>`.
 
 ### A load failure is reported per call, not at boot

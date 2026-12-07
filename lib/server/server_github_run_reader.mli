@@ -1,9 +1,9 @@
 (** Reads GitHub Actions runs for {!Schedule_run_watch} and
     {!Schedule_checks_watch}: one run by id, or the runs of one commit.
 
-    The GET goes to [api.github.com] with the token of the Keeper named by
-    runtime.toml [\[repositories\] pr_reader] ({!Server_repository_pulls.rest_get}),
-    resolved again on every read. Nothing is kept between reads. *)
+    The GET goes to [api.github.com] with the token in the file runtime.toml
+    [\[repositories\] github_token_file] names
+    ({!Server_repository_pulls.rest_get}), resolved again on every read. Nothing is kept between reads. *)
 
 val path_of_target : Schedule_run_watch.target -> string
 (** [/repos/<owner>/<repo>/actions/runs/<id>], followed by [/attempts/<n>]

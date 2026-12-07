@@ -1601,7 +1601,7 @@ describe('workspaces/infra', () => {
       if (url === '/api/v1/repositories') return jsonResponse({ repositories: repos })
       if (url === '/api/v1/repositories/pulls') {
         return jsonResponse({
-          reader: { state: 'ready', keeper: 'pr-updater' },
+          reader: { state: 'ready' },
           repositories_error: null,
           keepers: { state: 'listed' },
           repositories: [],

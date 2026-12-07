@@ -69,7 +69,7 @@ repository_id = "masc"
 ```
 
 - `wiki` 는 page 마다 지금 본문을 읽는다. 인용 pin 은 `이름@revision` 이다.
-- `github_pulls` 는 기본 브랜치 커밋을 merge 한 PR 과 그 리뷰, 리뷰 댓글을 GitHub 에서 읽는다. `[repositories] pr_reader` 가 GitHub 을 읽을 수 없으면 그 읽기는 `source_unavailable` 로 기다리고, 세션도 함께 기다린다.
+- `github_pulls` 는 기본 브랜치 커밋을 merge 한 PR 과 그 리뷰, 리뷰 댓글을 GitHub 에서 읽는다. runtime.toml `[repositories] github_token_file` 의 토큰으로 GitHub 을 읽을 수 없으면 그 읽기는 `source_unavailable` 로 기다리고, 세션도 함께 기다린다.
 - 인용 pin 은 기록 종류마다 모양이 정해져 있다: 커밋은 40자(또는 64자) SHA, PR 은 `번호@merge 커밋`, 리뷰는 `번호/r리뷰id`, 리뷰 댓글은 `번호/c댓글id`. 모양이 다른 pin 은 log 에 쓰지 않는다.
 
 ### 3. `author` 와 `grade` slot 묶기

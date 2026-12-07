@@ -800,10 +800,7 @@ let test_gate_defaults_when_absent () =
   match Vc.parse_json (config_with []) with
   | Error message -> fail message
   | Ok config ->
-    check bool "always_allow defaults to false" false config.Vc.gate.always_allow;
-    check (list string) "exempt_agents defaults to empty" [] config.Vc.gate.exempt_agents;
-    check bool "agent is not exempt" false
-      (Vc.voice_gate_always_allow_for_agent config "spruce")
+    check bool "always_allow defaults to false" false config.Vc.gate.always_allow
 ;;
 
 let test_gate_always_allow_true () =
@@ -813,26 +810,24 @@ let test_gate_always_allow_true () =
   with
   | Error message -> fail message
   | Ok config ->
-    check bool "always_allow is true" true config.Vc.gate.always_allow;
-    check bool "spruce is exempt" true
-      (Vc.voice_gate_always_allow_for_agent config "spruce");
-    check bool "any agent is exempt" true
-      (Vc.voice_gate_always_allow_for_agent config "other_agent")
+    check bool "always_allow is true" true config.Vc.gate.always_allow
 ;;
 
-let test_gate_exempt_agents () =
+(* The section names no agent. A config that still lists [exempt_agents] is
+   refused by the key's name, so the operator sees what to delete instead of
+   a Keeper that silently lost its exemption. One Keeper skips the Gate
+   through its own [voice_always_allow]. *)
+let test_a_leftover_exempt_agents_is_refused_by_name () =
   match
     Vc.parse_json
       (config_with
          [ "gate", `Assoc [ "exempt_agents", `List [ `String "spruce" ] ] ])
   with
-  | Error message -> fail message
-  | Ok config ->
-    check bool "always_allow is false" false config.Vc.gate.always_allow;
-    check bool "spruce is exempt" true
-      (Vc.voice_gate_always_allow_for_agent config "spruce");
-    check bool "other agent is not exempt" false
-      (Vc.voice_gate_always_allow_for_agent config "other_agent")
+  | Ok _ -> fail "a leftover exempt_agents must be refused"
+  | Error message ->
+    check bool "the rejection names the key" true
+      (String_util.string_contains_substring
+         ~needle:"gate.exempt_agents is not a supported field" message)
 ;;
 
 (* The section is read the way [capture] is. A mistyped field has to come
@@ -843,70 +838,7 @@ let test_an_empty_gate_section_takes_the_defaults () =
   match Vc.parse_json (config_with [ "gate", `Assoc [] ]) with
   | Error message -> fail message
   | Ok config ->
-    check bool "always_allow" false config.Vc.gate.always_allow;
-    check (list string) "exempt_agents" [] config.Vc.gate.exempt_agents
-;;
-
-let test_exempt_agents_are_trimmed_and_kept_in_order () =
-  match
-    Vc.parse_json
-      (config_with
-         [ ( "gate"
-           , `Assoc
-               [ "exempt_agents", `List [ `String " spruce "; `String "willow" ] ]
-           )
-         ])
-  with
-  | Error message -> fail message
-  | Ok config ->
-    check (list string) "trimmed, in order" [ "spruce"; "willow" ]
-      config.Vc.gate.exempt_agents
-;;
-
-let test_exempt_agents_of_the_wrong_type_are_refused () =
-  List.iter
-    (fun (value, kind) ->
-       match
-         Vc.parse_json (config_with [ "gate", `Assoc [ "exempt_agents", value ] ])
-       with
-       | Ok _ ->
-         failf "exempt_agents given as %s must be refused"
-           (Yojson.Safe.to_string value)
-       | Error message ->
-         check bool
-           (Printf.sprintf
-              "%s: the rejection names the field, the type wanted and the type found"
-              kind)
-           true
-           (String_util.string_contains_substring ~needle:"gate.exempt_agents" message
-            && String_util.string_contains_substring ~needle:"array" message
-            && String_util.string_contains_substring ~needle:("got " ^ kind) message))
-    [ `String "spruce", "string"
-    ; `Assoc [ "spruce", `Bool true ], "object"
-    ; `Int 1, "int"
-    ; `Null, "null"
-    ]
-;;
-
-let test_an_exempt_agent_that_is_not_a_name_is_refused_by_index () =
-  List.iter
-    (fun (items, index) ->
-       match
-         Vc.parse_json
-           (config_with [ "gate", `Assoc [ "exempt_agents", `List items ] ])
-       with
-       | Ok _ -> failf "element %d must be refused" index
-       | Error message ->
-         check bool
-           (Printf.sprintf "element %d: the rejection names the index" index)
-           true
-           (String_util.string_contains_substring
-              ~needle:(Printf.sprintf "gate.exempt_agents[%d]" index)
-              message))
-    [ [ `String "spruce"; `Int 7 ], 1
-    ; [ `String "   " ], 0
-    ; [ `String "spruce"; `String "willow"; `Null ], 2
-    ]
+    check bool "always_allow" false config.Vc.gate.always_allow
 ;;
 
 let test_a_gate_boolean_of_the_wrong_type_is_refused () =
@@ -1147,16 +1079,10 @@ let () =
             `Quick test_gate_defaults_when_absent;
           test_case "always_allow = true exempts all agents"
             `Quick test_gate_always_allow_true;
-          test_case "exempt_agents exempts listed agent"
-            `Quick test_gate_exempt_agents;
+          test_case "a leftover exempt_agents is refused by name"
+            `Quick test_a_leftover_exempt_agents_is_refused_by_name;
           test_case "an empty section takes the defaults"
             `Quick test_an_empty_gate_section_takes_the_defaults;
-          test_case "exempt_agents are trimmed and kept in order"
-            `Quick test_exempt_agents_are_trimmed_and_kept_in_order;
-          test_case "exempt_agents of the wrong type are refused"
-            `Quick test_exempt_agents_of_the_wrong_type_are_refused;
-          test_case "an exempt agent that is not a name is refused by index"
-            `Quick test_an_exempt_agent_that_is_not_a_name_is_refused_by_index;
           test_case "a gate boolean of the wrong type is refused"
             `Quick test_a_gate_boolean_of_the_wrong_type_is_refused;
           test_case "an unknown gate key is refused by name"

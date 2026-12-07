@@ -111,9 +111,9 @@ let readable_requests_exn base_path =
 
 let ensure_keeper_meta (config : Workspace_core.config) name =
   let profile_path =
-    Keeper_sandbox_config.keeper_toml_path
+    Config_dir_resolver.keeper_toml_path_for_base_path
       ~base_path:config.base_path
-      ~agent_name:name
+      name
   in
   Fs_compat.mkdir_p (Filename.dirname profile_path);
   Out_channel.with_open_text profile_path (fun channel ->
@@ -2830,9 +2830,9 @@ let test_scan_runs_on_the_domain_pool_when_one_is_installed () =
 
 let create_evidence_request ~base_path ~request_id ~artifact_path =
   let profile_path =
-    Keeper_sandbox_config.keeper_toml_path
+    Config_dir_resolver.keeper_toml_path_for_base_path
       ~base_path
-      ~agent_name:"omega"
+      "omega"
   in
   Fs_compat.mkdir_p (Filename.dirname profile_path);
   Fs_compat.save_file profile_path "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
@@ -2870,9 +2870,9 @@ let create_evidence_request ~base_path ~request_id ~artifact_path =
 
 let write_keeper_profile ~base_path ~keeper_name ~sandbox_profile =
   let path =
-    Keeper_sandbox_config.keeper_toml_path
+    Config_dir_resolver.keeper_toml_path_for_base_path
       ~base_path
-      ~agent_name:keeper_name
+      keeper_name
   in
   Fs_compat.mkdir_p (Filename.dirname path);
   (* The meta contract refuses a microvm keeper whose host offers no backend
@@ -3313,9 +3313,9 @@ let test_submitted_evidence_inspection_rejects_cross_playground_path () =
 let test_submitted_evidence_rejects_unknown_artifact_field () =
   with_eio_temp_dir (fun base_path ->
     let profile_path =
-      Keeper_sandbox_config.keeper_toml_path
+      Config_dir_resolver.keeper_toml_path_for_base_path
         ~base_path
-        ~agent_name:"omega"
+        "omega"
     in
     Fs_compat.mkdir_p (Filename.dirname profile_path);
     Fs_compat.save_file profile_path "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
@@ -4392,7 +4392,7 @@ let test_submit_with_unreadable_producer_meta_refuses_artifacts () =
       Fs_compat.mkdir_p (Filename.dirname bundle_artifact);
       Fs_compat.save_file bundle_artifact "bundle decoy\n";
       let toml_path =
-        Keeper_sandbox_config.keeper_toml_path ~base_path ~agent_name:"omega"
+        Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "omega"
       in
       Fs_compat.mkdir_p (Filename.dirname toml_path);
       Fs_compat.save_file toml_path "[keeper\nsandbox_profile = \"microvm\"\n";

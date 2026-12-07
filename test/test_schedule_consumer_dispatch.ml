@@ -187,9 +187,9 @@ let keeper_meta_for_name keeper_name =
    the wake path cannot see a target registered by snapshot only. *)
 let declare_keeper_profile config keeper_name =
   let path =
-    Keeper_sandbox_config.keeper_toml_path
+    Config_dir_resolver.keeper_toml_path_for_base_path
       ~base_path:config.Workspace_utils.base_path
-      ~agent_name:keeper_name
+      keeper_name
   in
   if not (Sys.file_exists path)
   then (

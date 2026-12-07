@@ -328,8 +328,8 @@ let test_a_call_on_a_named_endpoint_names_no_workspace_document () =
     (* The Keeper's own endpoint, spelled out, is where a call that names
        nothing runs. *)
     let manifest =
-      Keeper_sandbox_config.keeper_toml_path ~base_path:config.base_path
-        ~agent_name:"tester"
+      Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:config.base_path
+        "tester"
     in
     mkdir_partition_path (Filename.dirname manifest);
     Out_channel.with_open_text manifest (fun channel ->

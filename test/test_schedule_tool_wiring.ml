@@ -24,9 +24,9 @@ let rec rm_rf path =
    without the TOML registers a keeper the scheduler cannot see. *)
 let register_wake_target config keeper_name =
   let profile_path =
-    Keeper_sandbox_config.keeper_toml_path
+    Config_dir_resolver.keeper_toml_path_for_base_path
       ~base_path:config.Workspace.base_path
-      ~agent_name:keeper_name
+      keeper_name
   in
   Fs_compat.mkdir_p (Filename.dirname profile_path);
   Out_channel.with_open_text profile_path (fun channel ->

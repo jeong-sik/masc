@@ -121,7 +121,7 @@ let with_docker_keeper run =
                   ignore (Masc.Workspace.init config ~agent_name:None);
                   let keeper_name = "h1-login-fixture" in
                   let keeper_toml =
-                    Keeper_sandbox_config.keeper_toml_path ~base_path ~agent_name:keeper_name
+                    Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name
                   in
                   Fs_compat.mkdir_p (Filename.dirname keeper_toml);
                   write_file

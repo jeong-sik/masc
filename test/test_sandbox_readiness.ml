@@ -155,7 +155,7 @@ let rec mkdir_p dir =
 let with_workspace f =
   let base_path = Filename.temp_file "masc-sandbox-declaration-" "" in
   Sys.remove base_path; Sys.mkdir base_path 0o700;
-  let path = Keeper_sandbox_config.keeper_toml_path ~base_path ~agent_name:"imp" in
+  let path = S.imp_declaration_path ~base_path in
   let rec remove_tree entry =
     match (Unix.lstat entry).Unix.st_kind with
     | Unix.S_DIR ->

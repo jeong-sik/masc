@@ -1301,9 +1301,9 @@ let test_operator_snapshot_projects_effective_toml_declaration_fields () =
       init_runtime_default_for_snapshot dir;
       ignore (Workspace.init config ~agent_name:None);
       let toml_path =
-        Keeper_sandbox_config.keeper_toml_path
+        Config_dir_resolver.keeper_toml_path_for_base_path
           ~base_path:config.Workspace.base_path
-          ~agent_name:keeper_name
+          keeper_name
       in
       Fs_compat.mkdir_p (Filename.dirname toml_path);
       Out_channel.with_open_text toml_path (fun channel ->

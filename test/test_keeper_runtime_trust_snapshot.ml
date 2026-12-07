@@ -1497,9 +1497,9 @@ let test_trust_snapshot_overlays_toml_sandbox_and_network_without_receipt () =
        let config = Masc.Workspace.default_config base_dir in
        let keeper_name = "runtime-trust-toml-overlay" in
        let toml_path =
-         Keeper_sandbox_config.keeper_toml_path
+         Config_dir_resolver.keeper_toml_path_for_base_path
            ~base_path:base_dir
-           ~agent_name:keeper_name
+           keeper_name
        in
        write_file toml_path
          {|[keeper]

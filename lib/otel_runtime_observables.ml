@@ -58,19 +58,6 @@ let status_name = function
   | `Unavailable -> "unavailable"
 ;;
 
-let store_status read = status_name (status read)
-
-let partial_reason_name = function
-  | Depth_limit -> "depth_limit"
-  | Entry_limit -> "entry_limit"
-  | Scan_read_failed -> "scan_read_failed"
-;;
-
-let unavailable_reason_name = function
-  | Not_a_directory -> "not_a_directory"
-  | Root_read_failed -> "root_read_failed"
-;;
-
 let observe_directory root =
   let totals = ref { bytes = Z.zero; files = 0 } in
   let visited = ref 1 in

@@ -476,8 +476,6 @@ val set_fleet_mode : Nav.keepers_fleet_mode -> t -> t
 val cycle_fleet_mode : Keymap.cycle_dir -> t -> t
 val set_group_axis : group_axis -> t -> t
 val cycle_group_axis : t -> t
-val collapse_all_groups : t -> t
-val expand_all_groups : t -> t
 val set_keeper_dive_tab : Nav.keeper_tab -> t -> t
 val cycle_keeper_dive_tab : Keymap.cycle_dir -> t -> t
 

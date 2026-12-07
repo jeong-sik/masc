@@ -528,9 +528,6 @@ let set_keeper_draft_slot ~keeper ~text ~cursor ~attachments ~uploading_count t 
       })
     t
 
-let set_preferred_mode preferred_mode t =
-  with_current_draft ~reset_popup:false (fun d -> { d with preferred_mode }) t
-
 let append_unique_attachment att list =
   if List.exists (fun (a : Wire_attachment.t) -> String.equal a.attachment_id att.Wire_attachment.attachment_id) list
   then list

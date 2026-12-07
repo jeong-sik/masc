@@ -79,14 +79,6 @@ let keeper_lifecycle_path ~keeper = function
   | Keeper_reset ->
       Printf.sprintf "/api/v1/keepers/%s/reset" (percent_encode keeper)
 
-let keeper_lifecycle_op_label = function
-  | Keeper_boot -> "boot"
-  | Keeper_wakeup -> "wakeup"
-  | Keeper_pause -> "pause"
-  | Keeper_resume _ -> "resume"
-  | Keeper_shutdown -> "shutdown"
-  | Keeper_reset -> "reset"
-
 let encode_ws_pair (base_path, masc_root) =
   Wire_work.encode_expected_workspace { Wire_work.base_path; masc_root }
 
@@ -123,23 +115,6 @@ let encode_keeper_purge ~agent_name ~expected_workspace =
       ("agent_name", `String (String.trim agent_name));
       ("expected_workspace", encode_ws_pair expected_workspace);
     ]
-
-let keeper_chat_history_path ~keeper ?limit ?before_seq () =
-  let base =
-    Printf.sprintf "/api/v1/keepers/%s/chat/history" (percent_encode keeper)
-  in
-  let params =
-    (match limit with
-    | None -> []
-    | Some n -> [ Printf.sprintf "limit=%d" (max 1 n) ])
-    @
-    match before_seq with
-    | None -> []
-    | Some s -> [ Printf.sprintf "before_seq=%d" s ]
-  in
-  match params with
-  | [] -> base
-  | _ -> base ^ "?" ^ String.concat "&" params
 
 let keeper_chat_history_page_path ~keeper ?limit ?cursor () =
   let base =
@@ -528,12 +503,6 @@ let operator_disposition_of_string raw =
   | "user_cancelled" -> Disp_user_cancelled
   | _ -> Disp_actionable trimmed
 
-let operator_disposition_to_string = function
-  | Disp_pass -> "pass"
-  | Disp_skipped -> "skipped"
-  | Disp_user_cancelled -> "user_cancelled"
-  | Disp_actionable s -> s
-
 type next_action_kind =
   | Action_none
   | Action_direct_message
@@ -545,11 +514,6 @@ let next_action_of_string raw =
   | "" | "none" -> Action_none
   | "direct_message" -> Action_direct_message
   | _ -> Action_other trimmed
-
-let next_action_to_string = function
-  | Action_none -> "none"
-  | Action_direct_message -> "direct_message"
-  | Action_other s -> s
 
 type turn_failure_streak = { count : int; since_unix : float option }
 
@@ -2167,60 +2131,6 @@ let turn_record_context_fill (r : turn_record_row) =
     when maximum > 0 && tokens >= 0 && tokens <= maximum ->
       Some (Float.of_int tokens /. Float.of_int maximum)
   | Some _, (Some _ | None) | None, (Some _ | None) -> None
-
-let decode_attention_item json =
-  let* kind_word = required_nonblank_string json "kind" in
-  let* id = required_nonblank_string json "id" in
-  let* title = required_nonblank_string json "title" in
-  let* summary =
-    match optional_string_field json "summary" with
-    | Ok (Some s) -> Ok s
-    | Ok None -> Ok ""
-    | Error _ as err -> err
-  in
-  let* created_at_unix = decode_optional_timestamp_unix json "created_at_unix" in
-  let* bucket, kind, keeper =
-    match kind_word with
-    | "pending_ask" ->
-        let* ask_id =
-          match optional_nonblank_string json "ask_id" with
-          | Ok (Some v) -> Ok v
-          | Ok None -> Ok id
-          | Error _ as err -> err
-        in
-        let* keeper = required_nonblank_string json "keeper" in
-        Ok
-          ( Bucket_asks
-          , Health.Pending_ask { ask_id; keeper }
-          , Some keeper )
-    | "held_tool_approval" ->
-        let* request_id =
-          match optional_nonblank_string json "request_id" with
-          | Ok (Some v) -> Ok v
-          | Ok None -> Ok id
-          | Error _ as err -> err
-        in
-        let* keeper = required_nonblank_string json "keeper" in
-        let* tool = required_nonblank_string json "tool" in
-        Ok
-          ( Bucket_approvals
-          , Health.Held_tool_approval { request_id; keeper; tool }
-          , Some keeper )
-    | "goal_confirmation" ->
-        let* goal_id =
-          match optional_nonblank_string json "goal_id" with
-          | Ok (Some v) -> Ok v
-          | Ok None -> Ok id
-          | Error _ as err -> err
-        in
-        let* keeper = optional_nonblank_string json "keeper" in
-        Ok
-          ( Bucket_confirmations
-          , Health.Goal_confirmation { goal_id }
-          , keeper )
-    | other -> Error (Printf.sprintf "unknown attention kind %S" other)
-  in
-  Ok { id; bucket; kind; title; summary; created_at_unix; keeper }
 
 let empty_scorecard =
   {

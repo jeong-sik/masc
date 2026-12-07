@@ -3210,37 +3210,6 @@ let set_group_axis axis t =
 
 let cycle_group_axis t = set_group_axis (next_group_axis t.group_axis) t
 
-let collapse_all_groups t =
-  let prev_index = resolve_current_index t (filtered_keepers t) in
-  let groups = grouped_keepers t in
-  let collapsed_companies =
-    List.fold_left
-      (fun acc (g : Wire_fleet.company_group) -> String_set.add g.company acc)
-      String_set.empty groups
-  in
-  let first_group =
-    match groups with
-    | (g : Wire_fleet.company_group) :: _ -> Some g.company
-    | [] -> None
-  in
-  let synced =
-    sync_selection_after_change ~prev_index ~reset_scroll:true
-      ~clear_if_empty:true { t with collapsed_companies }
-  in
-  { synced with selected_collapsed_company = first_group; scroll_offset = 0 }
-
-let expand_all_groups t =
-  let prev_index = resolve_current_index t (filtered_keepers t) in
-  let next =
-    {
-      t with
-      collapsed_companies = String_set.empty;
-      selected_collapsed_company = None;
-    }
-  in
-  sync_selection_after_change ~prev_index ~reset_scroll:false
-    ~clear_if_empty:false next
-
 let select_keeper name t =
   let changed = not (Option.equal String.equal t.selected_keeper (Some name)) in
   let chat_scroll_offset = if changed then 0 else t.chat_scroll_offset in

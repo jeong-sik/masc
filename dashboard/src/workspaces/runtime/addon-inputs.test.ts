@@ -602,12 +602,48 @@ describe('AddonRecordsSection (DOM)', () => {
     }])
   })
 
-  it('shows raw-edit hint for unreadable record entries while keeping 빼기 active', () => {
-    const odd = { source_id: 'odd', kind: 'board', visibilities: ['public'], unexpected: 1 }
-    const { container } = mountRecords([odd])
+  it('shows raw-edit hint and disables replace for unreadable record entries while keeping 빼기 active', () => {
+    const oddBoard = { source_id: 'odd', kind: 'board', visibilities: ['public'], unexpected: 1 }
+    const oddWiki = { source_id: 'odd-wiki', kind: 'wiki', unexpected: 1 }
+    const { container, calls } = mountRecords([oddBoard, oddWiki])
+    const submit = () => container.querySelector<HTMLButtonElement>('[data-testid="addon-record-submit"]')!
+    const hint = () => container.querySelector('[data-testid="addon-record-edit-hint"]')
+    const idInput = () => container.querySelector<HTMLInputElement>('input[aria-label="기록 권한 id"]')!
+
+    // Unreadable board: public must NOT be pre-checked, submit stays disabled even after checking public
     fireEvent.click(container.querySelector<HTMLButtonElement>('button[aria-label="odd 편집"]')!)
-    expect(container.querySelector('[data-testid="addon-record-edit-hint"]')?.textContent).toContain('열기')
+    expect(hint()?.textContent).toContain('열기')
+    const publicBox = container.querySelector<HTMLInputElement>('input[aria-label="visibility public"]')!
+    expect(publicBox.checked).toBe(false)
+    expect(submit().disabled).toBe(true)
+    expect(submit().title).toContain('열기')
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="odd 빼기"]')?.disabled).toBe(false)
+
+    fireEvent.click(publicBox)
+    expect(publicBox.checked).toBe(true)
+    expect(submit().disabled).toBe(true)
+    expect(hint()?.textContent).toContain('열기')
+    fireEvent.click(submit())
+    expect(calls).toEqual([])
+
+    // Switching to a fresh id lifts the unreadable block
+    fireEvent.input(idInput(), { target: { value: 'fresh' } })
+    expect(hint()).toBeNull()
+    expect(submit().disabled).toBe(false)
+
+    // Typing an unreadable board id directly also blocks replace_record
+    fireEvent.input(idInput(), { target: { value: 'odd' } })
+    expect(hint()?.textContent).toContain('열기')
+    expect(submit().disabled).toBe(true)
+
+    // Unreadable wiki (no extra fields): submit stays disabled
+    fireEvent.click(container.querySelector<HTMLButtonElement>('button[aria-label="odd-wiki 편집"]')!)
+    expect(hint()?.textContent).toContain('열기')
+    expect(submit().disabled).toBe(true)
+    expect(submit().title).toContain('열기')
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="odd-wiki 빼기"]')?.disabled).toBe(false)
+    fireEvent.click(submit())
+    expect(calls).toEqual([])
   })
 })
 

@@ -390,6 +390,8 @@ const EMPTY_RECORD_DRAFT: RecordDraft = {
   pathsText: '',
 }
 
+const UNREADABLE_RECORD_HINT = '이 항목의 필드를 읽지 못했어요. 「열기」로 원문을 고쳐 주세요.'
+
 function readsRecord(row: RecordRow): string {
   const spec = recordSpecFromEntry(row.entry)
   if (spec === null) return row.record.kind
@@ -435,7 +437,6 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
   const [recordKind, setRecordKind] = useState<RackRecordKind>('board')
   const [typedId, setTypedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<RecordDraft>(EMPTY_RECORD_DRAFT)
-  const [editHint, setEditHint] = useState<string | null>(null)
   const idListId = useId()
 
   if (!rows.ok) {
@@ -448,10 +449,12 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
   const sourceId = shownId.trim()
   const held = inFile.find((row) => row.record.sourceId === sourceId) ?? null
   const heldByAnotherKind = held !== null && held.record.kind !== recordKind
+  const heldUnreadable = held !== null && recordSpecFromEntry(held.entry) === null
   const built = buildRecordSpec(recordKind, draft)
-  const ready = sourceId !== '' && !heldByAnotherKind && 'spec' in built
+  const ready = sourceId !== '' && !heldByAnotherKind && !heldUnreadable && 'spec' in built
   const blocked = locked
     ?? (heldByAnotherKind ? '그 id 는 다른 종류의 기록 권한이 쓰고 있어요.'
+      : heldUnreadable ? UNREADABLE_RECORD_HINT
       : sourceId === '' ? '기록 권한 id 를 적어 주세요.'
       : 'reason' in built ? built.reason
       : undefined)
@@ -461,7 +464,6 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
       if (!saved || !reset) return
       setTypedId(null)
       setDraft(EMPTY_RECORD_DRAFT)
-      setEditHint(null)
     })
   }
 
@@ -471,11 +473,9 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
     setTypedId(row.record.sourceId)
     setEditorOpen(true)
     if (spec === null) {
-      setDraft(EMPTY_RECORD_DRAFT)
-      setEditHint('이 항목의 필드를 읽지 못했어요. 「열기」로 원문을 고쳐 주세요.')
+      setDraft({ ...EMPTY_RECORD_DRAFT, visibilities: [] })
       return
     }
-    setEditHint(null)
     switch (spec.kind) {
       case 'board':
         setDraft({ ...EMPTY_RECORD_DRAFT, visibilities: spec.visibilities })
@@ -493,7 +493,6 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
   }
 
   const toggleVisibility = (vis: BoardVisibility, checked: boolean) => {
-    setEditHint(null)
     setDraft((prev) => {
       const next = checked
         ? BOARD_VISIBILITIES.filter((v) => v === vis || prev.visibilities.includes(v))
@@ -530,7 +529,6 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
           <select aria-label="기록 권한 종류" value=${recordKind} disabled=${locked !== null}
             onChange=${(event: SyntheticEvent) => {
               setRecordKind((event.currentTarget as HTMLSelectElement).value as RackRecordKind)
-              setEditHint(null)
               if (typedId !== null && typedId.trim() === '') setTypedId(null)
             }}>
             ${RECORD_KINDS.map((kind) => html`<option key=${kind} value=${kind}>${kind}</option>`)}
@@ -557,7 +555,6 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
             <input type="text" value=${draft.repositoryId} placeholder="repository_id" aria-label="저장소 id"
               disabled=${locked !== null}
               onInput=${(event: SyntheticEvent) => {
-                setEditHint(null)
                 const repositoryId = (event.currentTarget as HTMLInputElement).value
                 setDraft((prev) => ({ ...prev, repositoryId }))
               }} />
@@ -566,7 +563,6 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
             <textarea rows=${2} value=${draft.pathsText} placeholder="lib/, README.md (줄바꿈 또는 쉼표)" aria-label="저장소 경로"
               disabled=${locked !== null}
               onInput=${(event: SyntheticEvent) => {
-                setEditHint(null)
                 const pathsText = (event.currentTarget as HTMLTextAreaElement).value
                 setDraft((prev) => ({ ...prev, pathsText }))
               }} />
@@ -577,7 +573,7 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
           <button type="button" className="btn-ghost" data-testid="addon-record-submit"
             disabled=${locked !== null || !ready} title=${blocked}
             onClick=${() => {
-              if (!('spec' in built)) return
+              if (!ready || !('spec' in built)) return
               submit(
                 held === null
                   ? { kind: 'add_record', sourceId, record: built.spec }
@@ -586,8 +582,8 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
               )
             }}>${held === null ? '권한 추가' : '권한 바꾸기'}</button>
         </div>
-        ${editHint !== null && html`
-          <div className="rack-inputs-note" data-testid="addon-record-edit-hint">${editHint}</div>
+        ${heldUnreadable && !heldByAnotherKind && html`
+          <div className="rack-inputs-note" data-testid="addon-record-edit-hint">${UNREADABLE_RECORD_HINT}</div>
         `}
       </details>
     </div>

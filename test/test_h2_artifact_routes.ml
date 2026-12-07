@@ -77,6 +77,7 @@ let with_gateway ?resources run =
                 let authority = match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
                   | Ok value -> value | Error `Malformed -> fail "invalid test authority" in
                 let router = Http.Router.create ()
+                  |> Server_routes_http_routes_frontend.add_routes
                   |> Server_routes_http_routes_artifacts.add_routes
                   |> Server_routes_http_routes_published_artifacts.add_routes
                   |> Server_routes_http_routes_verification.add_routes

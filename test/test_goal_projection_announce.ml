@@ -14,6 +14,7 @@ let with_workspace f =
   Fun.protect ~finally:(fun () ->
     Atomic.set Workspace_hooks.on_goal_projection_mutation_fn previous_hook;
     Dashboard_cache.invalidate_all ();
+    Masc.Graphql_api.invalidate_planning_cache ~base_path ();
     Server_auth.For_testing.restore_server_state previous_state;
     (match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ());
     Masc_test_deps.cleanup_test_workspace base_path)
@@ -71,7 +72,6 @@ let test_every_source_announces_after_dropping_planning () =
         planning {
           __typename
           ... on PlanningSnapshot {
-            generatedAt
             goals {
               goalId
               title
@@ -141,15 +141,14 @@ let test_every_source_announces_after_dropping_planning () =
    | Error detail -> fail detail);
   check int "a ledger write announces once" 1 (changes_heard stream);
   let after_ledger = read_snapshot full_query |> member "goals" |> index 0 in
-  check string "a ledger write drops GraphQL planning cache" "GoalProofPending"
+  check string "a ledger write reflects fresh verification in GraphQL planning" "GoalProofPending"
     (after_ledger |> member "verification" |> member "completion" |> member "__typename" |> to_string);
   (match Goal_measurement.record config ~goal_id:goal.id
            ~criterion_revision:goal.criterion_revision ~observed_value:"1"
            ~evidence:"note:announced" ~actor:"dashboard" with
    | Ok _ -> ()
    | Error _ -> fail "measurement was refused");
-  check int "a measurement write announces once" 1 (changes_heard stream);
-  Masc.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ()
+  check int "a measurement write announces once" 1 (changes_heard stream)
 
 let () =
   run "goal_projection_announce"

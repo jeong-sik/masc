@@ -4,7 +4,6 @@ include Server_dashboard_http_core
 include Server_dashboard_http_runtime_info
 include Server_dashboard_http_execution_surfaces
 include Server_dashboard_http_namespace_truth
-open Masc_domain
 open Server_utils
 
 let dashboard_projection_cache_ttl_s =

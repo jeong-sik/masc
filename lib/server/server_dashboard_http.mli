@@ -9,7 +9,7 @@
     - {!Server_dashboard_http_composite_enrich}
 
     Plus its own helpers and types — board / memory /
-    Gate / verification / planning / goals /
+    Gate / verification / goals /
     keeper composite / operator
     action+confirm HTTP route entries.
 

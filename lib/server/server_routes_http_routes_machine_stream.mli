@@ -8,7 +8,9 @@
 
     A connection first sends the latest available sample and follows its
     publication changes. Each [machine_frame] event carries the live route's
-    JSON screen shape. No attached worker or loaded machine yields
+    JSON: the screen's format, size and blob reference, not its pixels. A
+    view reads the PNG from [GET /api/v1/lane-addons/live/screen.png]
+    (#49804). No attached worker or loaded machine yields
     [no_machine]. [unavailable] carries no frame and a further publication
     can recover the stream. A retired workspace or bearer ends the stream.
     Reconnection starts with the latest sample. *)

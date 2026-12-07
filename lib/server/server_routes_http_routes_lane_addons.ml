@@ -343,6 +343,7 @@ type live_read =
   | Live_unchanged of Yojson.Safe.t
   | Live_superseded
   | Live_full of { blob : Lane_addon_types.evidence; blob_bytes : int; screen : Yojson.Safe.t;
+                   picture : Lane_addon_sources.machine_screen; max_bytes : int;
                    mark : since;
                    fields : (string * Yojson.Safe.t) list; observation_seq : int; refreshing : bool }
 
@@ -427,13 +428,13 @@ let live_read ~config source ~since =
       let references = List.filter_map (fun (row : Lane_addon_types.row) ->
         Option.map (fun value -> row.evidence,value) (List.assoc_opt "machine_live" row.fields)) snapshot.output.rows in
       let cache_key = (Workspace.masc_dir config, source) in
-      let* blob, blob_bytes, screen = match references with
+      let* evidence, blob, blob_bytes, screen = match references with
         | [evidence,value] ->
             let* reference = Lane_addon_types.evidence_of_json value in
             let* () = if List.mem reference evidence then Ok () else Error "machine screen is not declared as row evidence" in
             (match cached_frame cache_key with
              | Some cached when cached.blob = reference && cached.blob_bytes <= snapshot.max_bytes ->
-                 Ok (reference, cached.blob_bytes, cached.screen)
+                 Ok (evidence, reference, cached.blob_bytes, cached.screen)
              | Some _ | None ->
                  let store = Lane_addon_store.of_config config in
                  (* The digest check and parse of a screen blob run on the
@@ -445,7 +446,7 @@ let live_read ~config source ~since =
                    | screen -> Ok (String.length bytes, screen)
                    | exception Yojson.Json_error detail -> Error detail) in
                  remember_screen cache_key ~blob:reference ~blob_bytes ~screen;
-                 Ok (reference, blob_bytes, screen))
+                 Ok (evidence, reference, blob_bytes, screen))
         | _ -> Error "worker observation does not provide one machine screen reference" in
       (* Blob I/O yields: an installation can detach or publish a newer frame
          before these bytes return. Only publish the still-current observation. *)
@@ -465,20 +466,21 @@ let live_read ~config source ~since =
             | Some (`String "changed") ->
                 (match List.assoc_opt "change_count" fields, List.assoc_opt "incarnation" fields,
                        List.assoc_opt "screen" fields with
-                 (* Workers retain the frame as a PNG (#49804), so the live
-                    route and the machine stream send the same screen bytes. *)
                  | Some (`Int count), Some (`String incarnation), Some picture
-                   when count >= 0 && incarnation <> ""
-                        && not (Lane_addon_sources.is_png_screen picture) ->
-                     Error "machine screen is not a PNG frame"
-                 | Some (`Int count), Some (`String incarnation), Some (`Assoc _)
                    when count >= 0 && incarnation <> "" ->
+                     (* Workers retain the screen as a PNG blob of its own
+                        (#49804). The frame JSON carries its size and
+                        reference; the screen route serves the PNG. *)
+                     let* picture = Lane_addon_sources.machine_screen_of_json picture in
+                     let* () = if List.mem picture.Lane_addon_sources.png evidence then Ok ()
+                       else Error "machine screen PNG is not declared as row evidence" in
                      let publication = if refreshing then
                        Machine_live_publication.Running {count;incarnation}
                        else Machine_live_publication.Stable {count;incarnation} in
                      (match answer_from_publication source ~since publication with
                       | Needs_locked_read ->
-                          Ok (Live_full { blob; blob_bytes; screen; fields; mark = {count; incarnation};
+                          Ok (Live_full { blob; blob_bytes; screen; picture; max_bytes = snapshot.max_bytes;
+                                          fields; mark = {count; incarnation};
                                           observation_seq = snapshot.observation_seq; refreshing })
                       | Answered (`Assoc unchanged) ->
                           Ok (Live_unchanged (observed (unchanged @ (match List.assoc_opt "activity" fields with
@@ -515,7 +517,8 @@ let stream_sample ~config source ~since =
     (* A worker that is running may still be publishing the previous completed
        frame. Its existing mark already names the bytes seen by this viewer. *)
     | Live_full { mark; _ } when since = Some mark -> Ok Unchanged
-    | Live_full { blob; blob_bytes; screen; fields; mark; observation_seq; refreshing } ->
+    | Live_full { blob; blob_bytes; screen; fields; mark; observation_seq; refreshing;
+                  picture = _; max_bytes = _ } ->
         let key = (Workspace.masc_dir config, source) in
         let frame = live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing in
         Ok (Frame { mark; event = Eio.Lazy.force frame.stream_event }))
@@ -570,7 +573,8 @@ let get_live = (fun state request reqd ->
         (match live_read ~config:(Mcp_server.workspace_config state) source ~since with
          | Ok (Live_no_screen json | Live_unchanged json) -> Http.Response.json_value_on_cpu ~compress:true ~request
              ~extra_headers:(Server_auth.admitted_cors_headers request) json reqd
-         | Ok (Live_full { blob; blob_bytes; screen; fields; observation_seq; refreshing; mark = _ }) ->
+         | Ok (Live_full { blob; blob_bytes; screen; fields; observation_seq; refreshing; mark = _;
+                           picture = _; max_bytes = _ }) ->
              let key = (Workspace.masc_dir (Mcp_server.workspace_config state), source) in
              respond_live_frame request reqd
                (live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing)
@@ -584,6 +588,52 @@ let get_live = (fun state request reqd ->
                 superseded_message)
          | Error detail -> respond_json_value_with_cors ~status:`Service_unavailable request reqd
              (Server_refusal.json ~code:Server_refusal.Code.(Lane_addon Machine_observation_unavailable) detail)))
+
+(* The current machine screen as its PNG file (#49804). The live answer and
+   the machine stream carry the screen's size and reference; a view draws the
+   pixels from here. The URL names the machine, not one frame, so a frame
+   replaced between the JSON and this read is never an error: the view gets
+   the newer picture. *)
+let live_screen_path = "/api/v1/lane-addons/live/screen.png"
+let png_content_type = "image/png"
+
+let decode_live_screen_query fields =
+  let* source, since = decode_live_query fields in
+  match since with
+  | None -> Ok source
+  | Some _ -> Error "the screen route takes only source_kind"
+
+let get_live_screen = (fun state request reqd ->
+    let config = Mcp_server.workspace_config state in
+    let refuse status detail =
+      respond_json_value_with_cors ~status request reqd
+        (Server_refusal.json
+           ~code:Server_refusal.Code.(Lane_addon Machine_observation_unavailable) detail) in
+    match live_workspace_precondition ~config (query_fields request) with
+    | Error (status, detail) ->
+        respond_json_value_with_cors ~status request reqd (error_json detail)
+    | Ok fields ->
+    match decode_live_screen_query fields with
+    | Error detail -> respond request reqd (Error detail)
+    | Ok source ->
+        (match live_read ~config source ~since:None with
+         | Ok (Live_full { picture; max_bytes; _ }) ->
+             (match Systhread_host.run ~label:"machine-live-screen-png" (fun () ->
+                Lane_addon_sources.read_machine_screen
+                  ~store:(Lane_addon_store.of_config config) ~max_bytes picture) with
+              | Ok png ->
+                  Http.Response.bytes
+                    ~headers:(Server_auth.admitted_cors_headers request
+                              @ [ "cache-control", "no-store"; "x-content-type-options", "nosniff" ])
+                    ~content_type:png_content_type png reqd
+              | Error detail -> refuse `Service_unavailable detail)
+         (* Without [since] a loaded machine is always [Live_full]; the
+            unchanged answer exists only for a caller that names a mark. *)
+         | Ok (Live_no_screen _ | Live_unchanged _) ->
+             refuse `Not_found "no machine program is loaded, so there is no screen"
+         | Ok Live_no_worker -> refuse `Service_unavailable no_worker_message
+         | Ok Live_superseded -> refuse `Service_unavailable superseded_message
+         | Error detail -> refuse `Service_unavailable detail))
 
 let post ~operation state caller request reqd =
     let access = source_access caller in
@@ -918,6 +968,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/slice" get_slice
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/actions" get_action
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) "/api/v1/lane-addons/live" get_live
+  |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) live_screen_path get_live_screen
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/asks" handle_asks
   |> Server_route.post (Server_route.Tool_actor { tool_name = "lane_addon_ask_answer_route" }) "/api/v1/lane-addons/ask-answer"
        (fun state actor request reqd ->

@@ -459,7 +459,7 @@ let header_value name response =
     | Some _ | None -> None)
     (String.split_on_char '\n' head)
 
-let body_json response =
+let body_bytes response =
   let separator = "\r\n\r\n" in
   let rec find i =
     if i + 4 > String.length response then failf "no body in %S" response
@@ -467,7 +467,9 @@ let body_json response =
     else find (i + 1)
   in
   let start = find 0 in
-  Yojson.Safe.from_string (String.sub response start (String.length response - start))
+  String.sub response start (String.length response - start)
+
+let body_json response = Yojson.Safe.from_string (body_bytes response)
 
 let member name = function
   | `Assoc fields -> List.assoc_opt name fields
@@ -478,6 +480,32 @@ let string_member name json =
 
 let int_member name json =
   match member name json with Some (`Int n) -> n | _ -> failf "no int %s" name
+
+(* The frame JSON names the screen's PNG blob. That blob holds the PNG file,
+   and the screen route sends the same bytes as image/png (#49804). *)
+let check_screen_png ~config ~get ~source_kind screen =
+  check string "the screen is a PNG" "png" (string_member "format" screen);
+  check bool "the frame JSON carries no pixels" true
+    (member "png_base64" screen = None && member "rgb_base64" screen = None);
+  let reference = match member "png" screen with
+    | Some json ->
+        (match Masc.Lane_addon_types.evidence_of_json json with
+         | Ok reference -> reference
+         | Error detail -> fail detail)
+    | None -> fail "the screen names no PNG blob" in
+  let stored = match Masc.Lane_addon_store.read_blob (Masc.Lane_addon_store.of_config config) reference with
+    | Ok bytes -> bytes
+    | Error detail -> fail detail in
+  check bool "the stored screen blob starts with the PNG signature" true
+    (String.starts_with ~prefix:Rgb_png.signature stored);
+  check (option (pair int int)) "the stored PNG holds the declared raster"
+    (Some (int_member "width" screen, int_member "height" screen))
+    (Rgb_png.dimensions stored);
+  let picture = get ("/api/v1/lane-addons/live/screen.png?source_kind=" ^ source_kind) in
+  check int "the screen route answers" 200 (status_of_response picture);
+  check (option string) "the screen route answers image/png" (Some "image/png")
+    (header_value "content-type" picture);
+  check string "the screen route sends the stored PNG" stored (body_bytes picture)
 
 (* Verify the live HTTP body's activity field matches the producing lane. *)
 let check_live_activity source json =
@@ -567,6 +595,8 @@ let test_live_route () =
         check string "no machine is a typed answer" "no_machine"
           (string_member "state" (body_json nothing));
         check_live_activity Masc.Machine_lane.Msx (body_json nothing);
+        check int "no machine has no screen to send" 404
+          (status_of_response (get "/api/v1/lane-addons/live/screen.png?source_kind=msx_capture"));
         with_machine (fun ~dir:_ ~ledger_dir:_ ->
           refresh ();
           let first = get live in
@@ -581,13 +611,12 @@ let test_live_route () =
           let n = int_member "change_count" json in
           let incarnation = string_member "incarnation" json in
           let screen = match member "screen" json with Some s -> s | None -> fail "no screen" in
-          check string "the screen is a PNG" "png" (string_member "format" screen);
-          let png = Base64.decode_exn (string_member "png_base64" screen) in
-          check bool "the screen bytes start with the PNG signature" true
-            (String.starts_with ~prefix:Rgb_png.signature png);
-          check (option (pair int int)) "the PNG holds the declared raster"
-            (Some (int_member "width" screen, int_member "height" screen))
-            (Rgb_png.dimensions png);
+          check_screen_png ~config ~get:(fun target -> get target) ~source_kind:"msx_capture" screen;
+          let screen_png = "/api/v1/lane-addons/live/screen.png?source_kind=msx_capture" in
+          check int "the screen route takes no since" 400
+            (status_of_response (get (screen_png ^ "&since=0&incarnation=" ^ incarnation)));
+          check int "the screen route asks for a credential" 401
+            (status_of_response (get ~auth_headers:[] screen_png));
           (* Every watcher of one observation gets the one prepared frame. *)
           let again = get live in
           check bool "the same observation is the same frame body" true
@@ -663,10 +692,7 @@ let test_live_route () =
             (let action = string_member "action" newest in
              String.length action >= 4 && String.sub action 0 4 = "load");
           let screen = match member "screen" json with Some s -> s | None -> fail "no screen" in
-          check string "the DOS screen is a PNG" "png" (string_member "format" screen);
-          check (option (pair int int)) "the DOS PNG holds the declared raster"
-            (Some (int_member "width" screen, int_member "height" screen))
-            (Rgb_png.dimensions (Base64.decode_exn (string_member "png_base64" screen)));
+          check_screen_png ~config ~get:(fun target -> get target) ~source_kind:"dos_capture" screen;
           let since =
             "&since=" ^ string_of_int (int_member "change_count" json)
             ^ "&incarnation=" ^ string_member "incarnation" json in
@@ -764,6 +790,8 @@ let test_player_watches_live_and_reads_nothing_else () =
                   check string "attached empty worker reports no_machine" "no_machine"
                     (string_member "state" (body_json answer));
                   check_live_activity machine (body_json answer);
+                  check int ("a player reaches the screen route of " ^ source_kind) 404
+                    (status player ("/api/v1/lane-addons/live/screen.png?source_kind=" ^ source_kind));
                   check int ("a worker still watches " ^ source_kind) 200 (status worker live);
                   detach ();
                   check int "detached machine is unavailable to a permitted reader" 503 (status player live)
@@ -999,10 +1027,9 @@ enabled = true
                             let frame = await_frame player_next in
                             let screen = match member "screen" frame with
                               | Some screen -> screen | None -> fail "no streamed screen" in
-                            check string "the stream carries a PNG" "png" (string_member "format" screen);
-                            check (option (pair int int)) "the PNG holds the declared raster"
-                              (Some (int_member "width" screen, int_member "height" screen))
-                              (Rgb_png.dimensions (Base64.decode_exn (string_member "png_base64" screen)));
+                            check string "the stream names a PNG screen" "png" (string_member "format" screen);
+                            check bool "the stream carries the PNG's reference, not its pixels" true
+                              (member "png" screen <> None && member "png_base64" screen = None);
                             check int "attaching publishes the existing frame" before
                               (int_member "change_count" frame);
                             check bool "two roles see the same published frame" true

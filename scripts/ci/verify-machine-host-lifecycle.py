@@ -173,6 +173,20 @@ class Host:
     def live(self, machine):
         return self.http('/api/v1/lane-addons/live?source_kind=' + machine + '_capture')
 
+    def screen_png(self, machine):
+        path = '/api/v1/lane-addons/live/screen.png?source_kind=' + machine + '_capture'
+        headers = {**self.session_headers, 'Connection': 'close'}
+        with closing(HTTPConnection('127.0.0.1', self.port, timeout=30)) as connection:
+            connection.request('GET', path, headers=headers)
+            with connection.getresponse() as response:
+                status = response.status
+                content_type = response.headers.get('Content-Type')
+                body = response.read()
+        self.journal.write(json.dumps({'path': path, 'status': status,
+                                      'content_type': content_type, 'bytes': len(body)}) + '\n')
+        self.journal.flush()
+        return status, content_type, body
+
 
 def png(host, machine, suffix):
     result = host.call(machine, 'screen')
@@ -339,12 +353,15 @@ def main():
                 row, = snapshot['rows']
                 assert row['lane_id'] == ident + '/' + machine + '/screen'
                 assert live['incarnation'] == row['subject_id']
+                # The frame JSON names the PNG blob; the screen route sends the PNG file.
                 screen = live['screen']
-                assert screen['format'] == 'png'
-                picture = base64.b64decode(screen['png_base64'], validate=True)
+                assert screen['format'] == 'png' and set(screen) == {'format', 'width', 'height', 'png'}
+                status, content_type, picture = host.screen_png(machine)
+                assert status == 200 and content_type == 'image/png', (status, content_type)
                 assert picture.startswith(b'\x89PNG\r\n\x1a\n') and picture[12:16] == b'IHDR'
                 assert (int.from_bytes(picture[16:20], 'big'), int.from_bytes(picture[20:24], 'big')) \
                     == (screen['width'], screen['height'])
+                assert hashlib.sha256(picture).hexdigest() == screen['png']['sha256']
                 receipt['instances'][machine]['live'] = {k: v for k, v in live.items() if k != 'screen'}
                 rows = host.api('/slice?' + urllib.parse.urlencode({'run_id': 'host-proof-' + machine}))['rows']
                 assert rows and any(r['lane_id'] == ident + '/' + machine + '/screen' for r in rows)

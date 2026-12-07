@@ -2180,8 +2180,12 @@ status: reference
   기계 정체(`incarnation`)의 한 쌍이다(`change_mark`). 관전자는 지난번에 읽은 쌍을
   `GET /api/v1/lane-addons/live?source_kind=msx_capture|dos_capture&since=<count>&incarnation=<id>`
   에 넘긴다. 쌍이 그대로면 화면 없이 `state: "unchanged"`만, 바뀌었으면 `"changed"`와 새 쌍과
-  화면(`png`)을, 기계가 없으면 `"no_machine"`을 받는다. `since`와 `incarnation`은 함께만 쓴다.
+  화면을, 기계가 없으면 `"no_machine"`을 받는다. `since`와 `incarnation`은 함께만 쓴다.
   이 라우트는 읽기 권한만 요구하고 Lane 저장소에 아무것도 쓰지 않는다(#38733).
+  - 화면: `{"format":"png","width","height","png":{"uri","sha256"}}`. 응답에 픽셀은 없다.
+    증거 blob 은 PNG 파일 바이트만 담고, 크기와 형식은 관측 행(JSON)에 둔다(#49804).
+    관전자는 `GET /api/v1/lane-addons/live/screen.png?source_kind=msx_capture|dos_capture`
+    에서 지금 화면을 `image/png` 로 받아 그린다. 이 그림은 JSON 보다 새 프레임일 수 있다.
   - `count`: 기계를 돌리거나 갈아 끼운 호출마다 오른다. 프레임을 돌린 호출은 도중에 실패해도
     올리고, DOS에서 첫 명령에서 fault가 나 `steps`가 그대로인 실행도 올린다. load·eject(MSX는
     restore·change_disk도)도 올린다. 돌리기 전에 거절된 호출과 DOS의 `pass`는 올리지 않는다.

@@ -501,8 +501,8 @@ that shows numbers, type `0`).
   `masc browser-lane-setup --mode ego`. It uses the browser saved in
   `[browser.live.ego]` or discovers `ego-browser` for a new connection. If
   setup cannot connect, you can choose **Install or update ego lite**.
-  Setup writes the browser and no Space. Declare each Space the browser Add-on
-  serves as a `[[browser.live.ego.spaces]]` table in `runtime.toml`, with the
+  Setup writes the browser and no Space. Declare the Space the browser Add-on
+  serves as the `[browser.live.ego.space]` table in `runtime.toml`, with the
   Profile it lives in (`name` and `profile`), or `agent_space_id` for an existing
   agent Space, or `operator_space_id` for a Space you made, which the Keeper claims
   when asked. The Add-on does not start until one is declared. `imp` sees only the

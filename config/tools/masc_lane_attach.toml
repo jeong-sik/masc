@@ -23,4 +23,4 @@ name = "binding"
 type = "object"
 required = true
 additional_properties = true
-description = "Package-defined explicit source and target bindings; preserve observed identities. Ego optionally accepts spaces, an array of Space declarations ({name, profile}, {agent_space_id} or {operator_space_id}); omission uses the configured workspace list, and only operator_space_id lets the Keeper claim a Space the operator made."
+description = "Package-defined explicit source and target bindings; preserve observed identities. Ego optionally accepts space, one Space declaration ({name, profile}, {agent_space_id} or {operator_space_id}); omission uses the workspace's [browser.live.ego.space], and only operator_space_id lets the Keeper claim a Space the operator made."

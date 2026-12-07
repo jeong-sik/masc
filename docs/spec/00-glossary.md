@@ -2168,7 +2168,7 @@ status: reference
   [Browser_capabilities](../../lib/browser_capabilities.ml)
 
 **Ego Task Space Connection (ego 작업 공간 연결)**
-: `[browser.live.ego]`의 `command`(ego-browser 절대 경로)와 `[[browser.live.ego.spaces]]`(Space 선언 표 배열)로 Browser Lane Addon worker가 여는 live 연결이다. 선언은 `name`·`profile`(그 Profile에 만들거나 이어 연다), `agent_space_id`(기존 agent Space 재개), `operator_space_id`(운영자가 만든 Space를 Keeper 요청 때 claim) 셋 중 하나다. 선언 배열은 `--live-ego-spaces`로 worker에 JSON 하나로 전달한다.
+: `[browser.live.ego]`의 `command`(ego-browser 절대 경로)와 `[browser.live.ego.space]`(Space 선언 표 하나)로 Browser Lane Addon worker가 여는 live 연결이다. 설치 하나가 Space 하나를 맡는다. 선언은 `name`·`profile`(그 Profile에 만들거나 이어 연다), `agent_space_id`(기존 agent Space 재개), `operator_space_id`(운영자가 만든 Space를 Keeper 요청 때 claim) 셋 중 하나다. 선언은 `--live-ego-space`로 worker에 JSON 객체 하나로 전달한다.
   브라우저 프로세스를 소유하지 않으며, 명령마다 고정 스크립트를 연결이 유지하는 `ego-browser nodejs` 세션에 보낸다. 실패·취소로 세션이 교체될 수 있다. 연결을 해제하면 SDK 세션을 중단하고 끝내지 않은 Space와 탭, 브라우저 기반 파일을 보존한다. 성공한 작업의 완료는 `finish_space`로 명시하며, 남는 Page와 Space는 `keepPages` 정책과 native 완료 응답으로 확인한다.
   ego 공간은 운영자 ego 프로필의 쿠키를 같이 쓰므로 로그인된 사이트를 읽을 수 있다.
   → [Browser_addon_live_ego](../../lib/browser_addon_live_ego.mli) ·

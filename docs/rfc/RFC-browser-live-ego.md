@@ -147,12 +147,12 @@ ego 만의 읽기는 연결 방식 표의 기능 `accessibility_snapshot` 으로
 [browser.live.ego]
 command = "/절대/경로/ego-browser"
 
-[[browser.live.ego.spaces]]
+[browser.live.ego.space]
 name = "masc-keepers"
 profile = "Default"
 ```
 
-Space는 선언마다 하나다([RFC-browser-ego-spaces](RFC-browser-ego-spaces.md) §4.1).
+설치 하나가 Space 하나를 맡는다([RFC-browser-ego-spaces](RFC-browser-ego-spaces.md) §4.2).
 `name`과 `profile`은 그 Profile(`profiles()`의 `id`)에 Space를 만들거나 이어 연다.
 `agent_space_id = 32`는 이미 존재하는 agent Space를 번호로 정확히 재개한다.
 `operator_space_id = 0`은 운영자가 만든 Space이고, 선언이 Keeper의 claim 승인이다.

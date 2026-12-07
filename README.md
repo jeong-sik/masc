@@ -157,7 +157,7 @@ scripts/opam-pin-external-deps.sh
 opam install ./masc.opam --deps-only --locked
 opam exec -- dune build bin/main_eio.exe bin/masc_tui.exe
 corepack enable
-corepack prepare pnpm@10.31.0 --activate
+corepack prepare pnpm@12.26.0 --activate
 scripts/build-dashboard-if-needed.sh --force
 ```
 

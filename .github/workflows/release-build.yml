@@ -17,7 +17,7 @@ jobs:
           node-version: '24'
       - name: Build production dashboard once
         run: |
-          corepack enable && corepack prepare pnpm@10.31.0 --activate
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
           scripts/build-dashboard-if-needed.sh --force
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

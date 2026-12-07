@@ -260,7 +260,7 @@ jobs:
         if: inputs.capture_item_http
         working-directory: dashboard
         run: |
-          corepack enable && corepack prepare pnpm@10.31.0 --activate
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
           pnpm build
           if [ "$RUNNER_OS" = "Linux" ]; then

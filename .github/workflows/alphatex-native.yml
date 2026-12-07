@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           corepack enable
-          corepack prepare pnpm@10.31.0 --activate
+          corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
       - name: Native Swift harnesses
         run: |

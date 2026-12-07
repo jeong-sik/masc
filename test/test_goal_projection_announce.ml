@@ -56,57 +56,100 @@ let changes_heard stream =
   in
   drain 0
 
+let graphql_planning ~config query =
+  let resp = Masc.Graphql_api.handle_query ~config ~allow_mutations:false ~query () in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request -> fail ("GraphQL planning query returned 400: " ^ resp.body));
+  Yojson.Safe.from_string resp.body
+
 let test_every_source_announces_after_dropping_planning () =
   with_workspace @@ fun config ->
-  let key = Server_dashboard_http.planning_cache_key ~base_path:config.base_path in
-  let work_key = Server_dashboard_http_core_cache.work_planning_cache_key ~base_path:config.base_path in
-  let prime () =
-    ignore (Server_dashboard_http.cached_planning_payload ~config);
-    ignore (Server_dashboard_http.cached_work_planning_payload ~config) in
-  let planning_dropped what =
-    check bool (what ^ " drops the planning cache") true
-      (Option.is_none (Dashboard_cache.peek key));
-    check bool (what ^ " drops the Work planning cache") true
-      (Option.is_none (Dashboard_cache.peek work_key))
+  let open Yojson.Safe.Util in
+  let full_query =
+    {|{
+        planning {
+          __typename
+          ... on PlanningSnapshot {
+            generatedAt
+            goals {
+              goalId
+              title
+              criterionReview { state }
+              verification {
+                __typename
+                ... on GoalVerificationRecord {
+                  completion { __typename }
+                }
+              }
+            }
+            taskBacklog { todo claimed inProgress awaitingVerification done cancelled }
+          }
+        }
+      }|}
+  in
+  let work_query =
+    {|{
+        planning {
+          __typename
+          ... on PlanningSnapshot {
+            goals {
+              goalId
+              title
+              criterionReview { state }
+            }
+            taskBacklog { todo claimed inProgress awaitingVerification done cancelled }
+          }
+        }
+      }|}
+  in
+  let read_snapshot query =
+    graphql_planning ~config query |> member "data" |> member "planning"
   in
   observing ~config @@ fun stream ->
-  prime ();
+  let before_goals = read_snapshot full_query |> member "goals" |> to_list in
+  check int "initial planning cache holds 0 goals" 0 (List.length before_goals);
   let goal, _, _ =
     match Goal_store.upsert_goal_with_events config ~actor:"dashboard"
             ~title:"Announced Goal" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"goals" () with
     | Ok result -> result
     | Error error -> fail (Goal_store.write_error_to_string error)
   in
-  planning_dropped "a Goal write";
   check bool "a Goal write announces" true (changes_heard stream > 0);
-  let open Yojson.Safe.Util in
-  let full = (Server_dashboard_http.cached_planning_payload ~config).json in
-  let work = (Server_dashboard_http.cached_work_planning_payload ~config).json in
-  let first page = page |> member "goals" |> index 0 in
-  let full_goal = first full and work_goal = first work in
-  List.iter (fun (key, value) ->
-      check bool ("Work retains the Goal's " ^ key) true (member key work_goal = value))
-    (to_assoc (Goal_store.goal_to_yojson goal));
+  let full = read_snapshot full_query in
+  let work = read_snapshot work_query in
+  let full_goals = full |> member "goals" |> to_list in
+  check int "a Goal write drops GraphQL planning cache" 1 (List.length full_goals);
+  let full_goal = List.hd full_goals in
+  let work_goal = work |> member "goals" |> index 0 in
+  check string "Work retains goalId" goal.id (work_goal |> member "goalId" |> to_string);
+  check string "Work retains title" goal.title (work_goal |> member "title" |> to_string);
   check bool "Work carries the same criterion state" true
-    (member "state" (member "criterion_review" full_goal) = member "state" (member "criterion_review" work_goal));
-  check bool "Work carries the same Task counts" true (member "task_backlog" full = member "task_backlog" work);
-  check bool "the full read carries verification" true (List.mem_assoc "verification" (to_assoc full_goal));
-  check bool "the Work read omits verification evidence" false (List.mem_assoc "verification" (to_assoc work_goal));
-  prime ();
+    (member "state" (member "criterionReview" full_goal)
+     = member "state" (member "criterionReview" work_goal));
+  check bool "Work carries the same Task counts" true
+    (member "taskBacklog" full = member "taskBacklog" work);
+  check bool "the full query carries verification" true
+    (List.mem_assoc "verification" (to_assoc full_goal));
+  check bool "the Work query omits verification" false
+    (List.mem_assoc "verification" (to_assoc work_goal));
+  check string "initial completion is idle" "GoalCompletionIdle"
+    (full_goal |> member "verification" |> member "completion" |> member "__typename" |> to_string);
   (match Goal_verification.mark_proof_pending config ~goal_id:goal.id
            ~criterion:(Goal_store.criterion_of_goal goal) with
    | Ok _ -> ()
    | Error detail -> fail detail);
-  planning_dropped "a ledger write";
   check int "a ledger write announces once" 1 (changes_heard stream);
-  prime ();
+  let after_ledger = read_snapshot full_query |> member "goals" |> index 0 in
+  check string "a ledger write drops GraphQL planning cache" "GoalProofPending"
+    (after_ledger |> member "verification" |> member "completion" |> member "__typename" |> to_string);
   (match Goal_measurement.record config ~goal_id:goal.id
            ~criterion_revision:goal.criterion_revision ~observed_value:"1"
            ~evidence:"note:announced" ~actor:"dashboard" with
    | Ok _ -> ()
    | Error _ -> fail "measurement was refused");
-  planning_dropped "a measurement write";
-  check int "a measurement write announces once" 1 (changes_heard stream)
+  check int "a measurement write announces once" 1 (changes_heard stream);
+  Masc.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ()
 
 let () =
   run "goal_projection_announce"

@@ -954,13 +954,6 @@ let add_routes ~sw ~clock router =
          )
        )
 
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/planning" (fun state req reqd ->
-         let config = Mcp_server.workspace_config state in
-         let payload = match Server_utils.query_param req "view" with
-           | Some "work" -> cached_work_planning_payload ~config
-           | _ -> cached_planning_payload ~config in
-         Server_cached_read_http.respond ~request:req reqd payload
-       )
   (* Cold-start bootstrap: routes to the shared SSOT
      [dashboard_bootstrap_http_json] in [Server_dashboard_http] so
      the HTTP/1.1 router and HTTP/2 gateway return identical

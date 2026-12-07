@@ -225,8 +225,11 @@ let test_goal_planning_workspace_read_h1_h2 () =
       ~title:"Workspace-bound planning" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
       | Ok goal -> goal | Error error -> fail (Goal_store.write_error_to_string error) in
     let root = Filename.concat base_path ".masc" in
-    let endpoint = "/api/v1/dashboard/planning" in
-    let query base root = "?expected_base_path=" ^ Uri.pct_encode base
+    let endpoint =
+      "/graphql?query="
+      ^ Uri.pct_encode "{planning{... on PlanningSnapshot{goals{goalId}}}}"
+    in
+    let query base root = "&expected_base_path=" ^ Uri.pct_encode base
       ^ "&expected_masc_root=" ^ Uri.pct_encode root in
     let bound_h1, bound_h2 = both gateway ~auth:admin (endpoint ^ query base_path root) in
     pair_status "matching planning workspace" 200 (bound_h1, bound_h2);
@@ -235,10 +238,10 @@ let test_goal_planning_workspace_read_h1_h2 () =
         if String.equal (String.lowercase_ascii key) "x-masc-workspace-read"
         then Some value else None) reply.headers in
       check (Alcotest.list string) "exactly one workspace admission receipt" ["matched-v1"] receipts;
-      match member "goals" (json reply) with
+      match json reply |> member "data" |> member "planning" |> member "goals" with
       | `List goals ->
         check bool "planning includes the workspace's Goal" true
-          (List.exists (fun item -> member "id" item = `String goal.id) goals)
+          (List.exists (fun item -> member "goalId" item = `String goal.id) goals)
       | _ -> fail "planning response did not contain the Goal list") [bound_h1; bound_h2];
     let unbound_h1, unbound_h2 = both gateway ~auth:admin endpoint in
     pair_status "unbound planning" 200 (unbound_h1, unbound_h2);
@@ -249,7 +252,7 @@ let test_goal_planning_workspace_read_h1_h2 () =
     pair_status "foreign planning workspace" 409 wrong;
     pair_code "foreign planning workspace" "workspace_precondition_failed" wrong;
     let incomplete = both gateway ~auth:admin
-      (endpoint ^ "?expected_base_path=" ^ Uri.pct_encode base_path) in
+      (endpoint ^ "&expected_base_path=" ^ Uri.pct_encode base_path) in
     pair_status "partial planning workspace" 400 incomplete;
     pair_code "partial planning workspace" "invalid_workspace_precondition" incomplete;
     let duplicate = both gateway ~auth:admin

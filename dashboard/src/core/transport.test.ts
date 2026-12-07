@@ -367,13 +367,13 @@ describe('core/transport', () => {
       })
     })
 
-    const first = await apiGet<{ seq: number }>('/api/v1/dashboard/planning', {
+    const first = await apiGet<{ seq: number }>('/api/v1/dashboard/goals', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(first.ok).toBe(true)
     if (first.ok) expect(first.value.seq).toBe(1)
 
-    const second = await apiGet<{ seq: number }>('/api/v1/dashboard/planning', {
+    const second = await apiGet<{ seq: number }>('/api/v1/dashboard/goals', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(seenIfNoneMatch).toBe('W/"v1"')
@@ -383,7 +383,7 @@ describe('core/transport', () => {
     await apiMutate('POST', '/api/v1/dashboard/goals/mutate', {}, {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
-    const third = await apiGet<{ seq: number }>('/api/v1/dashboard/planning', {
+    const third = await apiGet<{ seq: number }>('/api/v1/dashboard/goals', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(seenIfNoneMatch).toBeNull()
@@ -413,7 +413,7 @@ describe('core/transport', () => {
       }))
     })
 
-    const preGet = apiGet<{ rev: number }>('/api/v1/dashboard/planning', {
+    const preGet = apiGet<{ rev: number }>('/api/v1/dashboard/goals', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(getCalls).toBe(1)
@@ -425,7 +425,7 @@ describe('core/transport', () => {
     expect(mutRes.ok).toBe(true)
 
     // Post-mutation GET must start a fresh flight (must NOT coalesce onto preGet)
-    const postGet = await apiGet<{ rev: number }>('/api/v1/dashboard/planning', {
+    const postGet = await apiGet<{ rev: number }>('/api/v1/dashboard/goals', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(getCalls).toBe(2)
@@ -439,7 +439,7 @@ describe('core/transport', () => {
     }))
     await preGet
 
-    await apiGet<{ rev: number }>('/api/v1/dashboard/planning', {
+    await apiGet<{ rev: number }>('/api/v1/dashboard/goals', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(seenIfNoneMatch[2]).toBe('W/"r2"')
@@ -460,14 +460,14 @@ describe('core/transport', () => {
     })
 
     const ac = new AbortController()
-    const p1 = apiGet<{ fresh: boolean }>('/api/v1/dashboard/planning', {
+    const p1 = apiGet<{ fresh: boolean }>('/api/v1/dashboard/goals', {
       fetchImpl: fetchMock as unknown as typeof fetch,
       signal: ac.signal,
     })
     // Abort and immediately issue replacement GET in the same synchronous turn (no await between)
     ac.abort()
     expect(signals[0]?.aborted).toBe(true)
-    const p2 = apiGet<{ fresh: boolean }>('/api/v1/dashboard/planning', {
+    const p2 = apiGet<{ fresh: boolean }>('/api/v1/dashboard/goals', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(calls).toBe(2)

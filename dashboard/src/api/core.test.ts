@@ -428,7 +428,6 @@ describe('post', () => {
     expect(readCacheMode('/api/v1/dashboard/tasks/history')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/tasks/history?limit=50')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/workspace')).toBe('no-cache')
-    expect(readCacheMode('/api/v1/dashboard/planning')).toBe('no-cache')
     expect(readCacheMode('/graphql?query=%7B__typename%7D')).toBe('no-cache')
     expect(readCacheMode('/api/v1/tool-metrics')).toBe('no-cache')
   })
@@ -893,7 +892,7 @@ describe('get bootstrap warm-up mapping', () => {
 
     const data = await get<{
       error?: string
-    }>('/api/v1/dashboard/planning')
+    }>('/api/v1/dashboard/goals')
 
     expect(data).toEqual({ error: 'not initialized' })
   })

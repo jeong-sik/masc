@@ -136,20 +136,7 @@ val dashboard_schedule_prune_http_json :
   operator_name:string ->
   (Yojson.Safe.t, string) result
 
-(** {1 Verification + planning + goals} *)
-
-val dashboard_planning_http_json :
-  config:Workspace.config -> Yojson.Safe.t
-
-val planning_cache_key : base_path:string -> string
-val cached_planning_payload :
-  config:Workspace.config -> Dashboard_cache.cached_payload
-(** Read the cached planning projection. *)
-
-val cached_work_planning_payload :
-  config:Workspace.config -> Dashboard_cache.cached_payload
-(** Current goals with their criterion verdicts and the Task backlog counts
-    used by the Work clients. Both planning views share mutation invalidation. *)
+(** {1 Verification + goals} *)
 
 val install_goal_projection_observer : unit -> unit
 (** After Goal rows, audit events, the verification ledger or the measurement
@@ -268,6 +255,6 @@ val dashboard_bootstrap_http_json :
 
 val warm_dashboard_surfaces : Mcp_server.server_state -> unit
 (** Concurrently pre-warms primary dashboard surfaces (shell, board,
-    planning, config, keeper-memory-health, task-history) across worker
+    config, keeper-memory-health, task-history) across worker
     domains using the multi-core domain pool so initial requests hit warm
     caches instantly. *)

@@ -36,9 +36,9 @@ val reveal_hidden : string -> string
     mark, for text a reader approves or inspects byte for byte. A line feed
     becomes [↵] (U+21B5) so the text stays on one row. Other C0 controls and
     DEL become their Control Pictures (ESC is [␛], NUL is [␀], tab is [␉]).
-    A scalar whose general category is Cc, Cf, Zl or Zp, or that is
-    Default_Ignorable_Code_Point, becomes [<U+XXXX>], e.g. [<U+200B>] and
-    [<U+202E>]. A byte that is not valid UTF-8 becomes [<0xNN>]. The ZWJ
+    A scalar whose general category is Cc, Cf, Zl or Zp, a space (Zs) other
+    than U+0020, or a Default_Ignorable_Code_Point scalar becomes
+    [<U+XXXX>], e.g. [<U+200B>], [<U+202E>] and [<U+00A0>]. A byte that is not valid UTF-8 becomes [<0xNN>]. The ZWJ
     inside an emoji and the selector after a text-default emoji stay, as in
     {!sanitize_controls}. Every scalar {!sanitize_controls} drops is
     replaced, so [sanitize_controls (reveal_hidden s)] is

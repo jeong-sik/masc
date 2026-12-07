@@ -124,12 +124,17 @@ let skin_tone_last = 0x1F3FF
 let tag_first = 0xE0020
 let tag_last = 0xE007F
 
+(* Precomposed Hangul syllables and CJK Unified Ideographs: wide letters that
+   are never controls, spaces, default-ignorable or pictographs, so a walk
+   can take them without a Uucp lookup. *)
+let[@inline] is_hangul_syllable_or_cjk_ideograph code =
+  (code >= 0xAC00 && code <= 0xD7A3) || (code >= 0x4E00 && code <= 0x9FFF)
+
 let scalar_width scalar =
   let code = Uchar.to_int scalar in
   if code >= 0x20 && code <= 0x7E then 1
   else if code < 0x20 || (code >= 0x7F && code <= 0x9F) then 0
-  else if (code >= 0xAC00 && code <= 0xD7A3) || (code >= 0x4E00 && code <= 0x9FFF)
-  then 2
+  else if is_hangul_syllable_or_cjk_ideograph code then 2
   else if Uucp.Func.is_regional_indicator scalar then 1
   else if Uucp.Emoji.is_emoji_presentation scalar then 2
   else Int.max 0 (Uucp.Break.tty_width_hint scalar)
@@ -237,7 +242,7 @@ let sanitize_controls text =
             if code >= 0x80 && code <= 0x9F then
               (* C1 control character: strip *)
               walk (offset + step) ~after_pictograph:false ~base:None
-            else if (code >= 0xAC00 && code <= 0xD7A3) || (code >= 0x4E00 && code <= 0x9FFF) then begin
+            else if is_hangul_syllable_or_cjk_ideograph code then begin
               Buffer.add_substring buf text offset step;
               walk (offset + step) ~after_pictograph:false ~base:(Some scalar)
             end
@@ -271,20 +276,43 @@ let delete_picture = Uchar.of_int 0x2421
 let line_feed_byte = 0x0A
 let line_feed_mark = "\u{21B5}"
 
-(* Categories a terminal draws as nothing, or as a break no single row can
-   show: controls, format characters (zero-widths, bidi controls, tags) and
-   the line and paragraph separators. A surrogate (Cs) never comes out of a
-   valid UTF-8 decode. *)
-let draws_as_nothing (category : Uucp.Gc.t) =
-  match category with
+let ascii_space = Uchar.of_int 0x20
+
+(* Scalars a reader cannot see or cannot tell apart, by general category.
+   Controls and format characters (zero-widths, bidi controls, tags) draw as
+   nothing. The line and paragraph separators break a row no single row can
+   show. A space other than U+0020 draws as a blank a reader takes for
+   U+0020, while a shell does not split words on it. A surrogate (Cs) never
+   comes out of a valid UTF-8 decode. *)
+let hidden_by_category scalar =
+  match Uucp.Gc.general_category scalar with
   | `Cc | `Cf | `Zl | `Zp -> true
+  | `Zs -> not (Uchar.equal scalar ascii_space)
   | `Cn | `Co | `Cs | `Ll | `Lm | `Lo | `Lt | `Lu | `Mc | `Me | `Mn | `Nd
   | `Nl | `No | `Pc | `Pd | `Pe | `Pf | `Pi | `Po | `Ps | `Sc | `Sk | `Sm
-  | `So | `Zs ->
+  | `So ->
       false
 
+(* True when [reveal_hidden] has nothing to replace: every byte is printable
+   ASCII or starts a valid scalar that is neither default-ignorable nor
+   hidden by its category. The ZWJ and selectors the walk keeps also send a
+   text to the walk, which then copies them. Allocates nothing. *)
+let rec reveals_nothing_from text len i =
+  if i >= len then true
+  else
+    let c = String.unsafe_get text i in
+    if printable_ascii c then reveals_nothing_from text len (i + 1)
+    else if Char.code c < 0x80 then false
+    else
+      let decoded = String.get_utf_8_uchar text i in
+      Uchar.utf_decode_is_valid decoded
+      && (let scalar = Uchar.utf_decode_uchar decoded in
+          is_hangul_syllable_or_cjk_ideograph (Uchar.to_int scalar)
+          || not (Uucp.Gen.is_default_ignorable scalar || hidden_by_category scalar))
+      && reveals_nothing_from text len (i + Uchar.utf_decode_length decoded)
+
 let reveal_hidden text =
-  if is_simple_ascii_or_cjk_hangul text then text
+  if reveals_nothing_from text (String.length text) 0 then text
   else
     let len = String.length text in
     let buf = Buffer.create (len + 16) in
@@ -325,7 +353,7 @@ let reveal_hidden text =
                 scalar
             in
             let hidden =
-              (is_ignorable || draws_as_nothing (Uucp.Gc.general_category scalar))
+              (is_ignorable || hidden_by_category scalar)
               && not (joined || selects_base ~base scalar)
             in
             if hidden then begin

@@ -148,8 +148,9 @@ let test_grapheme_sanitize_and_glyphs () =
     Glyph.all
 
 (* #55761: an approval card must show every character it asks to approve.
-   [sanitize_controls] drops each input below without a trace; [reveal_hidden]
-   draws a mark in its place. *)
+   [sanitize_controls] drops most inputs below without a trace, and draws a
+   space other than U+0020 as a blank a reader takes for U+0020;
+   [reveal_hidden] draws a mark in their place. *)
 let test_reveal_hidden_marks_what_sanitize_drops () =
   let cases =
     [
@@ -167,6 +168,10 @@ let test_reveal_hidden_marks_what_sanitize_drops () =
       ("selector after a letter", "a\u{FE0F}b", "a<U+FE0F>b");
       ("tag character", "a\u{E0041}b", "a<U+E0041>b");
       ("byte that is not UTF-8", "a\x85b", "a<0x85>b");
+      ("no-break space", "rm\u{00A0}-rf build", "rm<U+00A0>-rf build");
+      ("em space", "a\u{2003}b", "a<U+2003>b");
+      ("ideographic space", "한\u{3000}글", "한<U+3000>글");
+      ("plain space", "rm -rf build", "rm -rf build");
       ("plain text", "한글 ok", "한글 ok");
       ("ZWJ inside an emoji", "\u{1F468}\u{200D}\u{1F469}", "\u{1F468}\u{200D}\u{1F469}");
       ("selector after a text-default emoji", "\u{2764}\u{FE0F}", "\u{2764}\u{FE0F}");
@@ -186,6 +191,7 @@ let test_reveal_hidden_marks_what_sanitize_drops () =
   let pieces =
     [| "a"; " "; "#"; "]"; "\n"; "\x1b"; "\x00"; "\x7f"; "\x85"; "\xc3";
        "\u{200B}"; "\u{200D}"; "\u{202E}"; "\u{2028}"; "\u{FE0F}";
+       "\u{00A0}"; "\u{3000}";
        "\u{E0041}"; "\u{2764}"; "\u{1F468}"; "한" |]
   in
   let rng = Random.State.make [| 55761 |] in

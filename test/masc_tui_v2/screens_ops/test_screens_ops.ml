@@ -1626,8 +1626,9 @@ let test_p1_inbox_truncated_secrets_scrubbed () =
     (contains_sub ~needle:"[redacted]" t5)
 
 (* #55761: the card next to [Y] Approve must not hide part of the arguments.
-   Each value below lost characters on this card before; now each one shows
-   a mark where the hidden character sits. *)
+   Each value below lost a character on this card before, or drew a
+   no-break space a reader takes for U+0020; now each one shows a mark where
+   that character sits. *)
 let test_tool_approval_card_shows_hidden_characters () =
   let m0 = make_populated_model ~cols:140 ~rows:48 ~lang:Say.Lang_en in
   let approval : Wire_work.held_tool_approval =
@@ -1637,7 +1638,7 @@ let test_tool_approval_card_shows_hidden_characters () =
       keeper = "wkbl-growth";
       tool = "bash_exec";
       args_preview =
-        {|{"nl":"echo ok\nrm -rf build","esc":"echo ok \u001b]; rm -rf build","nul":"a\u0000b","zw":"rm file​.txt","rlo":"cat a‮txt.sh"}|};
+        {|{"nl":"echo ok\nrm -rf build","esc":"echo ok \u001b]; rm -rf build","nul":"a\u0000b","zw":"rm file​.txt","rlo":"cat a‮txt.sh","nbsp":"rm -rf build"}|};
       question = "Approve command?";
       because = None;
       asked_at = now_unix -. 5.0;
@@ -1666,6 +1667,7 @@ let test_tool_approval_card_shows_hidden_characters () =
       ("NUL shows", "a\u{2400}b");
       ("zero width space shows", "rm file<U+200B>.txt");
       ("right-to-left override shows", "cat a<U+202E>txt.sh");
+      ("no-break space shows", "rm<U+00A0>-rf build");
     ]
 
 let test_p1_pipeline_and_tasks_selection_sync () =

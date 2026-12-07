@@ -1,18 +1,60 @@
-(** Runtime-observables read surface (masc#29023 follow-up).
+(** Runtime-observables GraphQL read surface (masc#29023 follow-up).
 
-    The store writer landing cells is only half the feature: the dashboard
-    endpoint must serve every family the writer lands, or a sample ships
-    invisible. Coverage is asserted structurally — every sample name the
-    writer produces must be in [served_metric_names] — and behaviorally:
-    after one writer pass the endpoint JSON carries the written values. *)
+    The store writer landing cells is only half the feature:
+    [Query.runtimeObservables] must serve every family the writer lands, or a
+    sample ships invisible. Coverage is asserted structurally — every sample
+    name the writer produces must be in
+    [Masc.Graphql_api.runtime_observable_served_metric_names] — and
+    behaviorally: after one writer pass the GraphQL snapshot carries the
+    written values. *)
 
 open Alcotest
 module Obs = Masc.Otel_runtime_observables
-module Endpoint = Server_dashboard_http_runtime_observables
+module Graphql_api = Masc.Graphql_api
 
 let member key = function
   | `Assoc fields -> List.assoc_opt key fields
-  | _ -> None
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+;;
+
+let runtime_observables_query =
+  {|{
+      runtimeObservables {
+        lastWriteUnixtime
+        ageSeconds
+        consoleSink { queueDepth droppedTotal }
+        transitionAudit { queueDepth }
+        stores {
+          store
+          observedAt
+          read {
+            __typename
+            ... on RuntimeStoreComplete { bytes files }
+            ... on RuntimeStorePartial { observedBytes observedFiles reasons }
+            ... on RuntimeStoreMissing { missing }
+            ... on RuntimeStoreUnavailable { reason }
+          }
+        }
+      }
+    }|}
+;;
+
+let fetch_runtime_observables ~root =
+  let config = Masc.Workspace.default_config root in
+  let resp =
+    Graphql_api.handle_query ~config ~allow_mutations:false
+      ~query:runtime_observables_query ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request -> failf "expected HTTP 200 OK, got 400: %s" resp.body);
+  let envelope = Yojson.Safe.from_string resp.body in
+  (match member "errors" envelope with
+   | Some (`List (_ :: _)) -> failf "unexpected GraphQL errors: %s" resp.body
+   | Some _ | None -> ());
+  match Option.bind (member "data" envelope) (member "runtimeObservables") with
+  | Some (`Assoc _ as snap) -> snap
+  | Some _ | None -> failf "missing data.runtimeObservables in: %s" resp.body
 ;;
 
 let with_temp_masc_root f =
@@ -36,56 +78,14 @@ let with_temp_masc_root f =
 ;;
 
 (* Drift guard: a new sample family in the writer without a matching row in
-   the endpoint fails here, not silently in production. *)
+   Query.runtimeObservables fails here, not silently in production. *)
 let test_every_sample_name_is_served () =
   List.iter
     (fun (s : Otel_metrics.sample) ->
-       check bool (Printf.sprintf "sample %s has an endpoint row" s.name) true
-         (List.exists (String.equal s.name) Endpoint.served_metric_names))
+       check bool (Printf.sprintf "sample %s has a GraphQL projection" s.name) true
+         (List.exists (String.equal s.name)
+            Graphql_api.runtime_observable_served_metric_names))
     (Obs.For_testing.samples ())
-;;
-
-let test_endpoint_serves_written_cells () =
-  with_temp_masc_root (fun root ->
-    Obs.For_testing.reset_store_cache ();
-    let written = Obs.For_testing.write_samples_to_store ~masc_root:root () in
-    check bool "writer landed at least the core samples" true (written >= 3);
-    let json = Endpoint.runtime_observables_http_json () in
-    (match member "console_sink" json with
-     | Some console ->
-       (match member "queue_depth" console with
-        | Some (`Int depth) -> check bool "console queue depth is an int" true (depth >= 0)
-        | _ -> fail "console_sink.queue_depth missing or null after a write")
-     | None -> fail "console_sink block missing");
-    (match member "transition_audit" json with
-     | Some audit ->
-       (match member "queue_depth" audit with
-        | Some (`Int depth) -> check bool "audit queue depth is an int" true (depth >= 0)
-        | _ -> fail "transition_audit.queue_depth missing or null after a write")
-     | None -> fail "transition_audit block missing");
-    (match member "stores" json with
-     | Some (`List entries) ->
-       let logs_entry =
-         List.find_opt
-           (fun entry ->
-              match member "store" entry with
-              | Some (`String store) -> String.equal store "logs"
-              | _ -> false)
-           entries
-       in
-       (match logs_entry with
-        | Some entry ->
-          (match member "bytes" entry with
-           | Some (`Int bytes) ->
-             check bool "walked store reports its payload bytes" true (bytes > 0)
-           | _ -> fail "stores.logs.bytes missing")
-        | None -> fail "written watched store missing from stores block")
-     | _ -> fail "stores block missing");
-    match member "last_write_unixtime" json, member "age_seconds" json with
-    | Some (`Float t), Some (`Float age) ->
-      check bool "last write stamp is a real unix time" true (t > 0.0);
-      check bool "age is non-negative" true (age >= 0.0)
-    | _ -> fail "freshness stamp missing after a write")
 ;;
 
 let store_entry id json =
@@ -94,7 +94,44 @@ let store_entry id json =
     (match List.find_opt (fun entry -> member "store" entry = Some (`String id)) entries with
      | Some entry -> entry
      | None -> failf "store %s missing from observations" id)
-  | _ -> fail "stores block missing"
+  | Some _ | None -> fail "stores block missing"
+;;
+
+let store_read_of id entry =
+  match member "read" entry with
+  | Some (`Assoc _ as read) -> read
+  | Some _ | None -> failf "store %s missing read union" id
+;;
+
+let test_endpoint_serves_written_cells () =
+  with_temp_masc_root (fun root ->
+    Obs.For_testing.reset_store_cache ();
+    let written = Obs.For_testing.write_samples_to_store ~masc_root:root () in
+    check bool "writer landed at least the core samples" true (written >= 3);
+    let json = fetch_runtime_observables ~root in
+    (match member "consoleSink" json with
+     | Some console ->
+       (match member "queueDepth" console with
+        | Some (`Int depth) -> check bool "console queue depth is an int" true (depth >= 0)
+        | Some _ | None -> fail "consoleSink.queueDepth missing or null after a write")
+     | None -> fail "consoleSink block missing");
+    (match member "transitionAudit" json with
+     | Some audit ->
+       (match member "queueDepth" audit with
+        | Some (`Int depth) -> check bool "audit queue depth is an int" true (depth >= 0)
+        | Some _ | None -> fail "transitionAudit.queueDepth missing or null after a write")
+     | None -> fail "transitionAudit block missing");
+    let logs_read = store_read_of "logs" (store_entry "logs" json) in
+    (match member "bytes" logs_read with
+     | Some (`String raw_bytes) ->
+       check bool "walked store reports its payload bytes as decimal string" true
+         (int_of_string raw_bytes > 0)
+     | Some _ | None -> fail "stores.logs.read.bytes missing or not a string");
+    match member "lastWriteUnixtime" json, member "ageSeconds" json with
+    | Some (`Float t), Some (`Float age) ->
+      check bool "last write stamp is a real unix time" true (t > 0.0);
+      check bool "age is non-negative" true (age >= 0.0)
+    | _ -> fail "freshness stamp missing after a write")
 ;;
 
 let test_store_coverage_is_explicit () =
@@ -140,52 +177,59 @@ let test_store_coverage_is_explicit () =
            payloads;
          ignore (Obs.For_testing.write_samples_to_store
                    ~elapsed:(fun () -> 100.0) ~wall_time:(fun () -> 100.0) ~masc_root:root () : int);
-         let json = Endpoint.runtime_observables_http_json () in
-         let expect_status name expected =
+         let json = fetch_runtime_observables ~root in
+         let expect_typename name expected =
            let entry = store_entry name json in
-           (match member "status" entry with
+           let read = store_read_of name entry in
+           (match member "__typename" read with
             | Some (`String observed) -> check string name expected observed
-            | _ -> failf "%s has no status" name);
-           entry
+            | Some _ | None -> failf "%s read has no __typename" name);
+           read
          in
-         let keepers = expect_status "keepers" "complete" in
+         let keepers = expect_typename "keepers" "RuntimeStoreComplete" in
          check bool "a target directory contributes to logical bytes" true
-           (member "bytes" keepers = Some (`Int 65_544) && member "files" keepers = Some (`Int 2));
-         let empty = expect_status "tool_calls" "complete" in
+           (member "bytes" keepers = Some (`String "65544")
+            && member "files" keepers = Some (`Int 2));
+         let empty_read = expect_typename "tool_calls" "RuntimeStoreComplete" in
          check bool "a measured empty directory yields zero" true
-           (member "bytes" empty = Some (`Int 0));
-         let missing = expect_status "agent-core-events" "missing" in
-         check bool "an absent root yields no total" true (member "bytes" missing = None);
-         let unavailable = expect_status "tool_blobs" "unavailable" in
+           (member "bytes" empty_read = Some (`String "0"));
+         let missing = expect_typename "agent-core-events" "RuntimeStoreMissing" in
+         check bool "an absent root yields no total" true
+           (member "missing" missing = Some (`Bool true)
+            && member "bytes" missing = None);
+         let unavailable = expect_typename "tool_blobs" "RuntimeStoreUnavailable" in
          check bool "a wrong kind yields no total" true
-           (member "reason" unavailable = Some (`String "not_a_directory")
+           (member "reason" unavailable = Some (`String "NOT_A_DIRECTORY")
             && member "bytes" unavailable = None);
-         let partial = expect_status "telemetry" "partial" in
+         let partial = expect_typename "telemetry" "RuntimeStorePartial" in
          check bool "a depth-limited directory yields a lower bound" true
-           (member "bytes" partial = None && member "observed_bytes" partial = Some (`Int 0)
-            && member "reasons" partial = Some (`List [`String "depth_limit"]));
+           (member "bytes" partial = None
+            && member "observedBytes" partial = Some (`String "0")
+            && member "reasons" partial = Some (`List [`String "DEPTH_LIMIT"]));
          let path = Filename.concat root "logs" in
          let moved = Filename.concat root "moved-logs" in
          Unix.rename path moved;
          Fun.protect ~finally:(fun () -> Unix.rename moved path) (fun () ->
            ignore (Obs.For_testing.write_samples_to_store
-                   ~elapsed:(fun () -> 200.0) ~wall_time:(fun () -> 200.0) ~masc_root:root () : int);
-           let log = store_entry "logs" (Endpoint.runtime_observables_http_json ()) in
+                     ~elapsed:(fun () -> 200.0) ~wall_time:(fun () -> 200.0) ~masc_root:root () : int);
+           let log_entry = store_entry "logs" (fetch_runtime_observables ~root) in
+           let log_read = store_read_of "logs" log_entry in
            check bool "the API retires stale log bytes" true
-             (member "status" log = Some (`String "missing") && member "bytes" log = None
-              && member "observed_at" log = Some (`Float 200.0)))))
+             (member "__typename" log_read = Some (`String "RuntimeStoreMissing")
+              && member "bytes" log_read = None
+              && member "observedAt" log_entry = Some (`Float 200.0)))))
 ;;
 
 let () =
   run
     "server_dashboard_runtime_observables"
-    [ ( "runtime-observables read surface"
+    [ ( "Query.runtimeObservables read surface"
       , [ test_case
             "every writer sample name is served"
             `Quick
             test_every_sample_name_is_served
         ; test_case
-            "endpoint serves written cells"
+            "GraphQL serves written cells"
             `Quick
             test_endpoint_serves_written_cells
         ; test_case "store coverage and removal are explicit" `Quick test_store_coverage_is_explicit

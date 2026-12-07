@@ -323,43 +323,6 @@ let add_routes ~sw ~clock router =
            json
            reqd
        ))
-  (* read-only snapshot of the completion-authority review registry
-     (in-progress + recently completed). Sibling of the fusion route above and
-     shaped identically; each run serializes through the shared
-     Verification_run_registry.run_to_yojson so the panel and any later SSE delta
-     read one shape. Registry reads are O(runs) in-memory, so no Dashboard_cache
-     layer. *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/verification-runs" (fun _state req reqd ->
-         let runs =
-           Verification_run_registry.list_runs (Verification_run_registry.global ())
-         in
-         let json =
-           `Assoc
-             [ ("generated_at", `String (Masc_domain.now_iso ()))
-             ; ("count", `Int (List.length runs))
-             ; ("runs", `List (List.map Verification_run_registry.run_to_yojson runs))
-             ]
-         in
-         Http.Response.json_value ~compress:true ~request:req json reqd
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/goal-verification-runs" (fun _state req reqd ->
-         let runs =
-           Goal_verification_run_registry.list_runs
-             (Goal_verification_run_registry.global ())
-         in
-         let json =
-           `Assoc
-             [ ("generated_at", `String (Masc_domain.now_iso ()))
-             ; ("count", `Int (List.length runs))
-             ; ( "runs"
-               , `List
-                   (List.map
-                      Goal_verification_run_registry.row_to_yojson
-                      runs) )
-             ]
-         in
-         Http.Response.json_value ~compress:true ~request:req json reqd
-       )
   (* One bounded, read-only join of lane admission and retained observations.
      Unlike the paged run endpoint below this always names every standalone
      lanes, including configured lanes with no currently retained run. *)
@@ -812,12 +775,6 @@ let add_routes ~sw ~clock router =
              (Pool_work.io ~name:__FUNCTION__ (fun () ->
                 Server_dashboard_http_task_loop.http_json config window
                   ~now:(Unix.gettimeofday ()))))
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/runtime-observables" (fun _state req reqd ->
-         let prepared =
-           Server_dashboard_http_runtime_observables.runtime_observables_http_prepared ()
-         in
-         Server_cached_read_http.respond_prepared ~request:req reqd prepared
-       )
   |> Server_routes_http_routes_keeper_gate.add_routes
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/schedule/prune" (fun state operator_name request reqd ->
            let config = Mcp_server.workspace_config state in

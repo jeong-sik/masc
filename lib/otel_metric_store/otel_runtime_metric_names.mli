@@ -69,7 +69,7 @@ val metric_eio_loop_lag_seconds : string
 
     Written by the [Otel_runtime_observables] store writer — every 30s and
     once synchronously at bootstrap (masc#29023) — and read back by the
-    dashboard runtime-observables endpoint. Every cell lands as a gauge via
+    GraphQL [Query.runtimeObservables]. Every cell lands as a gauge via
     [set_gauge]; the cumulative [_total] readings are
     monotonic-by-construction. *)
 

@@ -312,6 +312,68 @@ let test_quoted_model_entity_meta_roundtrip () =
            Option.map Wc.entity_group_to_string m.entity_group)))
 ;;
 
+(* A Keeper's instructions run to many lines. The server reports the field as
+   text, so an editor that keeps line breaks opens it (#55490), and a value
+   with line breaks written through the patch endpoint reads back unchanged. *)
+let test_keeper_instructions_keep_line_breaks () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    write_file_raw
+      (Filename.concat base_path ".masc/config/keepers/alpha.toml")
+      "[keeper]\n\
+       name = \"alpha\"\n\
+       instructions = \"First rule.\\nSecond rule.\"\n";
+    let read_instructions () =
+      let schema =
+        Candle_cfg_api.config_schema_json ~base_path ~target:(Target_keeper "alpha") ()
+        |> ok_or_fail "GET /api/v1/config/schema?target=keeper:alpha"
+      in
+      match Wc.decode_config_schema schema with
+      | Error msg -> Alcotest.fail ("keeper schema decode failed: " ^ msg)
+      | Ok decoded ->
+        let field =
+          List.concat_map (fun (s : Wc.schema_section) -> s.fields) decoded.sections
+          |> List.find_opt (fun (f : Wc.schema_field) ->
+            String.equal f.full_key "keeper.instructions")
+        in
+        (match field with
+         | Some f -> decoded.file_sha256, f
+         | None -> Alcotest.fail "keeper schema has no keeper.instructions")
+    in
+    let sha, before = read_instructions () in
+    (match before.kind with
+     | Wc.Field_text -> ()
+     | Wc.Field_bool | Wc.Field_int _ | Wc.Field_float _ | Wc.Field_string
+     | Wc.Field_enum _ | Wc.Field_string_list | Wc.Field_structured
+     | Wc.Field_secret ->
+       Alcotest.fail "keeper.instructions must decode as Field_text");
+    Alcotest.(check bool) "the stored line break is read" true
+      (before.value = Wc.Val_string "First rule.\nSecond rule.");
+    let edited = "First rule.\nSecond rule.\r\n\n  Indented third rule.\n" in
+    let patch_req : Wc.patch_request =
+      { target = Wc.Target_keeper "alpha"
+      ; keeper_name = Some "alpha"
+      ; dry_run = false
+      ; expected_sha256 = Some sha
+      ; ops = [ Wc.Set_scalar { table = "keeper"; key = "instructions"; value = edited } ]
+      }
+    in
+    let patch_res =
+      Candle_cfg_api.config_patch_json
+        ~config
+        ~actor:"tui-test"
+        ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request patch_req))
+        ()
+      |> ok_or_fail "POST /api/v1/config/patch (keeper.instructions)"
+    in
+    (match Wc.decode_patch_response patch_res with
+     | Ok pr -> Alcotest.(check bool) "the patch changed the file" true pr.changed
+     | Error msg -> Alcotest.fail ("decode_patch_response failed: " ^ msg));
+    let _, after = read_instructions () in
+    Alcotest.(check bool) "the written instructions read back unchanged" true
+      (after.value = Wc.Val_string edited))
+;;
+
 let () =
   Alcotest.run
     "server_config_roundtrip"
@@ -324,6 +386,10 @@ let () =
             "quoted dotted model table -> Wire_config.decode_config_schema_with_meta"
             `Quick
             test_quoted_model_entity_meta_roundtrip
+        ; Alcotest.test_case
+            "keeper.instructions keeps its line breaks through save and re-read"
+            `Quick
+            test_keeper_instructions_keep_line_breaks
         ] )
     ]
 ;;

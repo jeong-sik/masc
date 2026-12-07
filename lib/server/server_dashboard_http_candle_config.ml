@@ -2,6 +2,7 @@ module Http = Http_server_eio
 module Env = Server_dashboard_http_v2_envelope
 module Registry = Keeper_runtime_setting_registry
 module Sandbox_profile = Keeper_types_profile_sandbox
+module Config_field_kind = Shared_types.Config_field_kind
 
 let error_result ?field ?extra code message =
   Error (Env.error_status code, Env.error_json ?field ?extra ~code message)
@@ -547,6 +548,39 @@ type reload_scope = Shared_types.Config_reload_scope.t =
   | Restart_required
 
 let reload_scope_to_string = Shared_types.Config_reload_scope.to_string
+
+(* A registry row names its value kind and, apart from it, the range the value
+   must fall in. A range of the other number kind cannot bound the value, so
+   such a row reports its kind without bounds. *)
+let registry_row_kind (row : Registry.setting) : Config_field_kind.t =
+  match row.value_kind, row.value_range with
+  | Registry.Boolean, (Registry.Unbounded | Registry.Integer_range _ | Registry.Float_range _)
+    -> Config_field_kind.Boolean
+  | Registry.Integer, Registry.Integer_range { min_inclusive; max_inclusive } ->
+    Config_field_kind.Integer { min_inclusive; max_inclusive }
+  | Registry.Integer, (Registry.Unbounded | Registry.Float_range _) ->
+    Config_field_kind.Integer { min_inclusive = None; max_inclusive = None }
+  | Registry.Float, Registry.Float_range { min_inclusive; min_exclusive; max_inclusive } ->
+    Config_field_kind.Float { min_inclusive; min_exclusive; max_inclusive }
+  | Registry.Float, (Registry.Unbounded | Registry.Integer_range _) ->
+    Config_field_kind.Float { min_inclusive = None; min_exclusive = None; max_inclusive = None }
+  | Registry.String, (Registry.Unbounded | Registry.Integer_range _ | Registry.Float_range _)
+    -> Config_field_kind.Line
+;;
+
+(* The generic editor writes one value per key. A table or an array of tables
+   is edited in the file itself. *)
+let kind_is_writable : Config_field_kind.t -> bool = function
+  | Config_field_kind.Structured -> false
+  | Config_field_kind.Boolean
+  | Config_field_kind.Integer _
+  | Config_field_kind.Float _
+  | Config_field_kind.Line
+  | Config_field_kind.Text
+  | Config_field_kind.Enum _
+  | Config_field_kind.String_list
+  | Config_field_kind.Secret -> true
+;;
 
 let strip_toml_quotes (s : string) : string =
   let t = String.trim s in
@@ -1513,7 +1547,6 @@ let runtime_schema_json ~now ~base_path =
         ([ "table", `String "runtime"
          ; "key", `String "default"
          ; "full_key", `String "runtime.default"
-         ; "type", `String "string"
          ; ( "current_value"
            , match runtime_default_val with
              | Some v -> toml_value_to_json ~secret:false v
@@ -1528,6 +1561,7 @@ let runtime_schema_json ~now ~base_path =
          ; "writable", `Bool true
          ; "description", `String "Default runtime or failover lane for unassigned Keepers"
          ]
+         @ Config_field_kind.(wire_members Line)
          @ entity_meta_fields ~table:"runtime" ~key:"default"));
     let vision_reader_val = List.assoc_opt "runtime.media.vision_reader" doc in
     push
@@ -1536,7 +1570,6 @@ let runtime_schema_json ~now ~base_path =
         ([ "table", `String "runtime.media"
          ; "key", `String "vision_reader"
          ; "full_key", `String "runtime.media.vision_reader"
-         ; "type", `String "string"
          ; ( "current_value"
            , match vision_reader_val with
              | Some v -> toml_value_to_json ~secret:false v
@@ -1553,6 +1586,7 @@ let runtime_schema_json ~now ~base_path =
            , `String
                "Optional vision-reader runtime override when the active runtime cannot inspect images natively" )
          ]
+         @ Config_field_kind.(wire_members Line)
          @ entity_meta_fields ~table:"runtime.media" ~key:"vision_reader"));
     let image_generator_val = List.assoc_opt "runtime.media.image_generator" doc in
     push
@@ -1561,7 +1595,6 @@ let runtime_schema_json ~now ~base_path =
         ([ "table", `String "runtime.media"
          ; "key", `String "image_generator"
          ; "full_key", `String "runtime.media.image_generator"
-         ; "type", `String "string"
          ; ( "current_value"
            , match image_generator_val with
              | Some v -> toml_value_to_json ~secret:false v
@@ -1578,6 +1611,7 @@ let runtime_schema_json ~now ~base_path =
            , `String
                "Optional image-generator runtime override when the active runtime does not generate images natively" )
          ]
+         @ Config_field_kind.(wire_members Line)
          @ entity_meta_fields ~table:"runtime.media" ~key:"image_generator"));
     (* 2. Project every Keeper_runtime_setting_registry row exhaustively across categories *)
     List.iter
@@ -1631,30 +1665,13 @@ let runtime_schema_json ~now ~base_path =
                 | eff -> effective_value_to_json row eff
                 | exception Env_config_core.Config_error _ -> `Null))
          in
-         let type_str =
-           if is_cred then "secret" else Registry.value_kind_label row.value_kind
+         let kind =
+           if is_cred then Config_field_kind.Secret else registry_row_kind row
          in
          let writable = Option.is_some toml_key_opt in
          (* The file is applied once, when the server starts, so a value a
             registry row reads from it takes effect on restart. *)
          let r_scope = Restart_required in
-         let range_json =
-           match row.value_range with
-           | Registry.Unbounded -> `Null
-           | Registry.Integer_range { min_inclusive; max_inclusive } ->
-             `Assoc
-               [ "kind", `String "integer"
-               ; "min_inclusive", Json_util.int_opt_to_json min_inclusive
-               ; "max_inclusive", Json_util.int_opt_to_json max_inclusive
-               ]
-           | Registry.Float_range { min_inclusive; min_exclusive; max_inclusive } ->
-             `Assoc
-               [ "kind", `String "float"
-               ; "min_inclusive", Json_util.float_opt_to_json min_inclusive
-               ; "min_exclusive", Json_util.float_opt_to_json min_exclusive
-               ; "max_inclusive", Json_util.float_opt_to_json max_inclusive
-               ]
-         in
          push
            cat
            (`Assoc
@@ -1662,8 +1679,6 @@ let runtime_schema_json ~now ~base_path =
               ; "key", `String key
               ; "full_key", `String full_key
               ; "env", `String row.env_name
-              ; "type", `String type_str
-              ; "range", range_json
               ; "current_value", current_json
               ; "default_value", (if is_cred then `Null else `String (Registry.default_display row))
               ; "provenance", `String (provenance_to_string prov)
@@ -1672,6 +1687,7 @@ let runtime_schema_json ~now ~base_path =
               ; "writable", `Bool writable
               ; "description", `String row.description
               ]
+              @ Config_field_kind.wire_members kind
               @ entity_meta_fields ~table ~key)))
       Registry.all;
     (* 3. Project any additional top-level/provider secret or custom keys in doc with redaction *)
@@ -1683,7 +1699,10 @@ let runtime_schema_json ~now ~base_path =
       (fun row ->
          Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))
       Registry.all;
-    let cache_retention_enums = [ "5m"; "1h"; "in_memory"; "24h" ] in
+    let cache_retention_kind =
+      Config_field_kind.enum_of_choices
+        (List.map Runtime_schema.cache_retention_to_string Runtime_schema.all_of_cache_retention)
+    in
     List.iter
       (fun (full_key, toml_v) ->
          if not (Hashtbl.mem known_keys full_key)
@@ -1722,18 +1741,21 @@ let runtime_schema_json ~now ~base_path =
            let is_cache_retention =
              String.equal (String.lowercase_ascii (strip_toml_quotes key)) "cache-retention"
            in
-           let type_str =
+           let kind =
              if sec
-             then "secret"
+             then Config_field_kind.Secret
              else if is_cache_retention
-             then "enum"
+             then cache_retention_kind
              else (
                match toml_v with
-               | Keeper_toml_loader.Toml_bool _ -> "boolean"
-               | Keeper_toml_loader.Toml_int _ -> "integer"
-               | Keeper_toml_loader.Toml_float _ -> "float"
-               | Keeper_toml_loader.Toml_string _ -> "string"
-               | Keeper_toml_loader.Toml_string_array _ -> "string_list"
+               | Keeper_toml_loader.Toml_bool _ -> Config_field_kind.Boolean
+               | Keeper_toml_loader.Toml_int _ ->
+                 Config_field_kind.Integer { min_inclusive = None; max_inclusive = None }
+               | Keeper_toml_loader.Toml_float _ ->
+                 Config_field_kind.Float
+                   { min_inclusive = None; min_exclusive = None; max_inclusive = None }
+               | Keeper_toml_loader.Toml_string _ -> Config_field_kind.Line
+               | Keeper_toml_loader.Toml_string_array _ -> Config_field_kind.String_list
                | Keeper_toml_loader.Toml_array _
                | Keeper_toml_loader.Toml_table _
                | Keeper_toml_loader.Toml_inline_table _
@@ -1741,12 +1763,7 @@ let runtime_schema_json ~now ~base_path =
                | Keeper_toml_loader.Toml_offset_datetime _
                | Keeper_toml_loader.Toml_local_datetime _
                | Keeper_toml_loader.Toml_local_date _
-               | Keeper_toml_loader.Toml_local_time _ -> "structured")
-           in
-           let enum_member =
-             if is_cache_retention
-             then [ "enum_values", `List (List.map (fun s -> `String s) cache_retention_enums) ]
-             else []
+               | Keeper_toml_loader.Toml_local_time _ -> Config_field_kind.Structured)
            in
            let r_scope =
              classify_runtime_key_reload_scope ~known_provider_ids full_key
@@ -1757,16 +1774,15 @@ let runtime_schema_json ~now ~base_path =
                ([ "table", `String table
                 ; "key", `String key
                 ; "full_key", `String full_key
-                ; "type", `String type_str
                 ; "current_value", toml_value_to_json ~secret:sec toml_v
                 ; "default_value", `Null
                 ; "provenance", `String (provenance_to_string Prov_project)
                 ; "reload_scope", `String (reload_scope_to_string r_scope)
                 ; "secret", `Bool sec
-                ; "writable", `Bool (not (String.equal type_str "structured"))
+                ; "writable", `Bool (kind_is_writable kind)
                 ; "description", `String ("Declared runtime.toml key " ^ full_key)
                 ]
-                @ enum_member
+                @ Config_field_kind.wire_members kind
                 @ entity_meta_fields ~table ~key))))
       doc;
     (* 4. Expose optional runtime schema descriptors for declared providers, models, and bindings
@@ -1819,28 +1835,17 @@ let runtime_schema_json ~now ~base_path =
            add_binding pid mid
          | _ -> ())
       doc;
-    let push_optional_descriptor ~table ~key ~type_str ?enum_values ?range_json ~description () =
+    let push_optional_descriptor ~table ~key ~kind ~description () =
       let full_key = table ^ "." ^ key in
       if not (Hashtbl.mem known_keys full_key)
       then (
         Hashtbl.replace known_keys full_key ();
-        let enum_member =
-          match enum_values with
-          | Some vals -> [ "enum_values", `List (List.map (fun s -> `String s) vals) ]
-          | None -> []
-        in
-        let range_member =
-          match range_json with
-          | Some r -> [ "range", r ]
-          | None -> []
-        in
         push
           Cat_runtime_providers
           (`Assoc
             ([ "table", `String table
              ; "key", `String key
              ; "full_key", `String full_key
-             ; "type", `String type_str
              ; "current_value", `Null
              ; "default_value", `Null
              ; "provenance", `String (provenance_to_string Prov_default)
@@ -1849,12 +1854,11 @@ let runtime_schema_json ~now ~base_path =
              ; "writable", `Bool true
              ; "description", `String description
              ]
-             @ enum_member
-             @ range_member
+             @ Config_field_kind.wire_members kind
              @ entity_meta_fields ~table ~key)))
     in
-    let positive_int_range =
-      `Assoc [ "kind", `String "integer"; "min_inclusive", `Int 1; "max_inclusive", `Null ]
+    let positive_int =
+      Config_field_kind.Integer { min_inclusive = Some 1; max_inclusive = None }
     in
     List.iter
       (fun pid ->
@@ -1862,14 +1866,13 @@ let runtime_schema_json ~now ~base_path =
          push_optional_descriptor
            ~table
            ~key:Runtime_schema.store_key
-           ~type_str:"boolean"
+           ~kind:Config_field_kind.Boolean
            ~description:"Enable server-side response storage (OpenAI Responses API)"
            ();
          push_optional_descriptor
            ~table
            ~key:Runtime_schema.explicit_context_cache_ttl_s_key
-           ~type_str:"integer"
-           ~range_json:positive_int_range
+           ~kind:positive_int
            ~description:"Provider-level explicit context cache TTL in seconds"
            ())
       (List.rev !provider_order);
@@ -1879,14 +1882,13 @@ let runtime_schema_json ~now ~base_path =
          push_optional_descriptor
            ~table
            ~key:Runtime_schema.explicit_context_cache_ttl_s_key
-           ~type_str:"integer"
-           ~range_json:positive_int_range
+           ~kind:positive_int
            ~description:"Model-level explicit context cache TTL in seconds"
            ();
          push_optional_descriptor
            ~table
            ~key:"efforts"
-           ~type_str:"string_list"
+           ~kind:Config_field_kind.String_list
            ~description:"Parameterized reasoning effort variants expanded into <id>@<effort> runtimes"
            ())
       (List.rev !model_order);
@@ -1898,14 +1900,13 @@ let runtime_schema_json ~now ~base_path =
          push_optional_descriptor
            ~table
            ~key:"cache-retention"
-           ~type_str:"enum"
-           ~enum_values:cache_retention_enums
+           ~kind:cache_retention_kind
            ~description:"Prompt cache retention tier (5m | 1h | in_memory | 24h)"
            ();
          push_optional_descriptor
            ~table
            ~key:"efforts"
-           ~type_str:"string_list"
+           ~kind:Config_field_kind.String_list
            ~description:"Parameterized reasoning effort variants for this provider binding"
            ())
       (List.rev !binding_order);
@@ -2009,7 +2010,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
     then Prov_keeper
     else Prov_default
   in
-  let field ~cat ~table ~key ~type_str ?enum_values ?(writable = true) ~default_json ~reload ~secret ~description () =
+  let field ~cat ~table ~key ~kind ?(writable = true) ~default_json ~reload ~secret ~description () =
     let full_key = table ^ "." ^ key in
     let current_json =
       match lookup full_key with
@@ -2019,17 +2020,11 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
         then secret_state_json ~configured:false ~source:"unset"
         else default_json
     in
-    let enum_member =
-      match enum_values with
-      | Some vals -> [ "enum_values", `List (List.map (fun s -> `String s) vals) ]
-      | None -> []
-    in
     ( cat
     , `Assoc
         ([ "table", `String table
          ; "key", `String key
          ; "full_key", `String full_key
-         ; "type", `String type_str
          ; "current_value", current_json
          ; "default_value", (if secret then `Null else default_json)
          ; "provenance", `String (provenance_to_string (prov_of full_key))
@@ -2038,7 +2033,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
          ; "writable", `Bool writable
          ; "description", `String description
          ]
-         @ enum_member) )
+         @ Config_field_kind.wire_members kind) )
   in
   let activation_enums =
     List.map Keeper_activation_mode.to_string Keeper_activation_mode.all
@@ -2047,11 +2042,6 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
   let network_enums = Sandbox_profile.valid_network_mode_strings in
   let microvm_enums = Keeper_microvm_backend.valid_strings in
   let runtime_assignment_field =
-    let type_str, enum_member =
-      if runtime_choices <> []
-      then "enum", [ "enum_values", `List (List.map (fun s -> `String s) runtime_choices) ]
-      else "string", []
-    in
     let prov =
       if is_create || Option.is_none assigned_runtime_opt
       then Prov_default
@@ -2062,7 +2052,6 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
         ([ "table", `String "runtime.assignments"
          ; "key", `String "runtime"
          ; "full_key", `String "runtime.assignments.runtime"
-         ; "type", `String type_str
          ; "current_value", Json_util.string_opt_to_json assigned_runtime_opt
          ; "default_value", `Null
          ; "provenance", `String (provenance_to_string prov)
@@ -2073,13 +2062,13 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
            , `String
                "Assigned runtime or failover lane stored in runtime.toml [runtime.assignments]" )
          ]
-         @ enum_member) )
+         @ Config_field_kind.(wire_members (enum_of_choices runtime_choices))) )
   in
   [ field
       ~cat:Cat_keepers_autonomy
       ~table:"keeper"
       ~key:"name"
-      ~type_str:"string"
+      ~kind:Config_field_kind.Line
       ~writable:is_create
       ~default_json:`Null
       ~reload:Restart_required
@@ -2091,7 +2080,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_keepers_autonomy
       ~table:"keeper"
       ~key:"group"
-      ~type_str:"string"
+      ~kind:Config_field_kind.Line
       ~writable:true
       ~default_json:`Null
       ~reload:Next_turn
@@ -2102,8 +2091,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_keepers_autonomy
       ~table:"keeper"
       ~key:"activation_mode"
-      ~type_str:"enum"
-      ~enum_values:activation_enums
+      ~kind:(Config_field_kind.enum_of_choices activation_enums)
       ~default_json:(`String (Keeper_activation_mode.to_string Keeper_activation_mode.default))
       ~reload:Next_turn
       ~secret:false
@@ -2113,7 +2101,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_keepers_autonomy
       ~table:"keeper"
       ~key:"instructions"
-      ~type_str:"string"
+      ~kind:Config_field_kind.Text
       ~default_json:(`String "")
       ~reload:Next_turn
       ~secret:false
@@ -2123,7 +2111,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_keepers_autonomy
       ~table:"keeper"
       ~key:"mention_targets"
-      ~type_str:"string_list"
+      ~kind:Config_field_kind.String_list
       ~default_json:(`List [])
       ~reload:Next_turn
       ~secret:false
@@ -2133,7 +2121,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_keepers_autonomy
       ~table:"keeper"
       ~key:"board_interests"
-      ~type_str:"string_list"
+      ~kind:Config_field_kind.String_list
       ~default_json:(`List [])
       ~reload:Next_turn
       ~secret:false
@@ -2143,7 +2131,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_runtime_providers
       ~table:"keeper"
       ~key:"max_context_override"
-      ~type_str:"integer"
+      ~kind:(Config_field_kind.Integer { min_inclusive = None; max_inclusive = None })
       ~default_json:`Null
       ~reload:Next_turn
       ~secret:false
@@ -2153,8 +2141,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper"
       ~key:"sandbox_profile"
-      ~type_str:"enum"
-      ~enum_values:sandbox_enums
+      ~kind:(Config_field_kind.enum_of_choices sandbox_enums)
       ~default_json:(`String (Sandbox_profile.sandbox_profile_to_string Sandbox_profile.Docker))
       ~reload:Next_turn
       ~secret:false
@@ -2164,8 +2151,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper"
       ~key:"network_mode"
-      ~type_str:"enum"
-      ~enum_values:network_enums
+      ~kind:(Config_field_kind.enum_of_choices network_enums)
       ~default_json:(`String (Sandbox_profile.network_mode_to_string Sandbox_profile.Network_none))
       ~reload:Next_turn
       ~secret:false
@@ -2175,7 +2161,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper"
       ~key:"sandbox_image"
-      ~type_str:"string"
+      ~kind:Config_field_kind.Line
       ~default_json:`Null
       ~reload:Next_turn
       ~secret:false
@@ -2185,8 +2171,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper"
       ~key:"microvm_backend"
-      ~type_str:"enum"
-      ~enum_values:microvm_enums
+      ~kind:(Config_field_kind.enum_of_choices microvm_enums)
       ~default_json:`Null
       ~reload:Next_turn
       ~secret:false
@@ -2196,7 +2181,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper"
       ~key:"remote_endpoint"
-      ~type_str:"string"
+      ~kind:Config_field_kind.Line
       ~default_json:`Null
       ~reload:Next_turn
       ~secret:false
@@ -2206,8 +2191,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper.tools"
       ~key:"native"
-      ~type_str:"enum"
-      ~enum_values:Runtime_native_tools.valid_posture_strings
+      ~kind:(Config_field_kind.enum_of_choices Runtime_native_tools.valid_posture_strings)
       ~default_json:`Null
       ~reload:Next_turn
       ~secret:false
@@ -2217,7 +2201,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper.tools"
       ~key:"masc_enabled"
-      ~type_str:"boolean"
+      ~kind:Config_field_kind.Boolean
       ~default_json:(`Bool true)
       ~reload:Next_turn
       ~secret:false
@@ -2227,7 +2211,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper.tools"
       ~key:"deny"
-      ~type_str:"string_list"
+      ~kind:Config_field_kind.String_list
       ~default_json:(`List [])
       ~reload:Next_turn
       ~secret:false
@@ -2237,7 +2221,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper.tools"
       ~key:"attached_allow"
-      ~type_str:"string_list"
+      ~kind:Config_field_kind.String_list
       ~default_json:(`List [])
       ~reload:Next_turn
       ~secret:false
@@ -2247,7 +2231,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_keepers_autonomy
       ~table:"keeper.skills"
       ~key:"names"
-      ~type_str:"string_list"
+      ~kind:Config_field_kind.String_list
       ~default_json:(`List [])
       ~reload:Next_turn
       ~secret:false
@@ -2257,7 +2241,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_economy_connectors
       ~table:"keeper"
       ~key:"voice_always_allow"
-      ~type_str:"boolean"
+      ~kind:Config_field_kind.Boolean
       ~default_json:(`Bool false)
       ~reload:Hot_reload
       ~secret:false
@@ -2267,7 +2251,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_observability_ops
       ~table:"keeper"
       ~key:"telemetry_feedback_enabled"
-      ~type_str:"boolean"
+      ~kind:Config_field_kind.Boolean
       ~default_json:(`Bool false)
       ~reload:Next_turn
       ~secret:false

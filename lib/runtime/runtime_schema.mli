@@ -408,7 +408,7 @@ type cache_retention =
       (** ["in_memory"]: OpenAI Responses API in-memory prompt cache retention. *)
   | Twenty_four_hours
       (** ["24h"]: OpenAI Responses API extended 24-hour prompt cache retention. *)
-[@@deriving show, eq]
+[@@deriving show, eq, enumerate]
 
 val cache_retention_to_string : cache_retention -> string
 (** The declared spelling: ["5m"], ["1h"], ["in_memory"], or ["24h"]. *)

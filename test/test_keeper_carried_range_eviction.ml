@@ -123,6 +123,7 @@ let test_a_refused_seed_moves_the_turns_front_to_the_turn_boundary () =
             (digest_at first_atom))
         ~held_front:(fun () -> !held)
         ~restore_front:(fun prior -> held := prior)
+        ~settle_anchor:(fun (_ : Try_provider.held_front_answer) -> ())
         ~hold_front:(fun seed -> held := Some seed)
         ~on_turn_start:(fun _ _ -> incr resent)
         ~attempt:(fun () ->
@@ -236,7 +237,9 @@ let absorbed_at ~point =
 ;;
 
 let librarian_turn ?(refusal = overflow) ?(refuses = fun ~atoms:_ -> false)
-      ?(held = ref None) ~point ~accepted ~limit ~boundary history =
+      ?(held = ref None) ?(on_turn_start = fun _ (_ : Front.seed) -> ())
+      ?(settle_anchor = fun (_ : Try_provider.held_front_answer) -> ())
+      ~point ~accepted ~limit ~boundary history =
   let continuity = absorbed_at ~point in
   let digest_at = Window.atom_opening_digest history in
   let atom_count = List.length history in
@@ -253,8 +256,9 @@ let librarian_turn ?(refusal = overflow) ?(refuses = fun ~atoms:_ -> false)
           (digest_at first_atom))
       ~held_front:(fun () -> !held)
       ~restore_front:(fun prior -> held := prior)
+      ~settle_anchor
       ~hold_front:(fun seed -> held := Some seed)
-      ~on_turn_start:(fun _ _ -> ())
+      ~on_turn_start
       ~attempt:(fun () ->
         let composed =
           Try_provider.For_testing.compose_carried_model_input
@@ -372,6 +376,112 @@ let test_a_size_refused_boundary_keeps_the_front () =
     (Option.map (fun (seed : Front.seed) -> seed.first_atom) !held)
 ;;
 
+(* #57364 and RFC a-refused-request-commits-no-summary-until-its-resend-is-accepted.
+   The boundary step folds a summary of the atoms before the boundary and
+   the resend carries it. These run the driver's own prepare and settle over
+   a real compaction store. *)
+let with_base_path f =
+  let base_path = Filename.temp_dir "masc-refusal-anchor-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)
+;;
+
+let committed_epoch ~base_path ~keeper_name =
+  match
+    Masc.Keeper_compaction.latest_anchor
+      ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+      ~keeper_id:keeper_name
+  with
+  | Ok anchor ->
+    Option.map (fun (anchor : Masc.Keeper_compaction.compaction_anchor) -> anchor.epoch_id) anchor
+  | Error err -> fail (Masc.Keeper_compaction.store_error_to_string err)
+;;
+
+(* One turn whose boundary step prepares the summary into [pending] and whose
+   resend settles it, as [history_rungs] and [resend_holding] do. [carried]
+   gets the anchor the resend carried. *)
+let anchored_turn ~base_path ~keeper_name ~pending ~committed ~carried ~refusal ~refuses ~limit
+      history =
+  librarian_turn ~refusal ~refuses
+    ~on_turn_start:(fun _ (front : Front.seed) ->
+      Try_provider.For_testing.prepare_refusal_anchor ~base_path ~keeper_name
+        ~trigger:
+          (Masc.Keeper_compaction.Provider_context_overflow { provider_limit_tokens = None })
+        ~pending
+        ~eviction:{ Masc.Keeper_compaction_atom.prefix = front.first_atom; later = [] }
+        history;
+      carried := Option.map Masc.Keeper_compaction.prepared_anchor !pending)
+    ~settle_anchor:(Try_provider.For_testing.settle_refusal_anchor ~keeper_name ~committed ~pending)
+    ~point:2 ~accepted:None ~limit ~boundary:8 history
+;;
+
+let anchor_json anchor =
+  Yojson.Safe.to_string (Masc.Keeper_compaction.anchor_to_json anchor)
+;;
+
+(* A 400 whose reason is unknown, on every request of three turns in a row:
+   each resend carries a summary, and the store's epoch does not move. Then
+   a resend is accepted, and the summary it carried commits once, byte for
+   byte. *)
+let test_a_refusal_not_about_size_commits_no_summary () =
+  with_base_path
+  @@ fun base_path ->
+  let keeper_name = "refused-every-turn" in
+  let pending = ref None and committed = ref None and carried = ref None in
+  let turn ~refuses history =
+    anchored_turn ~base_path ~keeper_name ~pending ~committed ~carried
+      ~refusal:unattributed_refusal ~refuses ~limit:100 history
+  in
+  List.iter
+    (fun pairs ->
+       carried := None;
+       let label = Printf.sprintf "a turn of %d atoms" (2 * pairs) in
+       let outcome, sent, _, _ = turn ~refuses:(fun ~atoms:_ -> true) (exchanges ~from:0 pairs) in
+       check bool (label ^ ": both requests are refused") true
+         (outcome = Error unattributed_refusal);
+       check (list int) (label ^ ": the point, then the boundary") [ 2; 8 ] sent;
+       check (option int) (label ^ ": the resend carried the next epoch") (Some 1)
+         (Option.map
+            (fun (anchor : Masc.Keeper_compaction.compaction_anchor) -> anchor.epoch_id)
+            !carried);
+       check (option int) (label ^ ": the store commits no epoch") None
+         (committed_epoch ~base_path ~keeper_name);
+       check bool (label ^ ": nothing waits to commit") true (Option.is_none !pending);
+       check bool (label ^ ": the committed anchor is unchanged") true (Option.is_none !committed))
+    [ 7; 8; 9 ];
+  carried := None;
+  let outcome, sent, _, _ =
+    turn ~refuses:(fun ~atoms -> atoms > 6) (exchanges ~from:0 7)
+  in
+  check (result int reject) "the boundary resend is accepted" (Ok 8) outcome;
+  check (list int) "the point, then the boundary" [ 2; 8 ] sent;
+  check (option int) "the store commits one epoch" (Some 1)
+    (committed_epoch ~base_path ~keeper_name);
+  (match !carried, !committed with
+   | Some carried, Some committed ->
+     check string "the committed anchor is the one the resend carried" (anchor_json carried)
+       (anchor_json committed)
+   | None, (Some _ | None) | Some _, None -> fail "the accepted resend carried and committed a summary");
+  check bool "nothing waits to commit" true (Option.is_none !pending)
+;;
+
+(* A typed size refusal of the boundary resend keeps the front, so the
+   summary it carried commits too. *)
+let test_a_size_refused_resend_commits_its_summary () =
+  with_base_path
+  @@ fun base_path ->
+  let keeper_name = "refused-for-size" in
+  let pending = ref None and committed = ref None and carried = ref None in
+  let outcome, sent, _, _ =
+    anchored_turn ~base_path ~keeper_name ~pending ~committed ~carried ~refusal:overflow
+      ~refuses:(fun ~atoms:_ -> false) ~limit:3 (exchanges ~from:0 7)
+  in
+  check bool "the size refusal is the turn's error" true (outcome = Error overflow);
+  check (list int) "the point, then the boundary" [ 2; 8 ] sent;
+  check (option int) "the store commits one epoch" (Some 1)
+    (committed_epoch ~base_path ~keeper_name);
+  check bool "nothing waits to commit" true (Option.is_none !pending)
+;;
+
 (* Rules 6 and 7: the resend carries this turn's input and never less. When
    the pinned part and this turn alone outgrow the provider, the resend is
    refused too and that refusal ends the sequence; no third request narrows
@@ -468,6 +578,7 @@ let test_an_accepted_start_is_bounded_by_the_turn_boundary () =
    front rule 1 held is at the turn boundary 8. This turn began at 14. *)
 let entry_rung ?(authorized = true) ?(refused = Some 8) ?(this_turn = Some 14)
       ?(held = ref (Some (accepted_at (exchanges ~from:0 10) 8)))
+      ?(settle_anchor = fun (_ : Try_provider.held_front_answer) -> ())
       ~first ~resend () =
   let resends = ref 0 and told = ref 0 in
   let outcome =
@@ -477,6 +588,7 @@ let entry_rung ?(authorized = true) ?(refused = Some 8) ?(this_turn = Some 14)
       ~this_turn_front:(fun () -> Option.map (accepted_at (exchanges ~from:0 10)) this_turn)
       ~held_front:(fun () -> !held)
       ~restore_front:(fun prior -> held := prior)
+      ~settle_anchor
       ~hold_front:(fun seed -> held := Some seed)
       ~on_this_turn_start:(fun _ _ -> incr told)
       ~first
@@ -543,20 +655,42 @@ let test_no_resend_after_a_refusal_not_about_size () =
 ;;
 
 (* A refused resend keeps the smaller front only when the refusal was about
-   size, as rule 1 does. *)
+   size, as rule 1 does, and the summary prepared for it hears the same
+   answer. *)
 let test_a_refused_resend_gives_the_front_back_only_when_not_about_size () =
+  let answer_t =
+    testable
+      (fun fmt (answer : Try_provider.held_front_answer) ->
+         Format.pp_print_string fmt
+           (match answer with
+            | Try_provider.Front_stays -> "front stays"
+            | Try_provider.Front_given_back -> "front given back"))
+      ( = )
+  in
+  let settled = ref [] in
+  let settle_anchor answer = settled := answer :: !settled in
   let outcome, resends, _, held =
-    entry_rung ~first:(fun () -> Error overflow) ~resend:(fun () -> Error unattributed_refusal) ()
+    entry_rung ~settle_anchor ~first:(fun () -> Error overflow)
+      ~resend:(fun () -> Error unattributed_refusal) ()
   in
   check bool "the resend's refusal is the turn's error" true (outcome = Error unattributed_refusal);
   check int "one resend" 1 resends;
   check (option int) "the front goes back to the boundary" (Some 8) held;
+  check (list answer_t) "the summary is dropped with it" [ Try_provider.Front_given_back ] !settled;
+  settled := [];
   let outcome, resends, _, held =
-    entry_rung ~first:(fun () -> Error overflow) ~resend:(fun () -> Error overflow) ()
+    entry_rung ~settle_anchor ~first:(fun () -> Error overflow) ~resend:(fun () -> Error overflow) ()
   in
   check bool "the size refusal is the turn's error" true (outcome = Error overflow);
   check int "one resend, and nothing after" 1 resends;
-  check (option int) "the front stays where this turn began" (Some 14) held
+  check (option int) "the front stays where this turn began" (Some 14) held;
+  check (list answer_t) "the summary commits with it" [ Try_provider.Front_stays ] !settled;
+  settled := [];
+  let outcome, _, _, _ =
+    entry_rung ~settle_anchor ~first:(fun () -> Error overflow) ~resend:(fun () -> Ok 14) ()
+  in
+  check (result int reject) "the accepted resend is the turn's answer" (Ok 14) outcome;
+  check (list answer_t) "an accepted resend commits it" [ Try_provider.Front_stays ] !settled
 ;;
 
 (* The pair table sits behind an Eio mutex. *)
@@ -606,6 +740,7 @@ let test_memory_receipt_failure_fences_enclosing_recovery () =
       ~turn_start_front:(fun () -> fail "receipt failure reached boundary selection")
       ~held_front:(fun () -> fail "receipt failure read a retry front")
       ~restore_front:(fun _ -> fail "receipt failure restored a retry front")
+      ~settle_anchor:(fun _ -> fail "receipt failure settled a summary")
       ~hold_front:(fun _ -> fail "receipt failure mutated a retry front")
       ~on_turn_start:(fun _ _ -> fail "receipt failure announced a boundary resend")
       ~attempt () in
@@ -1337,6 +1472,10 @@ let () =
             test_a_refusal_not_about_size_ends_the_turn_after_one_resend
         ; test_case "a size-refused boundary keeps the front" `Quick
             test_a_size_refused_boundary_keeps_the_front
+        ; test_case "a refusal not about size commits no summary" `Quick
+            test_a_refusal_not_about_size_commits_no_summary
+        ; test_case "a size-refused resend commits its summary" `Quick
+            test_a_size_refused_resend_commits_its_summary
         ; test_case "P0-1b current-turn tool demotion, preview fallback, and round drop" `Quick
             test_p0_1b_current_turn_tool_demotion_preview_and_round_drop
         ; test_case "P1-6 token-to-byte conversion and mixed-size failover anchor" `Quick

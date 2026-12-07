@@ -231,6 +231,45 @@ val compact_evicted_messages
   -> unit
   -> (compaction_anchor option, store_error) result
 
+(** An epoch {!compact_evicted_messages} would commit, folded over the store
+    as it stood and not written. A request can carry it before the store
+    holds it (RFC a-refused-request-commits-no-summary-until-its-resend-is-accepted). *)
+type prepared_anchor
+
+(** The anchor a prepared epoch carries: numbered one past the latest epoch
+    it was folded over. {!commit_prepared_anchor} commits this anchor when
+    the store has not moved since. *)
+val prepared_anchor : prepared_anchor -> compaction_anchor
+
+(** {!compact_evicted_messages} without the write. The fold runs inside one
+    read transaction and returns the epoch it would commit, or [Ok None] when
+    no evicted atom is new. No epoch and no archived atom is written; a
+    missing database gets its empty schema, as the commit would give it. *)
+val prepare_evicted_anchor
+  :  ?redact:Keeper_secret_redaction.t
+  -> ?max_anchor_bytes:int
+  -> ?measure_message_bytes:(Agent_core.Types.message -> int)
+  -> keepers_dir:string
+  -> keeper_id:string
+  -> trigger:compaction_trigger
+  -> frame:Keeper_compaction_atom.frame
+  -> messages:Agent_core.Types.message list
+  -> eviction:Keeper_compaction_atom.eviction
+  -> unit
+  -> (prepared_anchor option, store_error) result
+
+(** Commit a prepared epoch as {!compact_evicted_messages} commits: the fold
+    runs again under the write lock over the same messages and eviction.
+    Over a store that has not moved since the prepare, the committed anchor
+    is {!prepared_anchor}, so a request that carried it and the requests
+    after the commit carry the same bytes. An epoch committed in between is
+    folded onto, never overwritten, and atoms it already archived are not
+    archived again; [Ok None] when it left nothing new. *)
+val commit_prepared_anchor
+  :  ?on_epoch_committed:(compaction_anchor -> unit)
+  -> prepared_anchor
+  -> (compaction_anchor option, store_error) result
+
 (** The part of [messages], a message history, after both the furthest front
     [latest] covers ({!Keeper_compaction_atom.front}) and the last inline
     compaction anchor message. Returns [messages] unchanged when neither is in

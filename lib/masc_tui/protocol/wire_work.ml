@@ -295,7 +295,7 @@ let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
       last_review_at = nonblank_opt g.Planning_graphql_t.last_review_at;
       created_at = nonblank_opt (Some g.Planning_graphql_t.created_at);
       updated_at = nonblank_opt (Some g.Planning_graphql_t.updated_at);
-      linked_task_count = Observed.Unreported;
+      linked_task_count = Observed.unreported;
     }
 
 let string_of_unavailable_reason :
@@ -320,25 +320,6 @@ let string_of_reset_step : Planning_graphql_t.goal_reset_step_kind -> string =
   | Planning_graphql_t.RESET_GOAL_STORE -> "RESET_GOAL_STORE"
   | Planning_graphql_t.RESTORE_PERMISSION -> "RESTORE_PERMISSION"
   | Planning_graphql_t.INSPECT_PATH -> "INSPECT_PATH"
-
-let map_graphql_backlog_counts (tb : Planning_graphql_t.task_backlog_counts) :
-    (task_backlog_counts, string) result =
-  let check_nonneg name n =
-    if n >= 0 then Ok n
-    else Error (Printf.sprintf "taskBacklog.%s must be >= 0, got %d" name n)
-  in
-  let* todo = check_nonneg "todo" tb.Planning_graphql_t.todo in
-  let* claimed = check_nonneg "claimed" tb.Planning_graphql_t.claimed in
-  let* in_progress =
-    check_nonneg "inProgress" tb.Planning_graphql_t.in_progress
-  in
-  let* awaiting_verification =
-    check_nonneg "awaitingVerification"
-      tb.Planning_graphql_t.awaiting_verification
-  in
-  let* done_total = check_nonneg "done" tb.Planning_graphql_t.done_count in
-  let* cancelled = check_nonneg "cancelled" tb.Planning_graphql_t.cancelled in
-  Ok { todo; claimed; in_progress; awaiting_verification; done_total; cancelled }
 
 let encode_expected_workspace (ws : expected_workspace) =
   `Assoc
@@ -1105,6 +1086,25 @@ let enrich_planning_with_tasks ~observed_at (snap : planning_snapshot) tasks =
     in
     { goals; tasks }
 
+let map_graphql_backlog_counts (tb : Planning_graphql_t.task_backlog_counts) :
+    (task_backlog_counts, string) result =
+  let check_nonneg name n =
+    if n >= 0 then Ok n
+    else Error (Printf.sprintf "taskBacklog.%s must be >= 0, got %d" name n)
+  in
+  let* todo = check_nonneg "todo" tb.Planning_graphql_t.todo in
+  let* claimed = check_nonneg "claimed" tb.Planning_graphql_t.claimed in
+  let* in_progress =
+    check_nonneg "inProgress" tb.Planning_graphql_t.in_progress
+  in
+  let* awaiting_verification =
+    check_nonneg "awaitingVerification"
+      tb.Planning_graphql_t.awaiting_verification
+  in
+  let* done_total = check_nonneg "done" tb.Planning_graphql_t.done_count in
+  let* cancelled = check_nonneg "cancelled" tb.Planning_graphql_t.cancelled in
+  Ok { todo; claimed; in_progress; awaiting_verification; done_total; cancelled }
+
 let decode_planning_graphql ~observed_at:_ json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Planning_graphql_t.query_root) =
@@ -1128,9 +1128,12 @@ let decode_planning_graphql ~observed_at:_ json =
         | Some f -> Printf.sprintf ", field=%s" f
         | None -> ""
       in
+      let mirror = u.Planning_graphql_t.mirror in
+      let mirror_base = string_of_mirror_status mirror.Planning_graphql_t.status in
       let mirror_s =
-        string_of_mirror_status
-          u.Planning_graphql_t.mirror.Planning_graphql_t.status
+        match mirror.Planning_graphql_t.goal_count with
+        | Some n -> Printf.sprintf "%s(%d)" mirror_base n
+        | None -> mirror_base
       in
       let reset_s = string_of_reset_step u.Planning_graphql_t.reset_step in
       Error

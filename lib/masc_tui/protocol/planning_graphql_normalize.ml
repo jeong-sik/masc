@@ -1,27 +1,27 @@
 let rec normalize_unions : Yojson.Safe.t -> Yojson.Safe.t = function
   | `Assoc fields -> (
-      let typename = ref None in
-      let rev_rest =
+      let normalized =
+        List.map (fun (key, value) -> (key, normalize_unions value)) fields
+      in
+      let typename =
         List.fold_left
           (fun acc (key, value) ->
-            if String.equal key "__typename" then (
-              (match value with
-              | `String tag -> typename := Some tag
+            if String.equal key "__typename" then
+              match value with
+              | `String tag -> Some tag
               | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _
               | `List _ ->
-                  typename := None);
-              acc)
-            else (key, normalize_unions value) :: acc)
-          [] fields
+                  None
+            else acc)
+          None normalized
       in
-      let normalized_fields = List.rev rev_rest in
-      match !typename with
-      | Some tag -> `List [ `String tag; `Assoc normalized_fields ]
-      | None ->
-          if List.exists (fun (k, _) -> String.equal k "__typename") fields then
-            `Assoc
-              (List.map (fun (k, v) -> (k, normalize_unions v)) fields)
-          else `Assoc normalized_fields)
+      match typename with
+      | Some tag ->
+          let rest =
+            List.filter (fun (key, _) -> not (String.equal key "__typename")) normalized
+          in
+          `List [ `String tag; `Assoc rest ]
+      | None -> `Assoc normalized)
   | `List items -> `List (List.map normalize_unions items)
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _) as scalar ->
       scalar

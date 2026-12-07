@@ -83,7 +83,6 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
   in
   let required_wire_tokens =
     [ "planning"
-    ; "__typename"
     ; "PlanningSnapshot"
     ; "GoalStoreUnavailable"
     ; "goalId"
@@ -134,6 +133,12 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
         ("compact query selects " ^ token) true
         (contains_substring ~needle:token Planning_query.compact_query))
     required_wire_tokens;
+  Alcotest.(check bool)
+    "generated query selects __typename" true
+    (contains_substring ~needle:"__typename" Planning_query.query);
+  Alcotest.(check bool)
+    "compact query selects __typename" true
+    (contains_substring ~needle:"__typename" Planning_query.compact_query);
   (* TUI omits the heavy verification ledger field on planning polls. *)
   Alcotest.(check bool)
     "TUI planning query omits verification" false
@@ -230,7 +235,7 @@ let test_live_graphql_snapshot_roundtrip () =
         (dg2.phase = Wire_work.Paused Wire_work.Resume_verifying);
       Alcotest.(check bool)
         (label ^ " linked_task_count unreported before enrichment") true
-        (dg1.linked_task_count = Observed.Unreported);
+        (dg1.linked_task_count = Observed.unreported);
       Alcotest.(check int) (label ^ " backlog todo = 1") 1 counts.todo)
     [ ("formatted query", Planning_query.query)
     ; ("compact query", Planning_query.compact_query)

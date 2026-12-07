@@ -38,7 +38,10 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    # A workflow_dispatch on a non-main ref runs as a proof run: it
+    # exercises the full OCaml + dashboard build without reading or saving
+    # a main build receipt or filing a main-health issue.
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     # Cold compiler/dependency installation can take much longer than a warm
     # build. This is a stalled-job backstop, not the expected build duration.
@@ -88,6 +91,7 @@ jobs:
 
       - name: Look for a successful build of these inputs
         id: receipt
+        if: github.ref == 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-main-build-receipt
@@ -211,13 +215,13 @@ jobs:
           ) 2>&1 | tee -a "$RUNNER_TEMP/main-build.log"
 
       - name: Write the receipt
-        if: success() && steps.receipt.outputs.cache-hit != 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.receipt.outputs.cache-hit != 'true'
         run: printf '%s\n' "$GITHUB_SHA" > .ci-main-build-receipt
 
       # Only a completed successful build creates a receipt. Failures retry
       # at the next scheduled check; cache eviction also causes a rebuild.
       - name: Remember successful build inputs
-        if: success() && steps.receipt.outputs.cache-hit != 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.receipt.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-main-build-receipt
@@ -230,10 +234,11 @@ jobs:
           BUILD_STATUS: ${{ job.status }}
           PRODUCT_OUTCOME: ${{ steps.product.outcome }}
           CHECK_OUTCOME: ${{ steps.check.outcome }}
+          NODE_OUTCOME: ${{ steps.node.outcome }}
           DASHBOARD_OUTCOME: ${{ steps.dashboard.outcome }}
         run: |
           {
-            echo "Checked main SHA: $GITHUB_SHA"
+            echo "Checked SHA (${GITHUB_REF}): $GITHUB_SHA"
             if [ "$RECEIPT_HIT" = true ]; then
               echo 'Build skipped: non-documentation inputs already built and verified successfully.'
               echo "Previously built SHA: $(cat .ci-main-build-receipt)"
@@ -242,7 +247,7 @@ jobs:
               echo "Build job status: $BUILD_STATUS"
               echo "Product build (server, TUI, deployment preflight): $PRODUCT_OUTCOME"
               echo "Type-check of the whole tree (dune build @check; tests compiled, not run): $CHECK_OUTCOME"
-              echo "Dashboard verification and bundle build (relay:check, typecheck, check:unreached, vite build): $DASHBOARD_OUTCOME"
+              echo "Dashboard verification and bundle build (setup-node: $NODE_OUTCOME; relay:check, typecheck, check:unreached, vite build): $DASHBOARD_OUTCOME"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -282,6 +287,7 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           PRODUCT_OUTCOME: ${{ steps.product.outcome }}
           CHECK_OUTCOME: ${{ steps.check.outcome }}
+          NODE_OUTCOME: ${{ steps.node.outcome }}
           DASHBOARD_OUTCOME: ${{ steps.dashboard.outcome }}
         run: |
           set -euo pipefail
@@ -305,7 +311,7 @@ jobs:
             "main 최소 빌드가 \`${JOB_STATUS}\` 로 끝났습니다." \
             "- 실행: ${RUN_URL}" \
             "- 커밋: \`${GITHUB_SHA}\`" \
-            "- operator exes: \`${PRODUCT_OUTCOME}\` / @check: \`${CHECK_OUTCOME}\` / dashboard: \`${DASHBOARD_OUTCOME}\`" \
+            "- operator exes: \`${PRODUCT_OUTCOME}\` / @check: \`${CHECK_OUTCOME}\` / setup-node: \`${NODE_OUTCOME}\` / dashboard: \`${DASHBOARD_OUTCOME}\`" \
             "- 마지막 green: ${last_green}" \
             '```' \
             "${digest}" \

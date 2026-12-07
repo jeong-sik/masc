@@ -42,6 +42,9 @@ evidence for a newer SHA. Existing opam caching and a shared Dune cache reduce
 repeated work. Builds are serialized without cancelling the active build.
 Scheduling may be delayed; this does not guarantee a build within 30 minutes.
 This observation does not approve a PR or replace full Release/Tag checks.
+A `workflow_dispatch` run targeting a branch other than main executes as a
+proof run without reading or saving a main build receipt or filing a
+main-health issue.
 
 An optional merge-compile observation can be requested: `merge-compile.yml`,
 dispatched explicitly on main with the exact head SHA

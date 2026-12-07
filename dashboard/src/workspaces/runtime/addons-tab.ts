@@ -44,6 +44,7 @@ import {
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
+import { decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import {
   type DetachTarget,
@@ -53,10 +54,17 @@ import {
   detachDeclarationOutcome,
 } from './addon-detach'
 import {
+  buildInitialDeclarationToml,
+  CARRIED_PACKAGES,
+  declarationFileNameOf,
   groupCatalogPackages,
   isBrowserAddonSelection,
+  isValidDeclarationFileName,
   scopeAsksForModule,
+  suggestedInstallationId,
   visibleMachineStreamSources,
+  type CarriedPackageName,
+  type DeclarationPackageRef,
 } from './addon-catalog'
 import { inputCandidatesOf } from './addon-inputs'
 import { configurationOf, rackOf, runMoveOf } from './addon-rack'
@@ -204,8 +212,23 @@ type BrowserLaneState =
  * streams, Browser Lane). It is never `null`, so a narrow container can always open that pane.
  */
 const WHOLE_RACK_KEY = ''
+const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
 const declaredRunKey = (epoch: number, sourcePath: string): string => `${epoch}:${sourcePath}`
+
+interface CreateDeclarationDraft {
+  readonly id: string
+  readonly fileName: string
+  readonly runId: string
+  readonly source: DeclarationPackageRef
+  readonly lastManifestPath: string
+  readonly lastManifestBaseId: string | null
+  readonly lastPackageName: CarriedPackageName
+  readonly sourceText: string
+  readonly idEditedByHand: boolean
+  readonly fileNameEditedByHand: boolean
+  readonly tomlEditedByHand: boolean
+}
 
 export function AddonsTab(props: WorkspaceViewProps) {
   const music = useMusicInstallation()
@@ -234,6 +257,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // After a successful Attach the panel follows the new instance, not the first live module (#57322).
   const [attachedSelectId, setAttachedSelectId] = useState<string | null>(null)
+  // After creating a declaration file, follow its module by sourcePath once the rack reloads (#57275).
+  const [createdSelectSourcePath, setCreatedSelectSourcePath] = useState<string | null>(null)
+  const [createDraft, setCreateDraft] = useState<CreateDeclarationDraft | null>(null)
+  const [createBusy, setCreateBusy] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
+  const createInFlightRef = useRef(false)
+  const createReqIdRef = useRef(0)
+  const createRunListId = useId()
+  const createManifestListId = useId()
   // A declared install asks before Detach, because Detach deletes its declaration file (#57322).
   const [detachConfirm, setDetachConfirm] = useState<DetachTarget | null>(null)
   // A new instance address clears an earlier click choice so the address wins.
@@ -241,6 +273,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setSelectedModuleId(null)
     setSelectedId(null)
     setAttachedSelectId(null)
+    setCreatedSelectSourcePath(null)
     setDetachConfirm(null)
   }, [props.entityId])
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
@@ -384,6 +417,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
     mountedRef.current = true
     setSelectedModuleId(null)
     setSelectedId(null)
+    setCreatedSelectSourcePath(null)
+    createReqIdRef.current += 1
+    createInFlightRef.current = false
+    setCreateBusy(false)
+    setCreateDraft(null)
+    setCreateError(null)
     setSpectator(null)
     spectatorOpener.current = null
     setCatalog(null)
@@ -513,6 +552,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const selectedModule = showPast
     ? null
     : modules.find((module) => module.id === selectedModuleId)
+      ?? (createdSelectSourcePath === null ? undefined : modules.find((module) => module.sourcePath === createdSelectSourcePath))
       ?? (attachedSelectId === null ? undefined : modules.find((module) => module.instance?.instance_id === attachedSelectId))
       ?? modules.find((module) => module.installationId === props.entityId)
       ?? modules.find((module) => module.instance !== null && module.instance.instance_id === addressedInstanceId)
@@ -612,6 +652,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     if (newInstanceId !== null) {
       setSelectedModuleId(null)
       setSelectedId(null)
+      setCreatedSelectSourcePath(null)
       setAttachedSelectId(newInstanceId)
     }
     pushShellToast(`애드온 연결됨 (${manifestPath}).`, 'success')
@@ -776,6 +817,130 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setPreview(null)
   }
 
+  const knownRunIds = [...new Set(modules.flatMap((module) => (module.runId === null ? [] : [module.runId])))]
+  const takenDeclarationIds = [
+    ...new Set([
+      ...(configuration?.declarations?.map((decl) => decl.id) ?? []),
+      ...(configuration?.issues?.flatMap((issue) => (issue.id ? [issue.id] : [])) ?? []),
+      ...modules.flatMap((module) => (module.installationId === null ? [] : [module.installationId])),
+    ]),
+  ]
+
+  const openCreateDeclaration = (
+    options:
+      | { readonly kind: 'carried'; readonly packageName?: CarriedPackageName }
+      | { readonly kind: 'manifest_path'; readonly baseId: string; readonly manifestPath: string; readonly runId?: string },
+  ) => {
+    if (!hasAdminAddonAccess() || createBusy) return
+    const runId = (options.kind === 'manifest_path' ? options.runId : undefined)?.trim() || selectedModule?.runId || 'default'
+    const carriedPackage = options.kind === 'carried' ? (options.packageName ?? CARRIED_PACKAGES[0]) : CARRIED_PACKAGES[0]
+    const source: DeclarationPackageRef = options.kind === 'manifest_path'
+      ? { kind: 'manifest_path', manifestPath: options.manifestPath }
+      : { kind: 'package', packageName: carriedPackage }
+    const baseId = options.kind === 'manifest_path' ? options.baseId : carriedPackage
+    const id = suggestedInstallationId(baseId, takenDeclarationIds)
+    const lastPackageName: CarriedPackageName = options.kind === 'carried'
+      ? (options.packageName ?? CARRIED_PACKAGES[0])
+      : (CARRIED_PACKAGES.find((pkg) => pkg === options.baseId) ?? CARRIED_PACKAGES[0])
+    setCreateError(null)
+    setCreateDraft({
+      id,
+      fileName: declarationFileNameOf(id),
+      runId,
+      source,
+      lastManifestPath: options.kind === 'manifest_path' ? options.manifestPath : '',
+      lastManifestBaseId: options.kind === 'manifest_path' ? options.baseId : null,
+      lastPackageName,
+      sourceText: buildInitialDeclarationToml({ id, runId, source }),
+      idEditedByHand: false,
+      fileNameEditedByHand: false,
+      tomlEditedByHand: false,
+    })
+  }
+
+  const updateCreateDraft = (updater: (prev: CreateDeclarationDraft) => CreateDeclarationDraft) => {
+    setCreateError(null)
+    setCreateDraft((prev) => {
+      if (prev === null) return null
+      const next = updater(prev)
+      if (next.tomlEditedByHand) return next
+      return {
+        ...next,
+        sourceText: buildInitialDeclarationToml({ id: next.id, runId: next.runId, source: next.source }),
+      }
+    })
+  }
+
+  const closeCreateDeclaration = () => {
+    if (createBusy) return
+    setCreateDraft(null)
+    setCreateError(null)
+  }
+
+  const createBlockedReason = (() => {
+    if (createDraft === null) return null
+    if (createBusy) return '선언을 만드는 중이에요.'
+    if (!isValidDeclarationFileName(createDraft.fileName.trim())) {
+      return '파일 이름은 슬래시 없는 .toml 파일이어야 해요 (예: my-addon.toml).'
+    }
+    if (!createDraft.tomlEditedByHand && createDraft.id.trim() === '') return '설치 id 를 적어 주세요.'
+    if (
+      !createDraft.tomlEditedByHand
+      && createDraft.source.kind === 'manifest_path'
+      && createDraft.source.manifestPath.trim() === ''
+    ) {
+      return 'manifest_path 를 적어 주세요.'
+    }
+    if (createDraft.sourceText.trim() === '') return '선언 TOML 원문이 비어 있어요.'
+    return null
+  })()
+
+  const handleCreateDeclaration = async () => {
+    if (!hasAdminAddonAccess() || createInFlightRef.current || createDraft === null || createBlockedReason !== null) return
+    const fileName = createDraft.fileName.trim()
+    const sourceText = createDraft.sourceText
+    const startEpoch = currentSessionEpoch()
+    const reqId = createReqIdRef.current + 1
+    createReqIdRef.current = reqId
+    createInFlightRef.current = true
+    setCreateBusy(true)
+    setCreateError(null)
+    try {
+      const res = await apiMutate<DeclarationReceipt>(
+        'POST',
+        DECLARATION_PATH,
+        { mode: 'create', file_name: fileName, source_text: sourceText },
+        { decode: decodeDeclarationReceipt },
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || createReqIdRef.current !== reqId) return
+      if (!res.ok) {
+        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+        setCreateError(res.error.message)
+        return
+      }
+      const receipt = res.value
+      const toastText = receipt.unconfirmed === null
+        ? `${receipt.document.fileName} 선언 생성됨`
+        : `${receipt.document.fileName} 선언 생성됨 (디스크 확인 보류: ${receipt.unconfirmed})`
+      pushShellToast(toastText, 'success')
+      setBanner(null)
+      setCreateError(null)
+      setCreateDraft(null)
+      closeCatalog()
+      setShowPast(false)
+      setSelectedModuleId(null)
+      setSelectedId(null)
+      setAttachedSelectId(null)
+      setCreatedSelectSourcePath(receipt.document.sourcePath)
+      void loadAddons('manual')
+    } finally {
+      if (createReqIdRef.current === reqId) {
+        createInFlightRef.current = false
+        if (mountedRef.current) setCreateBusy(false)
+      }
+    }
+  }
+
   const selectedSource = machineStreamSources.find((source) => source.addonId === selectedInstance?.addon_id)
   const hasSelection = selectedModule !== null || selectedInstance !== null
   const showMachineStreamCard = !hasSelection || selectedSource !== undefined || spectator !== null
@@ -797,9 +962,23 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </span>
         `}
       </span>
-      <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
-        미리보기
-      </button>
+      <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexShrink: 0 }}>
+        ${canAdminAddons && html`
+          <button
+            type="button"
+            className="btn-ghost"
+            data-testid="addon-catalog-create-declaration"
+            disabled=${createBusy}
+            style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}
+            onClick=${() => openCreateDeclaration({ kind: 'manifest_path', baseId: entry.id, manifestPath: entry.manifest_path })}
+          >
+            선언 만들기
+          </button>
+        `}
+        <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
+          미리보기
+        </button>
+      </div>
     </div>
   `
 
@@ -822,6 +1001,18 @@ export function AddonsTab(props: WorkspaceViewProps) {
       <div className="wka-h">
         <h3>Add-on 랙 · 모듈 ${modules.length}</h3>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+          ${canAdminAddons && html`
+            <button
+              type="button"
+              className="btn-ghost"
+              data-opens-detail
+              data-testid="addon-new-declaration-btn"
+              disabled=${createBusy}
+              onClick=${() => openCreateDeclaration({ kind: 'carried' })}
+            >
+              + 새 선언
+            </button>
+          `}
           <button type="button" className="btn-ghost" data-opens-detail onClick=${() => void loadCatalog()}>패키지 탐색</button>
           <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
         </div>
@@ -854,7 +1045,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
             : html`<${AddonRackView} rack=${rack} configuration=${configuration} subscriptions=${subscriptions}
                 subscriptionsReadAt=${subscriptionsObs.kind === 'value' ? subscriptionsObs.updatedAt : null}
                 subscriptionEditing=${subscriptionEditing}
-                selectedModuleId=${selectedModule?.id ?? null} onSelect=${setSelectedModuleId} />`
+                selectedModuleId=${selectedModule?.id ?? null}
+                onSelect=${(id: string) => {
+                  setSelectedModuleId(id)
+                  setCreatedSelectSourcePath(null)
+                  setAttachedSelectId(null)
+                }} />`
           : past.length === 0
             ? html`<div className="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '지난 기록이 없습니다.'}</div>`
             : html`
@@ -905,8 +1101,230 @@ export function AddonsTab(props: WorkspaceViewProps) {
     </div>
   `
 
+  const previewCatalogEntry = preview !== null && catalog !== null
+    ? catalogPackages(catalog).find((entry) => entry.manifest_path === preview.manifest_path) ?? null
+    : null
+
   const detailPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
+      ${canAdminAddons && createDraft !== null && html`
+        <div className="wka-card" data-testid="addon-create-declaration-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <div className="wka-h">
+            <h3>새 선언 만들기</h3>
+            <button type="button" className="btn-ghost" disabled=${createBusy} onClick=${closeCreateDeclaration}>취소</button>
+          </div>
+          <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span>패키지 지정</span>
+              <select
+                aria-label="패키지 지정 방식"
+                value=${createDraft.source.kind}
+                disabled=${createBusy}
+                onChange=${(e: SyntheticEvent) => {
+                  const kind = (e.currentTarget as HTMLSelectElement).value === 'package' ? 'package' : 'manifest_path'
+                  updateCreateDraft((prev) => {
+                    if (kind === 'package') {
+                      const nextId = prev.idEditedByHand ? prev.id : suggestedInstallationId(prev.lastPackageName, takenDeclarationIds)
+                      return {
+                        ...prev,
+                        id: nextId,
+                        fileName: prev.fileNameEditedByHand ? prev.fileName : declarationFileNameOf(nextId),
+                        source: { kind: 'package', packageName: prev.lastPackageName },
+                      }
+                    }
+                    const nextId = !prev.idEditedByHand && prev.lastManifestBaseId !== null
+                      ? suggestedInstallationId(prev.lastManifestBaseId, takenDeclarationIds)
+                      : prev.id
+                    return {
+                      ...prev,
+                      id: nextId,
+                      fileName: prev.fileNameEditedByHand ? prev.fileName : declarationFileNameOf(nextId),
+                      source: { kind: 'manifest_path', manifestPath: prev.lastManifestPath },
+                    }
+                  })
+                }}
+                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+              >
+                <option value="manifest_path">manifest_path (경로)</option>
+                <option value="package">package (서버 내장)</option>
+              </select>
+            </label>
+            ${createDraft.source.kind === 'package'
+              ? html`
+                  <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <span>내장 패키지</span>
+                    <select
+                      aria-label="내장 패키지"
+                      className="mono"
+                      value=${createDraft.source.packageName}
+                      disabled=${createBusy}
+                      onChange=${(e: SyntheticEvent) => {
+                        const selected = (e.currentTarget as HTMLSelectElement).value
+                        const packageName = CARRIED_PACKAGES.find((pkg) => pkg === selected)
+                        if (packageName === undefined) return
+                        updateCreateDraft((prev) => {
+                          const nextId = prev.idEditedByHand ? prev.id : suggestedInstallationId(packageName, takenDeclarationIds)
+                          return {
+                            ...prev,
+                            id: nextId,
+                            fileName: prev.fileNameEditedByHand ? prev.fileName : declarationFileNameOf(nextId),
+                            lastPackageName: packageName,
+                            source: { kind: 'package', packageName },
+                          }
+                        })
+                      }}
+                      style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                    >
+                      ${CARRIED_PACKAGES.map((pkg) => html`<option key=${pkg} value=${pkg}>${pkg}</option>`)}
+                    </select>
+                  </label>
+                `
+              : html`
+                  <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', gridColumn: 'span 2' }}>
+                    <span>manifest_path</span>
+                    <input
+                      type="text"
+                      className="mono"
+                      list=${createManifestListId}
+                      aria-label="매니페스트 경로"
+                      placeholder="/path/to/lane.toml"
+                      value=${createDraft.source.manifestPath}
+                      disabled=${createBusy}
+                      onInput=${(e: SyntheticEvent) => {
+                        const manifestPath = (e.currentTarget as HTMLInputElement).value
+                        updateCreateDraft((prev) => ({
+                          ...prev,
+                          lastManifestPath: manifestPath,
+                          source: { kind: 'manifest_path', manifestPath },
+                        }))
+                      }}
+                      style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                    />
+                    <datalist id=${createManifestListId}>
+                      ${readyPackages.map((entry) => html`<option key=${entry.manifest_path} value=${entry.manifest_path}></option>`)}
+                    </datalist>
+                  </label>
+                `}
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span>설치 id</span>
+              <input
+                type="text"
+                className="mono"
+                aria-label="설치 id"
+                placeholder="my-addon"
+                value=${createDraft.id}
+                disabled=${createBusy}
+                onInput=${(e: SyntheticEvent) => {
+                  const id = (e.currentTarget as HTMLInputElement).value
+                  updateCreateDraft((prev) => ({
+                    ...prev,
+                    id,
+                    idEditedByHand: true,
+                    fileName: prev.fileNameEditedByHand ? prev.fileName : declarationFileNameOf(id),
+                  }))
+                }}
+                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+              />
+            </label>
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span>파일 이름 (.toml)</span>
+              <input
+                type="text"
+                className="mono"
+                aria-label="선언 파일 이름"
+                placeholder="my-addon.toml"
+                value=${createDraft.fileName}
+                disabled=${createBusy}
+                onInput=${(e: SyntheticEvent) => {
+                  const fileName = (e.currentTarget as HTMLInputElement).value
+                  setCreateError(null)
+                  setCreateDraft((prev) => (prev === null ? null : { ...prev, fileName, fileNameEditedByHand: true }))
+                }}
+                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+              />
+            </label>
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span>run_id</span>
+              <input
+                type="text"
+                className="mono"
+                list=${createRunListId}
+                aria-label="묶음 run_id"
+                placeholder="default"
+                value=${createDraft.runId}
+                disabled=${createBusy}
+                onInput=${(e: SyntheticEvent) => {
+                  const runId = (e.currentTarget as HTMLInputElement).value
+                  updateCreateDraft((prev) => ({ ...prev, runId }))
+                }}
+                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+              />
+              <datalist id=${createRunListId}>
+                ${knownRunIds.map((runId) => html`<option key=${runId} value=${runId}></option>`)}
+              </datalist>
+            </label>
+          </div>
+          <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
+            <span>선언 TOML</span>
+            <textarea
+              rows=${8}
+              className="mono"
+              aria-label="선언 TOML"
+              data-testid="addon-create-declaration-toml"
+              value=${createDraft.sourceText}
+              disabled=${createBusy}
+              onInput=${(e: SyntheticEvent) => {
+                const sourceText = (e.currentTarget as HTMLTextAreaElement).value
+                setCreateError(null)
+                setCreateDraft((prev) => (prev === null ? null : { ...prev, sourceText, tomlEditedByHand: true }))
+              }}
+              style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
+            />
+          </label>
+          ${createDraft.tomlEditedByHand && html`
+            <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+              <span>TOML을 직접 수정했어요. 위 칸을 바꿔도 원문을 덮어쓰지 않아요.</span>
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled=${createBusy}
+                style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}
+                onClick=${() => {
+                  setCreateError(null)
+                  setCreateDraft((prev) => (prev === null ? null : {
+                    ...prev,
+                    tomlEditedByHand: false,
+                    sourceText: buildInitialDeclarationToml({ id: prev.id, runId: prev.runId, source: prev.source }),
+                  }))
+                }}
+              >
+                초안 다시 채우기
+              </button>
+            </div>
+          `}
+          ${createError !== null && html`
+            <div role="alert" className="ap-error" data-testid="addon-create-declaration-error" style=${{ overflowWrap: 'anywhere' }}>
+              ${createError}
+            </div>
+          `}
+          <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+            <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+              ${!createBusy && createBlockedReason !== null ? createBlockedReason : '저장 후 서버 설정 패스가 적용되면 모듈에서 입력을 이을 수 있어요.'}
+            </span>
+            <button
+              type="button"
+              className="btn-primary"
+              data-testid="addon-create-declaration-submit"
+              disabled=${createBlockedReason !== null}
+              title=${createBlockedReason ?? undefined}
+              onClick=${() => void handleCreateDeclaration()}
+            >
+              ${createBusy ? '생성 중…' : '선언 생성'}
+            </button>
+          </div>
+        </div>
+      `}
+
       ${catalog && html`
         <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div className="wka-h">
@@ -991,6 +1409,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       `}
                       <button
                         type="button"
+                        className="btn-ghost"
+                        data-testid="addon-preview-create-declaration"
+                        disabled=${preview.execution.imageIssue !== null || createBusy}
+                        title=${preview.execution.imageIssue === null ? undefined : '이미지를 확인할 수 없어 선언을 만들 수 없습니다'}
+                        onClick=${() => openCreateDeclaration({
+                          kind: 'manifest_path',
+                          baseId: previewCatalogEntry?.id ?? 'addon',
+                          manifestPath: preview.manifest_path,
+                          runId: attachRunId,
+                        })}
+                      >
+                        선언 만들기
+                      </button>
+                      <button
+                        type="button"
                         className="btn-primary"
                         disabled=${preview.execution.imageIssue !== null}
                         title=${preview.execution.imageIssue === null ? undefined : '이미지를 확인할 수 없어 Attach 할 수 없습니다'}
@@ -1024,7 +1457,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           lateSaves=${lateDeclarationSaves}
           run=${{
             applied: selectedModule.runId,
-            known: [...new Set(modules.flatMap((module) => (module.runId === null ? [] : [module.runId])))],
+            known: knownRunIds,
             moveOf: (targetRun: string, fileRun: string | null) => runMoveOf(selectedModule, targetRun, rack, fileRun),
             onRead: (run: string | null) => {
               if (selectedModule.sourcePath === null) return

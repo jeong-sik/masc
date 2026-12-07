@@ -79,3 +79,83 @@ export function visibleMachineStreamSources(
   }
   return spectator !== null ? [spectator] : []
 }
+
+/** Mirrors `Lane_addon_carried.all` / `Lane_addon_carried.name`. */
+export const CARRIED_PACKAGES = ['candle-appraiser', 'hitl-auto-judge'] as const
+export type CarriedPackageName = (typeof CARRIED_PACKAGES)[number]
+
+export type DeclarationPackageRef =
+  | { readonly kind: 'manifest_path'; readonly manifestPath: string }
+  | { readonly kind: 'package'; readonly packageName: CarriedPackageName }
+
+export interface InitialDeclarationInput {
+  readonly id: string
+  readonly runId: string
+  readonly source: DeclarationPackageRef
+}
+
+const TOML_SUFFIX = '.toml'
+const FILENAME_CONTROL_CHAR = /[\u0000-\u001f\u007f]/
+const LONE_SURROGATE = /\p{Cs}/gu
+
+function tomlBasicString(value: string): string {
+  const safe = value.replace(LONE_SURROGATE, '\uFFFD')
+  return JSON.stringify(safe).replace(/\u007f/g, '\\u007f')
+}
+
+/** Suggest a unique installation `id` from `baseId`, appending `-2`, `-3`, ... when already taken. */
+export function suggestedInstallationId(baseId: string, takenIds: readonly string[]): string {
+  const stem = baseId.trim() || 'addon'
+  const taken = new Set(takenIds)
+  if (!taken.has(stem)) return stem
+  let index = 2
+  while (taken.has(`${stem}-${index}`)) index += 1
+  return `${stem}-${index}`
+}
+
+/**
+ * Whether `fileName` is a direct-child `.toml` filename with a non-empty stem, no `/`, `\`, or control chars,
+ * matching `Lane_addon_declaration.file_name` (plus rejecting blank stems and surrounding whitespace).
+ */
+export function isValidDeclarationFileName(fileName: string): boolean {
+  if (fileName.length <= TOML_SUFFIX.length) return false
+  if (fileName !== fileName.trim()) return false
+  if (!fileName.endsWith(TOML_SUFFIX)) return false
+  if (fileName.includes('/') || fileName.includes('\\') || FILENAME_CONTROL_CHAR.test(fileName)) return false
+  return fileName.slice(0, -TOML_SUFFIX.length).trim() !== ''
+}
+
+/**
+ * Derive a direct-child `.toml` filename from an installation `id`.
+ * Returns `''` when no valid non-empty stem remains; every non-empty return satisfies `isValidDeclarationFileName`.
+ */
+export function declarationFileNameOf(id: string): string {
+  const cleaned = id.trim().replace(/[/\\\u0000-\u001f\u007f]+/g, '-').replace(/^[\s-]+|[\s-]+$/g, '')
+  if (cleaned === '' || cleaned === '.' || cleaned === '..') return ''
+  if (cleaned.endsWith(TOML_SUFFIX)) {
+    return cleaned.slice(0, -TOML_SUFFIX.length).trim() === '' ? '' : cleaned
+  }
+  return `${cleaned}${TOML_SUFFIX}`
+}
+
+/**
+ * Build a minimal valid declaration TOML for `POST /api/v1/lane-addons/declaration` (`mode: 'create'`).
+ * Emits either `manifest_path` or carried `package` (never both), omits `operator_authority` (RFC 6.3),
+ * and omits `binding.records` so non-operator-owned declarations remain valid.
+ */
+export function buildInitialDeclarationToml(input: InitialDeclarationInput): string {
+  const id = input.id.trim()
+  const runId = input.runId.trim() || 'default'
+  const sourceLine = input.source.kind === 'manifest_path'
+    ? `manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`
+    : `package = ${tomlBasicString(input.source.packageName)}`
+  return [
+    `id = ${tomlBasicString(id)}`,
+    `run_id = ${tomlBasicString(runId)}`,
+    sourceLine,
+    '',
+    '[binding]',
+    'sources = []',
+    '',
+  ].join('\n')
+}

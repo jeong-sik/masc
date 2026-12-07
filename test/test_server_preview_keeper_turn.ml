@@ -519,6 +519,18 @@ let args_of fields =
   | _ -> Alcotest.fail "the CLI record has no arguments"
 ;;
 
+(* The names of the environment the CLI was started with. *)
+let environment_names fields =
+  match List.assoc_opt "environment" fields with
+  | Some (`List names) ->
+    List.map
+      (function
+        | `String name -> name
+        | _ -> Alcotest.fail "a name of the environment is not a string")
+      names
+  | _ -> Alcotest.fail "the CLI record has no environment"
+;;
+
 (* The value after [flag] in [args]. *)
 let rec after flag = function
   | name :: value :: _ when String.equal name flag -> Some value
@@ -1097,6 +1109,16 @@ let test_turn () =
           "with no built-in tool but the lookup"
           (Some "ToolSearch")
           (after "--tools" (args_of first));
+        (* The client reads none of the notations of her message itself: an
+           [@path] stays text and a [/name] runs nothing (issue #51072). *)
+        Alcotest.(check bool)
+          "with the commands of the client off"
+          true
+          (List.mem "--disable-slash-commands" (args_of first));
+        Alcotest.(check bool)
+          "with the file mentions of the client off"
+          true
+          (List.mem "CLAUDE_CODE_DISABLE_FILE_MENTIONS" (environment_names first));
         (* The sweep of tool blobs does not read the files of the persons
            (Server_tool_blob_scope). That is safe while the turn has no tool
            of masc, which could store an output and leave its reference

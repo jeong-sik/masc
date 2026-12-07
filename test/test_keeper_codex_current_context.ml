@@ -32,6 +32,10 @@ with open(capture+'.argv', 'a') as out:
     out.write(json.dumps(sys.argv[1:])+'\n')
 with open(capture+'.cwd', 'a') as out:
     out.write(os.getcwd()+'\n')
+home = os.environ.get('HOME', '')
+with open(capture+'.home', 'a') as out:
+    out.write(json.dumps({'home': home, 'codex_home': os.environ.get('CODEX_HOME', ''),
+        'agents_skills': os.path.exists(os.path.join(home, '.agents', 'skills'))})+'\n')
 reject_context = %s
 overflow_resume = %s
 hold_first_resume = %s
@@ -318,6 +322,50 @@ let test_codex_runs_in_the_keepers_private_directory () =
     |> List.concat_map (fun line -> Yojson.Safe.from_string line |> items |> List.map text) in
   check bool "the AGENTS.md walk stops at that directory" true
     (List.mem "project_root_markers=[]" argv)
+
+(* #55195: Codex reads [$HOME/.agents/skills] as a user skill root, so with
+   the server's HOME every Keeper session listed a skill the operator
+   installed for their own use. The app-server starts with a HOME of the
+   Keeper's own, beside its workspace folder and outside the base path. The
+   login stays where it was: CODEX_HOME is still the account home. *)
+let test_codex_starts_with_the_keepers_own_home () =
+  let operator_home = Filename.temp_dir "masc-operator-home-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree operator_home) @@ fun () ->
+  let skill =
+    List.fold_left Filename.concat operator_home [ ".agents"; "skills"; "operator-skill" ] in
+  Fs_compat.mkdir_p skill;
+  write (Filename.concat skill "SKILL.md") "---\nname: operator-skill\n---\n";
+  Masc_test_deps.with_process_env "HOME" (Some operator_home) @@ fun () ->
+  (* The account home is the one HOME selects, [<HOME>/.codex]. *)
+  Masc_test_deps.with_process_env "CODEX_HOME" None @@ fun () ->
+  with_fixture @@ fun ~run ~capture ~reports:_ ->
+  successful (run ~instructions:"Follow the current context." ~world:"First turn" ());
+  let root = Unix.realpath (Filename.dirname capture) in
+  let config_dir = match Env_config_core.masc_config_dir_opt () with
+    | Some dir -> dir
+    | None -> fail "the fixture names no user config directory" in
+  let sha256 text = Agent_core_sha256.(to_hex (digest_string text)) in
+  let keeper_folder folder =
+    List.fold_left Filename.concat config_dir
+      [ "official-clients"; sha256 root; folder; sha256 "context-fixture" ] in
+  let expected = keeper_folder "codex-homes" in
+  check bool "the Keeper's HOME lies outside the base path" false
+    (String.starts_with ~prefix:(root ^ "/") expected);
+  check bool "the Keeper's HOME is not its workspace folder" false
+    (String.equal expected (keeper_folder "codex-workspaces"));
+  let starts =
+    In_channel.with_open_bin (capture ^ ".home") In_channel.input_lines
+    |> List.map Yojson.Safe.from_string in
+  check bool "the client was started" true (starts <> []);
+  List.iter (fun start ->
+    check string "the client starts with the Keeper's own HOME" expected
+      (start |> member "home" |> text);
+    check string "CODEX_HOME, where the login is, is still the account home"
+      (Filename.concat operator_home ".codex") (start |> member "codex_home" |> text);
+    check bool "the client finds no .agents/skills under its HOME" false
+      (start |> member "agents_skills" |> Yojson.Safe.Util.to_bool)) starts;
+  check (list string) "MASC writes nothing in the Keeper's HOME" []
+    (Sys.readdir expected |> Array.to_list)
 
 let test_selected_reasoning_survives_catalog_reload
     ?(remove_runtime = false) ?hook_reasoning_effort
@@ -2089,6 +2137,8 @@ let () =
     test_p1_7_endpoint_owned_rejects_symlinks_without_chmod;
   test_case "#39314 private Codex directory needs a config directory outside the base path" `Quick
     test_private_workspace_needs_a_config_dir_outside_the_base_path;
+  test_case "#55195 Codex starts with the Keeper's own HOME" `Quick
+    test_codex_starts_with_the_keepers_own_home;
   test_case "overflow compaction anchor commits strictly on actual eviction" `Quick
     test_codex_overflow_anchor_commits_only_on_actual_eviction;
   test_case "P0-7 post-claim exception settles session instead of bricking" `Quick

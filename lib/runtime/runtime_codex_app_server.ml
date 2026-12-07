@@ -33,6 +33,7 @@ type config =
   ; timeout_s : float option
   ; output_schema : Yojson.Safe.t option
   ; git_author_environment : (string * string) list
+  ; user_home : string option
   }
 
 let default_timeout_s = Runtime_timeout_budget.codex_default_turn_timeout_s
@@ -62,6 +63,7 @@ let default_config () =
   ; timeout_s = Some default_timeout_s
   ; output_schema = None
   ; git_author_environment = []
+  ; user_home = None
   }
 ;;
 
@@ -3187,7 +3189,12 @@ let client_argv (config : config) =
 
 let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd ~account config run =
   let* environment = client_environment ?isolated_home:config.isolated_home account in
-  let environment = Runtime_child_environment.set config.git_author_environment environment in
+  let environment =
+    Runtime_child_environment.set
+      (config.git_author_environment
+       @ Option.fold ~none:[] ~some:(fun home -> [ "HOME", home ]) config.user_home)
+      environment
+  in
   Eio.Switch.run (fun sw ->
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in
     match

@@ -560,6 +560,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
        to hold the answer to. *)
     ; output_schema = None
     ; git_author_environment = []
+    ; user_home = None
                }
              in
              let reasoning_effort =

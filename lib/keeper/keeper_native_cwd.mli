@@ -1,4 +1,5 @@
-(** The cwd an official client runs its native tools in for one Keeper.
+(** The cwd an official client runs its native tools in for one Keeper, and
+    the HOME a Codex Keeper starts with.
 
     base_path is the operator's own checkout, so it is never the cwd (#39444).
     A Keeper whose sandbox mounts its host tree runs in that tree, under the
@@ -26,3 +27,17 @@ val resolve
     reason it cannot be used, among them a Keeper with no host tree when
     [config_dir] is [None], relative, or inside the base path (a base path of
     [$HOME] holds [$HOME/.config/masc]). Nothing is created then. *)
+
+val codex_home
+  :  config_dir:string option
+  -> base_path:string
+  -> keeper_name:string
+  -> (string, string) result
+(** The HOME a Codex Keeper's app-server starts with:
+    [<config_dir>/official-clients/<sha256 of the canonical base path>/codex-homes/<sha256 of the Keeper name>],
+    made as {!resolve} makes a private cwd and refused for the same reasons,
+    whatever the Keeper's sandbox. Codex reads [$HOME/.agents/skills] as a
+    user skill root, so with the server's HOME a Keeper got the skills the
+    operator installed for their own use (#55195). MASC writes nothing in
+    it. The login is not here: the account home stays the client's
+    [CODEX_HOME]. *)

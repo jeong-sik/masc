@@ -17,7 +17,18 @@
    base path, one per base path, client and Keeper.
    This cwd is also the writable workspace root of the
    [:workspace] permission profile a Native_full Codex Keeper runs under, and
-   the folder a Native_full ACP host writes in without asking. *)
+   the folder a Native_full ACP host writes in without asking.
+
+   Codex also reads [$HOME/.agents/skills] as a user skill root, beside
+   [$CODEX_HOME/skills] (codex-rs/ext/skills/src/host_roots.rs,
+   roots_from_layer_stack; [home_dir] follows [$HOME]). With the server's
+   HOME every Codex Keeper session listed the skills the operator installed
+   for their own use (#55195). So a Codex Keeper starts with a HOME of its
+   own under [codex-homes], beside [codex-workspaces], whatever its sandbox
+   profile. It is not the cwd: the cwd can be a checkout (a host tree), and
+   the tools a Keeper runs would leave their dot folders in it.
+   The login stays where it was: Codex keeps it in [$CODEX_HOME/auth.json]
+   by default, and [CODEX_HOME] is still the account home. *)
 
 type client =
   | Codex_app_server
@@ -29,6 +40,8 @@ let private_workspaces = function
   | Codex_app_server -> "codex-workspaces"
   | Acp -> "acp-workspaces"
 ;;
+
+let codex_homes = "codex-homes"
 
 let client_label = function
   | Codex_app_server -> "Codex"
@@ -54,17 +67,76 @@ let reaches ~dir path =
   up path
 ;;
 
+let catching_file_errors f =
+  try f () with
+  | Sys_error detail -> Error detail
+  | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+;;
+
+(* [<config_dir>/official-clients/<sha256 of the canonical base path>/<folder>/<sha256 of the Keeper name>],
+   made 0700 for the current user. [what] names the folder in a refusal, as
+   in "the Keeper Codex workspace must ...". Raises [Sys_error] and
+   [Unix.Unix_error]. *)
+let private_folder ~config_dir ~base_path ~keeper_name ~what ~folder =
+  let must rule = Error (Printf.sprintf "the Keeper %s must %s" what rule) in
+  match config_dir with
+  | None ->
+    must
+      "lie outside the base path, and no user config directory is known (no absolute \
+       XDG_CONFIG_HOME and no HOME)"
+  | Some config_dir when Filename.is_relative config_dir ->
+    must (Printf.sprintf "lie in an absolute user config directory, not %S" config_dir)
+  | Some config_dir ->
+    let canonical_base = Unix.realpath base_path in
+    let root = Fs_compat.realpath_lenient config_dir in
+    if reaches ~dir:canonical_base root
+    then
+      must
+        (Printf.sprintf
+           "lie outside the base path, and the user config directory %s is inside it; set \
+            XDG_CONFIG_HOME to a folder outside the base path"
+           root)
+    else (
+      let segments =
+        [ official_clients_dirname; sha256_hex canonical_base; folder; sha256_hex keeper_name ]
+      in
+      let rec ensure_no_symlink_in_prefix current = function
+        | [] -> Ok ()
+        | segment :: rest ->
+          let next = Filename.concat current segment in
+          (match Unix.lstat next with
+           | st ->
+             if st.Unix.st_kind <> Unix.S_DIR
+             then must "not traverse symbolic links"
+             else ensure_no_symlink_in_prefix next rest
+           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ())
+      in
+      match ensure_no_symlink_in_prefix root segments with
+      | Error _ as err -> err
+      | Ok () ->
+        let dir = List.fold_left Filename.concat root segments in
+        Fs_compat.mkdir_p dir;
+        let st = Unix.lstat dir in
+        if st.Unix.st_kind <> Unix.S_DIR
+        then must "not traverse symbolic links"
+        else if st.Unix.st_uid <> Unix.geteuid ()
+        then must "be owned by the current user"
+        else (
+          let canonical = Unix.realpath dir in
+          if not (String.equal canonical (Env_config_core.strip_trailing_slashes dir))
+          then must "not traverse symbolic links"
+          else (
+            Unix.chmod canonical 0o700;
+            Ok canonical)))
+;;
+
 let resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile client =
-  let workspace_must rule =
-    Error (Printf.sprintf "the Keeper %s workspace must %s" (client_label client) rule)
-  in
-  let workspaces = private_workspaces client in
   let located =
     Option.map
       (fun profile -> profile, Keeper_types_profile_sandbox.tree_location_of_profile profile)
       sandbox_profile
   in
-  try
+  catching_file_errors (fun () ->
     match located with
     | Some (profile, Keeper_types_profile_sandbox.Shared_mount) ->
       ignore
@@ -79,61 +151,14 @@ let resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile client =
       then Ok canonical
       else Error "the Keeper host tree must not traverse symbolic links"
     | Some (_, Keeper_types_profile_sandbox.Endpoint_owned) | None ->
-      (match config_dir with
-       | None ->
-         workspace_must
-           "lie outside the base path, and no user config directory is known (no absolute \
-            XDG_CONFIG_HOME and no HOME)"
-       | Some config_dir when Filename.is_relative config_dir ->
-         workspace_must
-           (Printf.sprintf "lie in an absolute user config directory, not %S" config_dir)
-       | Some config_dir ->
-         let canonical_base = Unix.realpath base_path in
-         let root = Fs_compat.realpath_lenient config_dir in
-         if reaches ~dir:canonical_base root
-         then
-           workspace_must
-             (Printf.sprintf
-                "lie outside the base path, and the user config directory %s is inside it; \
-                 set XDG_CONFIG_HOME to a folder outside the base path"
-                root)
-         else (
-           let segments =
-             [ official_clients_dirname
-             ; sha256_hex canonical_base
-             ; workspaces
-             ; sha256_hex keeper_name
-             ]
-           in
-           let rec ensure_no_symlink_in_prefix current = function
-             | [] -> Ok ()
-             | segment :: rest ->
-               let next = Filename.concat current segment in
-               (match Unix.lstat next with
-                | st ->
-                  if st.Unix.st_kind <> Unix.S_DIR
-                  then workspace_must "not traverse symbolic links"
-                  else ensure_no_symlink_in_prefix next rest
-                | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ())
-           in
-           match ensure_no_symlink_in_prefix root segments with
-           | Error _ as err -> err
-           | Ok () ->
-             let dir = List.fold_left Filename.concat root segments in
-             Fs_compat.mkdir_p dir;
-             let st = Unix.lstat dir in
-             if st.Unix.st_kind <> Unix.S_DIR
-             then workspace_must "not traverse symbolic links"
-             else if st.Unix.st_uid <> Unix.geteuid ()
-             then workspace_must "be owned by the current user"
-             else (
-               let canonical = Unix.realpath dir in
-               if not (String.equal canonical (Env_config_core.strip_trailing_slashes dir))
-               then workspace_must "not traverse symbolic links"
-               else (
-                 Unix.chmod canonical 0o700;
-                 Ok canonical))))
-  with
-  | Sys_error detail -> Error detail
-  | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+      private_folder ~config_dir ~base_path ~keeper_name
+        ~what:(client_label client ^ " workspace")
+        ~folder:(private_workspaces client))
+;;
+
+let codex_home ~config_dir ~base_path ~keeper_name =
+  catching_file_errors (fun () ->
+    private_folder ~config_dir ~base_path ~keeper_name
+      ~what:(client_label Codex_app_server ^ " home")
+      ~folder:codex_homes)
 ;;

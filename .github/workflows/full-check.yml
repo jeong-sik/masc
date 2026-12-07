@@ -102,6 +102,9 @@ jobs:
         pnpm install --frozen-lockfile
 
         '
+    - name: Validate Relay compiler artifacts against schema.graphql
+      working-directory: dashboard
+      run: pnpm relay:check
     - name: Type-check
       working-directory: dashboard
       run: pnpm typecheck

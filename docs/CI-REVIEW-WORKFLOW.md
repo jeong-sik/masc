@@ -22,8 +22,10 @@ and `type-check` checks. `changes` classifies the changed paths, checks the chan
 the pull request changes and rejects merge commits. `type-check` runs
 `dune build @check` when a file outside `docs/`, `changelog.d/` and
 `dashboard/` changed; a native stack is type-checked once, at its top pull
-request. When a file under `dashboard/` changed, the `dashboard` job
-type-checks the dashboard and runs the tests that import a changed file; it is
+request. When a file under `dashboard/` or `schema.graphql` changed, the `dashboard` job
+validates Relay compiler artifacts (`relay:check`), type-checks the dashboard,
+checks module reachability (`check:unreached`), and runs the tests that import a
+changed `dashboard/` file; it is
 not required, and a native stack runs it once, at its top. `pr-python-bin-free.yml` also runs on every pull request, and
 `alphatex-native.yml`, `changelog-fragments.yml`, `pele-install.yml` and
 `review-script-tests.yml` run only when their own paths change. No workflow runs on a push to a branch
@@ -31,14 +33,18 @@ other than main, or on a tag push.
 
 The operator-authorized `main-minimal-build.yml` runs on each push to main and
 at minutes 7 and 37: it builds the server, TUI and deployment preflight
-executables in one Dune invocation, then type-checks the whole tree with
-`dune build @check`.
+executables in one Dune invocation, type-checks the whole tree with
+`dune build @check`, and verifies and builds the dashboard (`relay:check`,
+`typecheck`, `check:unreached`, and `vite build`).
 Successful non-documentation input fingerprints skip toolchain setup and build;
 the summary names the actual previously built SHA, and a skip is not compilation
 evidence for a newer SHA. Existing opam caching and a shared Dune cache reduce
 repeated work. Builds are serialized without cancelling the active build.
 Scheduling may be delayed; this does not guarantee a build within 30 minutes.
 This observation does not approve a PR or replace full Release/Tag checks.
+A `workflow_dispatch` run targeting a branch other than main executes as a
+proof run without reading or saving a main build receipt or filing a
+main-health issue.
 
 An optional merge-compile observation can be requested: `merge-compile.yml`,
 dispatched explicitly on main with the exact head SHA

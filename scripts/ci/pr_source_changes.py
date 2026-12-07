@@ -6,8 +6,9 @@ The `changes` job of .github/workflows/pr-type-check.yml runs this against a
 blobless fetch of the pull request's merge commit, once per answer:
 
   --answer type-check       `true` or `false`: does it need `dune build @check`
-  --answer dashboard-since  the commit its `dashboard/` changes are measured
-                            from, or `none` when it changes no dashboard file
+  --answer dashboard-since  the commit its `dashboard/` or `schema.graphql`
+                            changes are measured from, or `none` when it
+                            changes neither
 
 The answer goes to stdout and the reason to stderr. Any git failure exits
 non-zero, so the job goes red instead of skipping a check.
@@ -42,8 +43,10 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 # missed those and skipped the check (#51595), so the list is of what is
 # known not to be read.
 NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/", "proofs/")
-# The dashboard check type-checks and tests what sits under this directory.
+# The dashboard check type-checks and tests what sits under this directory,
+# and validates Relay queries against the root GraphQL schema.
 DASHBOARD = "dashboard/"
+GRAPHQL_SCHEMA = "schema.graphql"
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +90,7 @@ def needs_type_check(paths: Iterable[str]) -> bool:
 
 
 def needs_dashboard_check(paths: Iterable[str]) -> bool:
-    return any(path.startswith(DASHBOARD) for path in paths)
+    return any(path.startswith(DASHBOARD) or path == GRAPHQL_SCHEMA for path in paths)
 
 
 def _field(value: object, name: str) -> object:

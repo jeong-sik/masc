@@ -32,13 +32,18 @@ permissions:
 # Push and the merge worker's dispatch share a group: both mean "main moved",
 # and separate groups built the same commit twice side by side. The schedule
 # keeps its own group so a waiting scheduled run is never replaced.
+# Branch workflow_dispatch proof runs get their own concurrency group so they
+# neither queue main push builds behind them nor get replaced when main moves.
 concurrency:
-  group: main-minimal-build-${{ github.event_name == 'schedule' && 'schedule' || 'main-moved' }}
+  group: main-minimal-build-${{ github.ref != 'refs/heads/main' && github.ref || (github.event_name == 'schedule' && 'schedule' || 'main-moved') }}
   cancel-in-progress: false
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    # A workflow_dispatch on a non-main ref runs as a proof run: it
+    # exercises the full OCaml + dashboard build without reading or saving
+    # a main build receipt or filing a main-health issue.
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     # Cold compiler/dependency installation can take much longer than a warm
     # build. This is a stalled-job backstop, not the expected build duration.
@@ -88,6 +93,7 @@ jobs:
 
       - name: Look for a successful build of these inputs
         id: receipt
+        if: github.ref == 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-main-build-receipt
@@ -175,14 +181,49 @@ jobs:
             echo "deleted Dune cache entry ${id}"
           done
 
+      # Catch cross-PR semantic merge breaks in dashboard/ or schema.graphql
+      # on main (e.g. #57717 + #57723 removing an export another merged PR
+      # imported). Placed after the scheduled Dune cache save so an OCaml-green
+      # scheduled run still refreshes the PR Dune cache, and before the receipt
+      # write so a broken dashboard fails the job and files main-health.
+      - name: Set up Node
+        id: node
+        if: (success() || failure()) && steps.receipt.outputs.cache-hit != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      # Chain every command inside the subshell with `&&` so any failure
+      # short-circuits explicitly and exits non-zero through `| tee` under
+      # `pipefail`. Set NO_COLOR=1 so Vite/picocolors emits plain text under
+      # CI=true instead of ANSI escapes that break error-digest extraction.
+      - name: Verify and build the dashboard
+        id: dashboard
+        if: (success() || failure()) && steps.receipt.outputs.cache-hit != 'true' && steps.node.outcome == 'success'
+        working-directory: dashboard
+        env:
+          NO_COLOR: '1'
+        run: |
+          set -euo pipefail
+          (
+            set -euo pipefail
+            corepack enable &&
+            corepack prepare pnpm@12.26.0 --activate &&
+            pnpm install --frozen-lockfile &&
+            pnpm relay:check &&
+            pnpm typecheck &&
+            pnpm check:unreached &&
+            pnpm build
+          ) 2>&1 | tee -a "$RUNNER_TEMP/main-build.log"
+
       - name: Write the receipt
-        if: success() && steps.receipt.outputs.cache-hit != 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.receipt.outputs.cache-hit != 'true'
         run: printf '%s\n' "$GITHUB_SHA" > .ci-main-build-receipt
 
       # Only a completed successful build creates a receipt. Failures retry
       # at the next scheduled check; cache eviction also causes a rebuild.
       - name: Remember successful build inputs
-        if: success() && steps.receipt.outputs.cache-hit != 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.receipt.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-main-build-receipt
@@ -195,17 +236,20 @@ jobs:
           BUILD_STATUS: ${{ job.status }}
           PRODUCT_OUTCOME: ${{ steps.product.outcome }}
           CHECK_OUTCOME: ${{ steps.check.outcome }}
+          NODE_OUTCOME: ${{ steps.node.outcome }}
+          DASHBOARD_OUTCOME: ${{ steps.dashboard.outcome }}
         run: |
           {
-            echo "Checked main SHA: $GITHUB_SHA"
+            echo "Checked SHA (${GITHUB_REF}): $GITHUB_SHA"
             if [ "$RECEIPT_HIT" = true ]; then
-              echo 'Build skipped: non-documentation inputs already built and type-checked successfully.'
+              echo 'Build skipped: non-documentation inputs already built and verified successfully.'
               echo "Previously built SHA: $(cat .ci-main-build-receipt)"
               echo 'This skip is not compilation evidence for the checked SHA.'
             else
               echo "Build job status: $BUILD_STATUS"
               echo "Product build (server, TUI, deployment preflight): $PRODUCT_OUTCOME"
               echo "Type-check of the whole tree (dune build @check; tests compiled, not run): $CHECK_OUTCOME"
+              echo "Dashboard verification and bundle build (setup-node: $NODE_OUTCOME; relay:check, typecheck, check:unreached, vite build): $DASHBOARD_OUTCOME"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -226,9 +270,10 @@ jobs:
             else
               # Drop whole blocks about sandbox deletion: runner-hygiene noise
               # (see #45218), not build signal. Verified against real logs.
-              hits=$(grep -a -B4 -A8 '^Error' "$log" | awk 'BEGIN{RS="--\n"; ORS=""} !/failed to delete sandbox/ {print $0 "--\n"}' | grep -av '^--$' | head -n 80 || true)
+              pattern='^Error|^\[ERROR\]|error during build:|error TS[0-9]+:|ERR_PNPM_|not reachable from|reachable from a production entry:|PENDING no longer matches the tree:|production entry not found:'
+              hits=$(grep -aE -B4 -A8 "$pattern" "$log" | awk 'BEGIN{RS="--\n"; ORS=""} !/failed to delete sandbox/ {print $0 "--\n"}' | grep -av '^--$' | head -n 80 || true)
               if [ -z "$hits" ]; then
-                echo "extraction found no '^Error' block; see the full step output above."
+                echo "extraction found no matching error block; see the full step output above."
               else
                 printf '```\n%s\n```\n' "$hits"
               fi
@@ -244,6 +289,8 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           PRODUCT_OUTCOME: ${{ steps.product.outcome }}
           CHECK_OUTCOME: ${{ steps.check.outcome }}
+          NODE_OUTCOME: ${{ steps.node.outcome }}
+          DASHBOARD_OUTCOME: ${{ steps.dashboard.outcome }}
         run: |
           set -euo pipefail
           label=main-health
@@ -254,7 +301,8 @@ jobs:
           log="$RUNNER_TEMP/main-build.log"
           digest='(digest unavailable; see the run step summary and full logs.)'
           if [ -s "$log" ]; then
-            hits=$(grep -a -B4 -A8 '^Error' "$log" | awk 'BEGIN{RS="--\n"; ORS=""} !/failed to delete sandbox/ {print $0 "--\n"}' | grep -av '^--$' | head -n 60 || true)
+            pattern='^Error|^\[ERROR\]|error during build:|error TS[0-9]+:|ERR_PNPM_|not reachable from|reachable from a production entry:|PENDING no longer matches the tree:|production entry not found:'
+            hits=$(grep -aE -B4 -A8 "$pattern" "$log" | awk 'BEGIN{RS="--\n"; ORS=""} !/failed to delete sandbox/ {print $0 "--\n"}' | grep -av '^--$' | head -n 60 || true)
             [ -n "$hits" ] && digest="$hits"
           fi
           last_green=$(gh run list --workflow main-minimal-build.yml --branch main --status success --limit 1 --json headSha,url --jq '"\(.[0].headSha[0:9]) \(.[0].url)"' 2>/dev/null || true)
@@ -265,7 +313,7 @@ jobs:
             "main 최소 빌드가 \`${JOB_STATUS}\` 로 끝났습니다." \
             "- 실행: ${RUN_URL}" \
             "- 커밋: \`${GITHUB_SHA}\`" \
-            "- operator exes: \`${PRODUCT_OUTCOME}\` / @check: \`${CHECK_OUTCOME}\`" \
+            "- operator exes: \`${PRODUCT_OUTCOME}\` / @check: \`${CHECK_OUTCOME}\` / setup-node: \`${NODE_OUTCOME}\` / dashboard: \`${DASHBOARD_OUTCOME}\`" \
             "- 마지막 green: ${last_green}" \
             '```' \
             "${digest}" \

@@ -59,7 +59,7 @@ type dataset =
           view reads. *)
   | Harness_verdicts
       (** The judge verdicts and operator labels [Eval_calibration] records,
-          read by [GET /api/v1/dashboard/harness-health]. *)
+          read by GraphQL [Query.harnessHealth] ({!Graphql_api}). *)
   | Goals
       (** The Goal projection: the Goals, the verification ledger and the
           measurements the planning projection and the Goal tree join. *)

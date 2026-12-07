@@ -6618,15 +6618,21 @@ let read_startup_health ~output_dir ~port ~session_headers =
   json, Yojson.Safe.Util.member "model_runtime" startup
 
 let read_dashboard_runtime_defaults ~output_dir ~port ~session_headers =
+  let encoded_query =
+    "%7BruntimeDefaults%7BdefaultRuntimeId%20runtimes%7Bid%7D%7D%7D"
+  in
   let headers, body =
     curl_request_capture ~headers:session_headers ~output_dir
       ~name:"catalog-dashboard" ~method_:"GET"
-      ~url:(Printf.sprintf
-        "http://127.0.0.1:%d/api/v1/dashboard/runtime-defaults" port) ()
+      ~url:(Printf.sprintf "http://127.0.0.1:%d/graphql?query=%s" port encoded_query)
+      ()
   in
   Alcotest.(check int) "dashboard runtime settings respond" 200
     (require_http_status_from_headers headers);
-  parse_json_response_file body
+  let json = parse_json_response_file body in
+  Alcotest.(check bool) "dashboard runtime defaults query has no errors" true
+    (Yojson.Safe.Util.member "errors" json = `Null);
+  Yojson.Safe.Util.(json |> member "data" |> member "runtimeDefaults")
 
 let check_model_setup_required model_runtime ~diagnostic =
   let open Yojson.Safe.Util in
@@ -6641,7 +6647,7 @@ let check_model_setup_required model_runtime ~diagnostic =
 let check_no_dashboard_runtime_fallback dashboard =
   let open Yojson.Safe.Util in
   Alcotest.(check bool) "dashboard invents no default runtime" true
-    (dashboard |> member "default_runtime_id" = `Null);
+    (dashboard |> member "defaultRuntimeId" = `Null);
   Alcotest.(check int) "dashboard publishes no rejected runtimes" 0
     (dashboard |> member "runtimes" |> to_list |> List.length)
 
@@ -6742,7 +6748,7 @@ let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
               |> to_list |> List.map to_string);
           let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
           Alcotest.(check string) "dashboard retains configured default" "custom.stable"
-            Yojson.Safe.Util.(dashboard |> member "default_runtime_id" |> to_string);
+            Yojson.Safe.Util.(dashboard |> member "defaultRuntimeId" |> to_string);
           Alcotest.(check (list string)) "dashboard lists only admitted runtime"
             ["custom.stable"]
             Yojson.Safe.Util.(dashboard |> member "runtimes" |> to_list

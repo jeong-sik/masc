@@ -323,7 +323,7 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    policy/half-life status, Keeper balances, unattributed payout diagnostics,
    and group/fleet performance scorecard.
 6. **Harness** (Harness Health): live evaluator calibration metrics, pre-compact
-   / handoff / verdict health, and selected verdict detail (`GET /api/v1/dashboard/harness-health`)
+   / handoff / verdict health, and selected verdict detail (`Query.harnessHealth` via `GET /graphql`)
    including exact 64-hex `notes_hash`. Press `y` (approve) or `n` (reject) to
    open the `Harness_overrule` modal (pre-seeded only when the selected verdict
    carries a valid 64-char lowercase hex `notes_hash`; strict 64-hex validation

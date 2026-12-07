@@ -650,8 +650,8 @@ type dashboard_runtime_defaults_snapshot =
   }
 
 val dashboard_runtime_defaults_snapshot : unit -> dashboard_runtime_defaults_snapshot
-(** Capture every value consumed by the dashboard runtime-defaults endpoint from
-    one immutable loaded-state snapshot. *)
+(** Capture every value the dashboard's runtime-defaults read shows from one
+    immutable loaded-state snapshot. *)
 
 (** The exact-output lanes, one [\[runtime.exact_output_lanes.<id>\]] table
     each. They are {!Standalone_lane.t}, whose [all], [to_id] and [of_id] list

@@ -32,7 +32,7 @@ let test_classification () =
     (fun (label, event) -> expect label S.Progress event)
     [
       ("run started", E.Run_started { run_id = "r"; thread_id = "t" });
-      ("text delta", E.Text_delta { text = "x"; response = E.Unobserved_scope None });
+      ("text delta", E.Text_delta { text = "x"; response = E.Server_text });
       ("text end", E.Text_message_end);
       ("stream ping", E.Agent_core_stream_ping);
       ("stream connected", E.Agent_core_stream_connected);

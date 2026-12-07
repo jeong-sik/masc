@@ -21,10 +21,9 @@ let same_response (a : Keeper_chat_events.text_response)
   | Keeper_chat_events.Observed_response a, Keeper_chat_events.Observed_response b ->
       Int.equal a.response_generation b.response_generation
       && Int.equal a.response_scope b.response_scope
-  | Keeper_chat_events.Unobserved_scope a, Keeper_chat_events.Unobserved_scope b ->
-      Option.equal Int.equal a b
-  | Keeper_chat_events.Observed_response _, Keeper_chat_events.Unobserved_scope _
-  | Keeper_chat_events.Unobserved_scope _, Keeper_chat_events.Observed_response _ ->
+  | Keeper_chat_events.Server_text, Keeper_chat_events.Server_text -> true
+  | Keeper_chat_events.Observed_response _, Keeper_chat_events.Server_text
+  | Keeper_chat_events.Server_text, Keeper_chat_events.Observed_response _ ->
       false
 
 let append_text t ~response delta =
@@ -58,10 +57,9 @@ let preview t =
 let final t =
   match t.settled, t.preview with
   | Some projection, (Nothing_open | Writing _) -> Some projection
-  | None, Writing { response = Keeper_chat_events.Unobserved_scope None; text } ->
+  | None, Writing { response = Keeper_chat_events.Server_text; text } ->
       if String.equal (String.trim text) "" then None
       else Some (Keeper_chat_blocks.Connector_text text)
-  | None, Writing { response = Keeper_chat_events.Unobserved_scope (Some _); text = _ }
   | None, Writing { response = Keeper_chat_events.Observed_response _; text = _ }
   | None, Nothing_open ->
       None

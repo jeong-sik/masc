@@ -30,8 +30,8 @@ let compare_response_owner a b =
   | order -> order
 
 type text_owner =
+  | Server_text
   | Observed_response of response_owner
-  | Unobserved_scope of int option
 
 type event =
   | Run_started
@@ -100,8 +100,9 @@ let decode_response_owner ~owner_field json =
   let* stream_scope = required_nonnegative_int_field json "stream_scope" in
   Ok { content_generation; stream_scope }
 
-(* Keeper_chat_events.text_response_of_fields: an observed response, a bare
-   scope, or neither; both, or either twice, is malformed. *)
+(* Keeper_chat_events.text_response_of_fields: an observed response, or
+   server text when there is none. A bare scope is the older format and
+   rejects; so does a response named twice. *)
 let decode_text_owner_fields ~owner_field ~scope_field fields =
   let named key =
     List.filter_map
@@ -109,22 +110,15 @@ let decode_text_owner_fields ~owner_field ~scope_field fields =
       fields
   in
   match named owner_field, named scope_field with
-  | [], [] -> Ok (Unobserved_scope None)
+  | [], [] -> Ok Server_text
   | [ owner ], [] ->
       Result.map
         (fun owner -> Observed_response owner)
         (decode_response_owner ~owner_field owner)
-  | [], [ scope ] -> (
-      match scope with
-      | `Int value when value >= 0 -> Ok (Unobserved_scope (Some value))
-      | `Int _ | `Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _
-      | `List _ ->
-          Error (Printf.sprintf "%s must be a nonnegative integer" scope_field))
-  | _ :: _ :: _, _ | _, _ :: _ :: _ | _ :: _, _ :: _ ->
-      Error
-        (Printf.sprintf
-           "conflicting or duplicate text ownership fields (%s / %s)"
-           owner_field scope_field)
+  | _ :: _ :: _, [] ->
+      Error (Printf.sprintf "duplicate text ownership field %s" owner_field)
+  | ([] | _ :: _), _ :: _ ->
+      Error (Printf.sprintf "text with a bare %s is an older format" scope_field)
 
 let decode_text_owner fields =
   decode_text_owner_fields ~owner_field:"response" ~scope_field:"stream_scope"

@@ -78,12 +78,9 @@ let cases : (string * Ag_ui.event) list =
   ; ( "text_message_content, response observed",
       text_message_content ~timestamp ~thread_id:thread ~run_id:run ~message_id
         ~text_response:(Observed_response response) ~delta:"Hello" () )
-  ; ( "text_message_content, scope only",
-      text_message_content ~timestamp ~thread_id:thread ~run_id:run ~message_id
-        ~text_response:(Unobserved_scope (Some 7)) ~delta:"Hello" () )
   ; ( "text_message_content, server text",
       text_message_content ~timestamp ~thread_id:thread ~run_id:run
-        ~message_id:server_message_id ~delta:"" () )
+        ~message_id:server_message_id ~text_response:Server_text ~delta:"" () )
   ; ( "text_message_end",
       text_message_end ~timestamp ~thread_id:thread ~run_id:run ~message_id () )
   ; ( "reasoning_start", reasoning_start ~timestamp ~thread_id:thread thinking )

@@ -12,9 +12,8 @@ type t
 
 type admission =
   | Admitted of t  (** owned bytes of the newest admitted response; append them *)
-  | Preserved_unobserved of t
-      (** Append bytes without a usable owner. The admitted owner is unchanged,
-          but a supplied scope may update the returned value's frontier. *)
+  | Server_written of t
+      (** Text the server wrote itself: append it. Ownership is unchanged. *)
   | Stale  (** owned by a superseded response: drop the bytes; keep the prior value *)
 
 val create : unit -> t

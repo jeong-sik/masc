@@ -248,7 +248,7 @@ let test_terminal_callback_once_for_fallback_post () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-fallback"; thread_id = "thread-fallback" }
-      ; Masc.Keeper_chat_events.Text_delta {text="hello"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="hello"; response=Server_text}
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-fallback" }
       ]
@@ -268,7 +268,7 @@ let test_runtime_attempt_discards_unfinished_text_and_keeps_tool_trail () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-retry"; thread_id = "thread-retry" }
-      ; Masc.Keeper_chat_events.Text_delta {text="stale"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="stale"; response=Server_text}
       ; Masc.Keeper_chat_events.Tool_call_start
           { occurrence =
               { stream_scope = 0; provider_message_id = None; block_index = 0 }
@@ -277,7 +277,7 @@ let test_runtime_attempt_discards_unfinished_text_and_keeps_tool_trail () =
           }
       ; Masc.Keeper_chat_events.Agent_core_runtime_attempt_started
           { runtime_id = Some "claude-3-7-sonnet"; attempt_index = Some 1 }
-      ; Masc.Keeper_chat_events.Text_delta {text="fresh"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="fresh"; response=Server_text}
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-retry" }
       ]
       ~post_message:(fun ~nonce:_ ~content:_ -> fail "single words stay buffered")
@@ -339,10 +339,10 @@ let test_a_settled_adapter_delivers_nothing_the_turn_publishes_after_it () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-late"; thread_id = "thread-late" }
-      ; Masc.Keeper_chat_events.Text_delta {text="final answer"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="final answer"; response=Server_text}
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-late" }
-      ; Masc.Keeper_chat_events.Text_delta {text="published after the terminal"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="published after the terminal"; response=Server_text}
       ; Masc.Keeper_chat_events.Event_error
           { message = "published after the terminal" }
       ]
@@ -374,13 +374,13 @@ let test_publisher_is_not_wedged_behind_the_settled_adapter () =
     List.iter (Masc.Keeper_chat_events.publish stream)
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-wedge"; thread_id = "thread-wedge" }
-      ; Masc.Keeper_chat_events.Text_delta {text="final answer"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="final answer"; response=Server_text}
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-wedge" }
       ];
     for _ = 1 to events_past_the_terminal do
       Masc.Keeper_chat_events.publish stream
-        (Masc.Keeper_chat_events.Text_delta {text="published after the terminal"; response=Unobserved_scope (None)})
+        (Masc.Keeper_chat_events.Text_delta {text="published after the terminal"; response=Server_text})
     done;
     Masc.Keeper_chat_events.close stream;
     publisher_finished := true;
@@ -410,7 +410,7 @@ let test_adapter_settles_when_the_bus_closes_without_a_terminal () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-cut"; thread_id = "thread-cut" }
-      ; Masc.Keeper_chat_events.Text_delta {text="half an "; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="half an "; response=Server_text}
       ]
       ~post_message:(fun ~nonce:_ ~content:_ -> Ok "stream-message")
       ~edit_message:(fun ~message_id:_ ~content:_ -> Ok ())
@@ -477,7 +477,7 @@ let test_terminal_callback_reports_final_patch_failure () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-patch"; thread_id = "thread-patch" }
-      ; Masc.Keeper_chat_events.Text_delta {text="hello "; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="hello "; response=Server_text}
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-patch" }
       ]
@@ -503,7 +503,7 @@ let test_terminal_callback_reports_overflow_failure () =
       ~note_target:(fun target -> targets := target :: !targets)
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-overflow"; thread_id = "thread-overflow" }
-      ; Masc.Keeper_chat_events.Text_delta {text=content; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text=content; response=Server_text}
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-overflow" }
       ]
@@ -588,7 +588,7 @@ let check_status_outcome_replaces_the_preface ~turn_outcome kind =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-status"; thread_id = "thread-status" }
-      ; Masc.Keeper_chat_events.Text_delta {text="assistant preface that must not survive"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="assistant preface that must not survive"; response=Server_text}
       ; reply_details ~turn_outcome "assistant preface that must not survive"
       ; Masc.Keeper_chat_events.Status_block { kind }
       ; Masc.Keeper_chat_events.Text_message_end
@@ -643,7 +643,7 @@ let test_tool_activity_uses_native_surface_without_messages () =
               { stream_scope = 0; provider_message_id = None; block_index = 0 }
           ; tool_call_id = Some "call-1"
           }
-      ; Masc.Keeper_chat_events.Text_delta {text="done"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="done"; response=Server_text}
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-tool" }
       ]
       ~post_message:(fun ~nonce:_ ~content:_ ->
@@ -690,10 +690,10 @@ let test_failed_stream_edit_rearms_the_throttle () =
         fail "the accepted streaming message is edited, not replaced")
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-throttle"; thread_id = "thread-throttle" }
-      ; Masc.Keeper_chat_events.Text_delta {text="a "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Text_delta {text="b "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Text_delta {text="c "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Text_delta {text="d "; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="a "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="b "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="c "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="d "; response=Server_text}
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-throttle" }
       ]
   in
@@ -751,7 +751,7 @@ let run_reply_with_unanswered_posts ?reply_to_message_id ?note_target ?delete_me
 let lost_post = Error (Discord_rest_client.Network "connection reset after send")
 
 let reply_text text =
-  Masc.Keeper_chat_events.Text_delta { text; response = Unobserved_scope None }
+  Masc.Keeper_chat_events.Text_delta { text; response = Server_text }
 
 let reply_started =
   Masc.Keeper_chat_events.Run_started
@@ -1233,7 +1233,7 @@ let test_draft_same_response_extends_another_replaces () =
 let test_draft_unsettled_text_is_the_answer_only_when_the_server_wrote_it () =
   let server_note =
     Draft.append_text Draft.empty
-      ~response:(Masc.Keeper_chat_events.Unobserved_scope None)
+      ~response:(Masc.Keeper_chat_events.Server_text)
       "Reconciliation needed."
   in
   check string "server-written text is the answer" "text: Reconciliation needed."
@@ -1241,12 +1241,7 @@ let test_draft_unsettled_text_is_the_answer_only_when_the_server_wrote_it () =
   check string "a tool call takes it back" "none"
     (draft_final (Draft.tool_call_started server_note));
   check string "model text before Reply_details is no answer" "none"
-    (draft_final (Draft.append_text Draft.empty ~response:(observed 0) "narration"));
-  check string "scoped unobserved text is no answer" "none"
-    (draft_final
-       (Draft.append_text Draft.empty
-          ~response:(Masc.Keeper_chat_events.Unobserved_scope (Some 3))
-          "narration"))
+    (draft_final (Draft.append_text Draft.empty ~response:(observed 0) "narration"))
 
 let test_draft_attempt_restart_keeps_the_settled_answer () =
   let settled =

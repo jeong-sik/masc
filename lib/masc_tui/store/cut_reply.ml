@@ -2,25 +2,21 @@ open Masc_tui_core
 open Masc_tui_protocol
 module Journal = Wire_chat_journal
 
-(* Keeper_chat_response_ownership over the wire's owner type: the same three
+(* Keeper_chat_response_ownership over the wire's owner type: the same two
    fields and the same two rules, [admit] and [retire_attempt]. *)
 type ownership = {
   admitted : Journal.response_owner option;
   closed : Journal.response_owner option;
-  unobserved_scope : int option;
 }
 
-let fresh_ownership = { admitted = None; closed = None; unobserved_scope = None }
+let fresh_ownership = { admitted = None; closed = None }
 
 type admission =
   | Append of ownership
   | Drop  (** The bytes of a superseded response. *)
 
 let admit ownership = function
-  | Journal.Unobserved_scope scope -> (
-      match scope with
-      | Some _ -> Append { ownership with unobserved_scope = scope }
-      | None -> Append ownership)
+  | Journal.Server_text -> Append ownership
   | Journal.Observed_response owner ->
       let closed_out =
         match ownership.closed with
@@ -29,17 +25,11 @@ let admit ownership = function
       in
       let precedes_current =
         match ownership.admitted with
-        | Some current ->
-            Journal.compare_response_owner owner current < 0
-            || Int.equal owner.content_generation current.content_generation
-               && (match ownership.unobserved_scope with
-                  | Some scope -> owner.stream_scope < scope
-                  | None -> false)
+        | Some current -> Journal.compare_response_owner owner current < 0
         | None -> false
       in
       if closed_out || precedes_current then Drop
-      else
-        Append { ownership with admitted = Some owner; unobserved_scope = None }
+      else Append { ownership with admitted = Some owner }
 
 let retire_attempt ownership =
   let closed =
@@ -50,7 +40,7 @@ let retire_attempt ownership =
         | Some _ | None -> Some owner)
     | None -> ownership.closed
   in
-  { admitted = None; closed; unobserved_scope = None }
+  { admitted = None; closed }
 
 type reading =
   | Reading of Journal.from

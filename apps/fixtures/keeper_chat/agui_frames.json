@@ -133,22 +133,6 @@
     }
   },
   {
-    "case": "text_message_content, scope only",
-    "frame": {
-      "delta": "Hello",
-      "messageId": "keeper-message-keeper-operation-run-op-1-17-7",
-      "metadata": {
-        "masc": {
-          "runId": "keeper-operation-run-op-1",
-          "textStreamScope": 7,
-          "threadId": "keeper:imp"
-        }
-      },
-      "timestamp": 1795821563250,
-      "type": "TEXT_MESSAGE_CONTENT"
-    }
-  },
-  {
     "case": "text_message_content, server text",
     "frame": {
       "delta": "",

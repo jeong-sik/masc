@@ -1079,8 +1079,7 @@ let record_btw_position ~request_id ~position t =
           { t with btw = Btw_streaming { x with last_position = Some position } }
       | Btw_sending _ | Btw_streaming _ | Btw_idle | Btw_answered _ | Btw_failed _ -> t)
 
-let append_btw_delta ?(owner = Wire_chat_journal.Unobserved_scope None)
-    ~request_id ~delta t =
+let append_btw_delta ~owner ~request_id ~delta t =
   match t.btw with
   | Btw_sending s when String.equal s.request_id request_id -> (
       match Cut_reply.admit Cut_reply.fresh_ownership owner with

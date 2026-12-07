@@ -1474,8 +1474,8 @@ let test_all_7_overlays () =
               ~prompt:"Summarize PR #54340" base.drafts
           in
           let btw_streaming =
-            Drafts.append_btw_delta ~request_id:req_id
-              ~delta:"All 4 layers approved." btw_drafts
+            Drafts.append_btw_delta ~owner:Wire_chat_journal.Server_text
+              ~request_id:req_id ~delta:"All 4 layers approved." btw_drafts
           in
           let inline_kinds =
             [

@@ -2729,7 +2729,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
           ~status:(Request_stream Stream_reconciliation_required)
           ~message
           ();
-        Keeper_chat_events.publish events (Text_delta {text=message; response=Unobserved_scope (None)});
+        Keeper_chat_events.publish events (Text_delta {text=message; response=Server_text});
         Keeper_chat_events.publish events Text_message_end;
         Keeper_chat_events.publish events (Run_finished { run_id });
         queued_outcome
@@ -2771,7 +2771,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
           then
             split_keeper_reply_chunks visible_reply
             |> List.iter (fun chunk ->
-                   Keeper_chat_events.publish events (Text_delta {text=chunk; response=Unobserved_scope (None)}));
+                   Keeper_chat_events.publish events (Text_delta {text=chunk; response=Server_text}));
           Keeper_chat_events.publish events
             (Reply_details
                { reply = visible_reply

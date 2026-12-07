@@ -854,7 +854,7 @@ let make_populated_model ~cols ~rows ~lang =
             {
               operation_id = Some "op-1";
               delta = "Confirmed head SHA matches.";
-              owner = Wire_chat_journal.Unobserved_scope None;
+              owner = Wire_chat_journal.Server_text;
             })
   in
   let fleet =
@@ -3374,7 +3374,7 @@ let test_agui_chat_chronological_projection_and_phase_parity () =
                {
                  operation_id = Some req_a;
                  delta = "LIVE_STREAM_A_REPLY";
-                 owner = Wire_chat_journal.Unobserved_scope None;
+                 owner = Wire_chat_journal.Server_text;
                };
          })
   in

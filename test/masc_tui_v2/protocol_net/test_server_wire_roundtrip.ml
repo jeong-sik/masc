@@ -2334,7 +2334,7 @@ let admitted_reply events =
             match Response_ownership.admit ownership response with
             | Response_ownership.Stale -> fold ~text ~ownership rest
             | Response_ownership.Admitted ownership
-            | Response_ownership.Preserved_unobserved ownership ->
+            | Response_ownership.Server_written ownership ->
                 fold ~text:(text ^ delta) ~ownership rest)
         | Chat_events.Run_finished _ | Chat_events.Event_error _ -> text
         | _ -> fold ~text ~ownership rest)
@@ -2384,7 +2384,7 @@ let observed generation scope =
   Chat_events.Observed_response
     { response_generation = generation; response_scope = scope }
 
-let delta ?(response = Chat_events.Unobserved_scope None) text =
+let delta ?(response = Chat_events.Server_text) text =
   Chat_events.Text_delta { text; response }
 
 let run_started =
@@ -2418,12 +2418,7 @@ let random_journal state =
       | 1 | 2 -> attempt_started index
       | 3 -> cut
       | 4 | 5 -> pick unread_events
-      | 6 | 7 | 8 -> delta text
-      | 9 | 10 ->
-          delta
-            ~response:
-              (Chat_events.Unobserved_scope (Some (Random.State.int state 4)))
-            text
+      | 6 | 7 | 8 | 9 | 10 -> delta text
       | _ ->
           delta
             ~response:
@@ -2448,14 +2443,6 @@ let test_cut_reply_journal_roundtrip () =
           cut;
         ] );
       ("a new run", [ run_started; delta "a"; run_started; delta "b" ]);
-      ( "a bare scope ahead of the admitted response"
-      , [
-          delta ~response:(observed 1 4) "A";
-          delta ~response:(Chat_events.Unobserved_scope (Some 6)) "U";
-          delta ~response:(observed 1 5) "B";
-          delta ~response:(observed 1 6) "C";
-          cut;
-        ] );
       ( "a finished run"
       , [
           run_started;
@@ -2564,15 +2551,6 @@ let test_live_chat_stream_ownership_roundtrip () =
           delta ~response:(observed 2 0) "fresh";
         ] );
       ("live stream new run resets", [ run_started; delta "a"; run_started; delta "b" ]);
-      ( "live stream bare scope ahead of admitted response"
-      , [
-          run_started;
-          delta ~response:(observed 1 4) "A";
-          delta ~response:(Chat_events.Unobserved_scope (Some 6)) "U";
-          delta ~response:(observed 1 5) "B";
-          delta ~response:(observed 1 6) "C";
-          cut;
-        ] );
       ( "live stream finished run ignores late delta"
       , [
           run_started;

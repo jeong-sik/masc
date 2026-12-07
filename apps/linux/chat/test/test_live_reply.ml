@@ -23,8 +23,14 @@ let text delta ~generation ~scope =
        {|{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"messageId":"m","delta":%S,"metadata":{"masc":{%s,"textResponse":{"content_generation":%d,"stream_scope":%d}}}}|}
        delta masc generation scope)
 
-(* A delta that names only its provider scope, as a provider without
-   response identities sends it. *)
+(* Text the server writes itself: no response. *)
+let server delta =
+  decoded
+    (Printf.sprintf
+       {|{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"messageId":"m","delta":%S,"metadata":{"masc":{%s}}}|}
+       delta masc)
+
+(* A delta that names only its provider scope: the older format. *)
 let scope_only delta ~scope =
   decoded
     (Printf.sprintf
@@ -126,17 +132,19 @@ let earlier_response_dropped () =
   in
   Alcotest.(check string) "late bytes of an earlier response go" "ab" (Live_reply.text live)
 
-(* A scope-only delta of a later scope means a newer response started: a
-   late byte of the same generation from a scope before it goes, and the
-   first delta of that scope or after takes over. *)
-let scope_only_delta () =
+(* Server text is kept and leaves the admitted response in place. A bare
+   textStreamScope is the older format: its bytes are not server text, so
+   the frame is unreadable and its bytes go. *)
+let server_text_and_bare_scope () =
   let live =
     apply_all
-      [ text "a" ~generation:1 ~scope:1; scope_only "b" ~scope:3; text "late" ~generation:1 ~scope:2 ]
+      [ text "a" ~generation:1 ~scope:1; server "b"; text "late" ~generation:1 ~scope:0 ]
   in
-  Alcotest.(check string) "a byte from before the scope-only one goes" "ab" (Live_reply.text live);
-  let live = List.fold_left Live_reply.apply live [ text "c" ~generation:1 ~scope:3; text "d" ~generation:1 ~scope:2 ] in
-  Alcotest.(check string) "the scope's own response takes over" "abc" (Live_reply.text live)
+  Alcotest.(check string) "server text is kept; an earlier response still goes" "ab"
+    (Live_reply.text live);
+  let live = Live_reply.apply live (scope_only "c" ~scope:3) in
+  Alcotest.(check string) "a bare scope adds no bytes" "ab" (Live_reply.text live);
+  Alcotest.(check int) "a bare scope is unreadable" 1 (List.length (Live_reply.unreadable live))
 
 let new_attempt () =
   let live =
@@ -233,7 +241,7 @@ let () =
       ( "rules",
         [
           Alcotest.test_case "earlier response" `Quick earlier_response_dropped;
-          Alcotest.test_case "scope-only delta" `Quick scope_only_delta;
+          Alcotest.test_case "server text and bare scope" `Quick server_text_and_bare_scope;
           Alcotest.test_case "new attempt" `Quick new_attempt;
           Alcotest.test_case "tools by occurrence" `Quick tools_by_occurrence;
           Alcotest.test_case "second start" `Quick second_start_moves_to_end;

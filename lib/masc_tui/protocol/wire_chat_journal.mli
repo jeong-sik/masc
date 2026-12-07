@@ -32,10 +32,8 @@ val decode_response_owner :
   owner_field:string -> Yojson.Safe.t -> (response_owner, string) result
 
 type text_owner =
+  | Server_text  (** Text the server wrote itself: no provider response. *)
   | Observed_response of response_owner
-  | Unobserved_scope of int option
-      (** No observed response: the bare [stream_scope] when the producer
-          sent one. *)
 
 val decode_text_owner_fields :
   owner_field:string ->
@@ -44,9 +42,11 @@ val decode_text_owner_fields :
   (text_owner, string) result
 (** Decode text ownership metadata from a JSON object's field list, naming the
     observed-response object key ([owner_field], e.g. ["response"] or
-    ["textResponse"]) and bare-scope integer key ([scope_field], e.g.
-    ["stream_scope"] or ["textStreamScope"]). Rejects duplicate or conflicting
-    fields and invalid/negative values. *)
+    ["textResponse"]) and the bare-scope key of the older format
+    ([scope_field], e.g. ["stream_scope"] or ["textStreamScope"]). No
+    [owner_field] is server text. A [scope_field] rejects, so model text of
+    the older format is not read as server text; so do duplicate fields and
+    invalid values. *)
 
 type event =
   | Run_started
@@ -88,5 +88,5 @@ val path : keeper:string -> operation_id:string -> from:from -> string
 val decode_page : operation_id:string -> Yojson.Safe.t -> (page, string) result
 (** Fails when [schema] is not ["masc.keeper_chat_events.v2"], the page names
     another operation, an event type is not one the server journals, a text
-    event names its owner twice or both as [response] and [stream_scope], or
+    event names its owner twice or names a bare [stream_scope], or
     [has_more] comes with a [null] [next_since_seq]. *)

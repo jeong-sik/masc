@@ -12,7 +12,7 @@
 type response_identity = { response_generation : int; response_scope : int }
 
 type text_response =
-  | Unobserved_scope of int option
+  | Server_text  (** Text the server writes itself: no provider response. *)
   | Observed_response of response_identity
 
 type role = Keeper_chat_wire.Keeper_chat_wire_t.role =
@@ -161,11 +161,10 @@ val text_message_content :
   thread_id:string ->
   ?run_id:string ->
   message_id:string ->
-  ?text_response:text_response ->
+  text_response:text_response ->
   delta:string ->
   unit ->
   event
-(** [text_response] defaults to [Unobserved_scope None]. *)
 
 val text_message_end :
   ?timestamp:float ->

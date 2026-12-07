@@ -22,12 +22,11 @@ type tool = {
   state : tool_state;
 }
 
-(* cut_reply.ml [ownership]: the response whose bytes are kept, the last
-   response of a retired attempt, and an unobserved scope seen since. *)
+(* cut_reply.ml [ownership]: the response whose bytes are kept and the last
+   response of a retired attempt. *)
 type ownership = {
   admitted : W.response_identity option;
   closed : W.response_identity option;
-  unobserved_scope : int option;
 }
 
 type t = {
@@ -39,7 +38,7 @@ type t = {
   ownership : ownership;
 }
 
-let no_owner = { admitted = None; closed = None; unobserved_scope = None }
+let no_owner = { admitted = None; closed = None }
 
 let empty =
   { text = ""; thinking = ""; tools = []; run_end = None; unreadable = []; ownership = no_owner }
@@ -53,7 +52,7 @@ let unreadable t = t.unreadable
 (* Whose bytes a text or thinking delta is. *)
 type owner =
   | Observed of W.response_identity
-  | Unobserved_scope of int option  (** A delta that names only its provider scope, or nothing. *)
+  | Server_text  (** Text the server wrote itself: no provider response. *)
 
 (* wire_chat_journal.ml [compare_response_owner]: generation, then scope. *)
 let order (a : W.response_identity) (b : W.response_identity) =
@@ -63,8 +62,7 @@ let order (a : W.response_identity) (b : W.response_identity) =
 
 (* cut_reply.ml [admit]: whether to keep the delta's bytes. *)
 let admit ownership = function
-  | Unobserved_scope None -> (ownership, true)
-  | Unobserved_scope (Some _ as scope) -> ({ ownership with unobserved_scope = scope }, true)
+  | Server_text -> (ownership, true)
   | Observed response ->
     let closed_out =
       match ownership.closed with
@@ -74,16 +72,10 @@ let admit ownership = function
     let precedes_current =
       match ownership.admitted with
       | None -> false
-      | Some current -> (
-        order response current < 0
-        || response.content_generation = current.content_generation
-           &&
-           match ownership.unobserved_scope with
-           | Some scope -> response.stream_scope < scope
-           | None -> false)
+      | Some current -> order response current < 0
     in
     if closed_out || precedes_current then (ownership, false)
-    else ({ ownership with admitted = Some response; unobserved_scope = None }, true)
+    else ({ ownership with admitted = Some response }, true)
 
 (* cut_reply.ml [retire_attempt]: the admitted response closes. *)
 let retire_attempt ownership =
@@ -93,7 +85,7 @@ let retire_attempt ownership =
     | Some admitted, Some closed -> if order closed admitted < 0 then Some admitted else Some closed
     | None, closed -> closed
   in
-  { admitted = None; closed; unobserved_scope = None }
+  { admitted = None; closed }
 
 let retired tool =
   match tool.state with
@@ -169,15 +161,20 @@ let apply_custom t (custom : W.custom) =
 
 let apply_frame t (frame : W.frame) =
   match frame with
-  | Text_message_content content ->
+  | Text_message_content content -> (
     let masc = content.metadata.masc in
-    let owner =
-      match masc.text_response with
-      | Some response -> Observed response
-      | None -> Unobserved_scope masc.text_stream_scope
+    let keep_bytes owner =
+      let ownership, keep = admit t.ownership owner in
+      { t with ownership; text = (if keep then t.text ^ content.delta else t.text) }
     in
-    let ownership, keep = admit t.ownership owner in
-    { t with ownership; text = (if keep then t.text ^ content.delta else t.text) }
+    match masc.text_response, masc.text_stream_scope with
+    | Some response, None -> keep_bytes (Observed response)
+    | None, None -> keep_bytes Server_text
+    | (Some _ | None), Some _ ->
+      (* A bare textStreamScope is the older format; the TUI refuses the frame
+         (wire_chat_journal.ml [decode_text_owner_fields]). Its bytes are
+         not server text. *)
+      { t with unreadable = t.unreadable @ [ "TEXT_MESSAGE_CONTENT names textStreamScope, an older format" ] })
   | Reasoning_message_content content ->
     let ownership, keep = admit t.ownership (Observed content.metadata.masc.reasoning_response) in
     { t with ownership; thinking = (if keep then t.thinking ^ content.delta else t.thinking) }

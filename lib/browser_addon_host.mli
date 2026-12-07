@@ -55,14 +55,16 @@ type space_failure =
           and so is an installation a caller opened that turns out to be a
           second controller of its Space; the text says when one was removed
           or could not be. ego may hold the Space. *)
-type opened_space = { client : Browser_lane.client_info; already_open : bool }
+type opened_space = { client : Browser_lane.client_info; already_open : bool; profile : string option }
 val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
   principal:Lane_addon_call_context.principal -> reserved:string list ->
-  name:string -> profile:string -> (opened_space, space_failure) result
+  name:string -> profile:string option -> (opened_space, space_failure) result
 (** Opens the ego Space [name] in the browser Profile [profile] as one more
     ego installation ({!Lane_addon_runtime.open_ego_space}) and answers the
-    connection that installation lists. [already_open] says an installation
-    that declares the Space was already there. The connection is answered
+    connection that installation lists. Without a [profile] the runtime
+    takes the one the operator's ego Space is declared in; the answer's
+    [profile] is the Profile the Space is declared in. [already_open] says
+    an installation that declares the Space was already there. The connection is answered
     only when no other installation lists the same Space and every ego
     installation was observed. The reading waits for installations that come
     up or leave, and is taken again each time they are found changed after a

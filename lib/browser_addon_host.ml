@@ -216,7 +216,7 @@ let served_for gathered = function
    for them to settle, and is taken again each time the installations are
    found changed after a reading that could not be answered. *)
 type space_failure = Space_refused of string | Space_unavailable of string | Space_failed of string
-type opened_space = { client : Browser_lane.client_info; already_open : bool }
+type opened_space = { client : Browser_lane.client_info; already_open : bool; profile : string option }
 let open_space ~config ~access ~principal ~reserved ~name ~profile =
   match principal with
   | Lane_addon_call_context.Anonymous -> Error (Space_refused "browser calls require verified host authority")
@@ -284,7 +284,7 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
                    when R.ego_space_declared_by_number ~config ~except:opened.ego_service.instance_id id ->
                      dropped ~second_controller:true (Printf.sprintf
                        "ego Space %d is declared by its number by another installation, and a Space has one controller; open a Space of another name" id)
-                 | Some _|None -> Ok {client;already_open=not opened.attached})
+                 | Some _|None -> Ok {client;already_open=not opened.attached;profile=opened.ego_profile})
         (* A Space that was finished, or that is gone from ego, leaves its
            installation serving no connection. The runtime replaces one a
            caller opened; asked once, so a new one that lists nothing either

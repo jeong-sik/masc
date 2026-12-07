@@ -79,10 +79,12 @@ type downloads = { root : string; publish : string -> (Yojson.Safe.t, string) re
     [Claim_operator_space] by their number (the latter after the claim, when
     the agent owns it). For a [Profiled_space] ego's listing is read first,
     because ego refuses a Profile for a Space that exists: a Space of the
-    name that is listed is opened by its name alone, one that lives in
-    another Profile than the declared one is refused before it is opened, and
-    only a name ego does not list is made, in the declared Profile. When that
-    listing cannot be read nothing is opened. A missing ID is never retried
+    name that is listed is opened by the number it is listed with, so that
+    one closed since the listing was read is not made again in ego's default
+    Profile; one that lives in another Profile than the declared one, or
+    that the operator owns, is refused before it is opened; and only a name
+    ego does not list is made, in the declared Profile. When that listing
+    cannot be read nothing is opened. A missing ID is never retried
     by name or replaced with another Space. A name requires the SDK
     response's exact name before a Peer is constructed, and the Profile ego
     lists for the opened Space must be the declared one; an SDK taskId alias

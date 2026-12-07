@@ -97,9 +97,15 @@ another Space or automatic takeover replay. Confirm login with a fresh read
 of the intended managed Page. Explicit input/navigation/activation can
 then use an adopted native Page without changing its origin.
 
-To work while the operator holds a Space, or in another browser Profile, open
-another Space by name: BrowserAct `{"action":"open_space","name":"<name>",
-"profile":"<Profile id>"}` with no lane, `clientId` or `tabId`. The answer
+For work of your own, open a Space of your own by name and work there:
+BrowserAct `{"action":"open_space","name":"<name>"}` with no lane, `clientId`
+or `tabId`. In a Space other Keepers use, they close and move tabs under you.
+Do the same to go on while the operator holds a Space. `profile`, the id of a
+browser Profile (not its display name), is optional: left out, the Space opens
+in the Profile of the ego Space the operator declared, with the sign-ins you
+already use, and the answer names that Profile. Give it to work with another
+Profile's sign-ins. Where no single Profile can be chosen for you, the refusal
+says so and lists the Profiles the operator declared. The answer
 carries the new connection's `clientId`. One name is one Space: a name that is
 already open answers that connection with `alreadyOpen`. Names are shared
 between Keepers, so that Space may be one another Keeper opened: put your own

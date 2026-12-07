@@ -172,7 +172,10 @@ let unreadable_live_controller_never_authorizes_ego_input () =
 let opened_client n name={(client n B.Ego_lite B.Ego_task_space) with space=Some {B.id=70+n;name}}
 let host_actor=Lane_addon_call_context.Host_actor "backend-routes"
 let open_space ~config ~name ~profile=Browser_addon_host.open_space ~config
-  ~access:(Lane_addon_sources.Keeper "space-opener") ~principal:host_actor ~reserved:[] ~name ~profile
+  ~access:(Lane_addon_sources.Keeper "space-opener") ~principal:host_actor ~reserved:[] ~name ~profile:(Some profile)
+(* As a Keeper that names no Profile asks. *)
+let open_space_in_declared_profile ~config ~name=Browser_addon_host.open_space ~config
+  ~access:(Lane_addon_sources.Keeper "space-opener") ~principal:host_actor ~reserved:[] ~name ~profile:None
 let opened_or_fail=function
   | Ok (opened:Browser_addon_host.opened_space) -> opened
   | Error (Browser_addon_host.Space_refused detail|Space_unavailable detail|Space_failed detail) -> fail detail
@@ -246,7 +249,7 @@ let another_keeper_that_asks_for_the_name_shares_the_space () =
     (fun ~config ~own ~attached:_ ->
       let open_as keeper=opened_or_fail (Browser_addon_host.open_space ~config
         ~access:(Lane_addon_sources.Keeper keeper) ~principal:host_actor ~reserved:[]
-        ~name:"Shared space" ~profile:"Default") in
+        ~name:"Shared space" ~profile:(Some "Default")) in
       let first=open_as "first-keeper" in
       let second=open_as "second-keeper" in
       check bool "the second Keeper is answered the connection the first one opened" true
@@ -258,7 +261,7 @@ let a_caller_with_no_keeper_opens_nothing () =
   run_opening ~opened:[{F.name="Keeper space";profile="Default";client=opened_client 6 "Keeper space"}] [one Ego [ego]]
     (fun ~config ~own ~attached:_ ->
       (match Browser_addon_host.open_space ~config ~access:Lane_addon_sources.Unauthenticated
-          ~principal:host_actor ~reserved:[] ~name:"Keeper space" ~profile:"Default" with
+          ~principal:host_actor ~reserved:[] ~name:"Keeper space" ~profile:(Some "Default") with
        | Error (Browser_addon_host.Space_refused _) -> ()
        | Ok _|Error (Browser_addon_host.Space_unavailable _|Space_failed _) ->
            fail "a host process is not started for a caller with no Keeper behind it");
@@ -479,6 +482,39 @@ let an_operators_installation_is_left_to_the_operator () =
       check (list string) "no worker was started for either"
         (List.sort compare (serves :: failed :: own)) (installations ~config))
 
+(* A Keeper does not know the ids of the browser Profiles. Naming none, it
+   gets the Profile the operator's ego Space is declared in; where the
+   operator declared none by name, it is asked for one. *)
+let a_space_opens_in_the_operators_profile_when_none_is_named () =
+  let declared=opened_client 6 "Declared space" and mine=opened_client 7 "Keeper space" in
+  run_opening ~opened:[{F.name="Declared space";profile="Default";client=declared};
+      {F.name="Keeper space";profile="Default";client=mine};
+      {F.name="Other space";profile="Profile 1";client=opened_client 8 "Other space"}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      (* The fixture's own ego installation serves a Space by its number. *)
+      refused_saying "no Profile is declared to open it in" "needs a profile"
+        (open_space_in_declared_profile ~config ~name:"Keeper space");
+      check (list string) "and nothing was started" own (installations ~config);
+      let source=only_worker attached in
+      let serves=source.F.declare_space ~name:"Declared space" ~profile:"Default" in
+      eventually "the operator's installation serves" (fun () -> List.mem serves (serving ~config));
+      let opened=opened_or_fail (open_space_in_declared_profile ~config ~name:"Keeper space") in
+      check bool "the Space opens in the Profile the operator declared, and the answer names it" true
+        (opened.client.client_id=mine.client_id && not opened.already_open && opened.profile=Some "Default");
+      let again=opened_or_fail (open_space_in_declared_profile ~config ~name:"Keeper space") in
+      check bool "asked for again with no Profile, it is answered as already open" true
+        (again.client.client_id=mine.client_id && again.already_open && again.profile=Some "Default");
+      let operators=opened_or_fail (open_space_in_declared_profile ~config ~name:"Declared space") in
+      check bool "the name the operator declared is answered too, with its Profile" true
+        (operators.client.client_id=declared.client_id && operators.already_open && operators.profile=Some "Default");
+      (* With Spaces declared in two Profiles there is none to choose for the caller. *)
+      let elsewhere=source.F.declare_space ~name:"Other space" ~profile:"Profile 1" in
+      eventually "the operator's second installation serves" (fun () -> List.mem elsewhere (serving ~config));
+      let before=installations ~config in
+      refused_saying "two Profiles are declared" "\"Default\", \"Profile 1\""
+        (open_space_in_declared_profile ~config ~name:"Third space");
+      check (list string) "and nothing was started for it" before (installations ~config))
+
 (* An installation told to serve a Space by its number is not known by the
    Space's name, and a caller that does not read it sees no second
    connection. Its declaration says the Space is taken. *)
@@ -557,6 +593,8 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "a caller that leaves while the host reads leaves nothing" `Slow
     a_caller_that_leaves_while_the_host_reads_leaves_nothing;
   test_case "an operator's installation is left to the operator" `Slow an_operators_installation_is_left_to_the_operator;
+  test_case "a Space opens in the operator's Profile when none is named" `Slow
+    a_space_opens_in_the_operators_profile_when_none_is_named;
   test_case "a Space declared by number gets no second controller" `Slow
     a_space_declared_by_number_gets_no_second_controller;
   test_case "a Space that gains a second controller is given up" `Slow a_space_that_gains_a_second_controller_is_given_up;

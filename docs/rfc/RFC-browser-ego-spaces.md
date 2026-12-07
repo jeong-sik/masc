@@ -35,7 +35,7 @@ Keeper 는 ego lite 의 Space 하나를 다 같이 쓴다. 그 Space 가 운영�
 - 로그인은 Space 가 아니라 브라우저 Profile 을 따라간다. `listTaskSpaces()` 행에 `profileId` 가 있다.
 - 쿠키는 Profile 단위로 공유된다(E5). 같은 Profile 에 새로 만든 agent Space 는 운영자 Space 의 로그인을 읽는다.
 - masc 가 `taskSpace(name)` 으로 만든 Space 는 기본 Profile 에 만들어졌다. masc 는 `profileId` 를 넘긴 적이 없다.
-- `taskSpace(name, {profileId})` 는 새 Space 를 만들 때만 `profileId` 를 받는다. 이미 있는 이름에 `profileId` 를 주면 무시하지 않고 오류를 던진다(E10). 값은 `profiles()` 가 돌려주는 `id` 다(R1).
+- `taskSpace(name, {profileId})` 는 새 Space 를 만들 때만 `profileId` 를 받는다. 이미 있는 agent Space 의 이름에 그 Space 와 같은 `profileId` 를 줘도 무시하지 않고 오류를 던진다(E10). 다른 `profileId` 를 준 경우와 운영자 소유 이름에 준 경우는 재지 않았다. masc 는 그 호출을 하지 않는다. 값은 `profiles()` 가 돌려주는 `id` 다(R1).
 - 프로필 없이 만든 새 Space 는 그 시점의 `isDefault` Profile 에 들어간다(E8). `isDefault` 는 운영자가 바꾸는 상태다(R3).
 - user 소유 Space 를 agent 가 쓰는 길은 `claimTaskSpace` 하나다. 소유가 agent 로 바뀌고 열려 있던 탭이 남는다(E2).
   SDK 는 `claimTaskSpace`, `takeOverTaskSpace`, `handOff` 를 승인 대화상자로 막지 않는다(E2, E3).
@@ -87,7 +87,9 @@ type live_ego = { command : string; space : admission option }
 - `default_space` 상수를 지운다. setup 은 `command` 만 쓴다.
 - 새 Space 는 항상 `Profiled_space` 로 만든다. `profileId` 를 생략하면 운영자가 `isDefault` 를 옮길 때 다른 Profile 에 생긴다(E8).
 - `Profiled_space` 는 열기 전에 `listTaskSpaces()` 에서 그 이름을 찾는다(E10).
-  이름이 있고 `profileId` 가 선언과 같으면 `profileId` 없이 이름만으로 이어 연다. `profileId` 가 다르면 열지 않고 거절한다.
+  이름이 있고 `profileId` 가 선언과 같으면 목록의 그 행을 번호로 이어 연다. `profileId` 가 다르면 열지 않고 거절한다.
+  이름만으로 열지 않는 이유는 목록을 읽은 뒤 그 Space 가 닫혔을 때다. 이름만으로 부르면 ego 가 그 이름을 기본 Profile 에 새로 만들고(E11), 그 Space 가 이름을 쥔다. 번호로 부르면 사라진 Space 는 열리지 않고 아무것도 만들어지지 않는다(E11).
+  그 이름의 Space 가 운영자 소유면 열지 않는다. 운영자가 만든 Space 를 번호로 열면 `nodejs` 프로세스가 끝났다(E1). agent 가 만들고 끝내서 운영자 소유가 된 Space(E7)를 번호로 여는 경우는 재지 않았고, 같은 것으로 보고 부르지 않는다.
   이름이 없을 때만 `profileId` 를 줘서 만든다. 목록을 못 읽으면 열지 않는다. `profileId` 없이 열면 없는 Space 가 그 시점의 `isDefault` Profile 에 생기기 때문이다.
   연 뒤에도 `profileId` 를 다시 읽어 선언과 다르면 거절한다.
 - Space 를 열기 전에 `listTaskSpaces()` 로 `ownership` 을 읽는다(E1). 번호로 선언한 Space 는 목록을 못 읽으면 열지 않는다.
@@ -128,7 +130,7 @@ type live_ego = { command : string; space : admission option }
   갈아 끼울 설치의 정리를 기다릴 때도 잠금을 놓는다. 정리가 끝나면 잠금을 다시 잡고 그 이름을 처음부터 다시 찾는다.
 - 두 호출이 같은 이름으로 동시에 오면 둘째는 첫째가 붙인 설치를 찾아 같은 시작을 기다린다.
   둘 다 같은 `clientId` 를 받고, 둘째의 답에는 `alreadyOpen: true` 가 붙는다.
-- 같은 이름을 다른 Profile 로 부르면 붙이기 전에 거절한다. Space 는 만든 Profile 에 남는다(E10).
+- 같은 이름을 다른 Profile 로 부르면 붙이기 전에 거절한다. `profileId` 없이 다시 열어도 Space 의 Profile 은 그대로다(E10).
 - 번호로 맡은 설치(`agent_space_id`, `operator_space_id`)는 runtime 이 그 이름을 모른다.
   그 Space 를 이름으로 열면 연결 둘이 같은 Space 번호를 올린다. host 가 이를 보고 새로 붙인 설치를 뗀 뒤 거절한다.
   번호로 맡은 설치를 이 호출자가 읽지 못하면 그 연결이 목록에 없다. 그래서 host 는 연결 목록과 따로,
@@ -239,7 +241,7 @@ native stack 으로 올린다. PR 하나는 출력 20k token 이하다.
 
 | PR | 내용 |
 |---|---|
-| 0 | 이 RFC 와 실측 기록(E1~E9, U1~U2) |
+| 0 | 이 RFC 와 실측 기록(E1~E11, U1~U2) |
 | 1 | 선언 타입, 설정, CLI, peer 의 열기 규칙. `default_space` 삭제 |
 | 2 | `open_space`, 운영자가 쥔 Space 의 거절 문구, 스킬 문서 |
 | 3 | Profile 과 Space 목록 읽기 |

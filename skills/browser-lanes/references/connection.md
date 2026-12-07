@@ -99,12 +99,16 @@ Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다
 
 ## 이름으로 Space 열기
 
-운영자가 쥔 Space라서 거절됐는데 내 일이 그 인계와 무관하면, 기다리지 않고 다른
-Space를 이름으로 연다. BrowserAct `{"action":"open_space","name":"<이름>","profile":"<Profile id>"}`를
-lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업한다.
+내 작업에는 내 Space를 이름으로 열어 거기서 한다. 여러 Keeper가 같이 쓰는 Space에서는
+다른 Keeper가 탭을 닫거나 옮긴다. BrowserAct `{"action":"open_space","name":"<이름>"}`를
+lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업한다. 운영자가 쥔 Space라서
+거절됐는데 내 일이 그 인계와 무관할 때도 기다리지 않고 이렇게 한다.
 
-- `profile`은 ego가 나열하는 브라우저 Profile의 id다(예: `Default`). 표시 이름이 아니다.
+- `profile`은 생략할 수 있다. 생략하면 운영자가 선언한 ego Space의 Profile에 열리고,
+  지금 쓰던 로그인을 그대로 쓴다. 응답의 `profile`이 그 Profile이다.
+- 다른 Profile의 로그인이 필요하면 `profile`에 그 Profile의 id를 준다(예: `Default`). 표시 이름이 아니다.
   같은 Profile의 Space는 로그인을 같이 쓴다.
+- Profile을 대신 골라 줄 수 없으면 거절하면서 운영자가 선언한 Profile을 알려 준다. 그중에서 골라 다시 부른다.
 - 이름 하나가 Space 하나다. 이미 열린 이름이면 그 연결을 `alreadyOpen: true`로 답한다.
 - 이름은 Keeper 사이에 공유된다. 다른 Keeper가 연 이름을 부르면 그 Space의 연결을 받는다. 내가 쓸 수 없는 설치가 맡은 이름은 거절되니 다른 이름을 고른다.
   혼자 쓸 Space는 이름에 자기 Keeper 이름을 넣는다. `alreadyOpen: true`로 받은 Space가

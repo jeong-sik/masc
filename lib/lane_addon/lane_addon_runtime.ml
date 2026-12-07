@@ -2345,16 +2345,25 @@ let browser_observations ~config ~access = Eio_context.run_on_owner_domain (fun 
         {backend; observation=observation_of_entries (List.filter_map (fun (served,e) ->
           if served=backend && installation_name e=installation then Some e else None) browsers)}) installations)
 
-(* Ends a call that raised [exn]: runs [undo] shielded from the caller's
-   cancellation, then raises [exn] with the backtrace it had. What [undo]
-   raises is logged and goes no further, so it does not replace the exception
-   the caller is owed, a cancellation above all. It is called first in a
-   handler: the backtrace read is that of the last raise. *)
+(* Runs [undo] for a call that ended in [exn], shielded from the caller's
+   cancellation. What [undo] raises is logged and goes no further, so it
+   does not replace the exception the caller is owed, a cancellation above
+   all. Running out of memory or stack is not the undo's failure and is
+   raised. *)
+let undo_for ~undo exn =
+  try Eio.Cancel.protect undo with
+  (* Not failures of the undo: the process is out of memory or stack. *)
+  | (Out_of_memory | Stack_overflow) as fatal -> raise fatal
+  | undo_failure ->
+    Log.Misc.error "Lane Add-on: the undo of a call that ended in %s raised %s"
+      (Printexc.to_string exn) (Printexc.to_string undo_failure)
+
+(* Ends a call that raised [exn]: runs [undo], then raises [exn] with the
+   backtrace it had. It is called first in a handler: the backtrace read is
+   that of the last raise. *)
 let raise_after ~undo exn =
   let backtrace = Printexc.get_raw_backtrace () in
-  (try Eio.Cancel.protect undo with undo_failure ->
-     Log.Misc.error "Lane Add-on: the undo of a call that ended in %s raised %s"
-       (Printexc.to_string exn) (Printexc.to_string undo_failure));
+  undo_for ~undo exn;
   Printexc.raise_with_backtrace exn backtrace
 
 (* [abandoned] runs on the owner domain when the work ends in an exception,
@@ -2373,7 +2382,15 @@ let with_tool_call_owner ?(abandoned = fun () -> ()) work =
     | Some exn -> raise exn
     | None ->
         match Eio.Fiber.first work (fun () -> raise (Eio.Promise.await cancelled)) with
-        | answer -> answer
+        | answer ->
+            (* A caller on another domain can be gone while the work runs on
+               to its answer without stopping anywhere. That answer has
+               nowhere to go, and the caller's own undo may have looked
+               before there was anything to undo. *)
+            (match Eio.Promise.peek cancelled with
+             (* Not in a handler: there is no backtrace of this exception to keep. *)
+             | Some exn -> undo_for ~undo:abandoned exn; raise exn
+             | None -> answer)
         | exception exn -> raise_after ~undo:abandoned exn)
   with Eio.Cancel.Cancelled _ as exn ->
     ignore (Eio.Promise.try_resolve signal_cancelled exn);
@@ -4079,7 +4096,7 @@ let detach_entry ~sw m e =
    the host is therefore the one the operator admitted, and the caller supplies
    only the Space name and the Profile id its binding carries, so
    [authorize_execution] is not asked again. *)
-type opened_ego_space = { ego_service : browser_service; attached : bool }
+type opened_ego_space = { ego_service : browser_service; attached : bool; ego_profile : string option }
 type ego_space_error = Ego_space_not_started of error | Ego_space_start_failed of string
 
 (* The Space an ego installation serves, as its worker is told: its own
@@ -4097,6 +4114,11 @@ let ego_space_of (e : entry) = match e.package.worker_service with
             | Ok (default : Browser_configuration.live_ego) -> default.space
             | Error (_ : string) -> None)
        | Error (_ : string) -> None)
+(* The Profile an ego installation's Space is declared in. One declared by
+   its number names none. *)
+let declared_profile (e : entry) = match ego_space_of e with
+  | Some (Browser_configuration.Profiled_space declared) -> Some declared.profile_id
+  | Some (Browser_configuration.Agent_space _ | Claim_operator_space _) | None -> None
 let is_ego (e : entry) = match e.package.worker_service with
   | Lane_addon_types.Browser_service Browser_lane.Backend.Ego -> true
   | Mcp_tools -> false
@@ -4228,10 +4250,13 @@ type ego_space_step =
   | After of { old : entry; was_live : bool }
 
 let open_ego_space ~replacing ~config ~access ~name ~profile =
-  let requested = { Browser_configuration.name; profile_id = profile } in
   let refused detail = Error (Ego_space_not_started (Request_rejected detail)) in
-  let* () = Browser_configuration.validate_admission (Profiled_space requested)
+  let checked profile_id = Browser_configuration.validate_admission (Profiled_space { name; profile_id })
     |> Result.map_error (fun detail -> Ego_space_not_started (Request_rejected ("an ego Space to open " ^ detail))) in
+  let* () = match profile with
+    | Some profile_id -> checked profile_id
+    | None -> if String.trim name <> "" then Ok ()
+        else refused "an ego Space to open must name a non-empty task space" in
   (* Starting a host process is the operator's to allow. A Keeper is allowed
      this one, with the package the operator admitted; a caller with no
      Keeper behind it is not. *)
@@ -4253,8 +4278,11 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
      the same installation meanwhile loses it and opens the name again, as
      when the caller that attached it leaves during the host's reading. *)
   let abandoned () =
-    Option.iter (fun (m, e) -> detach_for_leaving_caller ~sw m e) !attached_here;
-    attached_here := None in
+    (* Taken and cleared before the detach is forked: the fork can yield, and
+       the other side's undo then finds nothing to detach a second time. *)
+    let taken = !attached_here in
+    attached_here := None;
+    Option.iter (fun (m, e) -> detach_for_leaving_caller ~sw m e) taken in
   (* A tool call: its caller's cancellation reaches the waits below. *)
   match with_tool_call_owner ~abandoned (fun () ->
   let m = manager config in
@@ -4286,9 +4314,26 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
           failed)
       | None, [] -> refused
           "no ego browser installation the operator attached is running, so there is no ego package to open a Space with"
-      | None, (source : entry) :: _ ->
+      | None, ((source : entry) :: _ as operators) ->
+          (* A caller that names no Profile gets the one the operator's own
+             ego Space is declared in: the sign-ins its Keepers already use.
+             It is read from the installations the package may come from,
+             so one the operator is detaching no longer counts. Where the
+             operator declared Spaces in several Profiles, or none by name,
+             the caller says which. *)
+          let* profile_id = match profile with
+            | Some profile_id -> Ok profile_id
+            | None ->
+              (match List.sort_uniq String.compare (List.filter_map declared_profile operators) with
+               | [declared] -> Ok declared
+               | [] -> refused
+                   "open_space needs a profile here: no ego Space the operator declared names a browser Profile to open another Space in; give the id of a browser Profile, such as Default"
+               | several -> refused (Printf.sprintf
+                   "open_space needs a profile here: the ego Spaces the operator declared are in Profiles %s; give the one whose sign-ins this Space should use"
+                   (String.concat ", " (List.map (Printf.sprintf "%S") several)))) in
+          let* () = checked profile_id in
           let binding = `Assoc ["sources", `List [];
-            "space", Browser_configuration.admission_to_json (Profiled_space requested)] in
+            "space", Browser_configuration.admission_to_json (Profiled_space { name; profile_id })] in
           let* () = Browser_ego_installation.validate source.package.worker_service binding
             |> Result.map_error (fun detail -> Ego_space_not_started (Request_rejected detail)) in
           (* The attach does not wait for the worker. A caller cancelled in
@@ -4343,7 +4388,10 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
        says, which every caller may read (RFC-browser-ego-spaces 4.4). *)
     | None, ((e : entry), _) :: _ when not (can_read access e.visibility) -> refused (Printf.sprintf
         "ego Space %S is served by an installation this caller cannot use; choose another name" name)
-    | None, (_, (declared : Browser_configuration.profiled)) :: _ when not (String.equal declared.profile_id profile) ->
+    | None, (_, (declared : Browser_configuration.profiled)) :: _
+      when (match profile with
+            | Some asked -> not (String.equal declared.profile_id asked)
+            | None -> false) ->
         refused (Printf.sprintf
           "ego Space %S is declared in Profile %S, and a Space stays in the Profile it was made in; open it with that Profile or choose another name"
           name declared.profile_id)
@@ -4397,7 +4445,7 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
     | Coming_up | Recovering _ -> Eio.Condition.await_no_mutex e.changed; answer ()
     | Serving connection ->
         (match browser_service_of e connection with
-         | Some ego_service -> Ok { ego_service; attached }
+         | Some ego_service -> Ok { ego_service; attached; ego_profile = declared_profile e }
          | None -> Error (Ego_space_start_failed "the installation opened for the ego Space is not a browser service"))
     | Ended _ | Leaving | Removed ->
         (* The watcher, or another caller's reading, may have begun the
@@ -4412,9 +4460,12 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
         let removal = match retire ~sw m e ~ended_only:false with
           | Ok () -> "The installation started for it was removed"
           | Error unremoved -> unremoved in
+        let in_profile = match declared_profile e with
+          | Some profile_id -> Printf.sprintf " in Profile %S" profile_id
+          | None -> "" in
         Error (Ego_space_start_failed (Printf.sprintf
-          "ego Space %S did not open in Profile %S: %s. %s. A worker that started says why in the server log under instance %s. ego does not open a Space whose name a Space the operator made holds, one that already lives in another Profile, or one in a Profile id it does not list"
-          name profile cause removal e.instance_id)) in
+          "ego Space %S did not open%s: %s. %s. A worker that started says why in the server log under instance %s. ego does not open a Space whose name a Space the operator made holds, one that already lives in another Profile, or one in a Profile id it does not list"
+          name in_profile cause removal e.instance_id)) in
   answer ()) with
   | answer -> answer
   (* On the owner domain the work has undone it already and this finds

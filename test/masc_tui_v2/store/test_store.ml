@@ -8454,7 +8454,8 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
            position = None;
            chunk =
              Wire_fleet.Chunk_thinking_delta
-               { operation_id = None; delta = "reasoning..."; owner = None };
+               { operation_id = None; delta = "reasoning...";
+                 owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } };
          })
   in
   Alcotest.(check bool) "phase -> Phase_thinking" true
@@ -14797,7 +14798,8 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
          (Wire_fleet.Chunk_run_started { operation_id = Some req })
     |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_thinking_delta
-            { operation_id = Some req; delta = "attempt 1 thought"; owner = None })
+            { operation_id = Some req; delta = "attempt 1 thought";
+              owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } })
     |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_tool_start
             {
@@ -20142,7 +20144,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   check_phase "a previous response stop cannot hide new reasoning" Phase_thinking (stop next 1);
   let other_request = apply ~request_id:"other-request" next
       (Wire_fleet.Chunk_model_response_stop
-         { operation_id = None; owner = Some { content_generation = 3; stream_scope = 2 } }) in
+         { operation_id = None; owner = { content_generation = 3; stream_scope = 2 } }) in
   check_phase "a different request cannot stop this response" Phase_thinking other_request;
   let start_tool m =
     apply_json m
@@ -20187,9 +20189,6 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
     (Phase_tool_waiting "Read")
     (apply_json text_open_then_tool_closed
        {|{"type":"TEXT_MESSAGE_CONTENT","delta":"more","metadata":{"masc":{"textStreamScope":2}}}|});
-  check_phase "reasoning without a response owner cannot be ranked against the pending result"
-    (Phase_tool_waiting "Read")
-    (apply_json same_response {|{"type":"thinking_delta","delta":"more"}|});
   check_phase "a reasoning snapshot after the tool closed ranks above the pending result"
     Phase_thinking
     (custom same_response "masc.KEEPER_THINKING_SNAPSHOT"
@@ -20212,32 +20211,6 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   let new_gen_tool = start_tool (start ~generation:4 args_ended 1) in
   check_phase "a higher scope in an older generation leaves the current tool running"
     (Phase_tool_running "Read") (start ~generation:3 new_gen_tool 9);
-  check_phase "a prelude without generation cannot supersede a known response"
-    (Phase_tool_running "Read")
-    (custom new_gen_tool "masc.KEEPER_STREAM_MESSAGE_START" {|{"stream_scope":9}|});
-  let legacy_tool = close_tool_block (start_tool model) in
-  check_phase "a scope-only prelude can still retire a scope-only tool"
-    Phase_awaiting_turn (custom legacy_tool "masc.KEEPER_STREAM_MESSAGE_START" {|{"stream_scope":3}|});
-  let legacy_start m scope =
-    custom m "masc.KEEPER_STREAM_MESSAGE_START"
-      (Printf.sprintf {|{"stream_scope":%d,"provider_message_id":"message","model":"model"}|} scope)
-  in
-  let owned_after_bare = start ~generation:4 (legacy_start fresh_run 9) 0 in
-  check_phase "a prior bare scope without a generation cannot reject the first owned start"
-    (Phase_tool_running "Read") (legacy_start (start_tool owned_after_bare) 10);
-  let old_activity = content (legacy_start fresh_run 1) ~scope:1 ~block:0 "thinking" "observed" in
-  let legacy_wait = close_tool_block (start_tool (legacy_start old_activity 2)) in
-  check_phase "legacy typed content does not prevent the next bare start from retiring its tool"
-    Phase_awaiting_turn (legacy_start legacy_wait 3);
-  check_phase "an equal bare start leaves its tool pending"
-    (Phase_tool_waiting "Read") (legacy_start legacy_wait 2);
-  check_phase "a lower bare start leaves the later tool pending"
-    (Phase_tool_waiting "Read") (legacy_start legacy_wait 1);
-  let legacy_next = legacy_start legacy_wait 3 in
-  check_phase "late activity from the retired legacy scope stays closed"
-    Phase_awaiting_turn (content legacy_next ~scope:2 ~block:9 "text" "observed");
-  check_phase "the new legacy scope can report exact content"
-    Phase_streaming (content legacy_next ~scope:3 ~block:0 "text" "observed");
   let delta m scope text =
     apply_json m (Printf.sprintf
       {|{"type":"TEXT_MESSAGE_CONTENT","delta":"%s","metadata":{"masc":{"textResponse":{"content_generation":3,"stream_scope":%d}}}}|}
@@ -20298,10 +20271,21 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
     "" (buffer (delta retry 3 " late")).text;
   check_phase "replaying a prelude cannot reopen a stopped response"
     Phase_awaiting_turn (content (start (stop next_response 3) 3) ~scope:3 ~block:9 "text" "observed");
-  Alcotest.(check bool) "an invalid generation cannot become a scope-only prelude" true
-    (Result.is_error (Wire_fleet.decode_chat_stream_chunk
-      (Yojson.Safe.from_string
-         {|{"type":"CUSTOM","name":"masc.KEEPER_STREAM_MESSAGE_START","value":{"content_generation":-1,"stream_scope":9},"metadata":{"masc":{}}}|})));
+  (* Starts, stops and thinking always name their response; a frame
+     without one is refused, never applied as a response nobody owns. *)
+  List.iter (fun (label, frame) ->
+      Alcotest.(check bool) label true
+        (Result.is_error (Wire_fleet.decode_chat_stream_chunk (Yojson.Safe.from_string frame))))
+    [ "a negative generation is refused",
+      {|{"type":"CUSTOM","name":"masc.KEEPER_STREAM_MESSAGE_START","value":{"content_generation":-1,"stream_scope":9},"metadata":{"masc":{}}}|}
+    ; "a prelude without a generation is refused",
+      {|{"type":"CUSTOM","name":"masc.KEEPER_STREAM_MESSAGE_START","value":{"stream_scope":9},"metadata":{"masc":{}}}|}
+    ; "a stop without a response is refused",
+      {|{"type":"CUSTOM","name":"masc.KEEPER_STREAM_MESSAGE_STOP","value":null,"metadata":{"masc":{}}}|}
+    ; "a thinking snapshot without a response is refused",
+      {|{"type":"CUSTOM","name":"masc.KEEPER_THINKING_SNAPSHOT","value":{"index":0,"snapshot":"more"},"metadata":{"masc":{}}}|}
+    ; "a thinking delta without a response is refused",
+      {|{"type":"thinking_delta","delta":"more"}|} ];
   check_phase "a newer response prelude retires the earlier tool before any content"
     Phase_awaiting_turn next_response;
   check_phase "the first content sets activity after the new response prelude"
@@ -20547,7 +20531,6 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         text_ownership = Cut_reply.fresh_ownership;
         thinking = "";
         model_activity = Fleet_store.empty_model_activity;
-        response_start = None;
         tools = [];
         active_runtime_id = None;
         attempt_index = None;
@@ -20795,7 +20778,6 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       text_ownership = Cut_reply.fresh_ownership;
       thinking = "";
       model_activity = Fleet_store.empty_model_activity;
-      response_start = None;
       tools =
         [
           {
@@ -36995,7 +36977,8 @@ let () =
                 step_observer m1 ~operation_id:"op-obs-1" ~seq:(Some 2)
                   (Some
                      (Wire_fleet.Chunk_thinking_delta
-                        { operation_id = None; delta = "reasoning"; owner = None }))
+                        { operation_id = None; delta = "reasoning";
+                          owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } }))
               in
               let m3, _ =
                 step_observer m2 ~operation_id:"op-obs-1" ~seq:(Some 3)

@@ -162,24 +162,23 @@ type keeper_chat_event =
           text/thinking from the prior attempt while retaining finalized and
           quarantined tool evidence. *)
   | Agent_core_stream_message_start of
-      { content_generation : int option
+      { content_generation : int
       ; stream_scope : int
       ; provider_message_id : string
       ; model : string
       ; usage : Agent_core.Types.api_usage option
       }
       (** [content_generation] is the captured stream bridge generation,
-          independent of provider message IDs. Absence is unobserved ownership;
-          readers must not assign the previous content generation to it.
+          independent of provider message IDs.
           [stream_scope] is the bridge's producer-call identity, shared with
           tool occurrences and retained by an exact repeated MessageStart. *)
   | Agent_core_stream_message_delta of
-      { content_generation : int option
+      { content_generation : int
       ; stream_scope : int
       ; stop_reason : Agent_core.Types.stop_reason option
       ; usage : Agent_core.Types.delta_usage option
       }
-  | Agent_core_stream_message_stop of response_identity option
+  | Agent_core_stream_message_stop of response_identity
   | Agent_core_stream_ping
   | Agent_core_content_block_start of
       { index : int
@@ -189,7 +188,7 @@ type keeper_chat_event =
       }
   | Agent_core_content_block_stop of { index : int }
   | Model_content_activity of model_content_activity
-  | Agent_core_thinking_delta of { index : int; delta : string; response : response_identity option }
+  | Agent_core_thinking_delta of { index : int; delta : string; response : response_identity }
   | Agent_core_thinking_snapshot of { index : int; snapshot : string; response : response_identity }
   | Agent_core_thinking_signature_delta of { index : int; signature_bytes : int }
   | Agent_core_media_delta of generated_media
@@ -464,8 +463,8 @@ val model_content_activity_of_json : Yojson.Safe.t -> (model_content_activity, s
     scope counters can restart without colliding in an appended journal. *)
 val publish_with_sequence : t -> keeper_chat_event -> int
 
-(** None on a stop means its response identity was not observed. A known identity
-    is an indivisible generation/scope pair; malformed or partial objects reject. *)
+(** A response identity is an indivisible generation/scope pair; malformed or
+    partial objects reject. *)
 val response_identity_to_json : response_identity -> Yojson.Safe.t
 val response_identity_of_json : Yojson.Safe.t -> (response_identity, string) result
 
@@ -474,9 +473,9 @@ val generated_media_of_json : Yojson.Safe.t -> (generated_media, string) result
 (** Strict wire and journal value codec. Missing ownership, duplicate or
     unknown fields and invalid block coordinates are rejected. *)
 
-(** Absent response is explicitly unobserved; duplicate, null or malformed
-    supplied response fields reject instead of weakening ownership. *)
-val optional_response_identity_of_fields : (string * Yojson.Safe.t) list -> (response_identity option, string) result
+(** The one [response] field of a journaled event. A missing, duplicate, null
+    or malformed field rejects. *)
+val response_identity_of_fields : (string * Yojson.Safe.t) list -> (response_identity, string) result
 
 (** A complete observed response or an explicitly unobserved scope. Simultaneous
     owner/scope wire fields, duplicate fields and invalid numeric identities reject. *)

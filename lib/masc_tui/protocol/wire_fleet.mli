@@ -934,12 +934,12 @@ type chat_stream_chunk =
   | Chunk_thinking_delta of {
       operation_id : string option;
       delta : string;
-      owner : Wire_chat_journal.response_owner option;
+      owner : Wire_chat_journal.response_owner;
     }
   | Chunk_thinking_snapshot of {
       operation_id : string option;
       snapshot : string;
-      owner : Wire_chat_journal.response_owner option;
+      owner : Wire_chat_journal.response_owner;
     }
   | Chunk_model_content of {
       operation_id : string option;
@@ -947,12 +947,12 @@ type chat_stream_chunk =
     }
   | Chunk_model_response_start of {
       operation_id : string option;
-      content_generation : int option;  (** Absent from older journal entries. *)
+      content_generation : int;
       stream_scope : int;
     }
   | Chunk_model_response_stop of {
       operation_id : string option;
-      owner : Wire_chat_journal.response_owner option;
+      owner : Wire_chat_journal.response_owner;
     }
   | Chunk_tool_start of {
       operation_id : string option;

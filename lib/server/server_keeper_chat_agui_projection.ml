@@ -71,13 +71,12 @@ let text_message state (response : Ag_ui.text_response) : Ag_ui.text_message opt
    items apart by id alone. *)
 let same_text_message a b = String.equal (Ag_ui.text_message_id a) (Ag_ui.text_message_id b)
 
-(* A thinking delta without a response comes only from journal lines written
-   before thinking carried one; it names no block, so it has no frame. *)
-let reasoning state ~index (response : Ag_ui.response_identity option) : Ag_ui.reasoning option =
-  match state.open_turn, response with
-  | Some { turn_run_id; turn }, Some response ->
+(* Like text, thinking outside an open turn has no frame. *)
+let reasoning state ~index (response : Ag_ui.response_identity) : Ag_ui.reasoning option =
+  match state.open_turn with
+  | Some { turn_run_id; turn } ->
     Some { reasoning_run_id = turn_run_id; reasoning_turn = turn; response; block_index = index }
-  | None, (Some _ | None) | Some _, None -> None
+  | None -> None
 
 let same_reasoning a b = String.equal (Ag_ui.reasoning_id a) (Ag_ui.reasoning_id b)
 
@@ -356,16 +355,15 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
         `Assoc
           ([ "stream_scope", `Int stream_scope; "provider_message_id", `String provider_message_id
            ; "model", `String model
+           ; "content_generation", `Int content_generation
            ]
-           @ json_opt "content_generation" (Option.map (fun value -> `Int value) content_generation)
-       @ json_opt "usage" (Option.map api_usage_to_json usage))
+           @ json_opt "usage" (Option.map api_usage_to_json usage))
       in
       state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_message_start value ]
   | Agent_core_stream_message_delta { content_generation; stream_scope; stop_reason; usage } ->
       let value =
         `Assoc
-          (["stream_scope", `Int stream_scope]
-       @ json_opt "content_generation" (Option.map (fun value -> `Int value) content_generation)
+          (["stream_scope", `Int stream_scope; "content_generation", `Int content_generation]
            @ json_opt "stop_reason"
              (Option.map
                 (fun reason ->
@@ -376,7 +374,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
       state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_message_delta value ]
   | Agent_core_stream_message_stop owner ->
       state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_message_stop
-        (match owner with None -> `Null | Some owner -> response_identity_to_json owner) ]
+        (response_identity_to_json owner) ]
   | Agent_core_stream_ping ->
       state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_stream_ping `Null ]
   | Agent_core_content_block_start

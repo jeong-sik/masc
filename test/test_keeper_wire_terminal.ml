@@ -1332,7 +1332,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   Events.publish events
     (Events.Agent_core_thinking_delta
        { index = 0; delta = "checking " ^ secret
-       ; response = Some { response_generation = 0; response_scope = 1 } });
+       ; response = { response_generation = 0; response_scope = 1 } });
   Events.publish events
     (Events.Tool_call_start
        { occurrence = { stream_scope = 1; provider_message_id = None; block_index = 0 }

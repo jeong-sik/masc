@@ -37,20 +37,20 @@ let connected =
 (* One provider response: its stream scope restarts in every turn. *)
 let message ctx ~scope content =
   (E.Agent_core_stream_message_start
-     { content_generation = Some ctx.generation
+     { content_generation = ctx.generation
      ; stream_scope = scope
      ; provider_message_id = provider_message_id scope
      ; model = "claude-fixture"
      ; usage = None
      }
    :: content)
-  @ [ E.Agent_core_stream_message_stop (Some (response ctx scope)) ]
+  @ [ E.Agent_core_stream_message_stop (response ctx scope) ]
 
 let text ctx ~scope chunks =
   List.map (fun text -> E.Text_delta { text; response = E.Observed_response (response ctx scope) }) chunks
 
 let thinking ctx ~scope delta =
-  E.Agent_core_thinking_delta { index = 0; delta; response = Some (response ctx scope) }
+  E.Agent_core_thinking_delta { index = 0; delta; response = response ctx scope }
 
 let tool_call ~scope ~id ~args =
   let occurrence = occurrence ~scope in

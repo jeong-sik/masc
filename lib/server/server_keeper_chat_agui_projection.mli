@@ -40,9 +40,7 @@ val initial : t
     only inside a turn, and a closed turn's seq would name another item.
     Dropping the one frame keeps replay and the live adapter going; raising
     here would take the whole replay with it when a continuation turn's
-    [Run_started] missed the journal. A thinking delta without a response,
-    which only old journal lines hold, names no block and has no frame
-    either. *)
+    [Run_started] missed the journal. *)
 val project :
   ?base_path:string ->
   seq:int ->

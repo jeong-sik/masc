@@ -2574,6 +2574,160 @@ let test_a_verification_ledger_write_reaches_the_goal_observer () =
        | Error detail -> fail detail);
       check bool "the ledger write reached the observer" true (!observed >= 1))
 
+let run_graphql_ok ~config query =
+  let resp = Lib.Graphql_api.handle_query ~config ~allow_mutations:false ~query () in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request -> fail ("GraphQL query failed: " ^ resp.body));
+  let json = Yojson.Safe.from_string resp.body in
+  match Yojson.Safe.Util.member "errors" json with
+  | `Null | `List [] -> json
+  | errors -> fail ("GraphQL errors: " ^ Yojson.Safe.to_string errors)
+
+let test_goal_source_failure_is_not_empty () =
+  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
+  ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
+  let open Yojson.Safe.Util in
+  let unavail_fields =
+    "__typename ... on GoalStoreUnavailable { reason field file mirror { status goalCount } resetStep }"
+  in
+  let query_planning () =
+    Lib.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
+    run_graphql_ok ~config
+      ("{ planning { " ^ unavail_fields ^ " ... on PlanningSnapshot { goals { goalId } } } }")
+    |> member "data" |> member "planning"
+  in
+  let query_goals () =
+    run_graphql_ok ~config
+      ("{ goals { " ^ unavail_fields ^ " ... on GoalsSnapshot { goals { goalId } } } }")
+    |> member "data" |> member "goals"
+  in
+  check int "fresh store is empty on Query.goals" 0
+    (query_goals () |> member "goals" |> to_list |> List.length);
+  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Source availability"
+      ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"visible goals" () with
+   | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error));
+  let primary = Goal_store.goals_path config in
+  let mirror = primary ^ ".last-good" in
+  let original = Fs_compat.load_file primary in
+  check int "valid primary is visible on Query.goals" 1
+    (query_goals () |> member "goals" |> to_list |> List.length);
+  let check_unavailable label ~reason ~field ~mirror_status ~mirror_goal_count ~reset_step =
+    List.iter (fun (surface, node) ->
+      check string (label ^ surface ^ " union branch") "GoalStoreUnavailable"
+        (node |> member "__typename" |> to_string);
+      check string (label ^ surface ^ " reason") reason (node |> member "reason" |> to_string);
+      check bool (label ^ surface ^ " field") true (member "field" node = field);
+      check string (label ^ surface ^ " file") primary (node |> member "file" |> to_string);
+      check string (label ^ surface ^ " mirror status") mirror_status
+        (node |> member "mirror" |> member "status" |> to_string);
+      check bool (label ^ surface ^ " mirror goalCount") true
+        (node |> member "mirror" |> member "goalCount" = mirror_goal_count);
+      check string (label ^ surface ^ " resetStep") reset_step
+        (node |> member "resetStep" |> to_string);
+      check bool (label ^ surface ^ " no invented goals") true (member "goals" node = `Null))
+      [ "goals", query_goals (); "planning", query_planning () ]
+  in
+  let invalid_schema =
+    match Yojson.Safe.from_string original with
+    | `Assoc fields ->
+        `Assoc (List.map (fun (key, value) ->
+          if key = "goals" then
+            key, `List (value |> to_list |> List.map (function
+              | `Assoc fields -> `Assoc (List.remove_assoc "criterion_revision" fields)
+              | json -> json))
+          else key, value) fields)
+    | _ -> fail "saved Goal store must be an object"
+  in
+  Fs_compat.save_file primary (Yojson.Safe.to_string invalid_schema);
+  check_unavailable "invalid criterion schema: " ~reason:"SCHEMA_REJECTED"
+    ~field:(`String "criterion_revision") ~mirror_status:"MIRROR_DECODES"
+    ~mirror_goal_count:(`Int 1) ~reset_step:"REPAIR_FIELD";
+  Fs_compat.save_file primary "unreadable primary";
+  check_unavailable "valid mirror: " ~reason:"NOT_JSON" ~field:`Null
+    ~mirror_status:"MIRROR_DECODES" ~mirror_goal_count:(`Int 1)
+    ~reset_step:"RESET_GOAL_STORE";
+  check string "read does not replace primary" "unreadable primary"
+    (Fs_compat.load_file primary);
+  check string "read does not alter mirror" original (Fs_compat.load_file mirror);
+  Fs_compat.save_file mirror "unreadable mirror";
+  check_unavailable "both invalid: " ~reason:"NOT_JSON" ~field:`Null
+    ~mirror_status:"MIRROR_REJECTED" ~mirror_goal_count:`Null
+    ~reset_step:"RESET_GOAL_STORE";
+  Sys.remove primary;
+  Fs_compat.save_file mirror original;
+  check_unavailable "primary missing: " ~reason:"MISSING_AFTER_INIT" ~field:`Null
+    ~mirror_status:"MIRROR_DECODES" ~mirror_goal_count:(`Int 1)
+    ~reset_step:"RESET_GOAL_STORE";
+  check bool "read does not recreate missing primary" false (Sys.file_exists primary);
+  Sys.remove mirror;
+  check int "both absent is a fresh store" 0
+    (query_goals () |> member "goals" |> to_list |> List.length)
+
+let test_goal_link_source_failure_preserves_unrelated_planning () =
+  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
+  ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
+  let get_ok = function Ok value -> value | Error detail -> fail detail in
+  let goal, _, _ = get_ok (Result.map_error Goal_store.write_error_to_string
+      (Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Linked source"
+         ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"tasks" ())) in
+  let created = match Workspace.add_task_with_result ~goal_id:goal.id config
+      ~title:"Linked task" ~priority:3 ~description:"evidence" with
+    | Ok created -> created
+    | Error error -> fail (Workspace.add_task_error_to_string error) in
+  let links_path = Workspace_goal_index.goal_task_links_path config in
+  let mirror = links_path ^ ".last-good" in
+  let original = Fs_compat.load_file links_path in
+  let open Yojson.Safe.Util in
+  let query_goals () =
+    run_graphql_ok ~config
+      "{ goals { __typename \
+         ... on GoalsSnapshot { goals { goalId linkedTaskCount linkedTasks { taskId } } } \
+         ... on GoalTaskLinksUnavailable { detail goals { goalId } } } }"
+    |> member "data" |> member "goals"
+  in
+  let assert_link_visible () =
+    let node = query_goals () in
+    check string "healthy links return GoalsSnapshot" "GoalsSnapshot"
+      (node |> member "__typename" |> to_string);
+    let row = node |> member "goals" |> to_list |> List.hd in
+    check int "Query.goals preserves linked task" 1
+      (row |> member "linkedTasks" |> to_list |> List.length)
+  in
+  assert_link_visible ();
+  let check_unavailable () =
+    let goals_node = query_goals () in
+    check string "link source failure is explicit" "GoalTaskLinksUnavailable"
+      (goals_node |> member "__typename" |> to_string);
+    check bool "link failure carries non-empty detail" true
+      (String.trim (goals_node |> member "detail" |> to_string) <> "");
+    check (list string) "link failure preserves core Goal rows" [ goal.id ]
+      (goals_node |> member "goals" |> to_list
+       |> List.map (fun row -> row |> member "goalId" |> to_string));
+    Lib.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
+    let planning_node =
+      run_graphql_ok ~config
+        "{ planning { __typename ... on PlanningSnapshot { goals { goalId } } } }"
+      |> member "data" |> member "planning"
+    in
+    check string "unrelated Query.planning remains PlanningSnapshot" "PlanningSnapshot"
+      (planning_node |> member "__typename" |> to_string);
+    check int "unrelated Query.planning still lists its Goal" 1
+      (planning_node |> member "goals" |> to_list |> List.length);
+    check bool "unrelated Task remains available" true
+      (List.exists (fun (task : Masc_domain.task) -> task.id = created.task_id)
+        (Workspace.get_tasks_safe config))
+  in
+  Fs_compat.save_file links_path "{broken";
+  check_unavailable ();
+  check string "read does not repair primary" "{broken" (Fs_compat.load_file links_path);
+  check string "read does not alter recovery" original (Fs_compat.load_file mirror);
+  Sys.remove links_path;
+  check_unavailable ();
+  check bool "read does not recreate primary" false (Sys.file_exists links_path);
+  Fs_compat.save_file links_path original;
+  assert_link_visible ()
+
 let test_goal_proof_surfaces_share_persisted_criterion_truth () =
   with_test_env @@ fun ~env:_ ~sw:_ ~config ->
   ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
@@ -2598,29 +2752,26 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
          ... on GoalProofPending { requestId requestedAt } \
          ... on GoalProofRefuted { reason verdict { requestId recordedAt } } } } } } }"
   in
-  let run_query query =
-    let resp = Lib.Graphql_api.handle_query ~config ~allow_mutations:false ~query () in
-    (match resp.status with
-     | `OK -> ()
-     | `Bad_request -> fail ("GraphQL query failed: " ^ resp.body));
-    let json = Yojson.Safe.from_string resp.body in
-    (match member "errors" json with
-     | `Null | `List [] -> json
-     | errors -> fail ("GraphQL errors: " ^ Yojson.Safe.to_string errors))
-  in
+  let run_query query = run_graphql_ok ~config query in
   let find_goal nodes =
     nodes |> to_list |> List.find (fun row -> row |> member "goalId" |> to_string = goal_id)
   in
   let check_surfaces ~phase ~proof_state =
     Lib.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
-    let planning_json =
-      run_query ("{ planning { ... on PlanningSnapshot { goals { " ^ goal_fields ^ " } } } }")
+    let planning_node =
+      run_query ("{ planning { __typename ... on PlanningSnapshot { goals { " ^ goal_fields ^ " } } } }")
+      |> member "data" |> member "planning"
     in
-    let goals_json =
-      run_query ("{ goals { ... on GoalsSnapshot { goals { " ^ goal_fields ^ " } } } }")
+    check string "planning union branch" "PlanningSnapshot"
+      (planning_node |> member "__typename" |> to_string);
+    let goals_node =
+      run_query ("{ goals { __typename ... on GoalsSnapshot { goals { " ^ goal_fields ^ " } } } }")
+      |> member "data" |> member "goals"
     in
-    let planning_goal = find_goal (planning_json |> member "data" |> member "planning" |> member "goals") in
-    let goals_goal = find_goal (goals_json |> member "data" |> member "goals" |> member "goals") in
+    check string "goals union branch" "GoalsSnapshot"
+      (goals_node |> member "__typename" |> to_string);
+    let planning_goal = find_goal (member "goals" planning_node) in
+    let goals_goal = find_goal (member "goals" goals_node) in
     let expected = member "verification" goals_goal in
     List.iter (fun (name, row) ->
       check string (name ^ " lifecycle") phase (row |> member "phase" |> member "kind" |> to_string);
@@ -7542,6 +7693,10 @@ let () =
             test_dashboard_bootstrap_omits_eager_goal_tree;
           test_case "Goal proof surfaces share persisted criterion truth" `Quick
             test_goal_proof_surfaces_share_persisted_criterion_truth;
+          test_case "Goal source failure is not empty" `Quick
+            test_goal_source_failure_is_not_empty;
+          test_case "Goal link source error preserves unrelated planning" `Quick
+            test_goal_link_source_failure_preserves_unrelated_planning;
           test_case "a verification ledger write reaches the Goal observer" `Quick
             test_a_verification_ledger_write_reaches_the_goal_observer;
           test_case "shell snapshot selector omits legacy auth" `Quick

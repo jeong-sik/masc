@@ -2335,15 +2335,20 @@ let test_pending_phase_precedes_drop_and_survives_retry () =
   (match Goal_store.delete_goal config ~goal_id:goal.id with
    | Ok _ -> () | Error error -> fail (Goal_store.delete_goal_error_to_string error));
   let open Yojson.Safe.Util in
-  let dropped_row =
-    List.find
+  let goal_phase_rows =
+    List.filter
       (fun r ->
-        member "event_type" r = `String "goal_phase"
-        && member "payload" r |> member "phase" = `String "dropped")
+        member "goal_id" r = `String goal.id
+        && member "event_type" r = `String "goal_phase")
       (event_rows path)
   in
-  check string "deleted Goal retains closing timestamp in event log" closed_at
-    (dropped_row |> member "ts" |> to_string)
+  match List.rev goal_phase_rows with
+  | [] -> fail "deleted Goal left no goal_phase rows in event log"
+  | last_row :: _ ->
+    check string "deleted Goal retains terminal outcome" "dropped"
+      (last_row |> member "payload" |> member "phase" |> to_string);
+    check string "deleted Goal retains closing timestamp in event log" closed_at
+      (last_row |> member "ts" |> to_string)
 
 let test_audit_intents_survive_other_goal_mutations () =
   with_workspace @@ fun config ->

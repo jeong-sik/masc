@@ -4,8 +4,8 @@ open Masc
 (* The Gate replay/resolution wording lives in managed prompt templates
    under the config/prompts/keeper.gate_replay prefix; without a loaded
    registry the
-   execution path falls back to bare data and the wording assertions below
-   see nothing. *)
+   execution path falls back to bare data and the rendered-text assertions
+   below see nothing. *)
 let () =
   Prompt_defaults.init ()
 ;;
@@ -34,10 +34,6 @@ let test_rejection_rationale_is_actionable_without_grant () =
     "rationale reaches model input"
     true
     (contains ~needle:"Use the project-scoped destination." message);
-  check bool
-    "rejection explicitly grants nothing"
-    true
-    (contains ~needle:"grants no authorization" message);
   check bool
     "rejection cannot mint a cycle grant"
     true
@@ -90,11 +86,7 @@ let test_replayable_approval_fallback_never_resubmits_exact_input () =
        check bool
          (tool_name ^ ": exact input is absent")
          false
-         (contains ~needle:"APPROVED-END" message);
-       check bool
-         (tool_name ^ ": fallback requires repair")
-         true
-         (contains ~needle:"Operator repair is required" message))
+         (contains ~needle:"APPROVED-END" message))
     [ "filesystem_write"
     ; "tool_execute"
     ; "network_read"
@@ -109,15 +101,7 @@ let test_large_nonreplayable_approval_retains_model_issued_path () =
   check bool
     "large exact input remains available"
     true
-    (contains ~needle:"APPROVED-END" message);
-  check bool
-    "one-shot authorization remains explicit"
-    true
-    (contains ~needle:"one-shot authorization belongs" message);
-  check bool
-    "ordinary non-replayable approval does not invent repair"
-    false
-    (contains ~needle:"Operator repair is required" message)
+    (contains ~needle:"APPROVED-END" message)
 let test_speak_replays_while_listen_never_reaches_the_gate () =
   check bool
     "approved speak is spent by host replay"

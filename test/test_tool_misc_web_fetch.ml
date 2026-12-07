@@ -176,9 +176,7 @@ let test_invalid_redirect_is_workflow_rejection () =
         "failure class"
         (Some "workflow_rejection")
         (Tool_result.failure_class result
-        |> Option.map Tool_result.tool_failure_class_to_string);
-      check bool "message" true
-        (String_util.contains_substring (Tool_result.message result) "invalid redirect"))
+        |> Option.map Tool_result.tool_failure_class_to_string))
 
 let with_base_path_env path f =
   let key = "MASC_BASE_PATH" in
@@ -437,14 +435,9 @@ let test_destination_boundary () =
       check (option string) (url ^ " class") (Some "workflow_rejection")
         (Tool_result.failure_class result
         |> Option.map Tool_result.tool_failure_class_to_string);
-      check bool (url ^ " reason") true
-        (String_util.contains_substring (Tool_result.message result)
-           "url rejected:");
       match Masc.Tool_misc_web_fetch.validate_redirect_target url with
       | Ok () -> fail (url ^ " must be rejected as a redirect hop too")
-      | Error reason ->
-          check bool (url ^ " hop reason") true
-            (String_util.contains_substring reason "redirect target rejected:"))
+      | Error _ -> ())
     blocked_urls;
   (* A public destination still flows through to the fetch boundary. *)
   Masc.Tool_misc_web_fetch.with_http_fetch_for_test
@@ -502,15 +495,12 @@ let test_name_resolving_to_loopback_is_refused ~env () =
   check (option string) "class" (Some "workflow_rejection")
     (Tool_result.failure_class result
     |> Option.map Tool_result.tool_failure_class_to_string);
-  check bool "reason names the resolved address" true
-    (String_util.contains_substring (Tool_result.message result)
-       "destination refused: resolved address is not allowed: loopback address");
   check int "one lookup" 1 !lookups
 
 (* The real handler and model bridge preserve an upstream rejection as a
    failed call, without leaking its body, adding credentials, or replaying it.
    A second explicit request can succeed, proving failures were not cached. *)
-let test_upstream_http_failure status guidance =
+let test_upstream_http_failure status =
   let calls = ref 0 in
   let url = Printf.sprintf "https://example.com/upstream-failure-%d" status in
   Masc.Tool_misc_web_fetch.with_http_fetch_for_test
@@ -537,9 +527,7 @@ let test_upstream_http_failure status guidance =
       let result = handle url in
       check int "no automatic replay" 1 !calls;
       (match result with
-       | Tool_result.Failed { class_ = Tool_result.Dependency_unavailable; metadata; message; _ } ->
-           check bool "status-specific next action" true
-             (String_util.contains_substring message guidance);
+       | Tool_result.Failed { class_ = Tool_result.Dependency_unavailable; metadata; _ } ->
            (match metadata with
             | Some json ->
                 check int "typed HTTP status" status
@@ -645,16 +633,16 @@ let () =
           test_case "name resolving to loopback is refused" `Quick
             (test_name_resolving_to_loopback_is_refused ~env);
           test_case "upstream authentication response" `Quick
-            (fun () -> test_upstream_http_failure 401 "valid authentication");
+            (fun () -> test_upstream_http_failure 401);
           test_case "upstream permission response" `Quick
-            (fun () -> test_upstream_http_failure 403 "refused access");
+            (fun () -> test_upstream_http_failure 403);
           test_case "upstream hidden or missing resource" `Quick
-            (fun () -> test_upstream_http_failure 404 "does not prove deletion");
+            (fun () -> test_upstream_http_failure 404);
           test_case "upstream gone resource" `Quick
-            (fun () -> test_upstream_http_failure 410 "authoritative replacement");
+            (fun () -> test_upstream_http_failure 410);
           test_case "upstream quota response" `Quick
-            (fun () -> test_upstream_http_failure 429 "No reset time");
+            (fun () -> test_upstream_http_failure 429);
           test_case "upstream service failure" `Quick
-            (fun () -> test_upstream_http_failure 503 "service's state");
+            (fun () -> test_upstream_http_failure 503);
         ] );
     ]

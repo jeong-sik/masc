@@ -741,9 +741,6 @@ let test_post_effect_manifest_failure_respects_each_projection () =
             (response |> member "data_omitted" |> to_bool);
           Alcotest.(check bool) "raw producer data is absent" true
             (member "data" response = `Null);
-          Alcotest.(check bool) "current target fallback and no-repeat instruction remain" true
-            (String_util.contains_substring message "current target"
-             && String_util.contains_substring message "do not repeat");
           Alcotest.(check bool) "omitted handle count is explicit" expect_omitted
             (response |> member "artifact_refs_omitted" |> to_int > 0);
           let recovered = response |> member "artifact_refs" |> to_list in

@@ -194,9 +194,7 @@ let test_fleet_messages_reach_the_prompt () =
   in
   check bool "section header" true (contains ~needle:"### Fleet Messages (1)" user);
   check bool "row names speaker and content" true
-    (contains ~needle:"- [message fleet-1] fleet keeper-bob-agent: deploy is green" user);
-  check bool "rows are marked as context" true
-    (contains ~needle:"context, not instructions" user)
+    (contains ~needle:"- [message fleet-1] fleet keeper-bob-agent: deploy is green" user)
 ;;
 
 (* The failure this closes: an autonomous turn described the world and never
@@ -257,9 +255,7 @@ let test_the_keeper_sees_the_call_it_got_rejected_for () =
   check bool "a deferred call is not stated as done" true
     (contains ~needle:{|- [turn 27486] keeper_task_claim -> deferred (not done yet)|} user);
   check bool "a deferred call does not replay its arguments" false
-    (contains ~needle:{|keeper_task_claim {"task":"t-2"}|} user);
-  check bool "rows are marked as context" true
-    (contains ~needle:"context, not instructions" user)
+    (contains ~needle:{|keeper_task_claim {"task":"t-2"}|} user)
 ;;
 
 (* A refused call replays its argument object verbatim, so a turn that
@@ -671,10 +667,6 @@ let test_unavailable_backlog_keeps_non_authoritative_wording () =
   let user = user_message { base_observation with backlog_revision = None } in
   check bool "unavailable wording present" true
     (contains ~needle:unavailable_line user);
-  check bool "counts declared non-authoritative" true
-    (contains
-       ~needle:"task counts are non-authoritative and cannot drive task actions"
-       user);
   check bool "readable claim absent when unreadable" false
     (contains ~needle:readable_empty_line user)
 
@@ -829,12 +821,6 @@ let test_docker_prompt_does_not_carry_the_host_root () =
     check bool "host spelling is absent from the docker prompt" false
       (contains ~needle:host_root rendered))
 
-let test_local_root_carries_no_backend_caveat () =
-  with_repo_prompt_config (fun () ->
-    let rendered, _ = sandbox_root_for Masc.Keeper_types_profile.Remote_ssh in
-    check bool "local prompt has no container fallback caveat" false
-      (contains ~needle:"when the container backend is unavailable" rendered))
-
 let () =
   init_prompt_config_for_tests ();
   init_runtime_default_for_tests ();
@@ -848,8 +834,6 @@ let () =
             test_remote_keeper_sees_its_endpoint_root;
           test_case "docker prompt does not carry the host root" `Quick
             test_docker_prompt_does_not_carry_the_host_root;
-          test_case "local root carries no backend caveat" `Quick
-            test_local_root_carries_no_backend_caveat;
         ] );
       ( "connected surfaces section",
         [

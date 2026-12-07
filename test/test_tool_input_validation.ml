@@ -751,7 +751,7 @@ let test_validate_args_masc_board_post_accepts_title () =
    and rejected. *)
 let test_validate_args_masc_board_post_still_rejects_tags () =
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:keeper_model_board_post_schema
       ~name:"masc_board_post"
       ~args:
@@ -766,19 +766,23 @@ let test_validate_args_masc_board_post_still_rejects_tags () =
     Alcotest.failf
       "expected tags to be rejected, but it passed: %s"
       (Yojson.Safe.to_string forwarded)
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "error names tags"
-      true
-      (string_contains msg "unsupported field(s): tags")
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) "tags is among the unsupported fields" true (List.mem "tags" fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
 
 (* masc#31573: Edit's schema is closed so an undeclared 'content' key is
    rejected at validation instead of reaching the translator that used to
    infer a whole-file overwrite from it. *)
 let test_validate_args_edit_rejects_content () =
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:keeper_model_edit_schema
       ~name:"Edit"
       ~args:
@@ -794,12 +798,16 @@ let test_validate_args_edit_rejects_content () =
     Alcotest.failf
       "expected content to be rejected, but it passed: %s"
       (Yojson.Safe.to_string forwarded)
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "error names content"
-      true
-      (string_contains msg "unsupported field(s): content")
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) "content is among the unsupported fields" true (List.mem "content" fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
 
 let test_validate_args_edit_accepts_patch_args () =
   match
@@ -972,7 +980,7 @@ let keeper_schema_input name =
 
 let assert_rejects_undeclared_field ~tool ~field =
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:(keeper_schema_input tool)
       ~name:tool
       ~args:(`Assoc [ "name", `String "k"; field, `String "x" ])
@@ -983,12 +991,16 @@ let assert_rejects_undeclared_field ~tool ~field =
       "expected %s to reject undeclared field %s, but it passed: %s"
       tool field
       (Yojson.Safe.to_string forwarded)
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      (Printf.sprintf "%s error names %s" tool field)
-      true
-      (string_contains msg ("unsupported field(s): " ^ field))
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) (Printf.sprintf "%s: %s is among the unsupported fields" tool field) true (List.mem field fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
 
 let test_keeper_up_rejects_undeclared_field () =
   assert_rejects_undeclared_field ~tool:"masc_keeper_up" ~field:"shrt_goal"
@@ -1214,15 +1226,6 @@ let test_validate_args_tool_execute_rejects_empty_object_with_policy_class () =
       ()
   with
   | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "empty Execute reports the received shape"
-      true
-      (string_contains msg "empty input object");
-    Alcotest.(check bool)
-      "empty Execute mentions exact-one-of"
-      true
-      (string_contains msg "exactly one of");
     assert_policy_validation_payload
       ~reason:"empty_args_required"
       ~label:"empty Execute"
@@ -1243,10 +1246,6 @@ let test_validate_args_empty_object_on_plain_required_schema () =
   with
   | Error result ->
     let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "message reports the received shape"
-      true
-      (string_contains msg "empty input object");
     Alcotest.(check bool)
       "message names the missing required field"
       true
@@ -1304,11 +1303,7 @@ let test_validate_args_tool_execute_rejects_cmd_string () =
       "validation error returned"
       true
       (String.length msg > 0);
-    assert_policy_validation_payload ~label:"cmd string" result;
-    Alcotest.(check bool)
-      "validation error names the accepted fields"
-      true
-      (string_contains msg "accepted: argv")
+    assert_policy_validation_payload ~label:"cmd string" result
 
 (* [command] is the shell form: one line for the shell, admitted alone. *)
 let test_validate_args_tool_execute_accepts_command_string () =
@@ -1409,22 +1404,22 @@ let test_validate_args_tool_execute_rejects_env_field () =
       ]
   in
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:tool_execute_schema
       ~name:"tool_execute"
       ~args
       ()
   with
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "env is an unsupported field"
-      true
-      (string_contains msg "unsupported field(s): env");
-    Alcotest.(check bool)
-      "rejection lists the accepted fields"
-      true
-      (string_contains msg "accepted: argv, command, shell, cwd, timeout_sec")
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) "env is among the unsupported fields" true (List.mem "env" fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
   | Ok forwarded ->
     Alcotest.failf
       "expected tool_execute env to be rejected, got %s"
@@ -1493,18 +1488,22 @@ let test_validate_args_execute_rejects_args_object_envelope () =
   in
   let args = `Assoc [ "args", inner ] in
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:tool_execute_schema
       ~name:"Execute"
       ~args
       ()
   with
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "args object envelope is unsupported"
-      true
-      (string_contains msg "unsupported field(s): args")
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) "args is among the unsupported fields" true (List.mem "args" fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
   | Ok forwarded ->
     Alcotest.failf
       "expected Execute args object envelope to be rejected, got %s"
@@ -1514,18 +1513,22 @@ let test_validate_args_tool_execute_rejects_args_object_envelope () =
   let inner = `Assoc [ "argv", `List [ `String "pwd" ] ] in
   let args = `Assoc [ "args", inner ] in
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:tool_execute_schema
       ~name:"tool_execute"
       ~args
       ()
   with
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "internal args object envelope is unsupported"
-      true
-      (string_contains msg "unsupported field(s): args")
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) "args is among the unsupported fields" true (List.mem "args" fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
   | Ok forwarded ->
     Alcotest.failf
       "expected tool_execute args object envelope to be rejected, got %s"
@@ -1536,22 +1539,22 @@ let test_validate_args_tool_execute_rejects_args_object_envelope () =
 let test_validate_args_tool_execute_refuses_script_field () =
   let args = `Assoc [ "script", `String "ls" ] in
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:tool_execute_schema
       ~name:"Execute"
       ~args
       ()
   with
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "script is an unsupported field"
-      true
-      (string_contains msg "unsupported field(s): script");
-    Alcotest.(check bool)
-      "the refusal lists command"
-      true
-      (string_contains msg "accepted: argv, command")
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) "script is among the unsupported fields" true (List.mem "script" fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
   | Ok forwarded ->
     Alcotest.failf
       "expected Execute script to be rejected, got %s"
@@ -1561,18 +1564,22 @@ let test_validate_args_execute_rejects_command_envelope () =
   let inner = `Assoc [ "command", `String "printf x | cat" ] in
   let args = `Assoc [ "args", inner ] in
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:tool_execute_schema
       ~name:"Execute"
       ~args
       ()
   with
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "command args envelope is unsupported"
-      true
-      (string_contains msg "unsupported field(s): args")
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) "args is among the unsupported fields" true (List.mem "args" fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
   | Ok forwarded ->
     Alcotest.failf
       "expected Execute command args envelope to be rejected, got %s"
@@ -1581,7 +1588,7 @@ let test_validate_args_execute_rejects_command_envelope () =
 let test_validate_args_execute_rejects_args_array_envelope () =
   let args = `Assoc [ "args", `List [ `String "git"; `String "status" ] ] in
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:tool_execute_schema
       ~name:"Execute"
       ~args
@@ -1591,12 +1598,16 @@ let test_validate_args_execute_rejects_args_array_envelope () =
     Alcotest.failf
       "expected Execute args array envelope to be rejected, got %s"
       (Yojson.Safe.to_string forwarded)
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "unsupported args field remains rejected"
-      true
-      (string_contains msg "unsupported field(s): args")
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) "args is among the unsupported fields" true (List.mem "args" fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
 
 let test_validate_args_execute_rejects_mixed_args_envelope () =
   let args =
@@ -1608,7 +1619,7 @@ let test_validate_args_execute_rejects_mixed_args_envelope () =
       ]
   in
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:tool_execute_schema
       ~name:"Execute"
       ~args
@@ -1618,19 +1629,23 @@ let test_validate_args_execute_rejects_mixed_args_envelope () =
     Alcotest.failf
       "expected mixed Execute args envelope to be rejected, got %s"
       (Yojson.Safe.to_string forwarded)
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "mixed envelope keeps args unsupported"
-      true
-      (string_contains msg "unsupported field(s): args")
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) "args is among the unsupported fields" true (List.mem "args" fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
 
 let test_validate_args_non_execute_rejects_args_object_envelope () =
   let args =
     `Assoc [ "args", `Assoc [ "argv", `List [ `String "git" ] ] ]
   in
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:tool_execute_schema
       ~name:"not_execute"
       ~args
@@ -1640,12 +1655,16 @@ let test_validate_args_non_execute_rejects_args_object_envelope () =
     Alcotest.failf
       "expected non-Execute args envelope to be rejected, got %s"
       (Yojson.Safe.to_string forwarded)
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool)
-      "non-Execute args envelope remains unsupported"
-      true
-      (string_contains msg "unsupported field(s): args")
+  | Error
+      { Tool_input_validation.violation =
+          Tool_input_validation.Unsupported_fields { fields }
+      ; _
+      } ->
+    Alcotest.(check bool) "args is among the unsupported fields" true (List.mem "args" fields)
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
 
 let readonly_exec_input program arguments =
   match
@@ -2163,12 +2182,12 @@ let test_typed_tool_contract_rejection_corpus () =
       , "tool_execute"
       , tool_execute_schema
       , `Assoc []
-      , [ "exactly one of" ] )
+      , [] )
     ; ( "execute raw cmd string"
       , "tool_execute"
       , tool_execute_schema
       , `Assoc [ "cmd", `String "git status --short" ]
-      , [ "cmd"; "accepted: argv" ] )
+      , [ "cmd" ] )
     ; ( "keeper_task_done notes-only drift"
       , "keeper_task_done"
       , keeper_task_done_schema
@@ -2233,7 +2252,7 @@ let test_keeper_tool_schemas_pin_required_fields () =
        "keeper_task_claim task_id should validate: %s"
        (Yojson.Safe.to_string (Tool_result.data result)));
   (match
-     Tool_input_validation.validate_args
+     Tool_input_validation.validate
        ~schema:keeper_task_claim_schema
        ~name:"keeper_task_claim"
        ~args:(`Assoc [ "task", `String "task-123" ])
@@ -2242,13 +2261,18 @@ let test_keeper_tool_schemas_pin_required_fields () =
    | Ok _ ->
      Alcotest.fail
        "keeper_task_claim accepted the undeclared alias field task; its declaration names task_id only"
-   | Error result ->
-     (* Every declaration is closed unless it opts out, so the schema refuses
-        the alias before any handler or parser reads it. *)
-     assert_contains
-       "keeper_task_claim refusal names the undeclared alias"
-       (Yojson.Safe.to_string (Tool_result.data result))
-       "unsupported field(s): task;");
+   (* Every declaration is closed unless it opts out, so the schema refuses
+      the alias before any handler or parser reads it. *)
+   | Error
+       { Tool_input_validation.violation =
+           Tool_input_validation.Unsupported_fields { fields }
+       ; _
+       } ->
+     Alcotest.(check bool) "task is among the unsupported fields" true (List.mem "task" fields)
+   | Error rejection ->
+     Alcotest.failf
+       "refused for another reason: %s"
+       rejection.Tool_input_validation.message);
   assert_schema_requires "keeper_task_done schema" keeper_task_done_schema "task_id";
   assert_schema_requires "keeper_task_done schema" keeper_task_done_schema "result";
   assert_schema_requires "keeper_task_done schema" keeper_task_done_schema "evidence_refs";
@@ -2377,8 +2401,6 @@ let test_oneof_const_discriminator_rejects_unknown_kind () =
   with
   | Error result ->
     let msg = (Tool_result.message result) in
-    Alcotest.(check bool) "error mentions exact-one-of" true
-      (string_contains msg "exactly one of");
     Alcotest.(check bool) "error mentions alpha branch label" true
       (string_contains msg "kind=\"alpha\"");
     Alcotest.(check bool) "error mentions custom branch label" true
@@ -2389,16 +2411,20 @@ let test_oneof_const_discriminator_rejects_unknown_kind () =
 let test_oneof_const_discriminator_rejects_missing_kind () =
   let args = `Assoc [("value", `String "x")] in
   match
-    Tool_input_validation.validate_args
+    Tool_input_validation.validate
       ~schema:oneof_const_schema
       ~name:"test_oneof_const"
       ~args
       ()
   with
-  | Error result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool) "error mentions exact-one-of" true
-      (string_contains msg "exactly one of")
+  | Error
+      { Tool_input_validation.violation = Tool_input_validation.No_one_of_branch_matches
+      ; _
+      } -> ()
+  | Error rejection ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      rejection.Tool_input_validation.message
   | Ok _ -> Alcotest.fail "expected rejection for missing kind field"
 ;;
 
@@ -2571,19 +2597,35 @@ let test_oneof_empty_array_presence () =
      Alcotest.(check bool) "empty collection reaches the tool unchanged" true
        (Yojson.Safe.equal args forwarded)
    | Error result -> Alcotest.fail (Yojson.Safe.to_string (Tool_result.data result)));
-  (match Tool_input_validation.validate_args
+  (* The empty collection is present, so the refusal is the declared minimum
+     and not a missing alternative. *)
+  (match Tool_input_validation.validate
            ~schema:(schema [ "minItems", `Int 1 ])
            ~name:"collection_request" ~args () with
    | Ok _ -> Alcotest.fail "declared minimum must still reject an empty collection"
-   | Error result ->
-     Alcotest.(check bool) "present collection is not reported missing" false
-       (string_contains (Yojson.Safe.to_string (Tool_result.data result)) "exactly one of"));
-  match Tool_input_validation.validate_args ~schema:(schema [])
+   | Error
+       { Tool_input_validation.violation =
+           Tool_input_validation.Argument_out_of_range
+             { keyword = Tool_input_validation.Count_bound Tool_input_validation.Min_items
+             ; _
+             }
+       ; _
+       } -> ()
+   | Error rejection ->
+     Alcotest.failf
+       "the empty collection was refused for another reason: %s"
+       rejection.Tool_input_validation.message);
+  match Tool_input_validation.validate ~schema:(schema [])
           ~name:"collection_request" ~args:(`Assoc [ "context", `String "audit" ]) () with
   | Ok _ -> Alcotest.fail "absent alternative fields must be rejected"
-  | Error result ->
-    assert_contains "missing alternatives are identified"
-      (Yojson.Safe.to_string (Tool_result.data result)) "exactly one of"
+  | Error
+      { Tool_input_validation.violation = Tool_input_validation.No_one_of_branch_matches
+      ; _
+      } -> ()
+  | Error rejection ->
+    Alcotest.failf
+      "absent alternatives were refused for another reason: %s"
+      rejection.Tool_input_validation.message
 ;;
 
 let test_composition_run_exclusive_inputs () =

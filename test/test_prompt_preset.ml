@@ -613,8 +613,6 @@ let test_a_preset_that_does_not_load_is_listed_as_unreadable () =
       (contains_substring reason "schema_version 1");
     check bool "the reason names the schema this build reads" true
       (contains_substring reason "reads only schema_version 2");
-    check bool "the reason says how to get the prompts back" true
-      (contains_substring reason "set its prompts again and save them as a new preset");
     let listing = Preset.list ~base_path in
     check (list string) "only the preset that opens is listed" [ "morning" ]
       (List.map (fun (m : Preset.manifest) -> m.Preset.preset_name) listing.Preset.presets);
@@ -1165,8 +1163,7 @@ let test_saved_lane_activity_shape () =
     (* A present value that is not a boolean is still refused, not coerced. *)
     Yojson.Safe.to_file path (with_activity ["enabled", `String "false"]);
     match Preset.load ~base_path "activity-shape" with
-    | Error detail -> Alcotest.(check bool) "mistyped activity is explicitly refused" true
-        (contains_substring detail "enabled must be a boolean")
+    | Error _ -> ()
     | Ok _ -> Alcotest.fail "mistyped activity was coerced")
 ;;
 

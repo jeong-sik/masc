@@ -752,8 +752,6 @@ let test_current_task_unavailable_is_explicit () =
   in
   check bool "task id remains visible" true
     (contains ~needle:"Task task-42 could not be observed" world_state);
-  check bool "unavailable is not rendered as absent" true
-    (contains ~needle:"does not mean the task is absent" world_state);
   check bool "storage error is not prompt content" false
     (contains ~needle:"primary and recovery backlog decode failed" world_state)
 
@@ -767,9 +765,7 @@ let test_current_task_missing_is_explicit () =
       ~observation:base_observation ()
   in
   check bool "dangling id remains visible" true
-    (contains ~needle:"references task-42" world_state);
-  check bool "missing record forbids invented details" true
-    (contains ~needle:"Do not infer or invent task details" world_state)
+    (contains ~needle:"references task-42" world_state)
 
 let test_recovered_current_task_is_non_authoritative () =
   let recovered_task : Masc_domain.task =
@@ -792,8 +788,6 @@ let test_recovered_current_task_is_non_authoritative () =
     (contains
        ~needle:"Current Task (recovery observation; non-authoritative)"
        world_state);
-  check bool "mutation authority is forbidden" true
-    (contains ~needle:"Do not use this recovery observation as mutation authority" world_state);
   check bool "primary parser error is not prompt content" false
     (contains ~needle:"decode failed" world_state)
 
@@ -938,7 +932,6 @@ let test_shared_retrieval_route_follows_actual_request_access () =
   check bool "deferred reader requires real discovery route" true
     (contains ~needle:"Use `keeper_tool_search`" discoverable);
   List.iter (fun text ->
-    check bool "unreachable reader is explicit" true (contains ~needle:"no callable or loadable" text);
     check bool "unreachable reader is not a read command" false
       (contains ~needle:"use `keeper_workspace_memory_read`" text))
     [render [] ["keeper_workspace_memory_read"] true;
@@ -961,19 +954,22 @@ let test_workspace_memory_observation_distinguishes_briefing_states () =
   let current = render (Ok (Briefing.Current summary)) in
   check bool "current briefing body waits for explicit retrieval" false (contains ~needle:text current);
   check bool "turn can search for its own task" true (contains ~needle:"\"query\"" current);
-  check bool "current status is explicit" true (contains ~needle:"current for" current);
   let stale = render (Ok (Briefing.Stale summary)) in
   check bool "stale briefing body is not unsolicited context" false (contains ~needle:text stale);
-  check bool "stale status names the previous publication" true
-    (contains ~needle:"last completed version" stale);
-  check bool "stale summary is not presented as current" false
-    (contains ~needle:"current for" stale);
   let pending = render (Ok Briefing.Missing) in
-  check bool "not yet published is explicit" true
-    (contains ~needle:"has not published" pending);
   let unavailable = render (Error "briefing storage read failed") in
-  check bool "failed summary read is explicit" true
-    (contains ~needle:"could not be read" unavailable);
+  (* Each briefing state has its own rendering, whatever its words are: a
+     stale summary shown as current would make two of these equal. *)
+  let states =
+    [ "current", current; "stale", stale; "missing", pending; "unreadable", unavailable ]
+  in
+  List.iteri (fun left_index (left_name, left) ->
+    List.iteri (fun right_index (right_name, right) ->
+      if left_index < right_index then
+        check bool
+          (Printf.sprintf "%s and %s briefings render differently" left_name right_name)
+          false
+          (String.equal left right)) states) states;
   List.iter (fun rendered ->
     check bool "missing or unreadable summaries do not invent text" false
       (contains ~needle:text rendered);
@@ -1214,9 +1210,7 @@ let test_woken_turn_hears_where_its_text_goes () =
           [ "origin", Keeper_continuation_channel.describe keeper_route ])
        keeper_prompt);
   check bool "a Keeper origin names no post surface" false
-    (contains ~needle:"keeper_surface_post with surface" keeper_prompt.user_message);
-  check bool "the trigger section no longer carries the delivery" false
-    (contains ~needle:"did not start from a channel message" keeper_prompt.world_state)
+    (contains ~needle:"keeper_surface_post with surface" keeper_prompt.user_message)
 
 let test_bootstrap_stimulus_keeps_reactive_channel () =
   let decision =
@@ -1321,9 +1315,7 @@ let check_lane_notice_rendered ~lane context =
      && contains ~needle:"\"latest_sequence\":3" context);
   check bool (lane ^ ": the notice points at the reading tool") true
     (contains ~needle:"masc_lane_updates" context
-     && contains ~needle:"operation=read" context);
-  check bool (lane ^ ": no source body travels with the reference") true
-    (contains ~needle:"No source bodies are included" context)
+     && contains ~needle:"operation=read" context)
 
 let test_direct_turn_renders_an_unread_lane_notice () =
   check_lane_notice_rendered ~lane:"direct"

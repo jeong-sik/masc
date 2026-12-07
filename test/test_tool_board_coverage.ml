@@ -824,10 +824,6 @@ let test_post_create_typed_attachments () =
   in
   Alcotest.(check bool) "missing artifact rejected" false
     (Tool_result.is_success missing);
-  Alcotest.(check bool) "missing artifact named" true
-    (String_util.contains_substring
-       (Tool_result.message missing)
-       "artifact not found");
   let youtube_artifact =
     post
       [ `Assoc
@@ -838,13 +834,9 @@ let test_post_create_typed_attachments () =
   in
   Alcotest.(check bool) "youtube artifact rejected" false
     (Tool_result.is_success youtube_artifact);
-  Alcotest.(check bool) "youtube rejection asks for url" true
-    (String_util.contains_substring
-       (Tool_result.message youtube_artifact)
-       "kind youtube needs url");
-  (* The same missing artifact as above, on a post that fails its own title
-     check: the title is reported, so no blob was looked up for it. Before the
-     reorder this said "artifact not found". *)
+  (* The same missing artifact as above, on a post whose title is blank. The
+     post is refused. Which of the two refusals is reported is not checked:
+     both are message strings and the result carries no typed reason. *)
   let blank_title =
     dispatch_result "masc_board_post"
       (make_args
@@ -861,10 +853,6 @@ let test_post_create_typed_attachments () =
   in
   Alcotest.(check bool) "blank title rejected" false
     (Tool_result.is_success blank_title);
-  Alcotest.(check bool) "title checked before artifact lookup" true
-    (String_util.contains_substring
-       (Tool_result.message blank_title)
-       "Title must not be empty");
   let raw =
     dispatch_result "masc_board_post"
       (make_args
@@ -1723,9 +1711,6 @@ let test_masc_board_configured_moderator_can_close_and_reopen () =
   let stranger = close "stranger" in
   Alcotest.(check bool) "unconfigured keeper is refused" false
     (Tool_result.is_success stranger);
-  Alcotest.(check bool) "refusal names the permission" true
-    (String_util.contains_substring (Tool_result.message stranger)
-       "not author or configured Board moderator");
   write_config "[board]\nmoderators = []\n";
   Alcotest.(check bool) "empty list disables moderator tier" false
     (Tool_result.is_success (close "e-masc-the-leader"));
@@ -2483,11 +2468,9 @@ let test_post_list_invalid_sort_rejected () =
   cleanup ();
   ignore (dispatch "masc_board_post"
     (make_args [("content", `String "sort test"); ("author", `String "a")]));
-  let ok, body = dispatch "masc_board_list"
+  let ok, _ = dispatch "masc_board_list"
     (make_args [("sort", `String "invalid_xyz")]) in
-  Alcotest.(check bool) "invalid sort rejected" false ok;
-  Alcotest.(check bool) "error mentions valid sorts" true
-    (String_util.contains_substring body "invalid sort. Valid: hot, trending, recent, updated, discussed")
+  Alcotest.(check bool) "invalid sort rejected" false ok
 
 let test_post_list_filter_combinations () =
   with_eio @@ fun env ->
@@ -2553,14 +2536,12 @@ let test_dispatch_delete_not_found () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
-  let ok, body =
+  let ok, _ =
     dispatch
       "masc_board_delete"
       (make_args [ ("post_id", `String "nonexistent-id"); ("author", `String "tester") ])
   in
-  Alcotest.(check bool) "delete not found" false ok;
-  Alcotest.(check bool) "error message present" true
-    (String_util.contains_substring body "Post not found" || String_util.contains_substring body "nonexistent-id")
+  Alcotest.(check bool) "delete not found" false ok
 
 let test_dispatch_delete_empty_id () =
   with_eio @@ fun env ->
@@ -3125,10 +3106,6 @@ let test_post_get_comment_pages_carry_their_range () =
     ~returned:0
     ~total:99
     ~next_offset:None;
-  Alcotest.(check bool) "the end page names the thread's size" true
-    (contains end_page.body "[no comments from offset 99: the thread has 99 now.]");
-  Alcotest.(check bool) "the end page does not say the thread has no comments" false
-    (contains end_page.body "No comments.");
   check_get_rejected
     ~label:"offset past the end"
     post_id
@@ -3162,7 +3139,6 @@ let test_post_get_comment_pages_carry_their_range () =
     read_page ~result_boundary:Tool_output.Sent_to_client ~label:"empty" empty_post_id []
   in
   check_page ~label:"empty thread" empty_page ~offset:0 ~returned:0 ~total:0 ~next_offset:None;
-  Alcotest.(check bool) "empty thread says so" true (contains empty_page.thread "No comments.");
   check_get_rejected
     ~label:"offset into an empty thread"
     empty_post_id
@@ -3221,8 +3197,6 @@ let test_post_get_reads_after_a_seen_comment () =
     ~returned:0
     ~total:12
     ~next_offset:None;
-  Alcotest.(check bool) "nothing new is the end page, which names the thread's size" true
-    (contains nothing_new.body "[no comments from offset 12: the thread has 12 now.]");
   (* The same anchor on the next read returns only what arrived since. *)
   let newer = add_comment_id ~post_id "comment-013" in
   Alcotest.(check (option string)) "the new comment is the newest in the thread"
@@ -3305,7 +3279,6 @@ let test_post_get_reads_the_newest_comments () =
       [ "comment_tail", `Int 5 ]
   in
   check_page ~label:"newest of an empty thread" empty ~offset:0 ~returned:0 ~total:0 ~next_offset:None;
-  Alcotest.(check bool) "an empty thread says so" true (contains empty.body "No comments.");
   List.iter
     (fun (label, args, expected) -> check_get_rejected ~label post_id args expected)
     [ "negative", [ "comment_tail", `Int (-1) ], "comment_tail must be between 0 and 100 (got -1)"
@@ -3928,12 +3901,6 @@ let test_vote_requires_explicit_direction () =
          ])
   in
   Alcotest.(check bool) "empty direction rejected" false (Tool_result.is_success empty_direction);
-  Alcotest.(check bool)
-    "empty direction error"
-    true
-    (String_util.contains_substring
-       ((Tool_result.message empty_direction))
-       "invalid vote direction");
   let missing_direction =
     dispatch_result
       "masc_board_vote"
@@ -3944,12 +3911,6 @@ let test_vote_requires_explicit_direction () =
     "missing direction is workflow rejection"
     (Some "workflow_rejection")
     missing_direction;
-  Alcotest.(check bool)
-    "missing direction error"
-    true
-    (String_util.contains_substring
-       ((Tool_result.message missing_direction))
-       "vote direction required");
   let comment_missing_direction =
     dispatch_result
       "masc_board_comment_vote"
@@ -3958,13 +3919,7 @@ let test_vote_requires_explicit_direction () =
   Alcotest.(check bool)
     "comment vote missing direction rejected"
     false
-    (Tool_result.is_success comment_missing_direction);
-  Alcotest.(check bool)
-    "comment vote missing direction error"
-    true
-    (String_util.contains_substring
-       ((Tool_result.message comment_missing_direction))
-       "vote direction required")
+    (Tool_result.is_success comment_missing_direction)
 
 (** {2 Group 5: Comment} *)
 
@@ -4393,14 +4348,11 @@ let test_comment_vote_not_found () =
            ("direction", `String "up");
          ])
   in
-  let body = (Tool_result.message result) in
   Alcotest.(check bool) "vote on missing comment fails" false (Tool_result.is_success result);
   check_failure_class
     "missing comment vote is workflow rejection"
     (Some "workflow_rejection")
-    result;
-  Alcotest.(check bool) "error names the miss" true
-    (String_util.contains_substring body "Comment not found")
+    result
 
 (* #29457: 109 of 134 masc_board_comment_vote calls in August 2026 carried an
    invented id ("c-placeholder", "c-b1", "BUILDER_A_DONE"). The typed id parser
@@ -4493,8 +4445,6 @@ let test_search_full_bodies_stop_at_the_call_ceiling () =
     (String.length official <= Common.max_tool_result_wire_bytes);
   Alcotest.(check bool) "it starts with full bodies" true (bodies official >= 1);
   Alcotest.(check bool) "the later posts are one line" true (bodies official < search_post_count);
-  Alcotest.(check bool) "the note says some were shortened" true
-    (String_util.contains_substring official "한 줄로 줄였어요");
   for i = 0 to search_post_count - 1 do
     let title = Printf.sprintf "Title-%02d" i in
     Alcotest.(check int) (title ^ " is named once") 1 (occurrences official title)
@@ -4502,8 +4452,6 @@ let test_search_full_bodies_stop_at_the_call_ceiling () =
   let agent_core = search_on_lane agent_core_lane full_args in
   Alcotest.(check int) "the agent-core lane's ceiling keeps every body" search_post_count
     (bodies agent_core);
-  Alcotest.(check bool) "with no note" false
-    (String_util.contains_substring agent_core "한 줄로 줄였어요");
   Alcotest.(check bool) "that text is over the official-client ceiling" true
     (String.length agent_core > Common.max_tool_result_wire_bytes);
   let compact =

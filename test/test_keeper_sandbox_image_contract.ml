@@ -98,7 +98,7 @@ let tokens text =
     | _ -> false
   in
   (* Two shapes need both halves to be findable, so they are split as well as
-     kept whole: [pnpm@10.31.0] has to answer for the tool [pnpm] and for the
+     kept whole: [pnpm@12.26.0] has to answer for the tool [pnpm] and for the
      pin, and [deb.nodesource.com] for the host [nodesource]. Splitting on [@]
      and [.] wholesale would break [ya29.] style tokens elsewhere, so the extra
      pieces are added rather than the separator widened. *)
@@ -302,7 +302,7 @@ let test_every_measured_tool_is_classified () =
    This is a manifest cross-check, not a heuristic: the pin either appears in
    an instruction line or it does not. *)
 let version_pins =
-  [ "pnpm@10.31.0", "dashboard/package.json declares packageManager pnpm@10.31.0"
+  [ "pnpm@12.26.0", "dashboard/package.json declares packageManager pnpm@12.26.0"
   ; "node_24.x", "dashboard/package.json engines.node admits ^24.0.0; the image installs the Node 24.x channel"
   ]
 ;;

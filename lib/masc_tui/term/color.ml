@@ -81,11 +81,6 @@ let rgb_to_ansi16 target =
   done;
   !best_idx
 
-let contrast_ratio = Theme.contrast_ratio
-let oklab_lightness = Theme.oklab_lightness
-let lift_for_contrast = Theme.lift_for_contrast
-let lerp_oklab = Theme.lerp_oklab
-
 let equal a b =
   a == b
   ||

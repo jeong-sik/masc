@@ -8,10 +8,6 @@ let domain_count t = Domain_pool.domain_count t.pool
 
 let submit_cpu t ~name work = Domain_pool.submit_cpu ~name t.pool work
 
-let submit_cpu_async t ~sw ~name work =
-  Eio.Switch.check sw;
-  Domain_pool.submit_cpu_async ~sw ~name t.pool work
-
 let submit_result_async t ~sw ~name work =
   Eio.Switch.check sw;
   let promise, resolve = Eio.Promise.create () in

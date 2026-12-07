@@ -36,9 +36,6 @@ val parse_unified : string -> numbered list
 val line_number_cell : int option -> string
 (** Five-cell coordinate string (["    -"] for absent lines). *)
 
-val numbered_gutter_cells : int
-(** [14]: two five-cell coordinate columns, diff marker, and separating spaces. *)
-
 val numbered_gutter :
   old_line:int option -> new_line:int option -> marker:char -> string
 

@@ -50,13 +50,6 @@ type fragment = private {
     [Barline] means the original edge, including its repeat/ending marks;
     [Continuation] means a display break within that same bar. *)
 
-val layout : max_width:int -> Alphatex_score.t ->
-  (fragment list list, tab_failure) result
-(** The immutable reading plan consumed by [render_tab]. Every original beat
-    occurs exactly once, in order and on its original physical bar. Only
-    original bar edges carry repeat/ending signs. A beat too wide even on
-    its own refuses the whole reading before drawing allocates any rows. *)
-
 val render_tab :
   ?rhythm:bool -> max_width:int -> string -> (string list, tab_failure) result
 (** [render_tab ~max_width source] is the score's tablature, system after

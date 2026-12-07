@@ -196,7 +196,6 @@ val equal_scope : scope -> scope -> bool
 val equal_help_category : help_category -> help_category -> bool
 
 val all_scopes : scope list
-val bindings : binding list
 
 val normalize_key_event : Input.key_event -> Input.key_event
 val replay_ime_event : Input.key_event -> Input.key_event
@@ -207,15 +206,12 @@ val scope_chain_of_focus :
 val dispatch : scope_chain:scope list -> Input.key_event -> action option
 val collisions : unit -> collision list
 
-val footer_separator : string
-
 val footer_hints :
   scope_chain:scope list -> max_width:int -> lang:Say.lang -> footer_hint list
 
 val format_footer_line : footer_hint list -> string
 
 val help_entries : scope_chain:scope list -> lang:Say.lang -> help_group list
-val compact_help_group : lang:Say.lang -> help_group -> help_group
 val compact_help_entries : scope_chain:scope list -> lang:Say.lang -> help_group list
 val palette_commands : lang:Say.lang -> palette_command list
 val render_markdown_reference : ?lang:Say.lang -> unit -> string

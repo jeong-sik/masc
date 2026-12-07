@@ -53,8 +53,6 @@ val chart_height_for : avail_h:int -> int
 (** Exact vertical row reservation shared by renderers and [Update_nav]:
     returns [7] when [avail_h >= 15], [2] when [avail_h >= 6], else [0]. *)
 
-val build : now_unix:float -> mode:chart_mode -> input -> built
-
 val draw :
   Cell_grid.t ->
   rect:Rect.t ->

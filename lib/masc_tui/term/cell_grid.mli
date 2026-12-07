@@ -48,7 +48,6 @@ type t
 val create : cols:int -> rows:int -> t
 val cols : t -> int
 val rows : t -> int
-val bounds : t -> Masc_tui_core.Rect.t
 
 val clear : ?style:Style.t -> t -> unit
 (** Reset all cells to [Empty] with [style] (default {!Style.default}) and clear

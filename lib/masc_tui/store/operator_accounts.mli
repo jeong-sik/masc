@@ -13,10 +13,6 @@ open Masc_tui_protocol
 val readable : Model.t -> bool
 (** The session may read the operator accounts (admin). *)
 
-val accounts : Model.t -> Wire_runtime.account_usage list
-(** The operator accounts this session may read, in server order; [[]] when
-    it may not or they are not loaded. *)
-
 val visible_rows : Model.t -> Account_store.account_row list
 (** The overlay's rows in order: the person's own provider accounts, then the
     operator accounts. *)

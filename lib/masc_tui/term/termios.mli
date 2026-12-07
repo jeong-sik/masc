@@ -11,13 +11,7 @@ val key_char : Unix.file_descr -> reclaimed_key -> int
 (** Current character in [0..255], or [-1] if [fd] is not a TTY or platform lacks the slot. *)
 
 val disable_key : Unix.file_descr -> reclaimed_key -> bool
-
-type snapshot
-(** Captured [c_cc] characters for all reclaimed keys prior to {!reclaim}. *)
-
-val snapshot : Unix.file_descr -> snapshot
 val reclaim : Unix.file_descr -> unit
-val restore : Unix.file_descr -> snapshot -> unit
 
 type restore_outcome =
   | Restored

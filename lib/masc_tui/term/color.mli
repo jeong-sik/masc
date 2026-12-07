@@ -1,4 +1,4 @@
-(** Terminal color values, deterministic downscaling, and Oklab contrast helpers. *)
+(** Terminal color values and RGB/ANSI palette conversion helpers. *)
 
 type rgb = Masc_tui_core.Theme.rgb
 (** Packed 24-bit RGB [0x00RRGGBB]. *)
@@ -32,10 +32,5 @@ val rgb_to_ansi256 : rgb -> int
 
 val rgb_to_ansi16 : rgb -> int
 (** Nearest ANSI-16 index in [0..15]. *)
-
-val contrast_ratio : rgb -> rgb -> float
-val oklab_lightness : rgb -> float
-val lift_for_contrast : background:rgb -> floor:float -> rgb -> rgb
-val lerp_oklab : background:rgb -> floor:float -> t:float -> rgb -> rgb -> rgb
 
 val equal : t -> t -> bool

@@ -22,12 +22,6 @@ val of_wire : string -> step option
 (** [None] for a word this build does not know. The caller then names no step:
     it does not guess one. *)
 
-val position : step -> int
-(** 1 for the first step in boot order. *)
-
-val total : int
-(** The number of steps: the position of the last one. *)
-
 val say : step -> Say.t
 (** What the server is doing in this step. *)
 

@@ -17,9 +17,6 @@ module Cell_grid = Masc_tui_term.Cell_grid
 module Color = Masc_tui_term.Color
 module Presenter = Masc_tui_term.Presenter
 
-val bin_count : int
-(** Fixed 24 logarithmic age bins. *)
-
 type edge =
   | Edge_hour
   | Edge_day
@@ -29,16 +26,12 @@ type edge =
 val edge_bin : edge -> int
 (** Exact server bin index: [1], [9], [17], [23]. *)
 
-val edge_label : edge -> string
-(** Compact boundary tick label: ["1h"], ["1d"], ["7d"], ["30d"]. *)
-
 type age_tier =
   | Tier_within_day   (** Bins [0..8] ([< 1d]). *)
   | Tier_within_week  (** Bins [9..16] ([1-7d]). *)
   | Tier_past_week    (** Bins [17..23] ([> 7d]). *)
 
 val equal_age_tier : age_tier -> age_tier -> bool
-val tier_of_bin : int -> age_tier
 
 type ladder_cell = {
   count : int;

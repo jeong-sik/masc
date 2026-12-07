@@ -270,8 +270,6 @@ let render_full_reading ~grid ~(rect : Rect.t) ~(theme : Theme.t)
 
 (* --- Interactive Memory Diagram Renderer (Pele SVG / Mermaid / Formation Tree) --- *)
 
-let active_diagram_body_rect = Memory_diagram.active_diagram_body_rect
-
 let render_memory_diagram ~grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(lang : Say.lang) ~now ~(diagram : Knowledge_store.memory_diagram_state) =
   if Rect.is_empty rect then ()

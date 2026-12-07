@@ -57,9 +57,6 @@ val project_tool_details :
     multi-page byte progress) shared identically by {!count_transcript_rows}
     and [Keeper_dive]. *)
 
-val count_tool_detail_rows :
-  theme:Theme.t -> width:int -> tool_detail_section list -> int
-
 val markdown_body_lines :
   theme:Theme.t ->
   width:int ->
@@ -72,12 +69,6 @@ val markdown_body_lines :
     rail and prefix width subtraction used by [Keeper_dive]. *)
 
 val retained_image_height : model:Model.t -> keeper:string -> width:int -> int
-
-val is_inline_retained_image : Wire_fleet.retained_image -> bool
-
-val is_document_retained : Wire_fleet.retained_image -> bool
-(** [true] for attachments whose MIME type is one of the 9 supported workspace
-    document formats ({!Wire_attachment.is_document_mime}). *)
 
 val document_embeds_for_message :
   lang:Say.lang ->
@@ -254,22 +245,9 @@ val extract_delegate_summary :
     [masc_keeper_delegate_status], [masc_keeper_delegate_status_many], and
     [masc_keeper_delegate_cancel]. *)
 
-val format_short_tool_label :
-  lang:Say.lang -> tool_name:string -> raw_json:string -> string
-(** Short delegate-aware tool label for compact group histograms. *)
-
 val summarize_tool_histogram :
   lang:Say.lang -> ?max_unique:int -> (string * string) list -> string
 (** Compact tool frequency histogram (e.g. ["Read ×2 · 위임(@worker-alpha)"]). *)
-
-val count_history_thinking_rows :
-  theme:Theme.t ->
-  mode:Fleet_store.thinking_display ->
-  width:int ->
-  Wire_fleet.history_thinking option ->
-  int
-(** Exact row count for persisted history thinking blocks, shared between
-    {!count_transcript_rows} and [Keeper_dive.build_history_rows]. *)
 
 type 'a tool_group = Single of 'a | Grouped of 'a * 'a list
 
@@ -290,10 +268,6 @@ type progress_piece =
   | Progress_batch of { size : int; members : Wire_fleet.turn_open_activity list }
 
 val progress_pieces : Wire_fleet.turn_open_activity list -> progress_piece list
-
-val progress_row_count : Wire_fleet.active_turn -> int
-(** Rows the progress block takes under the active-turn header: one per
-    activity and one per batch header. *)
 
 type transcript_section =
   | Section_history of Wire_fleet.chat_message list
@@ -328,11 +302,6 @@ val chat_viewport_geometry : model:Model.t -> viewport_geometry
 (** Exact Keeper Dive chat transcript viewport height and prose column width
     matching [Chrome.compute_layout], [Layout.inset_body], [Card.draw], and
     [Keeper_dive.render_chat_tab]. *)
-
-val chat_viewport_geometry_for :
-  embedded:bool -> model:Model.t -> viewport_geometry
-(** Parameterized {!chat_viewport_geometry} for both Dive ([embedded = false])
-    and [4 Keepers] Split [pane 1] ([embedded = true]). *)
 
 val count_transcript_rows : model:Model.t -> keeper:string -> width:int -> int
 (** Exact rendered transcript row count (history + active/unpersisted stream +

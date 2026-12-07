@@ -15,11 +15,6 @@ val submit_cpu : t -> name:string -> (unit -> 'a) -> 'a
 (** Blocking CPU submission via {!Domain_pool.submit_cpu}, preserving caller
     cancellation relay and worker cleanup settlement. *)
 
-val submit_cpu_async :
-  t -> sw:Eio.Switch.t -> name:string -> (unit -> 'a) -> 'a Eio.Promise.or_exn
-(** Async CPU submission via {!Domain_pool.submit_cpu_async}. Cancelling [sw]
-    relays cancellation to the worker and waits for settlement. *)
-
 val submit_result_async :
   t ->
   sw:Eio.Switch.t ->

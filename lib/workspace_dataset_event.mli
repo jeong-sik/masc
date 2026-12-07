@@ -74,7 +74,7 @@ type dataset =
           The event names the Keeper only: no provider, attempt id, state,
           code or consent URL. *)
   | Clients
-      (** What [GET /api/v1/dashboard/clients] lists from the workspace: an
+      (** What GraphQL [Query.mcpClients] lists from the workspace: an
           agent record's row ({!Workspace_agent_record}) or a purge. Keeper
           registry rows change with [keeper_row_changed] instead. *)
   | Account_emails

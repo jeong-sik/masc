@@ -934,8 +934,9 @@ let test_fresh_versions_stay_within_cache_limit () =
   Alcotest.(check bool) "newest fresh version remains" true
     (Option.is_some (Dashboard_cache.peek (Printf.sprintf "goal-version:%04d" (max_entries + 4))))
 
-(* Phase 1 Action 2 — verify the extended stats surface that the
-   /api/v1/dashboard/cache-stats endpoint exposes.  This protects:
+(* Phase 1 Action 2 — verify the extended stats surface backed by
+   [Dashboard_cache.stats_snapshot] (served via GraphQL [Query.cacheStats])
+   and [Dashboard_cache.stats].  This protects:
    - per-entry ttl_remaining_ms and kind strings (UI filters on them)
    - hit_ratio computation when there are both hits and misses
    - bounded entry_details payload (no unbounded growth) *)

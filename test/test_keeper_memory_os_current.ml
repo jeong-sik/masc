@@ -437,8 +437,16 @@ let check_empty_epoch_line_is_kept_only_within_the_bound () =
     (String.contains unbounded.rendered '\n');
   check int "a line that ends at the bound stays" both_lines
     (String.length (compile both_lines).rendered);
+  let logged_before = (Log.Ring.bounds ()).total - 1 in
   let one_short = (compile (both_lines - 1)).rendered in
   check bool "one byte less leaves the header alone" false (String.contains one_short '\n');
+  check bool "the log names the fragment whose line was left out" true
+    (List.exists
+       (fun (entry : Log.Ring.entry) ->
+          String_util.contains_substring
+            entry.message
+            Prompt_names.keeper_context_memory_os_recall_ordinary_empty)
+       (Log.Ring.recent ~since_seq:logged_before ()));
   check bool "the header still carries the revision" true
     (String_util.contains_substring one_short "revision=1")
 ;;

@@ -94,6 +94,8 @@ let header_values ~revision ~fact_count ~derived_count ~short_hash =
 ;;
 
 let overflow_values omitted = [ "omitted", string_of_int omitted ]
+let empty_state_key = Prompt_names.keeper_context_memory_os_recall_ordinary_empty
+let empty_state_values = []
 let names values = List.map fst values
 
 let resolve_line_fragments () =
@@ -110,8 +112,8 @@ let resolve_line_fragments () =
         Prompt_names.keeper_context_memory_os_recall_digest_more
   ; empty =
       Keeper_memory_os_render.resolve_fragment
-        ~variables:[]
-        Prompt_names.keeper_context_memory_os_recall_ordinary_empty
+        ~variables:(names empty_state_values)
+        empty_state_key
   }
 ;;
 
@@ -198,19 +200,24 @@ let render_bounded_lines ~fragments ~header ~max_bytes facts =
    named in the log: the fragment whose wording is too long, or the failure
    line with the reason it would have given the keeper. *)
 let render_empty_state ~fragments ~header ~max_bytes ~keeper_id =
-  let measured = Keeper_memory_os_render.resolved_fragment_line fragments.empty [] in
+  let measured =
+    Keeper_memory_os_render.resolved_fragment_line fragments.empty empty_state_values
+  in
   let bytes =
     match measured with
     | Ok line | Error line -> String.length header + 1 + String.length line
   in
   if bytes <= max_bytes
-  then header ^ "\n" ^ Keeper_memory_os_render.render_resolved_fragment fragments.empty []
+  then
+    header
+    ^ "\n"
+    ^ Keeper_memory_os_render.render_resolved_fragment fragments.empty empty_state_values
   else (
     Log.Keeper.warn
       ~keeper_name:keeper_id
       "memory digest left out its empty-state line (%s): %d bytes with the header, bound %d"
       (match measured with
-       | Ok (_ : string) -> Prompt_names.keeper_context_memory_os_recall_ordinary_empty
+       | Ok (_ : string) -> empty_state_key
        | Error failure_line -> failure_line)
       bytes
       max_bytes;

@@ -105,8 +105,8 @@ let beta_header_values headers =
 (* Haiku 5.5 departs from the "anthropic" base in three places, and each one is
    a request the API answers with 400 when the row is wrong: sampling fields,
    the shape that turns thinking off, and the effort that shape may carry. Its
-   price is the fourth: the model is priced by prompt length and a row holds one
-   rate, so the row states none.
+   price is the fourth: the model is priced by inclusive prompt length
+   ($0.10/$0.50 through 100K, $0.50/$2.50 above 100K via [long_context]).
    https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide *)
 let test_haiku_5_5_row_reaches_the_wire () =
   let module Backend = Llm_provider.Backend_anthropic in
@@ -182,8 +182,17 @@ let test_haiku_5_5_row_reaches_the_wire () =
            | _ -> false
            | exception Invalid_argument _ -> true))
       [ Effort.XHigh; Effort.Max ];
-    check bool "no flat price is stated" true
-      (Option.is_none (Llm_provider.Pricing.pricing_for_model_opt model_id)))
+    (match Llm_provider.Pricing.pricing_for_model_opt model_id with
+     | None -> fail "Haiku 5.5 tiered pricing is missing"
+     | Some (pricing : Llm_provider.Pricing.pricing) ->
+       check (float 0.0001) "short-context input rate" 0.1 pricing.input_per_million;
+       check (float 0.0001) "short-context output rate" 0.5 pricing.output_per_million;
+       (match pricing.long_context with
+        | None -> fail "Haiku 5.5 long-context tier is missing"
+        | Some (tier : Llm_provider.Pricing.long_context_pricing) ->
+          check int "long-context threshold" 100_000 tier.threshold_tokens;
+          check (float 0.0001) "long-context input rate" 0.5 tier.input_per_million;
+          check (float 0.0001) "long-context output rate" 2.5 tier.output_per_million)))
 ;;
 
 (* Every entry point reaches the shared Anthropic serializer: ordinary and
@@ -440,8 +449,8 @@ let test_responses_sol_rejects_codex_only_ultra () =
    because they are not part of that set; they carry the same gap, and Mythos
    5.1 shares Fable 5.1's 0.025x cache read, so a row of its own comes with
    whichever change starts running them. Haiku 5.5 is tested separately below
-   because its row leaves tiered base prices unset while still carrying its
-   tier-invariant cache multipliers.
+   together with its 100K long-context pricing tier and tier-invariant cache
+   multipliers.
 
    The middle number is the one-hour write the claude provider accepts
    ([supports_extended_cache_ttl]): every model on the pricing table charges
@@ -1409,8 +1418,8 @@ let test_openrouter_and_haiku_5_5_cache_multipliers () =
   check_or "qwen/qwen3.8-max-0902" None None (Some 0.125);
   check_or "deepseek/deepseek-v4.1-flash-1017" (Some 1.0) None None;
   check_or "moonshotai/kimi-k3" None None None;
-  (* Direct Anthropic claude-haiku-5-5 carries tier-invariant cache multipliers
-     while keeping tiered input/output base prices unset. *)
+  (* Direct Anthropic claude-haiku-5-5 declares 100K tiered input/output rates
+     and tier-invariant cache multipliers. *)
   match
     Model_catalog.lookup
       catalog

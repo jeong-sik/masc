@@ -1055,6 +1055,18 @@ let initialize_owner_state_blocking
   Runtime_params.restore ~base_path;
   Log.Server.info "Runtime_params restored from %s" base_path;
   Keeper_crash_persistence.start_drain_fiber ~sw ~clock;
+  (* Started here, after both boot paths have applied the workspace
+     runtime.toml (the stdio one applies it in [create_server_state]) and the
+     Keeper owners are installed, under the base path they were installed
+     for. The heap the boot reached before this point still shows in the
+     first line as top_heap_mib (#30673). *)
+  if Env_config.Process_memory_log.enabled ()
+  then
+    Server_memory_log.run
+      ~sw
+      ~clock
+      ~base_path:(Mcp_server.workspace_config state).base_path
+      ~interval_sec:(Env_config.Process_memory_log.interval_sec ());
   Log.Server.info "Bootstrap completed in %.1fs" (Eio.Time.now clock -. t1);
   let stale_threshold_hours = 12 in
   let build = Build_identity.current () in

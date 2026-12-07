@@ -97,6 +97,16 @@ retention_days = 3
 # wire-capture once completed days are cleaned, from 1 to 1073741824 (1 GiB).
 max_bytes = 67108864
 
+[process_memory_log]
+# Whether the server writes one line about its own memory to the server log
+# every interval_sec: resident memory as the OS counts it, the OCaml major
+# heap, and the Keeper turns running at that moment. The line is for finding
+# what grows when the server's memory grows (#30673). Read when the server
+# starts.
+enabled = true
+# Seconds between two lines, at least 1. Read when the server starts.
+interval_sec = 60.0
+
 [metrics]
 # Bytes an auxiliary Keeper JSONL log reaches before it is rotated; 0 never
 # rotates. Date-sharded Keeper metrics have their own store, bounded by

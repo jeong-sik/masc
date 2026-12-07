@@ -394,6 +394,29 @@ let all =
       ~category:Diagnostics
       "Enable keeper debug logging"
   ; shipped_file_setting
+      ~effective:
+        (Reader (fun () -> display_bool (Env_config_runtime.Process_memory_log.enabled ())))
+      ~env_name:Env_config_runtime.Process_memory_log.enabled_env
+      ~toml_key:Env_config_runtime.Process_memory_log.enabled_toml_key
+      ~value_kind:Boolean
+      ~consumers:
+        [ "Server_runtime_bootstrap.initialize_owner_state_blocking"; "Server_memory_log.run" ]
+      ~category:Diagnostics
+      "Write the server's resident memory, OCaml heap and running Keeper turns to the server log"
+  ; shipped_file_setting
+      ~range:(float_range ~min:Env_config_runtime.Process_memory_log.interval_min_sec ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_runtime.Process_memory_log.interval_sec ())))
+      ~env_name:Env_config_runtime.Process_memory_log.interval_env
+      ~toml_key:Env_config_runtime.Process_memory_log.interval_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Server_runtime_bootstrap.initialize_owner_state_blocking"; "Server_memory_log.run" ]
+      ~category:Diagnostics
+      "Seconds between two server memory log lines"
+  ; shipped_file_setting
       ~range:
         (int_range
            ~min:Env_config_keeper.KeeperTurn.batch_limit_min

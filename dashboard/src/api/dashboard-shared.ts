@@ -3,28 +3,6 @@
 
 import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString } from '../components/common/normalize'
 
-export type DashboardFeedRetention = Record<string, unknown> & {
-  scope?: string
-  durable_store?: string
-  durable_replay_surface?: string
-}
-
-export type DashboardFeedMetadata = {
-  generated_at_iso?: string
-  dashboard_surface?: string
-  source?: string
-  retention?: DashboardFeedRetention
-}
-
-export function decodeDashboardFeedMetadata(raw: Record<string, unknown>): DashboardFeedMetadata {
-  return {
-    generated_at_iso: asString(raw.generated_at_iso),
-    dashboard_surface: asString(raw.dashboard_surface),
-    source: asString(raw.source),
-    retention: isRecord(raw.retention) ? raw.retention : undefined,
-  }
-}
-
 export type TelemetryFreshnessMetadata = {
   source?: string
   producer?: string

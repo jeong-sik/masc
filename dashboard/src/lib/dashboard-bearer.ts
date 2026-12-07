@@ -3,37 +3,11 @@ import { setCanonicalDashboardActor } from './dashboard-session-actor'
 
 const TOKEN_STORAGE_KEY = 'masc_bearer_token'
 const TOKEN_META_STORAGE_KEY = 'masc_bearer_token_meta'
-const PRINTABLE_ASCII_TOKEN_RE = /^[\x21-\x7E]+$/
 const HEADER_SAFE_ASCII_RE = /^[\x20-\x7E]+$/
 
-export type BearerTokenValidation =
+type BearerTokenValidation =
   | { readonly ok: true; readonly token: string | null }
   | { readonly ok: false; readonly error: string }
-
-/**
- * Normalizes and validates an operator Bearer token before it can reach
- * `fetch()` headers (preventing browser `TypeError: non ISO-8859-1 code point`
- * crashes from accidental Korean/Unicode clipboard pastes).
- */
-export function normalizeBearerToken(raw: string | null | undefined): BearerTokenValidation {
-  if (raw === null || raw === undefined) return { ok: true, token: null }
-  const stripWrappingQuotes = (s: string): string => (
-    (s.startsWith('"') && s.endsWith('"') && s.length >= 2)
-    || (s.startsWith("'") && s.endsWith("'") && s.length >= 2)
-  ) ? s.slice(1, -1).trim() : s
-  let candidate = stripWrappingQuotes(raw.trim())
-  if (/^bearer\s+/i.test(candidate)) {
-    candidate = stripWrappingQuotes(candidate.replace(/^bearer\s+/i, '').trim())
-  }
-  if (candidate.length === 0) return { ok: true, token: null }
-  if (!PRINTABLE_ASCII_TOKEN_RE.test(candidate)) {
-    return {
-      ok: false,
-      error: '유효한 ASCII Bearer 토큰이 아닙니다. 공백·한글·특수문자 없이 토큰 문자열만 붙여넣어 주세요.',
-    }
-  }
-  return { ok: true, token: candidate }
-}
 
 export type StoredTokenMeta =
   | { source: 'dev'; actor: 'dashboard'; role: 'admin' }

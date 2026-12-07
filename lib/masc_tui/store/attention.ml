@@ -307,5 +307,3 @@ let advance_after_resolution ?(query = "") ~resolved_id t =
 
 let count t = List.length t.items
 let is_empty t = match t.items with [] -> true | _ :: _ -> false
-
-let has_actionable_fast_path t = Option.is_some (top_fast_path t)

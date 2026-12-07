@@ -594,17 +594,8 @@ let with_board_access handler =
   let reader, actor = board_access_for_request () in
   handler reader actor
 
-let is_dashboard_bootstrap_path path =
-  String.starts_with ~prefix:"/api/v1/dashboard/" path
-
 let not_initialized_status = `Service_unavailable
 let not_initialized_headers = [ "retry-after", "1" ]
-
-let not_initialized_response path =
-  if is_dashboard_bootstrap_path path then
-    {|{"status":"initializing","message":"Server is warming up"}|}
-  else
-    {|{"error":"not initialized"}|}
 
 type read_workspace_precondition = Workspace_read_unbound | Workspace_read_matched
 

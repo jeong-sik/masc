@@ -43,7 +43,9 @@ val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
     digest bounded by {!default_max_rendered_bytes}. Derived facts are
     prioritized first, followed by canonical category and [memory_id] order.
     The bound covers the header and the overflow pointer as rendered. When it
-    is smaller than those two lines, the digest is those two lines. *)
+    is smaller than those two lines, the digest is those two lines. A snapshot
+    without ordinary facts renders the header and the empty-state sentence
+    whatever the bound. *)
 val compile
   :  keeper_id:string
   -> revision:int

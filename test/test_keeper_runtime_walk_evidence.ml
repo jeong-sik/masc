@@ -22,7 +22,7 @@ let test_mixed_candidate_failures () =
     0 "missing.binding" (Agent_core.Error.Internal "candidate unavailable") in
   let first=observe 1 "glm.first" refused and last=observe 2 "glm.last" limited in
   let evidence=decode {Evidence.failures=[preflight;first;last];
-    terminal=Evidence.observe_terminal ~runtime_id:"glm.last" ~attempt:2 limited} in
+    terminal=Evidence.observe_terminal ~runtime_id:"glm.last" ~attempt:2 ~held:[] limited} in
   check (list (pair int string)) "walk order and original candidate ordinals survive"
     [0,"missing.binding";1,"glm.first";2,"glm.last"]
     (List.map (fun (failure:Evidence.failure) -> failure.attempt,failure.runtime_id) evidence.failures);
@@ -43,10 +43,10 @@ let test_mixed_candidate_failures () =
 let test_earlier_terminal_and_repeated_runtime () =
   let first=observe 0 "same.runtime" overflow and last=observe 1 "same.runtime" limited in
   let evidence=decode {Evidence.failures=[first;last];
-    terminal=Evidence.observe_terminal ~runtime_id:"same.runtime" ~attempt:0 overflow} in
+    terminal=Evidence.observe_terminal ~runtime_id:"same.runtime" ~attempt:0 ~held:[] overflow} in
   check int "repeated runtime ids retain both independent attempts" 2 (List.length evidence.failures);
   match evidence.terminal with
-  | Evidence.Candidate_terminal {runtime_id;attempt;failure} ->
+  | Evidence.Candidate_terminal {runtime_id;attempt;failure;held=_} ->
     check string "terminal origin is the original candidate" "same.runtime" runtime_id;
     check int "terminal points at the earlier attempt, not the list tail" 0 attempt;
     check bool "terminal's own typed error is preserved" true
@@ -61,7 +61,7 @@ let test_successful_fallback_and_unobserved_terminal () =
   check bool "no terminal callback does not invent a failure origin" true
     (evidence.terminal=Evidence.Terminal_not_observed);
   let transformed=decode {evidence with terminal=Evidence.observe_terminal
-    ~runtime_id:"first.runtime" ~attempt:0 (Agent_core.Error.Internal "effect settlement unknown")} in
+    ~runtime_id:"first.runtime" ~attempt:0 ~held:[] (Agent_core.Error.Internal "effect settlement unknown")} in
   match transformed.terminal with
   | Evidence.Candidate_terminal {failure;_} ->
     check string "terminal observation need not equal the earlier provider answer"
@@ -93,7 +93,7 @@ let test_rate_limit_hint_survives_persisted_walk () =
   List.iter (fun (error, provider, retry_after, detail) ->
     let evidence = decode
       { Evidence.failures = [observe 0 "limited.runtime" error]
-      ; terminal = Evidence.observe_terminal ~runtime_id:"limited.runtime" ~attempt:0 error
+      ; terminal = Evidence.observe_terminal ~runtime_id:"limited.runtime" ~attempt:0 ~held:[] error
       } in
     let check_cause failure =
       match failure.Keeper_request_failure.cause with
@@ -126,7 +126,7 @@ let test_admission_wait_survives_persisted_walk () =
   let waited=observe 0 "queued.runtime" (timeout Llm_provider.Http_client.Queue)
   and slow=observe 1 "slow.runtime" (timeout Llm_provider.Http_client.First_token) in
   let evidence=decode {Evidence.failures=[waited;slow];
-    terminal=Evidence.observe_terminal ~runtime_id:"slow.runtime" ~attempt:1
+    terminal=Evidence.observe_terminal ~runtime_id:"slow.runtime" ~attempt:1 ~held:[]
       (timeout Llm_provider.Http_client.First_token)} in
   match evidence.failures with
   | [waited;slow] ->
@@ -146,7 +146,7 @@ let test_unopened_connection_survives_persisted_walk () =
   let unopened=observe 0 "unopened.runtime" refused
   and dropped=observe 1 "dropped.runtime" reset in
   let evidence=decode {Evidence.failures=[unopened;dropped];
-    terminal=Evidence.observe_terminal ~runtime_id:"dropped.runtime" ~attempt:1 reset} in
+    terminal=Evidence.observe_terminal ~runtime_id:"dropped.runtime" ~attempt:1 ~held:[] reset} in
   match evidence.failures with
   | [unopened;dropped] ->
     check bool "a connection that did not open reads back as not sent" true
@@ -167,6 +167,38 @@ let test_malformed_rate_limit_hint_is_refused () =
   expect_error (("retry_after",`Float infinity)::List.remove_assoc "retry_after" fields);
   expect_error (("retry_after",`Null)::fields)
 
+(* #57730: the candidates a walk left uncalled inside a stated wait are kept
+   in order with their times, through the stored and the presented form. A
+   stored candidate terminal without them is refused, not read as none. *)
+let test_held_candidates_survive_and_are_required () =
+  let held : Evidence.held list =
+    [ {Evidence.runtime_id="second.waits";until=1796628184.};
+      {Evidence.runtime_id="third.waits";until=1796915820.5} ] in
+  let evidence = {Evidence.failures=[observe 0 "first.runtime" refused; observe 1 "last.runtime" limited];
+    terminal=Evidence.observe_terminal ~runtime_id:"last.runtime" ~attempt:1 ~held limited} in
+  let held_of (decoded : Evidence.t) = match decoded.terminal with
+    | Evidence.Candidate_terminal {held;_} ->
+      List.map (fun (h : Evidence.held) -> h.runtime_id, h.until) held
+    | Evidence.Terminal_not_observed -> fail "the candidate terminal disappeared" in
+  let expected = List.map (fun (h : Evidence.held) -> h.runtime_id, h.until) held in
+  check (list (pair string (float 0.))) "stored form keeps walk order and times"
+    expected (held_of (decode evidence));
+  (match Evidence.of_observation_yojson (Evidence.to_observation_yojson evidence) with
+   | Ok decoded ->
+     check (list (pair string (float 0.))) "presented form keeps them too" expected (held_of decoded)
+   | Error error -> fail error);
+  let without_held = match Evidence.to_yojson evidence with
+    | `Assoc fields ->
+      (match List.assoc "terminal" fields with
+       | `Assoc terminal ->
+         `Assoc (("terminal",`Assoc (List.remove_assoc "held" terminal))
+                 ::List.remove_assoc "terminal" fields)
+       | _ -> fail "unexpected fixture shape")
+    | _ -> fail "unexpected fixture shape" in
+  match Evidence.of_yojson without_held with
+  | Error _ -> ()
+  | Ok _ -> fail "a candidate terminal without held was read as none held"
+
 let () = run "runtime walk receipt evidence" ["candidate facts",[
   test_case "preflight, unclassified request refusal and quota stay distinct" `Quick test_mixed_candidate_failures;
   test_case "earlier terminal origin and repeated runtime identities survive" `Quick test_earlier_terminal_and_repeated_runtime;
@@ -175,4 +207,5 @@ let () = run "runtime walk receipt evidence" ["candidate facts",[
   test_case "rate limit survives candidate and terminal persistence" `Quick test_rate_limit_hint_survives_persisted_walk;
   test_case "an admission wait and a provider deadline survive persistence apart" `Quick test_admission_wait_survives_persisted_walk;
   test_case "an unopened connection and a dropped transport survive persistence apart" `Quick test_unopened_connection_survives_persisted_walk;
-  test_case "malformed rate-limit hints are refused" `Quick test_malformed_rate_limit_hint_is_refused]]
+  test_case "malformed rate-limit hints are refused" `Quick test_malformed_rate_limit_hint_is_refused;
+  test_case "held candidates survive in order and are required" `Quick test_held_candidates_survive_and_are_required]]

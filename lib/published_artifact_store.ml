@@ -91,19 +91,6 @@ let read ~base_path ~id ~revision =
       let* content = read_revision_body ~base_path selected in
       Ok (artifact, selected, content))
 
-let latest_revisions ~base_path ~ids = protect (fun () ->
-  let* entries = directory_entries ~base_path in
-  let latest_of id =
-    if not (valid_id id) then Error (Invalid "invalid artifact id")
-    else match entries with
-      | None -> Error Missing
-      | Some _ -> protect (fun () ->
-        let* artifact = load ~base_path id in
-        match select_revision ~revision:None artifact with
-        | Some latest -> Ok latest
-        | None -> Error (Unavailable "empty revision history")) in
-  Ok (List.map (fun id -> id, latest_of id) ids))
-
 let exists ~base_path ~id =
   if not (valid_id id) then Ok false
   else
@@ -111,33 +98,6 @@ let exists ~base_path ~id =
     | Ok _ -> Ok true
     | Error Missing | Error (Invalid _) -> Ok false
     | Error (Unavailable _ | Conflict _ | Commit_uncertain _ as err) -> Error err
-
-let with_latest_locked ~base_path ~id ~expected_revision ~f =
-  if not (valid_id id) then Error (Invalid "invalid artifact id")
-  else if expected_revision <= 0 then Error (Invalid "expected revision must be positive")
-  else
-    let* canonical_lock = protect (fun () ->
-      let* entries = directory_entries ~base_path in
-      match entries with None -> Error Missing | Some _ -> Ok (lock_path ~base_path id)) in
-    match File_lock_eio.with_durable_lock_observed
-      ~lock_path:canonical_lock (fun () ->
-        (* The admitted lock scope protects cancellation until the callback
-           and release settle. Read, hash and callback work can be large, so
-           run the blocking portion outside the Eio scheduler. *)
-        Eio_guard.run_in_systhread ~label:"artifact-publication-checkpoint" (fun () ->
-          let* _, latest, content = read ~base_path ~id ~revision:None in
-          if latest.revision <> expected_revision then
-            Error (Conflict { expected = expected_revision; actual = latest.revision })
-          else Ok (f latest content))) with
-    | File_lock_eio.Lock_not_acquired error ->
-      Error (Unavailable (File_lock_eio.durable_lock_error_to_string error))
-    | File_lock_eio.Body_completed { value; release_error = None } -> value
-    | File_lock_eio.Body_completed { value; release_error = Some error } ->
-      (* The callback may have durably committed another store. A failed lock
-         release must not erase that result or authorize another attempt. *)
-      Log.Misc.error "artifact publication lock release: %s"
-        (File_lock_eio.durable_lock_error_to_string error);
-      value
 
 let catalog ~base_path = protect (fun () ->
   let* entries = directory_entries ~base_path in

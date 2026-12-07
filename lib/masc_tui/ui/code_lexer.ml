@@ -949,12 +949,6 @@ let rows_of_source ~language text =
   in
   rows_of_segments segs
 
-let row_has_assignment row =
-  List.exists
-    (fun (seg : segment) ->
-      equal_token_kind seg.kind Plain && String.contains seg.text '=')
-    row
-
 let style_of_token ~(theme : Theme.t) ~bg = function
   | Plain -> Style.make ~fg:(Color.of_rgb theme.text_primary) ~bg ()
   | Keyword -> Style.make ~fg:(Color.of_rgb theme.accent) ~bg ~attrs:Attr.bold ()

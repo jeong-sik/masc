@@ -369,14 +369,6 @@ let prompt_blocks_mode_rank = function
 let equal_prompt_blocks_mode a b =
   Int.equal (prompt_blocks_mode_rank a) (prompt_blocks_mode_rank b)
 
-let all_prompt_blocks_modes =
-  [
-    Prompt_mode_block_text;
-    Prompt_mode_block_diff;
-    Prompt_mode_system_prompt;
-    Prompt_mode_assembled;
-  ]
-
 let prompt_blocks_mode_label = function
   | Prompt_mode_block_text -> Say.make ~ko:"본문" ~en:"Block Text"
   | Prompt_mode_block_diff -> Say.make ~ko:"턴 비교 Diff" ~en:"Turn Diff"
@@ -1060,12 +1052,6 @@ let sync_prompt_diff_slot ks =
         None
   in
   { ks with prompt_diff; absent_prompt_diff_pair }
-
-let set_compare_turn_ref ~keeper compare_turn_ref t =
-  update_keeper ~keeper
-    (fun ks ->
-      sync_prompt_diff_slot { ks with compare_turn_ref; scroll_offset = 0 })
-    t
 
 let cycle_compare_turn ~keeper t =
   update_keeper ~keeper

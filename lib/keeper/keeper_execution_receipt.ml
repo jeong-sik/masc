@@ -735,6 +735,7 @@ type latest_receipt_summary =
   ; latest_terminal_reason_code : string
   ; latest_error_message : string option
   ; latest_ended_at : string
+  ; latest_runtime_lane : runtime_lane_observation
   }
 
 type latest_receipt_reading =
@@ -766,6 +767,7 @@ let latest_receipt_reading_of_json json =
                (Json_util.assoc_member_opt "error" json)
                (Json_util.assoc_string_opt "message")
          ; latest_ended_at
+         ; latest_runtime_lane = runtime_lane_observation_of_receipt_json json
          })
 ;;
 

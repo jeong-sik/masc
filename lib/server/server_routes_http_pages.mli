@@ -35,8 +35,7 @@
       {!dashboard_index_cache_control},
       {!favicon_svg}).
     - {b Server-state helpers}
-      ({!get_server_state_result},
-      {!server_state_error_json}).
+      ({!get_server_state_result}).
     - {b Misc} ({!serve_favicon}).
 
     Internal helpers stay private at this boundary
@@ -134,11 +133,6 @@ val get_server_state_result :
     has been wired, [Error "server state not initialized"]
     otherwise.  Used by every handler that needs the
     runtime state to satisfy the request. *)
-
-val server_state_error_json : string -> string
-(** Serialises a single-field error JSON
-    ([\{ "error": "…" \}]) used by handlers that surface
-    a 503 / 500 with a textual reason. *)
 
 (** {1 Misc} *)
 

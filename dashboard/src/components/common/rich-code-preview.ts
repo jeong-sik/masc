@@ -74,10 +74,6 @@ export const PELE_FENCE_TAGS: ReadonlySet<string> = new Set([
 
 const ALPHATEX_FENCE_TAGS: ReadonlySet<string> = new Set(['alphatex', 'atex'])
 
-export function isPeleFenceLang(tag: string): boolean {
-  return PELE_FENCE_TAGS.has(tag.trim().toLowerCase())
-}
-
 export function richCodeKind(tag: string): RichCodeKind | null {
   const lower = tag.trim().toLowerCase()
   if (PELE_FENCE_TAGS.has(lower)) return 'diagram'

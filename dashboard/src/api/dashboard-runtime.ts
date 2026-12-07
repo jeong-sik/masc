@@ -9,7 +9,6 @@ import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '.
 import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString, asStringArray } from '../components/common/normalize'
 import { decodeCachedInput, type CachedInputMetric } from '../lib/cached-input'
 import type { RuntimeDefaultsResponse } from './schemas/runtime-defaults'
-import type { RuntimeResolvedResponse } from './schemas/runtime-resolved'
 import type { KeeperRuntimeAssignmentRevision } from '../types'
 
 export interface DashboardRuntimeParameterPolicy {
@@ -2397,18 +2396,6 @@ export async function fetchRuntimeDefaults(
   const raw = await get<unknown>('/api/v1/dashboard/runtime-defaults', { signal: opts?.signal })
   const { parseRuntimeDefaultsResponse } = await import('./schemas/runtime-defaults')
   return parseRuntimeDefaultsResponse(raw)
-}
-
-// Single resolved-runtime document (bugs #14/#15/#36): effective max-context
-// + source per runtime, configured lanes, and the full keeper fleet joined
-// against [runtime.assignments] with the [runtime].default rider made
-// explicit. Public read, same posture as fetchRuntimeDefaults.
-export async function fetchRuntimeResolved(
-  opts?: AbortableRequestOptions,
-): Promise<RuntimeResolvedResponse> {
-  const raw = await get<unknown>('/api/v1/runtime/resolved', { signal: opts?.signal })
-  const { parseRuntimeResolvedResponse } = await import('./schemas/runtime-resolved')
-  return parseRuntimeResolvedResponse(raw)
 }
 
 export interface RuntimeTomlCurrentSource {

@@ -47,9 +47,6 @@ type make_record =
   | Record_made
   | Record_existing
 
-val equal_make_record : make_record -> make_record -> bool
-val make_record_to_string : make_record -> string
-
 type made_keeper = {
   keeper_id : string;
   record : make_record;
@@ -58,9 +55,6 @@ type made_keeper = {
 type assign_record =
   | Record_assigned
   | Record_assign_existing
-
-val equal_assign_record : assign_record -> assign_record -> bool
-val assign_record_to_string : assign_record -> string
 
 type assigned_keeper = {
   keeper_id : string;
@@ -71,9 +65,6 @@ type assigned_keeper = {
 type conversation_deletion =
   | Deletion_kept
   | Deletion_failed
-
-val equal_conversation_deletion :
-  conversation_deletion -> conversation_deletion -> bool
 
 type conversation_summary = {
   conversation_id : string;
@@ -92,8 +83,6 @@ type turn_failure =
   | Failure_no_answer
   | Failure_unrecognised of string
 
-val equal_turn_failure : turn_failure -> turn_failure -> bool
-val turn_failure_to_string : turn_failure -> string
 val turn_failure_say : turn_failure -> Say.t
 
 type turn_outcome =
@@ -148,8 +137,6 @@ type vendor_copy_state =
   | Vendor_copy_none
   | Vendor_copy_may_remain
 
-val equal_vendor_copy_state : vendor_copy_state -> vendor_copy_state -> bool
-val vendor_copy_state_to_string : vendor_copy_state -> string
 val vendor_copy_outcome_say : vendor_copy_state -> Say.t
 
 type deleted_conversation = {

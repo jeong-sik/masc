@@ -6,12 +6,15 @@ type failure =
   ; api_candidate_fault : Llm_provider.Candidate_fault.t option
   }
 
+type held = { runtime_id : string; until : float }
+
 type terminal =
   | Terminal_not_observed
   | Candidate_terminal of
       { runtime_id : string
       ; attempt : int
       ; failure : Keeper_request_failure.t
+      ; held : held list
       }
 
 type t = { failures : failure list; terminal : terminal }
@@ -28,8 +31,8 @@ let observe_failure ~runtime_id ~attempt ~dispatch error =
   {attempt;runtime_id;dispatch;failure=Keeper_request_failure.of_core_error error;
    api_candidate_fault}
 
-let observe_terminal ~runtime_id ~attempt error =
-  Candidate_terminal {runtime_id;attempt;failure=Keeper_request_failure.of_core_error error}
+let observe_terminal ~runtime_id ~attempt ~held error =
+  Candidate_terminal {runtime_id;attempt;failure=Keeper_request_failure.of_core_error error;held}
 
 module Fault = Llm_provider.Candidate_fault
 
@@ -80,11 +83,18 @@ let failure_fields (value : failure) =
 
 let failure_to_json value = `Assoc (failure_fields value)
 
+let held_to_json ({runtime_id;until} : held) =
+  `Assoc ["runtime_id",`String runtime_id;"until",`Float until]
+
+let candidate_terminal_fields ~runtime_id ~attempt ~failure ~held =
+  ["kind",`String "candidate";"runtime_id",`String runtime_id;
+   "attempt",`Int attempt;"failure",Keeper_request_failure.to_yojson failure;
+   "held",`List (List.map held_to_json held)]
+
 let terminal_to_json = function
   | Terminal_not_observed -> `Assoc ["kind",`String "not_observed"]
-  | Candidate_terminal {runtime_id;attempt;failure} ->
-    `Assoc ["kind",`String "candidate";"runtime_id",`String runtime_id;
-      "attempt",`Int attempt;"failure",Keeper_request_failure.to_yojson failure]
+  | Candidate_terminal {runtime_id;attempt;failure;held} ->
+    `Assoc (candidate_terminal_fields ~runtime_id ~attempt ~failure ~held)
 
 let to_yojson {failures;terminal} =
   `Assoc ["failures",`List (List.map failure_to_json failures);"terminal",terminal_to_json terminal]
@@ -95,10 +105,9 @@ let to_observation_yojson {failures;terminal} =
       ::failure_fields value) in
   let terminal_json = match terminal with
     | Terminal_not_observed -> terminal_to_json terminal
-    | Candidate_terminal {runtime_id;attempt;failure} ->
-      `Assoc ["kind",`String "candidate";"runtime_id",`String runtime_id;
-        "attempt",`Int attempt;"failure",Keeper_request_failure.to_yojson failure;
-        "summary",`String (Keeper_request_failure.summary failure)] in
+    | Candidate_terminal {runtime_id;attempt;failure;held} ->
+      `Assoc (candidate_terminal_fields ~runtime_id ~attempt ~failure ~held
+        @ ["summary",`String (Keeper_request_failure.summary failure)]) in
   `Assoc ["failures",`List (List.map failure_json failures);"terminal",terminal_json]
 
 open Result.Syntax
@@ -160,6 +169,24 @@ let failure_of_json json =
       Result.map Option.some (fault_of_json json) in
   Ok {attempt;runtime_id;dispatch;failure;api_candidate_fault}
 
+let held_of_json json =
+  let* fields=object_fields json in
+  let* ()=exact_fields ["runtime_id";"until"] fields in
+  let* runtime_id=string_field "runtime_id" fields in
+  match List.assoc "until" fields with
+  | `Float until when Float.is_finite until -> Ok {runtime_id;until}
+  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+    Error "runtime walk held until must be a finite float"
+
+let held_list_of_json fields = match List.assoc "held" fields with
+  | `List values ->
+    let rec read acc = function
+      | [] -> Ok (List.rev acc)
+      | value::rest -> let* value=held_of_json value in read (value::acc) rest in
+    read [] values
+  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
+    Error "runtime walk held must be a list"
+
 let terminal_of_json json =
   let* fields=object_fields json in
   let* kind=string_field "kind" fields in
@@ -167,11 +194,12 @@ let terminal_of_json json =
   | "not_observed" ->
     let* ()=exact_fields ["kind"] fields in Ok Terminal_not_observed
   | "candidate" ->
-    let* ()=exact_fields ["kind";"runtime_id";"attempt";"failure"] fields in
+    let* ()=exact_fields ["kind";"runtime_id";"attempt";"failure";"held"] fields in
     let* runtime_id=string_field "runtime_id" fields in
     let* attempt=ordinal fields in
     let* failure=Keeper_request_failure.of_yojson (List.assoc "failure" fields) in
-    Ok (Candidate_terminal {runtime_id;attempt;failure})
+    let* held=held_list_of_json fields in
+    Ok (Candidate_terminal {runtime_id;attempt;failure;held})
   | _ -> Error "unknown runtime walk terminal kind"
 
 let decode_with ~failure_decoder ~terminal_decoder json =
@@ -210,7 +238,7 @@ let observation_terminal_of_json json =
   match kind with
   | "not_observed" -> terminal_of_json json
   | "candidate" ->
-    let* ()=exact_fields ["kind";"runtime_id";"attempt";"failure";"summary"] fields in
+    let* ()=exact_fields ["kind";"runtime_id";"attempt";"failure";"held";"summary"] fields in
     let* summary=string_field "summary" fields in
     let* terminal=terminal_of_json (`Assoc (List.remove_assoc "summary" fields)) in
     (match terminal with

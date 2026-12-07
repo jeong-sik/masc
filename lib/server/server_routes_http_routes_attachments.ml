@@ -1664,27 +1664,6 @@ let serve_get_subpath ~may_read ~extra_headers ~base_path request reqd =
   serve_get_subpath_with_runner ~may_read ~extra_headers ~base_path request reqd
 ;;
 
-(* The stored bytes as they are: no thumbnail, poster or format change. *)
-let stored_query =
-  { download = false
-  ; poster = false
-  ; target_format = Attachment_store.Native_format
-  ; max_px = None
-  }
-;;
-
-let serve_stored ~delivery ~store ~meta request reqd =
-  serve_loaded_meta
-    ~delivery
-    ~may_read:(fun _ _ -> true)
-    ~extra_headers:[]
-    ~store
-    ~meta
-    ~query:stored_query
-    request
-    reqd
-;;
-
 let handle_get_subpath state request reqd =
   let base_path = (Mcp_server.workspace_config state).base_path in
   Server_auth_gate_wrappers.with_human_member

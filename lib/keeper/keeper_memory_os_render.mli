@@ -129,8 +129,9 @@ type resolved_fragment
 val resolve_fragment : string -> resolved_fragment
 
 (** What the reading found: the effective template, or why it could not be
-    read. Two readings with the same identity render the same text for the
-    same values. *)
+    read. Two readings of one fragment with the same identity render the same
+    text for the same values and required variables. The key is not part of
+    the identity. *)
 val fragment_identity : resolved_fragment -> string
 
 (** The line for these values: [Ok] with the rendered text, or [Error] with

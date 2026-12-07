@@ -7515,13 +7515,14 @@ let shared_account_refusal provider =
 let unexpected_candidate id = Alcotest.failf "unexpected candidate %s" id
 
 (* The candidates the walk called, in order, and what the walk returned. *)
-let recorded_walk ?allow_retry ?retry_deferral outcomes ids =
+let recorded_walk ?allow_retry ?retry_deferral ?on_lane_terminal_error outcomes ids =
   let attempts = ref [] in
   let result =
     Driver.For_testing.attempt_runtime_candidates
       ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
       ?allow_retry
       ?retry_deferral
+      ?on_lane_terminal_error
       ~runtime_id:"quota_lane"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -7621,6 +7622,60 @@ let test_a_walk_ends_on_the_last_candidate_it_can_call () =
     | Error error ->
       Alcotest.failf "the walk ended on another error: %s" (Agent_core.Error.to_string error)
     | Ok () -> Alcotest.fail "no candidate answered")
+;;
+
+let held_runtime_ids (terminal : Driver.lane_terminal_error) =
+  List.map (fun (held : Keeper_runtime_walk_evidence.held) -> held.runtime_id) terminal.held
+;;
+
+(* #57730: the lane's terminal names the candidates K5 left uncalled and the
+   time each waits for, so the turn's receipt says why the walk stopped
+   before them. Before, only a log line without the Keeper's name said so. *)
+let test_a_walk_that_ends_with_candidates_waiting_names_them_and_their_times () =
+  with_quota_lane_rests_reset (fun () ->
+    let terminal = ref None in
+    let before = Unix.gettimeofday () in
+    let attempts, (_ : (unit, Agent_core.Error.t) result) =
+      recorded_walk
+        ~on_lane_terminal_error:(fun lane_terminal -> terminal := Some lane_terminal)
+        (function
+          | "shared_a.test_model" -> Error (shared_account_refusal "shared_a")
+          | "other.test_model" -> Error (retryable_network_error "other dropped the connection")
+          | id -> unexpected_candidate id)
+        [ "shared_a.test_model"; "shared_b.test_model"; "other.test_model" ]
+    in
+    Alcotest.(check (list string)) "the sibling the refusal dated is not called"
+      [ "shared_a.test_model"; "other.test_model" ] attempts;
+    match !terminal with
+    | None -> Alcotest.fail "the walk reported no terminal"
+    | Some (terminal : Driver.lane_terminal_error) ->
+      Alcotest.(check string) "the walk ends on the candidate that just failed"
+        "other.test_model" terminal.origin_runtime_id;
+      Alcotest.(check (list string)) "the uncalled sibling is named"
+        [ "shared_b.test_model" ] (held_runtime_ids terminal);
+      Alcotest.(check bool) "with the reset the refusal stated, 300 s on" true
+        (List.for_all
+           (fun (held : Keeper_runtime_walk_evidence.held) -> held.until >= before +. 300.)
+           terminal.held))
+;;
+
+let test_a_walk_that_ends_on_its_last_candidate_names_none_waiting () =
+  with_quota_lane_rests_reset (fun () ->
+    let terminal = ref None in
+    let (_ : string list), (_ : (unit, Agent_core.Error.t) result) =
+      recorded_walk
+        ~on_lane_terminal_error:(fun lane_terminal -> terminal := Some lane_terminal)
+        (function
+          | "shared_a.test_model" | "other.test_model" ->
+            Error (retryable_network_error "dropped the connection")
+          | id -> unexpected_candidate id)
+        [ "shared_a.test_model"; "other.test_model" ]
+    in
+    match !terminal with
+    | None -> Alcotest.fail "the walk reported no terminal"
+    | Some (terminal : Driver.lane_terminal_error) ->
+      Alcotest.(check (list string)) "no candidate is left waiting" []
+        (held_runtime_ids terminal))
 ;;
 
 (* The turn's outcome follows the candidate the walk called. Before, the walk
@@ -9591,6 +9646,10 @@ let () =
             `Quick test_a_walk_leaves_a_candidate_uncalled_inside_its_stated_retry_after;
           Alcotest.test_case "a walk ends on the last candidate it can call" `Quick
             test_a_walk_ends_on_the_last_candidate_it_can_call;
+          Alcotest.test_case "a walk that ends with candidates waiting names them and their times"
+            `Quick test_a_walk_that_ends_with_candidates_waiting_names_them_and_their_times;
+          Alcotest.test_case "a walk that ends on its last candidate names none waiting" `Quick
+            test_a_walk_that_ends_on_its_last_candidate_names_none_waiting;
           Alcotest.test_case "a walk that ends on a rate limit is a failure though a sibling waits"
             `Quick test_a_walk_that_ends_on_a_rate_limit_is_a_failure_though_a_sibling_waits;
           Alcotest.test_case "an overflow outranks the failure a shortened walk ends on" `Quick

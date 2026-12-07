@@ -98,6 +98,12 @@ type lane_terminal_error =
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; last_composed_request : composed_request
     (** What [origin_attempt] composed last, read when that attempt ended. *)
+  ; held : Keeper_runtime_walk_evidence.held list
+    (** The candidates the walk ended without calling, each inside the time
+        its provider stated (RFC-provider-path-rest 6.1, K5), in walk order.
+        They follow the last candidate the walk called, which is
+        [origin_runtime_id] unless an earlier context overflow outranked that
+        candidate's error. Empty when the walk ended for another reason. *)
   }
 
 val deferred_runtime_ids : deferred_runtime_lane -> string list

@@ -16,7 +16,7 @@
  * - A page reload drops it all.
  */
 
-import { signal, type ReadonlySignal } from '@preact/signals-react'
+import { signal } from '@preact/signals-react'
 import { sessionEpoch } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import type { CuratorRefresh, OverrideApplied, PromptOverrideRequest } from './prompts-wire'
@@ -77,8 +77,6 @@ sessionEpoch.subscribe(epoch => {
   }
   edits.value = emptyEdits(epoch)
 })
-
-export const promptEdits: ReadonlySignal<PromptEdits> = edits
 
 /** The edits of `epoch`, or none when the session moved on. */
 export function promptEditsFor(epoch: number): PromptEdits {

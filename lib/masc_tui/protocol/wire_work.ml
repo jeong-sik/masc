@@ -1002,18 +1002,6 @@ type task_transition_action =
   | Task_release
   | Task_submit_for_verification
 
-let equal_task_transition_action a b =
-  match (a, b) with
-  | Task_claim, Task_claim
-  | Task_start, Task_start
-  | Task_release, Task_release
-  | Task_submit_for_verification, Task_submit_for_verification ->
-      true
-  | ( (Task_claim | Task_start | Task_release | Task_submit_for_verification)
-    , (Task_claim | Task_start | Task_release | Task_submit_for_verification) )
-    ->
-      false
-
 let task_transition_action_to_string = function
   | Task_claim -> "claim"
   | Task_start -> "start"
@@ -2939,17 +2927,6 @@ let gate_mode_to_string = function
   | Gate_auto_judge -> "auto_judge"
   | Gate_always_allow -> "always_allow"
 
-let equal_gate_mode a b =
-  match (a, b) with
-  | Gate_manual, Gate_manual
-  | Gate_auto_judge, Gate_auto_judge
-  | Gate_always_allow, Gate_always_allow ->
-      true
-  | Gate_manual, (Gate_auto_judge | Gate_always_allow)
-  | Gate_auto_judge, (Gate_manual | Gate_always_allow)
-  | Gate_always_allow, (Gate_manual | Gate_auto_judge) ->
-      false
-
 type gate_mode_status = {
   mode : gate_mode;
   configured : bool;
@@ -3331,11 +3308,6 @@ let keeper_tool_approval_mode_of_string raw =
 let keeper_tool_approval_mode_to_string = function
   | Approval_auto -> "auto"
   | Approval_yolo -> "yolo"
-
-let equal_keeper_tool_approval_mode a b =
-  match (a, b) with
-  | Approval_auto, Approval_auto | Approval_yolo, Approval_yolo -> true
-  | Approval_auto, Approval_yolo | Approval_yolo, Approval_auto -> false
 
 type tool_approval_modes_snapshot = {
   overrides : (string * keeper_tool_approval_mode) list;

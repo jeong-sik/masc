@@ -51,38 +51,6 @@ export function readCandleObservation(value: unknown): CandleReading {
   }
 }
 
-/** Undefined is malformed/missing; null is the server's explicit absent balance. */
-export function readCandleBalance(value: unknown): string | null | undefined {
-  return value === null ? null : isCandleAmount(value) ? value : undefined
-}
-
 export function readCandleAccountRevision(value: unknown): string | null | undefined {
   return value === null ? null : isCandleAccountRevision(value) ? value : undefined
-}
-
-function candleRosterAgrees(reading: CandleObservation, rows: unknown): boolean {
-  if (!Array.isArray(rows)) return false
-  // for-of visits sparse entries as undefined; every would skip missing rows.
-  for (const row of rows) {
-    if (!isRecord(row) || !Object.hasOwn(row, 'candle_balance_milli')) return false
-    const balance = readCandleBalance(row.candle_balance_milli)
-    if (reading.status === 'ready' ? typeof balance !== 'string' : balance !== null) return false
-  }
-  return true
-}
-
-/** Validate the summary and every balance from the same server observation. */
-export function readCandleRosterObservation(value: unknown, rows: unknown): CandleReading {
-  const reading = readCandleObservation(value)
-  if (reading.status === 'unavailable') return reading
-  if (!candleRosterAgrees(reading, rows)) {
-    return Object.freeze({ status: 'unavailable', reason: 'Candle row balances disagree with the envelope observation' })
-  }
-  return reading
-}
-
-/** Decimal placement only; money never passes through a JavaScript number. */
-export function candleAmountText(milli: string): string {
-  const padded = milli.padStart(4, '0')
-  return `${padded.slice(0, -3)}.${padded.slice(-3)}`
 }

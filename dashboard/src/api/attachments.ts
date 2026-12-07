@@ -139,10 +139,6 @@ export function documentFormatOfFilename(filename: string | null | undefined): D
   return DOCUMENT_EXT_TO_FORMAT[lower.slice(dot)] ?? null
 }
 
-export function isDocumentAttachment(att: Pick<AttachmentRef, 'kind' | 'mime_type'>): boolean {
-  return att.kind === 'document' && documentFormatOfMime(att.mime_type) !== null
-}
-
 export type AttachmentOrigin =
   | 'user_upload'
   | 'tool_capture'

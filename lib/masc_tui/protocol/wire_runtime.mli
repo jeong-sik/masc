@@ -73,7 +73,6 @@ val skill_editor_save_path : string
 val skill_editor_delete_path : string
 val skills_refresh_path : string
 val async_requests_path : string
-val async_request_status_path : submitted_by:string -> request_id:string -> string
 val prompts_path : string
 val presets_path : string
 val preset_show_path : name:string -> string
@@ -1231,9 +1230,7 @@ type lane_kind =
   | Lane_failover
   | Lane_exact_output
 
-val equal_lane_kind : lane_kind -> lane_kind -> bool
 val lane_kind_of_string : string -> lane_kind option
-val lane_kind_to_string : lane_kind -> string
 val known_exact_lane_ids : string list
 val is_known_exact_lane_id : string -> bool
 val is_lowercase_sha256_hex : string -> bool

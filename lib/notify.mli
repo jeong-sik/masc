@@ -42,7 +42,5 @@ val sanitize_token : string -> string
 val token_value : string option -> string
 val is_truthy : string -> bool
 val escape_shell : string -> string
-val escape_applescript : string -> string
 val render_focus_template : string -> focus_payload -> string
 val agent_emoji : string -> string
-val register_agent_emoji : string -> string -> unit

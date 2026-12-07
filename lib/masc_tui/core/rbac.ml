@@ -122,11 +122,6 @@ let binding_kind_of_string raw =
            "unknown binding.kind %S (expected session, pat, or service_credential)"
            other)
 
-let binding_kind_to_string = function
-  | Session -> "session"
-  | Pat -> "pat"
-  | Service_credential -> "service_credential"
-
 let admin_session =
   Signed_in
     {

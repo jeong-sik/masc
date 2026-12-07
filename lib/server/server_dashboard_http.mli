@@ -73,11 +73,8 @@ val board_memory_cache_key :
 
 val dashboard_gate_http_payload :
   Httpun.Request.t -> base_path:string -> Dashboard_cache.cached_payload
-(** Pre-encoded cached payload variant of {!dashboard_gate_http_json} so HTTP
+(** Pre-encoded cached Gate snapshot payload so HTTP
     reads reuse prepared zstd/gzip bytes and weak ETags. *)
-
-val dashboard_gate_http_json :
-  Httpun.Request.t -> base_path:string -> Yojson.Safe.t
 
 val invalidate_gate_snapshots : base_path:string -> unit
 (** Drop every cached Gate snapshot of [base_path], whatever its limit,
@@ -155,9 +152,6 @@ val install_goal_projection_observer : unit -> unit
 (** After Goal rows, audit events, the verification ledger or the measurement
     store commit: drop the workspace's planning projection, then announce
     {!Goal_projection_broadcast.changed_event} to its observers. *)
-
-val dashboard_goals_tree_http_json :
-  config:Workspace.config -> Yojson.Safe.t
 
 val direct_pulse_goals_payload : scope:Mcp_server.workspace_scope -> accept_encoding:string option ->
   (Yojson.Safe.t * string * (string * string) list, Yojson.Safe.t) result

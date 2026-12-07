@@ -531,7 +531,6 @@ val sidebar_viewport_start_for :
 val sidebar_has_below_overflow : inner_h:int -> start:int -> bool
 val sidebar_has_below_overflow_for :
   rows:sidebar_row list -> inner_h:int -> start:int -> bool
-val sidebar_visible_data_rows : inner_h:int -> start:int -> int
 val sidebar_visible_data_rows_for :
   rows:sidebar_row list -> inner_h:int -> start:int -> int
 val sidebar_hidden_below_sections : inner_h:int -> start:int -> Nav.menu_section list

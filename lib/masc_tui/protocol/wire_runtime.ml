@@ -108,12 +108,6 @@ let skill_editor_save_path = "/api/v1/skills/editor/save"
 let skill_editor_delete_path = "/api/v1/skills/editor"
 let skills_refresh_path = "/api/v1/skills/refresh"
 let async_requests_path = "/api/v1/async-requests"
-
-let async_request_status_path ~submitted_by ~request_id =
-  Printf.sprintf "/api/v1/async-requests/status?submitted_by=%s&request_id=%s"
-    (percent_encode (String.trim submitted_by))
-    (percent_encode (String.trim request_id))
-
 let prompts_path = "/api/v1/prompts"
 let presets_path = "/api/v1/presets"
 
@@ -4647,20 +4641,11 @@ type lane_kind =
   | Lane_failover
   | Lane_exact_output
 
-let equal_lane_kind a b =
-  match a, b with
-  | Lane_failover, Lane_failover | Lane_exact_output, Lane_exact_output -> true
-  | Lane_failover, Lane_exact_output | Lane_exact_output, Lane_failover -> false
-
 let lane_kind_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
   | "failover" -> Some Lane_failover
   | "exact_output" -> Some Lane_exact_output
   | _ -> None
-
-let lane_kind_to_string = function
-  | Lane_failover -> "failover"
-  | Lane_exact_output -> "exact_output"
 
 let known_exact_lane_ids =
   [

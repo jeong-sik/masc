@@ -45,7 +45,6 @@ val mark_all_read : t -> t
 
 val visible_entries : t -> Health.incident list
 val selected_entry : t -> Health.incident option
-val find_by_id : int -> t -> Health.incident option
 
 val move_selection : ?viewport_rows:int -> delta:int -> t -> t
 val move_detail_scroll : max_scroll:int -> delta:int -> t -> t

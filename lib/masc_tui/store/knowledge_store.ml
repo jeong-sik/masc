@@ -613,13 +613,6 @@ let memory_view_mode_rank = function
 let equal_memory_view_mode a b =
   Int.equal (memory_view_mode_rank a) (memory_view_mode_rank b)
 
-let memory_facts_sort_rank = function
-  | Sort_recency -> 0
-  | Sort_retrieved -> 1
-
-let equal_memory_facts_sort a b =
-  Int.equal (memory_facts_sort_rank a) (memory_facts_sort_rank b)
-
 let memory_diagram_kind_rank = function
   | Diagram_pele_card -> 0
   | Diagram_formation_tree -> 1

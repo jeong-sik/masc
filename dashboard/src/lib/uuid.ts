@@ -32,13 +32,6 @@ export function isUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_RE.test(value)
 }
 
-export function uuidVersion(value: string): number {
-  if (!isUuid(value)) {
-    throw new TypeError('Invalid UUID')
-  }
-  return parseInt(value[14]!, 16)
-}
-
 function formatUuid(bytes: Uint8Array): string {
   const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`

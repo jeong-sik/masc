@@ -563,11 +563,6 @@ let classify_embedded_json ?http_status ?retry_after (text : string)
     text
 ;;
 
-let is_non_overflow_http_refusal_status = function
-  | 401 | 402 | 403 | 413 | 429 -> true
-  | status -> Option.is_some (server_status_class_of_code status)
-;;
-
 let http_status_of_machine_tokens = Provider_wire_boundary.http_status_of_machine_tokens
 
 let classify_machine_tokens ?http_status ?retry_after (text : string)

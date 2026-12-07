@@ -612,7 +612,6 @@ type world_edge_kind =
 
 val equal_world_edge_kind : world_edge_kind -> world_edge_kind -> bool
 val world_edge_kind_of_string : string -> world_edge_kind option
-val world_edge_kind_to_string : world_edge_kind -> string
 
 type world_memory_edge = {
   from_fact_id : string;

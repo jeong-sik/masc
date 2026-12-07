@@ -63,10 +63,6 @@ export function unixSecondsToDate(ts: number): Date {
   return new Date(ts * 1000)
 }
 
-export function formatRelativeAgeMs(ageMs: number): string {
-  return formatRelativeSec(Math.max(0, Math.round(ageMs / 1000)))
-}
-
 const MS_PER_DAY = SECONDS_PER_DAY * 1000
 const RECENT_SECONDS = 45
 const CALENDAR_DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
@@ -275,19 +271,6 @@ export function formatTimeAgo(ts: string | number): string {
   return formatRelativeSec(Math.max(0, Math.floor((now - then) / 1000)))
 }
 
-/** Relative time until a FUTURE timestamp — "1시간 후", "3분 후". Mirror of
- *  {@link formatTimeAgo}; an already-past instant clamps to 0 ("지금"). Use this
- *  (not formatTimeAgo) for future instants — formatTimeAgo floors the future to
- *  0 and renders "지금", which is wrong for a not-yet-elapsed deadline. */
-export function formatTimeUntil(ts: string | number): string {
-  const now = Date.now()
-  const then =
-    typeof ts === 'number'
-      ? normalizeTimestampMs(ts)
-      : new Date(ts).getTime()
-  return formatRelativeUntilSec(Math.max(0, Math.floor((then - now) / 1000)))
-}
-
 /** Format any date value (ISO string, unix seconds, or null) as Korean localized datetime.
  *  Returns '--' for null/empty, raw value for invalid dates. */
 export function formatDateTimeKo(value: string | number | null): string {
@@ -327,18 +310,6 @@ export function formatTimeHms(tsUnixSec: number): string {
   return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`
 }
 
-/** Format ISO timestamp as English relative time — "just now", "5m ago", "2h ago". */
-export function formatTimeAgoEn(iso: string): string {
-  if (!iso.trim()) return 'unknown'
-  if (iso === 'never') return 'never'
-  const diff = (Date.now() - new Date(iso).getTime()) / 1000
-  if (Number.isNaN(diff)) return 'unknown'
-  if (diff < SECONDS_PER_MINUTE) return 'just now'
-  if (diff < SECONDS_PER_HOUR) return `${Math.floor(diff / SECONDS_PER_MINUTE)}m ago`
-  if (diff < SECONDS_PER_DAY) return `${Math.floor(diff / SECONDS_PER_HOUR)}h ago`
-  return `${Math.floor(diff / SECONDS_PER_DAY)}d ago`
-}
-
 export function formatTimeHmMs(tsMs: number, fallback = '--:--'): string {
   if (!Number.isFinite(tsMs)) return fallback
   const d = new Date(tsMs)
@@ -352,23 +323,4 @@ export function formatTimeHmMs(tsMs: number, fallback = '--:--'): string {
 export function formatDelta(delta: number, decimals = 4): string {
   const sign = delta >= 0 ? '+' : ''
   return `${sign}${delta.toFixed(decimals)}`
-}
-
-/**
- * Coerce a Unix timestamp into milliseconds, accepting either seconds or
- * milliseconds depending on magnitude.
- *
- * Backend producers emit timestamps in both units — anchored threads and
- * activity events use milliseconds, runtime hops and decision logs use
- * seconds. Any value larger than `1e12` is treated as already-millis;
- * anything smaller is multiplied by 1000. `null` / `NaN` / non-finite
- * inputs return `NaN` so callers can branch on `Number.isFinite` once.
- *
- * Three IDE trace bridges (`decision-log-trace-bridge`,
- * `runtime-hop-trace-bridge`, `ide-conversation-rail`) shipped this
- * exact body file-internal before centralising here.
- */
-export function unixishToMs(ts: number | null | undefined): number {
-  if (ts === null || ts === undefined || !Number.isFinite(ts)) return Number.NaN
-  return ts > 1_000_000_000_000 ? ts : ts * 1000
 }

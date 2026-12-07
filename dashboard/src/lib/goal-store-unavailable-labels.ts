@@ -4,7 +4,6 @@
 // branch on the rendered text.
 
 import type {
-  GoalStoreMirror,
   GoalStoreResetStep,
   GoalStoreUnavailable,
   GoalStoreUnavailableReason,
@@ -46,27 +45,6 @@ export function goalStoreReasonLabel(reason: GoalStoreUnavailableReason, field: 
         : `이 빌드의 goal 스키마가 파일을 거절했습니다 (위치: ${goalStoreLocationLabel(field)})`
     default: {
       const unhandled: never = reason
-      return unhandled
-    }
-  }
-}
-
-export function goalStoreMirrorLabel(mirror: GoalStoreMirror): string {
-  switch (mirror.status) {
-    case 'mirror_absent':
-      return '.last-good 미러 없음'
-    case 'mirror_unreadable':
-      return '.last-good 미러를 읽을 수 없음'
-    case 'mirror_nonregular':
-      return '.last-good 미러가 일반 파일이 아님'
-    case 'mirror_decodes':
-      return mirror.goalCount === null
-        ? '.last-good 미러는 읽힘 (서빙하지 않음)'
-        : `.last-good 미러는 읽힘 · goal ${mirror.goalCount}개 (서빙하지 않음)`
-    case 'mirror_rejected':
-      return '.last-good 미러도 거절됨'
-    default: {
-      const unhandled: never = mirror.status
       return unhandled
     }
   }

@@ -654,20 +654,6 @@ export interface DashboardGoalsTreeResponse {
   task_identity_observation?: { readonly ids: readonly string[]; readonly complete: boolean }
 }
 
-export interface GoalDetailKeeper {
-  name: string
-  current_task_id: string | null
-  sandbox_profile: string
-  network_mode: string
-  runtime_id: string
-  runtime_outcome: string | null
-  latest_execution_outcome: string | null
-  latest_execution_at: string | null
-  latest_receipt: Record<string, unknown> | null
-  runtime_trust: GoalKeeperTrustSummary | null
-  latest_causal_event: GoalKeeperTrustLatestEvent | null
-}
-
 export interface GoalDetailTimelineEvent {
   ts: string
   kind: string
@@ -676,17 +662,6 @@ export interface GoalDetailTimelineEvent {
   summary: string
   severity: 'ok' | 'warn' | 'bad' | string
 }
-
-export interface DashboardGoalDetailResponse {
-  generated_at?: string
-  goal: GoalTreeNode
-  linked_tasks: GoalTreeTask[]
-  linked_keepers: GoalDetailKeeper[]
-  approvals: Array<Record<string, unknown>>
-  execution_receipts: Array<Record<string, unknown>>
-  timeline: GoalDetailTimelineEvent[]
-}
-
 
 export interface ServerStatus {
   workspace_root?: string

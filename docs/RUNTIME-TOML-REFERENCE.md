@@ -125,8 +125,18 @@ of the Keeper name>`, a `0700` folder every ACP driver of that Keeper shares.
 `<config-dir>` is `$XDG_CONFIG_HOME/masc`, or `$HOME/.config/masc` when
 `XDG_CONFIG_HOME` is not an absolute path, so the base path, with its
 `.masc/auth`, is neither that folder nor a folder above it. A Codex Keeper with no host tree runs in the same
-place under `codex-workspaces`. When that config directory is inside the base
-path (a base path of `$HOME`), these Keepers do not start; set
+place under `codex-workspaces`. Every Codex Keeper, with a host tree or
+without, starts its app-server with `HOME` set to the folder beside it,
+`codex-homes/<SHA-256 of the Keeper name>`, which MASC leaves empty. Codex
+reads `$HOME/.agents/skills` as a user skill root, so the skills the operator
+installed there are not listed to the Keeper. `CODEX_HOME`, where the login
+is, stays the account home; a login kept in the OS keyring
+(`cli_auth_credentials_store = "keyring"` or `"auto"`) was not tried with this
+`HOME`. The commands the Keeper runs through Codex see the same `HOME`, so
+settings they find through `HOME` (git, `gh`, `rustup`, `opam`) are not the
+operator's. When that config directory is inside the base
+path (a base path of `$HOME`), these Keepers, and every Codex Keeper, do not
+start; set
 `XDG_CONFIG_HOME` to a folder outside the base path. At `read` and
 `full` the host also gets the `skills-dirs` folders, and no other: Kimi as
 `--skills-dir`, Vibe as session folders, Muse and Antigravity as session

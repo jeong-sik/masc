@@ -112,6 +112,28 @@ let observe ~clock ~run_dir ~base_path ~port =
      | Ok Upgrade.Port_busy -> Error Port_held_by_unknown_process
      | Error error -> Error (Owner_unverifiable (stop_error_message error)))
 
+(* What to change before restarting again. A secret variable comes from the
+   environment of this command; everything else is in config.json. *)
+let login_client_remedy : Server_account_login.refusal -> string = function
+  | Server_account_login.Google_client_refused
+      (Login_client.Secret_variable_unset (_ : string)
+      | Login_client.Client_refused Login_client.Client_secret_empty)
+  | Server_account_login.Github_client_refused
+      (Login_client.Secret_variable_unset (_ : string)
+      | Login_client.Client_refused Login_client.Client_secret_empty) ->
+    "The replacement starts with the environment of this command. Export the secret \
+     variable here and run restart again."
+  | Server_account_login.Google_client_refused
+      (Login_client.Client_refused
+        (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))
+  | Server_account_login.Github_client_refused
+      (Login_client.Client_refused
+        (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))
+  | Server_account_login.Redirect_not_the_callback _
+  | Server_account_login.Redirect_not_on_the_base_url _
+  | Server_account_login.Redirect_not_read _ ->
+    "Edit the login client in config.json and run restart again."
+
 let refusal_message ~run_dir ~base_path ~port = function
   | Host_not_an_address host ->
     Printf.sprintf "--host %s is not an IP address, and the replacement could not bind it. \
@@ -160,8 +182,8 @@ let refusal_message ~run_dir ~base_path ~port = function
     "Restart left the running server in place because the replacement would refuse to \
      start on a login client of the workspace's config.json:\n"
     ^ Server_account_login.refusal_to_string refusal
-    ^ "\nThe replacement starts with the environment of this command. Give the client \
-       what it names here and run restart again."
+    ^ "\n"
+    ^ login_client_remedy refusal
   | Stop_refused { pid = (_ : int); error = Upgrade.Not_confirmed { listener; departure } } ->
     Upgrade.departure_sentence listener departure ^ " Nothing was stopped or started."
   | Stop_refused { pid; error = Upgrade.Admin_required } ->

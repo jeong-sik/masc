@@ -134,7 +134,7 @@ let retained_run_kind = function
 (* A skipped verifier scan is retained beside the Goal
    reviews but is not a lane run: no lane admitted it and no model ran. The
    lane overview and the run drill-down read only the reviews; the skipped
-   scans are served by the goal-verification-runs route. *)
+   scans are served by GraphQL [Query.goalVerificationRuns]. *)
 let retained_goal_reviews () =
   Goal_verification_run_registry.list_runs (Goal_verification_run_registry.global ())
   |> List.filter_map (function

@@ -30,10 +30,12 @@ val create :
 
 val dispatch :
   ?judged_keeper:Keeper_id.Keeper_name.t ->
+  ?keeper_caller:Keeper_access.caller ->
   _ context -> name:string -> args:Yojson.Safe.t -> Keeper_types_profile.tool_result option
 
 val delegated_dispatch :
   ?invocation_ref:Tool_invocation_ref.t ->
+  ?keeper_caller:Keeper_access.caller ->
   config:Workspace.config ->
   agent_name:string ->
   sw:Eio.Switch.t ->

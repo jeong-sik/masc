@@ -58,6 +58,20 @@ val is_admin_session : Auth_gate.authenticated -> bool
     [Private_read]. *)
 val pat_allows_keeper_mutation : Auth_gate.authenticated -> bool
 
+(** Whether [caller] is a [Caller] PAT lacking [Manage_own_keeper] for a
+    non-[Private_read] [scope]. Browser sessions, turns, and [Private_read]
+    always return [false]. *)
+val caller_lacks_own_keeper_pat
+  :  caller:caller
+  -> scope:Keeper_access_scope.t
+  -> bool
+
+(** Resolve an optional [?keeper_caller] for an in-process handler call.
+    Returns [caller] when supplied; when omitted, returns
+    {!Operator_keeper_turn} under [Test_operator_access] and fails closed to
+    {!Unresolved_turn} under [Multi_account_zone] or [No_keeper_access]. *)
+val default_in_process_caller : caller option -> caller
+
 (** Whether [caller] holds [CanAdmin] for naming a not-yet-registered Keeper
     ([masc_keeper_up] creation, [masc_schedule_create] with
     [allow_unregistered_keeper = true]): an Admin browser session or

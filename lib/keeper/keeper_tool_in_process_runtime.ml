@@ -2801,9 +2801,11 @@ let handle_masc_schedule_with_outcome
   | Keeper_tool_access.Refused refusal ->
     Some refusal |> dispatch_option_to_execution ~name
   | Keeper_tool_access.Judged_keeper k ->
-    Tool_schedule.dispatch ~judged_keeper:k ctx ~name ~args |> dispatch_option_to_execution ~name
+    Tool_schedule.dispatch ~judged_keeper:k ~keeper_caller:turn_caller ctx ~name ~args
+    |> dispatch_option_to_execution ~name
   | Keeper_tool_access.No_keeper_named | Keeper_tool_access.Judged_timeline _ ->
-    Tool_schedule.dispatch ctx ~name ~args |> dispatch_option_to_execution ~name
+    Tool_schedule.dispatch ~keeper_caller:turn_caller ctx ~name ~args
+    |> dispatch_option_to_execution ~name
 ;;
 
 (* masc_fusion out-of-band panel+judge deliberation.  The

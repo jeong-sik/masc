@@ -37,6 +37,7 @@ type tool_result = Tool_result.result
 
 val dispatch :
   ?judged_keeper:Keeper_id.Keeper_name.t ->
+  ?keeper_caller:Keeper_access.caller ->
   float Eio.Time.clock_ty context ->
   name:string ->
   args:Yojson.Safe.t ->

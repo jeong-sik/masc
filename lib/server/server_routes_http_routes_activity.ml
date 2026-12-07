@@ -119,10 +119,29 @@ let schedule_write_tool_name = function
 ;;
 
 let schedule_write_handler = function
-  | Schedule_create -> Tool_schedule.handle_create
-  | Schedule_update -> Tool_schedule.handle_update
-  | Schedule_lane_act_create -> Tool_schedule.handle_lane_act_create
-  | Schedule_lane_act_update -> Tool_schedule.handle_lane_act_update
+  | Schedule_create ->
+    fun ?keeper_caller ~tool_name ~start_time ctx args ->
+      Tool_schedule.handle_create ?keeper_caller ~tool_name ~start_time ctx args
+  | Schedule_update ->
+    fun ?keeper_caller ~tool_name ~start_time ctx args ->
+      Tool_schedule.handle_update ?keeper_caller ~tool_name ~start_time ctx args
+  | Schedule_lane_act_create ->
+    fun ?keeper_caller ~tool_name ~start_time ctx args ->
+      Tool_schedule.handle_lane_act_create ?keeper_caller ~tool_name ~start_time ctx args
+  | Schedule_lane_act_update ->
+    fun ?keeper_caller ~tool_name ~start_time ctx args ->
+      Tool_schedule.handle_lane_act_update ?keeper_caller ~tool_name ~start_time ctx args
+;;
+
+let schedule_failure_status result =
+  match Tool_result.failure_class result with
+  | Some Tool_result.Policy_rejection -> `Forbidden
+  | Some
+      ( Tool_result.Workflow_rejection
+      | Tool_result.Runtime_failure
+      | Tool_result.Dependency_unavailable
+      | Tool_result.Operator_cancelled )
+  | None -> `Bad_request
 ;;
 
 (* A create answers 201 and a replacement 200. *)
@@ -181,6 +200,7 @@ let handle_schedule_write_request
       ~tool:schedule_tool
       ~state
       ~agent_name
+      ?caller
       ?keeper_caller
       ~request
       reqd
@@ -214,17 +234,31 @@ let handle_schedule_write_request
       |> Result.map_error (fun error ->
         Bad_request_detail (Tool_result.message error))
     in
-    let caller = schedule_caller ~agent_name in
+    let caller =
+      match caller with
+      | Some c -> c
+      | None -> schedule_caller ~agent_name
+    in
     let config = (Mcp_server.workspace_scope state).Mcp_server.config in
     let start_time = Tool_timing.start () in
+    let effective_caller =
+      match keeper_caller with
+      | Some c -> c
+      | None -> http_keeper_caller ()
+    in
+    let* () =
+      match schedule_tool with
+      | Schedule_update ->
+        if Tool_schedule.has_duplicate_field "keeper_name" raw_args
+        then Error (Bad_request_detail "duplicate argument \"keeper_name\"")
+        else if Tool_schedule.has_duplicate_field "allow_unregistered_keeper" raw_args
+        then Error (Bad_request_detail "duplicate argument \"allow_unregistered_keeper\"")
+        else Ok ()
+      | Schedule_create | Schedule_lane_act_create | Schedule_lane_act_update -> Ok ()
+    in
     let keeper_refusal =
       match schedule_tool with
       | Schedule_create ->
-        let effective_caller =
-          match keeper_caller with
-          | Some c -> c
-          | None -> http_keeper_caller ()
-        in
         (match
            Keeper_tool_access.judge_tool_call
              ~config ~caller:effective_caller ~tool_name ~start_time ~args:raw_args
@@ -242,7 +276,7 @@ let handle_schedule_write_request
         if String_util.contains_substring message "invalid keeper name"
            || String_util.contains_substring message "duplicate argument"
         then `Bad_request
-        else `Forbidden
+        else schedule_failure_status refusal
       in
       respond_json_value_with_cors ~status request reqd
         (activity_result_json_with_data ~ok:false ~message ~data:(Tool_result.data refusal))
@@ -260,12 +294,20 @@ let handle_schedule_write_request
       }
     in
     let result =
-      schedule_write_handler schedule_tool ~tool_name ~start_time context args
+      schedule_write_handler
+        schedule_tool
+        ~keeper_caller:effective_caller
+        ~tool_name
+        ~start_time
+        context
+        args
     in
     let ok = Tool_result.is_success result in
     let message = Tool_result.message result in
     let status =
-      if ok then schedule_write_success_status schedule_tool else `Bad_request
+      if ok
+      then schedule_write_success_status schedule_tool
+      else schedule_failure_status result
     in
     respond_json_value_with_cors ~status request reqd
       (activity_result_json_with_data ~ok ~message ~data:(Tool_result.data result))
@@ -1409,32 +1451,41 @@ let add_routes ~sw ~clock router =
      auth resolves the caller; the tool records that caller as the actor and
      refuses a form field that names someone else. *)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_create" }) "/api/v1/tools/masc_schedule_create" (fun state agent_name request reqd ->
+            let caller = schedule_caller ~agent_name in
             let keeper_caller = http_keeper_caller () in
             Http.Request.read_body_async reqd
               (handle_schedule_write_request ~tool:Schedule_create ~state ~agent_name
-                 ~keeper_caller ~request reqd))
+                 ~caller ~keeper_caller ~request reqd))
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_update" }) "/api/v1/tools/masc_schedule_update" (fun state agent_name request reqd ->
+            let caller = schedule_caller ~agent_name in
+            let keeper_caller = http_keeper_caller () in
             Http.Request.read_body_async reqd
               (handle_schedule_write_request ~tool:Schedule_update ~state ~agent_name
-                 ~request reqd))
+                 ~caller ~keeper_caller ~request reqd))
   (* The Lane action pair. On the create route an operator credential makes
      the operator the schedule's creator; a Lane action scheduled through an
      MCP or Keeper call is recorded under that caller. A replacement keeps
      the stored requester and scheduler, whoever sends it. *)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_lane_act_create" }) "/api/v1/tools/masc_schedule_lane_act_create" (fun state agent_name request reqd ->
+            let caller = schedule_caller ~agent_name in
+            let keeper_caller = http_keeper_caller () in
             Http.Request.read_body_async reqd
               (handle_schedule_write_request ~tool:Schedule_lane_act_create ~state ~agent_name
-                 ~request reqd))
+                 ~caller ~keeper_caller ~request reqd))
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_lane_act_update" }) "/api/v1/tools/masc_schedule_lane_act_update" (fun state agent_name request reqd ->
+            let caller = schedule_caller ~agent_name in
+            let keeper_caller = http_keeper_caller () in
             Http.Request.read_body_async reqd
               (handle_schedule_write_request ~tool:Schedule_lane_act_update ~state ~agent_name
-                 ~request reqd))
+                 ~caller ~keeper_caller ~request reqd))
   (* Schedule cancel from the terminal (#29684). The workspace tool owns the
      argument contract ([Tool_schedule.handle_cancel]: schedule_id, reason)
      and the store transition. The HTTP trust boundary owns the canceller:
      [schedule_caller] decides from the credential whether the caller is the
      operator, who may cancel any schedule. *)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_cancel" }) "/api/v1/tools/masc_schedule_cancel" (fun state agent_name request reqd ->
+         let caller = schedule_caller ~agent_name in
+         let keeper_caller = http_keeper_caller () in
          Http.Request.read_body_async reqd (fun body_str ->
            try
              let ( let* ) r f =
@@ -1449,7 +1500,6 @@ let add_routes ~sw ~clock router =
                with Yojson.Json_error msg ->
                  Error (Bad_request_detail ("Invalid JSON: " ^ msg))
              in
-             let caller = schedule_caller ~agent_name in
              let config = (Mcp_server.workspace_scope state).Mcp_server.config in
              let context : Tool_schedule.context =
                { config
@@ -1466,11 +1516,11 @@ let add_routes ~sw ~clock router =
              let start_time = Tool_timing.start () in
              let result =
                Tool_schedule.handle_cancel
-                 ~tool_name:"masc_schedule_cancel" ~start_time context args
+                 ~keeper_caller ~tool_name:"masc_schedule_cancel" ~start_time context args
              in
              let ok = Tool_result.is_success result in
              let msg = Tool_result.message result in
-             let status = if ok then `OK else `Bad_request in
+             let status = if ok then `OK else schedule_failure_status result in
              respond_json_value_with_cors ~status request reqd
                (activity_result_json_with_data ~ok ~message:msg
                   ~data:(Tool_result.data result))

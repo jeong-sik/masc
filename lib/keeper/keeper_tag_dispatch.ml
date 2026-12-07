@@ -135,6 +135,7 @@ let dispatch
       let run_schedule ?judged_keeper () =
         Tool_schedule.dispatch
           ?judged_keeper
+          ~keeper_caller:turn_caller
           { Tool_schedule.config
           ; caller = Tool_schedule.Named_caller agent_name
           ; stamp_keeper_wake_result_delivery =

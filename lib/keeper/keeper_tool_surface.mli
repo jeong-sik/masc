@@ -24,6 +24,7 @@ val schemas : Masc_domain.tool_schema list
 val dispatch :
   ?invocation_ref:Tool_invocation_ref.t ->
   ?judged_keeper:Keeper_id.Keeper_name.t ->
+  ?keeper_caller:Keeper_access.caller ->
   _ context ->
   name:string ->
   args:Yojson.Safe.t ->

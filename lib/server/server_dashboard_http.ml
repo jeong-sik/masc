@@ -924,7 +924,24 @@ let explicit_operator_actor ~authorized_actor request =
      | Some _, Some _ -> Ok authorized_actor)
 ;;
 
-let operator_control_context ~state ~sw ~clock ~config ~agent_name
+let legacy_operator_keeper_caller () =
+  match
+    Runtime_account_access.keeper_access_environment (),
+    Server_auth.request_credential_standing ()
+  with
+  | Runtime_account_access.Test_operator_access, Server_auth.Operator_credential ->
+    Keeper_access.Operator_keeper_turn
+  | ( ( Runtime_account_access.Test_operator_access
+      | Runtime_account_access.Multi_account_zone _
+      | Runtime_account_access.No_keeper_access )
+    , ( Server_auth.Operator_credential
+      | Server_auth.Agent_credential
+      | Server_auth.Player_credential
+      | Server_auth.No_credential ) ) ->
+    Keeper_access.Unresolved_turn
+;;
+
+let operator_control_context ~keeper_caller ~state ~sw ~clock ~config ~agent_name
     : _ Operator_control.context
   =
   { config
@@ -936,6 +953,7 @@ let operator_control_context ~state ~sw ~clock ~config ~agent_name
   ; delegated_dispatch =
       Some
         (Keeper_tool_boundary.delegated_dispatch
+           ~keeper_caller
            ~config
            ~agent_name
            ~sw
@@ -949,13 +967,14 @@ let operator_control_context ~state ~sw ~clock ~config ~agent_name
   }
 ;;
 
-let operator_control_for_actor ~state ~sw ~clock ~actor =
+let operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor =
   let agent_name =
     match actor with
     | Operator_control.Actor_name name | Operator_control.Browser_operator name -> name
   in
   let workspace_scope = Mcp_server.workspace_scope state in
-  operator_control_context ~state ~sw ~clock ~config:workspace_scope.config ~agent_name
+  operator_control_context
+    ~keeper_caller ~state ~sw ~clock ~config:workspace_scope.config ~agent_name
 ;;
 
 let operator_actor_of_caller (caller : Auth_gate.authenticated) =
@@ -976,32 +995,44 @@ let operator_actor_of_caller (caller : Auth_gate.authenticated) =
 
 let operator_action_for_caller_http_json ~state ~sw ~clock ~caller ~args =
   let actor = operator_actor_of_caller caller in
-  let ctx = operator_control_for_actor ~state ~sw ~clock ~actor in
+  let keeper_caller = Keeper_access.Caller caller in
+  let ctx = operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor in
   Operator_control.action_json ~actor ctx args
 ;;
 
-let operator_action_http_json ~state ~sw ~clock ~authorized_actor request ~args =
+let operator_action_http_json ?keeper_caller ~state ~sw ~clock ~authorized_actor request ~args =
   match explicit_operator_actor ~authorized_actor request with
   | Error _ as error -> error
   | Ok name ->
     let actor = Operator_control.Actor_name name in
-    let ctx = operator_control_for_actor ~state ~sw ~clock ~actor in
+    let keeper_caller =
+      match keeper_caller with
+      | Some c -> c
+      | None -> legacy_operator_keeper_caller ()
+    in
+    let ctx = operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor in
     Operator_control.action_json ~actor ctx args
 ;;
 
 let operator_confirm_for_caller_http_json ~state ~sw ~clock ~caller ~args =
   let actor = operator_actor_of_caller caller in
-  let ctx = operator_control_for_actor ~state ~sw ~clock ~actor in
-  Operator_control.confirm_json ~actor ctx args
+  let keeper_caller = Keeper_access.Caller caller in
+  let ctx = operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor in
+  Operator_control.confirm_json ~actor ~keeper_caller ctx args
 ;;
 
-let operator_confirm_http_json ~state ~sw ~clock ~authorized_actor request ~args =
+let operator_confirm_http_json ?keeper_caller ~state ~sw ~clock ~authorized_actor request ~args =
   match explicit_operator_actor ~authorized_actor request with
   | Error _ as error -> error
   | Ok name ->
     let actor = Operator_control.Actor_name name in
-    let ctx = operator_control_for_actor ~state ~sw ~clock ~actor in
-    Operator_control.confirm_json ~actor ctx args
+    let keeper_caller =
+      match keeper_caller with
+      | Some c -> c
+      | None -> legacy_operator_keeper_caller ()
+    in
+    let ctx = operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor in
+    Operator_control.confirm_json ~actor ~keeper_caller ctx args
 ;;
 
 let operator_error_json message =

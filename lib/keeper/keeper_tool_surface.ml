@@ -244,7 +244,7 @@ let handle_keeper_sandbox_start ?judged_keeper ctx args : tool_result =
   keeper_sandbox_start_body ?judged_keeper ~config:ctx.config args
 
 (* ctx-free body for keeper_dispatch_ref path. *)
-let keeper_sandbox_stop_body ~(config : Workspace.config) args : tool_result =
+let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : tool_result =
   let timeout_sec = get_float args "timeout_sec" nan in
   if (not (Float.is_finite timeout_sec)) || timeout_sec <= 0.0
   then tool_result_error ~class_:Tool_result.Policy_rejection "timeout_sec must be a positive finite number"
@@ -252,37 +252,117 @@ let keeper_sandbox_stop_body ~(config : Workspace.config) args : tool_result =
   let container_kind_raw =
     get_string args "container_kind" Keeper_sandbox_control.managed_kind
   in
-  let keeper_name =
-    match String.trim (get_string args "name" "") with
-    | "" -> None
-    | name -> Some name
+  let parsed_name =
+    match args with
+    | `Assoc fields ->
+      (match List.filter (fun (key, _) -> String.equal key "name") fields with
+       | [] | [ (_, `Null) ] | [ (_, `String "") ] -> Ok None
+       | [ (_, `String raw) ] ->
+         (match Keeper_id.Keeper_name.of_string raw with
+          | Ok k -> Ok (Some (Keeper_id.Keeper_name.to_string k))
+          | Error detail -> Error (Printf.sprintf "invalid keeper name %S: %s" raw detail))
+       | [ (_, (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _)) ] ->
+         Error "argument \"name\" must be a keeper name string"
+       | _ :: _ :: _ -> Error "duplicate argument \"name\"")
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Ok None
+  in
+  let policy_err msg =
+    Keeper_tool_access.policy_refusal
+      ~tool_name:"" ~start_time:(Tool_timing.start ()) msg
+  in
+  let judge_sandbox_keeper ~caller ~keeper =
+    match
+      Keeper_access.judge_named_keeper
+        ~caller
+        ~scope:Keeper_access_scope.Sandbox_or_stop
+        ~allow_unregistered_for_admin:false
+        ~keeper
+    with
+    | Keeper_access.Allowed -> Ok ()
+    | Keeper_access.Denied_access -> Error "caller is not authorized for this Keeper"
+    | Keeper_access.Denied_pat_lacks_own_keeper ->
+      Error (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
+  in
+  let respond_stop ~scope ~keeper_name (stop_result : Keeper_sandbox_runtime.stop_result) =
+    let stop_json =
+      `Assoc
+        [
+          ("matched", `Int stop_result.matched);
+          ("removed", `Int stop_result.removed);
+          ("errors", `List (List.map (fun err -> `String err) stop_result.errors));
+        ]
+    in
+    tool_result_ok_data
+      (`Assoc
+         [
+           ("action", `String "stop");
+           ("keeper", Json_util.string_opt_to_json keeper_name);
+           ("container_kind", `String (Keeper_sandbox_control.stop_scope_to_string scope));
+           ("stop_result", stop_json);
+         ])
   in
   match Keeper_sandbox_control.parse_stop_scope container_kind_raw with
   | Error err -> tool_result_error_data ~class_:Tool_result.Policy_rejection (validation_error_data err)
   | Ok scope ->
-      let stop_result =
-        Keeper_sandbox_control.stop_containers
-          ?keeper_name ~scope ~config ~timeout_sec ()
-      in
-      let stop_json =
-        `Assoc
-          [
-            ("matched", `Int stop_result.matched);
-            ("removed", `Int stop_result.removed);
-            ("errors", `List (List.map (fun err -> `String err) stop_result.errors));
-          ]
-      in
-      tool_result_ok_data
-        (`Assoc
-           [
-             ("action", `String "stop");
-             ("keeper", Json_util.string_opt_to_json keeper_name);
-             ("container_kind", `String (Keeper_sandbox_control.stop_scope_to_string scope));
-             ("stop_result", stop_json);
-           ])
+    (match parsed_name with
+     | Error msg -> policy_err msg
+     | Ok keeper_name ->
+       let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
+       (match keeper_name with
+        | Some k ->
+          (match judge_sandbox_keeper ~caller:effective_caller ~keeper:k with
+           | Error msg -> policy_err msg
+           | Ok () ->
+             Keeper_sandbox_control.stop_containers
+               ~keeper_name:k ~scope ~config ~timeout_sec ()
+             |> respond_stop ~scope ~keeper_name)
+        | None ->
+          let preflight =
+            match Runtime_account_access.keeper_access_environment () with
+            | Runtime_account_access.No_keeper_access ->
+              Error "caller is not authorized for this Keeper"
+            | Runtime_account_access.Test_operator_access
+            | Runtime_account_access.Multi_account_zone _ ->
+              (match effective_caller with
+               | Keeper_access.Unresolved_turn ->
+                 Error "caller is not authorized for this Keeper"
+               | Keeper_access.Caller _
+               | Keeper_access.Person_keeper_turn _
+               | Keeper_access.Operator_keeper_turn ->
+                 if
+                   Keeper_access.caller_lacks_own_keeper_pat
+                     ~caller:effective_caller
+                     ~scope:Keeper_access_scope.Sandbox_or_stop
+                 then
+                   Error
+                     (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
+                 else Ok ())
+          in
+          (match preflight with
+           | Error msg -> policy_err msg
+           | Ok () ->
+             let authorize_keeper = function
+               | Some raw_keeper ->
+                 (match Keeper_id.Keeper_name.of_string raw_keeper with
+                  | Error _ -> Error "caller is not authorized for this Keeper"
+                  | Ok k ->
+                    judge_sandbox_keeper
+                      ~caller:effective_caller
+                      ~keeper:(Keeper_id.Keeper_name.to_string k))
+               | None ->
+                 if Keeper_access.holds_admin ~caller:effective_caller
+                 then Ok ()
+                 else Error "caller is not authorized for this Keeper"
+             in
+             (match
+                Keeper_sandbox_control.stop_all_containers_authorized
+                  ~authorize_keeper ~scope ~config ~timeout_sec ()
+              with
+              | Error msg -> policy_err msg
+              | Ok stop_result -> respond_stop ~scope ~keeper_name:None stop_result))))
 
-let handle_keeper_sandbox_stop ctx args : tool_result =
-  keeper_sandbox_stop_body ~config:ctx.config args
+let handle_keeper_sandbox_stop ?keeper_caller ctx args : tool_result =
+  keeper_sandbox_stop_body ?keeper_caller ~config:ctx.config args
 
 (** Keeper tools are scoped to the caller's current base_path.
     Do not retarget requests across other base_path registries. *)
@@ -498,7 +578,7 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
 let handle_keeper_clear ?judged_keeper ctx args : tool_result =
   keeper_clear_body ?judged_keeper ~config:ctx.config args
 
-let dispatch ?invocation_ref ?judged_keeper ctx ~name ~args : tool_result option =
+let dispatch ?invocation_ref ?judged_keeper ?keeper_caller ctx ~name ~args : tool_result option =
   let ctx = resolve_ctx ctx ~name in
   (* Routing reads Tool_name.Keeper_name, so a constructor added there is a
      compile error here rather than a tool that is advertised and answers
@@ -537,7 +617,7 @@ let dispatch ?invocation_ref ?judged_keeper ctx ~name ~args : tool_result option
         Some
           (tool_result_with_tool_name ~tool_name:name
              (Keeper_tool_surface_ops.keeper_delegate_status_many_body
-                ~config:ctx.config ~caller:ctx.agent_name args))
+                ?keeper_caller ~config:ctx.config ~caller:ctx.agent_name args))
     | Keeper_tool_name.Keeper_delegate_cancel ->
         Some
           (tool_result_with_tool_name ~tool_name:name
@@ -570,7 +650,7 @@ let dispatch ?invocation_ref ?judged_keeper ctx ~name ~args : tool_result option
       Some
         (tool_result_with_tool_name
            ~tool_name:name
-           (handle_keeper_sandbox_stop ctx args))
+           (handle_keeper_sandbox_stop ?keeper_caller ctx args))
     )
 
 let dispatch_keeper_msg ~submitted_by ?continuation_channel ctx ~message : tool_result =
@@ -747,6 +827,7 @@ let () =
             (tool_result_with_tool_name
                ~tool_name:name
                (Keeper_tool_surface_ops.keeper_delegate_status_many_body
+                  ~keeper_caller:(Keeper_dispatch_ref.Turn_caller.access_caller turn_caller)
                   ~config
                   ~caller:agent_name
                   args))
@@ -799,7 +880,9 @@ let () =
             Some
               (tool_result_with_tool_name
                  ~tool_name:name
-                 (keeper_sandbox_stop_body ~config args)))
+                 (keeper_sandbox_stop_body
+                    ~keeper_caller:(Keeper_dispatch_ref.Turn_caller.access_caller turn_caller)
+                    ~config args)))
         | Keeper_tool_name.Keeper_down ->
           with_eio_context (fun ctx ->
              run_external_effect (fun () ->

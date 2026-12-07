@@ -121,6 +121,12 @@ val target_summary : Schedule_domain.schedule_request -> string option * string 
     that need the keeper identity read this instead of parsing the prefixed
     display string. *)
 val wake_keeper_name : Schedule_domain.schedule_request -> string option
+
+(** Like {!wake_keeper_name}, returning [Error] when the stored payload envelope
+    cannot be decoded so authorization callers fail closed. *)
+val wake_keeper_name_result
+  :  Schedule_domain.schedule_request
+  -> (string option, string) result
 val result_delivery :
   Schedule_domain.schedule_request ->
   (Keeper_continuation_channel.t option, string) result

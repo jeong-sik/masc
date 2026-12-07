@@ -319,20 +319,48 @@ let start_managed_container
                     Error message))
     | Error err -> Error err
 
+let container_kind_of_stop_scope = function
+  | Stop_managed -> Some managed_kind
+  | Stop_turn -> Some turn_kind
+  | Stop_all -> None
+
 let stop_containers ?keeper_name ~scope ~(config : Workspace.config)
     ~(timeout_sec : float) () =
-  let container_kind =
-    match scope with
-    | Stop_managed -> Some managed_kind
-    | Stop_turn -> Some turn_kind
-    | Stop_all -> None
-  in
+  let container_kind = container_kind_of_stop_scope scope in
   Keeper_sandbox_runtime.stop_containers
     ?keeper_name
     ?container_kind
     ~base_path:config.base_path
     ~timeout_sec
     ()
+
+let stop_all_containers_authorized ~authorize_keeper ~scope
+    ~(config : Workspace.config) ~(timeout_sec : float) () =
+  let container_kind = container_kind_of_stop_scope scope in
+  match
+    Keeper_sandbox_runtime.list_containers
+      ?container_kind
+      ~base_path:config.base_path
+      ~timeout_sec
+      ()
+  with
+  | Error err ->
+    Ok { Keeper_sandbox_runtime.matched = 0; removed = 0; errors = [ err ] }
+  | Ok containers ->
+    let rec check_all = function
+      | [] -> Ok ()
+      | (container : Keeper_sandbox_runtime.live_container) :: rest ->
+        (match authorize_keeper container.keeper_name with
+         | Ok () -> check_all rest
+         | Error _ as err -> err)
+    in
+    (match check_all containers with
+     | Error _ as err -> err
+     | Ok () ->
+       let container_ids =
+         List.map (fun (c : Keeper_sandbox_runtime.live_container) -> c.id) containers
+       in
+       Ok (Keeper_sandbox_runtime.remove_containers_by_ids ~container_ids ~timeout_sec))
 
 (* [observed_is_dir], [valid_checkout_name] and [filesystem_checkout_names]
    lived here to list [<sandbox>/repos/*]. Discovery now measures the tree

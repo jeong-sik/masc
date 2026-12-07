@@ -1395,7 +1395,12 @@ let keeper_delegate_status_body ?judged_keeper ~(config : Workspace.config) ~cal
 (* [operations] is every element's reference or none: the first element that is
    not a lookup rejects the call, naming its position. An element that parses
    and cannot be read gets its own error entry. *)
-let keeper_delegate_status_many_body ~(config : Workspace.config) ~caller args =
+let keeper_delegate_status_many_body
+      ?keeper_caller
+      ~(config : Workspace.config)
+      ~caller
+      args
+  =
   let rejected detail =
     tool_result_error_data
       ~class_:Tool_result.Policy_rejection
@@ -1414,10 +1419,29 @@ let keeper_delegate_status_many_body ~(config : Workspace.config) ~caller args =
     (match parse 0 [] elements with
      | Error detail -> rejected detail
      | Ok references ->
-       let entry index reference =
-         match delegate_status_read ~config ~caller reference with
-         | Ok data -> `Assoc [ "index", `Int index; "data", data ]
-         | Error (_class, error) -> `Assoc [ "index", `Int index; "error", error ]
+       let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
+       let entry index ((keeper_name, _operation_id) as reference) =
+         if
+           not
+             (Keeper_access.check_in_process
+                ~caller:effective_caller
+                ~scope:Keeper_access_scope.Private_read
+                ~keeper:keeper_name)
+         then
+           `Assoc
+             [ "index", `Int index
+             ; ( "error"
+               , `Assoc
+                   [ ( "error"
+                     , `String Keeper_chat_public_error.(code Operation_forbidden) )
+                   ; "message", `String "caller is not authorized for this Keeper"
+                   ; "target", `String keeper_name
+                   ] )
+             ]
+         else (
+           match delegate_status_read ~config ~caller reference with
+           | Ok data -> `Assoc [ "index", `Int index; "data", data ]
+           | Error (_class, error) -> `Assoc [ "index", `Int index; "error", error ])
        in
        tool_result_ok_data
          (`Assoc [ "results", `List (List.mapi entry references) ]))

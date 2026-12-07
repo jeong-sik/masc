@@ -896,6 +896,7 @@ let add_routes ~sw ~clock router =
            Option.map (fun (ctx : Server_auth_context.caller_context) -> ctx.caller)
              (Server_auth_context.current ())
          in
+         let legacy_keeper_caller = legacy_operator_keeper_caller () in
          Http.Request.read_body_async reqd (fun body_str ->
            try
              let args = Yojson.Safe.from_string body_str in
@@ -904,7 +905,8 @@ let add_routes ~sw ~clock router =
                | Some caller ->
                  operator_action_for_caller_http_json ~state ~sw ~clock ~caller ~args
                | None ->
-                 operator_action_http_json ~state ~sw ~clock ~authorized_actor req ~args
+                 operator_action_http_json
+                   ~keeper_caller:legacy_keeper_caller ~state ~sw ~clock ~authorized_actor req ~args
              in
              match result with
              | Ok json ->
@@ -921,6 +923,7 @@ let add_routes ~sw ~clock router =
            Option.map (fun (ctx : Server_auth_context.caller_context) -> ctx.caller)
              (Server_auth_context.current ())
          in
+         let legacy_keeper_caller = legacy_operator_keeper_caller () in
          Http.Request.read_body_async reqd (fun body_str ->
            try
              let args = Yojson.Safe.from_string body_str in
@@ -929,13 +932,23 @@ let add_routes ~sw ~clock router =
                | Some caller ->
                  operator_confirm_for_caller_http_json ~state ~sw ~clock ~caller ~args
                | None ->
-                 operator_confirm_http_json ~state ~sw ~clock ~authorized_actor req ~args
+                 operator_confirm_http_json
+                   ~keeper_caller:legacy_keeper_caller ~state ~sw ~clock ~authorized_actor req ~args
              in
              match result with
              | Ok json ->
                  respond_json_value_with_cors request reqd json
              | Error message ->
-                 respond_json_value_with_cors ~status:`Bad_request request reqd (operator_error_json message)
+                 let status =
+                   if
+                     String.equal message "caller is not authorized for this Keeper"
+                     || String.equal
+                          message
+                          (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
+                   then `Forbidden
+                   else `Bad_request
+                 in
+                 respond_json_value_with_cors ~status request reqd (operator_error_json message)
            with Yojson.Json_error msg ->
              respond_json_value_with_cors ~status:`Bad_request request reqd (operator_error_json (Printf.sprintf "invalid json: %s" msg))
          )

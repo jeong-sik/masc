@@ -207,7 +207,7 @@ let lane_addon_asks_path ?(include_resolved = false) () =
 
 let lane_addon_ask_answer_path = "/api/v1/lane-addons/ask-answer"
 let lane_addon_operator_path = "/api/v1/lane-addons/operator"
-let mcp_clients_path = "/api/v1/dashboard/clients"
+let mcp_clients_path = Mcp_clients_graphql_query.get_path
 
 type usage_window_kind =
   | Window_five_hour
@@ -4436,35 +4436,74 @@ type mcp_client_row = {
   capabilities : string list;
 }
 
-let decode_mcp_client_row json =
-  let* name = required_nonblank_string json "name" in
-  let* agent_type = required_nonblank_string json "agent_type" in
-  let* keeper_name = optional_nonblank_string json "keeper_name" in
-  let* keeper_id = optional_nonblank_string json "keeper_id" in
-  let* status = required_nonblank_string json "status" in
-  let* current_task = optional_nonblank_string json "current_task" in
+let nonblank_opt_str = function
+  | None -> None
+  | Some s ->
+      let trimmed = String.trim s in
+      if String.equal trimmed "" then None else Some trimmed
+
+let require_nonblank_client_field field s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then
+    Error (Printf.sprintf "mcp_client.%s must not be blank" field)
+  else Ok trimmed
+
+let map_graphql_agent_status : Mcp_clients_graphql_t.agent_status -> string =
+  function
+  | Mcp_clients_graphql_t.ACTIVE -> "active"
+  | Mcp_clients_graphql_t.BUSY -> "busy"
+  | Mcp_clients_graphql_t.LISTENING -> "listening"
+  | Mcp_clients_graphql_t.INACTIVE -> "inactive"
+
+let parse_optional_client_timestamp field = function
+  | None -> Ok None
+  | Some s ->
+      let trimmed = String.trim s in
+      if String.equal trimmed "" then
+        Error (Printf.sprintf "mcp_client.%s must not be blank" field)
+      else
+        let* ts = parse_rfc3339_unix trimmed in
+        Ok (Some ts)
+
+let map_graphql_mcp_client (row : Mcp_clients_graphql_t.mcp_client) =
+  let* name = require_nonblank_client_field "name" row.name in
+  let* agent_type = require_nonblank_client_field "agentType" row.agent_type in
   let* session_bound_at_unix =
-    decode_optional_timestamp_unix json "session_bound_at"
+    parse_optional_client_timestamp "sessionBoundAt" row.session_bound_at
   in
-  let* last_seen_unix = decode_optional_timestamp_unix json "last_seen" in
-  let* capabilities = required_string_list json "capabilities" in
+  let* last_seen_unix =
+    parse_optional_client_timestamp "lastSeen" row.last_seen
+  in
   Ok
     {
       name;
       agent_type;
-      keeper_name;
-      keeper_id;
-      status;
-      current_task;
+      keeper_name = nonblank_opt_str row.keeper_name;
+      keeper_id = nonblank_opt_str row.keeper_id;
+      status = map_graphql_agent_status row.status;
+      current_task = nonblank_opt_str row.current_task;
       session_bound_at_unix;
       last_seen_unix;
-      capabilities;
+      capabilities = row.capabilities;
     }
 
 let decode_mcp_clients json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "clients" in
-  decode_list "clients" decode_mcp_client_row items
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Mcp_clients_graphql_t.query_root) =
+    try
+      Ok
+        (Mcp_clients_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("mcpClients GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("mcpClients GraphQL JSON error: " ^ msg)
+  in
+  let snap = root.Mcp_clients_graphql_t.mcp_clients in
+  let _read_failures : string list = snap.Mcp_clients_graphql_t.read_failures in
+  decode_list "mcpClients.clients" map_graphql_mcp_client
+    snap.Mcp_clients_graphql_t.clients
 
 type runtime_config_raw_meta = {
   source_revision : string;

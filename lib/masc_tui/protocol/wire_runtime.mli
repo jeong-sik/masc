@@ -1190,6 +1190,11 @@ type mcp_client_row = {
 }
 
 val decode_mcp_clients : Yojson.Safe.t -> (mcp_client_row list, string) result
+(** Decode a [GET /graphql?query=...] response for
+    {!Mcp_clients_graphql_query.query} via the [atdgen] reader generated from
+    [mcp_clients_graphql.atd]. Fails closed on GraphQL errors, blank
+    [name]/[agentType], unknown [AgentStatus] values, or invalid non-null
+    RFC 3339 timestamps. *)
 
 (** {1 Runtime Assignment, Routing & Setup Inventory / Login} *)
 

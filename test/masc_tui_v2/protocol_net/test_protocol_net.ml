@@ -1485,7 +1485,7 @@ let test_wire_runtime () =
   let active_p, outside_p = Wire_runtime.partition_probe_by_active_lanes ~lanes probe in
   Alcotest.(check int) "active lane probes" 1 (List.length active_p);
   Alcotest.(check int) "outside lane probes" 1 (List.length outside_p);
-  (* Real /api/v1/dashboard/browser-lane/clients & /api/v1/dashboard/clients *)
+  (* Real /api/v1/dashboard/browser-lane/clients & GraphQL Query.mcpClients *)
   let bl =
     expect_ok "browser lane"
       (Wire_runtime.decode_browser_lane
@@ -1502,26 +1502,65 @@ let test_wire_runtime () =
   in
   Alcotest.(check bool) "browser available" true bl.available;
   Alcotest.(check int) "browser client count" 1 bl.client_count;
+  Alcotest.(check bool)
+    "mcp_clients_path uses GET /graphql?query=" true
+    (String.starts_with ~prefix:"/graphql?query=" Wire_runtime.mcp_clients_path);
   let clients =
-    expect_ok "dashboard clients"
+    expect_ok "graphql mcpClients"
       (Wire_runtime.decode_mcp_clients
          (parse_json
             {|{
-              "schema": "masc.dashboard.clients.v2",
-              "clients": [{
-                "name": "claude-desktop",
-                "agent_type": "mcp_client",
-                "keeper_name": null,
-                "keeper_id": null,
-                "status": "active",
-                "current_task": null,
-                "session_bound_at": "2026-11-21T18:00:00Z",
-                "last_seen": "2026-11-21T18:04:00Z",
-                "capabilities": ["tools"]
-              }]
+              "data": {
+                "mcpClients": {
+                  "readFailures": [],
+                  "clients": [{
+                    "name": "claude-desktop",
+                    "agentType": "mcp_client",
+                    "keeperName": null,
+                    "keeperId": null,
+                    "status": "ACTIVE",
+                    "currentTask": null,
+                    "sessionBoundAt": "2026-11-21T18:00:00Z",
+                    "lastSeen": "2026-11-21T18:04:00Z",
+                    "capabilities": ["tools"]
+                  }]
+                }
+              }
             }|}))
   in
-  Alcotest.(check string) "client name" "claude-desktop" (List.hd clients).name
+  let first_client = List.hd clients in
+  Alcotest.(check string) "client name" "claude-desktop" first_client.name;
+  Alcotest.(check string) "client status" "active" first_client.status;
+  (match
+     Wire_runtime.decode_mcp_clients
+       (parse_json {|{ "errors": [{ "message": "forbidden" }] }|})
+   with
+   | Error msg -> Alcotest.(check string) "graphql error message" "forbidden" msg
+   | Ok _ -> Alcotest.fail "expected GraphQL errors envelope to fail closed");
+  (match
+     Wire_runtime.decode_mcp_clients
+       (parse_json
+          {|{
+            "data": {
+              "mcpClients": {
+                "readFailures": [],
+                "clients": [{
+                  "name": "bad-ts",
+                  "agentType": "mcp",
+                  "keeperName": null,
+                  "keeperId": null,
+                  "status": "ACTIVE",
+                  "currentTask": null,
+                  "sessionBoundAt": null,
+                  "lastSeen": "not-a-timestamp",
+                  "capabilities": []
+                }]
+              }
+            }
+          }|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "expected malformed lastSeen timestamp to fail closed")
 
 (* 6. Wire_infra: real /api/v1/infra/sandboxes & /api/v1/infra/sandboxes/:keeper *)
 let test_wire_infra () =

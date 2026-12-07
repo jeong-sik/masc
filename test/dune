@@ -3392,6 +3392,12 @@
  (libraries masc_test_deps masc.goal_measure masc_tui_protocol yojson))
 
 (test
+ (name test_tui_graphql_mcp_clients)
+ (modules test_tui_graphql_mcp_clients)
+ (deps %{workspace_root}/lib/masc_tui/protocol/mcp_clients_graphql.atd)
+ (libraries masc_test_deps masc_tui_protocol yojson))
+
+(test
  (name test_misc_coverage)
  (modules test_misc_coverage)
  (libraries masc_test_deps))

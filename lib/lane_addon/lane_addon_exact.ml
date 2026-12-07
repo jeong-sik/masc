@@ -241,13 +241,6 @@ let input_refusal_to_string = function
 
 let input_refusal_of_string s = List.find_opt (fun v -> String.equal (input_refusal_to_string v) s) all_of_input_refusal
 
-let refused_before_host = function
-  | Call_final (Input_refused Request_body_refused) -> true
-  | Call_final
-      ( Answered _ | Invalid_output _ | Output_limit_reached _
-      | Input_refused (Input_capacity | Context_overflow | Invalid_request) )
-  | Outcome_unknown | Not_allowed _ | Request_id_reused -> false
-
 let usage_to_json { input_tokens; output_tokens } =
   `Assoc [ "input_tokens", `Int input_tokens; "output_tokens", `Int output_tokens ]
 
@@ -345,14 +338,6 @@ let original_final_of_json ~schema request json =
           Ok (Call_final (Answered {output;slot;usage}))
       | Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _)
       | Outcome_unknown | Not_allowed _ | Request_id_reused -> Ok final
-
-let original_consumer_answer_payload request json =
-  let* schema = Option.to_result ~none:"Original request has no consumer schema" request.schema in
-  let* final = original_final_of_json ~schema request json in
-  match final with
-  | Call_final (Answered {output;_}) -> Ok (checked_json output)
-  | Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _)
-  | Outcome_unknown | Not_allowed _ | Request_id_reused -> Error "Original final is not an answer"
 
 let retained_final_to_json = function
   | Retained_unknown cause ->
@@ -685,9 +670,6 @@ let observe_retained ~store ~declaration_id ~schema request =
   Result.map_error describe_recovery_error
     (observe_retained_classified ~store ~declaration_id ~schema (Digested.make request))
 
-let confirm_original_schema ~declaration_id ~schema request =
-  Result.map (fun _ -> ()) (original_schema ~declaration_id ~schema request)
-
 let observe_record ~declaration_id ~schema request record =
   let* schema = original_schema ~declaration_id ~schema request in
   observation ~declaration_id ~schema (Digested.make request) record
@@ -948,26 +930,6 @@ module Retained_key = struct
       ~request_id:(proof_request_key ~request_id:key.request_id ~digest:key.digest)
 end
 
-(* The sweep binds this link to no caller's request. It checks only that the
-   link is stored under the name the [request_id] and [digest] of its first
-   proof give, the name [proof_key] gives that request. A version 1 link names
-   its request the same way. *)
-let proof_request_id ~declaration_id ~file_name json =
-  let* first = match json with
-    | `Assoc fields -> (match List.assoc_opt "executions" fields with
-        | Some (`List (`Assoc first :: _)) -> Ok first
-        | Some _ | None -> Error "original execution link requires nonempty completed attempts")
-    | _ -> Error "original execution link must be an object" in
-  let text name = match List.assoc_opt name first with
-    | Some (`String value) -> Ok value
-    | Some _ | None -> Error ("original execution proof lacks its " ^ name) in
-  let* request_id = text "request_id" in
-  let* digest = text "digest" in
-  if String.equal file_name
-      (Filename.basename (Retained_key.proof_path {Retained_key.declaration_id; request_id; digest}))
-  then Ok request_id
-  else Error "original execution link is stored under another request's name"
-
 let retained_final json = Result.map (fun record -> record.final) (record_of_json json)
 
 let proof_store_roots = function
@@ -1115,11 +1077,6 @@ let read_latest_bound ~store ~declaration_id ~schema bound =
 
 let read_latest_original_execution ~store ~declaration_id ~schema request =
   read_latest_bound ~store ~declaration_id ~schema (Digested.make request)
-
-let latest_of_files ~store ~declaration_id ~schema request ~record ~proof =
-  let* schema=original_schema ~declaration_id ~schema request in
-  latest_bound ~store ~declaration_id ~schema (Digested.make request) ~record
-    ~proof:(fun () -> Ok proof)
 
 let read_latest_slot_observations ~store ~declaration_id ~schema request =
   let bound = Digested.make request in
@@ -1294,15 +1251,6 @@ let confirm_cut_exclusion ~store ~declaration_id ~schema request witness =
   let* ()=require (Atomic.get witness.active && evidence=Some witness.evidence)
     "Exact Cut exclusion evidence changed" in
   Ok witness.evidence
-
-let recovery_of_files ~store ~declaration_id ~schema request ~record ~proof =
-  let* schema = original_schema ~declaration_id ~schema request in
-  let+ recovered = recovery ~store ~declaration_id ~schema ~invalid_error:Fun.id
-      (Digested.make request) ~record ~proof:(fun () -> Ok proof) in
-  match recovered with
-  | Recovered _ -> record
-  | Finish_from_proof finished ->
-      Some (record_to_json ~declaration_id ~request_id:request.request_id finished)
 
 (* Created once before the first started marker, shared by all roots and
    domains in this process. The lock guards only this short initialization;

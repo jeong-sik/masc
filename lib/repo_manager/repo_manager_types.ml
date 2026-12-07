@@ -27,17 +27,6 @@ let status_error_message = function
   | Active | Paused | Cloning -> None
 ;;
 
-(* [None] for a word this build does not know, and for "error" without the
-   message the producer always sends with it: a status that names a failure
-   and carries no cause is not a reading this can complete. *)
-let status_of_wire_name ~error_message = function
-  | "active" -> Some Active
-  | "paused" -> Some Paused
-  | "cloning" -> Some Cloning
-  | "error" -> Option.map (fun message -> Error message) error_message
-  | _ -> None
-;;
-
 type repository = {
   id : repository_id;
   name : string;

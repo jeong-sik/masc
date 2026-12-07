@@ -134,19 +134,6 @@ type retained_final =
 
 val delivered : retained_final -> final
 (** Remove host-only cause evidence for worker delivery. *)
-val refused_before_host : final -> bool
-(** [true] only for [Call_final (Input_refused Request_body_refused)]. The
-    worker refuses a request no host listing reply can carry before the host
-    retains it ([submit] in addons/exact_worker.py, the [fits] check that
-    precedes [store.write accepted]); that request has no host terminal and
-    no latest execution proof. The host also ends a request with this final
-    when no slot it called may pass again (a slot held for its provider's
-    stated wait is noted as [Transient]) and the body refusal ranks first
-    among the input refusals left ([ending] in server_lane_addon_exact.ml,
-    [Exact_lane_failure.ending_input_refusal]); slots that left no usable
-    answer may also be among the slots it called. The host then keeps both. The final carries no
-    answer. Every consumer that confirms a worker final against the host
-    store asks this one question when the host holds no record. *)
 val retained_final_to_json : retained_final -> Yojson.Safe.t
 val retained_final_of_json : schema:Yojson.Safe.t -> Yojson.Safe.t -> (retained_final, string) result
 (** Strict host evidence codec. Unknown outcomes require one of [interrupted],
@@ -200,12 +187,6 @@ val final_to_json : final -> Yojson.Safe.t
 val final_of_json : schema:Yojson.Safe.t -> Yojson.Safe.t -> (final, string) result
 (** Strict host-result decoding, including the declared schema check for an
     answer. It never constructs a checked answer from unchecked wire JSON. *)
-
-val original_consumer_answer_payload : request -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
-(** Read an answered original's canonical envelope and its captured consumer
-    schema's partial shape, returning only raw JSON. This does not check the
-    package baseline, a host terminal or an execution proof and grants no
-    authority to deliver or use the answer. *)
 
 val not_final_reason : not_final -> string
 (** The [reason] value {!not_final_to_json} writes. *)
@@ -434,14 +415,6 @@ val read_latest_original_execution : store:Lane_addon_store.t -> declaration_id:
     no retry, partition, worker delivery, Memory or ACK authority. Offload the
     complete blocking scope in Eio contexts. *)
 
-val latest_of_files : store:Lane_addon_store.t -> declaration_id:string ->
-  schema:Yojson.Safe.t -> request -> record:Yojson.Safe.t option ->
-  proof:Yojson.Safe.t option -> (latest_original_execution, string) result
-(** What {!read_latest_original_execution} answers when the original's Exact
-    record and proof link hold [record] and [proof] ([None] when a file is
-    absent). [store] names only the root each proof must name. Reads nothing
-    and writes nothing. *)
-
 val read_latest_slot_observations : store:Lane_addon_store.t -> declaration_id:string ->
   schema:Yojson.Safe.t -> request -> (Exact_lane_slot_observation.t list option,string) result
 (** Validate the actual latest original execution first, then read only its
@@ -452,12 +425,6 @@ val read_latest_slot_observations : store:Lane_addon_store.t -> declaration_id:s
 val proof_directory : declaration_id:string -> string
 (** The Store directory below {!Lane_addon_store.root} that holds the original
     execution link of every request [declaration_id] ran. *)
-val proof_request_id : declaration_id:string -> file_name:string -> Yojson.Safe.t ->
-  (string, string) result
-(** The original request ID of the link stored as [file_name] in
-    {!proof_directory}, read from the [request_id] and [digest] of its first
-    proof. [Error] when that proof names no request, or names one whose link
-    has another file name. Checks nothing else in the link. *)
 val observe_retained : store:Lane_addon_store.t -> declaration_id:string ->
   schema:Yojson.Safe.t -> request -> (retained_observation, string) result
 (** Read only the original host Exact record under the caller's workspace
@@ -538,13 +505,6 @@ val reconcile_replaced : store:Lane_addon_store.t -> declaration_id:string ->
     holds the workspace lease and domain owner; blocking store work is joined
     through the existing offload boundary. *)
 
-val confirm_original_schema : declaration_id:string -> schema:Yojson.Safe.t -> request ->
-  (unit, string) result
-(** The check {!recover_retained} makes of the caller's own schema before it
-    reads anything: the output names a lane of [declaration_id], [schema] is
-    a canonical object, and it equals the grant the request holds, if any.
-    Reads nothing. *)
-
 type open_observation =
   | No_record      (** Neither a host record nor an execution link exists. *)
   | Open           (** A host record exists with no final and no execution link. *)
@@ -609,17 +569,6 @@ val confirm_cut_exclusion : store:Lane_addon_store.t -> declaration_id:string ->
   (cut_exclusion_evidence, recovery_error) result
 (** Recheck identity, evidence and witness lifetime in its callback before
     a domain effect. Expired, foreign or changed witnesses refuse. *)
-
-val recovery_of_files : store:Lane_addon_store.t -> declaration_id:string ->
-  schema:Yojson.Safe.t -> request -> record:Yojson.Safe.t option ->
-  proof:Yojson.Safe.t option -> (Yojson.Safe.t option, string) result
-(** The original's Exact record as {!recover_retained} leaves it when it holds
-    the claim and the original's record and proof link hold [record] and
-    [proof] ([None] when a file is absent). An open record it finishes from
-    its proof is the record it saves; any other record stays as it is.
-    {!observe_record} reads the result as {!recover_retained} answers. Every
-    [Error] is one it returns as [Recovery_invalid]. [store] names only the
-    root each proof must name. Reads nothing and writes nothing. *)
 
 val run :
   store:Lane_addon_store.t ->

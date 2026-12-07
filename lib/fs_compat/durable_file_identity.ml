@@ -3,7 +3,6 @@ type t =
   ; inode : int
   }
 
-let of_stat ~path (stats : Unix.stats) = { path; inode = stats.st_ino }
 let equal a b = String.equal a.path b.path && Int.equal a.inode b.inode
 let to_json t = `Assoc [ "path", `String t.path; "inode", `Int t.inode ]
 let invalid_value = Error "a durable file identity needs an absolute path and a non-negative inode"

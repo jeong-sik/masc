@@ -93,15 +93,6 @@ val load_listed : store:Lane_addon_store.t -> Record.t -> (retained, error) resu
     Consumers may select known typed subjects before reading their bodies;
     this operation does not turn a partial selection into a complete scope
     inventory or authorize any effect. *)
-type verified_body
-val verified_body : retained -> verified_body
-(** The identity of a body {!load} verified, without keeping its JSON value. *)
-val recheck_body : store:Lane_addon_store.t -> verified_body -> (Record.t, error) result
-(** Read the current record and complete body together through the owned store.
-    Require the verified identity, binding and summary and hash the actual body
-    bytes again. Equal bytes need no second JSON/canonical decode. Missing,
-    changed or unreadable records/bodies refuse. Progress may advance; this
-    does not establish domain, lineage or execution authority. *)
 val discover_all : store:Lane_addon_store.t -> (retained list, error) result
 (** Validate the directory and record identity of each published scope, then
     strictly load each original body. This observation is not an atomic
@@ -132,27 +123,6 @@ val load_scope : store:Lane_addon_store.t -> scope:string -> (retained list, err
     during the read rejects the whole result. Unlike {!discover}, this reads
     every request body in the scope. This is not one snapshot across scopes or
     a lease: a caller that acts on a record reads it again first. *)
-type scope_observation
-val observe_scope : store:Lane_addon_store.t -> scope:string ->
-  (retained list * scope_observation, error) result
-(** One successful {!load_scope}, with opaque hints retaining only its
-    immutable bindings and verified canonical request JSON. No owner progress or
-    body bytes are held by the hints. Keep this local to one discovery/reread
-    pair; it is not authority for effects or a cross-write snapshot. *)
-val reread_scope : scope_observation -> (retained list, error) result
-(** Discover this observation's original store/scope afresh, then atomically
-    read each current record and body through the ordinary owned store.
-    Every body is hashed again. An unchanged complete binding may reuse its
-    verified JSON; new or changed bindings run the full decoder. The listed
-    identity is checked after body validation, as in {!load_listed}; progress
-    is always current. Removed inventory entries are not replayed.
-
-    The hints are consumed before any I/O, including on failure/cancellation.
-    Hints absent from, or bound differently in, the fresh inventory are
-    dropped before loading its bodies; matching hints last through the read.
-    Calling this again performs ordinary fresh full reads. Consuming hints
-    only releases their references; it neither gates rereading nor changes
-    the result's authority. *)
 val prepare_successor : store:Lane_addon_store.t -> scope:string -> request_id:string ->
   request:Yojson.Safe.t -> (Lane_addon_request_progress.successor, error) result
 (** Durably stage canonical input before retaining its digest-only successor
@@ -239,10 +209,6 @@ val confirm_listed : store:Lane_addon_store.t -> Record.t -> (unit, error) resul
     record naming anything else is [Binding_conflict]; an absent record is
     [Store_unavailable]. The body is not read and nothing is written. *)
 module For_testing : sig
-  val reread_scope : after_inventory:(unit -> unit) -> scope_observation ->
-    (retained list, error) result
-  (** The actual reread, with a hook after the fresh inventory and before
-      loading its listed records. Hints have already been consumed. *)
   val fold_all : store:Lane_addon_store.t -> after_inventory:(unit -> unit) ->
     init:'a -> f:('a -> retained -> 'a) -> ('a, error) result
   (** Invoke the hook after inventory and before restoring the listed records. *)

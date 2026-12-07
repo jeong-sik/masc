@@ -147,12 +147,7 @@ let catalog_revision_to_string revision = revision
 let snapshot_revision_to_string revision = revision
 let equal_snapshot_revision = String.equal
 
-let revision_of_string value =
-  Result.map (fun () -> value) (Skill_reference.validate_revision_string value)
-;;
-
 let content_revision_of_string = Skill_reference.content_revision_of_string
-let snapshot_revision_of_string value = revision_of_string value
 
 let content_revision = Skill_reference.content_revision_of_source_text
 let config_source_revision source_text =

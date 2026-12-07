@@ -76,11 +76,6 @@ let blank ~section ~provider =
   }
 ;;
 
-let suggested_addresses = function
-  | Voice_setup.Stt -> [ "whisper.cpp", "http://127.0.0.1:2022/v1" ]
-  | Voice_setup.Tts -> [ "mlx-audio", "http://127.0.0.1:8000/v1" ]
-;;
-
 type gap =
   | Endpoint_id_is_blank
   | Address_is_blank
@@ -247,21 +242,6 @@ let steps draft =
     | Voice_setup.Stt -> []
   in
   ((Section :: Provider :: Name :: address) @ credential @ model @ voice) @ [ Review ]
-;;
-
-let step_prompt = function
-  | Section -> "Is this endpoint for speech out or speech in?"
-  | Provider -> "Which provider serves this endpoint?"
-  | Name -> "What should this endpoint be called? It is how the entry is addressed later."
-  | Address -> "What address does it answer on?"
-  | Credential ->
-    "Which environment variable holds its key? Leave blank for a local server that \
-     does not want one."
-  | Model ->
-    "Which model should this endpoint be asked for? For whisper-cli it is the \
-     path of the ggml file it loads."
-  | Voice -> "Which voice should speech out use by default?"
-  | Review -> "Here is what will change."
 ;;
 
 (* ── the request a surface sends ───────────────────────────────────────── *)

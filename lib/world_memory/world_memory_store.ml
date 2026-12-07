@@ -1386,10 +1386,6 @@ let read_change_log ~base_path ~since_seq ~limit =
   read_change_page ~base_path ~page:(After since_seq) ~limit
 ;;
 
-let read_change_log_tail ~base_path ~limit =
-  read_change_page ~base_path ~page:Tail ~limit
-;;
-
 let read_history_snapshot ~base_path ~page ~limit =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* res =

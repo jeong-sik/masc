@@ -54,13 +54,6 @@ val blank : section:Voice_setup.section -> provider:provider -> draft
     the usual ones, because they are the same on every workstation; nothing
     else is guessed. *)
 
-val suggested_addresses : Voice_setup.section -> (string * string) list
-(** [(what it is, address)] starting points for a local server, to save typing.
-
-    Not a list of supported products, and not a claim that anything is running:
-    the wizard cannot tell what is listening on a port, and the probe is what
-    decides. A starting point that is wrong costs one edit. *)
-
 type gap =
   | Endpoint_id_is_blank
   | Address_is_blank
@@ -113,9 +106,6 @@ val steps : draft -> step list
 (** The questions this draft has to answer, in order. Depends on the provider
     and the section: ElevenLabs is not asked for an address, an MCP tool is not
     asked for a credential, and speech in is not asked for a voice. *)
-
-val step_prompt : step -> string
-(** One line asking for that step, in the second person. *)
 
 val request_json : revision:string -> Voice_setup.change list -> Yojson.Safe.t
 (** The body for [POST /api/v1/voice/setup]: the revision the changes were

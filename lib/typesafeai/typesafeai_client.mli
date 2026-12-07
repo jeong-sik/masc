@@ -137,14 +137,6 @@ val destination_outcome : destination_id -> destination_outcome option
 (** The latest outcome of one destination; [None] when this process has not
     asked it. *)
 
-val on_destination_recovered : (destination_id -> unit) -> unit -> unit
-(** [on_destination_recovered listener] calls [listener] once each time a
-    destination stops refusing for its own state: its latest outcome was
-    [Refusing] with a {!Destination_state} refusal and becomes [Answered], or
-    a refusal of one request ({!This_request}). It runs on the domain that
-    received the response, before {!evaluate} returns, and must only signal.
-    Returns the function that removes it. Any other change calls nothing. *)
-
 type failure_kind = Capacity_refused | Other_refusal
 val failure_kind : failure -> failure_kind
 (** Capacity requires every attempted destination to return HTTP 400 with the

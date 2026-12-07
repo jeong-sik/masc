@@ -1,0 +1,1535 @@
+type member_status =
+  | Member_idle
+  | Member_busy
+
+type group_roster = {
+  group_id : Keeper_group_config.id;
+  members : (string * member_status) list;
+}
+
+type group_inbox_item = {
+  item_id : string;
+  group_id : Keeper_group_config.id;
+  envelope : Patchbay_signal.trigger_envelope;
+  wake : Patchbay_signal.wake_mode;
+  exclude_actor : string option;
+  cable_id : string;
+}
+
+type dispatched_effect =
+  | Wake_keeper of {
+      keeper_name : string;
+      wake : Patchbay_signal.wake_mode;
+      envelope : Patchbay_signal.trigger_envelope;
+      cable_id : string;
+    }
+  | Enqueued_group_inbox of group_inbox_item
+  | Emit_derived_trigger of Patchbay_signal.trigger_envelope
+  | Quorum_understaffed of {
+      group_id : Keeper_group_config.id;
+      required : int;
+      eligible : int;
+      cable_id : string;
+    }
+  | Trigger_addon_refresh of {
+      run_id : string;
+      installation_id : string;
+      envelope : Patchbay_signal.trigger_envelope;
+      cable_id : string;
+    }
+  | Trigger_addon_act of {
+      run_id : string;
+      installation_id : string;
+      action_id : string;
+      envelope : Patchbay_signal.trigger_envelope;
+      cable_id : string;
+    }
+
+module Scoped_key = struct
+  type t = string * string * string
+
+  let compare (p1, a1, b1) (p2, a2, b2) =
+    let cp = String.compare p1 p2 in
+    if cp <> 0 then
+      cp
+    else
+      let ca = String.compare a1 a2 in
+      if ca <> 0 then ca else String.compare b1 b2
+end
+
+module Scoped_map = Map.Make (Scoped_key)
+
+module Group_key = struct
+  type t = Keeper_group_config.id
+
+  let compare = Keeper_group_config.compare_id
+end
+
+module Group_map = Map.Make (Group_key)
+
+type state = {
+  join_arrivals : (string * Patchbay_signal.trigger_envelope) list Scoped_map.t;
+  sample_hold_digests : string Scoped_map.t;
+  turn_feedback_digests : string Scoped_map.t;
+  group_rr_cursor : int Group_map.t;
+  group_inboxes : group_inbox_item list Group_map.t;
+  next_seq : int;
+}
+
+let empty_state =
+  {
+    join_arrivals = Scoped_map.empty;
+    sample_hold_digests = Scoped_map.empty;
+    turn_feedback_digests = Scoped_map.empty;
+    group_rr_cursor = Group_map.empty;
+    group_inboxes = Group_map.empty;
+    next_seq = 1;
+  }
+
+let find_join_slots ~patches ~patch_id ~utility_id =
+  let rec scan_patches = function
+    | [] -> None
+    | (p : Patchbay_toml.patch_doc) :: rest ->
+        if (not p.enabled) || not (String.equal p.id patch_id) then
+          scan_patches rest
+        else (
+          match List.assoc_opt utility_id p.utilities with
+          | Some (`Join slots) -> Some slots
+          | Some (`Gate _) | Some (`Switch _) | None -> scan_patches rest)
+  in
+  scan_patches patches
+
+let join_progress ~patches st ~patch_id ~utility_id ~subject_key =
+  match find_join_slots ~patches ~patch_id ~utility_id with
+  | None -> (0, 0)
+  | Some slots ->
+      let total = List.length slots in
+      let arrivals =
+        Option.value
+          (Scoped_map.find_opt (patch_id, utility_id, subject_key)
+             st.join_arrivals)
+          ~default:[]
+      in
+      let arrived =
+        List.fold_left
+          (fun acc slot ->
+            if List.exists (fun (s, _) -> String.equal s slot) arrivals then
+              acc + 1
+            else
+              acc)
+          0 slots
+      in
+      (arrived, total)
+
+let group_inbox st ~group_id =
+  Option.value (Group_map.find_opt group_id st.group_inboxes) ~default:[]
+
+let last_sample_hold_digest st ~patch_id ~cable_id ~subject_key =
+  Scoped_map.find_opt (patch_id, cable_id, subject_key) st.sample_hold_digests
+
+let last_turn_feedback_digest st ~patch_id ~cable_id ~subject_key =
+  Scoped_map.find_opt (patch_id, cable_id, subject_key) st.turn_feedback_digests
+
+let alloc_seq st = (st.next_seq, { st with next_seq = st.next_seq + 1 })
+
+let is_patch_stalled_fact = function
+  | Patchbay_signal.Patch_stalled -> true
+  | Patchbay_signal.Turn_opened
+  | Patchbay_signal.Tool_called _
+  | Patchbay_signal.Tool_succeeded _
+  | Patchbay_signal.Tool_failed _
+  | Patchbay_signal.Turn_closed
+  | Patchbay_signal.Task_submitted
+  | Patchbay_signal.Task_transitioned _
+  | Patchbay_signal.Goal_phase_changed _
+  | Patchbay_signal.Verification_verdict _
+  | Patchbay_signal.Artifact_published
+  | Patchbay_signal.Addon_output_committed _
+  | Patchbay_signal.Addon_action_completed _
+  | Patchbay_signal.Group_all_idle
+  | Patchbay_signal.Barrier_released
+  | Patchbay_signal.Quorum_settled ->
+      false
+
+let dedup_roster_members members =
+  let rec loop seen acc = function
+    | [] -> List.rev acc
+    | ((name, _) as entry) :: rest ->
+        if List.exists (String.equal name) seen then
+          loop seen acc rest
+        else
+          loop (name :: seen) (entry :: acc) rest
+  in
+  loop [] [] members
+
+let find_roster rosters group_id =
+  match
+    List.find_opt
+      (fun (r : group_roster) ->
+        Keeper_group_config.equal_id r.group_id group_id)
+      rosters
+  with
+  | Some r -> dedup_roster_members r.members
+  | None -> []
+
+let eligible_members ~exclude_actor ~(actor : string option) members =
+  if not exclude_actor then
+    members
+  else
+    match actor with
+    | None -> members
+    | Some excluded ->
+        List.filter (fun (name, _) -> not (String.equal name excluded)) members
+
+let rotate_list cursor items =
+  let len = List.length items in
+  if len = 0 then
+    []
+  else
+    let offset = ((cursor mod len) + len) mod len in
+    let rec split idx acc rest =
+      if idx = 0 then
+        rest @ List.rev acc
+      else
+        match rest with
+        | [] -> List.rev acc
+        | x :: xs -> split (idx - 1) (x :: acc) xs
+    in
+    split offset [] items
+
+let take n items =
+  let rec loop k acc rest =
+    if k <= 0 then
+      List.rev acc
+    else
+      match rest with
+      | [] -> List.rev acc
+      | x :: xs -> loop (k - 1) (x :: acc) xs
+  in
+  loop n [] items
+
+let dedup_refs refs =
+  let rec loop acc = function
+    | [] -> List.rev acc
+    | r :: rest ->
+        if List.exists (Patchbay_signal.equal_payload_ref r) acc then
+          loop acc rest
+        else
+          loop (r :: acc) rest
+  in
+  loop [] refs
+
+let dispatch_one_in_group st ~gid ~eligible ~(cable : Patchbay_signal.cable)
+    ~(env : Patchbay_signal.trigger_envelope) =
+  let idle =
+    List.filter_map
+      (fun (name, status) ->
+        match status with
+        | Member_idle -> Some name
+        | Member_busy -> None)
+      eligible
+  in
+  match idle with
+  | _ :: _ ->
+      let cursor =
+        Option.value (Group_map.find_opt gid st.group_rr_cursor) ~default:0
+      in
+      let len = List.length idle in
+      let idx = ((cursor mod len) + len) mod len in
+      let chosen = List.nth idle idx in
+      let st' =
+        {
+          st with
+          group_rr_cursor = Group_map.add gid (cursor + 1) st.group_rr_cursor;
+        }
+      in
+      ( st',
+        Wake_keeper
+          {
+            keeper_name = chosen;
+            wake = cable.wake;
+            envelope = env;
+            cable_id = cable.id;
+          } )
+  | [] ->
+      let seq, st1 = alloc_seq st in
+      let item : group_inbox_item =
+        {
+          item_id = Printf.sprintf "ginbox-%d" seq;
+          group_id = gid;
+          envelope = env;
+          wake = cable.wake;
+          exclude_actor = (if cable.exclude_actor then env.actor else None);
+          cable_id = cable.id;
+        }
+      in
+      let prev = group_inbox st1 ~group_id:gid in
+      let st2 =
+        {
+          st1 with
+          group_inboxes = Group_map.add gid (prev @ [ item ]) st1.group_inboxes;
+        }
+      in
+      (st2, Enqueued_group_inbox item)
+
+let check_sample_hold st ~patch_id ~(cable : Patchbay_signal.cable)
+    ~(env : Patchbay_signal.trigger_envelope) =
+  if is_patch_stalled_fact env.fact then
+    `Deliver None
+  else
+    let digest = Patchbay_signal.envelope_revision_digest env in
+    match
+      Scoped_map.find_opt (patch_id, cable.id, env.subject_key)
+        st.sample_hold_digests
+    with
+    | Some prev when String.equal prev digest -> `Stalled
+    | Some _ | None -> `Deliver (Some digest)
+
+let record_sample_hold st ~(patch_id : string) ~(cable_id : string)
+    ~(subject_key : string) = function
+  | None -> st
+  | Some digest ->
+      {
+        st with
+        sample_hold_digests =
+          Scoped_map.add (patch_id, cable_id, subject_key) digest
+            st.sample_hold_digests;
+      }
+
+let upsert_slot ~slot ~env arrivals =
+  let filtered =
+    List.filter (fun (existing, _) -> not (String.equal existing slot)) arrivals
+  in
+  filtered @ [ (slot, env) ]
+
+let gate_allows ~eval_gate = function
+  | None -> true
+  | Some cond -> eval_gate cond
+
+let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject initial_state
+    initial_env =
+  let enabled_patches =
+    List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patches
+  in
+  let rec route_envelope ~allow_stall_route ~stalled_only st
+      (env : Patchbay_signal.trigger_envelope) =
+    List.fold_left
+      (fun (acc_st, acc_fx) (patch : Patchbay_toml.patch_doc) ->
+        let matching =
+          List.filter
+            (fun (c : Patchbay_signal.cable) ->
+              let port_ok =
+                if stalled_only then
+                  Patchbay_signal.equal_out_port c.from_jack.port
+                    Patchbay_signal.Out_stalled
+                else
+                  Patchbay_signal.out_port_matches_fact c.from_jack.port env.fact
+              in
+              Patchbay_signal.equal_module_addr c.from_jack.owner env.source
+              && port_ok
+              && Patchbay_signal.filter_matches_envelope c.filter env
+              && gate_allows ~eval_gate c.gate)
+            patch.cables
+        in
+        List.fold_left
+          (fun (s, fx) cable ->
+            let s', new_fx =
+              deliver_cable ~allow_stall_route ~visited_utilities:[] ~patch s
+                cable env
+            in
+            (s', fx @ new_fx))
+          (acc_st, acc_fx) matching)
+      (st, []) enabled_patches
+  and emit_stalled_for_cable ~allow_stall_route ~patch_id st
+      ~(cable : Patchbay_signal.cable) ~(env : Patchbay_signal.trigger_envelope)
+      =
+    let seq, st1 = alloc_seq st in
+    let stalled_env : Patchbay_signal.trigger_envelope =
+      {
+        event_id = Printf.sprintf "stalled-%s-%s-%d" patch_id cable.id seq;
+        source = env.source;
+        subject_key = env.subject_key;
+        fact = Patchbay_signal.Patch_stalled;
+        refs = env.refs;
+        actor = env.actor;
+      }
+    in
+    let derived_fx = [ Emit_derived_trigger stalled_env ] in
+    if allow_stall_route then
+      let st2, routed_fx =
+        route_envelope ~allow_stall_route:false ~stalled_only:true st1
+          stalled_env
+      in
+      (st2, derived_fx @ routed_fx)
+    else
+      (st1, derived_fx)
+  and route_from_utility_port ~allow_stall_route ~visited_utilities
+      ~(patch : Patchbay_toml.patch_doc) ~utility_id ~port st env =
+    let outgoing =
+      List.filter
+        (fun (c : Patchbay_signal.cable) ->
+          Patchbay_signal.equal_module_addr c.from_jack.owner
+            (Patchbay_signal.Mod_utility utility_id)
+          && Patchbay_signal.equal_out_port c.from_jack.port port
+          && Patchbay_signal.filter_matches_envelope c.filter env
+          && gate_allows ~eval_gate c.gate)
+        patch.cables
+    in
+    List.fold_left
+      (fun (s, fx) cable ->
+        let s', new_fx =
+          deliver_cable ~allow_stall_route ~visited_utilities ~patch s cable env
+        in
+        (s', fx @ new_fx))
+      (st, []) outgoing
+  and deliver_cable ~allow_stall_route ~visited_utilities
+      ~(patch : Patchbay_toml.patch_doc) st (cable : Patchbay_signal.cable)
+      (env : Patchbay_signal.trigger_envelope) =
+    match cable.to_jack.target with
+    | Patchbay_signal.Mod_keeper keeper_name -> (
+        match cable.to_jack.port with
+        | Patchbay_signal.In_keeper_inbox ->
+            let excluded =
+              cable.exclude_actor
+              &&
+              match env.actor with
+              | Some a -> String.equal a keeper_name
+              | None -> false
+            in
+            if excluded then
+              (st, [])
+            else (
+              match check_sample_hold st ~patch_id:patch.id ~cable ~env with
+              | `Stalled ->
+                  emit_stalled_for_cable ~allow_stall_route ~patch_id:patch.id
+                    st ~cable ~env
+              | `Deliver digest_opt ->
+                  let st' =
+                    record_sample_hold st ~patch_id:patch.id ~cable_id:cable.id
+                      ~subject_key:env.subject_key digest_opt
+                  in
+                  ( st',
+                    [
+                      Wake_keeper
+                        {
+                          keeper_name;
+                          wake = cable.wake;
+                          envelope = env;
+                          cable_id = cable.id;
+                        };
+                    ] ))
+        | Patchbay_signal.In_group_dispatch_one
+        | Patchbay_signal.In_group_route_owner
+        | Patchbay_signal.In_group_broadcast
+        | Patchbay_signal.In_group_quorum _
+        | Patchbay_signal.In_addon_refresh
+        | Patchbay_signal.In_addon_act _
+        | Patchbay_signal.In_utility_slot _
+        | Patchbay_signal.In_utility_trigger ->
+            (st, []))
+    | Patchbay_signal.Mod_group gid -> (
+        let members = find_roster rosters gid in
+        let eligible =
+          eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor
+            members
+        in
+        match cable.to_jack.port with
+        | Patchbay_signal.In_group_dispatch_one -> (
+            match check_sample_hold st ~patch_id:patch.id ~cable ~env with
+            | `Stalled ->
+                emit_stalled_for_cable ~allow_stall_route ~patch_id:patch.id st
+                  ~cable ~env
+            | `Deliver digest_opt ->
+                let st1, fx =
+                  dispatch_one_in_group st ~gid ~eligible ~cable ~env
+                in
+                let st2 =
+                  record_sample_hold st1 ~patch_id:patch.id ~cable_id:cable.id
+                    ~subject_key:env.subject_key digest_opt
+                in
+                (st2, [ fx ]))
+        | Patchbay_signal.In_group_route_owner -> (
+            match check_sample_hold st ~patch_id:patch.id ~cable ~env with
+            | `Stalled ->
+                emit_stalled_for_cable ~allow_stall_route ~patch_id:patch.id st
+                  ~cable ~env
+            | `Deliver digest_opt -> (
+                match owner_of_subject ~subject_key:env.subject_key with
+                | Some owner
+                  when List.exists
+                         (fun (m, _) -> String.equal m owner)
+                         eligible ->
+                    let st1 =
+                      record_sample_hold st ~patch_id:patch.id
+                        ~cable_id:cable.id ~subject_key:env.subject_key
+                        digest_opt
+                    in
+                    ( st1,
+                      [
+                        Wake_keeper
+                          {
+                            keeper_name = owner;
+                            wake = cable.wake;
+                            envelope = env;
+                            cable_id = cable.id;
+                          };
+                      ] )
+                | Some _ | None ->
+                    let st1, fx =
+                      dispatch_one_in_group st ~gid ~eligible ~cable ~env
+                    in
+                    let st2 =
+                      record_sample_hold st1 ~patch_id:patch.id
+                        ~cable_id:cable.id ~subject_key:env.subject_key
+                        digest_opt
+                    in
+                    (st2, [ fx ])))
+        | Patchbay_signal.In_group_broadcast -> (
+            match eligible with
+            | [] -> (st, [])
+            | _ :: _ -> (
+                match check_sample_hold st ~patch_id:patch.id ~cable ~env with
+                | `Stalled ->
+                    emit_stalled_for_cable ~allow_stall_route ~patch_id:patch.id
+                      st ~cable ~env
+                | `Deliver digest_opt ->
+                    let st1 =
+                      record_sample_hold st ~patch_id:patch.id
+                        ~cable_id:cable.id ~subject_key:env.subject_key
+                        digest_opt
+                    in
+                    let wakes =
+                      List.map
+                        (fun (keeper_name, _) ->
+                          Wake_keeper
+                            {
+                              keeper_name;
+                              wake = cable.wake;
+                              envelope = env;
+                              cable_id = cable.id;
+                            })
+                        eligible
+                    in
+                    (st1, wakes)))
+        | Patchbay_signal.In_group_quorum k ->
+            let eligible_count = List.length eligible in
+            if k < 1 || eligible_count < k then
+              ( st,
+                [
+                  Quorum_understaffed
+                    {
+                      group_id = gid;
+                      required = k;
+                      eligible = eligible_count;
+                      cable_id = cable.id;
+                    };
+                ] )
+            else (
+              match check_sample_hold st ~patch_id:patch.id ~cable ~env with
+              | `Stalled ->
+                  emit_stalled_for_cable ~allow_stall_route ~patch_id:patch.id
+                    st ~cable ~env
+              | `Deliver digest_opt ->
+                  let cursor =
+                    Option.value
+                      (Group_map.find_opt gid st.group_rr_cursor)
+                      ~default:0
+                  in
+                  let idle =
+                    List.filter_map
+                      (fun (name, status) ->
+                        match status with
+                        | Member_idle -> Some name
+                        | Member_busy -> None)
+                      eligible
+                  in
+                  let busy =
+                    List.filter_map
+                      (fun (name, status) ->
+                        match status with
+                        | Member_idle -> None
+                        | Member_busy -> Some name)
+                      eligible
+                  in
+                  let ordered =
+                    rotate_list cursor idle @ rotate_list cursor busy
+                  in
+                  let chosen = take k ordered in
+                  let st1 =
+                    {
+                      st with
+                      group_rr_cursor =
+                        Group_map.add gid (cursor + k) st.group_rr_cursor;
+                    }
+                  in
+                  let st2 =
+                    record_sample_hold st1 ~patch_id:patch.id ~cable_id:cable.id
+                      ~subject_key:env.subject_key digest_opt
+                  in
+                  let wakes =
+                    List.map
+                      (fun keeper_name ->
+                        Wake_keeper
+                          {
+                            keeper_name;
+                            wake = cable.wake;
+                            envelope = env;
+                            cable_id = cable.id;
+                          })
+                      chosen
+                  in
+                  (st2, wakes))
+        | Patchbay_signal.In_keeper_inbox
+        | Patchbay_signal.In_addon_refresh
+        | Patchbay_signal.In_addon_act _
+        | Patchbay_signal.In_utility_slot _
+        | Patchbay_signal.In_utility_trigger ->
+            (st, []))
+    | Patchbay_signal.Mod_utility uid -> (
+        if List.exists (String.equal uid) visited_utilities then
+          (st, [])
+        else
+          let visited' = uid :: visited_utilities in
+          match List.assoc_opt uid patch.utilities with
+          | None -> (st, [])
+          | Some (`Gate cond) -> (
+              match cable.to_jack.port with
+              | Patchbay_signal.In_utility_trigger ->
+                  if eval_gate cond then
+                    route_from_utility_port ~allow_stall_route
+                      ~visited_utilities:visited' ~patch ~utility_id:uid
+                      ~port:Patchbay_signal.Out_utility_fire st env
+                  else
+                    (st, [])
+              | Patchbay_signal.In_keeper_inbox
+              | Patchbay_signal.In_group_dispatch_one
+              | Patchbay_signal.In_group_route_owner
+              | Patchbay_signal.In_group_broadcast
+              | Patchbay_signal.In_group_quorum _
+              | Patchbay_signal.In_addon_refresh
+              | Patchbay_signal.In_addon_act _
+              | Patchbay_signal.In_utility_slot _ ->
+                  (st, []))
+          | Some (`Switch branches) -> (
+              match cable.to_jack.port with
+              | Patchbay_signal.In_utility_trigger ->
+                  List.fold_left
+                    (fun (s, fx) (branch_name, branch_filter) ->
+                      if Patchbay_signal.filter_matches_envelope branch_filter env
+                      then
+                        let s', new_fx =
+                          route_from_utility_port ~allow_stall_route
+                            ~visited_utilities:visited' ~patch ~utility_id:uid
+                            ~port:(Patchbay_signal.Out_switch_branch branch_name)
+                            s env
+                        in
+                        (s', fx @ new_fx)
+                      else
+                        (s, fx))
+                    (st, []) branches
+              | Patchbay_signal.In_keeper_inbox
+              | Patchbay_signal.In_group_dispatch_one
+              | Patchbay_signal.In_group_route_owner
+              | Patchbay_signal.In_group_broadcast
+              | Patchbay_signal.In_group_quorum _
+              | Patchbay_signal.In_addon_refresh
+              | Patchbay_signal.In_addon_act _
+              | Patchbay_signal.In_utility_slot _ ->
+                  (st, []))
+          | Some (`Join slots) -> (
+              match cable.to_jack.port with
+              | Patchbay_signal.In_utility_slot slot ->
+                  if not (List.exists (String.equal slot) slots) then
+                    (st, [])
+                  else
+                    let key = (patch.id, uid, env.subject_key) in
+                    let prev =
+                      Option.value
+                        (Scoped_map.find_opt key st.join_arrivals)
+                        ~default:[]
+                    in
+                    let updated = upsert_slot ~slot ~env prev in
+                    let complete =
+                      slots <> []
+                      && List.for_all
+                           (fun req_slot ->
+                             List.exists
+                               (fun (s, _) -> String.equal s req_slot)
+                               updated)
+                           slots
+                    in
+                    if not complete then
+                      ( {
+                          st with
+                          join_arrivals =
+                            Scoped_map.add key updated st.join_arrivals;
+                        },
+                        [] )
+                    else
+                      let combined_refs =
+                        slots
+                        |> List.concat_map (fun req_slot ->
+                               match List.assoc_opt req_slot updated with
+                               | Some slot_env -> slot_env.refs
+                               | None -> [])
+                        |> dedup_refs
+                      in
+                      let cleared =
+                        {
+                          st with
+                          join_arrivals = Scoped_map.remove key st.join_arrivals;
+                        }
+                      in
+                      let seq, st1 = alloc_seq cleared in
+                      let derived : Patchbay_signal.trigger_envelope =
+                        {
+                          event_id =
+                            Printf.sprintf "barrier-%s-%s-%d" patch.id uid seq;
+                          source = Patchbay_signal.Mod_utility uid;
+                          subject_key = env.subject_key;
+                          fact = Patchbay_signal.Barrier_released;
+                          refs = combined_refs;
+                          actor = env.actor;
+                        }
+                      in
+                      let st2, routed_fx =
+                        route_from_utility_port ~allow_stall_route
+                          ~visited_utilities:visited' ~patch ~utility_id:uid
+                          ~port:Patchbay_signal.Out_utility_fire st1 derived
+                      in
+                      (st2, Emit_derived_trigger derived :: routed_fx)
+              | Patchbay_signal.In_keeper_inbox
+              | Patchbay_signal.In_group_dispatch_one
+              | Patchbay_signal.In_group_route_owner
+              | Patchbay_signal.In_group_broadcast
+              | Patchbay_signal.In_group_quorum _
+              | Patchbay_signal.In_addon_refresh
+              | Patchbay_signal.In_addon_act _
+              | Patchbay_signal.In_utility_trigger ->
+                  (st, [])))
+    | Patchbay_signal.Mod_addon { run_id; installation_id } -> (
+        match cable.to_jack.port with
+        | Patchbay_signal.In_addon_refresh -> (
+            match check_sample_hold st ~patch_id:patch.id ~cable ~env with
+            | `Stalled ->
+                emit_stalled_for_cable ~allow_stall_route ~patch_id:patch.id st
+                  ~cable ~env
+            | `Deliver digest_opt ->
+                let st' =
+                  record_sample_hold st ~patch_id:patch.id ~cable_id:cable.id
+                    ~subject_key:env.subject_key digest_opt
+                in
+                ( st',
+                  [
+                    Trigger_addon_refresh
+                      {
+                        run_id;
+                        installation_id;
+                        envelope = env;
+                        cable_id = cable.id;
+                      };
+                  ] ))
+        | Patchbay_signal.In_addon_act action_id -> (
+            match check_sample_hold st ~patch_id:patch.id ~cable ~env with
+            | `Stalled ->
+                emit_stalled_for_cable ~allow_stall_route ~patch_id:patch.id st
+                  ~cable ~env
+            | `Deliver digest_opt ->
+                let st' =
+                  record_sample_hold st ~patch_id:patch.id ~cable_id:cable.id
+                    ~subject_key:env.subject_key digest_opt
+                in
+                ( st',
+                  [
+                    Trigger_addon_act
+                      {
+                        run_id;
+                        installation_id;
+                        action_id;
+                        envelope = env;
+                        cable_id = cable.id;
+                      };
+                  ] ))
+        | Patchbay_signal.In_keeper_inbox
+        | Patchbay_signal.In_group_dispatch_one
+        | Patchbay_signal.In_group_route_owner
+        | Patchbay_signal.In_group_broadcast
+        | Patchbay_signal.In_group_quorum _
+        | Patchbay_signal.In_utility_slot _
+        | Patchbay_signal.In_utility_trigger ->
+            (st, []))
+    | Patchbay_signal.Mod_tool _ | Patchbay_signal.Mod_domain _ -> (st, [])
+  in
+  route_envelope ~allow_stall_route:true ~stalled_only:false initial_state
+    initial_env
+
+let drain_group_on_member_idle ~group_id ~keeper_name st =
+  let items = group_inbox st ~group_id in
+  let is_eligible (item : group_inbox_item) =
+    match item.exclude_actor with
+    | None -> true
+    | Some excluded -> not (String.equal excluded keeper_name)
+  in
+  let rec pop acc = function
+    | [] -> None
+    | item :: rest ->
+        if is_eligible item then
+          Some (item, List.rev_append acc rest)
+        else
+          pop (item :: acc) rest
+  in
+  match pop [] items with
+  | None -> (st, None)
+  | Some (item, remaining) ->
+      let group_inboxes =
+        match remaining with
+        | [] -> Group_map.remove group_id st.group_inboxes
+        | _ :: _ -> Group_map.add group_id remaining st.group_inboxes
+      in
+      let fx =
+        Wake_keeper
+          {
+            keeper_name;
+            wake = item.wake;
+            envelope = item.envelope;
+            cable_id = item.cable_id;
+          }
+      in
+      ({ st with group_inboxes }, Some fx)
+
+type feedback_outcome =
+  | Feedback_advance of { next_digest : string }
+  | Feedback_stalled of Patchbay_signal.trigger_envelope
+
+let evaluate_turn_feedback ~actor ~group_id_opt ~patch_id ~cable_id ~subject_key
+    ~consumed_digest ~produced_digest_opt ?(refs = []) st =
+  let key = (patch_id, cable_id, subject_key) in
+  let stored_opt = Scoped_map.find_opt key st.turn_feedback_digests in
+  let advances =
+    match produced_digest_opt with
+    | None -> None
+    | Some next_digest ->
+        if
+          String.equal (String.trim next_digest) ""
+          || String.equal next_digest consumed_digest
+        then
+          None
+        else (
+          match stored_opt with
+          | Some prev when String.equal prev next_digest -> None
+          | Some _ | None -> Some next_digest)
+  in
+  match advances with
+  | Some next_digest ->
+      let st' =
+        {
+          st with
+          turn_feedback_digests =
+            Scoped_map.add key next_digest st.turn_feedback_digests;
+        }
+      in
+      (st', Feedback_advance { next_digest })
+  | None ->
+      let seq, st1 = alloc_seq st in
+      let source =
+        match group_id_opt with
+        | Some gid -> Patchbay_signal.Mod_group gid
+        | None -> Patchbay_signal.Mod_keeper actor
+      in
+      let stalled : Patchbay_signal.trigger_envelope =
+        {
+          event_id = Printf.sprintf "stalled-%s-%s-%d" patch_id cable_id seq;
+          source;
+          subject_key;
+          fact = Patchbay_signal.Patch_stalled;
+          refs;
+          actor = Some actor;
+        }
+      in
+      (st1, Feedback_stalled stalled)
+
+(* --- Strict Yojson 3.x serialization (zero Yojson.Safe.Util opens) --- *)
+
+let ( let* ) = Result.bind
+let ( let+ ) x f = Result.map f x
+
+let json_kind : Yojson.Safe.t -> string = function
+  | `Null -> "null"
+  | `Bool _ -> "bool"
+  | `Int _ -> "int"
+  | `Intlit _ -> "intlit"
+  | `Float _ -> "float"
+  | `String _ -> "string"
+  | `Assoc _ -> "object"
+  | `List _ -> "array"
+
+let expect_json_assoc ~ctx :
+    Yojson.Safe.t -> ((string * Yojson.Safe.t) list, string) result = function
+  | `Assoc fields -> Ok fields
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as v
+    ->
+      Error (Printf.sprintf "%s: expected object, got %s" ctx (json_kind v))
+
+let expect_json_list ~ctx : Yojson.Safe.t -> (Yojson.Safe.t list, string) result
+    = function
+  | `List items -> Ok items
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) as
+    v ->
+      Error (Printf.sprintf "%s: expected array, got %s" ctx (json_kind v))
+
+let expect_json_string ~ctx : Yojson.Safe.t -> (string, string) result =
+  function
+  | `String s -> Ok s
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) as v
+    ->
+      Error (Printf.sprintf "%s: expected string, got %s" ctx (json_kind v))
+
+let expect_json_string_opt ~ctx :
+    Yojson.Safe.t -> (string option, string) result = function
+  | `Null -> Ok None
+  | `String s -> Ok (Some s)
+  | (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) as v ->
+      Error
+        (Printf.sprintf "%s: expected string or null, got %s" ctx (json_kind v))
+
+let expect_json_int ~ctx : Yojson.Safe.t -> (int, string) result = function
+  | `Int n -> Ok n
+  | (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) as
+    v ->
+      Error (Printf.sprintf "%s: expected int, got %s" ctx (json_kind v))
+
+let check_allowed_fields ~ctx ~allowed fields =
+  let rec loop seen = function
+    | [] -> Ok ()
+    | (k, _) :: rest ->
+        if List.exists (String.equal k) seen then
+          Error (Printf.sprintf "%s: duplicate field '%s'" ctx k)
+        else if not (List.exists (String.equal k) allowed) then
+          Error (Printf.sprintf "%s: unknown field '%s'" ctx k)
+        else
+          loop (k :: seen) rest
+  in
+  loop [] fields
+
+let require_field ~ctx fields key =
+  match List.assoc_opt key fields with
+  | Some v -> Ok v
+  | None -> Error (Printf.sprintf "%s: missing required field '%s'" ctx key)
+
+let is_blank s = String.equal (String.trim s) ""
+
+let require_string ~ctx fields key =
+  let* v = require_field ~ctx fields key in
+  expect_json_string ~ctx:(ctx ^ "." ^ key) v
+
+let require_non_blank_string ~ctx fields key =
+  let* s = require_string ~ctx fields key in
+  if is_blank s then
+    Error (Printf.sprintf "%s.%s: must not be blank" ctx key)
+  else
+    Ok s
+
+let require_non_blank_string_opt ~ctx fields key =
+  let* v = require_field ~ctx fields key in
+  let* opt = expect_json_string_opt ~ctx:(ctx ^ "." ^ key) v in
+  match opt with
+  | None -> Ok None
+  | Some s ->
+      if is_blank s then
+        Error (Printf.sprintf "%s.%s: must not be blank when non-null" ctx key)
+      else
+        Ok (Some s)
+
+let require_patch_id ~ctx fields key =
+  let* raw = require_string ~ctx fields key in
+  match Patchbay_toml.validate_patch_id raw with
+  | Ok id -> Ok id
+  | Error msg -> Error (Printf.sprintf "%s.%s: %s" ctx key msg)
+
+let require_int ~ctx fields key =
+  let* v = require_field ~ctx fields key in
+  expect_json_int ~ctx:(ctx ^ "." ^ key) v
+
+let require_list ~ctx fields key =
+  let* v = require_field ~ctx fields key in
+  expect_json_list ~ctx:(ctx ^ "." ^ key) v
+
+let map_result_indexed fn items =
+  let rec loop idx acc = function
+    | [] -> Ok (List.rev acc)
+    | x :: xs ->
+        let* v = fn idx x in
+        loop (idx + 1) (v :: acc) xs
+  in
+  loop 0 [] items
+
+let payload_ref_to_yojson (r : Patchbay_signal.payload_ref) : Yojson.Safe.t =
+  `Assoc
+    [
+      ("kind", `String (Patchbay_signal.payload_ref_kind_to_string r.kind));
+      ("id", `String r.id);
+      ("revision_digest", `String r.revision_digest);
+    ]
+
+let payload_ref_of_yojson ~ctx j =
+  let* fields = expect_json_assoc ~ctx j in
+  let* () =
+    check_allowed_fields ~ctx ~allowed:[ "kind"; "id"; "revision_digest" ]
+      fields
+  in
+  let* kind_raw = require_string ~ctx fields "kind" in
+  let* kind =
+    match Patchbay_signal.payload_ref_kind_of_string kind_raw with
+    | Some k -> Ok k
+    | None -> Error (Printf.sprintf "%s.kind: unknown kind '%s'" ctx kind_raw)
+  in
+  let* id = require_non_blank_string ~ctx fields "id" in
+  let+ revision_digest =
+    require_non_blank_string ~ctx fields "revision_digest"
+  in
+  { Patchbay_signal.kind; id; revision_digest }
+
+let module_addr_to_yojson (a : Patchbay_signal.module_addr) : Yojson.Safe.t =
+  match a with
+  | Patchbay_signal.Mod_keeper name ->
+      `Assoc [ ("kind", `String "keeper"); ("name", `String name) ]
+  | Patchbay_signal.Mod_group gid ->
+      `Assoc
+        [
+          ("kind", `String "group");
+          ("id", `String (Keeper_group_config.id_to_string gid));
+        ]
+  | Patchbay_signal.Mod_addon { run_id; installation_id } ->
+      `Assoc
+        [
+          ("kind", `String "addon");
+          ("run_id", `String run_id);
+          ("installation_id", `String installation_id);
+        ]
+  | Patchbay_signal.Mod_tool name ->
+      `Assoc [ ("kind", `String "tool"); ("name", `String name) ]
+  | Patchbay_signal.Mod_domain src ->
+      `Assoc
+        [
+          ("kind", `String "domain");
+          ("source", `String (Patchbay_signal.domain_source_to_string src));
+        ]
+  | Patchbay_signal.Mod_utility uid ->
+      `Assoc [ ("kind", `String "utility"); ("id", `String uid) ]
+
+let module_addr_of_yojson ~ctx j =
+  let* fields = expect_json_assoc ~ctx j in
+  let* kind = require_string ~ctx fields "kind" in
+  match kind with
+  | "keeper" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "name" ] fields
+      in
+      let+ name = require_non_blank_string ~ctx fields "name" in
+      Patchbay_signal.Mod_keeper name
+  | "group" ->
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "id" ] fields in
+      let* raw = require_string ~ctx fields "id" in
+      let+ gid = Keeper_group_config.validate_id raw in
+      Patchbay_signal.Mod_group gid
+  | "addon" ->
+      let* () =
+        check_allowed_fields ~ctx
+          ~allowed:[ "kind"; "run_id"; "installation_id" ]
+          fields
+      in
+      let* run_id = require_non_blank_string ~ctx fields "run_id" in
+      let+ installation_id =
+        require_non_blank_string ~ctx fields "installation_id"
+      in
+      Patchbay_signal.Mod_addon { run_id; installation_id }
+  | "tool" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "name" ] fields
+      in
+      let+ name = require_non_blank_string ~ctx fields "name" in
+      Patchbay_signal.Mod_tool name
+  | "domain" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "source" ] fields
+      in
+      let* raw = require_string ~ctx fields "source" in
+      (match Patchbay_signal.domain_source_of_string raw with
+      | Some src -> Ok (Patchbay_signal.Mod_domain src)
+      | None -> Error (Printf.sprintf "%s.source: unknown domain '%s'" ctx raw))
+  | "utility" ->
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "id" ] fields in
+      let+ uid = require_non_blank_string ~ctx fields "id" in
+      Patchbay_signal.Mod_utility uid
+  | other ->
+      Error (Printf.sprintf "%s.kind: unknown module kind '%s'" ctx other)
+
+let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
+  match f with
+  | Patchbay_signal.Turn_opened -> `Assoc [ ("kind", `String "turn_opened") ]
+  | Patchbay_signal.Tool_called { tool_name } ->
+      `Assoc
+        [ ("kind", `String "tool_called"); ("tool_name", `String tool_name) ]
+  | Patchbay_signal.Tool_succeeded { tool_name } ->
+      `Assoc
+        [ ("kind", `String "tool_succeeded"); ("tool_name", `String tool_name) ]
+  | Patchbay_signal.Tool_failed { tool_name } ->
+      `Assoc
+        [ ("kind", `String "tool_failed"); ("tool_name", `String tool_name) ]
+  | Patchbay_signal.Turn_closed -> `Assoc [ ("kind", `String "turn_closed") ]
+  | Patchbay_signal.Task_submitted ->
+      `Assoc [ ("kind", `String "task_submitted") ]
+  | Patchbay_signal.Task_transitioned { to_status } ->
+      `Assoc
+        [
+          ("kind", `String "task_transitioned");
+          ("to_status", `String to_status);
+        ]
+  | Patchbay_signal.Goal_phase_changed { to_phase } ->
+      `Assoc
+        [
+          ("kind", `String "goal_phase_changed");
+          ("to_phase", `String to_phase);
+        ]
+  | Patchbay_signal.Verification_verdict v ->
+      `Assoc
+        [
+          ("kind", `String "verification_verdict");
+          ("verdict", `String (Patchbay_signal.verdict_to_string v));
+        ]
+  | Patchbay_signal.Artifact_published ->
+      `Assoc [ ("kind", `String "artifact_published") ]
+  | Patchbay_signal.Addon_output_committed { output_id } ->
+      `Assoc
+        [
+          ("kind", `String "addon_output_committed");
+          ("output_id", `String output_id);
+        ]
+  | Patchbay_signal.Addon_action_completed { action_id } ->
+      `Assoc
+        [
+          ("kind", `String "addon_action_completed");
+          ("action_id", `String action_id);
+        ]
+  | Patchbay_signal.Group_all_idle ->
+      `Assoc [ ("kind", `String "group_all_idle") ]
+  | Patchbay_signal.Patch_stalled ->
+      `Assoc [ ("kind", `String "patch_stalled") ]
+  | Patchbay_signal.Barrier_released ->
+      `Assoc [ ("kind", `String "barrier_released") ]
+  | Patchbay_signal.Quorum_settled ->
+      `Assoc [ ("kind", `String "quorum_settled") ]
+
+let trigger_fact_of_yojson ~ctx j =
+  let only_kind fields value =
+    let+ () = check_allowed_fields ~ctx ~allowed:[ "kind" ] fields in
+    value
+  in
+  let* fields = expect_json_assoc ~ctx j in
+  let* kind = require_string ~ctx fields "kind" in
+  match kind with
+  | "turn_opened" -> only_kind fields Patchbay_signal.Turn_opened
+  | "tool_called" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "tool_name" ] fields
+      in
+      let+ tool_name = require_non_blank_string ~ctx fields "tool_name" in
+      Patchbay_signal.Tool_called { tool_name }
+  | "tool_succeeded" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "tool_name" ] fields
+      in
+      let+ tool_name = require_non_blank_string ~ctx fields "tool_name" in
+      Patchbay_signal.Tool_succeeded { tool_name }
+  | "tool_failed" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "tool_name" ] fields
+      in
+      let+ tool_name = require_non_blank_string ~ctx fields "tool_name" in
+      Patchbay_signal.Tool_failed { tool_name }
+  | "turn_closed" -> only_kind fields Patchbay_signal.Turn_closed
+  | "task_submitted" -> only_kind fields Patchbay_signal.Task_submitted
+  | "task_transitioned" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "to_status" ] fields
+      in
+      let+ to_status = require_non_blank_string ~ctx fields "to_status" in
+      Patchbay_signal.Task_transitioned { to_status }
+  | "goal_phase_changed" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "to_phase" ] fields
+      in
+      let+ to_phase = require_non_blank_string ~ctx fields "to_phase" in
+      Patchbay_signal.Goal_phase_changed { to_phase }
+  | "verification_verdict" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "verdict" ] fields
+      in
+      let* raw = require_string ~ctx fields "verdict" in
+      (match Patchbay_signal.verdict_of_string raw with
+      | Some verdict -> Ok (Patchbay_signal.Verification_verdict verdict)
+      | None ->
+          Error (Printf.sprintf "%s.verdict: unknown verdict '%s'" ctx raw))
+  | "artifact_published" -> only_kind fields Patchbay_signal.Artifact_published
+  | "addon_output_committed" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "output_id" ] fields
+      in
+      let+ output_id = require_non_blank_string ~ctx fields "output_id" in
+      Patchbay_signal.Addon_output_committed { output_id }
+  | "addon_action_completed" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "action_id" ] fields
+      in
+      let+ action_id = require_non_blank_string ~ctx fields "action_id" in
+      Patchbay_signal.Addon_action_completed { action_id }
+  | "group_all_idle" -> only_kind fields Patchbay_signal.Group_all_idle
+  | "patch_stalled" -> only_kind fields Patchbay_signal.Patch_stalled
+  | "barrier_released" -> only_kind fields Patchbay_signal.Barrier_released
+  | "quorum_settled" -> only_kind fields Patchbay_signal.Quorum_settled
+  | other ->
+      Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
+
+let envelope_to_yojson (env : Patchbay_signal.trigger_envelope) : Yojson.Safe.t
+    =
+  `Assoc
+    [
+      ("event_id", `String env.event_id);
+      ("source", module_addr_to_yojson env.source);
+      ("subject_key", `String env.subject_key);
+      ("fact", trigger_fact_to_yojson env.fact);
+      ("refs", `List (List.map payload_ref_to_yojson env.refs));
+      ( "actor",
+        match env.actor with
+        | None -> `Null
+        | Some a -> `String a );
+    ]
+
+let envelope_of_yojson ~ctx j =
+  let* fields = expect_json_assoc ~ctx j in
+  let* () =
+    check_allowed_fields ~ctx
+      ~allowed:[ "event_id"; "source"; "subject_key"; "fact"; "refs"; "actor" ]
+      fields
+  in
+  let* event_id = require_non_blank_string ~ctx fields "event_id" in
+  let* source_v = require_field ~ctx fields "source" in
+  let* source = module_addr_of_yojson ~ctx:(ctx ^ ".source") source_v in
+  let* subject_key = require_non_blank_string ~ctx fields "subject_key" in
+  let* fact_v = require_field ~ctx fields "fact" in
+  let* fact = trigger_fact_of_yojson ~ctx:(ctx ^ ".fact") fact_v in
+  let* ref_items = require_list ~ctx fields "refs" in
+  let* refs =
+    map_result_indexed
+      (fun i rj ->
+        payload_ref_of_yojson ~ctx:(Printf.sprintf "%s.refs[%d]" ctx i) rj)
+      ref_items
+  in
+  let+ actor = require_non_blank_string_opt ~ctx fields "actor" in
+  { Patchbay_signal.event_id; source; subject_key; fact; refs; actor }
+
+let inbox_item_to_yojson (item : group_inbox_item) : Yojson.Safe.t =
+  `Assoc
+    [
+      ("item_id", `String item.item_id);
+      ("group_id", `String (Keeper_group_config.id_to_string item.group_id));
+      ("envelope", envelope_to_yojson item.envelope);
+      ("wake", `String (Patchbay_signal.wake_mode_to_string item.wake));
+      ( "exclude_actor",
+        match item.exclude_actor with
+        | None -> `Null
+        | Some a -> `String a );
+      ("cable_id", `String item.cable_id);
+    ]
+
+let inbox_item_of_yojson ~ctx ~expected_group_id j =
+  let* fields = expect_json_assoc ~ctx j in
+  let* () =
+    check_allowed_fields ~ctx
+      ~allowed:
+        [
+          "item_id";
+          "group_id";
+          "envelope";
+          "wake";
+          "exclude_actor";
+          "cable_id";
+        ]
+      fields
+  in
+  let* item_id = require_non_blank_string ~ctx fields "item_id" in
+  let* gid_raw = require_string ~ctx fields "group_id" in
+  let* group_id = Keeper_group_config.validate_id gid_raw in
+  let* () =
+    if Keeper_group_config.equal_id group_id expected_group_id then
+      Ok ()
+    else
+      Error
+        (Printf.sprintf "%s.group_id '%s' does not match enclosing group '%s'"
+           ctx gid_raw
+           (Keeper_group_config.id_to_string expected_group_id))
+  in
+  let* env_v = require_field ~ctx fields "envelope" in
+  let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") env_v in
+  let* wake_raw = require_string ~ctx fields "wake" in
+  let* wake =
+    match Patchbay_signal.wake_mode_of_string wake_raw with
+    | Some w -> Ok w
+    | None -> Error (Printf.sprintf "%s.wake: unknown wake '%s'" ctx wake_raw)
+  in
+  let* exclude_actor = require_non_blank_string_opt ~ctx fields "exclude_actor" in
+  let+ cable_id = require_non_blank_string ~ctx fields "cable_id" in
+  { item_id; group_id; envelope; wake; exclude_actor; cable_id }
+
+let check_unique_slots ~ctx slots =
+  let rec loop seen = function
+    | [] -> Ok ()
+    | (slot, _) :: rest ->
+        if List.exists (String.equal slot) seen then
+          Error (Printf.sprintf "%s.arrivals: duplicate slot '%s'" ctx slot)
+        else
+          loop (slot :: seen) rest
+  in
+  loop [] slots
+
+let decode_join_arrival_row i row =
+  let rctx = Printf.sprintf "join_arrivals[%d]" i in
+  let* rf = expect_json_assoc ~ctx:rctx row in
+  let* () =
+    check_allowed_fields ~ctx:rctx
+      ~allowed:[ "patch_id"; "utility_id"; "subject_key"; "arrivals" ]
+      rf
+  in
+  let* patch_id = require_patch_id ~ctx:rctx rf "patch_id" in
+  let* utility_id = require_non_blank_string ~ctx:rctx rf "utility_id" in
+  let* subject_key = require_non_blank_string ~ctx:rctx rf "subject_key" in
+  let* arows = require_list ~ctx:rctx rf "arrivals" in
+  let* slots =
+    map_result_indexed
+      (fun j arow ->
+        let actx = Printf.sprintf "%s.arrivals[%d]" rctx j in
+        let* af = expect_json_assoc ~ctx:actx arow in
+        let* () =
+          check_allowed_fields ~ctx:actx ~allowed:[ "slot"; "envelope" ] af
+        in
+        let* slot = require_non_blank_string ~ctx:actx af "slot" in
+        let* ev = require_field ~ctx:actx af "envelope" in
+        let+ env = envelope_of_yojson ~ctx:(actx ^ ".envelope") ev in
+        (slot, env))
+      arows
+  in
+  let+ () = check_unique_slots ~ctx:rctx slots in
+  ((patch_id, utility_id, subject_key), slots)
+
+let decode_digest_row ~section i row =
+  let rctx = Printf.sprintf "%s[%d]" section i in
+  let* rf = expect_json_assoc ~ctx:rctx row in
+  let* () =
+    check_allowed_fields ~ctx:rctx
+      ~allowed:[ "patch_id"; "cable_id"; "subject_key"; "digest" ]
+      rf
+  in
+  let* patch_id = require_patch_id ~ctx:rctx rf "patch_id" in
+  let* cable_id = require_non_blank_string ~ctx:rctx rf "cable_id" in
+  let* subject_key = require_non_blank_string ~ctx:rctx rf "subject_key" in
+  let+ digest = require_non_blank_string ~ctx:rctx rf "digest" in
+  ((patch_id, cable_id, subject_key), digest)
+
+let decode_cursor_row i row =
+  let rctx = Printf.sprintf "group_rr_cursor[%d]" i in
+  let* rf = expect_json_assoc ~ctx:rctx row in
+  let* () =
+    check_allowed_fields ~ctx:rctx ~allowed:[ "group_id"; "cursor" ] rf
+  in
+  let* g_raw = require_string ~ctx:rctx rf "group_id" in
+  let* gid = Keeper_group_config.validate_id g_raw in
+  let* cursor = require_int ~ctx:rctx rf "cursor" in
+  if cursor < 0 then
+    Error (Printf.sprintf "%s.cursor must be >= 0, got %d" rctx cursor)
+  else
+    Ok (gid, cursor)
+
+let decode_inbox_row i row =
+  let rctx = Printf.sprintf "group_inboxes[%d]" i in
+  let* rf = expect_json_assoc ~ctx:rctx row in
+  let* () =
+    check_allowed_fields ~ctx:rctx ~allowed:[ "group_id"; "items" ] rf
+  in
+  let* g_raw = require_string ~ctx:rctx rf "group_id" in
+  let* gid = Keeper_group_config.validate_id g_raw in
+  let* irows = require_list ~ctx:rctx rf "items" in
+  let+ items =
+    map_result_indexed
+      (fun j irow ->
+        let ictx = Printf.sprintf "%s.items[%d]" rctx j in
+        inbox_item_of_yojson ~ctx:ictx ~expected_group_id:gid irow)
+      irows
+  in
+  (gid, items)
+
+let build_unique_scoped_map ~section rows =
+  let rec loop acc = function
+    | [] -> Ok acc
+    | (((patch_id, item_id, subject_key) as key), value) :: rest ->
+        if Scoped_map.mem key acc then
+          Error
+            (Printf.sprintf "%s: duplicate key (%s, %s, %s)" section patch_id
+               item_id subject_key)
+        else
+          loop (Scoped_map.add key value acc) rest
+  in
+  loop Scoped_map.empty rows
+
+let build_unique_group_map ~section ~keep_value rows =
+  let rec loop seen acc = function
+    | [] -> Ok acc
+    | (gid, value) :: rest ->
+        if List.exists (Keeper_group_config.equal_id gid) seen then
+          Error
+            (Printf.sprintf "%s: duplicate group_id '%s'" section
+               (Keeper_group_config.id_to_string gid))
+        else
+          let acc' = if keep_value value then Group_map.add gid value acc else acc in
+          loop (gid :: seen) acc' rest
+  in
+  loop [] Group_map.empty rows
+
+let encode_digest_map map =
+  Scoped_map.bindings map
+  |> List.map (fun ((patch_id, cable_id, subject_key), digest) ->
+         `Assoc
+           [
+             ("patch_id", `String patch_id);
+             ("cable_id", `String cable_id);
+             ("subject_key", `String subject_key);
+             ("digest", `String digest);
+           ])
+
+let state_to_yojson (st : state) : Yojson.Safe.t =
+  let joins =
+    Scoped_map.bindings st.join_arrivals
+    |> List.map (fun ((patch_id, utility_id, subject_key), slots) ->
+           `Assoc
+             [
+               ("patch_id", `String patch_id);
+               ("utility_id", `String utility_id);
+               ("subject_key", `String subject_key);
+               ( "arrivals",
+                 `List
+                   (List.map
+                      (fun (slot, env) ->
+                        `Assoc
+                          [
+                            ("slot", `String slot);
+                            ("envelope", envelope_to_yojson env);
+                          ])
+                      slots) );
+             ])
+  in
+  let digests = encode_digest_map st.sample_hold_digests in
+  let feedback_digests = encode_digest_map st.turn_feedback_digests in
+  let cursors =
+    Group_map.bindings st.group_rr_cursor
+    |> List.map (fun (gid, cursor) ->
+           `Assoc
+             [
+               ("group_id", `String (Keeper_group_config.id_to_string gid));
+               ("cursor", `Int cursor);
+             ])
+  in
+  let inboxes =
+    Group_map.bindings st.group_inboxes
+    |> List.map (fun (gid, items) ->
+           `Assoc
+             [
+               ("group_id", `String (Keeper_group_config.id_to_string gid));
+               ("items", `List (List.map inbox_item_to_yojson items));
+             ])
+  in
+  `Assoc
+    [
+      ("version", `Int 1);
+      ("next_seq", `Int st.next_seq);
+      ("join_arrivals", `List joins);
+      ("sample_hold_digests", `List digests);
+      ("turn_feedback_digests", `List feedback_digests);
+      ("group_rr_cursor", `List cursors);
+      ("group_inboxes", `List inboxes);
+    ]
+
+let state_of_yojson j =
+  let ctx = "patchbay_state" in
+  let* fields = expect_json_assoc ~ctx j in
+  let* () =
+    check_allowed_fields ~ctx
+      ~allowed:
+        [
+          "version";
+          "next_seq";
+          "join_arrivals";
+          "sample_hold_digests";
+          "turn_feedback_digests";
+          "group_rr_cursor";
+          "group_inboxes";
+        ]
+      fields
+  in
+  let* ver = require_int ~ctx fields "version" in
+  let* () =
+    if ver = 1 then
+      Ok ()
+    else
+      Error (Printf.sprintf "unsupported patchbay state version %d" ver)
+  in
+  let* next_seq = require_int ~ctx fields "next_seq" in
+  let* () =
+    if next_seq >= 1 then
+      Ok ()
+    else
+      Error (Printf.sprintf "next_seq must be >= 1, got %d" next_seq)
+  in
+  let* join_rows = require_list ~ctx fields "join_arrivals" in
+  let* joins = map_result_indexed decode_join_arrival_row join_rows in
+  let* digest_rows = require_list ~ctx fields "sample_hold_digests" in
+  let* digests =
+    map_result_indexed
+      (decode_digest_row ~section:"sample_hold_digests")
+      digest_rows
+  in
+  let* feedback_rows = require_list ~ctx fields "turn_feedback_digests" in
+  let* feedback_digests =
+    map_result_indexed
+      (decode_digest_row ~section:"turn_feedback_digests")
+      feedback_rows
+  in
+  let* cursor_rows = require_list ~ctx fields "group_rr_cursor" in
+  let* cursors = map_result_indexed decode_cursor_row cursor_rows in
+  let* inbox_rows = require_list ~ctx fields "group_inboxes" in
+  let* inboxes = map_result_indexed decode_inbox_row inbox_rows in
+  let* join_arrivals =
+    build_unique_scoped_map ~section:"join_arrivals" joins
+  in
+  let* sample_hold_digests =
+    build_unique_scoped_map ~section:"sample_hold_digests" digests
+  in
+  let* turn_feedback_digests =
+    build_unique_scoped_map ~section:"turn_feedback_digests" feedback_digests
+  in
+  let* group_rr_cursor =
+    build_unique_group_map ~section:"group_rr_cursor"
+      ~keep_value:(fun _ -> true)
+      cursors
+  in
+  let+ group_inboxes =
+    build_unique_group_map ~section:"group_inboxes"
+      ~keep_value:(fun items -> items <> [])
+      inboxes
+  in
+  {
+    join_arrivals;
+    sample_hold_digests;
+    turn_feedback_digests;
+    group_rr_cursor;
+    group_inboxes;
+    next_seq;
+  }

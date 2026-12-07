@@ -98,20 +98,6 @@ let cleanup_dir dir =
   in
   rm dir
 
-let invalid_utf8_byte_count s =
-  let len = String.length s in
-  let rec loop i count =
-    if i >= len
-    then count
-    else (
-      let dec = String.get_utf_8_uchar s i in
-      let dlen = Uchar.utf_decode_length dec in
-      if dlen > 0 && Uchar.utf_decode_is_valid dec
-      then loop (i + dlen) count
-      else loop (i + 1) (count + 1))
-  in
-  loop 0 0
-
 let nested_path_string_present_or_null json key =
   let open Yojson.Safe.Util in
   match json |> member key with
@@ -2563,64 +2549,6 @@ let test_gate_mode_change_json_separates_saved_mode_from_recovery () =
   check int "not requested queued" 0
     (not_requested |> member "queued" |> to_int)
 
-let test_dashboard_planning_http_json_keeps_utf8_valid_after_truncation () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
-  let hangul_ga = "\234\176\128" in
-  let title = String.concat "" (List.init 40 (fun _ -> hangul_ga)) in
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
-   | Ok _ -> ()
-   | Error error -> fail (Goal_store.write_error_to_string error));
-  let json = Server_dashboard_http.dashboard_planning_http_json ~config in
-  let serialized = Yojson.Safe.to_string json in
-  check int "planning json remains valid utf8" 0 (invalid_utf8_byte_count serialized)
-
-let test_cached_planning_reads_a_new_goal () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  let previous = Atomic.get Workspace_hooks.on_goal_projection_mutation_fn in
-  Fun.protect
-    ~finally:(fun () -> Atomic.set Workspace_hooks.on_goal_projection_mutation_fn previous)
-    (fun () ->
-      Server_dashboard_http.install_goal_projection_observer ();
-      ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
-      let goals () =
-        let open Yojson.Safe.Util in
-        (Server_dashboard_http.cached_planning_payload ~config).json
-        |> member "goals" |> to_list
-      in
-      check int "planning was read before creation" 0 (List.length (goals ()));
-      let goal, _, _ =
-        match Goal_store.upsert_goal_with_events config ~actor:"dashboard"
-                ~title:"New Goal" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"goals" () with
-        | Ok result -> result
-        | Error error -> fail (Goal_store.write_error_to_string error)
-      in
-      let ids = List.map (fun json ->
-          Yojson.Safe.Util.(json |> member "id" |> to_string)) (goals ()) in
-      check (list string) "the next read includes the committed Goal" [goal.id] ids;
-      (match Goal_store.flush_pending_events config with
-       | Ok () -> ()
-       | Error error -> fail error);
-      let effects _ () =
-        Goal_store.{ events = []; notifications = ["operator", "Goal changed"] }
-      in
-      (match Goal_store.transact_goal ~effects config ~goal_id:goal.id
-               (fun current -> Ok ({ current with title = "Updated Goal" }, ())) with
-       | Ok _ -> ()
-       | Error error -> fail (Goal_store.write_error_to_string error));
-      ignore (goals ());
-      let notice = match Goal_store.pending_notifications config with
-        | Ok [notice] -> notice
-        | Ok _ -> fail "expected one pending notification"
-        | Error error -> fail (Goal_store.write_error_to_string error) in
-      (match Goal_store.snapshot_notification_recipients config notice
-               ~recipients:["reviewer"] with
-       | Ok _ -> ()
-       | Error error -> fail (Goal_store.write_error_to_string error));
-      let key = Server_dashboard_http.planning_cache_key ~base_path:config.base_path in
-      check bool "notification delivery keeps the planning cache" true
-        (Option.is_some (Dashboard_cache.peek key)))
-
 (* RFC-0480 §3.4: the verification ledger the planning projection joins tells
    the Goal projection observer, so the planning cache and the Goal readers
    do not keep the record from before the write. *)
@@ -2646,126 +2574,11 @@ let test_a_verification_ledger_write_reaches_the_goal_observer () =
        | Error detail -> fail detail);
       check bool "the ledger write reached the observer" true (!observed >= 1))
 
-let test_cached_planning_reads_new_goal_history () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  let previous = Atomic.get Workspace_hooks.on_goal_projection_mutation_fn in
-  Fun.protect
-    ~finally:(fun () -> Atomic.set Workspace_hooks.on_goal_projection_mutation_fn previous)
-    (fun () ->
-      Server_dashboard_http.install_goal_projection_observer ();
-      ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
-      let history_ids () =
-        let open Yojson.Safe.Util in
-        (Server_dashboard_http.cached_planning_payload ~config).json
-        |> member "goal_history" |> member "unlisted" |> to_list
-        |> List.map (fun row -> row |> member "goal_id" |> to_string)
-        |> List.sort String.compare
-      in
-      let goal, _, _ =
-        match Goal_store.upsert_goal_with_events config ~actor:"dashboard"
-                ~title:"Departed Goal" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"goals" () with
-        | Ok result -> result
-        | Error error -> fail (Goal_store.write_error_to_string error)
-      in
-      (match Goal_store.delete_goal config ~goal_id:goal.id with
-       | Ok _ -> ()
-       | Error error -> fail (Goal_store.delete_goal_error_to_string error));
-      check (list string) "pending event is not yet in history" [] (history_ids ());
-      (match Goal_store.flush_pending_events config with
-       | Ok () -> ()
-       | Error error -> fail error);
-      check (list string) "flushed event appears on the next read" [goal.id] (history_ids ());
-      let direct_id = "goal-direct-audit" in
-      let event = `Assoc
-        [ "ts", `String "2026-09-10T00:00:00Z"
-        ; "goal_id", `String direct_id
-        ; "event_type", `String "goal_created"
-        ; "payload", `Assoc ["store_version", `Int 1; "title", `String "Direct audit"]
-        ] in
-      (match Goal_store.append_audit_event config event with
-       | Ok () -> ()
-       | Error error -> fail error);
-      check (list string) "direct audit append appears on the next read"
-        (List.sort String.compare [goal.id; direct_id]) (history_ids ()))
-
-(* A Task awaiting verification is finished work waiting on a verifier, and
-   the Planning surface counts that queue on its own tab. Counted as
-   in_progress, the same seven Tasks were two numbers under two words on one
-   screen, and the word naming the wait was the one the count hid. *)
-let test_planning_counts_a_task_awaiting_verification_on_its_own () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
-  let open Yojson.Safe.Util in
-  (* The store refuses a stamp that is not RFC 3339, in every status that
-     carries one. *)
-  let stamp = "2026-09-23T00:00:00Z" in
-  let task id status =
-    let json =
-      `Assoc
-        [ "id", `String id
-        ; "title", `String id
-        ; "description", `String ""
-        ; "priority", `Int 3
-        ; "status", `String "todo"
-        ; "files", `List []
-        ; "created_at", `String stamp
-        ]
-    in
-    match Masc_domain.task_of_yojson json with
-    | Ok task -> { task with Masc_domain.task_status = status }
-    | Error detail -> fail detail
-  in
-  let backlog =
-    match Workspace_backlog.read_backlog_r config with
-    | Ok backlog -> backlog
-    | Error detail -> fail detail
-  in
-  Workspace_backlog.write_backlog config
-    { backlog with
-      tasks =
-        [ task "t-todo" Masc_domain.Todo
-        ; task "t-claimed" (Masc_domain.Claimed { assignee = "a"; claimed_at = stamp })
-        ; task
-            "t-running"
-            (Masc_domain.InProgress { assignee = "a"; started_at = stamp })
-        ; task
-            "t-awaiting"
-            (Masc_domain.AwaitingVerification
-               { assignee = "a"
-               ; started_at = stamp
-               ; submitted_at = stamp
-               ; verification_id = "v-1"
-               })
-        ; task
-            "t-done"
-            (Masc_domain.Done
-               { assignee = "a"; completed_at = stamp; notes = None })
-        ; task
-            "t-cancelled"
-            (Masc_domain.Cancelled
-               { cancelled_by = "a"; cancelled_at = stamp; reason = None })
-        ]
-    };
-  let counts =
-    Server_dashboard_http.dashboard_planning_http_json ~config
-    |> member "task_backlog"
-  in
-  let count key = counts |> member key |> to_int in
-  check int "the one being worked" 1 (count "in_progress");
-  check int "the one waiting on a verifier" 1 (count "awaiting_verification");
-  check int "todo" 1 (count "todo");
-  check int "claimed" 1 (count "claimed");
-  check int "done" 1 (count "done");
-  check int "cancelled" 1 (count "cancelled")
-
 let test_goal_source_failure_is_not_empty () =
   with_test_env @@ fun ~env:_ ~sw:_ ~config ->
   ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
   let open Yojson.Safe.Util in
-  let planning () = Server_dashboard_http.dashboard_planning_http_json ~config in
   let tree () = Dashboard_goals.dashboard_goals_tree_json ~config in
-  check int "fresh planning store is empty" 0
-    (planning () |> member "goals" |> to_list |> List.length);
   check int "fresh tree store is empty" 0
     (tree () |> member "tree" |> to_list |> List.length);
   let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Source availability"
@@ -2776,7 +2589,7 @@ let test_goal_source_failure_is_not_empty () =
   let mirror = primary ^ ".last-good" in
   let original = Fs_compat.load_file primary in
   check int "valid primary is visible" 1
-    (planning () |> member "goals" |> to_list |> List.length);
+    (tree () |> member "tree" |> to_list |> List.length);
   (* RFC-0444 §2.3 row 4 / criterion 7: every dashboard projection answers
      with the MCP envelope (reason, field, file, mirror, reset_step), so the
      operator sees which file, why, and what the next step is. *)
@@ -2803,7 +2616,7 @@ let test_goal_source_failure_is_not_empty () =
       List.iter (fun collection ->
         check bool (label ^ surface ^ " no invented " ^ collection) true
           (member collection json = `Null)) ["goals"; "tree"; "summary"; "rollup"])
-      ["planning", planning (); "tree", tree (); "detail", detail]
+      ["tree", tree (); "detail", detail]
   in
   let invalid_schema =
     match Yojson.Safe.from_string original with
@@ -2839,7 +2652,7 @@ let test_goal_source_failure_is_not_empty () =
   check bool "read does not recreate missing primary" false (Sys.file_exists primary);
   Sys.remove mirror;
   check int "both absent is a fresh store" 0
-    (planning () |> member "goals" |> to_list |> List.length)
+    (tree () |> member "tree" |> to_list |> List.length)
 
 let test_goal_link_source_failure_preserves_unrelated_planning () =
   with_test_env @@ fun ~env:_ ~sw:_ ~config ->
@@ -2875,9 +2688,20 @@ let test_goal_link_source_failure_preserves_unrelated_planning () =
     (match Dashboard_goals.build_forest ~config ~goals:[goal]
         ~tasks:(Workspace.get_tasks_safe config) ~pending_approvals:[] with
      | Error _ -> () | Ok _ -> fail "forest builder accepted unavailable links");
-    let planning = Server_dashboard_http.dashboard_planning_http_json ~config in
-    check int "unrelated planning still lists its Goal" 1
-      (planning |> member "goals" |> to_list |> List.length);
+    Lib.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
+    let gql_resp =
+      Lib.Graphql_api.handle_query ~config ~allow_mutations:false
+        ~query:"{ planning { ... on PlanningSnapshot { goals { goalId } } } }" ()
+    in
+    (match gql_resp.status with
+     | `OK -> ()
+     | `Bad_request -> fail ("GraphQL planning query failed: " ^ gql_resp.body));
+    let gql_goals =
+      Yojson.Safe.from_string gql_resp.body
+      |> member "data" |> member "planning" |> member "goals" |> to_list
+    in
+    check int "unrelated GraphQL planning still lists its Goal" 1
+      (List.length gql_goals);
     check bool "unrelated Task remains available" true
       (List.exists (fun (task : Masc_domain.task) -> task.id = created.task_id)
         (Workspace.get_tasks_safe config))
@@ -2905,8 +2729,6 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
     nodes |> to_list |> List.find (fun row -> row |> member "id" |> to_string = goal_id)
   in
   let check_surfaces ~phase ~proof_state =
-    let planning = Server_dashboard_http.dashboard_planning_http_json ~config in
-    let planned = find_goal (member "goals" planning) in
     let tree = Dashboard_goals.dashboard_goals_tree_json ~config in
     let tree_goal = find_goal (member "tree" tree) in
     let detail = get_ok (Dashboard_goals.goal_detail_json ~config ~goal_id) in
@@ -2922,7 +2744,7 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
       |> List.find (fun (node : Dashboard_goals.tree_node) -> node.goal.id = goal_id)
       |> Dashboard_goals.tree_node_to_json ~verification_for_goal:projection
     in
-    let expected = member "verification" planned in
+    let expected = member "verification" tree_goal in
     List.iter (fun (name, row) ->
       check string (name ^ " lifecycle") phase (row |> member "phase" |> to_string);
       let proof = member "verification" row in
@@ -2938,7 +2760,7 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
       check string (name ^ " same source projection")
         (Yojson.Safe.to_string (comparable expected))
         (Yojson.Safe.to_string (comparable proof)))
-      [ "planning", planned; "tree", tree_goal; "detail", detail_goal; "keeper", keeper_goal ];
+      [ "tree", tree_goal; "detail", detail_goal; "keeper", keeper_goal ];
     expected
   in
   ignore (check_surfaces ~phase:"executing" ~proof_state:"idle");
@@ -4771,8 +4593,7 @@ let test_cached_dashboard_reads_send_the_kept_bytes () =
           check (option string) (target ^ " keeps one validator")
             (List.assoc_opt "etag" first_headers)
             (List.assoc_opt "etag" second_headers))
-          [ "/api/v1/dashboard/planning"
-          ; "/api/v1/dashboard/goals"
+          [ "/api/v1/dashboard/goals"
           ; "/api/v1/dashboard/goals/detail?goal_id=goal-absent"
           ; "/api/v1/dashboard/tool-quality?window_hours=1"
           ; "/api/v1/keepers/fixture-keeper/tool-stats"
@@ -5122,7 +4943,7 @@ let test_dashboard_bootstrap_omits_eager_goal_tree () =
   Alcotest.(check bool) "bootstrap includes shell" true (assoc_has "shell" json);
   Alcotest.(check bool) "bootstrap includes execution" true
     (assoc_has "execution" json);
-  Alcotest.(check bool) "bootstrap includes planning" true
+  Alcotest.(check bool) "bootstrap omits planning" false
     (assoc_has "planning" json);
   Alcotest.(check bool) "bootstrap includes namespace truth" true
     (assoc_has "namespace_truth" json);
@@ -7836,17 +7657,8 @@ let () =
             test_goal_source_failure_is_not_empty;
           test_case "Goal link source error preserves unrelated planning" `Quick
             test_goal_link_source_failure_preserves_unrelated_planning;
-          test_case "planning payload keeps UTF-8 valid after truncation" `Quick
-            test_dashboard_planning_http_json_keeps_utf8_valid_after_truncation;
-          test_case "cached planning reads a newly committed Goal" `Quick
-            test_cached_planning_reads_a_new_goal;
-          test_case "cached planning reads new Goal history" `Quick
-            test_cached_planning_reads_new_goal_history;
           test_case "a verification ledger write reaches the Goal observer" `Quick
             test_a_verification_ledger_write_reaches_the_goal_observer;
-          test_case "planning counts a task awaiting verification on its own"
-            `Quick
-            test_planning_counts_a_task_awaiting_verification_on_its_own;
           test_case "shell snapshot selector omits legacy auth" `Quick
             test_dashboard_shell_snapshot_selector_omits_legacy_auth;
           test_case "execution parameterized request reuses its prepared bytes" `Quick

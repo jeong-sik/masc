@@ -140,7 +140,7 @@ describe('a request without a credential that the server refused', () => {
       .mockImplementation(async () => ok())
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(get('/api/v1/dashboard/planning')).rejects.toMatchObject({ status: 401 })
+    await expect(get('/graphql?query=%7B__typename%7D')).rejects.toMatchObject({ status: 401 })
     await expect(get('/api/v1/dashboard/execution')).rejects.toMatchObject({ status: 401 })
     await expect(get('/api/v1/dashboard/execution')).resolves.toEqual({ status: 'ok' })
 

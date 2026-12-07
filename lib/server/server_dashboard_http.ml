@@ -4,7 +4,6 @@ include Server_dashboard_http_core
 include Server_dashboard_http_runtime_info
 include Server_dashboard_http_execution_surfaces
 include Server_dashboard_http_namespace_truth
-open Masc_domain
 open Server_utils
 
 let dashboard_projection_cache_ttl_s =
@@ -652,126 +651,6 @@ let dashboard_schedule_prune_http_json
     ~operator_name
 ;;
 
-type planning_view = Full_planning | Work_planning
-
-let full_planning_goal_fields config =
-  (* The verification ledger joins each goal at the API boundary
-     (goal_to_yojson is the persistence codec and stays untouched).
-     The ledger is loaded ONCE per request and joined in memory; a store that
-     does not decode renders the explicit [ledger_error] marker per goal —
-     never the pre-verification default, which would disguise corruption as
-     "not verified yet". *)
-  let records_by_goal_id =
-    Goal_verification.load_records_by_goal_id_authoritative config
-  in
-  let verifier_observations = Goal_verification_agent.capture_observations () in
-  let criterion_review_for_goal = Goal_criterion_review.projector (Goal_criterion_review.load config) in
-  fun (goal : Goal_store.goal) ->
-    let record =
-      match records_by_goal_id with
-      | Error _ -> None
-      | Ok records_by_goal_id ->
-        Goal_store.Goal_id_map.find_opt goal.id records_by_goal_id
-    in
-    let verification =
-      match records_by_goal_id with
-      | Error detail -> Goal_verification.ledger_error_to_yojson detail
-      | Ok _ ->
-        (match record with
-         | Some record -> record
-         | None -> Goal_verification.default_record ~goal_id:goal.id)
-        |> Goal_verification.record_to_yojson_for_goal ~with_confirmation_timing:true ~goal
-    in
-    [ "verification", verification
-    ; "criterion_review", criterion_review_for_goal goal
-    ; "verifier_unreconciled",
-      Goal_verification_agent.unreconciled_from_snapshot_to_yojson
-        verifier_observations ~config ~record goal ]
-;;
-
-let planning_json ~(config : Workspace.config) view : Yojson.Safe.t =
-  match Goal_store.list_goals_result config () with
-  | Error detail -> Goal_unavailable_envelope.to_yojson detail
-  | Ok goals ->
-  let rollup = Goal_store.compute_rollup goals in
-  let goal_fields = match view with
-    | Full_planning -> full_planning_goal_fields config
-    | Work_planning ->
-      let current_review = Goal_criterion_review.summary_projector (Goal_criterion_review.load config) in
-      fun goal -> ["criterion_review", current_review goal] in
-  let goal_json goal =
-    match Goal_store.goal_to_yojson goal with
-    | `Assoc fields -> `Assoc (fields @ goal_fields goal)
-    | json -> json
-  in
-  (* A Task awaiting verification is finished work waiting on a verifier, and
-     the same surface draws that queue's length on its own tab. Counting it as
-     in_progress made one screen give the seven Tasks two numbers under two
-     words, and the word that named the wait was the one the count hid. *)
-  let task_rollup =
-    dashboard_tasks_safe config
-    |> List.fold_left
-         (fun (todo, claimed, running, awaiting, done_count, cancelled)
-              (task : Masc_domain.task) ->
-            match task.task_status with
-            | Todo -> todo + 1, claimed, running, awaiting, done_count, cancelled
-            | Claimed _ -> todo, claimed + 1, running, awaiting, done_count, cancelled
-            | InProgress _ ->
-              todo, claimed, running + 1, awaiting, done_count, cancelled
-            | AwaitingVerification _ ->
-              todo, claimed, running, awaiting + 1, done_count, cancelled
-            | Done _ ->
-              todo, claimed, running, awaiting, done_count + 1, cancelled
-            | Cancelled _ ->
-              todo, claimed, running, awaiting, done_count, cancelled + 1)
-         (0, 0, 0, 0, 0, 0)
-  in
-  let ( todo_count
-      , claimed_count
-      , running_count
-      , awaiting_verification_count
-      , done_count
-      , cancelled_count )
-    =
-    task_rollup
-  in
-  let history = match view with
-    | Full_planning -> ["goal_history", Dashboard_goals.unlisted_goal_history_json ~config ~goals]
-    | Work_planning -> [] in
-  `Assoc
-    ([ "generated_at", `String (Masc_domain.now_iso ())
-     ; "goals", `List (List.map goal_json goals) ] @ history @
-    [ "rollup", Goal_store.rollup_to_yojson rollup
-    ; ( "task_backlog"
-      , `Assoc
-          [ "todo", `Int todo_count
-          ; "claimed", `Int claimed_count
-          ; "in_progress", `Int running_count
-          ; "awaiting_verification", `Int awaiting_verification_count
-          ; "done", `Int done_count
-          ; "cancelled", `Int cancelled_count
-          ] )
-    ])
-;;
-
-let planning_cache_key = Server_dashboard_http_core_cache.planning_cache_key
-let work_planning_cache_key = Server_dashboard_http_core_cache.work_planning_cache_key
-
-let dashboard_planning_http_json ~config = planning_json ~config Full_planning
-
-let cached_planning ~(config : Workspace.config) view =
-  let key = match view with Full_planning -> planning_cache_key | Work_planning -> work_planning_cache_key in
-  Dashboard_cache.get_or_compute_payload
-    ~preparation:Dashboard_cache.Http_encodings
-    (key ~base_path:config.base_path)
-    ~ttl:Server_dashboard_http_core_cache.standard_cache_ttl_s
-    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-       planning_json ~config view))
-;;
-
-let cached_planning_payload ~config = cached_planning ~config Full_planning
-let cached_work_planning_payload ~config = cached_planning ~config Work_planning
-
 let install_goal_projection_observer () =
   Atomic.set Workspace_hooks.on_goal_projection_mutation_fn (fun ~base_path ->
     Server_dashboard_http_core_cache.invalidate_planning_projections ~base_path ();
@@ -1049,9 +928,8 @@ let operator_error_json message =
    server warn log for ops debugging.
 
    The full goals tree is intentionally omitted from this startup payload:
-   [/api/v1/dashboard/goals] owns that heavier route-specific read.  The
-   overview already gets the flat planning goals here, and planning/work
-   routes call [refreshGoals] when they need the tree.
+   [/api/v1/dashboard/goals] owns that heavier route-specific read, and
+   clients read planning snapshots through [GET /graphql] ([Query.planning]).
 
    Both the HTTP/1.1 router (server_routes_http_routes_dashboard) and
    the HTTP/2 gateway (server_h2_gateway) call this single SSOT so the
@@ -1087,16 +965,6 @@ let dashboard_bootstrap_http_json
   let execution =
     slice "execution" (fun () -> dashboard_execution_http_json ~state ~sw ~clock request)
   in
-  let planning =
-    (* Share the standalone /api/v1/dashboard/planning cache (same key + ttl) so
-       a page that loads bootstrap and the planning panel computes the planning
-       slice once. Previously bootstrap called the compute path directly,
-       bypassing Dashboard_cache and re-reading goals/backlog on every load.
-       The entry is filled as a payload, as the route fills it: a JSON-only
-       fill would leave the route's read to serialize it on the executor. *)
-    slice "planning" (fun () ->
-      (cached_planning_payload ~config:(Mcp_server.workspace_config state)).json)
-  in
   let namespace_truth =
     slice "namespace_truth" (fun () ->
       (* Route through the snapshot selector instead of calling the
@@ -1112,7 +980,6 @@ let dashboard_bootstrap_http_json
     ; "milestone", `Int 1
     ; shell
     ; execution
-    ; planning
     ; namespace_truth
     ]
 ;;
@@ -1130,16 +997,6 @@ let warm_dashboard_surfaces (state : Mcp_server.server_state) =
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | exn -> Log.Dashboard.warn "board pre-warm failed: %s" (Printexc.to_string exn)
-  in
-  let warm_planning () =
-    try
-      let t_start = Time_compat.now () in
-      (* fire-and-forget: pre-warm planning cache *)
-      ignore (cached_planning_payload ~config);
-      Log.Dashboard.info "planning surface pre-warmed (%.1fms)" ((Time_compat.now () -. t_start) *. 1000.0)
-    with
-    | Eio.Cancel.Cancelled _ as e -> raise e
-    | exn -> Log.Dashboard.warn "planning pre-warm failed: %s" (Printexc.to_string exn)
   in
   let warm_config () =
     try
@@ -1210,7 +1067,6 @@ let warm_dashboard_surfaces (state : Mcp_server.server_state) =
   Eio.Fiber.all
     [ (fun () -> warm_shell_cache state)
     ; warm_board
-    ; warm_planning
     ; warm_config
     ; warm_keeper_memory_health
     ; warm_task_history

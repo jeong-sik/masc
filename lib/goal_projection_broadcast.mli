@@ -3,7 +3,7 @@
     The event is [{"type":"goal_projection_changed","ts_unix":...}] and goes to
     the observer sessions only, not to external subscribers: an external
     callback may wait, and this runs under the writer's lock. A reader that shows Goals
-    ([GET /api/v1/dashboard/planning], [GET /api/v1/dashboard/goals]) reads them
+    ([GET /graphql] [Query.planning], [GET /api/v1/dashboard/goals]) reads them
     again. The task counts and linked tasks those answers carry follow task
     writes, which announce [execution_snapshot] instead.
 

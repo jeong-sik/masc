@@ -17,14 +17,9 @@ val live_cache_ttl_s : float
 val realtime_cache_ttl_s : float
 val dashboard_projection_cache_ttl_s : float
 
-val planning_cache_prefix : string
-(** Prefix of the default Planning response key, also reported on timeout. *)
-
-val planning_cache_key : base_path:string -> string
-val work_planning_cache_key : base_path:string -> string
 val invalidate_planning_projections : ?base_path:string -> unit -> unit
-(** Drop both views for the given workspace. The Task mutation hook has no
-    workspace argument and drops both families across all workspaces. *)
+(** Invalidate the GraphQL [Query.planning] snapshot cache for the given
+    workspace (or across all workspaces when omitted, as on Task mutations). *)
 
 val invalidate_board_projections : unit -> unit
 (** Drop every cached board projection. Called on each board write so the

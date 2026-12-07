@@ -4102,7 +4102,6 @@ describe('workspaces/work', () => {
           }],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [] })
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) return jsonResponse({ events: [], next_cursor: null })
       if (url.startsWith('/api/v1/verification/requests')) {
         return jsonResponse({

@@ -46,19 +46,8 @@ let realtime_cache_ttl_s = 15.0
 (** Shared dashboard projection cache TTL — 120 seconds. *)
 let dashboard_projection_cache_ttl_s = 120.0
 
-let planning_cache_prefix = "planning:"
-let work_planning_cache_prefix = "work-planning:"
-let planning_cache_key ~base_path = planning_cache_prefix ^ base_path
-let work_planning_cache_key ~base_path = work_planning_cache_prefix ^ base_path
-
 let invalidate_planning_projections ?base_path () =
-  Graphql_api.invalidate_planning_cache ?base_path ();
-  List.iter
-    (fun prefix ->
-       match base_path with
-       | Some path -> Dashboard_cache.invalidate (prefix ^ path)
-       | None -> Dashboard_cache.invalidate_prefix prefix)
-    [ planning_cache_prefix; work_planning_cache_prefix ]
+  Graphql_api.invalidate_planning_cache ?base_path ()
 ;;
 
 (* Every cached projection of the board store. A board write drops all of

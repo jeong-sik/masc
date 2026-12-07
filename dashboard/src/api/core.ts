@@ -554,7 +554,6 @@ const BROWSER_REVALIDATED_PATHS = new Set([
   '/api/v1/dashboard/keeper-memory-health',
   '/api/v1/dashboard/tasks/history',
   '/api/v1/dashboard/workspace',
-  '/api/v1/dashboard/planning',
   '/api/v1/tool-metrics',
   '/graphql',
 ])

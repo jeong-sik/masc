@@ -555,14 +555,7 @@ let test_task_mutation_hook_invalidates_all_execution_variants () =
   let default_counter = ref 0 in
   let full_counter = ref 0 in
   let unrelated_counter = ref 0 in
-  (* Both planning views carry the task backlog. The full key also appears
-     in the default route's timeout response. *)
-  let base_path = "/task-mutation-planning" in
-  let planning_counter = ref 0 in
-  let work_planning_counter = ref 0 in
-  let planning_key = Server_dashboard_http_core_cache.planning_cache_key ~base_path in
-  let work_planning_key = Server_dashboard_http_core_cache.work_planning_cache_key ~base_path in
-  Alcotest.(check string) "default planning timeout key" ("planning:" ^ base_path) planning_key;
+  (* Execution projections follow Task mutations. *)
   let read key counter =
     Dashboard_cache.get_or_compute key ~ttl:120.0 (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
       incr counter;
@@ -571,8 +564,6 @@ let test_task_mutation_hook_invalidates_all_execution_variants () =
   ignore (read "execution:default:light" default_counter);
   ignore (read "execution:operator::full" full_counter);
   ignore (read "workspace:default" unrelated_counter);
-  ignore (read planning_key planning_counter);
-  ignore (read work_planning_key work_planning_counter);
   let stale_generation =
     Server_dashboard_http_execution_surfaces.For_testing
     .execution_publication_generation ~owner:execution_test_owner ()
@@ -619,11 +610,7 @@ let test_task_mutation_hook_invalidates_all_execution_variants () =
       ignore (read "workspace:default" unrelated_counter);
       Alcotest.(check int) "default execution recomputed" 2 !default_counter;
       Alcotest.(check int) "full execution recomputed" 2 !full_counter;
-      ignore (read planning_key planning_counter);
-      ignore (read work_planning_key work_planning_counter);
-      Alcotest.(check int) "unrelated cache preserved" 1 !unrelated_counter;
-      Alcotest.(check int) "planning recomputed" 2 !planning_counter;
-      Alcotest.(check int) "Work planning recomputed" 2 !work_planning_counter)
+      Alcotest.(check int) "unrelated cache preserved" 1 !unrelated_counter)
 
 let test_task_mutation_wakes_health_before_slow_subscriber ~clock () =
   let previous_hook = Atomic.get Workspace_hooks.on_task_mutation_fn in

@@ -373,7 +373,19 @@ describe('Relay schema, artifacts, and transport contract', () => {
     const gqlCall = fetched.find((call) => call.url.startsWith('/graphql?query='))
     expect(gqlCall).toBeDefined()
     expect(gqlCall?.method).toBe('GET')
-    expect(fetched.some((call) => call.url.includes('/api/v1/dashboard/planning'))).toBe(false)
+    const allowedPrefixes = [
+      '/api/v1/dashboard/goals',
+      '/api/v1/dashboard/goal-verification-runs',
+      '/api/v1/goals/confirmation',
+      '/api/v1/published-artifacts',
+      '/api/v1/verification/requests',
+      '/graphql?query=',
+    ]
+    expect(
+      fetched
+        .map((call) => call.url)
+        .filter((url) => !allowedPrefixes.some((prefix) => url.startsWith(prefix))),
+    ).toEqual([])
     view.unmount()
   })
 })

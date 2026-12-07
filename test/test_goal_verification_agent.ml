@@ -1312,24 +1312,16 @@ let test_a_clean_scan_replaces_the_unreconciled_list () =
    | Ok _ -> ()
    | Error msg -> fail msg);
   let planning_row () =
-    match Server_dashboard_http.dashboard_planning_http_json ~config with
-    | `Assoc fields ->
-      (match List.assoc_opt "goals" fields with
-       | Some (`List goals) ->
-         (match
-            List.find_opt
-              (function
-                | `Assoc goal -> List.assoc_opt "id" goal = Some (`String goal_id)
-                | _ -> false)
-              goals
-          with
-          | Some (`Assoc goal) ->
-            (match List.assoc_opt "verifier_unreconciled" goal with
-             | Some value -> value
-             | None -> fail "the planning row has no verifier_unreconciled key")
-          | _ -> fail "the goal is missing from the planning rows")
-       | _ -> fail "the planning snapshot has no goals list")
-    | _ -> fail "the planning snapshot is not an object"
+    match Goal_store.find_goal config ~goal_id with
+    | Goal_store.Goal_found goal ->
+      let record =
+        match Goal_verification.get_record_authoritative config ~goal_id with
+        | Ok record -> record
+        | Error detail -> fail detail
+      in
+      Goal_verification_agent.unreconciled_to_yojson ~config ~record goal
+    | Goal_store.Goal_absent -> fail "the goal is missing from the goal store"
+    | Goal_store.Store_unavailable u -> fail (Goal_store.unavailable_to_string u)
   in
   let deferring_drain () =
     with_lane_and_reviewer
@@ -1632,14 +1624,16 @@ let daemon_test_clock () =
 
 let planning_original_failure config goal_id =
   let open Yojson.Safe.Util in
-  let json = Server_dashboard_http.dashboard_planning_http_json ~config in
-  let goals = json |> member "goals" |> to_list in
-  match
-    List.find_opt (fun g -> String.equal (g |> member "id" |> to_string) goal_id) goals
-  with
-  | None -> fail "the actual planning payload omitted the Goal"
-  | Some goal -> (
-      match member "verifier_unreconciled" goal with
+  match Goal_store.find_goal config ~goal_id with
+  | Goal_store.Goal_absent -> fail "the goal store omitted the Goal"
+  | Goal_store.Store_unavailable u -> fail (Goal_store.unavailable_to_string u)
+  | Goal_store.Goal_found goal -> (
+      let record =
+        match Goal_verification.get_record_authoritative config ~goal_id with
+        | Ok record -> record
+        | Error detail -> fail detail
+      in
+      match Goal_verification_agent.unreconciled_to_yojson ~config ~record goal with
       | `Null -> None
       | `Assoc _ as blocked -> (
           let raw_step = blocked |> member "step" |> to_string in

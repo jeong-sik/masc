@@ -3409,10 +3409,22 @@ let test_partial_ranking_current_cursor () =
       (`Assoc ["ordinary", `List (List.map Masc.Keeper_memory_os_types.fact_to_json
                             (current_facts ~keepers_dir ~keeper_id:meta.name));
                "source", `Null; "unverified_paths", `List []]) in
+  (* The revision hashes the ranked answer without [fact_version]. An emitted
+     ordinary match carries it (#57005), but it is read from the facts the
+     corpus revision already binds, so the cursor calculation leaves it out. *)
+  let ranked_answer response =
+    match json_field "matches" response with
+    | `List matches ->
+      `List (List.map (function
+        | `Assoc fields when List.mem_assoc "fact_version" fields ->
+          `Assoc (List.remove_assoc "fact_version" fields)
+        | other -> Alcotest.failf "expected an emitted ordinary match: %s" (Yojson.Safe.to_string other))
+        matches)
+    | other -> Alcotest.failf "expected a match list: %s" (Yojson.Safe.to_string other) in
   let cursor query response ~incomplete =
     let fields = ["corpus", `String corpus; "keeper", `String meta.name;
                   "workspace", `String config.base_path; "query", `String query;
-                  "matches", json_field "matches" response] in
+                  "matches", ranked_answer response] in
     let revision = Masc.Snapshot_protocol.revision_of_json ~namespace:"keeper-current-memory-search-page"
         (`Assoc (if incomplete then fields @ ["ranking_unavailable", `Bool true] else fields)) in
     `String (Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet

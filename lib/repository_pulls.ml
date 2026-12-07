@@ -90,12 +90,8 @@ type repository_pulls =
 type reader =
   | Reader_not_declared
   | Reader_declaration_invalid of string
-  | Reader_keeper_missing of { keeper : string }
-  | Reader_token_unavailable of
-      { keeper : string
-      ; reason : string
-      }
-  | Reader_ready of { keeper : string }
+  | Reader_token_unreadable of Runtime_api_key_file.file_error
+  | Reader_ready
 
 type repository_entry =
   { repository_id : string
@@ -282,16 +278,22 @@ let repository_pulls_to_yojson ~keepers = function
       ; "failure", failure_to_yojson failure
       ]
 
+let token_file_error_to_string = function
+  | Runtime_api_key_file.Relative_path -> "relative_path"
+  | Runtime_api_key_file.Not_an_owned_regular_file -> "not_an_owned_regular_file"
+  | Runtime_api_key_file.Missing -> "missing"
+  | Runtime_api_key_file.Not_private -> "not_private"
+  | Runtime_api_key_file.Empty -> "empty"
+  | Runtime_api_key_file.Control_character -> "control_character"
+  | Runtime_api_key_file.Json_document -> "json_document"
+
 let reader_to_yojson = function
   | Reader_not_declared -> `Assoc [ "state", `String "not_declared" ]
   | Reader_declaration_invalid reason ->
     `Assoc [ "state", `String "declaration_invalid"; "reason", `String reason ]
-  | Reader_keeper_missing { keeper } ->
-    `Assoc [ "state", `String "keeper_missing"; "keeper", `String keeper ]
-  | Reader_token_unavailable { keeper; reason } ->
-    `Assoc
-      [ "state", `String "token_unavailable"; "keeper", `String keeper; "reason", `String reason ]
-  | Reader_ready { keeper } -> `Assoc [ "state", `String "ready"; "keeper", `String keeper ]
+  | Reader_token_unreadable error ->
+    `Assoc [ "state", `String "token_unreadable"; "error", `String (token_file_error_to_string error) ]
+  | Reader_ready -> `Assoc [ "state", `String "ready" ]
 
 let entry_to_yojson ~keepers entry =
   `Assoc

@@ -551,7 +551,7 @@ let decode_page ~repo_slug (response : response) =
 (* GitHub's secondary rate limit answers 403 or 429 with [retry-after] while
    [x-ratelimit-remaining] is still above 0. Its wait is the one GitHub names
    first; asking during it can get the integration blocked, and the token is
-   the reader Keeper's own account token. *)
+   the account token the operator gave the server. *)
 let rate_limited ~now_s (response : response) =
   let reset_at =
     match response.retry_after_s with
@@ -607,10 +607,10 @@ let read_repository ~now ~http_post ~token ?(graphql_url = default_graphql_url) 
 (* --- Reader --- *)
 
 let repositories_table = Runtime_toml_namespace.(key Repositories)
-let pr_reader_key = "pr_reader"
+let github_token_file_key = "github_token_file"
 let github_host_key = "github_host"
 let graphql_url_key = "graphql_url"
-let known_keys = [ pr_reader_key; github_host_key; graphql_url_key ]
+let known_keys = [ github_token_file_key; github_host_key; graphql_url_key ]
 
 type endpoint =
   { github_host : string
@@ -618,16 +618,13 @@ type endpoint =
   }
 
 type credential =
-  { keeper : string
-  ; token : string
+  { token : string
   ; endpoint : endpoint
   }
 
 (* A bare hostname: no scheme, port, path or userinfo can hide in it, so it is
-   safe to compare against remote hosts and to hand to the token lane as the
-   hosts.yml section. It is kept in lower case: DNS names are case-insensitive
-   (RFC 4343), and gh lowercases the hostname before it writes hosts.yml
-   (cli/cli pkg/cmd/auth/login/login.go). *)
+   safe to compare against remote hosts. It is kept in lower case: DNS names
+   are case-insensitive (RFC 4343). *)
 let valid_hostname_char = function
   | 'a'..'z' | 'A'..'Z' | '0'..'9' | '.' | '-' -> true
   | _ -> false
@@ -704,50 +701,36 @@ let endpoint_of_entries entries =
          default_graphql_url)
   else Ok { github_host; graphql_url }
 
-let reader_of_declaration ~(config : Workspace.config) ~endpoint keeper =
-  let base_path = config.base_path in
-  let keeper = String.trim keeper in
-  if not (Keeper_config.validate_name keeper)
-  then Error (Reader_declaration_invalid (Keeper_config.invalid_name_error keeper))
-  else (
-    match Config_dir_resolver.keeper_toml_path_opt_for_base_path ~base_path keeper with
-    | None -> Error (Reader_keeper_missing { keeper })
-    | Some _ ->
-      (* The login lane, not the host directory: a Remote_ssh Keeper's login
-         lives on its endpoint, and this host reading its own directory for
-         that Keeper would answer with a token the Keeper never wrote. *)
-      (match
-         Keeper_github_login_lane.stored_token
-           ~config
-           ~keeper_name:keeper
-           ~hostname:endpoint.github_host
-       with
-       | Error refusal ->
-         Error
-           (Reader_token_unavailable
-              { keeper; reason = Keeper_github_login_lane.stored_token_error_to_string refusal })
-       | Ok token -> Ok { keeper; token; endpoint }))
+(* The file is read on every resolve, as runtime.toml is: a token the
+   operator replaces is sent from the next read on, with no restart. *)
+let reader_of_declaration ~endpoint path =
+  match Runtime_api_key_file.read_file path with
+  | Error error -> Error (Reader_token_unreadable error)
+  | Ok token -> Ok { token; endpoint }
 
 let declaration_invalid fmt = Printf.ksprintf (fun m -> Error (Reader_declaration_invalid m)) fmt
 
-let reader_of_table ~config entries =
+let reader_of_table entries =
   match List.find_opt (fun (key, _) -> not (List.exists (String.equal key) known_keys)) entries with
   | Some (key, _) -> declaration_invalid "[%s] has unknown key %S" repositories_table key
   | None ->
-    (match List.assoc_opt pr_reader_key entries with
+    (match List.assoc_opt github_token_file_key entries with
      | None -> Error Reader_not_declared
-     | Some (Otoml.TomlString keeper) ->
-       (* The endpoint keys are inert without a reader: a lone [github_host]
-          still reads as not declared, and a reader with a bad endpoint is
-          invalid rather than silently defaulted. *)
+     | Some (Otoml.TomlString path) ->
+       (* The endpoint keys are inert without a token file: a lone
+          [github_host] still reads as not declared, and a token file with a
+          bad endpoint is invalid rather than silently defaulted. *)
        (match endpoint_of_entries entries with
         | Error reason -> Error (Reader_declaration_invalid reason)
-        | Ok endpoint -> reader_of_declaration ~config ~endpoint keeper)
+        | Ok endpoint -> reader_of_declaration ~endpoint path)
      | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _) | Some (Otoml.TomlBoolean _)
      | Some (Otoml.TomlOffsetDateTime _) | Some (Otoml.TomlLocalDateTime _)
      | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _)
      | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) ->
-       declaration_invalid "[%s] %s must be a Keeper name string" repositories_table pr_reader_key)
+       declaration_invalid
+         "[%s] %s must be an absolute file path string"
+         repositories_table
+         github_token_file_key)
 
 let resolve_reader ~(config : Workspace.config) =
   let base_path = config.base_path in
@@ -764,7 +747,7 @@ let resolve_reader ~(config : Workspace.config) =
          (match Otoml.find_opt toml Fun.id [ repositories_table ] with
           | None -> Error Reader_not_declared
           | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
-            reader_of_table ~config entries
+            reader_of_table entries
           | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
           | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
           | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
@@ -783,7 +766,7 @@ let rejected_token_equal (a : rejected_token) (b : rejected_token) =
   String.equal a.token_digest b.token_digest && String.equal a.graphql_url b.graphql_url
 
 (* GitHub's own answer about a credential or a quota, held until the fact it
-   names can have changed: a refused token until hosts.yml holds another one
+   names can have changed: a refused token until the token file holds another one
    or [graphql_url] names another endpoint, an exhausted limit until GitHub's
    reset time. Asking again sooner cannot get a different answer. *)
 let held_answer ~now_s ~presented ~previously_rejected = function
@@ -841,7 +824,7 @@ let refresh ~now ~http_post ~(config : Workspace.config) ~previous =
   let credential = resolve_reader ~config in
   let reader =
     match credential with
-    | Ok { keeper; token = _; endpoint = _ } -> Reader_ready { keeper }
+    | Ok { token = _; endpoint = _ } -> Reader_ready
     | Error reader -> reader
   in
   match Repo_store.load_all ~base_path with
@@ -873,7 +856,7 @@ let refresh ~now ~http_post ~(config : Workspace.config) ~previous =
       let pulls =
         match slug, credential with
         | None, _ -> Pulls_not_github
-        | Some slug, Ok { token; keeper = _; endpoint } ->
+        | Some slug, Ok { token; endpoint } ->
           (match
              held_answer
                ~now_s
@@ -892,7 +875,7 @@ let refresh ~now ~http_post ~(config : Workspace.config) ~previous =
     let repositories = List.map entry repos in
     let rejected_token =
       match credential with
-      | Ok { token; keeper = _; endpoint }
+      | Ok { token; endpoint }
         when List.exists (fun entry -> is_token_rejected entry.pulls) repositories ->
         Some (presented_token ~token ~graphql_url:endpoint.graphql_url)
       | Ok _ | Error _ -> None
@@ -945,7 +928,7 @@ let lane_addon_github ~now ~http_post ~(config : Workspace.config) : Lane_addon_
   fun ~repository_id ->
   match resolve_reader ~config with
   | Error reader -> Error ("the PR reader is not ready: " ^ Yojson.Safe.to_string (reader_to_yojson reader))
-  | Ok { token; endpoint; keeper = _ } ->
+  | Ok { token; endpoint } ->
     (match Repo_store.find ~base_path:config.base_path repository_id with
      | Error detail -> Error detail
      | Ok repo ->
@@ -986,7 +969,7 @@ type rest_failure =
 let rest_get ~http_get ~(config : Workspace.config) ~path =
   match resolve_reader ~config with
   | Error reader -> Error (Reader_not_ready reader)
-  | Ok { token; endpoint; keeper = _ } ->
+  | Ok { token; endpoint } ->
     if not (String.equal endpoint.github_host default_github_host)
     then Error (Reader_host_not_github endpoint.github_host)
     else (

@@ -89,15 +89,13 @@ let interpret_checks ~now_s target response =
 let failure_of_reader (reader : Facts.reader) : Watch.read_failure =
   match reader with
   | Facts.Reader_not_declared ->
-    Watch.Reader_unavailable "no [repositories] pr_reader is declared"
-  | Facts.Reader_keeper_missing _ ->
-    Watch.Reader_unavailable "the declared pr_reader is not a configured Keeper"
+    Watch.Reader_unavailable "no GitHub token file is declared for the server"
   | Facts.Reader_declaration_invalid reason ->
     Watch.Reader_not_ready ("the declaration is invalid or unreadable: " ^ reason)
-  | Facts.Reader_token_unavailable { keeper; reason } ->
-    Watch.Reader_not_ready (Printf.sprintf "no token for %s: %s" keeper reason)
-  | Facts.Reader_ready { keeper } ->
-    Watch.Reader_not_ready (Printf.sprintf "%s is ready but its read was refused" keeper)
+  | Facts.Reader_token_unreadable error ->
+    Watch.Reader_not_ready
+      ("the GitHub token file was not read: " ^ Facts.token_file_error_to_string error)
+  | Facts.Reader_ready -> Watch.Reader_not_ready "the reader is ready but its read was refused"
 ;;
 
 let read_path ~now ~http_get ~config ~path ~interpret =
@@ -106,7 +104,7 @@ let read_path ~now ~http_get ~config ~path ~interpret =
   | Error (Pulls.Reader_host_not_github host) ->
     Error
       (Watch.Reader_unavailable
-         (Printf.sprintf "the pr_reader reads %s, and run reads go to github.com only" host))
+         (Printf.sprintf "the token file is for %s, and run reads go to github.com only" host))
   | Error (Pulls.Rest_transport_failed message) -> Error (Watch.Transport_failed message)
   | Ok response -> interpret ~now_s:(now ()) response
 ;;

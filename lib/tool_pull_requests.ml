@@ -337,11 +337,8 @@ let is_read (entry : R.repository_entry) =
 ;;
 
 let reader_is_ready = function
-  | R.Reader_ready _ -> true
-  | R.Reader_not_declared
-  | R.Reader_declaration_invalid _
-  | R.Reader_keeper_missing _
-  | R.Reader_token_unavailable _ -> false
+  | R.Reader_ready -> true
+  | R.Reader_not_declared | R.Reader_declaration_invalid _ | R.Reader_token_unreadable _ -> false
 ;;
 
 let keepers_are_listed = function

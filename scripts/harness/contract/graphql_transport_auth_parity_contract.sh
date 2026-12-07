@@ -30,21 +30,15 @@ if ! grep -qi 'HTTP2' <<<"$(curl --version)"; then
   exit 1
 fi
 
-# Issues exactly one unauthenticated POST or GET on the named transport and
-# echoes the HTTP status code. Each transport is probed once per method:
-# re-probing to compare statuses would double the request count and let a rate
-# limiter answer a later probe instead of the auth gate.
-unauthenticated_probe() {
-  local method="$1"
-  local transport="$2"
-  local body_file="$3"
+# Issues exactly one unauthenticated POST on the named transport and echoes
+# the HTTP status code. Kept self-contained because
+# scripts/tests/test_coding_eval_boundary.py extracts `unauthenticated_post()`.
+unauthenticated_post() {
+  local transport="$1"
+  local body_file="$2"
   local -a curl_args=( --http1.1 )
   if [[ "$transport" == "h2" ]]; then
     curl_args=( --http2-prior-knowledge )
-  fi
-  local -a method_args=( -X POST -H 'content-type: application/json' -d "$QUERY" "$GRAPHQL_URL" )
-  if [[ "$method" == "GET" ]]; then
-    method_args=( -X GET "$GET_QUERY_URL" )
   fi
   local status attempt
   # A transport error is a distinct outcome from "the server answered", and it
@@ -55,16 +49,40 @@ unauthenticated_probe() {
   for attempt in 1 2; do
     if status="$("$CURL_COMMAND" -s -o "$body_file" -w '%{http_code}' \
         --max-time "${CURL_TIMEOUT_SEC:-25}" "${curl_args[@]}" \
-        "${method_args[@]}")"; then
+        -X POST -H 'content-type: application/json' -d "$QUERY" "$GRAPHQL_URL")"; then
       echo "$status"
       return 0
     fi
     if [[ "$attempt" == 1 ]]; then
-      echo "  note: ${method} /graphql over ${transport} failed to connect; retrying once" >&2
+      echo "  note: POST /graphql over ${transport} failed to connect; retrying once" >&2
       sleep 1
     fi
   done
-  echo "FAIL: ${method} /graphql over ${transport} did not complete (curl error, 2 attempts)" >&2
+  echo "FAIL: POST /graphql over ${transport} did not complete (curl error, 2 attempts)" >&2
+  exit 1
+}
+
+unauthenticated_get() {
+  local transport="$1"
+  local body_file="$2"
+  local -a curl_args=( --http1.1 )
+  if [[ "$transport" == "h2" ]]; then
+    curl_args=( --http2-prior-knowledge )
+  fi
+  local status attempt
+  for attempt in 1 2; do
+    if status="$("$CURL_COMMAND" -s -o "$body_file" -w '%{http_code}' \
+        --max-time "${CURL_TIMEOUT_SEC:-25}" "${curl_args[@]}" \
+        -X GET "$GET_QUERY_URL")"; then
+      echo "$status"
+      return 0
+    fi
+    if [[ "$attempt" == 1 ]]; then
+      echo "  note: GET /graphql over ${transport} failed to connect; retrying once" >&2
+      sleep 1
+    fi
+  done
+  echo "FAIL: GET /graphql over ${transport} did not complete (curl error, 2 attempts)" >&2
   exit 1
 }
 
@@ -72,14 +90,22 @@ check_method_parity() {
   local method="$1"
   local h1_body="$2"
   local h2_body="$3"
-  local h1_status h2_status
+  local h1_status h2_status transport status body_file
 
   echo "  HTTP/1.1 unauthenticated ${method} /graphql"
-  h1_status="$(unauthenticated_probe "$method" h1 "$h1_body")"
+  if [[ "$method" == "GET" ]]; then
+    h1_status="$(unauthenticated_get h1 "$h1_body")"
+  else
+    h1_status="$(unauthenticated_post h1 "$h1_body")"
+  fi
   echo "    h1 status=${h1_status}"
 
   echo "  HTTP/2 unauthenticated ${method} /graphql"
-  h2_status="$(unauthenticated_probe "$method" h2 "$h2_body")"
+  if [[ "$method" == "GET" ]]; then
+    h2_status="$(unauthenticated_get h2 "$h2_body")"
+  else
+    h2_status="$(unauthenticated_post h2 "$h2_body")"
+  fi
   echo "    h2 status=${h2_status}"
 
   for probe in "h1 ${h1_status} ${h1_body}" "h2 ${h2_status} ${h2_body}"; do

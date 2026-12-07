@@ -513,7 +513,32 @@ let test_pre_execution_validation_and_mutation_gate () =
   in
   Alcotest.(check bool)
     "non-object variables rejected" true
-    (bad_vars.status = `Bad_request)
+    (bad_vars.status = `Bad_request);
+  (* Overflowing integer literal returns Bad_request instead of uncaught Failure. *)
+  assert_bad_request "overflowing integer literal"
+    "{ node(id: 99999999999999999999999999999) { id } }";
+  (* Unused cyclic fragment definitions are rejected before execution. *)
+  assert_bad_request "unused cyclic fragments"
+    "{ __typename } fragment A on Query { ...B } fragment B on Query { ...A }";
+  (* Exponential DAG fragment bomb is rejected by the selection-visit budget. *)
+  let dag_query =
+    let defs =
+      List.init 11 (fun i ->
+        let n = i + 1 in
+        Printf.sprintf "fragment F%d on Query { ...F%d ...F%d }" n i i)
+    in
+    "{ ...F11 } fragment F0 on Query { __typename } " ^ String.concat " " defs
+  in
+  assert_bad_request "DAG fragment bomb" dag_query;
+  (* Recursive introspection query exceeding max_query_depth is rejected. *)
+  let deep_introspection =
+    let rec wrap n inner =
+      if n <= 0 then inner else wrap (n - 1) ("ofType { " ^ inner ^ " }")
+    in
+    "{ __schema { types { " ^ wrap (Graphql_api.max_query_depth + 1) "name"
+    ^ " } } }"
+  in
+  assert_bad_request "deep recursive introspection" deep_introspection
 
 (* 7. Relay-shaped query: named fragment spread, inline fragments, __typename,
       variables, @include / @skip directives. *)

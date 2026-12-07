@@ -273,6 +273,8 @@ type ctx =
 let planning_cache : cached_entry StringMap.t Atomic.t =
   Atomic.make StringMap.empty
 
+let planning_cache_gen : int Atomic.t = Atomic.make 0
+
 let rec atomic_update_cache f =
   let cur = Atomic.get planning_cache in
   let next = f cur in
@@ -280,6 +282,7 @@ let rec atomic_update_cache f =
     atomic_update_cache f
 
 let invalidate_planning_cache ?base_path () =
+  ignore (Atomic.fetch_and_add planning_cache_gen 1);
   match base_path with
   | None -> Atomic.set planning_cache StringMap.empty
   | Some path -> atomic_update_cache (fun m -> StringMap.remove path m)
@@ -310,9 +313,11 @@ let load_planning_cached (config : Workspace_utils.config) =
   let now = Time_compat.now () in
   let base_path = config.base_path in
   match StringMap.find_opt base_path (Atomic.get planning_cache) with
-  | Some entry when now -. entry.cached_at <= planning_cache_ttl_s ->
+  | Some entry
+    when now >= entry.cached_at && now -. entry.cached_at <= planning_cache_ttl_s ->
       Ok entry.snapshot
   | Some _ | None ->
+      let start_gen = Atomic.get planning_cache_gen in
       (match Goal_store.list_goals_result config () with
        | Error unavailable ->
            invalidate_planning_cache ~base_path ();
@@ -326,8 +331,11 @@ let load_planning_cached (config : Workspace_utils.config) =
                task_backlog = compute_task_backlog config;
              }
            in
-           atomic_update_cache (fun m ->
-               StringMap.add base_path { cached_at = now; snapshot } m);
+           if Atomic.get planning_cache_gen = start_gen then
+             atomic_update_cache (fun m ->
+                 if Atomic.get planning_cache_gen = start_gen then
+                   StringMap.add base_path { cached_at = now; snapshot } m
+                 else m);
            Ok snapshot)
 
 (* ------------------------------------------------------------------------- *)
@@ -1182,18 +1190,28 @@ let planning_as_snapshot =
 let planning_as_unavailable =
   Schema.add_type planning_result_typ goal_store_unavailable_typ
 
+let authorize_entry (ctx : ctx) ~parent ~field =
+  match
+    List.find_opt
+      (fun (p, f, _) -> String.equal p parent && String.equal f field)
+      field_permissions
+  with
+  | None ->
+      Error (Printf.sprintf "Missing permission declaration for %s.%s" parent field)
+  | Some (_, _, perm) -> authorize ctx perm
+
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query"
     [ Schema.io_field "node"
         ~typ:node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]
         ~resolve:(fun info () raw_id ->
-          match authorize info.ctx Masc_domain.CanReadState with
+          match authorize_entry info.ctx ~parent:"Query" ~field:"node" with
           | Error msg -> Error msg
           | Ok live ->
               (match decode_global_id raw_id with
                | Some ("Goal", goal_id) ->
-                   (match authorize info.ctx Masc_domain.CanReadState with
+                   (match authorize_entry info.ctx ~parent:"Node" ~field:"Goal" with
                     | Error msg -> Error msg
                     | Ok _ ->
                         (match
@@ -1210,7 +1228,7 @@ let schema : ctx Schema.schema =
         ~typ:(Schema.non_null planning_result_typ)
         ~args:Arg.[]
         ~resolve:(fun info () ->
-          match authorize info.ctx Masc_domain.CanReadState with
+          match authorize_entry info.ctx ~parent:"Query" ~field:"planning" with
           | Error msg -> Error msg
           | Ok live ->
               (match load_planning_cached live.workspace_config with
@@ -1458,32 +1476,33 @@ let parse_type_meta json =
         type_kind
   | _ -> None
 
-let schema_index : type_meta StringMap.t Lazy.t =
-  lazy
-    (match Graphql_parser.parse introspection_query with
-     | Error err -> failwith ("internal introspection parse failed: " ^ err)
-     | Ok doc ->
-         (match Schema.execute schema Introspection_only doc with
-          | Ok (`Response json) ->
-              let types_json =
-                match basic_member "data" json with
-                | Some data ->
-                    (match basic_member "__schema" data with
-                     | Some s -> basic_list "types" s
-                     | None -> [])
-                | None -> []
-              in
-              List.fold_left
-                (fun acc item ->
-                  match parse_type_meta item with
-                  | Some meta -> StringMap.add meta.type_name meta acc
-                  | None -> acc)
-                StringMap.empty types_json
-          | Ok (`Stream _) -> failwith "internal introspection returned stream"
-          | Error err ->
-              failwith
-                ("internal introspection failed: "
-                 ^ Yojson.Basic.to_string err)))
+(* Eagerly built at module initialization (zero disk I/O) so OCaml 5 domains
+   never race on Stdlib.Lazy.force. *)
+let schema_index : type_meta StringMap.t =
+  match Graphql_parser.parse introspection_query with
+  | Error err -> failwith ("internal introspection parse failed: " ^ err)
+  | Ok doc ->
+      (match Schema.execute schema Introspection_only doc with
+       | Ok (`Response json) ->
+           let types_json =
+             match basic_member "data" json with
+             | Some data ->
+                 (match basic_member "__schema" data with
+                  | Some s -> basic_list "types" s
+                  | None -> [])
+             | None -> []
+           in
+           List.fold_left
+             (fun acc item ->
+               match parse_type_meta item with
+               | Some meta -> StringMap.add meta.type_name meta acc
+               | None -> acc)
+             StringMap.empty types_json
+       | Ok (`Stream _) -> failwith "internal introspection returned stream"
+       | Error err ->
+           failwith
+             ("internal introspection failed: "
+              ^ Yojson.Basic.to_string err))
 
 let format_arg (a : arg_meta) =
   let base = a.arg_name ^ ": " ^ format_type_ref a.arg_type in
@@ -1535,20 +1554,18 @@ let format_type_sdl (t : type_meta) =
       in
       Printf.sprintf "input %s {\n%s\n}" t.type_name body
 
-let cached_sdl : string Lazy.t =
-  lazy
-    (let index = Lazy.force schema_index in
-     let is_user_type name =
-       (not (String.starts_with ~prefix:"__" name))
-       && not (StringSet.mem name builtin_scalars)
-     in
-     StringMap.bindings index
-     |> List.filter_map (fun (name, meta) ->
-            if is_user_type name then Some (format_type_sdl meta) else None)
-     |> String.concat "\n\n"
-     |> fun s -> s ^ "\n")
+let cached_sdl : string =
+  let is_user_type name =
+    (not (String.starts_with ~prefix:"__" name))
+    && not (StringSet.mem name builtin_scalars)
+  in
+  StringMap.bindings schema_index
+  |> List.filter_map (fun (name, meta) ->
+         if is_user_type name then Some (format_type_sdl meta) else None)
+  |> String.concat "\n\n"
+  |> fun s -> s ^ "\n"
 
-let sdl () = Lazy.force cached_sdl
+let sdl () = cached_sdl
 
 (* ------------------------------------------------------------------------- *)
 (* Pre-execution document validation                                         *)
@@ -1597,9 +1614,20 @@ let validate_directives (directives : Graphql_parser.directive list) =
   in
   loop directives
 
+let max_selection_visits = 1024
+
 let validate_document ?(allow_mutations = true) ?operation_name
     (doc : Graphql_parser.document) =
-  let index = Lazy.force schema_index in
+  let index = schema_index in
+  let visits = ref 0 in
+  let consume_visit () =
+    incr visits;
+    if !visits > max_selection_visits then
+      Error
+        (Printf.sprintf "Query selection count exceeds maximum (%d)"
+           max_selection_visits)
+    else Ok ()
+  in
   let ops, frags =
     List.fold_left
       (fun (ops, frags) def ->
@@ -1636,6 +1664,59 @@ let validate_document ?(allow_mutations = true) ?operation_name
          | Some op -> Ok op
          | None -> Error (Printf.sprintf "Unknown operation %S" wanted))
   in
+  let rec validate_introspection_set
+      ~(frag_map : Graphql_parser.fragment StringMap.t) ~visiting ~depth
+      (selections : Graphql_parser.selection list) =
+    if depth > max_query_depth then
+      Error (Printf.sprintf "Query depth exceeds maximum (%d)" max_query_depth)
+    else
+      List.fold_left
+        (fun acc sel ->
+          match acc with
+          | Error _ as e -> e
+          | Ok () ->
+              (match consume_visit () with
+               | Error _ as e -> e
+               | Ok () ->
+                   (match sel with
+                    | Graphql_parser.Field f ->
+                        (match validate_directives f.directives with
+                         | Error _ as e -> e
+                         | Ok () ->
+                             if f.selection_set = [] then Ok ()
+                             else
+                               validate_introspection_set ~frag_map ~visiting
+                                 ~depth:(depth + 1) f.selection_set)
+                    | Graphql_parser.InlineFragment inf ->
+                        (match validate_directives inf.directives with
+                         | Error _ as e -> e
+                         | Ok () ->
+                             validate_introspection_set ~frag_map ~visiting
+                               ~depth:(depth + 1) inf.selection_set)
+                    | Graphql_parser.FragmentSpread spread ->
+                        (match validate_directives spread.directives with
+                         | Error _ as e -> e
+                         | Ok () ->
+                             if StringSet.mem spread.name visiting then
+                               Error
+                                 (Printf.sprintf "Cyclic fragment spread %S"
+                                    spread.name)
+                             else
+                               (match StringMap.find_opt spread.name frag_map with
+                                | None ->
+                                    Error
+                                      (Printf.sprintf "Unknown fragment %S"
+                                         spread.name)
+                                | Some (frag : Graphql_parser.fragment) ->
+                                    (match validate_directives frag.directives with
+                                     | Error _ as e -> e
+                                     | Ok () ->
+                                         validate_introspection_set ~frag_map
+                                           ~visiting:
+                                             (StringSet.add spread.name visiting)
+                                           ~depth:(depth + 1) frag.selection_set))))))
+        (Ok ()) selections
+  in
   let rec validate_selection_set
       ~(frag_map : Graphql_parser.fragment StringMap.t) ~visiting ~depth
       ~(parent : type_meta) (selections : Graphql_parser.selection list) =
@@ -1647,7 +1728,10 @@ let validate_document ?(allow_mutations = true) ?operation_name
           match acc with
           | Error _ as e -> e
           | Ok () ->
-              validate_selection ~frag_map ~visiting ~depth ~parent sel)
+              (match consume_visit () with
+               | Error _ as e -> e
+               | Ok () ->
+                   validate_selection ~frag_map ~visiting ~depth ~parent sel))
         (Ok ()) selections
   and validate_selection ~(frag_map : Graphql_parser.fragment StringMap.t)
       ~visiting ~depth ~(parent : type_meta) =
@@ -1668,13 +1752,10 @@ let validate_document ?(allow_mutations = true) ?operation_name
                && (String.equal f.name "__schema"
                    || String.equal f.name "__type")
              then
-               (* Introspection subtrees are validated by graphql 0.14.0's own schema. *)
-               if depth + 1 > max_query_depth then
-                 Error
-                   (Printf.sprintf "Query depth exceeds maximum (%d)"
-                      max_query_depth)
-               else
-                 Ok ()
+               (* Introspection subtrees are still bounded by max_query_depth and
+                  the total selection-visit budget to block recursive __Type DoS. *)
+               validate_introspection_set ~frag_map ~visiting
+                 ~depth:(depth + 1) f.selection_set
              else
                (match parent.type_kind with
                 | Kind_union ->
@@ -1787,21 +1868,56 @@ let validate_document ?(allow_mutations = true) ?operation_name
                 | None ->
                     Error (Printf.sprintf "Unknown fragment %S" spread.name)
                 | Some (frag : Graphql_parser.fragment) ->
-                    (match StringMap.find_opt frag.type_condition index with
-                     | None ->
-                         Error
-                           (Printf.sprintf "Unknown type %S on fragment %S"
-                              frag.type_condition frag.name)
-                     | Some cond ->
-                         if type_condition_compatible index ~parent ~cond then
-                           validate_selection_set ~frag_map
-                             ~visiting:(StringSet.add spread.name visiting)
-                             ~depth ~parent:cond frag.selection_set
-                         else
-                           Error
-                             (Printf.sprintf
-                                "Fragment %S on %s cannot be spread on %s"
-                                frag.name frag.type_condition parent.type_name))))
+                    (match validate_directives frag.directives with
+                     | Error _ as e -> e
+                     | Ok () ->
+                         (match StringMap.find_opt frag.type_condition index with
+                          | None ->
+                              Error
+                                (Printf.sprintf "Unknown type %S on fragment %S"
+                                   frag.type_condition frag.name)
+                          | Some cond ->
+                              if type_condition_compatible index ~parent ~cond then
+                                validate_selection_set ~frag_map
+                                  ~visiting:(StringSet.add spread.name visiting)
+                                  ~depth:(depth + 1) ~parent:cond
+                                  frag.selection_set
+                              else
+                                Error
+                                  (Printf.sprintf
+                                     "Fragment %S on %s cannot be spread on %s"
+                                     frag.name frag.type_condition
+                                     parent.type_name)))))
+  in
+  let validate_all_fragments (frag_map : Graphql_parser.fragment StringMap.t) =
+    StringMap.fold
+      (fun _ (frag : Graphql_parser.fragment) acc ->
+        match acc with
+        | Error _ as e -> e
+        | Ok () ->
+            if frag.directives <> [] then
+              validate_directives frag.directives
+            else
+              Ok ()
+            |> fun dir_res ->
+            (match dir_res with
+             | Error _ as e -> e
+             | Ok () ->
+                 if String.starts_with ~prefix:"__" frag.type_condition then
+                   validate_introspection_set ~frag_map
+                     ~visiting:(StringSet.singleton frag.name) ~depth:1
+                     frag.selection_set
+                 else
+                   (match StringMap.find_opt frag.type_condition index with
+                    | None ->
+                        Error
+                          (Printf.sprintf "Unknown type %S on fragment %S"
+                             frag.type_condition frag.name)
+                    | Some cond ->
+                        validate_selection_set ~frag_map
+                          ~visiting:(StringSet.singleton frag.name) ~depth:1
+                          ~parent:cond frag.selection_set)))
+      frag_map (Ok ())
   in
   match frag_map_res, select_op () with
   | Error _ as e, _ | _, (Error _ as e) -> e
@@ -1813,18 +1929,22 @@ let validate_document ?(allow_mutations = true) ?operation_name
            if allow_mutations then Error "Mutations are not supported"
            else Error "Mutations are not permitted over GET"
        | Graphql_parser.Query ->
-           (match validate_directives op.directives with
-            | Error _ as e -> e
-            | Ok () ->
-                (match StringMap.find_opt "Query" index with
-                 | None -> Error "Query root type missing from schema"
-                 | Some query_meta ->
-                     if op.selection_set = [] then
-                       Error "Query must select at least one field"
-                     else
+           if op.directives <> [] then
+             Error "Directives are not supported on operation definitions"
+           else
+             (match StringMap.find_opt "Query" index with
+              | None -> Error "Query root type missing from schema"
+              | Some query_meta ->
+                  if op.selection_set = [] then
+                    Error "Query must select at least one field"
+                  else
+                    (match
                        validate_selection_set ~frag_map
                          ~visiting:StringSet.empty ~depth:0 ~parent:query_meta
-                         op.selection_set)))
+                         op.selection_set
+                     with
+                     | Error _ as e -> e
+                     | Ok () -> validate_all_fragments frag_map)))
 
 (* ------------------------------------------------------------------------- *)
 (* Request execution                                                         *)
@@ -1855,12 +1975,21 @@ let parse_variables_json = function
       Ok (List.map (fun (k, v) -> (k, const_value_of_yojson v)) fields)
   | Some _ -> Error "variables must be a JSON object"
 
+let normalize_operation_name = function
+  | None | Some "" -> None
+  | Some name -> Some name
+
+let parse_query_safe query =
+  try Graphql_parser.parse query
+  with Failure msg -> Error ("Invalid query literal: " ^ msg)
+
 let handle_query ~config ?caller ?(allow_mutations = true) ?variables_json
     ?operation_name ~query () =
+  let operation_name = normalize_operation_name operation_name in
   match parse_variables_json variables_json with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
   | Ok variables ->
-      (match Graphql_parser.parse query with
+      (match parse_query_safe query with
        | Error err -> { status = `Bad_request; body = graphql_error err }
        | Ok doc ->
            (match validate_document ~allow_mutations ?operation_name doc with

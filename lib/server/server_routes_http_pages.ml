@@ -555,14 +555,22 @@ let current_graphql_caller () =
   Server_auth_context.current ()
   |> Option.map (fun (ctx : Server_auth_context.caller_context) -> ctx.caller)
 
-let respond_graphql_bad_request request reqd body =
+let graphql_response_has_errors body =
+  match Safe_ops.parse_json_safe ~context:"graphql_response" body with
+  | Ok (`Assoc fields) ->
+      (match List.assoc_opt "errors" fields with
+       | Some (`List (_ :: _)) -> true
+       | Some (`List []) | Some _ | None -> false)
+  | Ok _ | Error _ -> true
+
+let respond_graphql_no_store request reqd status body =
   let headers =
     Httpun.Headers.of_list
       (("content-length", string_of_int (String.length body))
        :: ("cache-control", "no-store")
        :: graphql_headers request)
   in
-  let http_response = Httpun.Response.create ~headers `Bad_request in
+  let http_response = Httpun.Response.create ~headers status in
   Http_reqd.respond_with_string reqd http_response body
 
 let handle_get_graphql state request reqd =
@@ -570,7 +578,11 @@ let handle_get_graphql state request reqd =
   | None -> handle_get_graphql_playground request reqd
   | Some query ->
       let caller = current_graphql_caller () in
-      let operation_name = Server_utils.query_param request "operationName" in
+      let operation_name =
+        match Server_utils.query_param request "operationName" with
+        | None | Some "" -> None
+        | Some name -> Some name
+      in
       let variables_res =
         match Server_utils.query_param request "variables" with
         | None | Some "" -> Ok None
@@ -588,7 +600,7 @@ let handle_get_graphql state request reqd =
                (`Assoc
                   [ ("errors", `List [ `Assoc [ ("message", `String msg) ] ]) ])
            in
-           respond_graphql_bad_request request reqd body
+           respond_graphql_no_store request reqd `Bad_request body
        | Ok variables_json ->
            let response =
              Graphql_api.handle_query
@@ -602,14 +614,17 @@ let handle_get_graphql state request reqd =
            in
            (match response.status with
             | `Bad_request ->
-                respond_graphql_bad_request request reqd response.body
+                respond_graphql_no_store request reqd `Bad_request response.body
             | `OK ->
-                let prepared =
-                  Server_cached_read_http.prepare_json_string response.body
-                in
-                Server_cached_read_http.respond_prepared
-                  ~extra_headers:(admitted_cors_headers request)
-                  ~request reqd prepared))
+                if graphql_response_has_errors response.body then
+                  respond_graphql_no_store request reqd `OK response.body
+                else
+                  let prepared =
+                    Server_cached_read_http.prepare_json_string response.body
+                  in
+                  Server_cached_read_http.respond_prepared
+                    ~extra_headers:(admitted_cors_headers request)
+                    ~request reqd prepared))
 
 let handle_post_graphql state request reqd =
   let cors = graphql_headers request in

@@ -148,19 +148,21 @@ export function PulseObservabilityPanel(props: PulseObservabilityPanelProps) {
       }}
     >
       <summary class="ap-disclosure-trigger">
-        <span>서버 관측 진단 · Bootstrap · Execution Trust · Telemetry</span>
+        <span>서버 관측 진단</span>
         <span aria-hidden="true">${open ? '▾' : '▸'}</span>
       </summary>
       <div class="ap-disclosure-body">
         ${open && html`
           <div class="pulse-card-head">
-            <span class="pulse-empty">
-              ${isLoading
-                ? '관측 스냅샷 불러오는 중…'
-                : hasAnyError
-                  ? '일부 관측 소스 조회에 실패했습니다'
-                  : '브리지된 읽기 전용 관측 표면 (요청 시 조회)'}
-            </span>
+            ${isLoading || hasAnyError
+              ? html`
+                  <span class="pulse-empty">
+                    ${isLoading
+                      ? '관측 스냅샷 불러오는 중…'
+                      : '일부 관측 소스 조회에 실패했습니다'}
+                  </span>
+                `
+              : html`<span aria-hidden="true"></span>`}
             <${RefreshButton} onRefresh=${() => void loadAll()} />
           </div>
           <div class="pulse-kv-grid" data-testid="pulse-observability-grid">

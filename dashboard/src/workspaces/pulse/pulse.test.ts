@@ -1054,36 +1054,36 @@ describe('PulseWorkspace DOM Integration', () => {
     releaseUsage()
     await waitFor(() => expect(container.textContent).toContain('$0 Sub'))
 
-    // Zero empty 0.000 Candle box when policy is off; Candle digest collapses when disabled/empty
+    // Zero empty 0.000 Candle box when policy is off; Candle digest is omitted when disabled/empty
     expect(queryByText('0.000 C')).toBeNull()
     const candleDisclosure = container.querySelector<HTMLDetailsElement>('[data-testid="pulse-candle-disclosure"]')
-    expect(candleDisclosure).not.toBeNull()
-    expect(candleDisclosure?.open).toBe(false)
+    expect(candleDisclosure).toBeNull()
 
     // No nested <h2> inside another card heading / no double .pulse-card > .pulse-digest-box wrapper
     expect(container.querySelector('.pulse-card .pulse-digest-box')).toBeNull()
     expect(container.querySelector('h2 h2')).toBeNull()
 
-    // Per-company 92px sparklines start collapsed so Team Handoff fits above the fold
-    const sparkDisclosures = Array.from(container.querySelectorAll<HTMLDetailsElement>('[data-testid="pulse-sparkline-disclosure"]'))
+    // Per-company 92px sparklines start collapsed inside header disclosure button
+    const sparkDisclosures = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="pulse-sparkline-disclosure"]'))
     expect(sparkDisclosures.length).toBeGreaterThan(0)
-    expect(sparkDisclosures.every((el) => !el.open)).toBe(true)
+    expect(sparkDisclosures.every((el) => el.getAttribute('aria-expanded') === 'false')).toBe(true)
 
     // DOM node budget check (<1,200)
     expect(container.querySelectorAll('*').length).toBeLessThan(1200)
 
     // Available Runtimes · Usage & Balance strip shows usable runtimes and hides missing-key xAI
     await waitFor(() => {
-      const rtStrip = container.querySelector('[data-testid="pulse-runtime-usage"]')!
+      const rtStrip = container.querySelector<HTMLDetailsElement>('[data-testid="pulse-runtime-usage"]')!
       expect(rtStrip).not.toBeNull()
+      expect(rtStrip.open).toBe(false)
       expect(rtStrip.textContent).toContain('OpenRouter')
       expect(rtStrip.textContent).toContain('$74.75 / $100.00')
       expect(rtStrip.textContent).toContain('OpenAI')
       expect(rtStrip.textContent).toContain('잔액 미확인')
-      expect(rtStrip.textContent).toContain('런타임 호출 12회')
+      expect(rtStrip.textContent).toContain('호출 12')
       expect(rtStrip.textContent).toContain('$1.45')
       expect(rtStrip.textContent).not.toContain('xAI')
-      expect(container.querySelector('[data-testid="pulse-runtime-hidden-count"]')?.textContent).toContain('사용 불가 1개 숨김')
+      expect(container.querySelector('[data-testid="pulse-runtime-hidden-count"]')?.textContent).toContain('숨김 1')
     })
 
     // Zero inline style attributes on Pulse elements (outside uPlot/primitive internals)
@@ -1161,7 +1161,7 @@ describe('PulseWorkspace DOM Integration', () => {
 
     const attention = getByRole('region', { name: '주의 필요 대기열' })
     const activeKeepers = container.querySelector('[data-kpi-id="active_keepers"]')
-    await waitFor(() => expect(attention.textContent).toContain('Keeper 오류 없음'))
+    await waitFor(() => expect(attention.textContent).toContain('처리가 필요한 대기 항목이 없습니다.'))
 
     unavailable = 'keepers'
     fireEvent.click(await findByRole('button', { name: '새로고침' }))
@@ -1170,7 +1170,7 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(attention.textContent).toContain('대기열을 확정할 수 없습니다')
       expect(activeKeepers?.textContent).toContain('마지막 조회 · 갱신 실패')
     })
-    expect(attention.textContent).not.toContain('Keeper 오류 없음')
+    expect(attention.textContent).not.toContain('처리가 필요한 대기 항목이 없습니다.')
     expectLists('first')
 
     unavailable = 'all'
@@ -1183,7 +1183,7 @@ describe('PulseWorkspace DOM Integration', () => {
     fireEvent.click(await findByRole('button', { name: '새로고침' }))
     await waitFor(() => expectLists('second'))
     expect(container.textContent).not.toContain('갱신 실패')
-    expect(attention.textContent).toContain('Keeper 오류 없음')
+    expect(attention.textContent).toContain('처리가 필요한 대기 항목이 없습니다.')
   })
 
   it('clamps /api/v1/dashboard/keeper-costs?window=1440 on 7d and 30d windows (P1-4)', async () => {
@@ -1473,7 +1473,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(rows().slice(1).map((row) => text(row, '.pulse-attn-detail'))).toEqual([
       'sample-keeper · Auto Judge 완료 · Human 판단 필요',
       'sample-keeper · Which branch?',
-      'goal-1 · 시간은 마지막 변경부터',
+      'goal-1',
       'task-stopped · by=other-keeper · 판정을 받지 못함 · no evaluator runtime',
     ])
     // Every row has an instant, so no age pill is the one a row without a time shows.
@@ -1482,8 +1482,12 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(ages).not.toContain(formatRelativeAge(null))
     // Only the tool approval has a deadline.
     expect(view.container.querySelectorAll('[data-testid="pulse-attn-expiry"]')).toHaveLength(1)
-    // The two rows left out are counted beside the list.
-    expect(view.container.querySelector('[data-attention-elsewhere="true"]')?.textContent?.trim())
+    // The two rows left out are surfaced as a compact pill with total count and full breakdown in title/aria-label.
+    const elsewherePill = view.container.querySelector('[data-attention-elsewhere="true"]')
+    expect(elsewherePill?.textContent?.trim()).toBe('판정 대기 2건')
+    expect(elsewherePill?.getAttribute('title'))
+      .toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 1건 (Inbox · Tasks 에 있음)')
+    expect(elsewherePill?.getAttribute('aria-label'))
       .toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 1건 (Inbox · Tasks 에 있음)')
 
     const go = (row: HTMLElement): void => {
@@ -1548,7 +1552,7 @@ describe('PulseWorkspace DOM Integration', () => {
     const card = () => view.container.querySelector<HTMLElement>('[data-testid="pulse-task-loop"]')
     const row = (id: string) => card()?.querySelector(`[data-loop-row="${id}"] .pulse-kv-v`)?.textContent?.trim()
     await waitFor(() => expect(row('verdicts')).toBe('승인 3 · 반려 1 (반려 25%)'))
-    expect(row('submit_to_verdict')).toBe('중앙값 5분 · 90% 가 30분 안 (4건)')
+    expect(row('submit_to_verdict')).toBe('p50 5분 · p90 30분 (4건)')
     expect(row('after_rejection')).toBe('재제출 0 · 놓음 0 · 취소 0 · 완료 0 · 답 없음 1')
     // The request names the page window in days; the server has no default.
     expect(mockFetch.mock.calls.map(([input]) => String(input)).filter((url) => url.includes('/task-loop')))
@@ -1564,8 +1568,23 @@ describe('PulseWorkspace DOM Integration', () => {
     )
     await waitFor(() =>
       expect(view.container.querySelector('[data-testid="pulse-task-loop-empty"]')?.textContent?.trim())
-        .toBe('이 기간에 내려진 판정이 없습니다.'))
+        .toBe('판정 기록 없음'))
     expect(view.container.querySelector('[data-loop-row]')).toBeNull()
+    expect(view.container.querySelector('[data-testid="pulse-task-loop-unreadable"]')).toBeNull()
+  })
+
+  it('keeps unreadable event-log warnings visible even when the window holds zero verdicts', async () => {
+    vi.stubGlobal('fetch', queueFetch({
+      taskLoop: { ...QUIET_LOOP, unreadable_rows: 3 },
+    }))
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-testid="pulse-task-loop-unreadable"]')?.textContent?.trim())
+        .toBe('이벤트 3줄을 읽지 못해 빠졌습니다.'))
+    expect(view.container.querySelector('[data-testid="pulse-task-loop-empty"]')?.textContent?.trim())
+      .toBe('판정 기록 없음')
   })
 
   it('reports an event log the server could not read as a failed loop read, not as an empty window', async () => {
@@ -1607,13 +1626,15 @@ describe('PulseWorkspace DOM Integration', () => {
     // A row Auto Judge is deciding is not in the list, and the queue says one is elsewhere.
     pendingGateApprovals.value = [heldGate('gate-1', 'judging', Date.now() / 1000 - 30)]
     await waitFor(() => expect(titles()).toEqual([]))
-    expect(view.container.querySelector('[data-attention-elsewhere="true"]')?.textContent?.trim())
+    const gateElsewhere = view.container.querySelector('[data-attention-elsewhere="true"]')
+    expect(gateElsewhere?.textContent?.trim()).toBe('판정 대기 1건')
+    expect(gateElsewhere?.getAttribute('title'))
       .toBe('목록 밖: 판정 중인 Channel Gate 1건 (Inbox · Tasks 에 있음)')
 
     pendingGateApprovals.value = []
     await waitFor(() => expect(view.container.querySelector('[data-attention-elsewhere="true"]')).toBeNull())
     expect(titles()).toEqual([])
-    expect(empty()?.textContent).toBe('도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·답 없는 반려·Keeper 오류 없음.')
+    expect(empty()?.textContent).toBe('처리가 필요한 대기 항목이 없습니다.')
   })
 
   it('does not call the queue empty while a shell source is unread, and reports one that failed', async () => {
@@ -1644,11 +1665,11 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(view.container.querySelector('.pulse-attn-list')).toBeNull()
     expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
 
-    // Once the shell has read all three, the queue says what it covers.
+    // Once the shell has read all three, the queue shows a concise empty message.
     hitlSourceStatus.value = SHELL_SOURCES_READ
     await waitFor(() =>
       expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')?.textContent)
-        .toBe('도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·답 없는 반려·Keeper 오류 없음.'))
+        .toBe('처리가 필요한 대기 항목이 없습니다.'))
   })
 
   it('reads the shell queues again from its refresh button', async () => {

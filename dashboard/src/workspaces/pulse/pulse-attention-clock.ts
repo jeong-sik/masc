@@ -49,11 +49,22 @@ export function attentionRowsHidden(total: number): number {
 
 /** A row's age and expiry, kept current by the shared 5 s clock. Only these
  *  pills are drawn again on a tick, not Pulse. */
-export function AttentionClock({ item }: { readonly item: AttentionInstants }) {
+export function AttentionClock({
+  item,
+  ageTitle,
+}: {
+  readonly item: AttentionInstants
+  readonly ageTitle?: string
+}) {
   useNowSecondsTicker()
   const { ageSec, expiresInSec } = attentionTimesAt(item, nowSecondsSignal.value)
   return html`
-    <span class="pulse-pill" data-testid="pulse-attn-age">${formatRelativeAge(ageSec)}</span>
+    <span
+      class="pulse-pill"
+      data-testid="pulse-attn-age"
+      title=${ageTitle}
+      aria-label=${ageTitle ? `${formatRelativeAge(ageSec)} (${ageTitle})` : undefined}
+    >${formatRelativeAge(ageSec)}</span>
     ${expiresInSec !== null && html`
       <span class="pulse-pill" data-testid="pulse-attn-expiry" data-tone=${expiresInSec > 0 ? 'warn' : 'bad'}>
         ${formatApprovalExpiry(expiresInSec)}

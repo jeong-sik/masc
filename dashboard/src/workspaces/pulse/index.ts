@@ -63,6 +63,7 @@ import { PulseTaskLoopCard } from './pulse-task-loop'
 import {
   buildWaitingDecisionRows,
   waitingDecisionSourceNotes,
+  waitingElsewhereCount,
   waitingElsewhereNote,
 } from './pulse-waiting-decisions'
 import {
@@ -368,6 +369,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     () => waitingElsewhereNote({ gates: waitingGates, verifications: waitingVerifications }),
     [waitingGates, waitingVerifications],
   )
+  const attentionElsewhereTotal = useMemo(
+    () => waitingElsewhereCount({ gates: waitingGates, verifications: waitingVerifications }),
+    [waitingGates, waitingVerifications],
+  )
 
   const attentionItems = useMemo<readonly PulseAttentionItem[]>(
     () =>
@@ -612,46 +617,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         })}
       </section>
 
-      <!-- Available Runtimes · Usage & Balance Strip (unusable runtimes hidden by default) -->
-      <section class="pulse-card" data-testid="pulse-runtime-usage" aria-label="사용 가능한 런타임 사용량 및 잔액">
-        <div class="pulse-card-head">
-          <div class="pulse-card-title-group">
-            <h2>Available Runtimes · Usage & Balance</h2>
-            <${PulseReadWarning} observation=${bundle.runtimeResolved} late=${late.runtimeResolved} />
-            ${!accountsAdminOnly && html`
-              <${PulseReadWarning} observation=${bundle.runtimeAccounts} late=${late.runtimeAccounts} />
-            `}
-          </div>
-          <div class="pulse-header-meta">
-            ${runtimeUsage !== null && html`
-              <span class="pulse-pill" data-tone=${runtimeUsage.usableCount > 0 ? 'ok' : 'warn'}>
-                사용 가능 ${runtimeUsage.usableCount}
-              </span>
-              ${runtimeUsage.creditTotalEntries.map((entry) => html`
-                <span key=${entry.currency} class="pulse-pill" data-tone="info">
-                  ${entry.formatted}
-                </span>
-              `)}
-              ${runtimeUsage.runtimeCalls24h !== null && html`
-                <span class="pulse-pill">
-                  런타임 호출 ${runtimeUsage.runtimeCalls24h}회 · 24시간
-                  ${runtimeUsage.runtimeCostUsd24h === null ? '' : ` · 관측 비용 ${formatUsd(runtimeUsage.runtimeCostUsd24h)}`}
-                </span>
-              `}
-              ${runtimeUsage.hiddenUnusableCount > 0 && html`
-                <span class="pulse-pill" data-testid="pulse-runtime-hidden-count">
-                  사용 불가 ${runtimeUsage.hiddenUnusableCount}개 숨김
-                </span>
-              `}
-            `}
-            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
-              Runtime Quotas →
-            </button>
-          </div>
-        </div>
-        ${renderRuntimeUsageBody()}
-      </section>
-
       <div class="pulse-grid">
         <div class="pulse-col">
           <!-- Company Fleet 24h Sparklines -->
@@ -714,6 +679,23 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                   >
                                     ${turnFmt.short} turns/24h
                                   </span>
+                                  <button
+                                    type="button"
+                                    class="btn-ghost btn-compact"
+                                    data-testid="pulse-sparkline-disclosure"
+                                    aria-label=${`${groupLabel} 24시간 턴 추이`}
+                                    aria-expanded=${openSparklines.has(group.group) ? 'true' : 'false'}
+                                    onClick=${() => {
+                                      setOpenSparklines((prev) => {
+                                        const next = new Set(prev)
+                                        if (next.has(group.group)) next.delete(group.group)
+                                        else next.add(group.group)
+                                        return next
+                                      })
+                                    }}
+                                  >
+                                    추이 ${openSparklines.has(group.group) ? '▾' : '▸'}
+                                  </button>
                                 </div>
                               </div>
 
@@ -777,41 +759,19 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                 })}
                               </div>
 
-                              <details
-                                class="ap-disclosure pulse-spark-disclosure"
-                                data-testid="pulse-sparkline-disclosure"
-                                open=${openSparklines.has(group.group) || undefined}
-                                onToggle=${(e: Event) => {
-                                  const nextOpen = (e.currentTarget as HTMLDetailsElement).open
-                                  setOpenSparklines((prev) => {
-                                    if (prev.has(group.group) === nextOpen) return prev
-                                    const next = new Set(prev)
-                                    if (nextOpen) next.add(group.group)
-                                    else next.delete(group.group)
-                                    return next
-                                  })
-                                }}
-                              >
-                                <summary class="ap-disclosure-trigger">
-                                  <span>추이 보기 · ${groupLabel} (${turnFmt.short} turns/24h)</span>
-                                  <span aria-hidden="true">${openSparklines.has(group.group) ? '▾' : '▸'}</span>
-                                </summary>
-                                <div class="ap-disclosure-body">
-                                  ${openSparklines.has(group.group) && html`
-                                    <div class="pulse-spark-wrap">
-                                      <${UPlotChart}
-                                        id=${`pulse-spark-${groupKey}`}
-                                        title=${`${groupLabel} · 24h 턴 추이`}
-                                        data=${group.sparklineData}
-                                        series=${SPARKLINE_SERIES}
-                                        height=${92}
-                                        syncCrosshair=${true}
-                                        emptyLabel="해당 구간 턴 기록 없음"
-                                      />
-                                    </div>
-                                  `}
+                              ${openSparklines.has(group.group) && html`
+                                <div class="pulse-spark-wrap">
+                                  <${UPlotChart}
+                                    id=${`pulse-spark-${groupKey}`}
+                                    title=${`${groupLabel} · 24h 턴 추이`}
+                                    data=${group.sparklineData}
+                                    series=${SPARKLINE_SERIES}
+                                    height=${92}
+                                    syncCrosshair=${true}
+                                    emptyLabel="해당 구간 턴 기록 없음"
+                                  />
                                 </div>
-                              </details>
+                              `}
                             </article>
                           `
                         })}
@@ -874,6 +834,16 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 <span class="pulse-pill" data-tone="warn" data-stale=${attentionStale ? 'true' : 'false'} aria-hidden=${attentionStale ? undefined : 'true'}>지연됨</span>
               </div>
               <div class="pulse-header-meta">
+                ${attentionElsewhere !== null && html`
+                  <span
+                    class="pulse-pill"
+                    data-attention-elsewhere="true"
+                    title=${attentionElsewhere}
+                    aria-label=${attentionElsewhere}
+                  >
+                    판정 대기 ${attentionElsewhereTotal}건
+                  </span>
+                `}
                 <span class="pulse-pill" data-tone=${attentionPillTone}>
                   ${attentionPillText}
                 </span>
@@ -890,17 +860,14 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 미확인 소스: ${attentionUnchecked.join(' · ')}
               </div>
             `}
-            ${attentionElsewhere !== null && html`
-              <div class="pulse-empty" role="note" data-attention-elsewhere="true">${attentionElsewhere}</div>
-            `}
             ${attentionLoading && attentionItems.length === 0
               ? html`<div class="pulse-empty">대기열 불러오는 중…</div>`
               : attentionItems.length === 0
                 ? (attentionErrors.length > 0
-                    ? html`<div class="pulse-empty">일부 소스 조회 실패로 대기열을 확정할 수 없습니다</div>`
+                    ? html`<div class="pulse-empty">일부 소스 조회 실패로 대기열을 확정할 수 없습니다.</div>`
                     : attentionUnchecked.length > 0
-                      ? html`<div class="pulse-empty">확인된 대기 항목은 없습니다. 미확인 소스가 있어 대기열이 비었는지는 확인할 수 없습니다.</div>`
-                      : html`<div class="pulse-empty" data-testid="pulse-attn-empty">도구 승인·Keeper 질문·사람 판단을 기다리는 Channel Gate·Goal 확인·멈춘 검증·${UNANSWERED_REJECTIONS_LABEL}·Keeper 오류 없음.</div>`)
+                      ? html`<div class="pulse-empty">확인된 대기 항목 없음 (일부 소스 미확인).</div>`
+                      : html`<div class="pulse-empty" data-testid="pulse-attn-empty">처리가 필요한 대기 항목이 없습니다.</div>`)
                 : html`
                   <div class="pulse-attn-list">
                     ${attentionRowsShown(attentionItems, attentionExpanded).map((item) => html`
@@ -912,7 +879,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                           <span class="pulse-attn-detail" title=${attentionDetailLine(item)}>${attentionDetailLine(item)}</span>
                         </div>
                         <div class="pulse-attn-actions">
-                          <${AttentionClock} item=${item} />
+                          <${AttentionClock}
+                            item=${item}
+                            ageTitle=${item.kind === 'goal_confirmation' ? '시간은 마지막 변경부터' : undefined}
+                          />
                           <button
                             type="button"
                             class="btn-ghost"
@@ -1109,13 +1079,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               `
             }
 
-            const candleEmptyStatus = bundle.candle.kind === 'failed'
-              ? `조회 실패: ${bundle.candle.error.message}`
-              : candleDigest === null
-                ? formatObserved(bundle.candle)
-                : candleDigest.policy_configuration === 'enabled'
-                  ? '발행된 Candle 원장 기록 없음'
-                  : `Candle 정책 비활성 (${candleDigest.policy_configuration}${candleDigest.disabled_reason ? `: ${candleDigest.disabled_reason}` : ''})`
+            if (bundle.candle.kind !== 'failed') {
+              return worldMemoryCard
+            }
 
             return html`
               ${worldMemoryCard}
@@ -1125,14 +1091,12 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 aria-label="Candle Economy"
               >
                 <summary class="ap-disclosure-trigger">
-                  <span>Candle Economy · ${candleEmptyStatus}</span>
+                  <span>Candle Economy · 조회 실패</span>
                   <span aria-hidden="true">▸</span>
                 </summary>
                 <div class="ap-disclosure-body">
                   <div class="pulse-card-head">
-                    ${bundle.candle.kind === 'failed'
-                      ? html`<div class="ap-error" role="alert">Candle 조회 실패: ${bundle.candle.error.message}</div>`
-                      : html`<span class="pulse-empty">${candleEmptyStatus}</span>`}
+                    <div class="ap-error" role="alert">Candle 조회 실패: ${bundle.candle.error.message}</div>
                     <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workCandle)}>
                       Candle →
                     </button>
@@ -1144,6 +1108,56 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           <${PulseObservabilityPanel} onInspect=${props.onInspect} />
         </div>
       </div>
+
+      <!-- Compact 1-line Available Runtimes disclosure placed below Fleet & Attention -->
+      <details
+        class="ap-disclosure pulse-runtime-disclosure"
+        data-testid="pulse-runtime-usage"
+        aria-label="사용 가능한 런타임 사용량 및 잔액"
+        open=${(bundle.runtimeResolved.kind === 'failed' || (!accountsAdminOnly && bundle.runtimeAccounts.kind === 'failed')) || undefined}
+      >
+        <summary class="ap-disclosure-trigger">
+          <span class="pulse-card-title-group">
+            <span>Available Runtimes</span>
+            <${PulseReadWarning} observation=${bundle.runtimeResolved} late=${late.runtimeResolved} />
+            ${!accountsAdminOnly && html`
+              <${PulseReadWarning} observation=${bundle.runtimeAccounts} late=${late.runtimeAccounts} />
+            `}
+          </span>
+          <span class="pulse-header-meta">
+            ${runtimeUsage !== null && html`
+              <span class="pulse-pill" data-tone=${runtimeUsage.usableCount > 0 ? 'ok' : 'warn'}>
+                사용 가능 ${runtimeUsage.usableCount}
+              </span>
+              ${runtimeUsage.creditTotalEntries.map((entry) => html`
+                <span key=${entry.currency} class="pulse-pill" data-tone="info">
+                  ${entry.formatted}
+                </span>
+              `)}
+              ${runtimeUsage.runtimeCalls24h !== null && html`
+                <span class="pulse-pill">
+                  호출 ${runtimeUsage.runtimeCalls24h}${runtimeUsage.runtimeCostUsd24h === null ? '' : ` · ${formatUsd(runtimeUsage.runtimeCostUsd24h)}`}
+                </span>
+              `}
+              ${runtimeUsage.hiddenUnusableCount > 0 && html`
+                <span class="pulse-pill" data-testid="pulse-runtime-hidden-count">
+                  숨김 ${runtimeUsage.hiddenUnusableCount}
+                </span>
+              `}
+            `}
+            <span aria-hidden="true">▸</span>
+          </span>
+        </summary>
+        <div class="ap-disclosure-body">
+          <div class="pulse-card-head">
+            <span aria-hidden="true"></span>
+            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
+              Runtime Quotas →
+            </button>
+          </div>
+          ${renderRuntimeUsageBody()}
+        </div>
+      </details>
     </div>
   `
 }

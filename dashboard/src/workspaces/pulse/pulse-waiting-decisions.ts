@@ -115,7 +115,7 @@ function goalConfirmationRow(goal: PendingGoalConfirmItem): PulseAttentionItem {
     // The row carries the Goal's last change, not when it began to wait.
     // A later edit moves that forward, so the age can be short of the wait
     // and is never longer than it.
-    detail: `${goal.goalId} · 시간은 마지막 변경부터`,
+    detail: goal.goalId,
     sinceSec: secondsOf(readInstantMs(goal.updatedAt)),
     expiresAtSec: null,
     route: INBOX_ROUTE,
@@ -189,6 +189,16 @@ export function buildWaitingDecisionRows(params: {
 /** The line that says how many rows the shell holds are not in the list
  *  because they wait on a verdict and not on a person, or `null` when there
  *  are none. The list being empty does not say those queues are. */
+export function waitingElsewhereCount(params: {
+  readonly gates: readonly PendingGateItem[]
+  readonly verifications: readonly PendingVerificationItem[]
+}): number {
+  return (
+    elsewhereCount(params.gates.map(gatePlacement))
+    + elsewhereCount(params.verifications.map(verificationPlacement))
+  )
+}
+
 export function waitingElsewhereNote(params: {
   readonly gates: readonly PendingGateItem[]
   readonly verifications: readonly PendingVerificationItem[]

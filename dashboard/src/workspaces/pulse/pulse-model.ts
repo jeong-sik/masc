@@ -600,7 +600,13 @@ export function buildAttentionQueue(params: {
       const failSummary = k.directory_issue
         ?? k.runtime_blocker_summary
         ?? (k.runtime_lane_failures && k.runtime_lane_failures.length > 0
-          ? k.runtime_lane_failures.map((f) => `${f.runtime_id ?? 'lane'}: ${f.summary}`).join(' → ')
+          ? (() => {
+              const first = k.runtime_lane_failures[0]!
+              const base = `${first.runtime_id ?? 'lane'}: ${first.summary}`
+              return k.runtime_lane_failures.length > 1
+                ? `${base} (+${k.runtime_lane_failures.length - 1} 폴백)`
+                : base
+            })()
           : null)
         ?? (k.last_failure ? `최근 실패: ${k.last_failure.cause}` : `상태: ${k.health}`)
       const actionableDisposition =

@@ -110,7 +110,7 @@ describe('workspaces/pulse waiting decisions', () => {
       route: '/work/inbox',
     })
     expect(row?.title).toContain('Ship the release')
-    expect(attentionDetailLine(row!)).toBe('goal-1 · 시간은 마지막 변경부터')
+    expect(attentionDetailLine(row!)).toBe('goal-1')
     for (const updatedAt of [null, '', 'yesterday', '2026-11-25 00:00:00']) {
       expect(buildWaitingDecisionRows({ ...none, goalConfirmations: [goal({ updatedAt })] })[0]?.sinceSec).toBeNull()
     }

@@ -1,5 +1,4 @@
-(** Raw-mode termios lifecycle and POSIX/BSD [c_cc] special-key reclamation,
-    with cancellation-safe [Eio.Switch.on_release] teardown. *)
+(** Raw-mode termios lifecycle and POSIX/BSD [c_cc] special-key reclamation. *)
 
 type reclaimed_key =
   | Literal_next    (** VLNEXT (Ctrl-V) *)
@@ -34,7 +33,3 @@ val enter_raw_mode : Unix.file_descr -> (raw_session, Unix.error) result
 
 val restore_raw_mode : raw_session -> restore_outcome
 (** Idempotently restore saved [Unix.terminal_io] and reclaimed keys. *)
-
-val with_raw_mode_switch :
-  sw:Eio.Switch.t -> Unix.file_descr -> (raw_session, Unix.error) result
-(** Enter raw mode and register idempotent restoration on [Eio.Switch.on_release]. *)

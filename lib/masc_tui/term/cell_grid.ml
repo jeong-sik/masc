@@ -329,34 +329,6 @@ let resize ~cols ~rows t =
   end
   else create ~cols ~rows
 
-let copy_into ~src ~dst =
-  if src.cols = dst.cols && src.rows = dst.rows then begin
-    let n = Ba1.dim src.glyphs in
-    if n > 0 then begin
-      Ba1.blit src.glyphs dst.glyphs;
-      Ba1.blit src.styles dst.styles
-    end;
-    Array.blit src.row_has_wide 0 dst.row_has_wide 0 src.rows;
-    if src.has_extra_utf8 then begin
-      let dst_extra = ensure_extra_utf8 dst in
-      Array.blit src.extra_utf8 0 dst_extra 0 n
-    end
-    else if dst.has_extra_utf8 then begin
-      Array.fill dst.extra_utf8 0 n "";
-      dst.has_extra_utf8 <- false
-    end;
-    if src.has_links then begin
-      let dst_ids = ensure_link_ids dst in
-      if n > 0 then Ba1.blit src.link_ids dst_ids
-    end
-    else dst.has_links <- false;
-    if Array.length dst.links < src.link_count then
-      dst.links <- Array.make (Int.max 8 src.link_count) "";
-    if src.link_count > 0 then
-      Array.blit src.links 0 dst.links 0 src.link_count;
-    dst.link_count <- src.link_count
-  end
-
 let document_placements t = List.rev t.document_placements
 
 let register_document_image_part t ~(rect : Rect.t) (part : document_image_part) =

@@ -453,11 +453,6 @@ let prev_settings_tab = function
 
 let all_queue_context_tabs = [ Drawer_queue; Drawer_context; Drawer_schedules ]
 
-let queue_context_tab_label = function
-  | Drawer_queue -> Say.make ~ko:"대기열" ~en:"Queue"
-  | Drawer_context -> Say.make ~ko:"컨텍스트" ~en:"Context"
-  | Drawer_schedules -> Say.make ~ko:"일정" ~en:"Schedules"
-
 let next_queue_context_tab = function
   | Drawer_queue -> Drawer_context
   | Drawer_context -> Drawer_schedules

@@ -59,7 +59,6 @@ val palette : decoder -> Palette.t option
 val snapshot : decoder -> result
 val has_replay : decoder -> bool
 val next : decoder -> next_raw:(unit -> char option) -> char option
-val return_replay : decoder -> unit
 val pending : decoder -> Input_decoder.pending option
 val holds_incomplete_sequence : decoder -> bool
 val discard_incomplete_sequence : decoder -> unit

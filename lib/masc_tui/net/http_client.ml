@@ -830,7 +830,6 @@ let post_json ~io ~clock ?timeout_sec ep ~path ~body ~decode =
   | Error _ as err -> err
   | Ok resp_body -> decode_body ~decode resp_body
 
-let max_attachment_upload_bytes = Wire_attachment.max_non_video_upload_bytes
 let max_video_attachment_upload_bytes = Wire_attachment.max_video_upload_bytes
 
 let upload_attachment ~io ~clock ?(timeout_sec = 30.0) ?filename ?content_type
@@ -932,29 +931,4 @@ let get_attachment_bytes ~io ~clock ?(timeout_sec = 20.0)
     ?(max_body_bytes = max_video_attachment_upload_bytes) ep ~path =
   get_raw ~io ~clock ~timeout_sec ~max_body_bytes
     ~extra_headers:[ ("Accept", "image/png, image/*;q=0.9, */*;q=0.5") ]
-    ep ~path
-
-let get_attachment_rendition ~io ~clock
-    ?(timeout_sec = document_rendition_timeout_sec) ep ~attachment_path_or_id =
-  let path = Wire_attachment.attachment_rendition_path attachment_path_or_id in
-  get_json ~io ~clock ~timeout_sec ep ~path
-    ~decode:Wire_attachment.decode_rendition_response
-
-let get_attachment_page_png ~io ~clock
-    ?(timeout_sec = document_rendition_timeout_sec) ?max_px
-    ?(max_body_bytes = max_attachment_upload_bytes) ep ~page
-    ~attachment_path_or_id =
-  let path =
-    Wire_attachment.attachment_page_path ?max_px ~page attachment_path_or_id
-  in
-  get_raw ~io ~clock ~timeout_sec ~max_body_bytes
-    ~extra_headers:[ ("Accept", "image/png") ]
-    ep ~path
-
-let get_attachment_text ~io ~clock
-    ?(timeout_sec = document_rendition_timeout_sec)
-    ?(max_body_bytes = max_attachment_upload_bytes) ep ~attachment_path_or_id =
-  let path = Wire_attachment.attachment_text_path attachment_path_or_id in
-  get_raw ~io ~clock ~timeout_sec ~max_body_bytes
-    ~extra_headers:[ ("Accept", "text/markdown, text/plain;q=0.9") ]
     ep ~path

@@ -72,10 +72,6 @@ let requires_human_action = function
   | Needs_attention _ -> true
   | Healthy | Working _ | Degraded _ | Down _ | Idle -> false
 
-let is_live_fault = function
-  | Down _ | Degraded _ -> true
-  | Healthy | Working _ | Needs_attention _ | Idle -> false
-
 let live_severity_rank = function
   | Down _ -> 5
   | Needs_attention _ -> 4

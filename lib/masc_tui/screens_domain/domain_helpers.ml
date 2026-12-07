@@ -64,19 +64,10 @@ let whisper_style ~(theme : Theme.t) ?bg ?(italic = true) () =
 let accent_style ~(theme : Theme.t) ?bg ?(attrs = Attr.none) () =
   Style.make ~fg:(Color.of_rgb theme.accent) ~bg:(resolve_bg theme bg) ~attrs ()
 
-let ai_style ~(theme : Theme.t) ?bg ?(bold = false) ?(italic = false) () =
-  Typography.ai ~bg:(resolve_bg theme bg) ~bold ~italic theme
-
 let status_style ~(theme : Theme.t) ?bg ?(attrs = Attr.none) tone =
   Style.make
     ~fg:(Color.of_rgb (Theme.status_color theme tone))
     ~bg:(resolve_bg theme bg) ~attrs ()
-
-let selection_style ~(theme : Theme.t) ?(attrs = Attr.none) () =
-  Style.make
-    ~fg:(Color.of_rgb theme.selection_fg)
-    ~bg:(Color.of_rgb theme.selection_bg)
-    ~attrs ()
 
 let row_text_style ~(theme : Theme.t) ~selected ~focused ~bg =
   if selected && focused then anchor_style ~theme ~bg ()

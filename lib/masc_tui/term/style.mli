@@ -18,7 +18,6 @@ val make :
   unit ->
   t
 
-val with_fg : Color.t -> t -> t
 val with_bg : Color.t -> t -> t
 val with_attrs : Attr.t -> t -> t
 val add_attr : Attr.t -> t -> t

@@ -15,9 +15,6 @@ let green c = c.green
 let blue c = c.blue
 let to_packed_rgb c = Color.make_rgb ~r:c.red ~g:c.green ~b:c.blue
 
-let of_packed_rgb packed =
-  { red = Color.red packed; green = Color.green packed; blue = Color.blue packed }
-
 let equal_rgb a b =
   Int.equal a.red b.red && Int.equal a.green b.green && Int.equal a.blue b.blue
 
@@ -277,7 +274,6 @@ type snapshot = {
 
 let process_palette = Atomic.make { palette = None; generation = 0 }
 let snapshot () = Atomic.get process_palette
-let snapshot_palette s = s.palette
 let snapshot_generation s = s.generation
 let current () = (snapshot ()).palette
 

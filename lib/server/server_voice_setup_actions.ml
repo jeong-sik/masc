@@ -473,10 +473,7 @@ let observe ~base_path =
       | Some config ->
         let gate = config.Voice_config.gate in
         `Assoc
-          [ "always_allow", `Bool gate.Voice_config.always_allow
-          ; ( "exempt_agents"
-            , `List (List.map (fun agent -> `String agent) gate.Voice_config.exempt_agents) )
-          ]
+          [ "always_allow", `Bool gate.Voice_config.always_allow ]
     in
     Ok
       (`Assoc

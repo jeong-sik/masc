@@ -214,7 +214,7 @@ let handle_speak_with_outcome
              (match meta.voice_always_allow with
               | Some true -> Exempt_from_gate
               | Some false | None ->
-                if Voice_config.voice_gate_always_allow_for_agent vcfg meta.name
+                if vcfg.Voice_config.gate.Voice_config.always_allow
                 then Exempt_from_gate
                 else Reviewed_by_gate))
       in

@@ -774,7 +774,7 @@ let test_the_observation_names_every_settings_section () =
               (Yojson.Safe.to_string other))
         [ "capture", [ "calibration_seconds"; "noise_reduction" ]
         ; "local_playback", [ "enabled"; "agents" ]
-        ; "gate", [ "always_allow"; "exempt_agents" ]
+        ; "gate", [ "always_allow" ]
         ])
 
 

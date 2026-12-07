@@ -73,7 +73,9 @@ val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
     A Space another installation declares by its number is refused as that
     installation's, whether or not this caller reads it. The call is
     answered within the reply window of a take_over; past it, and when the
-    caller is cancelled, the server detaches what the call attached. *)
+    caller is cancelled, the server detaches what the call attached. Where
+    no clock bounds that wait, outside the running server, nothing is
+    started and the Space is unavailable. *)
 val act_route : Browser_selection.preference -> Browser_lane.Action.t -> (unit, string) result
 (** Whether a Page action may run on [preference]. Control actions name their
     observed client, and so does open_tab on lane=live; open_tab without a

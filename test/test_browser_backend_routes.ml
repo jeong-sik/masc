@@ -388,9 +388,15 @@ let a_lost_reply_does_not_end_the_installation () =
       ignore (opened ());
       let before=installations ~config in
       source.F.lose_reply "Keeper space";
+      (* The worker received the command, so its effect is unknown. That
+         failure marks the installation failed and owes it one observation;
+         were none owed, it would not serve again below. *)
       (match issue_on ~config mine with
-       | Error _ -> ()
-       | Ok _ -> fail "a command whose reply the worker lost must not be answered");
+       | Error (Tool_result.Failed (failure:Tool_result.failure_payload)) ->
+           check bool "a lost reply is a failure whose effect is unknown" true
+             (failure.effect_disposition=Tool_result.Effect_outcome_unknown)
+       | Error (Tool_result.Completed _|Deferred _)|Ok _ ->
+           fail "a command whose reply the worker lost must fail");
       eventually "the installation serves again" (fun () -> Result.is_ok (issue_on ~config mine));
       check (list string) "it is the installation that was there" before (installations ~config);
       check bool "and its Space is answered as already open" true (opened ()).already_open)

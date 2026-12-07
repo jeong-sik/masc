@@ -98,7 +98,7 @@ of the intended managed Page. Explicit input/navigation/activation can
 then use an adopted native Page without changing its origin.
 
 To work while the operator holds a Space, or in another browser Profile, open
-a Space of your own: BrowserAct `{"action":"open_space","name":"<name>",
+another Space by name: BrowserAct `{"action":"open_space","name":"<name>",
 "profile":"<Profile id>"}` with no lane, `clientId` or `tabId`. The answer
 carries the new connection's `clientId`. One name is one Space: a name that is
 already open answers that connection with `alreadyOpen`. Names are shared

@@ -97,10 +97,10 @@ Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다
    완료 답변 자체를 로그인 성공으로 기록하지 않는다. 원래 페이지가 없거나 연결이
    끊겼다면 관측한 상태를 알리고, 다른 공간으로 재개 권한을 옮겨 해석하지 않는다.
 
-## 자기 Space 열기
+## 이름으로 Space 열기
 
-운영자가 쥔 Space라서 거절됐는데 내 일이 그 인계와 무관하면, 기다리지 않고 자기
-Space를 연다. BrowserAct `{"action":"open_space","name":"<이름>","profile":"<Profile id>"}`를
+운영자가 쥔 Space라서 거절됐는데 내 일이 그 인계와 무관하면, 기다리지 않고 다른
+Space를 이름으로 연다. BrowserAct `{"action":"open_space","name":"<이름>","profile":"<Profile id>"}`를
 lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업한다.
 
 - `profile`은 ego가 나열하는 브라우저 Profile의 id다(예: `Default`). 표시 이름이 아니다.

@@ -302,8 +302,8 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
   let window=Browser_lane.reply_timeout_sec
     (Browser_lane.Page_act (Browser_lane.Action.Control Browser_lane.Action.Take_over)) in
   match Eio_context.get_clock_opt () with
-  (* No scheduler runs, so no server does: the runtime refuses before it waits. *)
-  | None -> attempt ~replacing:None
+  (* Without a clock the wait has no bound, so nothing is started. *)
+  | None -> Error (Space_unavailable "an ego Space is opened only inside the running server, whose clock bounds the wait; nothing was started")
   | Some clock ->
     match Eio.Time.with_timeout clock window (fun () -> Ok (attempt ~replacing:None)) with
     | Ok answer -> answer

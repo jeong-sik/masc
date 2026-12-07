@@ -945,6 +945,14 @@ let failed m e cause =
     if not e.stopping then
       e.state <- fail_state e (Lifecycle.Persistence_failed (Lifecycle.failure_to_string cause ^ "; binding persistence: " ^ error))
     else Log.Misc.error "Lane stopped binding persistence: %s" error
+(* A command whose outcome is unknown marks its installation failed and owes
+   it one observation: the worker lives, and what it lists next says what the
+   command did. An entry is failed with a live worker and no end in sight
+   only through here ([standing] reads it as [Recovering]), so every wait on
+   such an entry ends with the observation asked for here. *)
+let outcome_unknown m e detail =
+  failed m e (Lifecycle.Effect_outcome_unknown detail);
+  wake e
 (* A detached worker is settled once a cleanup attempt has ended, whichever
    way. Its fiber may still be winding down or waiting for a retry; what the
    declaration depends on is the verdict on the container. Detach waits for
@@ -2515,7 +2523,7 @@ let call_manager_browser_service m ~access ~(service:browser_service) ~command =
            if changed && not e.stopping then wake e
        | Error (Browser_addon_client.Unavailable _) -> ()
        | Error (Browser_addon_client.Outcome_unknown detail) ->
-           if not e.stopping && not changes_nothing then (failed m e (Lifecycle.Effect_outcome_unknown detail);wake e));
+           if not e.stopping && not changes_nothing then outcome_unknown m e detail);
       result)
 let call_browser_service ~config ~access ~service ~command =
   with_tool_call_owner (fun () ->
@@ -2793,9 +2801,7 @@ let call_exported_tool_on_owner ~on_complete ~on_result ~authorize ~principal ~c
             | Lane_addon_call_context.Reads_only -> ()
             | Lane_addon_call_context.May_change -> wake_after_return := true)
        | Error (Lane_addon_call_context.Transport_error detail) ->
-           if not e.stopping then (
-             failed m e (Lifecycle.Effect_outcome_unknown ("tool outcome unknown: " ^ detail));
-             wake e));
+           if not e.stopping then outcome_unknown m e ("tool outcome unknown: " ^ detail));
       result |> Result.map_error (function
         | Lane_addon_call_context.Host_refusal refusal -> Host_refusal refusal
         | Transport_error detail -> Outcome_unknown detail)
@@ -3987,7 +3993,7 @@ let detach_entry ~sw m e =
   let* () = persist m e in Ok (entry_json e)
 
 (* RFC-browser-ego-spaces 4.3: a caller of the browser tools opens an ego
-   Space of its own. The worker that serves it is one more installation of the
+   Space by name. The worker that serves it is one more installation of the
    ego package an installation here already runs. The command that starts on
    the host is therefore the one the operator admitted, and the caller supplies
    only the Space name and the Profile id its binding carries, so
@@ -4013,8 +4019,9 @@ let is_ego (e : entry) = match e.package.worker_service with
 
 (* Where an installation stands for a caller that wants it to serve.
    [Failed] is two things. A failure a command reports while the worker
-   lives, an outcome it could not learn, is followed by an observation, and
-   that observation leaves the failure behind ([observing]). A start that
+   lives, an outcome it could not learn, is followed by an observation
+   ([outcome_unknown] asks for it with the failure), and that observation
+   leaves the failure behind ([observing]). A start that
    failed, a worker that ended, a run loop that ended, an entry told to stop
    and an observation of the run loop's own that failed are followed by
    nothing: the entry serves again only when someone replaces it or asks it

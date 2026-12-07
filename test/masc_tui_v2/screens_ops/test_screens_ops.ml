@@ -1625,6 +1625,49 @@ let test_p1_inbox_truncated_secrets_scrubbed () =
   Alcotest.(check bool) "truncated api_key: shows [redacted]" true
     (contains_sub ~needle:"[redacted]" t5)
 
+(* #55761: the card next to [Y] Approve must not hide part of the arguments.
+   Each value below lost characters on this card before; now each one shows
+   a mark where the hidden character sits. *)
+let test_tool_approval_card_shows_hidden_characters () =
+  let m0 = make_populated_model ~cols:140 ~rows:48 ~lang:Say.Lang_en in
+  let approval : Wire_work.held_tool_approval =
+    {
+      approval_id = "ta-hidden";
+      tool_call_id = "tc-hidden";
+      keeper = "wkbl-growth";
+      tool = "bash_exec";
+      args_preview =
+        {|{"nl":"echo ok\nrm -rf build","esc":"echo ok \u001b]; rm -rf build","nul":"a\u0000b","zw":"rm file​.txt","rlo":"cat a‮txt.sh"}|};
+      question = "Approve command?";
+      because = None;
+      asked_at = now_unix -. 5.0;
+      timeout_sec = 60.0;
+    }
+  in
+  let m =
+    {
+      m0 with
+      work =
+        m0.work
+        |> Work_store.apply_tool_approvals ~observed_at:now_mono [ approval ]
+        |> Work_store.set_tab Nav.Work_inbox;
+    }
+    |> Model.rebuild_attention
+  in
+  let txt =
+    grid_all_text (render_to_grid ~cols:140 ~rows:48 (Screen_work.render ~model:m))
+  in
+  List.iter
+    (fun (label, needle) ->
+      Alcotest.(check bool) label true (contains_sub ~needle txt))
+    [
+      ("line feed shows as an arrow", "echo ok\u{21B5}rm -rf build");
+      ("ESC shows, and the text after it stays", "echo ok \u{241B}]; rm -rf build");
+      ("NUL shows", "a\u{2400}b");
+      ("zero width space shows", "rm file<U+200B>.txt");
+      ("right-to-left override shows", "cat a<U+202E>txt.sh");
+    ]
+
 let test_p1_pipeline_and_tasks_selection_sync () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   (* Pipeline: select 0-link Completed goal (index 2) and out-of-bounds index 9 *)
@@ -5560,6 +5603,8 @@ let () =
             `Quick test_work_dives_and_json_tree;
           Alcotest.test_case "Inbox truncated/non-JSON secret scrubbing" `Quick
             test_p1_inbox_truncated_secrets_scrubbed;
+          Alcotest.test_case "Tool approval card shows hidden characters as marks" `Quick
+            test_tool_approval_card_shows_hidden_characters;
           Alcotest.test_case "Pipeline 0-link isolation & Tasks/Schedules selection sync"
             `Quick test_p1_pipeline_and_tasks_selection_sync;
           Alcotest.test_case "0-supply Candle decay, company counts & filter isolation"

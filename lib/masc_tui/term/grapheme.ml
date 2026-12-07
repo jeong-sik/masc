@@ -188,6 +188,27 @@ let keeps_selector ~base scalar =
   && Uucp.Emoji.is_emoji base
   && not (Uucp.Emoji.is_emoji_presentation base)
 
+(* The two default-ignorable scalars a reader sees the effect of, so both
+   walks below draw them as themselves: a ZWJ between two pictographs joins
+   them into one emoji (UAX #29 GB11), and VS15/VS16 right after a
+   text-default emoji picks how that emoji is drawn. [next] is the offset just
+   past [scalar]. *)
+let joins_pictographs text ~next ~after_pictograph scalar =
+  Uchar.equal scalar zwj && after_pictograph && opens_pictograph text next
+
+let selects_base ~base scalar =
+  Uucp.Gen.is_variation_selector scalar
+  &&
+  match base with
+  | Some b -> keeps_selector ~base:b scalar
+  | None -> false
+
+(* Whether the scalar after a drawn [scalar] still continues an emoji. *)
+let still_after_pictograph ~after_pictograph ~joined scalar =
+  if Uucp.Emoji.is_extended_pictographic scalar then true
+  else if continues_pictograph scalar || joined then after_pictograph
+  else false
+
 let sanitize_controls text =
   if is_simple_ascii_or_cjk_hangul text then text
   else
@@ -222,31 +243,102 @@ let sanitize_controls text =
             end
             else
               let is_ignorable = Uucp.Gen.is_default_ignorable scalar in
-              let joins_pictographs =
-                Uchar.equal scalar zwj
-                && after_pictograph
-                && opens_pictograph text (offset + step)
+              let joined =
+                joins_pictographs text ~next:(offset + step) ~after_pictograph
+                  scalar
               in
-              let selects_base =
-                Uucp.Gen.is_variation_selector scalar
-                &&
-                match base with
-                | Some b -> keeps_selector ~base:b scalar
-                | None -> false
-              in
-              if is_ignorable && not (joins_pictographs || selects_base) then
+              if is_ignorable && not (joined || selects_base ~base scalar) then
                 walk (offset + step) ~after_pictograph:false ~base:None
               else begin
                 Buffer.add_substring buf text offset step;
                 let next_base = if not is_ignorable then Some scalar else None in
                 let next_pic =
-                  if Uucp.Emoji.is_extended_pictographic scalar then true
-                  else if continues_pictograph scalar || joins_pictographs then
-                    after_pictograph
-                  else false
+                  still_after_pictograph ~after_pictograph ~joined scalar
                 in
                 walk (offset + step) ~after_pictograph:next_pic ~base:next_base
               end
+    in
+    walk 0 ~after_pictograph:false ~base:None;
+    Buffer.contents buf
+
+(* Control Pictures: U+2400 + n pictures C0 byte n (U+241B is ESC), and
+   U+2421 pictures DEL. A line feed is drawn as U+21B5 instead, because
+   every caller draws the result on one row: an arrow keeps that row and
+   still shows where the next line starts. *)
+let control_picture_first = 0x2400
+let delete_byte = 0x7F
+let delete_picture = Uchar.of_int 0x2421
+let line_feed_byte = 0x0A
+let line_feed_mark = "\u{21B5}"
+
+(* Categories a terminal draws as nothing, or as a break no single row can
+   show: controls, format characters (zero-widths, bidi controls, tags) and
+   the line and paragraph separators. A surrogate (Cs) never comes out of a
+   valid UTF-8 decode. *)
+let draws_as_nothing (category : Uucp.Gc.t) =
+  match category with
+  | `Cc | `Cf | `Zl | `Zp -> true
+  | `Cn | `Co | `Cs | `Ll | `Lm | `Lo | `Lt | `Lu | `Mc | `Me | `Mn | `Nd
+  | `Nl | `No | `Pc | `Pd | `Pe | `Pf | `Pi | `Po | `Ps | `Sc | `Sk | `Sm
+  | `So | `Zs ->
+      false
+
+let reveal_hidden text =
+  if is_simple_ascii_or_cjk_hangul text then text
+  else
+    let len = String.length text in
+    let buf = Buffer.create (len + 16) in
+    let rec walk offset ~after_pictograph ~base =
+      if offset < len then
+        let byte = Char.code text.[offset] in
+        if byte = line_feed_byte then begin
+          Buffer.add_string buf line_feed_mark;
+          walk (offset + 1) ~after_pictograph:false ~base:None
+        end
+        else if byte < 0x20 then begin
+          Buffer.add_utf_8_uchar buf (Uchar.of_int (control_picture_first + byte));
+          walk (offset + 1) ~after_pictograph:false ~base:None
+        end
+        else if byte = delete_byte then begin
+          Buffer.add_utf_8_uchar buf delete_picture;
+          walk (offset + 1) ~after_pictograph:false ~base:None
+        end
+        else if byte < 0x80 then begin
+          Buffer.add_char buf text.[offset];
+          walk (offset + 1) ~after_pictograph:false
+            ~base:(Some (Uchar.of_int byte))
+        end
+        else
+          let decoded = String.get_utf_8_uchar text offset in
+          let step = Int.max 1 (Uchar.utf_decode_length decoded) in
+          if not (Uchar.utf_decode_is_valid decoded) then begin
+            for i = offset to offset + step - 1 do
+              Printf.bprintf buf "<0x%02X>" (Char.code text.[i])
+            done;
+            walk (offset + step) ~after_pictograph:false ~base:None
+          end
+          else
+            let scalar = Uchar.utf_decode_uchar decoded in
+            let is_ignorable = Uucp.Gen.is_default_ignorable scalar in
+            let joined =
+              joins_pictographs text ~next:(offset + step) ~after_pictograph
+                scalar
+            in
+            let hidden =
+              (is_ignorable || draws_as_nothing (Uucp.Gc.general_category scalar))
+              && not (joined || selects_base ~base scalar)
+            in
+            if hidden then begin
+              Printf.bprintf buf "<U+%04X>" (Uchar.to_int scalar);
+              walk (offset + step) ~after_pictograph:false ~base:None
+            end
+            else begin
+              Buffer.add_substring buf text offset step;
+              walk (offset + step)
+                ~after_pictograph:
+                  (still_after_pictograph ~after_pictograph ~joined scalar)
+                ~base:(if is_ignorable then None else Some scalar)
+            end
     in
     walk 0 ~after_pictograph:false ~base:None;
     Buffer.contents buf

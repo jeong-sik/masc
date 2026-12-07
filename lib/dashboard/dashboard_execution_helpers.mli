@@ -7,8 +7,7 @@
     ({!Dashboard_execution_builders}, {!Dashboard_execution}) do
     [include Dashboard_execution_helpers] in their .ml +
     .mli, so this boundary's surface flows through to
-    every dashboard execution consumer.  Plus dotted
-    callers ({!agent_emoji} from [server_dashboard_http_core_entities]).
+    every dashboard execution consumer.
 
     External surface is limited to the records and helpers consumed by the
     current execution projection. *)

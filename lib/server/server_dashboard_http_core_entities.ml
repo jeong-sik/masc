@@ -14,40 +14,6 @@ let dashboard_shell_status_json (config : Workspace.config) : Yojson.Safe.t =
     ]
 ;;
 
-let agent_json ~session_bound_at ~last_seen (agent : Masc_domain.agent) =
-  let meta = agent.meta in
-  `Assoc
-    [ "name", `String agent.name
-    ; "agent_type", `String agent.agent_type
-    ; ( "keeper_name"
-      , Json_util.string_opt_to_json (Option.bind meta (fun m -> m.keeper_name)) )
-    ; "keeper_id", Json_util.string_opt_to_json (Option.bind meta (fun m -> m.keeper_id))
-    ; "status", `String (Masc_domain.string_of_agent_status agent.status)
-    ; "current_task", Json_util.string_opt_to_json agent.current_task
-    ; "session_bound_at", session_bound_at
-    ; "last_seen", last_seen
-    ; "capabilities", `List (List.map (fun item -> `String item) agent.capabilities)
-    ; "emoji", `String Dashboard_execution_helpers.agent_emoji
-    ; "koreanName", `String agent.name
-    ]
-;;
-
-let dashboard_agent_json (agent : Masc_domain.agent) =
-  agent_json ~session_bound_at:(`String agent.session_bound_at)
-    ~last_seen:(`String agent.last_seen) agent
-;;
-
-(* Only an agent record holds session and observation times of its own. A
-   Keeper registry row carries the time of the read in both fields and a
-   workspace-state row the workspace's start, so the Clients roster sends no
-   time for them instead of a time that is not about the client. *)
-let dashboard_client_json ((agent : Masc_domain.agent), (source : Workspace.agent_source)) =
-  match source with
-  | Workspace.Agent_record -> dashboard_agent_json agent
-  | Workspace.Workspace_state | Workspace.Keeper_registry ->
-    agent_json ~session_bound_at:`Null ~last_seen:`Null agent
-;;
-
 let dashboard_tasks_safe config = Workspace.get_tasks_safe config
 let dashboard_agents_safe config = Workspace.get_active_agents config
 

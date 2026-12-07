@@ -5738,6 +5738,13 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="mcp-clients-read-failures"]')?.textContent)
       .toContain('keeper registry timeout')
     expect(seenUrls.some((u) => u.startsWith('/graphql?query=') && u.includes('ToolsTabMcpClientsQuery'))).toBe(true)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/clients'))).toBe(false)
+    expect(
+      seenUrls.every(
+        (u) =>
+          u.startsWith('/api/v1/tool-metrics/series')
+          || u.startsWith('/api/v1/dashboard/tools')
+          || u.startsWith('/graphql?query='),
+      ),
+    ).toBe(true)
   })
 })

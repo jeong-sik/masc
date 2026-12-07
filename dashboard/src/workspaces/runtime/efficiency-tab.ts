@@ -3,7 +3,7 @@
  *
  * - 4-Panel Synchronized UPlotChart Feedback-Loop Suite (shared `masc-telemetry` crosshair,
  *   synced to global `timeWindow` 24h | 7d | 30d):
- *   1. Prompt Cache Hit % & Savings (/api/v1/dashboard/cache-stats + /api/v1/models/metrics)
+ *   1. Prompt Cache Hit % & Savings (GraphQL Query.cacheStats via Relay + /api/v1/models/metrics)
  *   2. Token Velocity vs Spend (dual series; live SSE via acquireViewStream('runtime-efficiency')
  *      ONLY when timeWindow === '24h'; snapshot on 7d | 30d per #26 SRE #3!)
  *   3. 429 / Quota Cooldown Pressure (debounced ResourceCache snapshot invalidated by Observer SSE —
@@ -16,7 +16,12 @@
 
 import { html } from '../../lib/html'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { graphql } from 'relay-runtime'
+import type { EfficiencyTabCacheStatsQuery } from '../../__generated__/EfficiencyTabCacheStatsQuery.graphql'
 import type uPlot from 'uplot'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import type { ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
 import {
   acquireViewStream,
   apiGet,
@@ -80,6 +85,57 @@ import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
 import { laneRunPassReading } from './lane-run-view'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
 import { ROUTE } from '../../routes/paths'
+import { mapRelayCacheStats } from './runtime-relay'
+
+const efficiencyTabCacheStatsQuery = graphql`
+  query EfficiencyTabCacheStatsQuery {
+    cacheStats {
+      entries
+      fresh
+      stale
+      expired
+      computing
+      maxEntries
+      hitsTotal
+      missesTotal
+      hitRatio
+      timeoutCircuitOpen
+      timeoutCircuitTracked
+      entriesTruncatedTo
+      entryDetails {
+        __typename
+        ... on DashboardCacheReadyEntry {
+          key
+          state
+          ttlRemainingMs
+          staleRemainingMs
+        }
+        ... on DashboardCacheComputingEntry {
+          key
+          computingForMs
+          hasStaleFallback
+        }
+      }
+    }
+  }
+`
+
+async function fetchCacheStats(signal: AbortSignal): Promise<Result<CacheStatsPayload, ApiError>> {
+  const res = await fetchRelayQuery<EfficiencyTabCacheStatsQuery>(efficiencyTabCacheStatsQuery, {}, { signal })
+  if (!res.ok) return res
+  try {
+    return ok(mapRelayCacheStats(res.value.cacheStats))
+  } catch (error: unknown) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'cache_stats_decode_error',
+      message: error instanceof Error ? error.message : String(error),
+      retryable: false,
+      cause: error,
+    })
+  }
+}
 
 function windowToModelsParams(win: TimeWindow): { windowMinutes: number; bucketMinutes: number; sinceHours: number; bucket: 'hour' | 'day' } {
   switch (win) {
@@ -160,7 +216,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     const jobs: Promise<unknown>[] = [
       resourceCache.fetch<CacheStatsPayload>(
         cacheStatsKey,
-        (signal) => apiGet<CacheStatsPayload>('/api/v1/dashboard/cache-stats', { signal }),
+        fetchCacheStats,
         { ttlMs: 15_000, topics: ['cache_stats', 'model_metrics', 'telemetry'], reason },
       ),
       resourceCache.fetch<ModelsMetricsPayload>(

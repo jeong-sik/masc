@@ -774,7 +774,7 @@ describe('workspaces/runtime', () => {
 
   it.each([
     { subroute: 'tools', seriesPrefix: '/api/v1/tool-metrics/series', catalogPrefix: '/api/v1/dashboard/tools', badge: 'tools-stream-badge' },
-    { subroute: 'efficiency', seriesPrefix: '/api/v1/models/metrics', catalogPrefix: '/api/v1/dashboard/cache-stats', badge: 'efficiency-stream-badge' },
+    { subroute: 'efficiency', seriesPrefix: '/api/v1/models/metrics', catalogPrefix: '/graphql?query=', badge: 'efficiency-stream-badge' },
   ])('grants live series to Worker and denies all fetches to Player for $subroute', async ({ subroute, seriesPrefix, catalogPrefix, badge }) => {
     // 1. Player session makes zero fetches
     authSession.value = makePlayerSession()
@@ -809,7 +809,17 @@ describe('workspaces/runtime', () => {
         return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
       }
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
-      if (url.startsWith('/api/v1/dashboard/cache-stats')) return jsonResponse({ hit_ratio: 0.5, entries: 1, max_entries: 10, fresh: 1 })
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        return jsonResponse({
+          data: {
+            cacheStats: {
+              entries: 1, fresh: 1, stale: 0, expired: 0, computing: 0,
+              maxEntries: 10, hitsTotal: 1, missesTotal: 1, hitRatio: 0.5,
+              timeoutCircuitOpen: 0, timeoutCircuitTracked: 0, entriesTruncatedTo: 50, entryDetails: [],
+            },
+          },
+        })
+      }
       if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
       if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
       if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
@@ -843,11 +853,15 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/keeper-costs')) {
         keeperCostUrls.push(url)
       }
-      if (url.startsWith('/api/v1/dashboard/cache-stats')) {
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
         return jsonResponse({
-          entries: 12, fresh: 10, stale: 2, expired: 0, ready_fresh: 10, ready_stale: 2,
-          computing: 0, max_entries: 128, hits_total: 420, misses_total: 80, hit_ratio: 0.84,
-          timeout_circuit_open: 0, timeout_circuit_tracked: 4, entries_truncated_to: 50, entry_details: [],
+          data: {
+            cacheStats: {
+              entries: 12, fresh: 10, stale: 2, expired: 0,
+              computing: 0, maxEntries: 128, hitsTotal: 420, missesTotal: 80, hitRatio: 0.84,
+              timeoutCircuitOpen: 0, timeoutCircuitTracked: 4, entriesTruncatedTo: 50, entryDetails: [],
+            },
+          },
         })
       }
       if (url.startsWith('/api/v1/models/metrics')) {
@@ -4837,7 +4851,17 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/auth/provider-accounts')) return jsonResponse({ provider_accounts: [], runtimes: [] })
       if (url.startsWith('/api/v1/auth/integrations')) return jsonResponse({ integrations: [] })
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
-      if (url.startsWith('/api/v1/dashboard/cache-stats')) return jsonResponse({ hit_ratio: 0.5, entries: 1, max_entries: 10, fresh: 1 })
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        return jsonResponse({
+          data: {
+            cacheStats: {
+              entries: 1, fresh: 1, stale: 0, expired: 0, computing: 0,
+              maxEntries: 10, hitsTotal: 1, missesTotal: 1, hitRatio: 0.5,
+              timeoutCircuitOpen: 0, timeoutCircuitTracked: 0, entriesTruncatedTo: 50, entryDetails: [],
+            },
+          },
+        })
+      }
       if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
       if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
       if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
@@ -5003,7 +5027,7 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/cache-stats'))).toBe(true)
+      expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('EfficiencyTabCacheStatsQuery'))).toBe(true)
       expect(seenUrls.some((u) => u.includes('/api/v1/keeper-efficiency'))).toBe(true)
     })
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs'))).toBe(false)
@@ -5373,7 +5397,17 @@ describe('workspaces/runtime', () => {
           }],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/cache-stats')) return jsonResponse({ hit_ratio: 0.5, entries: 1, max_entries: 10, fresh: 1 })
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        return jsonResponse({
+          data: {
+            cacheStats: {
+              entries: 1, fresh: 1, stale: 0, expired: 0, computing: 0,
+              maxEntries: 10, hitsTotal: 1, missesTotal: 1, hitRatio: 0.5,
+              timeoutCircuitOpen: 0, timeoutCircuitTracked: 0, entriesTruncatedTo: 50, entryDetails: [],
+            },
+          },
+        })
+      }
       if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
       if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
       if (url.startsWith('/api/v1/keeper-efficiency')) return jsonResponse({ keepers: [] })
@@ -5654,5 +5688,56 @@ describe('workspaces/runtime', () => {
     })
     expect(shellToasts.value.at(-1)?.message).toContain('pa-codex-01 (gpt-5-codex) 계정 검증 완료.')
     expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('loads ToolsTab MCP clients via Relay Query.mcpClients and surfaces readFailures', async () => {
+    const seenUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      seenUrls.push(url)
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        return jsonResponse({
+          data: {
+            mcpClients: {
+              generatedAt: '2026-12-07T11:00:00Z',
+              readFailures: ['keeper registry timeout'],
+              clients: [
+                {
+                  id: 'TWNwQ2xpZW50OmNvZGV4LTAx',
+                  name: 'codex-01',
+                  agentType: 'mcp',
+                  keeperName: 'sangsu',
+                  keeperId: 'k-1',
+                  status: 'BUSY',
+                  source: 'AGENT_RECORD',
+                  currentTask: 'task-99',
+                  sessionBoundAt: '2026-12-07T10:50:00Z',
+                  lastSeen: '2026-12-07T10:59:00Z',
+                  capabilities: ['code'],
+                },
+              ],
+            },
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const clientsTabBtn = Array.from(container.querySelectorAll('button[role="tab"]'))
+      .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement | undefined
+    expect(clientsTabBtn).toBeDefined()
+    clientsTabBtn!.click()
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('codex-01')
+    })
+    expect(container.textContent).toContain('busy')
+    expect(container.querySelector('[data-testid="mcp-clients-read-failures"]')?.textContent)
+      .toContain('keeper registry timeout')
+    expect(seenUrls.some((u) => u.startsWith('/graphql?query=') && u.includes('ToolsTabMcpClientsQuery'))).toBe(true)
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/clients'))).toBe(false)
   })
 })

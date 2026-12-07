@@ -8,13 +8,18 @@
  *   2. Skills (SKILL.md viewer/editor + preview/save/refresh via /api/v1/skills*)
  *   3. Gate Connectors bind/unbind (/api/v1/gate/connectors*)
  *   4. Keeper OAuth Tools attach/switch/refresh/disconnect (/api/v1/keepers/oauth/*)
- *   5. MCP Clients (/api/v1/dashboard/clients)
+ *   5. MCP Clients (GraphQL Query.mcpClients via Relay)
  */
 
 import { html } from '../../lib/html'
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { graphql } from 'relay-runtime'
+import type { ToolsTabMcpClientsQuery } from '../../__generated__/ToolsTabMcpClientsQuery.graphql'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import type { ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
 import type uPlot from 'uplot'
 import {
   acquireViewStream,
@@ -66,8 +71,48 @@ import {
   type ToolMetricsSeriesPayload,
   type WorkspaceViewProps,
 } from './types'
+import { mapRelayMcpClientsSnapshot, type McpClientsSnapshotView } from './runtime-relay'
 
 type ToolsSubSection = 'catalog' | 'skills' | 'connectors' | 'oauth' | 'clients'
+
+const toolsTabMcpClientsQuery = graphql`
+  query ToolsTabMcpClientsQuery {
+    mcpClients {
+      generatedAt
+      readFailures
+      clients {
+        id
+        name
+        agentType
+        keeperName
+        keeperId
+        status
+        source
+        currentTask
+        sessionBoundAt
+        lastSeen
+        capabilities
+      }
+    }
+  }
+`
+
+async function fetchMcpClients(signal: AbortSignal): Promise<Result<McpClientsSnapshotView, ApiError>> {
+  const res = await fetchRelayQuery<ToolsTabMcpClientsQuery>(toolsTabMcpClientsQuery, {}, { signal })
+  if (!res.ok) return res
+  try {
+    return ok(mapRelayMcpClientsSnapshot(res.value.mcpClients))
+  } catch (error: unknown) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'mcp_clients_decode_error',
+      message: error instanceof Error ? error.message : String(error),
+      retryable: false,
+      cause: error,
+    })
+  }
+}
 
 const fetchGateConnectors = (signal: AbortSignal) =>
   apiGet<GateConnectorsResponse>('/api/v1/gate/connectors', { signal, decode: parseGateConnectorsResponse })
@@ -401,7 +446,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const toolsObs = resourceCache.observe<unknown>('runtime:dashboard-tools').value
   const skillsObs = resourceCache.observe<SkillsApiPayload>('runtime:skills').value
   const connectorsObs = resourceCache.observe<GateConnectorsResponse>('runtime:gate-connectors').value
-  const clientsObs = resourceCache.observe<{ readonly clients?: readonly McpClientRow[] }>('runtime:mcp-clients').value
+  const clientsObs = resourceCache.observe<McpClientsSnapshotView>('runtime:mcp-clients').value
 
   const utcOffsetMin = localUtcOffsetMin()
 
@@ -442,9 +487,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       )
     }
     if (targetSection === 'clients') {
-      return resourceCache.fetch<{ readonly clients?: readonly McpClientRow[] }>(
+      return resourceCache.fetch<McpClientsSnapshotView>(
         'runtime:mcp-clients',
-        (signal) => apiGet('/api/v1/dashboard/clients', { signal }),
+        fetchMcpClients,
         { ttlMs: 15_000, topics: ['clients', 'ide_presence'], reason },
       )
     }
@@ -987,7 +1032,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
   const skillsList = skillsObs.kind === 'value' ? (skillsObs.data.snapshot?.skills ?? []) : []
   const connectorsList = connectorsObs.kind === 'value' ? connectorsObs.data.connectors : []
-  const clientsList = clientsObs.kind === 'value' ? (clientsObs.data.clients ?? []) : []
+  const clientsList = clientsObs.kind === 'value' ? clientsObs.data.clients : []
+  const clientReadFailures = clientsObs.kind === 'value' ? clientsObs.data.readFailures : []
 
   return html`
     <div className="ov" data-testid="runtime-tools-tab">
@@ -1472,6 +1518,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
           ${clientsObs.kind === 'failed' && html`
             <div className="ap-error" role="alert">MCP 클라이언트 조회 실패: ${clientsObs.error.message}</div>
+          `}
+          ${clientReadFailures.length > 0 && html`
+            <div className="ap-error" role="alert" data-testid="mcp-clients-read-failures">
+              일부 클라이언트 소스를 읽지 못했습니다: ${clientReadFailures.join('; ')}
+            </div>
           `}
           <${DataTable}
             data=${clientsList}

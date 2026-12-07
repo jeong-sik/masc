@@ -266,9 +266,26 @@ type unreadable_keeper = {
   reason : string;
 }
 
+(** What a Keeper declared in config and never started still needs before
+    it can start (server [Keeper_declared_roster.requirement]). *)
+type preparation_requirement =
+  | Runtime_check_required
+  | Sandbox_check_required
+  | Declaration_invalid
+
+(** A roster row for a Keeper declared in config that has never started:
+    the server sends its name, [declaration_only = true] and
+    [preparation_requirements], and no runtime, health or activation
+    fields. *)
+type declared_keeper = {
+  name : string;
+  requirements : preparation_requirement list;
+}
+
 type keepers_roster = {
   keepers : keeper_summary list;
   unreadable : unreadable_keeper list;
+  declared : declared_keeper list;
 }
 
 type attention_bucket =
@@ -435,6 +452,7 @@ type keeper_row_extras = {
 type named_roster_row =
   | Listed of keeper_summary * keeper_row_extras
   | Unreadable of unreadable_keeper
+  | Declared_only of declared_keeper
   | Not_listed
 
 type execution_keeper_enrichment = {
@@ -545,8 +563,10 @@ val equal_active_turn : active_turn -> active_turn -> bool
 
 val decode_keepers_roster :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (keepers_roster, string) result
-(** A row with an [effective_meta_error] object decodes into [unreadable];
-    every other row must be a full keeper summary. *)
+(** A row with [declaration_only = true] decodes into [declared], and an
+    unknown requirement code fails the decode. A row with an
+    [effective_meta_error] object decodes into [unreadable]; every other row
+    must be a full keeper summary. *)
 
 val decode_keepers_roster_extras :
   Yojson.Safe.t -> (keeper_roster_extras, string) result

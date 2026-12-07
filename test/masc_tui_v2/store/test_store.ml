@@ -51,7 +51,8 @@ let sample_keeper ?(health = Wire_fleet.Keeper_healthy) name :
     active_turn = None;
   }
 
-let roster_of keepers : Wire_fleet.keepers_roster = { keepers; unreadable = [] }
+let roster_of keepers : Wire_fleet.keepers_roster =
+  { keepers; unreadable = []; declared = [] }
 
 let roster_reply ?(started_at = t0) ?extras result =
   Msg.Reply_keepers_roster { started_at; result = Result.map (fun roster -> roster, extras, Some "roster-owner") result }
@@ -11219,6 +11220,7 @@ let test_roster_keeps_unreadable_keepers_apart () =
     {
       keepers = [ sample_keeper "alpha" ];
       unreadable = [ { name = "broken"; reason = "keeper.toml: unknown field" } ];
+      declared = [];
     }
   in
   let m1, _ =
@@ -11246,6 +11248,85 @@ let test_roster_keeps_unreadable_keepers_apart () =
   in
   Alcotest.(check int) "the next roster replaces the unreadable rows" 0
     (List.length m2.fleet.unreadable_keepers)
+
+(* A Keeper declared in config that has never started is a roster row with no
+   runtime fields (#55725). The store keeps it apart from the table rows, and
+   counts it when it decides whether a roster accounts for every name. *)
+let test_roster_keeps_declared_keepers_apart () =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+  let imp requirements : Wire_fleet.declared_keeper = { name = "imp"; requirements } in
+  let requirement_words (m : Model.t) =
+    List.map
+      (fun (d : Wire_fleet.declared_keeper) ->
+        ( d.name,
+          List.map
+            (function
+              | Wire_fleet.Runtime_check_required -> "runtime"
+              | Wire_fleet.Sandbox_check_required -> "sandbox"
+              | Wire_fleet.Declaration_invalid -> "invalid")
+            d.requirements ))
+      m.fleet.declared_keepers
+  in
+  let roster : Wire_fleet.keepers_roster =
+    {
+      keepers = [ sample_keeper "alpha" ];
+      unreadable = [];
+      declared = [ imp [ Wire_fleet.Runtime_check_required; Wire_fleet.Sandbox_check_required ] ];
+    }
+  in
+  let extras : Wire_fleet.keeper_roster_extras =
+    {
+      sandbox_profiles = [];
+      candle_balances_milli = [];
+      candle_summary = None;
+      turn_pulses = [];
+      diagnostics = [];
+      roster_total = Some 2;
+      roster_truncated = false;
+    }
+  in
+  let m1, _ =
+    Update.step ~now:t0 m0
+      (Msg.Http_reply { epoch = m0.epoch; reply = roster_reply ~extras (Ok roster) })
+  in
+  Alcotest.(check (list string)) "readable rows become keepers" [ "alpha" ]
+    (match Observed.to_option m1.fleet.keepers with
+    | Some ks -> List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
+    | None -> []);
+  Alcotest.(check (list (pair string (list string))))
+    "declared rows keep their name and what they still need"
+    [ ("imp", [ "runtime"; "sandbox" ]) ]
+    (requirement_words m1);
+  Alcotest.(check bool) "a roster that counts the declared Keeper accounts for every name" true
+    (Fleet_store.can_read_roster_member ~keeper:"imp" m1.fleet);
+  let m2, _ =
+    Update.step ~now:t1 m1
+      (Msg.Http_reply
+         {
+           epoch = m1.epoch;
+           reply =
+             Msg.Reply_keeper_row
+               {
+                 keeper = "imp";
+                 observer_instance_id = "roster-owner";
+                 started_at = t1;
+                 result = Ok (Wire_fleet.Declared_only (imp [ Wire_fleet.Declaration_invalid ]), None);
+               };
+         })
+  in
+  Alcotest.(check (list (pair string (list string))))
+    "a named read replaces the declared row" [ ("imp", [ "invalid" ]) ]
+    (requirement_words m2);
+  let m3, _ =
+    Update.step ~now:t1 m2
+      (Msg.Http_reply
+         {
+           epoch = m2.epoch;
+           reply = roster_reply ~started_at:t1 (Ok (roster_of [ sample_keeper "alpha" ]));
+         })
+  in
+  Alcotest.(check int) "the next roster replaces the declared rows" 0
+    (List.length m3.fleet.declared_keepers)
 
 let test_context_tab_reads_turn_records_and_costs () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
@@ -18684,7 +18765,7 @@ let test_ux_sweep_12_fixes () =
   let fleet_chat =
     Fleet_store.empty
     |> Fleet_store.apply_roster ~observed_at:t0
-         { keepers = [ keeper_alpha ]; unreadable = [] }
+         { keepers = [ keeper_alpha ]; unreadable = []; declared = [] }
     |> Fleet_store.select_keeper "alpha"
     |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
     |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha"
@@ -30696,6 +30777,8 @@ let () =
       , [
           Alcotest.test_case "A roster keeps unreadable keepers apart from the rest"
             `Quick test_roster_keeps_unreadable_keepers_apart;
+          Alcotest.test_case "A roster keeps declared keepers apart from the rest"
+            `Quick test_roster_keeps_declared_keepers_apart;
           Alcotest.test_case "The Ctrl+T Context tab reads turn records, costs and compaction"
             `Quick test_context_tab_reads_turn_records_and_costs;
           Alcotest.test_case "The Keepers view reads keeper-costs"

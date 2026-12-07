@@ -165,6 +165,7 @@ type t = {
   keepers : Wire_fleet.keeper_summary list Observed.t;
   roster_read_order : roster_read_order;
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
+  declared_keepers : Wire_fleet.declared_keeper list;
   turns : Wire_fleet.keeper_turn_row list Observed.t;
   turns_observer_instance_id : string option;
   turns_scope_since : Clock.Mono.t option;
@@ -218,6 +219,7 @@ let empty =
     keepers = Observed.unreported;
     roster_read_order = empty_roster_read_order;
     unreadable_keepers = [];
+    declared_keepers = [];
     turns = Observed.unreported;
     turns_observer_instance_id = None;
     turns_scope_since = None;
@@ -1288,7 +1290,7 @@ let apply_keepers ~observed_at ks t =
 
 let apply_roster ~observed_at (roster : Wire_fleet.keepers_roster) t =
   apply_keepers ~observed_at roster.keepers
-    { t with unreadable_keepers = roster.unreadable }
+    { t with unreadable_keepers = roster.unreadable; declared_keepers = roster.declared }
 
 let apply_roster_extras (extras : Wire_fleet.keeper_roster_extras) t =
   let sandbox_profiles =
@@ -1392,10 +1394,12 @@ let replace_roster_member name_of keeper replacement rows =
       insert rows
 
 let patch_roster_row keeper row t =
-  let summary, unreadable, extras = match row with
-    | Wire_fleet.Listed (summary, extras) -> Some (roster_keeper_with_turn t summary), None, Some extras
-    | Unreadable unreadable -> None, Some unreadable, None
-    | Not_listed -> None, None, None in
+  let summary, unreadable, declared, extras = match row with
+    | Wire_fleet.Listed (summary, extras) ->
+        Some (roster_keeper_with_turn t summary), None, None, Some extras
+    | Unreadable unreadable -> None, Some unreadable, None, None
+    | Declared_only declared -> None, None, Some declared, None
+    | Not_listed -> None, None, None, None in
   (* Execution also supplies sandbox profiles. The Gate owns its balances. *)
   let patch_extra field ~retain map =
     match Option.bind extras field with
@@ -1407,6 +1411,8 @@ let patch_roster_row keeper row t =
       (fun (k : Wire_fleet.keeper_summary) -> k.name) keeper summary) t.keepers;
     unreadable_keepers = replace_roster_member
       (fun (u : Wire_fleet.unreadable_keeper) -> u.name) keeper unreadable t.unreadable_keepers;
+    declared_keepers = replace_roster_member
+      (fun (d : Wire_fleet.declared_keeper) -> d.name) keeper declared t.declared_keepers;
     sandbox_profiles = patch_extra (fun ex -> ex.sandbox_profile) ~retain:true t.sandbox_profiles;
     candle_balances_milli = (match t.candle_summary_fallback with
       | Some (Wire_fleet.Candle_ready _) ->
@@ -1454,7 +1460,7 @@ let observe_keeper_row ~keeper ~started_at (row, candle) t =
       let next = { t with roster_read_order = order; candle_summary_fallback = gate_candle order } in
       match row with
       | Wire_fleet.Not_listed -> require_roster_read ~since:started_at next
-      | Listed _ | Unreadable _ ->
+      | Listed _ | Unreadable _ | Declared_only _ ->
           if not (can_read_roster_member ~keeper next) then require_roster_read ~since:started_at next
           else
             let named = String_map.add keeper (started_at, row) order.named in
@@ -1478,7 +1484,10 @@ let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire
           String_set.empty roster.keepers
         |> fun names ->
         List.fold_left (fun acc (u : Wire_fleet.unreadable_keeper) -> String_set.add u.name acc)
-          names roster.unreadable in
+          names roster.unreadable
+        |> fun names ->
+        List.fold_left (fun acc (d : Wire_fleet.declared_keeper) -> String_set.add d.name acc)
+          names roster.declared in
       let page = match extras with
         | Some ex when not ex.roster_truncated && ex.roster_total = Some (String_set.cardinal names) ->
             Complete_page names
@@ -1488,7 +1497,8 @@ let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire
       let named, missing = String_map.partition (fun name _ -> String_set.mem name names) newer in
       let order = { order with observer_instance_id; latest_full = Some started_at; page; named } in
       let next = settle_keepers ~observed_at roster.keepers
-          { t with roster_read_order = order; unreadable_keepers = roster.unreadable } in
+          { t with roster_read_order = order; unreadable_keepers = roster.unreadable;
+                   declared_keepers = roster.declared } in
       let next = match extras with
         | Some ex -> apply_roster_extras ex next
         | None -> { next with roster_total = None; roster_truncated = false } in

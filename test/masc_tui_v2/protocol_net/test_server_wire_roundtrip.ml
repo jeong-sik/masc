@@ -2220,6 +2220,84 @@ let test_keepers_roster_roundtrip () =
           | None ->
               Alcotest.fail "gamma's context decodes as a missing measurement"))
 
+(* A Keeper declared in config that has never started is a whole roster row
+   built by Keeper_declared_roster.to_json, with no runtime fields (#55725).
+   It decodes into [declared] beside the readable rows, a named read answers
+   it, and a requirement the TUI does not know fails the decode. *)
+let test_declared_keepers_roster_roundtrip () =
+  let module Declared = Masc.Keeper_declared_roster in
+  let declared_row name requirements =
+    Declared.to_json
+      { Declared.name; group = Declared.Group_declared (Some "ops"); requirements }
+  in
+  let imp =
+    declared_row "imp" [ Declared.Runtime_check_required; Declared.Sandbox_check_required ]
+  in
+  let zed =
+    declared_row "zed"
+      [
+        Declared.Declaration_invalid;
+        Declared.Runtime_check_required;
+        Declared.Sandbox_check_required;
+      ]
+  in
+  let words (d : Wire_fleet.declared_keeper) =
+    ( d.name,
+      List.map
+        (function
+          | Wire_fleet.Runtime_check_required -> "runtime"
+          | Wire_fleet.Sandbox_check_required -> "sandbox"
+          | Wire_fleet.Declaration_invalid -> "invalid")
+        d.requirements )
+  in
+  let roster rows = `Assoc [ ("keepers", `List rows) ] in
+  (match
+     Wire_fleet.decode_keepers_roster ~observed_at
+       (roster
+          [ keeper_row "alpha" (Projection.missing_context_fields ()); imp; zed ])
+   with
+  | Error e -> Alcotest.fail ("roster decode failed: " ^ e)
+  | Ok decoded ->
+      Alcotest.(check (list string)) "the runtime row is a keeper" [ "alpha" ]
+        (List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) decoded.keepers);
+      Alcotest.(check (list (pair string (list string))))
+        "declaration rows keep their name and what they still need"
+        [ ("imp", [ "runtime"; "sandbox" ]); ("zed", [ "invalid"; "runtime"; "sandbox" ]) ]
+        (List.map words decoded.declared));
+  (match
+     Wire_fleet.decode_named_roster_row ~keeper:"imp" ~observer_instance_id:"owner"
+       ~observed_at
+       (`Assoc
+         [
+           ("observer_instance_id", `String "owner");
+           ("name", `String "imp");
+           ("keepers", `List [ imp ]);
+           ("total", `Int 1);
+           ("truncated", `Bool false);
+         ])
+   with
+  | Ok (Wire_fleet.Declared_only d, None) ->
+      Alcotest.(check (pair string (list string)))
+        "a named read answers the declaration row" ("imp", [ "runtime"; "sandbox" ])
+        (words d)
+  | Ok
+      ( ( Wire_fleet.Declared_only _ | Wire_fleet.Listed _ | Wire_fleet.Unreadable _
+        | Wire_fleet.Not_listed ),
+        _ ) ->
+      Alcotest.fail "the named read is not the declaration row"
+  | Error e -> Alcotest.fail ("named row decode failed: " ^ e));
+  let unknown =
+    match imp with
+    | `Assoc fields ->
+        `Assoc
+          (("preparation_requirements", `List [ `String "pray" ])
+          :: List.remove_assoc "preparation_requirements" fields)
+    | other -> other
+  in
+  match Wire_fleet.decode_keepers_roster ~observed_at (roster [ unknown ]) with
+  | Ok _ -> Alcotest.fail "an unknown requirement was accepted"
+  | Error _ -> ()
+
 (* GET /api/v1/keepers/:name/turn-records: each entry wraps
    Turn_record.to_json, oldest first. Only a per-request input the provider
    measured, within the window, counts as a fill. *)
@@ -3042,6 +3120,9 @@ let () =
           Alcotest.test_case
             "context projection and error row -> decode_keepers_roster" `Quick
             test_keepers_roster_roundtrip;
+          Alcotest.test_case
+            "Keeper_declared_roster.to_json -> decode_keepers_roster" `Quick
+            test_declared_keepers_roster_roundtrip;
           Alcotest.test_case
             "Turn_record.to_json entries -> decode_keeper_turn_records" `Quick
             test_turn_records_roundtrip;

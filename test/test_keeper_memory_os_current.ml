@@ -423,13 +423,42 @@ let check_bound_and_omitted_count_at_every_row_offset facts =
     (List.init 60 (fun step -> 400 + (step * 5)))
 ;;
 
+(* An epoch without facts has one line under its header: the empty-state
+   sentence, or the line a missing fragment leaves. For the registry state the
+   caller pinned, that line stays when it ends at the bound and is left out
+   when the bound is one byte less. *)
+let check_empty_epoch_line_is_kept_only_within_the_bound () =
+  let compile max_bytes =
+    Masc.Keeper_memory_digest.compile_bounded ~max_bytes ~keeper_id:"keeper" ~revision:1 ~facts:[]
+  in
+  let unbounded = compile Masc.Keeper_memory_digest.default_max_rendered_bytes in
+  let both_lines = String.length unbounded.rendered in
+  check bool "an empty epoch has a line under its header" true
+    (String.contains unbounded.rendered '\n');
+  check int "a line that ends at the bound stays" both_lines
+    (String.length (compile both_lines).rendered);
+  let logged_before = (Log.Ring.bounds ()).total - 1 in
+  let one_short = (compile (both_lines - 1)).rendered in
+  check bool "one byte less leaves the header alone" false (String.contains one_short '\n');
+  check bool "the log names the fragment whose line was left out" true
+    (List.exists
+       (fun (entry : Log.Ring.entry) ->
+          String_util.contains_substring
+            entry.message
+            Prompt_names.keeper_context_memory_os_recall_ordinary_empty)
+       (Log.Ring.recent ~since_seq:logged_before ()));
+  check bool "the header still carries the revision" true
+    (String_util.contains_substring one_short "revision=1")
+;;
+
 let test_digest_bound_and_omitted_count_survive_missing_line_fragments () =
   with_temp_keepers @@ fun keepers_dir ->
   let prompt_dir = Filename.concat keepers_dir "prompts" in
   Unix.mkdir prompt_dir 0o755;
   Prompt_registry.set_markdown_dir prompt_dir;
   Prompt_registry.load_prompts_from_directory prompt_dir;
-  check_bound_and_omitted_count_at_every_row_offset (six_long_facts ())
+  check_bound_and_omitted_count_at_every_row_offset (six_long_facts ());
+  check_empty_epoch_line_is_kept_only_within_the_bound ()
 ;;
 
 (* The hash in the header covers the wording of the digest's own lines, so two
@@ -484,29 +513,11 @@ let test_digest_hash_follows_the_wording_of_its_lines () =
           ("sha256=" ^ String.sub without_identity.digest_sha256 0 12))
 ;;
 
-(* An epoch without facts has one line under its header. A sentence that does
-   not fit the bound beside the header is left out; one that fits stays. *)
 let test_empty_digest_stays_within_its_bound () =
   let prompt_dir = Filename.concat repo_root "config/prompts" in
   Prompt_registry.set_markdown_dir prompt_dir;
   Prompt_registry.load_prompts_from_directory prompt_dir;
-  let empty = Prompt_names.keeper_context_memory_os_recall_ordinary_empty in
-  let max_bytes = 400 in
-  let compile () =
-    Masc.Keeper_memory_digest.compile_bounded ~max_bytes ~keeper_id:"keeper" ~revision:1 ~facts:[]
-  in
-  Fun.protect ~finally:(fun () -> Prompt_registry.clear_prompt_override empty)
-  @@ fun () ->
-  let shipped = compile () in
-  check bool "a sentence that fits stays under the header" true
-    (String.contains shipped.rendered '\n');
-  require_ok (Prompt_registry.set_override empty (String.make (max_bytes + 1) 'e'));
-  let oversize = compile () in
-  if String.length oversize.rendered > max_bytes
-  then failf "bound %d exceeded: %d bytes" max_bytes (String.length oversize.rendered);
-  check bool "the digest is its header alone" false (String.contains oversize.rendered '\n');
-  check bool "the header still carries the revision" true
-    (String_util.contains_substring oversize.rendered "revision=1")
+  check_empty_epoch_line_is_kept_only_within_the_bound ()
 ;;
 
 (* The registry raises when a prompt file is there and cannot be opened. The

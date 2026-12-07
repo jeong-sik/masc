@@ -83,21 +83,37 @@ type line_fragments =
   ; empty : Keeper_memory_os_render.resolved_fragment
   }
 
+(* The values of a line, with their names. A reading is decided against the
+   names of the same list its line is later rendered with. *)
+let header_values ~revision ~fact_count ~derived_count ~short_hash =
+  [ "revision", string_of_int revision
+  ; "fact_count", string_of_int fact_count
+  ; "derived_count", string_of_int derived_count
+  ; "sha256", short_hash
+  ]
+;;
+
+let overflow_values omitted = [ "omitted", string_of_int omitted ]
+let empty_state_key = Prompt_names.keeper_context_memory_os_recall_ordinary_empty
+let empty_state_values = []
+let names values = List.map fst values
+
 let resolve_line_fragments () =
   { header =
       Keeper_memory_os_render.resolve_fragment
         ~required_variables:[ "revision"; "sha256" ]
-        ~variables:[ "revision"; "fact_count"; "derived_count"; "sha256" ]
+        ~variables:
+           (names (header_values ~revision:0 ~fact_count:0 ~derived_count:0 ~short_hash:""))
         Prompt_names.keeper_context_memory_os_recall_digest_header
   ; more =
       Keeper_memory_os_render.resolve_fragment
         ~required_variables:[ "omitted" ]
-        ~variables:[ "omitted" ]
+        ~variables:(names (overflow_values 0))
         Prompt_names.keeper_context_memory_os_recall_digest_more
   ; empty =
       Keeper_memory_os_render.resolve_fragment
-        ~variables:[]
-        Prompt_names.keeper_context_memory_os_recall_ordinary_empty
+        ~variables:(names empty_state_values)
+        empty_state_key
   }
 ;;
 
@@ -136,7 +152,6 @@ let content_sha256 ~fragments ~max_bytes ~keeper_id ~revision facts =
 let minimum_footer_reserve = 96
 
 let render_bounded_lines ~fragments ~header ~max_bytes facts =
-  let overflow_values omitted = [ "omitted", string_of_int omitted ] in
   let overflow_line omitted =
     Keeper_memory_os_render.render_resolved_fragment fragments.more (overflow_values omitted)
   in
@@ -181,19 +196,29 @@ let render_bounded_lines ~fragments ~header ~max_bytes facts =
 (* An epoch without facts has no rows to leave out, so the sentence under the
    header is the only line the bound can refuse. A digest that is its header
    alone still reads as an empty epoch: it has neither rows nor an overflow
-   pointer. The first rendering only measures. *)
+   pointer. The first rendering only measures. A line that is left out is
+   named in the log: the fragment whose wording is too long, or the failure
+   line with the reason it would have given the keeper. *)
 let render_empty_state ~fragments ~header ~max_bytes ~keeper_id =
   let measured =
-    match Keeper_memory_os_render.resolved_fragment_line fragments.empty [] with
-    | Ok line | Error line -> line
+    Keeper_memory_os_render.resolved_fragment_line fragments.empty empty_state_values
   in
-  let bytes = String.length header + 1 + String.length measured in
+  let bytes =
+    match measured with
+    | Ok line | Error line -> String.length header + 1 + String.length line
+  in
   if bytes <= max_bytes
-  then header ^ "\n" ^ Keeper_memory_os_render.render_resolved_fragment fragments.empty []
+  then
+    header
+    ^ "\n"
+    ^ Keeper_memory_os_render.render_resolved_fragment fragments.empty empty_state_values
   else (
     Log.Keeper.warn
       ~keeper_name:keeper_id
-      "memory digest left out its empty-state line: %d bytes with the header, bound %d"
+      "memory digest left out its empty-state line (%s): %d bytes with the header, bound %d"
+      (match measured with
+       | Ok (_ : string) -> empty_state_key
+       | Error failure_line -> failure_line)
       bytes
       max_bytes;
     header)
@@ -216,11 +241,7 @@ let compile_canonical ~fragments ~max_bytes ~keeper_id ~revision ~digest_sha256 
   let header =
     Keeper_memory_os_render.render_resolved_fragment
       fragments.header
-      [ "revision", string_of_int revision
-      ; "fact_count", string_of_int fact_count
-      ; "derived_count", string_of_int derived_count
-      ; "sha256", short_hash
-      ]
+      (header_values ~revision ~fact_count ~derived_count ~short_hash)
   in
   let rendered, emitted =
     match sorted with

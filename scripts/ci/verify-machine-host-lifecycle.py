@@ -273,6 +273,10 @@ def main():
             wait_for('host readiness', ready, bool, server)
             session = operator_session(binary, base, port, env)
             host = Host(port, session, artifact)
+            whoami_status, whoami = host.http('/api/v1/auth/whoami')
+            assert whoami_status == 200, (whoami_status, whoami)
+            operator_id = whoami['principal']['id']
+            assert isinstance(operator_id, str) and operator_id, whoami
             initialized = host.rpc('initialize', {'protocolVersion': '2025-11-25',
                 'clientInfo': {'name': 'machine-host-proof', 'version': '1'}, 'capabilities': {}})
             host.version = initialized['protocolVersion']
@@ -331,7 +335,7 @@ def main():
                     host.call(machine, 'step', {'frames': 1})
                 else:
                     assert 'HI' in before['screen_text']
-                    assert before['controller'] == 'host-proof-admin'
+                    assert before['controller'] == operator_id
                     host.call(machine, 'press', {'keys': ['space']})
                 after = png(host, machine, 'after')
                 clock = 'frame' if machine == 'msx' else 'steps'

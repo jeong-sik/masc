@@ -4530,7 +4530,24 @@ let test_keeper_dive_peer_label_sanitizes_controls () =
     (Keeper_dive.peer_label Say.Lang_ko
        (Peer_external "\x1b[31mminsu\x1b[0m\r\n")
        (discord ~server_name:"\x1b]0;evil\x07연구실\u{202E}"
-          ~channel_name:"\x1b[31m\x00\x1f" ()))
+          ~channel_name:"\x1b[31m\x00\x1f" ()));
+  (* The label must tell an agent session apart from a Keeper of the same
+     name; the words that mark it are screen text and stay unpinned. *)
+  let session_label lang name =
+    Keeper_dive.peer_label lang (Peer_agent_session name) (Some Surface_agent)
+  in
+  let keeper_label lang name =
+    Keeper_dive.peer_label lang (Peer_keeper name) (Some Surface_agent)
+  in
+  List.iter
+    (fun lang ->
+       Alcotest.(check bool) "agent session label carries its name" true
+         (contains_sub ~needle:"codex-session" (session_label lang "codex-session"));
+       Alcotest.(check bool) "agent session is not drawn as a Keeper" true
+         (session_label lang "codex-session" <> keeper_label lang "codex-session"))
+    [ Say.Lang_ko; Say.Lang_en ];
+  Alcotest.(check bool) "control-only agent session name still marks the kind" true
+    (String.trim (session_label Say.Lang_ko "\x1b[31m \r\n") <> "")
 
 let () =
   Alcotest.run "masc_tui_screens_ops"

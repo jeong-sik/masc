@@ -5211,7 +5211,10 @@ let test_chat_history_speaker () =
                "surface":{"kind":"slack","channel_id":"C1"}},
               {"id":"u-5","role":"user","content":"e","ts":5.0,
                "speaker_id":"someone"},
-              {"id":"u-6","role":"operator","content":"f","ts":6.0}
+              {"id":"u-6","role":"operator","content":"f","ts":6.0},
+              {"id":"u-8","role":"user","content":"h","ts":8.0,
+               "speaker_id":"codex-session","speaker_name":"codex-session",
+               "speaker_authority":"agent_session","surface":{"kind":"agent"}}
             ]|}))
   in
   let role_of id =
@@ -5251,6 +5254,14 @@ let test_chat_history_speaker () =
         { peer = Wire_fleet.Peer_unresolved (Some "someone"); surface = None });
   Alcotest.(check bool) "operator role is the operator's" true
     (role_of "u-6" = Wire_fleet.Role_user);
+  Alcotest.(check bool) "agent session keeps the name it gave, not the operator's"
+    true
+    (role_of "u-8"
+    = Wire_fleet.Role_peer
+        {
+          peer = Wire_fleet.Peer_agent_session "codex-session";
+          surface = Some Wire_fleet.Surface_agent;
+        });
   ignore
     (expect_err "unknown speaker_authority rejected"
        (Wire_fleet.decode_chat_history

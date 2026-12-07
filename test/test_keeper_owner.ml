@@ -6314,10 +6314,11 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        check_woken_notice "Running" (asker_read ());
        (* An MCP client or an HTTP route names itself with a string. Giving the
           registered asker's name does not make its delegate the asker's: the
-          stored operation names no sender Keeper, and the turn it starts gets
-          the tool approval gate. The asker's own turn above is Keeper work
-          and gets none. Both read the stored source, as the turn does. *)
-       let gets_approval_gate submission =
+          stored operation names no sender Keeper, so its line is an agent
+          session's under that name, and the turn it starts gets the tool
+          approval gate. The asker's own turn above is Keeper work and gets
+          none. Both read the stored source, as the turn does. *)
+       let speaker_of submission =
          let operation_id =
            match
              Chat_operation.Operation_id.of_string
@@ -6352,11 +6353,14 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
          let request =
            { request with
              Server_routes_http_keeper_stream.channel = source.channel
-           ; sender_keeper = source.sender_keeper
+           ; sender = Server_routes_http_keeper_stream.request_sender_of_source source
            }
          in
+         Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request request
+       in
+       let gets_approval_gate submission =
          Server_routes_http_keeper_stream.For_testing.approval_gate_for_speaker
-           (Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request request)
+           (speaker_of submission)
            ~create:(fun () -> ())
          |> Option.is_some
        in
@@ -6368,6 +6372,14 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        in
        check bool "a caller naming a registered Keeper is accepted" true
          (Tool_result.is_success named_after_the_asker);
+       let named_speaker = speaker_of named_after_the_asker in
+       check string "a caller naming a registered Keeper speaks as an agent session"
+         "agent_session"
+         (Keeper_chat_store.authority_label named_speaker.speaker_authority);
+       check (option string) "the agent session keeps the name it gave"
+         (Some asker_meta.name) named_speaker.speaker_id;
+       check string "the Keeper's own delegate speaks as that Keeper" "keeper"
+         (Keeper_chat_store.authority_label (speaker_of submitted).speaker_authority);
        check bool "a caller naming a registered Keeper keeps the approval gate" true
          (gets_approval_gate named_after_the_asker);
        check bool "the Keeper's own delegate runs without the approval gate" false

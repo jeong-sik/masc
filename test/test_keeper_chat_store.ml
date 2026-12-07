@@ -1291,6 +1291,33 @@ let test_speaker_owner_roundtrip () =
       | messages ->
           Alcotest.failf "expected 2 messages, got %d" (List.length messages))
 
+(* An agent session's line keeps its own authority and the name it gave
+   (#55106); it does not read back as the operator's. *)
+let test_speaker_agent_session_roundtrip () =
+  let base_dir = temp_base_path "keeper-chat-store-speaker-agent" in
+  Fun.protect
+    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    (fun () ->
+      let keeper_name = "keeper-chat-speaker-agent" in
+      K.append_turn ~base_dir ~keeper_name
+        ~user_content:"please review"
+        ~user_attachments:[]
+        ~surface:Masc.Surface_ref.Agent
+        ~speaker:(K.agent_session_speaker "codex-session")
+        ~assistant_content:"reviewing"
+        ();
+      match K.load ~base_dir ~keeper_name with
+      | [ user; _assistant ] -> (
+          match user.speaker with
+          | Some sp ->
+              Alcotest.(check (option string)) "agent session name persisted"
+                (Some "codex-session") sp.K.speaker_id;
+              Alcotest.(check string) "authority agent_session"
+                "agent_session" (K.authority_label sp.K.speaker_authority)
+          | None -> Alcotest.fail "agent session speaker lost")
+      | messages ->
+          Alcotest.failf "expected 2 messages, got %d" (List.length messages))
+
 let test_unknown_speaker_authority_reported_not_guessed () =
   let base_dir = temp_base_path "keeper-chat-store-speaker-bad" in
   Fun.protect
@@ -5165,6 +5192,8 @@ let () =
             test_append_user_message_roundtrip;
           Alcotest.test_case "owner speaker roundtrip" `Quick
             test_speaker_owner_roundtrip;
+          Alcotest.test_case "agent session speaker roundtrip" `Quick
+            test_speaker_agent_session_roundtrip;
           Alcotest.test_case "unknown authority reported, not guessed" `Quick
             test_unknown_speaker_authority_reported_not_guessed;
         ] );

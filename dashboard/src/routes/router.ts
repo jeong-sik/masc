@@ -99,8 +99,6 @@ export const ACCOUNT_SUBTABS = [
   'allowlist',
 ] as const
 
-export type AccountSubTab = (typeof ACCOUNT_SUBTABS)[number]
-
 /**
  * Navigation Manifest:
  * 5 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`)

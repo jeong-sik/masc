@@ -54,8 +54,6 @@ export function readKeeperTurnPulse(raw: unknown): KeeperTurnPulseReading {
   }
 }
 
-export const CADENCE_WINDOW_HOURS = [6, 24] as const
-
 export interface CadenceWindow {
   readonly hours: number
   /** Every turn in the window's slots, of any outcome. */

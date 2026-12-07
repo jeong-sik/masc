@@ -183,12 +183,6 @@ export function workspaceMediaPath(sha256: string): string | null {
   return isWorkspaceMediaSha256(sha256) ? `${WORKSPACE_MEDIA_PREFIX}${sha256}` : null
 }
 
-export function workspaceAttachmentPath(idOrSha256: string): string | null {
-  if (isWorkspaceAttachmentId(idOrSha256)) return `${WORKSPACE_ATTACHMENT_PREFIX}${idOrSha256}`
-  if (isWorkspaceMediaSha256(idOrSha256)) return `${WORKSPACE_ATTACHMENT_PREFIX}att_${idOrSha256}`
-  return null
-}
-
 export function extractAttachmentIdFromPath(value: unknown): string | null {
   if (!isWorkspaceAttachmentPath(value)) return null
   return splitMediaUrl(value).pathname.slice(WORKSPACE_ATTACHMENT_PREFIX.length)

@@ -3,24 +3,6 @@
 import type { KeeperResolvedApprovalDecision } from '../lib/keeper-approval-decision'
 export type { KeeperResolvedApprovalDecision } from '../lib/keeper-approval-decision'
 
-export interface PendingConfirmation {
-  confirm_token: string
-  trace_id: string
-  actor: string
-  action_type: string
-  target_type: string
-  target_id: string | null
-  payload: Record<string, unknown>
-  delegated_tool: string
-  created_at: string
-  expires_at: string | null
-}
-
-export interface PendingConfirmEnvelope {
-  items: PendingConfirmation[]
-  summary: PendingConfirmSummary
-}
-
 export type GateDecisionSource = 'always_allowed' | 'auto_judge' | 'human_operator'
 export type GateJudgment = 'approve' | 'deny' | 'require_human'
 
@@ -56,18 +38,6 @@ export type KeeperApprovalAuditReceipt =
       stage: 'store_create' | 'append'
       detail: string
     }
-
-export type KeeperApprovalAuditFailure = Extract<
-  KeeperApprovalAuditReceipt,
-  { recorded: false }
->
-
-export interface KeeperApprovalAuditFailureNotice {
-  id: string | null
-  transport: 'http' | 'sse'
-  observed_at: string
-  receipt: KeeperApprovalAuditFailure
-}
 
 /** LLM-generated operator briefing attached to a pending approval by the HITL
  *  context-summary worker (`hitl_summary_worker.ml`). Mirrors

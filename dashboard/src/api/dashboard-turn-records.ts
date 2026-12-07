@@ -225,7 +225,6 @@ type BuiltinMemoryOsFactCategoryTag =
   | 'constraint'
   | 'validated_approach'
   | 'lesson'
-export type MemoryOsFactCategoryTag = string
 export type MemoryOsFactCategory =
   | { readonly tag: BuiltinMemoryOsFactCategoryTag }
   | { readonly tag: 'custom'; readonly name: string }

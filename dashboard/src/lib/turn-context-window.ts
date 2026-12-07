@@ -39,14 +39,3 @@ export function turnContextWindow(record: TurnRecordEntry) {
   const estimatedPercent = reading === 'estimated' ? fill : null
   return { configured, reported, window, label, percent, estimatedPercent }
 }
-
-/** The fill as an inspector writes it: a counted percent, an estimate marked
- *  with `~`, or null when the row holds neither. */
-export function formatContextFill(
-  context: { readonly percent: number | null; readonly estimatedPercent: number | null },
-  fractionDigits: number,
-): string | null {
-  if (context.percent !== null) return `${context.percent.toFixed(fractionDigits)}%`
-  if (context.estimatedPercent !== null) return `~${context.estimatedPercent.toFixed(fractionDigits)}%`
-  return null
-}

@@ -28,45 +28,6 @@ export const MISSING_DATA_DASH = '--'
 export const UNKNOWN_STATUS_LABEL = '확인 필요'
 
 /**
- * String presence check without trimming. Treats `''` as absent but keeps
- * whitespace-only strings (`'   '`) as present.
- *
- * Use for attribute presence gates (id/aria-label/title/testId) where raw
- * empty-string is the only absent state and whitespace is technically valid.
- */
-export function isNonEmptyString(value: string | undefined): boolean {
-  return value !== undefined && value !== ''
-}
-
-/**
- * String content check with trimming. Treats `''` and whitespace-only
- * strings (`'   '`) both as absent.
- *
- * Use for content-presence gates (visible label/copy/text) where
- * whitespace-only is functionally equivalent to empty.
- */
-export function isNonBlankString(value: string | undefined): boolean {
-  return value !== undefined && value.trim() !== ''
-}
-
-/**
- * Escape a string for safe interpolation into a `new RegExp(...)` source.
- *
- * Replaces the standard ECMAScript regex meta-characters with their
- * backslash-escaped form so the input is matched literally. Use whenever
- * a user-supplied or interpolated string ends up inside a `RegExp` —
- * e.g. building a needle pattern, asserting a CSS token literal in a
- * test, etc.
- *
- * Two file-internal copies (`components/ide/ide-editor.ts` needle
- * highlighting, `styles/cockpit-token-runtime.test.ts` CSS literal
- * assertions) shipped this exact body before centralising here.
- */
-export function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-/**
  * Coerce an `unknown` caught error (try/catch, Promise reject) to a
  * display-ready string. Returns `err.message` when `err` is an `Error`
  * instance, otherwise routes through `String(err)` — which preserves
@@ -97,23 +58,4 @@ export function escapeRegExp(value: string): string {
  */
 export function errorToString(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
-}
-
-/**
- * Variant of `errorToString` that lets the caller supply the fallback
- * string for non-Error values, instead of routing through `String(err)`.
- *
- * Right when a stable, caller-controlled label is needed in place of
- * the raw form — typically when the error originates from an async
- * operation whose failure mode is opaque ("Failed to load mission
- * snapshot", "composite fetch failed") and the underlying value would
- * be unhelpful to surface.
- *
- * Distinct from siblings:
- * - `errorToString(err)` falls back to `String(err)` (raw)
- * - `fleet-telemetry-utils.errorMessageOrUnknown(err)` hard-codes
- *   `'unknown error'`
- */
-export function errorMessageOr(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback
 }

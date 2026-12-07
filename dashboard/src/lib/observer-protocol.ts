@@ -8,16 +8,6 @@ export function readObserverIdleTimeout(headers: Headers): number | undefined {
   return Number.isSafeInteger(ms) && ms <= 2_147_483_647 ? ms : undefined
 }
 
-export class ObserverAccessError extends Error {
-  constructor(readonly status: number) {
-    super(`observer access refused (${status})`)
-  }
-}
-
-export class ObserverScopeError extends Error {
-  constructor() { super('observer generation does not match the waiting inventory') }
-}
-
 // The server accepts HTTP token characters for observer instance identities.
 const HTTP_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 

@@ -7,15 +7,3 @@ export function parseKeeperActivationMode(value: unknown): KeeperActivationMode 
     default: return null
   }
 }
-
-export function requireKeeperActivationMode(value: unknown): KeeperActivationMode {
-  const mode = parseKeeperActivationMode(value)
-  if (mode === null) throw new Error('Invalid keeper activation_mode')
-  return mode
-}
-
-export const KEEPER_ACTIVATION_LABELS: Record<KeeperActivationMode, string> = {
-  manual: '수동 시작',
-  on_demand: '요청 시 실행',
-  autonomous: '자율 실행',
-}

@@ -274,23 +274,6 @@ let kind_rank = function
 
 let equal_kind a b = Int.equal (kind_rank a) (kind_rank b)
 
-let kind_to_string = function
-  | K_heading -> "heading"
-  | K_paragraph -> "paragraph"
-  | K_bullets -> "bullets"
-  | K_numbered -> "numbered"
-  | K_checklist -> "checklist"
-  | K_table -> "table"
-  | K_code -> "code"
-  | K_quote -> "quote"
-  | K_callout -> "callout"
-  | K_toggle -> "toggle"
-  | K_media -> "media"
-  | K_youtube -> "youtube"
-  | K_math -> "math"
-  | K_divider -> "divider"
-;;
-
 type body =
   | Heading of { level : heading_level; text : inline }
   | Paragraph of inline

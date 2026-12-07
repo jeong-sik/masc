@@ -32,9 +32,6 @@ val of_yojson : Yojson.Safe.t -> (t, string) result
     fields, invalid identities, and inconsistent post targets are errors. *)
 
 val metadata : t -> Yojson.Safe.t
-val with_metadata : (t, string) result -> Yojson.Safe.t option -> Yojson.Safe.t
-(** Preserve the invocation carrier in a result, including a post-commit
-    projection or schema failure. Existing metadata fields remain intact. *)
 val of_metadata : Yojson.Safe.t option -> (t, string) result option
 (** [None] means this producer supplied no Board evidence. [Some (Error _)]
     preserves malformed evidence as unavailable rather than treating it as

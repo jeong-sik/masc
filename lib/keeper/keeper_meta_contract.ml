@@ -431,22 +431,3 @@ let all_proactive_cycle_outcomes = all_of_proactive_cycle_outcome
 let map_usage (f : usage_metrics -> usage_metrics) (m : keeper_meta) : keeper_meta =
   { m with runtime = { m.runtime with usage = f m.runtime.usage } }
 ;;
-
-let zero_usage : usage_metrics =
-  { total_turns = 0
-  ; total_input_tokens = 0
-  ; total_output_tokens = 0
-  ; total_tokens = 0
-  ; total_cost_usd = Keeper_cost_coverage.empty
-  ; last_turn_ts = 0.0
-  ; last_input_tokens = 0
-  ; last_output_tokens = 0
-  ; last_total_tokens = 0
-  ; last_usage_reported_at = None
-  ; last_latency_ms = 0
-  }
-;;
-
-let reset_runtime_state (m : keeper_meta) : keeper_meta =
-  map_usage (fun _ -> zero_usage) m
-;;

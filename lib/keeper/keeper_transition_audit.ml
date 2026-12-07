@@ -74,10 +74,6 @@ let sink_path () =
   | _ -> None
 ;;
 
-(* The directory this store occupies under [.masc]. Exposed so readers of the
-   same store name it from here instead of spelling the literal. *)
-let store_dirname = Dated_jsonl.Store.Root.(relative_path Transition_audit)
-
 let default_store = Atomic.make None
 
 let get_default_store () =

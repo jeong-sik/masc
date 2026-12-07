@@ -434,8 +434,6 @@ let advance_record_events_with ~save ~store ~(expected : Record.t) ~events =
         | Error detail -> Ok (Record_unconfirmed detail))
 let advance_record_events ~store ~expected ~events =
   advance_record_events_with ~save:Lane_addon_store.save_tool_request_owner ~store ~expected ~events
-let advance_record ~store ~expected ~event =
-  advance_record_events ~store ~expected ~events:[event]
 (* The same test [reload] makes: a record of the same ID naming the same
    digest names the body [original] already read and checked. *)
 let rebind (original : retained) (record : Record.t) =

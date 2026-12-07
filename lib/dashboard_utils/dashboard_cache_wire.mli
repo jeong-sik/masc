@@ -3,4 +3,3 @@
 type state = Cache_fresh | Cache_stale_refreshing | Cache_warming
 
 val to_string : state -> string
-val of_string : string -> state option

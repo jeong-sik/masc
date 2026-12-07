@@ -152,9 +152,6 @@ let reconcile_settlement (record : Store.record) =
        | Unconfirmed _ -> Ok observed
        | Confirmed record -> let* started = launch_created record in collect_settlement started)
 
-let reconcile record =
-  Result.map record_of_settlement (reconcile_settlement record)
-
 type held_absent = Store.record
 
 let reconcile_for_recovery ?presence_round ?previous (record : Store.record) =

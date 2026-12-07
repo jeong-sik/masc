@@ -195,9 +195,6 @@ val advance_record_events : store:Lane_addon_store.t -> expected:Record.t ->
     The transition, the expected-record check and the publication contract are
     the same; {!advance_events} is this function with the caller's request
     put back beside the record it returns. *)
-val advance_record : store:Lane_addon_store.t -> expected:Record.t ->
-  event:Lane_addon_request_progress.event -> (record_publication, update_error) result
-(** {!advance_record_events} for one event. *)
 val rebind : retained -> Record.t -> retained option
 (** The record beside the request the caller already read and checked, when
     the record names that request: same scope, ID, installation, package,

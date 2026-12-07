@@ -5,7 +5,6 @@ type surface =
 
 val kind_label : surface -> string
 val execution_label : surface -> string
-val surfaces : surface list
 
 type io =
   | Model_orchestrated

@@ -76,31 +76,6 @@ let order ~now ~policy ~quota_scope_of ~candidate_backpressure_of candidates =
   in
   in_demotion_order demotion candidates
 
-let walk_of_keeper_name = function
-  | Some keeper_name -> Fresh_walk_by (Backpressure.keeper_recorder ~keeper_name)
-  | None -> Every_mark_demotes
-
-let is_available
-    ~now
-    ?keeper_name
-    ?(rest_sec = exact_rate_rest_sec)
-    ~quota_scope
-    ~candidate_backpressure
-    () =
-  let walk = walk_of_keeper_name keeper_name in
-  let quota_exhausted =
-    Option.fold ~none:false
-      ~some:(fun scope -> Runtime_quota_window.is_exhausted ~scope ~now)
-      quota_scope
-  in
-  let backpressure =
-    Option.bind candidate_backpressure
-      (fun candidate -> Backpressure.candidate_backpressure ~now ~candidate)
-  in
-  match demotion_of_backpressure ~now ~walk ~rest_sec ~quota_exhausted backpressure with
-  | Not_demoted -> true
-  | Failed_without_rest | Told_to_rest -> false
-
 let provider_hold_until_text until =
   match Time_codec.rfc3339_of_unix_checked until with
   | Ok text -> text

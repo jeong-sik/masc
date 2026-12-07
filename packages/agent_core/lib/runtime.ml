@@ -386,9 +386,5 @@ type protocol_message =
       }
 [@@deriving yojson, show]
 
-let request_to_json = request_to_yojson
-let request_of_json json = request_of_yojson json
-let response_to_json = response_to_yojson
-let response_of_json json = response_of_yojson json
 let protocol_version = "agent_core-runtime-0.2"
 

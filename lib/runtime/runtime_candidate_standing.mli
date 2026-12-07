@@ -34,17 +34,6 @@ val order :
     recovery, while peer Keepers and [Every_mark_demotes] walks demote the
     candidate behind its siblings. *)
 
-val is_available :
-  now:float ->
-  ?keeper_name:string ->
-  ?rest_sec:(retry_after:float option -> float) ->
-  quota_scope:Runtime_quota_window.scope option ->
-  candidate_backpressure:Runtime_candidate_backpressure.candidate option ->
-  unit -> bool
-(** [true] when the candidate is not demoted at [now] for [keeper_name]
-    under {!order} ([Fresh_walk_by] when [Some keeper_name],
-    [Every_mark_demotes] when omitted). *)
-
 val stated_until :
   now:float ->
   quota_scope_of:('a -> Runtime_quota_window.scope option) ->

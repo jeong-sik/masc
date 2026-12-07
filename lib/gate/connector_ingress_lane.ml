@@ -493,9 +493,5 @@ let submit t ~lane ~event_id run =
        Printexc.raise_with_backtrace exn bt)
 ;;
 
-let pending_count t ~lane =
-  with_lock t (fun () -> pending_count_locked t lane)
-;;
-
 let capacity t = t.capacity_limit
 ;;

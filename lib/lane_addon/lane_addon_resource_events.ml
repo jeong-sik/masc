@@ -19,8 +19,6 @@ let wire_name = function
   | Release_confirmed -> "masc.lane.resource.release_confirmed"
   | Release_incomplete -> "masc.lane.resource.release_incomplete"
 
-let all = [ Acquired; Acquire_failed; Release_confirmed; Release_incomplete ]
-
 let optional = function Some value -> `String value | None -> `Null
 
 let event lifecycle (resource : resource) =

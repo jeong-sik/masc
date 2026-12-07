@@ -9,8 +9,6 @@ let execution_label = function
   | Instruction_skill -> "on_demand"
 ;;
 
-let surfaces = [ Instruction_skill ]
-
 type io =
   | Model_orchestrated
 

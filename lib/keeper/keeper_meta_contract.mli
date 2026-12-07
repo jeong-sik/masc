@@ -241,8 +241,3 @@ val map_usage :
   keeper_meta
 (** [map_usage f m] replaces [m]'s runtime usage with [f] applied to it —
     convenience for usage-only updates. *)
-
-val reset_runtime_state : keeper_meta -> keeper_meta
-(** [reset_runtime_state m] is [map_usage (fun _ -> zero_usage)
-    m] — used by keeper restart to clear cumulative counters
-    while preserving identity / policy fields. *)

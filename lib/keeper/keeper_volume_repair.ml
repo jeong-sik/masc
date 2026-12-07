@@ -133,22 +133,6 @@ let repair
                       (outcome_after_helper run ~status_label:helper_status (read_image ~path:image)))))))
 ;;
 
-let outcome_to_string = function
-  | Helper_unavailable detail -> "not repaired: no helper image: " ^ detail
-  | Backup_present -> "not repaired: a backup from an earlier repair is still beside the image"
-  | Teardown_refused detail -> "not repaired: the Keeper's guests were not removed: " ^ detail
-  | Not_needed -> "not needed: with no guest attached the superblock is clean"
-  | Unreadable_before failure -> "not repaired: " ^ Fs.read_failure_to_string failure
-  | Backup_unavailable detail -> "not repaired: the backup clone failed: " ^ detail
-  | Helper_refused detail -> "not repaired: " ^ detail
-  | Repaired -> "repaired: the superblock is clean"
-  | Repair_incomplete { count; _ } ->
-    Printf.sprintf "repair incomplete: the superblock still records %d errors" count
-  | Unreadable_after failure -> "repair unconfirmed: " ^ Fs.read_failure_to_string failure
-  | Recreated_at_next_boot ->
-    "the Keeper's guests were removed; the next boot recreates this build volume"
-;;
-
 let read_result_to_yojson = function
   | Ok state -> Fs.state_to_yojson state
   | Error failure ->

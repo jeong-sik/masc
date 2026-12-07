@@ -27,15 +27,6 @@ type caller =
   ; gate : Auth_gate.request
   }
 
-let admitted { trusted; now_ms; gate } =
-  match Auth_gate.decide trusted ~now_ms Route_access.Read_auth gate with
-  | Ok (Auth_gate.Authenticated (_ : Auth_gate.authenticated)) -> Ok ()
-  | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) | Error (_ : Auth_gate.reason) ->
-    (* The who-am-I route makes the same judgment on the same snapshot, so
-       its answer is the refusal of this one. *)
-    Error (Auth_preview.whoami trusted ~now_ms gate)
-;;
-
 (* ---- the tools ---- *)
 
 type tool =

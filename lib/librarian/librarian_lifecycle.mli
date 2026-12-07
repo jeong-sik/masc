@@ -32,7 +32,6 @@ val transition : from:lifecycle -> to_:lifecycle -> (lifecycle, invalid_transiti
 val invalid_transition_to_string : invalid_transition -> string
 
 val lifecycle_to_string : lifecycle -> string
-val lifecycle_of_string : string -> lifecycle option
 
 (** What asks the Librarian for a molt round: a Keeper compaction epoch was
     committed, or a commit grew the rendered current facts past

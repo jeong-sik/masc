@@ -70,13 +70,52 @@ type runtime_blocker_surface =
    advances the streak like any other failure. A cycle that crashed before
    writing a receipt, or a later [`Ok]/[`Skipped] receipt that did not reset
    the streak, would otherwise put a stale or unrelated cause next to this
-   count. *)
+   count.
+
+   The terminal error alone reads as if the walk stopped at that candidate.
+   The same receipt's walk evidence says what became of every candidate: the
+   ones called and how each failed, and the ones the walk ended without
+   calling because their provider stated a time still ahead (#57730). Each
+   gets its own clause, built from the typed evidence. *)
+let walk_clauses (lane : Keeper_execution_receipt.runtime_lane_observation) =
+  match lane with
+  | Keeper_execution_receipt.Runtime_lane_observed { evidence; turn = _ } ->
+    let called =
+      List.map
+        (fun (failure : Keeper_runtime_walk_evidence.failure) ->
+           Printf.sprintf
+             "; %s (attempt %d) failed: %s"
+             failure.runtime_id
+             failure.attempt
+             (Keeper_request_failure.summary failure.failure))
+        evidence.failures
+    in
+    let left_waiting =
+      match evidence.terminal with
+      | Keeper_runtime_walk_evidence.Terminal_not_observed -> []
+      | Keeper_runtime_walk_evidence.Candidate_terminal { left_waiting; _ } -> left_waiting
+    in
+    let waiting =
+      List.map
+        (fun (waiting : Keeper_runtime_walk_evidence.waiting) ->
+           Printf.sprintf
+             "; %s was not called before %s, the time its provider stated"
+             waiting.runtime_id
+             (Runtime_candidate_standing.provider_hold_until_text waiting.stated_until))
+        left_waiting
+    in
+    String.concat "" (called @ waiting)
+  | Keeper_execution_receipt.Runtime_lane_not_observed _ -> ""
+  | Keeper_execution_receipt.Runtime_lane_unreadable { field; turn = _ } ->
+    Printf.sprintf "; the receipt's %s is unreadable, so no candidate's result is shown" field
+;;
+
 let turn_failures_summary ~count (latest_receipt : Keeper_execution_receipt.latest_receipt_reading)
   =
   let streak = Printf.sprintf "Keeper turn failed %d consecutive cycle(s)" count in
   let named_cause ~ended (receipt : Keeper_execution_receipt.latest_receipt_summary) =
     Printf.sprintf
-      "%s; %s %s with %s%s"
+      "%s; %s %s with %s%s%s"
       streak
       ended
       receipt.latest_ended_at
@@ -84,6 +123,7 @@ let turn_failures_summary ~count (latest_receipt : Keeper_execution_receipt.late
       (match receipt.latest_error_message with
        | Some message -> ": " ^ message
        | None -> " (the receipt has no error.message)")
+      (walk_clauses receipt.latest_runtime_lane)
   in
   match latest_receipt with
   | Keeper_execution_receipt.Latest_receipt
@@ -97,6 +137,7 @@ let turn_failures_summary ~count (latest_receipt : Keeper_execution_receipt.late
       ; latest_terminal_reason_code
       ; latest_ended_at
       ; latest_error_message = _
+      ; latest_runtime_lane = _
       } ->
     Printf.sprintf
       "%s; the newest execution receipt (%s %s, ended %s) is not a failed turn, so no \

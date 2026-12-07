@@ -1,3 +1,10 @@
+(* Declared before [failure], so [failure] stays the last record with a
+   [runtime_id] label and unannotated label reads keep resolving to it. *)
+type waiting =
+  { runtime_id : string
+  ; stated_until : float
+  }
+
 type failure =
   { attempt : int
   ; runtime_id : string
@@ -12,6 +19,7 @@ type terminal =
       { runtime_id : string
       ; attempt : int
       ; failure : Keeper_request_failure.t
+      ; left_waiting : waiting list
       }
 
 type t = { failures : failure list; terminal : terminal }
@@ -28,8 +36,9 @@ let observe_failure ~runtime_id ~attempt ~dispatch error =
   {attempt;runtime_id;dispatch;failure=Keeper_request_failure.of_core_error error;
    api_candidate_fault}
 
-let observe_terminal ~runtime_id ~attempt error =
-  Candidate_terminal {runtime_id;attempt;failure=Keeper_request_failure.of_core_error error}
+let observe_terminal ~runtime_id ~attempt ~left_waiting error =
+  Candidate_terminal {runtime_id;attempt;failure=Keeper_request_failure.of_core_error error;
+                      left_waiting}
 
 module Fault = Llm_provider.Candidate_fault
 
@@ -80,11 +89,18 @@ let failure_fields (value : failure) =
 
 let failure_to_json value = `Assoc (failure_fields value)
 
+let waiting_to_json ({runtime_id;stated_until} : waiting) =
+  `Assoc ["runtime_id",`String runtime_id;"stated_until",`Float stated_until]
+
+let candidate_terminal_fields ~runtime_id ~attempt ~failure ~left_waiting =
+  ["kind",`String "candidate";"runtime_id",`String runtime_id;
+   "attempt",`Int attempt;"failure",Keeper_request_failure.to_yojson failure;
+   "left_waiting",`List (List.map waiting_to_json left_waiting)]
+
 let terminal_to_json = function
   | Terminal_not_observed -> `Assoc ["kind",`String "not_observed"]
-  | Candidate_terminal {runtime_id;attempt;failure} ->
-    `Assoc ["kind",`String "candidate";"runtime_id",`String runtime_id;
-      "attempt",`Int attempt;"failure",Keeper_request_failure.to_yojson failure]
+  | Candidate_terminal {runtime_id;attempt;failure;left_waiting} ->
+    `Assoc (candidate_terminal_fields ~runtime_id ~attempt ~failure ~left_waiting)
 
 let to_yojson {failures;terminal} =
   `Assoc ["failures",`List (List.map failure_to_json failures);"terminal",terminal_to_json terminal]
@@ -95,10 +111,9 @@ let to_observation_yojson {failures;terminal} =
       ::failure_fields value) in
   let terminal_json = match terminal with
     | Terminal_not_observed -> terminal_to_json terminal
-    | Candidate_terminal {runtime_id;attempt;failure} ->
-      `Assoc ["kind",`String "candidate";"runtime_id",`String runtime_id;
-        "attempt",`Int attempt;"failure",Keeper_request_failure.to_yojson failure;
-        "summary",`String (Keeper_request_failure.summary failure)] in
+    | Candidate_terminal {runtime_id;attempt;failure;left_waiting} ->
+      `Assoc (candidate_terminal_fields ~runtime_id ~attempt ~failure ~left_waiting
+              @ ["summary",`String (Keeper_request_failure.summary failure)]) in
   `Assoc ["failures",`List (List.map failure_json failures);"terminal",terminal_json]
 
 open Result.Syntax
@@ -160,6 +175,27 @@ let failure_of_json json =
       Result.map Option.some (fault_of_json json) in
   Ok {attempt;runtime_id;dispatch;failure;api_candidate_fault}
 
+let waiting_of_json json =
+  let* fields=object_fields json in
+  let* ()=exact_fields ["runtime_id";"stated_until"] fields in
+  let* runtime_id=string_field "runtime_id" fields in
+  match List.assoc "stated_until" fields with
+  | `Float stated_until when Float.is_finite stated_until ->
+    Ok ({runtime_id;stated_until} : waiting)
+  | `Float _ | `Assoc _ | `Bool _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+    Error "runtime walk stated_until must be a finite float"
+
+let list_of_json ~what decode = function
+  | `List values ->
+    let rec read acc = function
+      | [] -> Ok (List.rev acc)
+      | value::rest -> let* value=decode value in read (value::acc) rest in
+    read [] values
+  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
+    Error ("runtime walk "^what^" must be a list")
+
+let candidate_terminal_field_names = ["kind";"runtime_id";"attempt";"failure";"left_waiting"]
+
 let terminal_of_json json =
   let* fields=object_fields json in
   let* kind=string_field "kind" fields in
@@ -167,24 +203,19 @@ let terminal_of_json json =
   | "not_observed" ->
     let* ()=exact_fields ["kind"] fields in Ok Terminal_not_observed
   | "candidate" ->
-    let* ()=exact_fields ["kind";"runtime_id";"attempt";"failure"] fields in
+    let* ()=exact_fields candidate_terminal_field_names fields in
     let* runtime_id=string_field "runtime_id" fields in
     let* attempt=ordinal fields in
     let* failure=Keeper_request_failure.of_yojson (List.assoc "failure" fields) in
-    Ok (Candidate_terminal {runtime_id;attempt;failure})
+    let* left_waiting=list_of_json ~what:"left_waiting" waiting_of_json
+        (List.assoc "left_waiting" fields) in
+    Ok (Candidate_terminal {runtime_id;attempt;failure;left_waiting})
   | _ -> Error "unknown runtime walk terminal kind"
 
 let decode_with ~failure_decoder ~terminal_decoder json =
   let* fields=object_fields json in
   let* ()=exact_fields ["failures";"terminal"] fields in
-  let* failures=match List.assoc "failures" fields with
-    | `List values ->
-      let rec read acc = function
-        | [] -> Ok (List.rev acc)
-        | value::rest -> let* value=failure_decoder value in read (value::acc) rest in
-      read [] values
-    | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
-      Error "runtime walk failures must be a list" in
+  let* failures=list_of_json ~what:"failures" failure_decoder (List.assoc "failures" fields) in
   let* terminal=terminal_decoder (List.assoc "terminal" fields) in
   Ok {failures;terminal}
 
@@ -210,7 +241,7 @@ let observation_terminal_of_json json =
   match kind with
   | "not_observed" -> terminal_of_json json
   | "candidate" ->
-    let* ()=exact_fields ["kind";"runtime_id";"attempt";"failure";"summary"] fields in
+    let* ()=exact_fields ("summary"::candidate_terminal_field_names) fields in
     let* summary=string_field "summary" fields in
     let* terminal=terminal_of_json (`Assoc (List.remove_assoc "summary" fields)) in
     (match terminal with

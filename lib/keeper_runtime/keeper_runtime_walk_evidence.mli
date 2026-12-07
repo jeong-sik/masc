@@ -1,6 +1,17 @@
 (** Facts observed while one Keeper turn walks its runtime candidates.
     This is receipt evidence, never candidate-selection or retry authority.
     It preserves source order, including repeated runtime ids. *)
+
+(** A candidate the walk ended without calling, because the time its
+    provider stated (a quota reset or a usable Retry-After) was still ahead
+    (RFC-provider-path-rest 6.1, K5). *)
+type waiting =
+  { runtime_id : string
+  ; stated_until : float
+    (** Unix seconds, as [Runtime_candidate_standing.stated_until] read it
+        when the walk ended. *)
+  }
+
 type failure =
   { attempt : int
     (** The driver's zero-based candidate ordinal, not a provider call count. *)
@@ -23,6 +34,11 @@ type terminal =
       ; failure : Keeper_request_failure.t
         (** The actual lane-terminal callback's error. Effect fencing may
             transform it, so it need not equal an attempt's earlier error. *)
+      ; left_waiting : waiting list
+        (** In walk order. Non-empty only when the walk ended because every
+            candidate left was waiting (K5). A walk that ended for another
+            reason left its remaining candidates for that reason, not for a
+            stated time, and records none here. *)
       }
 
 type t = { failures : failure list; terminal : terminal }
@@ -31,7 +47,9 @@ val empty : t
 val observe_failure :
   runtime_id:string -> attempt:int -> dispatch:Runtime_attempt_dispatch.t ->
   Agent_core.Error.t -> failure
-val observe_terminal : runtime_id:string -> attempt:int -> Agent_core.Error.t -> terminal
+val observe_terminal :
+  runtime_id:string -> attempt:int -> left_waiting:waiting list -> Agent_core.Error.t ->
+  terminal
 val to_yojson : t -> Yojson.Safe.t
 val to_observation_yojson : t -> Yojson.Safe.t
 (** Read-only presentation of the same facts, with summaries computed by

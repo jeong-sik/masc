@@ -262,6 +262,46 @@ let runtime_toml_quota_lane_of candidate_ids =
   runtime_toml_quota_lane_with_shared_credential ~candidate_ids "SHARED_QUOTA_TEST_KEY"
 ;;
 
+(* [quota_lane] over four paths, each on its own credential, so a rest one
+   path carries holds no other. *)
+let four_path_ids =
+  [ "path_a.test_model"; "path_b.test_model"; "path_c.test_model"; "path_d.test_model" ]
+
+let runtime_toml_four_path_lane =
+  let provider name =
+    Printf.sprintf
+      {|
+[providers.%s]
+display-name = %S
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+
+[providers.%s.credentials]
+type = "env"
+key = %S
+
+[%s.test_model]
+|}
+      name name name (String.uppercase_ascii name ^ "_QUOTA_TEST_KEY") name
+  in
+  Printf.sprintf
+    {|
+[runtime]
+default = "path_a.test_model"
+
+[runtime.lanes.quota_lane]
+candidates = [ %s ]
+
+[models.test_model]
+api-name = "test-model"
+max-context = 200000
+tools-support = true
+streaming = true
+%s|}
+    (String.concat ", " (List.map (Printf.sprintf "%S") four_path_ids))
+    (String.concat "" (List.map provider [ "path_a"; "path_b"; "path_c"; "path_d" ]))
+;;
+
 let runtime_toml_official_provider_named_like_registry =
   {|
 [runtime]
@@ -7515,13 +7555,14 @@ let shared_account_refusal provider =
 let unexpected_candidate id = Alcotest.failf "unexpected candidate %s" id
 
 (* The candidates the walk called, in order, and what the walk returned. *)
-let recorded_walk ?allow_retry ?retry_deferral outcomes ids =
+let recorded_walk ?allow_retry ?retry_deferral ?on_lane_terminal_error outcomes ids =
   let attempts = ref [] in
   let result =
     Driver.For_testing.attempt_runtime_candidates
       ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
       ?allow_retry
       ?retry_deferral
+      ?on_lane_terminal_error
       ~runtime_id:"quota_lane"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -7685,10 +7726,12 @@ let test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates (
   with_quota_lane_rests_reset (fun () ->
     note_shared_reset_ahead ();
     let deferred = ref [] in
+    let terminal = ref None in
     let attempts, (_ : (unit, Agent_core.Error.t) result) =
       recorded_walk
         ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
         ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
+        ~on_lane_terminal_error:(fun error -> terminal := Some error)
         (function
           | "other.test_model" ->
             Error (retryable_network_error "other failed after a checkpoint")
@@ -7699,7 +7742,79 @@ let test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates (
       [ "other.test_model" ] attempts;
     Alcotest.(check (list (list string))) "the candidates not reached receive the input"
       [ [ "shared_a.test_model"; "shared_b.test_model" ] ]
-      (List.map Driver.deferred_runtime_ids !deferred))
+      (List.map Driver.deferred_runtime_ids !deferred);
+    match !terminal with
+    | Some terminal ->
+      Alcotest.(check int) "a walk that did not end on K5 records no candidate left waiting" 0
+        (List.length terminal.Driver.left_waiting)
+    | None -> Alcotest.fail "the walk reported no terminal")
+;;
+
+(* #57730: path_a fails, path_b is refused with 402, and path_c and path_d
+   are inside the time their provider stated -- a Retry-After two minutes
+   ahead and a quota reset three days ahead. The walk calls a and b, then
+   ends on b (K5). Its terminal names c and d with those times, in walk
+   order, so the receipt does not read as a walk that stopped at the 402. *)
+let test_a_walk_that_ends_on_k5_names_each_candidate_left_waiting () =
+  with_runtime_config runtime_toml_four_path_lane (fun () ->
+    let candidate id =
+      (Option.get (Runtime.get_runtime_by_id id)).Runtime_instance.candidate_backpressure
+    in
+    let reset () =
+      Runtime_quota_window.reset_for_testing ();
+      List.iter
+        (fun id ->
+           Runtime_candidate_backpressure.note_candidate_success
+             ~started_at:Float.infinity ~candidate:(candidate id))
+        four_path_ids
+    in
+    reset ();
+    Fun.protect ~finally:reset (fun () ->
+      let retry_after = 120.0 in
+      let before = Unix.gettimeofday () in
+      Runtime_candidate_backpressure.note_rate_limit
+        ~candidate:(candidate "path_c.test_model") ~retry_after:(Some retry_after);
+      let after = Unix.gettimeofday () in
+      let d_resets_at = after +. (3.0 *. 86_400.0) in
+      Runtime_quota_window.note_exhausted
+        ~source:Runtime_quota_window.Provider_quota_refused
+        ~scope:(Option.get (Runtime.quota_scope_of_runtime_id "path_d.test_model"))
+        ~resets_at:d_resets_at;
+      let terminal = ref None in
+      let attempts, result =
+        recorded_walk
+          ~on_lane_terminal_error:(fun error -> terminal := Some error)
+          (function
+            | "path_a.test_model" -> Error (retryable_network_error "path_a dropped the connection")
+            | "path_b.test_model" ->
+              Error (Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message = "pay" }))
+            | id -> unexpected_candidate id)
+          four_path_ids
+      in
+      Alcotest.(check (list string)) "the candidates inside a stated wait are not called"
+        [ "path_a.test_model"; "path_b.test_model" ] attempts;
+      (match result with
+       | Error (Agent_core.Error.Api (Agent_core.Retry.PaymentRequired _)) -> ()
+       | Error error ->
+         Alcotest.failf "the walk ended on another error: %s" (Agent_core.Error.to_string error)
+       | Ok () -> Alcotest.fail "no candidate answered");
+      match !terminal with
+      | None -> Alcotest.fail "the walk reported no terminal"
+      | Some terminal ->
+        Alcotest.(check string) "the walk ends on the 402" "path_b.test_model"
+          terminal.Driver.origin_runtime_id;
+        Alcotest.(check (list string)) "each candidate left waiting, in walk order"
+          [ "path_c.test_model"; "path_d.test_model" ]
+          (List.map
+             (fun (waiting : Keeper_runtime_walk_evidence.waiting) -> waiting.runtime_id)
+             terminal.left_waiting);
+        (match terminal.left_waiting with
+         | [ c; d ] ->
+           Alcotest.(check bool) "c waits until the end of its Retry-After" true
+             (c.stated_until >= before +. retry_after && c.stated_until <= after +. retry_after);
+           Alcotest.(check (float 0.)) "d waits until its stated quota reset" d_resets_at
+             d.stated_until
+         | _ -> Alcotest.fail "the candidates left waiting are not c and d")))
 ;;
 
 (* Not yet K3: a walk with no candidate outside a stated wait still calls its
@@ -9595,6 +9710,8 @@ let () =
             `Quick test_a_walk_that_ends_on_a_rate_limit_is_a_failure_though_a_sibling_waits;
           Alcotest.test_case "an overflow outranks the failure a shortened walk ends on" `Quick
             test_an_overflow_outranks_the_failure_a_shortened_walk_ends_on;
+          Alcotest.test_case "a walk that ends on K5 names each candidate left waiting" `Quick
+            test_a_walk_that_ends_on_k5_names_each_candidate_left_waiting;
           Alcotest.test_case "a walk that cannot retry still hands its suffix to waiting candidates"
             `Quick test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates;
           Alcotest.test_case "a walk whose every candidate waits calls its head once" `Quick

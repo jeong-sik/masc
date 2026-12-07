@@ -765,6 +765,85 @@ let test_receipt_append_announces_the_keeper_row () =
           [ "receipt-row" ] !here))
 ;;
 
+(* #57730: A failed, B was refused with 402, and C and D were inside the time
+   their provider stated, so the walk ended on B without calling them. The
+   alert said only B's 402, which read as a walk that stopped there. It now
+   says what became of each candidate, from the receipt's typed walk. *)
+let test_turn_failures_summary_names_every_candidate_of_the_walk () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Eio_guard.enable ();
+  let base_path = Filename.temp_dir "keeper_status_walk_candidates_" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      Eio_guard.disable ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      let config = Workspace.default_config base_path in
+      let keeper_name = "walk-candidates" in
+      let module Evidence = Keeper_runtime_walk_evidence in
+      let acp_failure =
+        Agent_core.Error.Api
+          (Agent_core.Retry.NetworkError
+             { message = "acp agent stopped"; kind = Llm_provider.Http_client.Unknown })
+      in
+      let payment =
+        Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message = "credits exhausted" })
+      in
+      let c_until = 1_765_000_120. and d_until = 1_765_259_200. in
+      let evidence =
+        { Evidence.failures =
+            [ Evidence.observe_failure ~runtime_id:"a.runtime" ~attempt:0
+                ~dispatch:Runtime_attempt_dispatch.Dispatched acp_failure
+            ; Evidence.observe_failure ~runtime_id:"b.runtime" ~attempt:1
+                ~dispatch:Runtime_attempt_dispatch.Dispatched payment
+            ]
+        ; terminal =
+            Evidence.observe_terminal ~runtime_id:"b.runtime" ~attempt:1
+              ~left_waiting:
+                [ ({ runtime_id = "c.runtime"; stated_until = c_until } : Evidence.waiting)
+                ; ({ runtime_id = "d.runtime"; stated_until = d_until } : Evidence.waiting)
+                ]
+              payment
+        }
+      in
+      Dated_jsonl.append
+        (Keeper_types_support.keeper_execution_receipt_store config keeper_name)
+        (Keeper_execution_receipt.to_json
+           { (receipt_row ~keeper_name ~outcome:`Error
+                ~terminal_reason:(Keeper_terminal_reason.Failed payment)
+                ~error_message:(Some "credits exhausted")
+                ~ended_at:"2026-12-07T08:00:00Z")
+             with runtime_lane_evidence = Some evidence });
+      let summary =
+        match
+          Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
+            ~latest_receipt:(fun () ->
+              Keeper_execution_receipt.read_latest_receipt config keeper_name)
+            (Keeper_registry.Turn_consecutive_failures 3)
+        with
+        | Some surface -> Lazy.force surface.Keeper_status_bridge.summary
+        | None -> Alcotest.fail "a turn failure streak must produce a blocker surface"
+      in
+      let failed runtime_id attempt error =
+        Printf.sprintf "%s (attempt %d) failed: %s" runtime_id attempt
+          (Keeper_request_failure.summary (Keeper_request_failure.of_core_error error))
+      in
+      let waiting runtime_id until =
+        Printf.sprintf "%s was not called before %s, the time its provider stated" runtime_id
+          (Runtime_candidate_standing.provider_hold_until_text until)
+      in
+      List.iter
+        (fun (label, needle) ->
+          Alcotest.(check bool) (label ^ ": " ^ summary) true (contains summary needle))
+        [ "keeps the terminal cause", "api_error_payment_required: credits exhausted"
+        ; "names A's failure", failed "a.runtime" 0 acp_failure
+        ; "names B's failure", failed "b.runtime" 1 payment
+        ; "names C and when its wait ends", waiting "c.runtime" c_until
+        ; "names D and when its wait ends", waiting "d.runtime" d_until
+        ])
+;;
+
 let test_turn_failures_summary_names_the_newest_failed_receipt () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -973,6 +1052,10 @@ let () =
           "summary names the newest failed receipt"
           `Quick
           test_turn_failures_summary_names_the_newest_failed_receipt
+      ; Alcotest.test_case
+          "summary names what became of every candidate of the walk"
+          `Quick
+          test_turn_failures_summary_names_every_candidate_of_the_walk
       ; Alcotest.test_case
           "an appended receipt announces the Keeper row"
           `Quick

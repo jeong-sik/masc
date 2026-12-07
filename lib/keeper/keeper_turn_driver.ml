@@ -185,6 +185,7 @@ type lane_terminal_error =
   ; lane_error : Agent_core.Error.t
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; last_composed_request : composed_request
+  ; left_waiting : Keeper_runtime_walk_evidence.waiting list
   }
 
 (* Quota demotion must never promote a candidate the runtime table cannot
@@ -1402,6 +1403,7 @@ let attempt_runtime_candidates
                ; lane_error = error
                ; checkpoint_after
                ; last_composed_request
+               ; left_waiting = []
                }
            else None
        in
@@ -1411,6 +1413,7 @@ let attempt_runtime_candidates
          ; lane_error
          ; checkpoint_after
          ; last_composed_request
+         ; left_waiting = []
          }
        in
        (* A chat operation that
@@ -1472,12 +1475,12 @@ let attempt_runtime_candidates
           in the rotation outranks this candidate's error so the failure
           route and blocker report the deterministic capacity bound. Cascade
           telemetry already published each candidate's own error. *)
-       let end_on_this_candidate () =
+       let end_on_this_candidate ~left_waiting () =
          match observed_overflow with
-         | Some overflow -> lane_terminal overflow
+         | Some overflow -> lane_terminal { overflow with left_waiting }
          | None ->
            defer_to_the_failed_path ();
-           lane_terminal (this_candidate error)
+           lane_terminal { (this_candidate error) with left_waiting }
        in
        if not request_retry_admitted
        then lane_terminal (this_candidate error)
@@ -1493,6 +1496,17 @@ let attempt_runtime_candidates
               keeps meaning that the walk has no candidate after this one;
               widening it would take this branch ahead of the suffix
               hand-over below. *)
+           (* The receipt records each one with its stated time, so the
+              turn's evidence says why the walk called no one after this
+              candidate. *)
+           let left_waiting =
+             List.map
+               (fun (candidate, stated_until) ->
+                  { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate
+                  ; stated_until
+                  })
+               waiting
+           in
            let earliest =
              List.fold_left
                (fun earliest (_, until) -> Float.min earliest until)
@@ -1500,6 +1514,7 @@ let attempt_runtime_candidates
                waiting
            in
            Log.Keeper.info
+             ?keeper_name:(keeper_name_of_walk_owner walk_owner)
              "runtime lane %S ends on %s: the %d candidate(s) left wait for the \
               time their provider stated (earliest %.0f): %s"
              runtime_id
@@ -1509,9 +1524,9 @@ let attempt_runtime_candidates
              (String.concat
                 ","
                 (List.map (fun (candidate, _) -> runtime_id_of candidate) waiting));
-           end_on_this_candidate ())
+           end_on_this_candidate ~left_waiting ())
        else if is_last
-       then end_on_this_candidate ()
+       then end_on_this_candidate ~left_waiting:[] ()
        else (
          (* The walk stops before the end of its lane. It hands the input to
             the candidates its hint left untried that it has not reached, in

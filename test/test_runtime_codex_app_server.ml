@@ -4941,7 +4941,7 @@ let test_production_runtime_walk_receipt ~recover () =
            | [] -> fail "earlier candidate refusal disappeared");
           (match evidence.terminal with
            | Evidence.Terminal_not_observed -> check bool "successful fallback has no terminal callback" true recover
-           | Evidence.Candidate_terminal {runtime_id;attempt;failure} ->
+           | Evidence.Candidate_terminal {runtime_id;attempt;failure;left_waiting = _} ->
              check bool "only failed lane has a terminal origin" false recover;
              check string "terminal keeps its actual candidate" "projection.http_last" runtime_id;
              check int "terminal has the last candidate ordinal" 1 attempt;

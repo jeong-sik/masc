@@ -714,7 +714,8 @@ let run_turn
   let record_runtime_lane_terminal_error (error : Keeper_turn_driver.lane_terminal_error) =
     runtime_walk_observed := true;
     runtime_terminal := Keeper_runtime_walk_evidence.observe_terminal
-      ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt error.lane_error;
+      ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt
+      ~left_waiting:error.left_waiting error.lane_error;
     Option.iter (record_produced_checkpoint ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt)
       error.checkpoint_after;
     Option.iter (fun callback -> callback error) on_runtime_lane_terminal_error in

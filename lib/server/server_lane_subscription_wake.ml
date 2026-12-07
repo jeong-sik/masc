@@ -35,36 +35,187 @@ let is_non_terminal_status = function
   | Schedule_domain.Expired -> false
 ;;
 
-let is_cancellable_status = function
-  | Schedule_domain.Scheduled | Schedule_domain.Due -> true
-  | Schedule_domain.Running
-  | Schedule_domain.Succeeded
-  | Schedule_domain.Failed
-  | Schedule_domain.Cancelled
-  | Schedule_domain.Expired -> false
+let has_wake_history
+    (state : Schedule_store.state)
+    (req : Schedule_domain.schedule_request)
+  =
+  req.prior_instance_ids <> []
+  || List.exists
+       (fun (w : Schedule_domain.wake_record) ->
+          String.equal w.schedule_id req.schedule_id)
+       state.wakes
 ;;
 
-let is_succeeded_status = function
-  | Schedule_domain.Succeeded -> true
-  | Schedule_domain.Scheduled
-  | Schedule_domain.Due
-  | Schedule_domain.Running
-  | Schedule_domain.Failed
-  | Schedule_domain.Cancelled
-  | Schedule_domain.Expired -> false
+let finite_timestamp_or_neg_inf value =
+  if Float.is_finite value then value else Float.neg_infinity
 ;;
 
-let existing_blocking_wake (state : Schedule_store.state) ~sub_prefix ~seq_prefix =
+let wake_sort_key (w : Schedule_domain.wake_record) =
+  let primary = Option.value w.finished_at ~default:w.started_at in
+  finite_timestamp_or_neg_inf primary, finite_timestamp_or_neg_inf w.started_at
+;;
+
+let latest_wake_for_instance
+    (state : Schedule_store.state)
+    (req : Schedule_domain.schedule_request)
+  =
+  List.fold_left
+    (fun best (w : Schedule_domain.wake_record) ->
+       if
+         not
+           (String.equal w.schedule_id req.schedule_id
+            && String.equal w.schedule_instance_id req.schedule_instance_id)
+       then best
+       else (
+         match best with
+         | None -> Some w
+         | Some cur ->
+           let w_fin, w_start = wake_sort_key w in
+           let cur_fin, cur_start = wake_sort_key cur in
+           let cmp = Float.compare w_fin cur_fin in
+           if cmp > 0 || (cmp = 0 && Float.compare w_start cur_start > 0)
+           then Some w
+           else best))
+    None
+    state.wakes
+;;
+
+let failed_wake_blocks_same_sequence
+    ~config
+    ~keeper_name
+    (state : Schedule_store.state)
+    (req : Schedule_domain.schedule_request)
+  =
+  match latest_wake_for_instance state req with
+  | None -> true
+  | Some (wake : Schedule_domain.wake_record) ->
+    (match wake.settlement_kind with
+     | Some Schedule_domain.Occurrence_rejected ->
+       (match wake.finished_at with
+        | None -> true
+        | Some failed_at ->
+          (match Keeper_meta_store.read_meta_presence config keeper_name with
+           | Ok (Keeper_meta_store.Meta_present (meta : Keeper_meta_contract.keeper_meta))
+             ->
+             (match
+                Time_codec.parse_rfc3339_opt
+                  ~strict:false
+                  meta.Keeper_meta_contract.created_at
+              with
+              | Some created_at ->
+                not
+                  (Float.is_finite created_at
+                   && Float.is_finite failed_at
+                   && Float.compare created_at failed_at > 0)
+              | None -> true)
+           | Ok Keeper_meta_store.Meta_absent
+           | Ok (Keeper_meta_store.Meta_not_current _)
+           | Error _ -> true))
+     | None
+     | Some Schedule_domain.Accepted
+     | Some Schedule_domain.Schedule_rejected
+     | Some Schedule_domain.Retryable_failure
+     | Some Schedule_domain.Process_interrupted
+     | Some Schedule_domain.Unsupported_payload
+     | Some Schedule_domain.Cancelled_schedule
+     | Some Schedule_domain.Orphaned_attempt -> true)
+;;
+
+let existing_blocking_wake
+    ~config
+    ~keeper_name
+    (state : Schedule_store.state)
+    ~sub_prefix
+    ~seq_prefix
+  =
   List.find_opt
     (fun (req : Schedule_domain.schedule_request) ->
        (String.starts_with ~prefix:sub_prefix req.schedule_id
         && is_non_terminal_status req.status)
        || (String.starts_with ~prefix:seq_prefix req.schedule_id
-           && is_succeeded_status req.status))
+           &&
+           match req.status with
+           | Schedule_domain.Succeeded -> true
+           | Schedule_domain.Failed ->
+             failed_wake_blocks_same_sequence ~config ~keeper_name state req
+           | Schedule_domain.Scheduled
+           | Schedule_domain.Due
+           | Schedule_domain.Running
+           | Schedule_domain.Cancelled
+           | Schedule_domain.Expired -> false))
     state.schedules
 ;;
 
+let notes_read_error_to_string = function
+  | Schedule_store.Corrupt_notes_log detail -> "corrupt schedule notes log: " ^ detail
+  | Schedule_store.Corrupt_notes_ledger read_err ->
+    "corrupt schedule ledger while reading notes: "
+    ^ Schedule_store.read_error_to_string read_err
+;;
+
+let prune_never_run_cancelled_wake
+    ?state
+    ~config
+    (req : Schedule_domain.schedule_request)
+  =
+  try
+    match sub_key_of_schedule_id req.schedule_id with
+    | None -> Ok ()
+    | Some _ ->
+      let state_result =
+        match state with
+        | Some s -> Ok s
+        | None ->
+          Schedule_store.read_state_result config
+          |> Result.map_error Schedule_store.read_error_to_string
+      in
+      (match state_result with
+       | Error detail -> Error detail
+       | Ok state ->
+         (match Schedule_store.find_schedule state ~schedule_id:req.schedule_id with
+          | None -> Ok ()
+          | Some (current : Schedule_domain.schedule_request) ->
+            (match current.status with
+             | Schedule_domain.Cancelled
+               when String.equal current.schedule_instance_id req.schedule_instance_id
+                    && not (has_wake_history state current) ->
+               (match
+                  Schedule_store.read_notes_for_schedule_result
+                    config
+                    ~schedule_id:current.schedule_id
+                with
+                | Ok [] ->
+                  (match
+                     Schedule_service.prune
+                       ~selection:(current.schedule_id, current.schedule_instance_id)
+                       config
+                   with
+                   | Ok (_ : Schedule_store.state * int) -> Ok ()
+                   | Error err -> Error (Schedule_service.service_error_to_string err))
+                | Ok (_ :: _) -> Ok ()
+                | Error notes_err ->
+                  Log.Keeper.warn
+                    "lane subscription wake retaining cancelled row after notes read \
+                     failure schedule_id=%s error=%s"
+                    current.schedule_id
+                    (notes_read_error_to_string notes_err);
+                  Ok ())
+             | Schedule_domain.Cancelled
+             | Schedule_domain.Scheduled
+             | Schedule_domain.Due
+             | Schedule_domain.Running
+             | Schedule_domain.Succeeded
+             | Schedule_domain.Failed
+             | Schedule_domain.Expired -> Ok ())))
+  with
+  | Eio.Cancel.Cancelled _ as exn ->
+    let bt = Printexc.get_raw_backtrace () in
+    Printexc.raise_with_backtrace exn bt
+  | exn -> Error (Printexc.to_string exn)
+;;
+
 let next_generation_schedule_id
+    ~config
     (state : Schedule_store.state)
     ~seq_prefix
     (candidate : Sub.wake_candidate)
@@ -79,8 +230,18 @@ let next_generation_schedule_id
   let rec pick generation =
     let schedule_id = schedule_id_of_candidate ~generation candidate in
     match Schedule_store.find_schedule state ~schedule_id with
-    | None -> schedule_id
     | Some _ -> pick (generation + 1)
+    | None ->
+      (match Schedule_store.read_notes_for_schedule_result config ~schedule_id with
+       | Ok [] -> schedule_id
+       | Ok (_ :: _) -> pick (generation + 1)
+       | Error notes_err ->
+         Log.Keeper.warn
+           "lane subscription wake notes check failed during id allocation \
+            schedule_id=%s error=%s"
+           schedule_id
+           (notes_read_error_to_string notes_err);
+         schedule_id)
   in
   pick initial_gen
 ;;
@@ -166,7 +327,15 @@ module For_testing = struct
           ~reason:"lane subscription wake disabled or subscription removed"
           ~withdraw_queued_wakes:(Keeper_schedule_cancel_withdrawal.run config)
       with
-      | Ok (_ : Schedule_domain.schedule_request) -> Some (Cancelled_stale req.schedule_id)
+      | Ok (cancelled_req : Schedule_domain.schedule_request) ->
+        (match prune_never_run_cancelled_wake ~config cancelled_req with
+         | Ok () -> ()
+         | Error detail ->
+           Log.Keeper.warn
+             "lane subscription wake prune after cancel failed schedule_id=%s error=%s"
+             cancelled_req.schedule_id
+             detail);
+        Some (Cancelled_stale req.schedule_id)
       | Error ((Schedule_service.Store_error store_err) as err) ->
         (match store_err with
          | Schedule_store.Schedule_not_found
@@ -211,15 +380,30 @@ module For_testing = struct
        | Ok state ->
          List.filter_map
            (fun (req : Schedule_domain.schedule_request) ->
-              if not (is_cancellable_status req.status)
-              then None
-              else (
-                match sub_key_of_schedule_id req.schedule_id with
-                | None -> None
-                | Some sub_key ->
-                  if List.mem sub_key active_keys
-                  then None
-                  else cancel_stale_request ~config req))
+              match sub_key_of_schedule_id req.schedule_id with
+              | None -> None
+              | Some sub_key ->
+                (match req.status with
+                 | Schedule_domain.Cancelled ->
+                   if not (has_wake_history state req)
+                   then (
+                     match prune_never_run_cancelled_wake ~state ~config req with
+                     | Ok () -> ()
+                     | Error detail ->
+                       Log.Keeper.warn
+                         "lane subscription wake prune of stale cancelled row failed \
+                          schedule_id=%s error=%s"
+                         req.schedule_id
+                         detail);
+                   None
+                 | Schedule_domain.Scheduled | Schedule_domain.Due ->
+                   if List.mem sub_key active_keys
+                   then None
+                   else cancel_stale_request ~config req
+                 | Schedule_domain.Running
+                 | Schedule_domain.Succeeded
+                 | Schedule_domain.Failed
+                 | Schedule_domain.Expired -> None))
            state.schedules)
   ;;
 
@@ -234,7 +418,14 @@ module For_testing = struct
       | Error read_err ->
         Failed (default_id, Schedule_store.read_error_to_string read_err)
       | Ok state ->
-        (match existing_blocking_wake state ~sub_prefix ~seq_prefix with
+        (match
+           existing_blocking_wake
+             ~config
+             ~keeper_name:s.keeper_name
+             state
+             ~sub_prefix
+             ~seq_prefix
+         with
          | Some existing -> Already_enqueued existing.schedule_id
          | None ->
            (match
@@ -259,7 +450,12 @@ module For_testing = struct
                           (Schedule_store.read_error_to_string read_err))
                    | Ok current_state ->
                      (match
-                        existing_blocking_wake current_state ~sub_prefix ~seq_prefix
+                        existing_blocking_wake
+                          ~config
+                          ~keeper_name:s.keeper_name
+                          current_state
+                          ~sub_prefix
+                          ~seq_prefix
                       with
                       | Some existing ->
                         coalesced_id := Some existing.schedule_id;
@@ -268,7 +464,11 @@ module For_testing = struct
                              Schedule_store.Schedule_already_exists)
                       | None ->
                         let fresh_id =
-                          next_generation_schedule_id current_state ~seq_prefix candidate
+                          next_generation_schedule_id
+                            ~config
+                            current_state
+                            ~seq_prefix
+                            candidate
                         in
                         chosen_id := fresh_id;
                         Schedule_service.create

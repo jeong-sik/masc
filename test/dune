@@ -153,7 +153,7 @@
 (test
  (name test_server_lane_subscription_wake)
  (modules test_server_lane_subscription_wake)
- (libraries masc_test_host_access masc masc.server masc_schedule masc_workspace masc.fs_compat alcotest eio eio_main unix yojson))
+ (libraries masc_test_deps masc_test_host_access masc masc.server masc_schedule masc_workspace masc.fs_compat masc.time_codec alcotest eio eio_main unix yojson))
 (include stanzas/test_librarian_level.inc)
 (include stanzas/test_memory_convergence_invariants.inc)
 (include stanzas/test_librarian_cycle_one_round.inc)

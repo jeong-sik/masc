@@ -110,6 +110,16 @@ type GoalDoneWhenMeasure {
   condition: String!
 }
 
+type GoalEvaluatedVerdict {
+  decision: GoalEvaluatedVerdictDecision!
+  reason: String!
+}
+
+enum GoalEvaluatedVerdictDecision {
+  APPROVED
+  REJECTED
+}
+
 union GoalHistoricalCompletion = GoalHumanConfirmed | GoalProofPending | GoalProofProven | GoalProofRefuted
 
 type GoalHumanConfirmed {
@@ -256,6 +266,32 @@ type GoalVerificationLedgerError {
   detail: String!
 }
 
+union GoalVerificationOutcome = GoalVerificationOutcomeCommitted | GoalVerificationOutcomeDeferred | GoalVerificationOutcomeRaised | GoalVerificationOutcomeReviewCancelled | GoalVerificationOutcomeReviewed | GoalVerificationOutcomeSuperseded
+
+type GoalVerificationOutcomeCommitted {
+  committed: Boolean!
+}
+
+type GoalVerificationOutcomeDeferred {
+  detail: String!
+}
+
+type GoalVerificationOutcomeRaised {
+  detail: String!
+}
+
+type GoalVerificationOutcomeReviewCancelled {
+  detail: String!
+}
+
+type GoalVerificationOutcomeReviewed {
+  reviewed: Boolean!
+}
+
+type GoalVerificationOutcomeSuperseded {
+  detail: String!
+}
+
 type GoalVerificationRecord {
   goalId: String!
   updatedAt: String!
@@ -264,6 +300,48 @@ type GoalVerificationRecord {
 }
 
 union GoalVerificationResult = GoalVerificationLedgerError | GoalVerificationRecord
+
+enum GoalVerificationReviewKind {
+  PROOF
+}
+
+type GoalVerificationReviewRun {
+  runId: String!
+  goalId: String!
+  requestId: String!
+  criterion: GoalCriterion!
+  reviewKind: GoalVerificationReviewKind!
+  authorityActor: String!
+  startedAt: Float!
+  state: GoalVerificationRunState!
+}
+
+union GoalVerificationRow = GoalVerificationReviewRun | GoalVerificationScanSkipped
+
+type GoalVerificationRunCompleted {
+  outcome: GoalVerificationOutcome!
+  evaluatedVerdict: GoalEvaluatedVerdict
+  evaluatorRuntime: String
+  elapsedSeconds: Float!
+  tools: [VerificationToolObservation!]!
+}
+
+type GoalVerificationRunRunning {
+  running: Boolean!
+}
+
+union GoalVerificationRunState = GoalVerificationRunCompleted | GoalVerificationRunRunning
+
+type GoalVerificationRunsSnapshot {
+  generatedAt: String!
+  rows: [GoalVerificationRow!]!
+}
+
+type GoalVerificationScanSkipped {
+  runId: String!
+  startedAt: Float!
+  unavailable: GoalStoreUnavailable!
+}
 
 union GoalsResult = ApprovalQueueUnavailable | GoalStoreUnavailable | GoalTaskLinksUnavailable | GoalsSnapshot
 
@@ -304,6 +382,109 @@ type Query {
   planning: PlanningResult!
   goals: GoalsResult!
   keeperGroups: KeeperGroupsSnapshot!
+  verificationRuns: VerificationRunsSnapshot!
+  goalVerificationRuns: GoalVerificationRunsSnapshot!
+  runtimeObservables: RuntimeObservablesSnapshot!
+}
+
+type RuntimeConsoleSinkMetrics {
+  queueDepth: Int
+  droppedTotal: Int
+}
+
+type RuntimeEventBusContract {
+  purpose: String!
+  capacity: Int
+  overflow: String!
+  depth: Int!
+  droppedTotal: Int
+  capacityTotal: Int
+}
+
+type RuntimeEventBusMetrics {
+  bus: String!
+  subscribers: Int!
+  contracts: [RuntimeEventBusContract!]!
+}
+
+type RuntimeFdMetrics {
+  open: Int
+  limit: Int
+  activeOperations: [RuntimeFdOperationCount!]!
+  resourceErrors: [RuntimeFdResourceErrorCount!]!
+}
+
+type RuntimeFdOperationCount {
+  kind: String!
+  count: Int!
+}
+
+type RuntimeFdResourceErrorCount {
+  kind: String!
+  error: String!
+  count: Int!
+}
+
+type RuntimeObservablesSnapshot {
+  lastWriteUnixtime: Float
+  ageSeconds: Float
+  consoleSink: RuntimeConsoleSinkMetrics!
+  transitionAudit: RuntimeTransitionAuditMetrics!
+  fd: RuntimeFdMetrics!
+  stores: [RuntimeStoreObservation!]!
+  eventBus: [RuntimeEventBusMetrics!]!
+  pool: RuntimePoolMetrics!
+}
+
+type RuntimePoolMetrics {
+  idle: Int
+  inflight: Int
+  reuseTotal: Int
+  evictTotal: Int
+  evictFailureTotal: Int
+  createTotal: Int
+}
+
+type RuntimeStoreComplete {
+  bytes: String!
+  files: Int!
+}
+
+type RuntimeStoreMissing {
+  missing: Boolean!
+}
+
+type RuntimeStoreObservation {
+  store: String!
+  observedAt: Float!
+  read: RuntimeStoreRead!
+}
+
+type RuntimeStorePartial {
+  observedBytes: String!
+  observedFiles: Int!
+  reasons: [RuntimeStorePartialReason!]!
+}
+
+enum RuntimeStorePartialReason {
+  DEPTH_LIMIT
+  ENTRY_LIMIT
+  SCAN_READ_FAILED
+}
+
+union RuntimeStoreRead = RuntimeStoreComplete | RuntimeStoreMissing | RuntimeStorePartial | RuntimeStoreUnavailable
+
+type RuntimeStoreUnavailable {
+  reason: RuntimeStoreUnavailableReason!
+}
+
+enum RuntimeStoreUnavailableReason {
+  NOT_A_DIRECTORY
+  ROOT_READ_FAILED
+}
+
+type RuntimeTransitionAuditMetrics {
+  queueDepth: Int
 }
 
 type TaskBacklogCounts {
@@ -322,4 +503,97 @@ enum TaskStatusKind {
   AWAITING_VERIFICATION
   DONE
   CANCELLED
+}
+
+enum VerificationInfrastructureStage {
+  REVIEW_PREPARATION
+  LOOKUP_SURFACE
+}
+
+union VerificationOutcome = VerificationOutcomeApproved | VerificationOutcomeCommitFailed | VerificationOutcomeExecutionPending | VerificationOutcomeExecutionRepairRequired | VerificationOutcomeInfrastructureUnavailable | VerificationOutcomeNotReviewed | VerificationOutcomeRaised | VerificationOutcomeRejected | VerificationOutcomeReviewCancelled | VerificationOutcomeSuperseded
+
+type VerificationOutcomeApproved {
+  reason: String!
+}
+
+type VerificationOutcomeCommitFailed {
+  detail: String!
+}
+
+type VerificationOutcomeExecutionPending {
+  detail: String!
+}
+
+type VerificationOutcomeExecutionRepairRequired {
+  detail: String!
+}
+
+type VerificationOutcomeInfrastructureUnavailable {
+  stage: VerificationInfrastructureStage!
+  detail: String!
+}
+
+type VerificationOutcomeNotReviewed {
+  gate: String!
+  detail: String!
+}
+
+type VerificationOutcomeRaised {
+  detail: String!
+}
+
+type VerificationOutcomeRejected {
+  reason: String!
+}
+
+type VerificationOutcomeReviewCancelled {
+  detail: String!
+}
+
+type VerificationOutcomeSuperseded {
+  authority: String!
+}
+
+type VerificationRun {
+  verificationId: String!
+  taskId: String!
+  producer: String!
+  authorityKind: String!
+  authorityActor: String!
+  startedAt: Float!
+  state: VerificationRunState!
+}
+
+type VerificationRunCompleted {
+  outcome: VerificationOutcome!
+  evaluatorRuntime: String
+  elapsedSeconds: Float!
+  tools: [VerificationToolObservation!]!
+}
+
+type VerificationRunRunning {
+  running: Boolean!
+}
+
+union VerificationRunState = VerificationRunCompleted | VerificationRunRunning
+
+type VerificationRunsSnapshot {
+  generatedAt: String!
+  runs: [VerificationRun!]!
+}
+
+enum VerificationToolDisposition {
+  COMPLETED
+  DEFERRED
+  FAILED
+}
+
+type VerificationToolObservation {
+  toolName: String!
+  inputJson: String!
+  disposition: VerificationToolDisposition!
+  outputExcerpt: String!
+  outputTruncated: Boolean!
+  durationMs: Float!
+  finishedAt: Float!
 }

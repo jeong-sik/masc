@@ -124,6 +124,8 @@ let test_enum_exhaustiveness () =
         ; "SUPERSEDED"
         ; "UNAVAILABLE"
         ] )
+    ; ( "GoalEvaluatedVerdictDecision"
+      , [ "APPROVED"; "REJECTED" ] )
     ; ( "GoalMeasureDirection"
       , [ "AT_LEAST"; "AT_MOST" ] )
     ; ( "GoalMirrorStatusKind"
@@ -157,6 +159,12 @@ let test_enum_exhaustiveness () =
         ; "NOT_JSON"
         ; "SCHEMA_REJECTED"
         ] )
+    ; ( "GoalVerificationReviewKind"
+      , [ "PROOF" ] )
+    ; ( "RuntimeStorePartialReason"
+      , [ "DEPTH_LIMIT"; "ENTRY_LIMIT"; "SCAN_READ_FAILED" ] )
+    ; ( "RuntimeStoreUnavailableReason"
+      , [ "NOT_A_DIRECTORY"; "ROOT_READ_FAILED" ] )
     ; ( "TaskStatusKind"
       , [ "TODO"
         ; "CLAIMED"
@@ -165,6 +173,10 @@ let test_enum_exhaustiveness () =
         ; "DONE"
         ; "CANCELLED"
         ] )
+    ; ( "VerificationInfrastructureStage"
+      , [ "REVIEW_PREPARATION"; "LOOKUP_SURFACE" ] )
+    ; ( "VerificationToolDisposition"
+      , [ "COMPLETED"; "DEFERRED"; "FAILED" ] )
     ]
   in
   let open Yojson.Safe.Util in
@@ -489,6 +501,18 @@ let test_permission_set_narrowing_denies_reads () =
   Alcotest.(check bool)
     "narrowed worker gets keeperGroups error" true
     (List.length keeper_groups_errors >= 1);
+  List.iter
+    (fun (label, query) ->
+      let resp = exec_ok ~config ~caller:narrowed_caller query in
+      let errs = resp |> member "errors" |> to_list in
+      Alcotest.(check bool)
+        ("narrowed worker gets " ^ label ^ " error")
+        true
+        (List.length errs >= 1))
+    [ ("verificationRuns", "{ verificationRuns { generatedAt } }")
+    ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
+    ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
+    ];
   let gid = Graphql_api.encode_global_id ~type_name:"Goal" "missing-goal" in
   let denied_node =
     exec_ok ~config ~caller:narrowed_caller
@@ -499,26 +523,25 @@ let test_permission_set_narrowing_denies_reads () =
   Alcotest.(check bool)
     "narrowed worker gets node(id:) error" true
     (List.length node_errors >= 1);
-  Alcotest.(check bool)
-    "field_permissions declares planning, goals, keeperGroups, and node" true
-    (List.exists
-       (fun (parent, field, perm) ->
-         parent = "Query" && field = "planning" && perm = Masc_domain.CanReadState)
-       Graphql_api.field_permissions
-     && List.exists
-          (fun (parent, field, perm) ->
-            parent = "Query" && field = "goals" && perm = Masc_domain.CanReadState)
-          Graphql_api.field_permissions
-     && List.exists
-          (fun (parent, field, perm) ->
-            parent = "Query"
-            && field = "keeperGroups"
-            && perm = Masc_domain.CanReadState)
-          Graphql_api.field_permissions
-     && List.exists
-          (fun (parent, field, perm) ->
-            parent = "Query" && field = "node" && perm = Masc_domain.CanReadState)
-          Graphql_api.field_permissions)
+  List.iter
+    (fun field_name ->
+      Alcotest.(check bool)
+        ("field_permissions declares Query." ^ field_name)
+        true
+        (List.exists
+           (fun (parent, field, perm) ->
+             parent = "Query"
+             && field = field_name
+             && perm = Masc_domain.CanReadState)
+           Graphql_api.field_permissions))
+    [ "planning"
+    ; "goals"
+    ; "keeperGroups"
+    ; "verificationRuns"
+    ; "goalVerificationRuns"
+    ; "runtimeObservables"
+    ; "node"
+    ]
 
 (* 6. Pre-execution validation catches unknown fields in empty lists, unvisited
       union branches, excessive query depth, and mutations when disallowed. *)
@@ -919,6 +942,401 @@ let test_keeper_groups_player_denied_worker_allowed () =
     "player denied on Query.keeperGroups" true
     (List.length errs >= 1)
 
+(* 14. Query.verificationRuns resolves running & completed runs and renders all
+       Tool_result.disposition and infrastructure_stage enum values as non-null
+       uppercase strings (catching graphql 0.14.0 physical-equality traps). *)
+let test_verification_runs_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let module Vrr = Masc.Verification_run_registry in
+  let reg = Vrr.global () in
+  let make_tool name disposition : Vrr.tool_observation =
+    {
+      tool_name = name;
+      input = `Assoc [ ("arg", `String name) ];
+      disposition;
+      output_excerpt = "ok-" ^ name;
+      output_truncated = false;
+      duration_ms = 12.5;
+      finished_at = 1700000010.0;
+    }
+  in
+  Vrr.register_running reg ~verification_id:"gql-vr-running"
+    ~task_id:"task-r" ~producer:"keeper-a" ~authority_kind:"system_llm_agent"
+    ~authority_actor:"verifier-1" ~started_at:1700000001.0;
+  Vrr.register_running reg ~verification_id:"gql-vr-infra-prep"
+    ~task_id:"task-p" ~producer:"keeper-b" ~authority_kind:"system_llm_agent"
+    ~authority_actor:"verifier-2" ~started_at:1700000002.0;
+  Vrr.mark_completed reg ~verification_id:"gql-vr-infra-prep"
+    ~outcome:
+      (Vrr.Infrastructure_unavailable
+         { stage = Vrr.Review_preparation; detail = "prep down" })
+    ~tools:
+      [ make_tool "t-completed" (Tool_result.Completed ())
+      ; make_tool "t-deferred" (Tool_result.Deferred ())
+      ; make_tool "t-failed" (Tool_result.Failed ())
+      ]
+    ~evaluator_runtime:"codex:gpt-5" ~elapsed_s:3.25 ();
+  Vrr.register_running reg ~verification_id:"gql-vr-infra-lookup"
+    ~task_id:"task-l" ~producer:"keeper-c" ~authority_kind:"system_llm_agent"
+    ~authority_actor:"verifier-3" ~started_at:1700000003.0;
+  Vrr.mark_completed reg ~verification_id:"gql-vr-infra-lookup"
+    ~outcome:
+      (Vrr.Infrastructure_unavailable
+         { stage = Vrr.Lookup_surface; detail = "lookup down" })
+    ~tools:[] ~elapsed_s:1.5 ();
+  let query =
+    {|{
+        verificationRuns {
+          generatedAt
+          runs {
+            verificationId
+            taskId
+            producer
+            authorityKind
+            authorityActor
+            startedAt
+            state {
+              __typename
+              ... on VerificationRunRunning { running }
+              ... on VerificationRunCompleted {
+                evaluatorRuntime
+                elapsedSeconds
+                tools {
+                  toolName
+                  inputJson
+                  disposition
+                  outputExcerpt
+                  outputTruncated
+                  durationMs
+                  finishedAt
+                }
+                outcome {
+                  __typename
+                  ... on VerificationOutcomeInfrastructureUnavailable {
+                    stage
+                    detail
+                  }
+                }
+              }
+            }
+          }
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let snap =
+    exec_ok ~config ~allow_mutations:false query
+    |> member "data" |> member "verificationRuns"
+  in
+  Alcotest.(check bool) "generatedAt non-empty" true
+    (String.length (snap |> member "generatedAt" |> to_string) > 0);
+  let runs = snap |> member "runs" |> to_list in
+  let find_run vid =
+    match
+      List.find_opt
+        (fun r -> String.equal (r |> member "verificationId" |> to_string) vid)
+        runs
+    with
+    | Some r -> r
+    | None -> Alcotest.failf "missing verification run %s" vid
+  in
+  let running_state = find_run "gql-vr-running" |> member "state" in
+  Alcotest.(check string) "running typename" "VerificationRunRunning"
+    (running_state |> member "__typename" |> to_string);
+  Alcotest.(check bool) "running flag" true
+    (running_state |> member "running" |> to_bool);
+  let prep_state = find_run "gql-vr-infra-prep" |> member "state" in
+  Alcotest.(check string) "completed typename" "VerificationRunCompleted"
+    (prep_state |> member "__typename" |> to_string);
+  Alcotest.(check (option string)) "evaluatorRuntime" (Some "codex:gpt-5")
+    (prep_state |> member "evaluatorRuntime" |> to_string_option);
+  let prep_outcome = prep_state |> member "outcome" in
+  Alcotest.(check string) "stage REVIEW_PREPARATION" "REVIEW_PREPARATION"
+    (prep_outcome |> member "stage" |> to_string);
+  let dispositions =
+    prep_state |> member "tools" |> to_list
+    |> List.map (fun t -> t |> member "disposition" |> to_string)
+  in
+  Alcotest.(check (list string)) "all 3 tool dispositions non-null uppercase"
+    [ "COMPLETED"; "DEFERRED"; "FAILED" ] dispositions;
+  let first_input_json =
+    prep_state |> member "tools" |> to_list |> List.hd |> member "inputJson"
+    |> to_string
+  in
+  Alcotest.(check string) "inputJson serialized"
+    {|{"arg":"t-completed"}|} first_input_json;
+  let lookup_outcome =
+    find_run "gql-vr-infra-lookup" |> member "state" |> member "outcome"
+  in
+  Alcotest.(check string) "stage LOOKUP_SURFACE" "LOOKUP_SURFACE"
+    (lookup_outcome |> member "stage" |> to_string)
+
+(* 15. Query.goalVerificationRuns returns both GoalVerificationReviewRun
+       (reusing GoalCriterion, both evaluated verdict decisions) and
+       GoalVerificationScanSkipped (reusing GoalStoreUnavailable). *)
+let test_goal_verification_runs_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let module Gvrr = Masc.Goal_verification_run_registry in
+  let reg = Gvrr.global () in
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Proof holds"))
+  in
+  let criterion =
+    Goal_store.Criterion
+      {
+        revision = "rev-1";
+        title = "Ship typed reads";
+        measure;
+        procedure = "Check schema";
+      }
+  in
+  Gvrr.register_running reg ~run_id:"gql-gvr-approved" ~goal_id:"goal-1"
+    ~request_id:"req-1" ~criterion ~review_kind:Gvrr.Proof
+    ~authority_actor:"goal-verifier" ~started_at:1700000100.0;
+  Gvrr.mark_completed reg ~run_id:"gql-gvr-approved" ~outcome:Gvrr.Committed
+    ~evaluated_verdict:(Some (Gvrr.Approved { reason = "evidence verified" }))
+    ~tools:[] ~evaluator_runtime:"claude:sonnet" ~elapsed_s:4.0 ();
+  Gvrr.register_running reg ~run_id:"gql-gvr-rejected" ~goal_id:"goal-2"
+    ~request_id:"req-2" ~criterion ~review_kind:Gvrr.Proof
+    ~authority_actor:"goal-verifier" ~started_at:1700000101.0;
+  Gvrr.mark_completed reg ~run_id:"gql-gvr-rejected"
+    ~outcome:(Gvrr.Deferred { detail = "retry later" })
+    ~evaluated_verdict:(Some (Gvrr.Rejected { reason = "missing proof" }))
+    ~tools:[] ~elapsed_s:2.0 ();
+  Gvrr.record_scan_skipped reg ~run_id:"gql-gvr-skipped"
+    ~started_at:1700000102.0
+    ~unavailable:
+      {
+        Goal_store.file = "goals.json";
+        reason =
+          Goal_store.Schema_rejected { field = "status"; detail = "forbidden" };
+        mirror =
+          Goal_store.Mirror_decodes
+            { goal_count = 2; updated_at = "2026-12-07T00:00:00Z" };
+        reset_step = Goal_store.Repair_field "status";
+      };
+  let query =
+    {|{
+        goalVerificationRuns {
+          generatedAt
+          rows {
+            __typename
+            ... on GoalVerificationReviewRun {
+              runId
+              goalId
+              requestId
+              reviewKind
+              authorityActor
+              criterion {
+                revision
+                title
+                procedure
+                measure {
+                  __typename
+                  ... on GoalDoneWhenMeasure { condition }
+                }
+              }
+              state {
+                __typename
+                ... on GoalVerificationRunCompleted {
+                  evaluatedVerdict { decision reason }
+                  outcome {
+                    __typename
+                    ... on GoalVerificationOutcomeCommitted { committed }
+                    ... on GoalVerificationOutcomeDeferred { detail }
+                  }
+                }
+              }
+            }
+            ... on GoalVerificationScanSkipped {
+              runId
+              startedAt
+              unavailable {
+                reason
+                field
+                file
+                mirror { status goalCount }
+                resetStep
+              }
+            }
+          }
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let rows =
+    exec_ok ~config ~allow_mutations:false query
+    |> member "data" |> member "goalVerificationRuns" |> member "rows"
+    |> to_list
+  in
+  let find_row rid =
+    match
+      List.find_opt
+        (fun r -> String.equal (r |> member "runId" |> to_string) rid)
+        rows
+    with
+    | Some r -> r
+    | None -> Alcotest.failf "missing goal verification row %s" rid
+  in
+  let approved = find_row "gql-gvr-approved" in
+  Alcotest.(check string) "review typename" "GoalVerificationReviewRun"
+    (approved |> member "__typename" |> to_string);
+  Alcotest.(check string) "reviewKind PROOF" "PROOF"
+    (approved |> member "reviewKind" |> to_string);
+  Alcotest.(check string) "criterion title" "Ship typed reads"
+    (approved |> member "criterion" |> member "title" |> to_string);
+  Alcotest.(check string) "verdict APPROVED" "APPROVED"
+    (approved |> member "state" |> member "evaluatedVerdict"
+     |> member "decision" |> to_string);
+  Alcotest.(check bool) "committed flag" true
+    (approved |> member "state" |> member "outcome" |> member "committed"
+     |> to_bool);
+  let rejected = find_row "gql-gvr-rejected" in
+  Alcotest.(check string) "verdict REJECTED" "REJECTED"
+    (rejected |> member "state" |> member "evaluatedVerdict"
+     |> member "decision" |> to_string);
+  Alcotest.(check string) "deferred detail" "retry later"
+    (rejected |> member "state" |> member "outcome" |> member "detail"
+     |> to_string);
+  let skipped = find_row "gql-gvr-skipped" in
+  Alcotest.(check string) "skipped typename" "GoalVerificationScanSkipped"
+    (skipped |> member "__typename" |> to_string);
+  Alcotest.(check string) "unavailable reason" "SCHEMA_REJECTED"
+    (skipped |> member "unavailable" |> member "reason" |> to_string);
+  Alcotest.(check (option string)) "unavailable field" (Some "status")
+    (skipped |> member "unavailable" |> member "field" |> to_string_option);
+  Alcotest.(check string) "unavailable mirror status" "MIRROR_DECODES"
+    (skipped |> member "unavailable" |> member "mirror" |> member "status"
+     |> to_string);
+  Alcotest.(check (option int)) "unavailable mirror goalCount" (Some 2)
+    (skipped |> member "unavailable" |> member "mirror" |> member "goalCount"
+     |> to_int_option)
+
+(* 16. Query.runtimeObservables serves all 18 metric names, decimal-string store
+       byte counts, partial/unavailable enum reasons, and RBAC denies Player. *)
+let test_runtime_observables_query_and_coverage () =
+  Alcotest.(check int) "18 served metric names" 18
+    (List.length Graphql_api.runtime_observable_served_metric_names);
+  List.iter
+    (fun (s : Otel_metrics.sample) ->
+      Alcotest.(check bool)
+        ("sample " ^ s.name ^ " is served")
+        true
+        (List.exists (String.equal s.name)
+           Graphql_api.runtime_observable_served_metric_names))
+    (Masc.Otel_runtime_observables.For_testing.samples ());
+  with_workspace @@ fun ~base_path ~config ->
+  let obs_root = Filename.concat base_path "obs-root" in
+  let logs_dir = Filename.concat obs_root "logs" in
+  let depth_segments = List.init 34 (fun _ -> "child") in
+  let deepest_dir =
+    List.fold_left Filename.concat (Filename.concat obs_root "telemetry")
+      depth_segments
+  in
+  mkdir_p logs_dir;
+  mkdir_p deepest_dir;
+  write_raw (Filename.concat logs_dir "runtime.log") "1234567890";
+  write_raw (Filename.concat deepest_dir "hidden") "x";
+  let blob_link = Filename.concat obs_root "tool_blobs" in
+  Unix.symlink logs_dir blob_link;
+  Fun.protect
+    ~finally:(fun () ->
+      if Sys.file_exists blob_link then Unix.unlink blob_link)
+    (fun () ->
+      Masc.Otel_runtime_observables.For_testing.reset_store_cache ();
+      ignore
+        (Masc.Otel_runtime_observables.For_testing.write_samples_to_store
+           ~elapsed:(fun () -> 50.0) ~wall_time:(fun () -> 50.0)
+           ~masc_root:obs_root ()
+          : int);
+      let query =
+        {|{
+            runtimeObservables {
+              lastWriteUnixtime
+              ageSeconds
+              consoleSink { queueDepth droppedTotal }
+              transitionAudit { queueDepth }
+              fd {
+                open
+                limit
+                activeOperations { kind count }
+                resourceErrors { kind error count }
+              }
+              stores {
+                store
+                observedAt
+                read {
+                  __typename
+                  ... on RuntimeStoreComplete { bytes files }
+                  ... on RuntimeStorePartial { observedBytes observedFiles reasons }
+                  ... on RuntimeStoreMissing { missing }
+                  ... on RuntimeStoreUnavailable { reason }
+                }
+              }
+              eventBus {
+                bus
+                subscribers
+                contracts { purpose capacity overflow depth droppedTotal capacityTotal }
+              }
+              pool { idle inflight reuseTotal evictTotal evictFailureTotal createTotal }
+            }
+          }|}
+      in
+      let open Yojson.Safe.Util in
+      let snap =
+        exec_ok ~config ~allow_mutations:false query
+        |> member "data" |> member "runtimeObservables"
+      in
+      Alcotest.(check bool) "lastWriteUnixtime > 0" true
+        ((snap |> member "lastWriteUnixtime" |> to_float) > 0.0);
+      Alcotest.(check bool) "ageSeconds >= 0" true
+        ((snap |> member "ageSeconds" |> to_float) >= 0.0);
+      let stores = snap |> member "stores" |> to_list in
+      let find_store name =
+        match
+          List.find_opt
+            (fun s -> String.equal (s |> member "store" |> to_string) name)
+            stores
+        with
+        | Some s -> s |> member "read"
+        | None -> Alcotest.failf "missing store %s" name
+      in
+      let logs_read = find_store "logs" in
+      Alcotest.(check string) "logs complete" "RuntimeStoreComplete"
+        (logs_read |> member "__typename" |> to_string);
+      Alcotest.(check string) "logs bytes as decimal string" "10"
+        (logs_read |> member "bytes" |> to_string);
+      Alcotest.(check int) "logs files" 1
+        (logs_read |> member "files" |> to_int);
+      let telemetry_read = find_store "telemetry" in
+      Alcotest.(check string) "telemetry partial" "RuntimeStorePartial"
+        (telemetry_read |> member "__typename" |> to_string);
+      Alcotest.(check string) "telemetry observedBytes string" "0"
+        (telemetry_read |> member "observedBytes" |> to_string);
+      Alcotest.(check (list string)) "telemetry reason DEPTH_LIMIT"
+        [ "DEPTH_LIMIT" ]
+        (telemetry_read |> member "reasons" |> to_list |> List.map to_string);
+      let blobs_read = find_store "tool_blobs" in
+      Alcotest.(check string) "tool_blobs unavailable" "RuntimeStoreUnavailable"
+        (blobs_read |> member "__typename" |> to_string);
+      Alcotest.(check string) "tool_blobs reason NOT_A_DIRECTORY"
+        "NOT_A_DIRECTORY"
+        (blobs_read |> member "reason" |> to_string);
+      let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+      let player = { worker with Auth_gate.role = Masc_domain.Player } in
+      List.iter
+        (fun (label, q) ->
+          let denied = exec_ok ~config ~caller:player q in
+          let errs = denied |> member "errors" |> to_list in
+          Alcotest.(check bool)
+            ("player denied on Query." ^ label)
+            true (List.length errs >= 1))
+        [ ("verificationRuns", "{ verificationRuns { generatedAt } }")
+        ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
+        ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
+        ])
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -945,6 +1363,16 @@ let () =
     ; ( "keeperGroups"
       , [ test_case "grouping, trimming, null-last ordering, unreadable retention, delete visibility"
             `Quick test_keeper_groups_snapshot_semantics
+        ] )
+    ; ( "verificationRuns"
+      , [ test_case "running/completed runs and tool/stage enum serialization"
+            `Quick test_verification_runs_query
+        ; test_case "goal review runs, evaluated verdict enums, and scan_skipped"
+            `Quick test_goal_verification_runs_query
+        ] )
+    ; ( "runtimeObservables"
+      , [ test_case "served metric coverage, decimal byte strings, store enums, and player RBAC"
+            `Quick test_runtime_observables_query_and_coverage
         ] )
     ; ( "auth"
       , [ test_case "permission set narrowing denies planning, goals, keeperGroups, and node"

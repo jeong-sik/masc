@@ -367,6 +367,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
     const view = render(h(GoalsTab, { subroute: 'goals', onNavigate: vi.fn(), onInspect: vi.fn() }))
     await waitFor(() => {
       expect(view.container.textContent).toContain('Relay Degraded Goal')
+      expect(view.container.textContent).toContain('연결된 태스크 목록을 모두 확인하지 못했습니다.')
     })
     const gqlCalls = fetched.filter((call) => call.url.startsWith('/graphql?query='))
     expect(gqlCalls).toHaveLength(1)

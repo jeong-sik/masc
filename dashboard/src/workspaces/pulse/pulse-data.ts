@@ -22,7 +22,7 @@ import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../cor
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGet, apiGetV2, type ApiError } from '../../core/transport'
 import { decodeKeeperAsksWire, decodeToolApprovalsWire } from '../../api/hitl-decoders'
-import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
+import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/dashboard-goals'
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
 import type { PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import type { PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
@@ -400,6 +400,13 @@ export type RelayPulseGoalsUnion =
     }
   | { readonly __typename: string }
 
+function requireNonNegInt(value: number, label: string): number {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${label} 는 0 이상의 정수여야 합니다: ${value}`)
+  }
+  return value
+}
+
 export function mapRelayPulseGoals(raw: RelayPulseGoalsUnion): PulseGoalsSnapshot {
   if (raw.__typename === 'ApprovalQueueUnavailable') {
     const u = raw as { readonly title: string; readonly operatorDetail: string }
@@ -418,12 +425,16 @@ export function mapRelayPulseGoals(raw: RelayPulseGoalsUnion): PulseGoalsSnapsho
   }
   if (raw.__typename === 'GoalTaskLinksUnavailable') {
     const u = raw as { readonly detail: string }
+    if (u.detail.trim().length === 0) {
+      throw new GoalStoreEnvelopeError('goal_task_links_unavailable carries no error line')
+    }
     throw new GoalSourceUnavailableError({ kind: 'links_unavailable', detail: u.detail })
   }
   if (raw.__typename !== 'GoalsSnapshot') {
     throw new Error(`알 수 없는 GoalsResult 분기: ${raw.__typename}`)
   }
   const snap = raw as Extract<RelayPulseGoalsUnion, { readonly __typename: 'GoalsSnapshot' }>
+  const pendingApprovalTotal = requireNonNegInt(snap.pendingApprovalsTotal, 'pendingApprovalsTotal')
   const goals: PulseGoalSummary[] = snap.goals.map((g) => {
     let phase: string | null
     try {
@@ -435,10 +446,13 @@ export function mapRelayPulseGoals(raw: RelayPulseGoalsUnion): PulseGoalsSnapsho
       id: g.goalId,
       title: g.title,
       phase,
-      task_count: g.linkedTaskSummary.total,
-      task_done_count: g.linkedTaskSummary.done,
-      awaiting_verification_count: g.linkedTaskSummary.awaitingVerification,
-      pending_approval_count: g.pendingApprovalCount,
+      task_count: requireNonNegInt(g.linkedTaskSummary.total, 'linkedTaskSummary.total'),
+      task_done_count: requireNonNegInt(g.linkedTaskSummary.done, 'linkedTaskSummary.done'),
+      awaiting_verification_count: requireNonNegInt(
+        g.linkedTaskSummary.awaitingVerification,
+        'linkedTaskSummary.awaitingVerification',
+      ),
+      pending_approval_count: requireNonNegInt(g.pendingApprovalCount, 'pendingApprovalCount'),
       sub_goal_count: 0,
       verification_status: null,
       linked_keeper_names: g.linkedKeeperNames.filter((name) => name.trim().length > 0),
@@ -448,7 +462,7 @@ export function mapRelayPulseGoals(raw: RelayPulseGoalsUnion): PulseGoalsSnapsho
   return {
     state: 'ready',
     goals,
-    pending_approval_total: snap.pendingApprovalsTotal,
+    pending_approval_total: pendingApprovalTotal,
   }
 }
 
@@ -475,7 +489,9 @@ async function fetchPulseGoals(signal: AbortSignal): Promise<Result<PulseGoalsSn
     return err({
       kind: 'decode',
       status: 200,
-      code: cause instanceof GoalSourceUnavailableError ? 'goal_source_unavailable' : 'decode_failed',
+      code: cause instanceof GoalSourceUnavailableError
+        ? (cause.unavailable.kind === 'unavailable' ? 'goal_store_unavailable' : 'goal_task_links_unavailable')
+        : 'decode_failed',
       message,
       retryable: false,
       cause,

@@ -369,7 +369,6 @@ const goalsTabCoreGoalFragment = graphql`
 
 const goalsTabWorkGoalFragment = graphql`
   fragment GoalsTabWorkGoal_goal on Goal @inline {
-    ...GoalsTabCoreGoal_goal
     linkedTaskCount
     linkedTasks {
       taskId
@@ -399,11 +398,11 @@ const goalsTabGoalsQuery = graphql`
       __typename
       ... on GoalsSnapshot {
         goals {
+          ...GoalsTabCoreGoal_goal
           ...GoalsTabWorkGoal_goal
         }
       }
       ... on GoalTaskLinksUnavailable {
-        detail
         goals {
           ...GoalsTabCoreGoal_goal
         }
@@ -471,14 +470,19 @@ async function fetchRelayGoalList(signal: AbortSignal): Promise<Result<GoalListR
       })
     }
     const goals = result.goals.map((ref) => {
+      const coreRow = readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)
       const workRow = readInlineData<GoalsTabWorkGoal_goal$key>(goalsTabWorkGoalFragment, ref)
-      const coreRow = readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, workRow)
       return mapRelayWorkGoalToItem(coreRow, workRow)
     })
+    const incompleteTaskLinks = new Set(
+      goals
+        .filter((g) => g.linkedTaskCount.kind !== 'value' || g.linkedTaskCount.data !== g.linkedTasks.length)
+        .map((g) => g.id),
+    )
     return ok({
       goals,
       rejectedCount: 0,
-      incompleteTaskLinks: new Set(),
+      incompleteTaskLinks,
     })
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : '응답에서 목표 목록을 확인할 수 없습니다.'

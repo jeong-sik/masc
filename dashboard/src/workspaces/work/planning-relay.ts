@@ -603,14 +603,18 @@ export function mapRelayWorkGoalToItem(
     Number.isSafeInteger(work.pendingApprovalCount) && work.pendingApprovalCount >= 0
       ? work.pendingApprovalCount
       : null
+  const linkedTaskCount: GoalItem['linkedTaskCount'] =
+    Number.isSafeInteger(work.linkedTaskCount) && work.linkedTaskCount >= 0
+      ? {
+          kind: 'value',
+          data: work.linkedTaskCount,
+          stale: false,
+          updatedAt: Date.now(),
+        }
+      : { kind: 'absent' }
   return {
     ...base,
-    linkedTaskCount: {
-      kind: 'value',
-      data: work.linkedTaskCount,
-      stale: false,
-      updatedAt: Date.now(),
-    },
+    linkedTaskCount,
     linkedTasks,
     pendingApprovalCount,
     activity: mapRelayGoalActivity(work.activity),

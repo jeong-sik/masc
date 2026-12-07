@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<575aaa9c88c11dbe658d2b51d4061773>>
+ * @generated SignedSource<<c10bd3a3838608ce9473aee10e8d9ca3>>
  * @lightSyntaxTransform
  */
 
@@ -34,7 +34,6 @@ export type GoalsTabWorkGoal_goal$data = {
     readonly title: string;
   }>;
   readonly pendingApprovalCount: number;
-  readonly " $fragmentSpreads": FragmentRefs<"GoalsTabCoreGoal_goal">;
   readonly " $fragmentType": "GoalsTabWorkGoal_goal";
 };
 export type GoalsTabWorkGoal_goal$key = {
@@ -47,6 +46,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabWorkGoal_goal"
 };
 
-(node as any).hash = "585a35fd7da0b05fadad251761b0dcc2";
+(node as any).hash = "5a063f9acd1d7f58e0be7769d4cfbc1d";
 
 export default node;

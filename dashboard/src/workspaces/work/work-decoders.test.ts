@@ -10,6 +10,7 @@ import { decodeTaskItem, decodeVerificationRequestItem, toolApprovalTimeout } fr
 import {
   mapRelayGoalActivity,
   mapRelayGoalToItem,
+  mapRelayTaskStatusKind,
   mapRelayWorkGoalToItem,
   type RelayGoalFullShape,
   type RelayGoalWorkFieldsShape,
@@ -140,6 +141,17 @@ describe('Work › Relay Goals fields', () => {
     ).toEqual({ kind: 'unknown' })
     expect(mapWorkGoal({ pendingApprovalCount: -1 }).pendingApprovalCount).toBeNull()
     expect(mapWorkGoal({ pendingApprovalCount: 0 }).pendingApprovalCount).toBe(0)
+    expect(mapWorkGoal({ linkedTaskCount: -1 }).linkedTaskCount).toEqual({ kind: 'absent' })
+  })
+
+  it('maps every TaskStatusKind enum value and rejects unknown tokens', () => {
+    expect(mapRelayTaskStatusKind('TODO')).toBe('Todo')
+    expect(mapRelayTaskStatusKind('CLAIMED')).toBe('Claimed')
+    expect(mapRelayTaskStatusKind('IN_PROGRESS')).toBe('InProgress')
+    expect(mapRelayTaskStatusKind('AWAITING_VERIFICATION')).toBe('AwaitingVerification')
+    expect(mapRelayTaskStatusKind('DONE')).toBe('Done')
+    expect(mapRelayTaskStatusKind('CANCELLED')).toBe('Cancelled')
+    expect(() => mapRelayTaskStatusKind('%future added value')).toThrow()
   })
 })
 

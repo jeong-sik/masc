@@ -2539,9 +2539,9 @@ let test_p1_chat_transcript_render_parity () =
     true
     (not (String.equal txt_cf_top (render_dive_body m_cf_dn1)))
 
-(* A [user] row another Keeper wrote has a header row that is counted for
-   scrolling. *)
-let test_chat_peer_rows_are_counted_for_scrolling () =
+(* A [user] row another Keeper wrote carries that Keeper's name, and its
+   header row is counted for scrolling. *)
+let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
   let cols, rows = (80, 24) in
   let mk_k name : Wire_fleet.keeper_summary =
     {
@@ -2669,7 +2669,34 @@ let test_chat_peer_rows_are_counted_for_scrolling () =
   in
   Alcotest.(check bool) "one Down after Home moves the frame (no uncounted rows)"
     true
-    (not (String.equal txt_top (render_dive_body m_dn1)))
+    (not (String.equal txt_top (render_dive_body m_dn1)));
+  (* Who wrote a peer row is data the row carries. The names below are the
+     fixture's Keeper names and nothing else on this screen holds them, so a
+     peer row drawn as the operator's own would show neither. *)
+  Alcotest.(check bool) "the broadcast row carries its Keeper's name" true
+    (contains_sub ~needle:"leader-1" txt_top);
+  Alcotest.(check bool) "the direct row carries its Keeper's name" true
+    (contains_sub ~needle:"reviewer-2" txt_top);
+  let m_inline =
+    { m_home with fleet = Fleet_store.cycle_origin_mode m_home.fleet }
+  in
+  Alcotest.(check bool) "inline origin mode still carries the peer's name" true
+    (contains_sub ~needle:"leader-1" (render_dive_body m_inline));
+  (* [Keeper_dive.peer_label] decides the route part of that header: a direct
+     message is headed by its author alone, and a broadcast by the same author
+     with a route after it. *)
+  let label surface =
+    Keeper_dive.peer_label Say.Lang_en (Wire_fleet.Peer_keeper "leader-1")
+      (Some surface)
+  in
+  Alcotest.(check string) "a direct row is headed by its author alone"
+    "leader-1"
+    (label Wire_fleet.Surface_agent);
+  let broadcast_label = label Wire_fleet.Surface_broadcast in
+  Alcotest.(check bool) "a broadcast row is headed by its author and a route"
+    true
+    (String.starts_with ~prefix:"leader-1" broadcast_label
+    && not (String.equal broadcast_label "leader-1"))
 
 let test_agui_chat_failure_persistence_dedup () =
   let cols, rows = (120, 36) in
@@ -4491,8 +4518,9 @@ let () =
             `Quick test_p2_standard_viewport_keepers_split;
           Alcotest.test_case "P1 #1: Chat_transcript Home/Down render parity (narrow Markdown + JSON tool + dedup)"
             `Quick test_p1_chat_transcript_render_parity;
-          Alcotest.test_case "Chat rows from another Keeper are counted for scrolling"
-            `Quick test_chat_peer_rows_are_counted_for_scrolling;
+          Alcotest.test_case
+            "Chat rows from another Keeper carry their author and are counted for scrolling"
+            `Quick test_chat_peer_rows_carry_their_author_and_count_for_scrolling;
           Alcotest.test_case "Keeper_dive.peer_label sanitizes controls"
             `Quick test_keeper_dive_peer_label_sanitizes_controls;
           Alcotest.test_case "kept chat history rows draw what a fresh layout draws"

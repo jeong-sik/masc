@@ -126,18 +126,18 @@ export function MusicStudio({ installationId }: { installationId: string }) {
           ? `Music Studio 동반 프로그램(${latestCapability?.state === 'inactive' ? latestCapability.revision.slice(0, 12) : '설치됨'})은 준비되었으나 일치하는 Music Studio Lane이 실행 중이지 않습니다. Runtime → Add-ons에서 연결 상태와 리비전을 확인하세요.`
         : 'Music 애드온을 확인할 수 없습니다.'}
       ${available === 'inactive' && html`
-        <button type="button" onClick=${() => navigate(entityPath(ROUTE.runtimeAddons, installationId))}>
+        <button type="button" class="btn-ghost btn-compact" onClick=${() => navigate(entityPath(ROUTE.runtimeAddons, installationId))}>
           Add-on 설치 보기
         </button>
       `}
-      <button type="button" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
+      <button type="button" class="btn-ghost btn-compact" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
         다시 확인
       </button>
     </p>`}
     ${error &&
     html`<p role="alert">
       ${error}
-      <button type="button" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
+      <button type="button" class="btn-ghost btn-compact" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
         설치 다시 확인
       </button>
     </p>`}

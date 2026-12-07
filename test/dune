@@ -4273,7 +4273,7 @@
 (test
  (name test_keeper_ssh_preflight)
  (modules test_keeper_ssh_preflight)
- (libraries masc_test_deps exec_ssh_protocol))
+ (libraries masc_test_deps exec_ssh_protocol masc.build_version))
 
 (test
  (name test_keeper_ssh_integration)

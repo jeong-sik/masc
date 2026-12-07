@@ -55,6 +55,18 @@ let stub_main () =
     | "unreachable" ->
       write_all Unix.stderr "connection refused";
       exit 255
+    | "current" ->
+      (* This release's shim: its answer asks nothing of the operator, so
+         what the lane status says about it is reachability alone. *)
+      write_all Unix.stdout
+        (Exec_ssh_protocol.render_probe
+           { name = "masc-exec-shim"
+           ; version = Printf.sprintf "%d.0.0" Exec_ssh_protocol.protocol_version
+           ; capabilities = []
+           ; release = Some Build_version.current
+           ; boot_id = None
+           });
+      exit 0
     | "skew" ->
       (* One major past whatever this build speaks: the skew is the fact
          under test, not the number. (One behind is v2, which this build
@@ -159,6 +171,21 @@ let make_stub ~dir ~mode =
        (shell_quote mode));
   Unix.chmod script_path 0o755;
   script_path, count_path
+;;
+
+(* A stub that reads its mode from [mode_path] on every call, so one endpoint
+   can be down for one call and back for the next. *)
+let make_switchable_stub ~dir =
+  let mode_path = Filename.concat dir "endpoint.mode" in
+  let count_path = Filename.concat dir "switchable.count" in
+  let script_path = Filename.concat dir "switchable.ssh" in
+  write_file script_path
+    (Printf.sprintf "#!/bin/sh\nexec %s --preflight-stub %s \"$(cat %s)\" \"$@\"\n"
+       (shell_quote Sys.executable_name)
+       (shell_quote count_path)
+       (shell_quote mode_path));
+  Unix.chmod script_path 0o755;
+  script_path, mode_path
 ;;
 
 let endpoint : Exec_ssh_endpoint.t =
@@ -438,6 +465,55 @@ let test_refused_reader_is_asked_again_after_the_refusal_ttl () =
   check bool "asked the host again" true (invocation_count count_path > probes)
 ;;
 
+(* #52292: a probe that failed once is what the endpoint answered then. The
+   next Execute does not read it. Once the endpoint is back, that Execute's
+   preflight asks again, the call runs, and the lane status stops pointing at
+   the operator. The refusal TTL is one second, so the sleep stands for the
+   minutes between two autonomous turns. *)
+let test_a_failed_probe_does_not_hold_the_next_execute () =
+  with_eio @@ fun () ->
+  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "1" @@ fun () ->
+  let base_path = temp_dir () in
+  let ssh_bin, mode_path = make_switchable_stub ~dir:base_path in
+  let state = make_state ~base_path ~ssh_bin in
+  Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
+  (* What an Execute on an OpenSSH endpoint runs: the preflight
+     ([Keeper_sandbox_remote_lane.ready]), then the call. *)
+  let execute () =
+    match Keeper_sandbox_remote.check_preflight state with
+    | Error _ as refused -> refused
+    | Ok () ->
+      (match
+         Masc_exec.Sandbox_target.status_tuple
+           (Keeper_sandbox_remote.runner ~timeout_sec:5.0 state
+              ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
+              ~argv:[ "test"; "-d"; "." ] ~env:[||] ~cwd:None)
+       with
+       | Unix.WEXITED 0, _, _ -> Ok ()
+       | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, stderr -> Error stderr)
+  in
+  let member = Yojson.Safe.Util.member in
+  let lane_status () =
+    Keeper_tool_lane_status.json_of_report (Keeper_sandbox_remote.report state)
+  in
+  let probe_state status = member "state" (member "probe" status) in
+  write_file mode_path "unreachable";
+  check bool "an Execute while the endpoint is down is refused" true
+    (contains_prefix "remote_ssh_endpoint_unreachable:" (execute ()));
+  let down = lane_status () in
+  check bool "the lane status reads the failed probe" true
+    (probe_state down = `String "failed");
+  check bool "with guidance for it" true
+    (match member "operator_action" down with `String _ -> true | _ -> false);
+  write_file mode_path "current";
+  Unix.sleepf 1.2;
+  check (result unit string) "the next Execute asks again and runs" (Ok ()) (execute ());
+  let up = lane_status () in
+  check bool "its probe replaced the failure" true (probe_state up = `String "answered");
+  check bool "and the lane status asks nothing of the operator" true
+    (member "operator_action" up = `Null)
+;;
+
 let test_absent_github_login_is_not_a_blocker () =
   with_eio @@ fun () ->
   with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "0" @@ fun () ->
@@ -474,5 +550,7 @@ let () =
               test_reader_keeps_a_ready_pass_longer_than_a_writer
           ; test_case "refused reader is asked again after the refusal TTL" `Quick
               test_refused_reader_is_asked_again_after_the_refusal_ttl
+          ; test_case "a failed probe does not hold the next Execute" `Quick
+              test_a_failed_probe_does_not_hold_the_next_execute
           ] )
       ]

@@ -17,7 +17,7 @@ import { isWaitingUnavailable, startReasonLabel } from '../keepers/turn-context'
 import { listedOpenWork, turnDoing, TURN_RUNNING_PHRASE, type TurnDoing } from '../keepers/turn-doing'
 import { openActivityReachLabel } from '../keepers/turn-open-work'
 import type { KeeperRosterItem, KeeperWaitingHead } from '../keepers/types'
-import { modulesOf, type Rack, type RackModule } from '../runtime/addon-rack'
+import { modulesOf, type Rack, type RackLamp, type RackModule } from '../runtime/addon-rack'
 import {
   subscriptionPatches,
   subscriptionState,
@@ -28,6 +28,59 @@ import { isTerminalSchedule, scheduleKey, type ScheduleRow } from '../work/sched
 import type { GoalItem, TaskItem } from '../work/types'
 
 export type LaneActorKind = 'keeper' | 'external_agent' | 'unlisted_keeper' | 'unknown'
+
+export type ExternalAgentConnection = 'connected' | 'disconnected' | 'unknown'
+
+/** Closed sum distinguishing a hard/active fault blocking progress right now
+ *  from a prior turn/attempt failure while the current turn is actively progressing. */
+export type LaneKeeperFaultState = 'none' | 'active_fault' | 'recovering_turn'
+
+export interface LaneAddonToolLink {
+  readonly moduleId: string
+  readonly installationId: string | null
+  readonly moduleTitle: string
+  readonly toolNames: readonly string[]
+}
+
+export interface DisconnectedExternalSession {
+  readonly name: string
+  readonly tasks: readonly TaskItem[]
+  readonly activeTaskCount: number
+}
+
+export type AddonServiceRole =
+  | 'every_keeper_tools'
+  | 'one_keeper_tools'
+  | 'browser_host_tools'
+  | 'operator_tools'
+  | 'unknown_scope_tools'
+  | 'subscription_feed'
+  | 'keeper_observation'
+  | 'operator_observation'
+  | 'shared_observation'
+  | 'unknown_observation'
+
+export interface LaneAddonServiceItem {
+  readonly moduleId: string
+  readonly installationId: string | null
+  readonly title: string
+  readonly lamp: RackLamp
+  readonly live: boolean
+  readonly workerHidden: boolean
+  readonly toolsActive: boolean
+  readonly role: AddonServiceRole
+  readonly ownerKeeper: string | null
+  readonly exportedToolCount: number
+  readonly sampleTools: readonly string[]
+  readonly subscribedKeepers: readonly string[]
+  readonly subscriptionRunUnknown: boolean
+  readonly hasUnavailableSubscription: boolean
+  readonly unreadableSubscriberCount: number
+  readonly activeCallerKeepers: readonly string[]
+  readonly openAsks: number
+  readonly observationSeq: number | null
+  readonly issueReason: string | null
+}
 
 export type LaneFlowPulse = 'running' | 'blocked' | 'attention' | 'standby' | 'dormant'
 
@@ -54,10 +107,12 @@ export interface LaneModuleEdge {
 export interface LaneKeeperNode {
   readonly name: string
   readonly actorKind: LaneActorKind
+  readonly externalConnection: ExternalAgentConnection | null
   readonly group: string | null
   readonly roster: KeeperRosterItem | null
   readonly activeTurnDoing: TurnDoing | null
   readonly running: boolean
+  readonly faultState: LaneKeeperFaultState
   readonly failing: boolean
   readonly resting: boolean
   readonly offline: boolean
@@ -71,6 +126,7 @@ export interface LaneKeeperNode {
   readonly turnTaskId: string | null
   readonly turnTextTail: string | null
   readonly blockerText: string | null
+  readonly addonToolLinks: readonly LaneAddonToolLink[]
   readonly queuedHoldingCount: number
   readonly needsOperatorStart: boolean
   readonly waitingHeads: readonly KeeperWaitingHead[]
@@ -146,6 +202,7 @@ export interface SpotlightActor {
   readonly laneTitle: string
   readonly group: string | null
   readonly statusKind: SpotlightStatusKind
+  readonly faultState: LaneKeeperFaultState
   readonly statusLabel: string
   readonly tone: 'info' | 'bad' | 'warn' | 'ok'
   readonly startedAtMs: number | null
@@ -166,6 +223,8 @@ export interface WorkflowLanesSnapshot {
   readonly spotlight: readonly SpotlightActor[]
   readonly unassignedGoals: readonly GoalItem[]
   readonly idleKeepers: readonly KeeperRosterItem[]
+  readonly disconnectedSessions: readonly DisconnectedExternalSession[]
+  readonly addonServices: readonly LaneAddonServiceItem[]
   readonly summary: {
     readonly laneCount: number
     readonly activeFlowCount: number
@@ -175,6 +234,9 @@ export interface WorkflowLanesSnapshot {
     readonly pendingSignalCount: number
     readonly attentionGoalCount: number
     readonly hiddenAddonCount: number
+    readonly liveAddonCount: number
+    readonly refusedAddonCount: number
+    readonly disconnectedSessionTaskCount: number
   }
 }
 
@@ -184,6 +246,8 @@ export interface BuildWorkflowLanesInput {
   readonly subscriptions: SubscriptionConfig | null
   readonly keepers: readonly KeeperRosterItem[]
   readonly rosterKnown?: boolean
+  readonly goalsKnown?: boolean
+  readonly activeAgentNames?: ReadonlySet<string> | null
   readonly goals: readonly GoalItem[]
   readonly tasks: readonly TaskItem[]
 }
@@ -251,7 +315,31 @@ const SPOTLIGHT_ORDER: Readonly<Record<SpotlightStatusKind, number>> = {
   working: 5,
 }
 
-function collapseSingleLine(raw: string | null | undefined, maxLen = 140): string | null {
+// Closed allowlists mirroring OCaml wire encodings (`keeper_tool_surface_ops.ml:302-309`,
+// `keeper_execution_receipt.ml:49-58`, `keeper_status_bridge_blocker.ml:27-36`).
+// `Disp_unknown` ("unknown") and any unrecognized/future wire values fail closed to `active_fault`.
+const RECOVERABLE_KEEPER_FAILURE_CAUSES = new Set([
+  'turn',
+  'provider',
+  'operator_interrupt',
+])
+
+const RECOVERABLE_OPERATOR_DISPOSITIONS = new Set([
+  'pass',
+  'fail_open_next_runtime',
+  'retry_later',
+  'pass_next_model',
+  'user_cancelled',
+  'skipped',
+])
+
+const RECOVERABLE_RUNTIME_BLOCKER_CLASSES = new Set([
+  'turn_failures',
+  'provider_runtime_error',
+  'operator_interrupt',
+])
+
+export function collapseSingleLine(raw: string | null | undefined, maxLen = 140): string | null {
   if (typeof raw !== 'string') return null
   const normalized = raw.replace(/\s+/g, ' ').trim()
   if (normalized === '') return null
@@ -357,9 +445,47 @@ function extractBlockerText(roster: KeeperRosterItem): string | null {
   )
 }
 
-function summarizeKeeperTurn(roster: KeeperRosterItem | null, actorKind: LaneActorKind): {
+function extractActiveToolNames(roster: KeeperRosterItem | null): readonly string[] {
+  const preview = roster?.active_turn?.preview
+  if (!preview || preview.preparation !== null || preview.activity === 'failed' || preview.activity === 'preparing') {
+    return []
+  }
+  const names = new Set<string>()
+  for (const act of preview.open_activities ?? []) {
+    if (act.kind === 'tool') {
+      const trimmed = act.name.trim()
+      if (trimmed !== '') names.add(trimmed)
+    }
+  }
+  return [...names].sort((a, b) => a.localeCompare(b))
+}
+
+function isReadyAddonModule(mod: RackModule): boolean {
+  return mod.live && mod.lamp === 'on'
+}
+
+/** Mirrors `Lane_addon_runtime.serves_public_tools` + `can_read`: browser host services
+ *  never export tool names to Keepers; only ready `shared` or same-Keeper `keeper` workers do. */
+function moduleToolsReachKeeper(mod: RackModule, keeperName: string): boolean {
+  if (!isReadyAddonModule(mod) || mod.wiring === null || !mod.wiring.ok) return false
+  if (mod.wiring.value.browserService) return false
+  const vis = mod.wiring.value.visibility
+  if (vis === null) return false
+  return vis.kind === 'shared' || (vis.kind === 'keeper' && vis.keeper === keeperName)
+}
+
+function isKeeperPrivateModule(mod: RackModule): boolean {
+  return mod.wiring !== null && mod.wiring.ok && mod.wiring.value.visibility?.kind === 'keeper'
+}
+
+function summarizeKeeperTurn(
+  roster: KeeperRosterItem | null,
+  actorKind: LaneActorKind,
+  externalConnection: ExternalAgentConnection | null,
+): {
   readonly running: boolean
   readonly activeTurnDoing: TurnDoing | null
+  readonly faultState: LaneKeeperFaultState
   readonly failing: boolean
   readonly resting: boolean
   readonly offline: boolean
@@ -378,6 +504,7 @@ function summarizeKeeperTurn(roster: KeeperRosterItem | null, actorKind: LaneAct
     return {
       running: false,
       activeTurnDoing: null,
+      faultState: 'none',
       failing: false,
       resting: false,
       offline: false,
@@ -385,7 +512,10 @@ function summarizeKeeperTurn(roster: KeeperRosterItem | null, actorKind: LaneAct
       runtimeLabel: null,
       sandboxLabel: null,
       activeReachLabel: null,
-      whereSummary: actorKind === 'external_agent' ? ['외부 세션'] : [],
+      whereSummary:
+        actorKind === 'external_agent'
+          ? [externalConnection === 'disconnected' ? '외부 세션 · 미접속' : '외부 세션']
+          : [],
       activeTurnStartedAtMs: null,
       turnStartReasons: [],
       turnTaskId: null,
@@ -395,12 +525,30 @@ function summarizeKeeperTurn(roster: KeeperRosterItem | null, actorKind: LaneAct
   }
   const active = roster.active_turn
   const running = active !== null
+  const preview = active?.preview ?? null
   const activeTurnDoing = active === null
     ? null
-    : active.preview != null
-      ? turnDoing(active.preview)
+    : preview != null
+      ? turnDoing(preview)
       : { phrase: TURN_RUNNING_PHRASE, sinceUnix: null, tone: 'info' as const }
-  const failing = isKeeperHealthFailing(roster) || roster.failing_since != null
+  const hasPreviewPriorFailure =
+    running && preview !== null && typeof preview.last_failure === 'string' && preview.last_failure.trim() !== ''
+  const hasHealthFault = isKeeperHealthFailing(roster) || roster.failing_since != null || hasPreviewPriorFailure
+  const hasCurrentTurnFault = running && (activeTurnDoing?.tone === 'bad' || preview?.activity === 'failed')
+  const hasHardStructuralBlocker =
+    Boolean(roster.directory_issue)
+    || roster.status.trim().toLowerCase() === 'error'
+    || (roster.last_failure !== null && !RECOVERABLE_KEEPER_FAILURE_CAUSES.has(roster.last_failure.cause))
+    || (roster.operator_disposition != null && !RECOVERABLE_OPERATOR_DISPOSITIONS.has(roster.operator_disposition))
+    || roster.operator_disposition_reason === 'runtime_exhausted'
+    || (roster.runtime_blocker_class != null && !RECOVERABLE_RUNTIME_BLOCKER_CLASSES.has(roster.runtime_blocker_class))
+  const faultState: LaneKeeperFaultState =
+    !hasHealthFault && !hasCurrentTurnFault
+      ? 'none'
+      : running && preview !== null && !hasCurrentTurnFault && !hasHardStructuralBlocker
+        ? 'recovering_turn'
+        : 'active_fault'
+  const failing = faultState === 'active_fault'
   const resting = isKeeperPathResting(roster) && !running
   const offline = isKeeperOffline(roster)
   const paused = roster.paused
@@ -422,11 +570,12 @@ function summarizeKeeperTurn(roster: KeeperRosterItem | null, actorKind: LaneAct
   const turnStartReasons = [...new Set(rawReasons.map(startReasonLabel))]
   const turnTaskId = active?.preview?.work_context?.task_id ?? null
   const turnTextTail = running ? collapseSingleLine(active.preview?.text_tail, 140) : null
-  const blockerText = failing ? extractBlockerText(roster) : null
+  const blockerText = faultState !== 'none' ? extractBlockerText(roster) : null
 
   return {
     running,
     activeTurnDoing,
+    faultState,
     failing,
     resting,
     offline,
@@ -536,12 +685,16 @@ export type NonUrgentKeeperActivityKind =
   | 'waiting_error'
   | 'resting'
 
+function hasLiveActiveWork(k: LaneKeeperNode): boolean {
+  return k.activeTaskCount > 0 && k.externalConnection !== 'disconnected'
+}
+
 /** Single-priority classification for non-urgent Keeper rows, aligned with `SPOTLIGHT_ORDER`
  *  (`awaiting_verification > queued > working`) plus degraded observation (`waiting_error > resting`). */
 export function classifyNonUrgentKeeperActivity(k: LaneKeeperNode): NonUrgentKeeperActivityKind | null {
   if (k.awaitingVerificationCount > 0) return 'awaiting_verification'
   if (k.queuedHoldingCount > 0) return 'queued'
-  if (k.activeTaskCount > 0) return 'working'
+  if (hasLiveActiveWork(k)) return 'working'
   if (k.waitingUnavailable !== null) return 'waiting_error'
   if (k.resting) return 'resting'
   return null
@@ -551,13 +704,15 @@ function compareKeepersInLane(a: LaneKeeperNode, b: LaneKeeperNode): number {
   return (
     compareBoolDesc(a.running, b.running)
     || compareBoolDesc(a.failing, b.failing)
+    || compareBoolDesc(a.faultState === 'recovering_turn', b.faultState === 'recovering_turn')
     || compareBoolDesc(a.needsOperatorStart, b.needsOperatorStart)
     || compareBoolDesc(a.awaitingVerificationCount > 0, b.awaitingVerificationCount > 0)
     || compareBoolDesc(a.queuedHoldingCount > 0, b.queuedHoldingCount > 0)
-    || compareBoolDesc(a.activeTaskCount > 0, b.activeTaskCount > 0)
+    || compareBoolDesc(hasLiveActiveWork(a), hasLiveActiveWork(b))
     || compareBoolDesc(a.waitingUnavailable !== null, b.waitingUnavailable !== null)
     || compareBoolDesc(a.resting, b.resting)
     || compareBoolDesc(a.outboundDirectives.length > 0, b.outboundDirectives.length > 0)
+    || compareBoolDesc(a.externalConnection !== 'disconnected', b.externalConnection !== 'disconnected')
     || a.name.localeCompare(b.name)
   )
 }
@@ -589,7 +744,7 @@ function deriveFlowPulse(
     stageActivity.goalAttention
     || stageActivity.addonActive
     || stageActivity.triggerActive
-    || keepers.some((k) => k.queuedHoldingCount > 0 || k.activeTaskCount > 0 || k.resting)
+    || keepers.some((k) => k.queuedHoldingCount > 0 || hasLiveActiveWork(k) || k.resting)
   ) {
     return 'attention'
   }
@@ -663,7 +818,10 @@ export function matchesLaneQuery(card: WorkflowLaneCard, rawQuery: string): bool
       (m) =>
         m.id.toLowerCase().includes(q)
         || m.title.toLowerCase().includes(q)
-        || (m.installationId?.toLowerCase().includes(q) ?? false),
+        || (m.runId?.toLowerCase().includes(q) ?? false)
+        || (m.installationId?.toLowerCase().includes(q) ?? false)
+        || m.reasons.some((r) => r.toLowerCase().includes(q))
+        || (m.wiring !== null && m.wiring.ok && m.wiring.value.exportedTools.some((t) => t.toLowerCase().includes(q))),
     )
   ) {
     return true
@@ -696,8 +854,12 @@ function buildSpotlightActor(
 
   if (k.running) {
     statusKind = 'running'
-    statusLabel = k.failing ? '실행 중 · 오류' : '실행 중'
-    tone = k.failing || k.activeTurnDoing?.tone === 'bad' ? 'bad' : 'info'
+    statusLabel = k.failing
+      ? '실행 중 · 오류'
+      : k.faultState === 'recovering_turn'
+        ? '실행 중 · 재시도'
+        : '실행 중'
+    tone = k.failing ? 'bad' : 'info'
   } else if (k.failing) {
     statusKind = 'failing'
     statusLabel = '오류 · 차단'
@@ -798,6 +960,14 @@ function buildSpotlightActor(
   }
   if (k.running && k.failing && k.blockerText !== null && (whyText === null || !whyText.includes(k.blockerText))) {
     whyText = whyText === null ? k.blockerText : `${whyText} · ${k.blockerText}`
+  } else if (
+    k.running
+    && k.faultState === 'recovering_turn'
+    && k.blockerText !== null
+    && (whyText === null || !whyText.includes(k.blockerText))
+  ) {
+    const priorNote = `직전 실패: ${k.blockerText}`
+    whyText = whyText === null ? priorNote : `${whyText} · ${priorNote}`
   }
 
   const whereParts = [...k.whereSummary]
@@ -812,6 +982,7 @@ function buildSpotlightActor(
     laneTitle: card.title,
     group: k.group,
     statusKind,
+    faultState: k.faultState,
     statusLabel,
     tone,
     startedAtMs: k.activeTurnStartedAtMs,
@@ -827,6 +998,7 @@ function buildSpotlightActor(
 
 export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLanesSnapshot {
   const rosterKnown = input.rosterKnown ?? true
+  const goalsKnown = input.goalsKnown ?? true
   const ds = new DisjointSet()
   const activeSchedules = input.schedules.filter((row) => !isTerminalSchedule(row.status))
   const allModules = input.rack ? modulesOf(input.rack) : []
@@ -909,12 +1081,35 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   const crossKeeperPairKeys = new Set<string>()
   const crossKeeperDirectives: Array<{ readonly requester: string; readonly wakeTarget: string }> = []
 
-  // 1. Add-on modules & live/stopped intra-run lane_output cables.
+  // Count modules per runId so solo Keeper-private modules do not override card titles
+  // with `묶음 · <run>` or block Step 4.5 / Step 5 team grouping across distinct private runs.
+  const moduleCountByRun = new Map<string, number>()
+  for (const mod of modules) {
+    if (mod.runId !== null) {
+      moduleCountByRun.set(mod.runId, (moduleCountByRun.get(mod.runId) ?? 0) + 1)
+    }
+  }
+  const isSharedRunModule = (mod: RackModule): boolean =>
+    mod.runId !== null && (!isKeeperPrivateModule(mod) || (moduleCountByRun.get(mod.runId) ?? 0) > 1)
+
+  // 1. Add-on modules, Keeper-private ownership links, & live/stopped intra-run lane_output cables.
   for (const mod of modules) {
     const mKey = kModule(mod.id)
     ds.add(mKey)
-    if (mod.runId !== null) ds.union(mKey, kRun(mod.runId))
+    if (isSharedRunModule(mod) && mod.runId !== null) ds.union(mKey, kRun(mod.runId))
     if (mod.installationId !== null) ds.union(mKey, kInstall(mod.installationId))
+    const vis = mod.wiring !== null && mod.wiring.ok ? mod.wiring.value.visibility : null
+    if (vis !== null && vis.kind === 'keeper') {
+      const owner = vis.keeper.trim()
+      if (owner !== '') {
+        keeperTargetNames.add(owner)
+        if (rosterByName.has(owner) || !rosterKnown) {
+          participatingKeepers.add(owner)
+          ds.add(kKeeper(owner))
+          ds.union(mKey, kKeeper(owner))
+        }
+      }
+    }
   }
   for (const cable of keptLaneCables) {
     const toKey = kModule(cable.toModuleId)
@@ -985,15 +1180,49 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
 
   // 4. Open Tasks -> assigned Keeper (or external agent) and/or open Goal.
   // Exclude historical Done tasks and closed goals from bridging Keepers across lanes.
+  // When live connected agent names are observed via `GET /api/v1/agents`, separate
+  // disconnected external sessions atomically (never splitting one session across the
+  // main board and the dock) when none of their open tasks belong to an open/unknown Goal,
+  // await verification, or carry an unanswered rejection.
+  const activeAgentNames = input.activeAgentNames ?? null
+  const isDisconnectedExternalAssignee = (name: string): boolean =>
+    rosterKnown
+    && !rosterByName.has(name)
+    && !keeperTargetNames.has(name)
+    && activeAgentNames !== null
+    && !activeAgentNames.has(name)
+
+  const assigneesRequiringBoard = new Set<string>()
   for (const task of taskById.values()) {
     if (task.status === 'Done') continue
     const assignee = task.assignee?.trim() ?? ''
     if (assignee === '') continue
     const goal = task.goalId !== null ? goalById.get(task.goalId) ?? null : null
+    const mayHaveOpenGoal = task.goalId !== null && (!goalsKnown || (goal !== null && isGoalOpen(goal)))
+    const needsImmediateReview = task.status === 'AwaitingVerification' || task.unansweredRejection !== null
+    if (mayHaveOpenGoal || needsImmediateReview) {
+      assigneesRequiringBoard.add(assignee)
+    }
+  }
+
+  const disconnectedTasksBySession = new Map<string, TaskItem[]>()
+
+  for (const task of taskById.values()) {
+    if (task.status === 'Done') continue
+    const assignee = task.assignee?.trim() ?? ''
+    if (assignee === '') continue
+    const goal = task.goalId !== null ? goalById.get(task.goalId) ?? null : null
+    const hasOpenGoal = goal !== null && isGoalOpen(goal)
+    if (isDisconnectedExternalAssignee(assignee) && !assigneesRequiringBoard.has(assignee)) {
+      const list = disconnectedTasksBySession.get(assignee) ?? []
+      list.push(task)
+      disconnectedTasksBySession.set(assignee, list)
+      continue
+    }
     const tKey = kTask(task.id)
     participatingKeepers.add(assignee)
     ds.union(tKey, kKeeper(assignee))
-    if (goal !== null && isGoalOpen(goal)) {
+    if (hasOpenGoal && goal !== null) {
       linkedGoalIds.add(goal.id)
       ds.union(tKey, kGoal(goal.id))
     }
@@ -1066,7 +1295,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
           compRuns.add(node.slice(4))
         } else if (node.startsWith('mod:')) {
           const mod = moduleById.get(node.slice(4))
-          if (mod?.runId !== null && mod?.runId !== undefined) compRuns.add(mod.runId)
+          if (mod && isSharedRunModule(mod) && mod.runId !== null) compRuns.add(mod.runId)
         }
       }
       meta.set(root, { compGroups, compOpenGoals, compRuns, compHasHubParticipant })
@@ -1184,6 +1413,20 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     patchesByKeeper.set(patch.subscription.keeperName, list)
   }
 
+  const readyToolModules = modules.filter(
+    (m) => isReadyAddonModule(m) && m.wiring !== null && m.wiring.ok && m.wiring.value.exportedTools.length > 0,
+  )
+  const readyToolSetByModuleId = new Map<string, ReadonlySet<string>>(
+    readyToolModules.map((m) => [m.id, new Set(m.wiring !== null && m.wiring.ok ? m.wiring.value.exportedTools : [])]),
+  )
+  const activeCallerKeepersByModuleId = new Map<string, Set<string>>()
+
+  const resolveExternalConnection = (actorKind: LaneActorKind, name: string): ExternalAgentConnection | null => {
+    if (actorKind !== 'external_agent') return null
+    if (activeAgentNames === null) return 'unknown'
+    return activeAgentNames.has(name) ? 'connected' : 'disconnected'
+  }
+
   const lanes: WorkflowLaneCard[] = []
   for (const nodes of ds.groups().values()) {
     const schedules: ScheduleRow[] = []
@@ -1202,7 +1445,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
         const m = moduleById.get(node.slice(4))
         if (m) {
           groupModules.push(m)
-          if (m.runId !== null) runIds.add(m.runId)
+          if (isSharedRunModule(m) && m.runId !== null) runIds.add(m.runId)
         }
       } else if (node.startsWith('run:')) {
         runIds.add(node.slice(4))
@@ -1246,9 +1489,39 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
             : keeperTargetNames.has(name)
               ? 'unlisted_keeper'
               : 'external_agent'
+      const externalConnection = resolveExternalConnection(actorKind, name)
       const grp = roster ? keeperGroupName(roster.group) : null
       if (grp !== null) groupSet.add(grp)
-      const turn = summarizeKeeperTurn(roster, actorKind)
+      const turn = summarizeKeeperTurn(roster, actorKind, externalConnection)
+      const activeTools = actorKind === 'keeper' ? extractActiveToolNames(roster) : []
+      const addonToolLinks: LaneAddonToolLink[] = []
+      if (activeTools.length > 0) {
+        const matchedByModuleId = new Map<string, { readonly mod: RackModule; readonly tools: string[] }>()
+        for (const tool of activeTools) {
+          // Mirrors `Lane_addon_tool_export.isolate`: colliding tool names across 2+ ready modules
+          // reaching the same Keeper are withheld from all of them, so link only unique providers.
+          const providers = readyToolModules.filter(
+            (mod) => moduleToolsReachKeeper(mod, name) && (readyToolSetByModuleId.get(mod.id)?.has(tool) ?? false),
+          )
+          if (providers.length !== 1) continue
+          const mod = providers[0]!
+          const entry = matchedByModuleId.get(mod.id) ?? { mod, tools: [] }
+          entry.tools.push(tool)
+          matchedByModuleId.set(mod.id, entry)
+        }
+        for (const { mod, tools } of matchedByModuleId.values()) {
+          addonToolLinks.push({
+            moduleId: mod.id,
+            installationId: mod.installationId,
+            moduleTitle: mod.title,
+            toolNames: tools,
+          })
+          const callers = activeCallerKeepersByModuleId.get(mod.id) ?? new Set<string>()
+          callers.add(name)
+          activeCallerKeepersByModuleId.set(mod.id, callers)
+        }
+        addonToolLinks.sort((a, b) => a.moduleId.localeCompare(b.moduleId))
+      }
       const waiting = waitingByKeeper.get(name) ?? {
         queuedHoldingCount: 0,
         needsOperatorStart: false,
@@ -1269,10 +1542,12 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       return {
         name,
         actorKind,
+        externalConnection,
         group: grp,
         roster,
         activeTurnDoing: turn.activeTurnDoing,
         running: turn.running,
+        faultState: turn.faultState,
         failing: turn.failing,
         resting: turn.resting,
         offline: turn.offline,
@@ -1286,6 +1561,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
         turnTaskId: turn.turnTaskId,
         turnTextTail: turn.turnTextTail,
         blockerText: turn.blockerText,
+        addonToolLinks,
         queuedHoldingCount: waiting.queuedHoldingCount,
         needsOperatorStart: waiting.needsOperatorStart,
         waitingHeads: waiting.waitingHeads,
@@ -1406,6 +1682,8 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   spotlight.sort(
     (a, b) =>
       SPOTLIGHT_ORDER[a.statusKind] - SPOTLIGHT_ORDER[b.statusKind]
+      || compareBoolDesc(a.faultState === 'active_fault', b.faultState === 'active_fault')
+      || compareBoolDesc(a.faultState === 'recovering_turn', b.faultState === 'recovering_turn')
       || b.queuedHoldingCount - a.queuedHoldingCount
       || b.activeTaskCount - a.activeTaskCount
       || a.name.localeCompare(b.name),
@@ -1423,6 +1701,107 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     .filter((k) => !participatingKeepers.has(k.name))
     .sort((a, b) => a.name.localeCompare(b.name))
 
+  const disconnectedSessions: DisconnectedExternalSession[] = [...disconnectedTasksBySession.entries()]
+    .map(([name, sessionTasks]) => {
+      const sortedTasks = [...sessionTasks].sort(compareOpenTasks)
+      const activeTaskCount = sortedTasks.filter((t) => t.status === 'Claimed' || t.status === 'InProgress').length
+      return { name, tasks: sortedTasks, activeTaskCount }
+    })
+    .sort(
+      (a, b) =>
+        b.activeTaskCount - a.activeTaskCount
+        || b.tasks.length - a.tasks.length
+        || a.name.localeCompare(b.name),
+    )
+
+  const subSummaryByModuleId = new Map<
+    string,
+    {
+      readonly readable: Set<string>
+      readonly unreadable: Set<string>
+      runUnknown: boolean
+      hasUnavailable: boolean
+    }
+  >()
+  for (const patch of patches) {
+    if (patch.moduleId === null) continue
+    const summary = subSummaryByModuleId.get(patch.moduleId) ?? {
+      readable: new Set<string>(),
+      unreadable: new Set<string>(),
+      runUnknown: false,
+      hasUnavailable: false,
+    }
+    if (patch.keeperMayRead === false) {
+      summary.unreadable.add(patch.subscription.keeperName)
+    } else {
+      summary.readable.add(patch.subscription.keeperName)
+      if (patch.runUnknown) summary.runUnknown = true
+      if (subscriptionState(patch) === 'unavailable') summary.hasUnavailable = true
+    }
+    subSummaryByModuleId.set(patch.moduleId, summary)
+  }
+  const addonServices: LaneAddonServiceItem[] = modules
+    .map((mod): LaneAddonServiceItem => {
+      const wiring = mod.wiring !== null && mod.wiring.ok ? mod.wiring.value : null
+      const exportedTools = wiring?.exportedTools ?? []
+      const subInfo = subSummaryByModuleId.get(mod.id)
+      const subscribedKeepers = [...(subInfo?.readable ?? [])].sort((a, b) => a.localeCompare(b))
+      const unreadableSubscriberCount = subInfo?.unreadable.size ?? 0
+      const activeCallerKeepers = [...(activeCallerKeepersByModuleId.get(mod.id) ?? [])].sort((a, b) => a.localeCompare(b))
+      const vis = wiring?.visibility ?? null
+      const ownerKeeper = vis?.kind === 'keeper' ? vis.keeper : null
+      const toolsActive = isReadyAddonModule(mod)
+      let role: AddonServiceRole
+      if (wiring !== null && exportedTools.length > 0) {
+        if (wiring.browserService) role = 'browser_host_tools'
+        else if (vis === null) role = 'unknown_scope_tools'
+        else if (vis.kind === 'shared') role = 'every_keeper_tools'
+        else if (vis.kind === 'keeper') role = 'one_keeper_tools'
+        else role = 'operator_tools'
+      } else if (subscribedKeepers.length > 0) {
+        role = 'subscription_feed'
+      } else if (vis === null) {
+        role = 'unknown_observation'
+      } else if (vis.kind === 'keeper') {
+        role = 'keeper_observation'
+      } else if (vis.kind === 'operator') {
+        role = 'operator_observation'
+      } else {
+        role = 'shared_observation'
+      }
+      return {
+        moduleId: mod.id,
+        installationId: mod.installationId,
+        title: mod.title,
+        lamp: mod.lamp,
+        live: mod.live,
+        workerHidden: mod.workerHidden,
+        toolsActive,
+        role,
+        ownerKeeper,
+        exportedToolCount: exportedTools.length,
+        sampleTools: exportedTools.slice(0, 3),
+        subscribedKeepers,
+        subscriptionRunUnknown: subInfo?.runUnknown ?? false,
+        hasUnavailableSubscription: subInfo?.hasUnavailable ?? false,
+        unreadableSubscriberCount,
+        activeCallerKeepers,
+        openAsks: mod.openAsks,
+        observationSeq: mod.live ? (mod.instance?.observation_seq ?? null) : null,
+        issueReason: collapseSingleLine(mod.reasons[0], 96),
+      }
+    })
+    .sort(
+      (a, b) =>
+        compareBoolDesc(a.openAsks > 0, b.openAsks > 0)
+        || compareBoolDesc(a.lamp === 'trouble', b.lamp === 'trouble')
+        || compareBoolDesc(a.lamp === 'on', b.lamp === 'on')
+        || b.activeCallerKeepers.length - a.activeCallerKeepers.length
+        || b.exportedToolCount - a.exportedToolCount
+        || a.title.localeCompare(b.title)
+        || a.moduleId.localeCompare(b.moduleId),
+    )
+
   const runningKeeperCount = uniqueKeepers.filter((k) => k.active_turn !== null).length
   const pendingSignalCount =
     uniqueActiveSchedules.filter(isScheduleActiveNow).length
@@ -1432,12 +1811,17 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   const activeFlowCount = lanes.filter((card) => matchesLaneLens(card, 'active')).length
   const blockedCount = lanes.filter((card) => card.hasBlocker).length
   const attentionFlowCount = lanes.filter((card) => matchesLaneLens(card, 'blocked')).length
+  const liveAddonCount = addonServices.filter((s) => s.lamp === 'on').length
+  const refusedAddonCount = input.rack?.refusedFiles.length ?? 0
+  const disconnectedSessionTaskCount = disconnectedSessions.reduce((acc, s) => acc + s.tasks.length, 0)
 
   return {
     lanes,
     spotlight,
     unassignedGoals,
     idleKeepers,
+    disconnectedSessions,
+    addonServices,
     summary: {
       laneCount: lanes.length,
       activeFlowCount,
@@ -1447,6 +1831,9 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       pendingSignalCount,
       attentionGoalCount,
       hiddenAddonCount,
+      liveAddonCount,
+      refusedAddonCount,
+      disconnectedSessionTaskCount,
     },
   }
 }

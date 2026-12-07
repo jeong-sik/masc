@@ -250,6 +250,85 @@
   border-top: 1px dashed var(--line-1);
 }
 
+/* ── Add-on Services & Tool Links Strip ────────────────────────────── */
+
+.ln-addon-strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+}
+
+.ln-addon-strip-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.ln-addon-strip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.ln-addon-svc-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 10px;
+  max-width: 100%;
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-left: 3px solid var(--line-2);
+  border-radius: var(--radius-md);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.ln-addon-svc-chip:hover {
+  border-color: var(--line-2);
+}
+
+.ln-addon-svc-chip[data-tone="ok"] { border-left-color: var(--ok-fg); }
+.ln-addon-svc-chip[data-tone="info"] { border-left-color: var(--info-fg, var(--selection-border)); }
+.ln-addon-svc-chip[data-tone="err"] { border-left-color: var(--err-fg); }
+.ln-addon-svc-chip[data-tone="idle"] { border-left-color: var(--line-2); }
+
+.ln-addon-svc-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ln-addon-svc-title {
+  font-size: var(--fs-11);
+  font-weight: 700;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ln-addon-svc-meta {
+  font-size: var(--fs-10);
+  color: var(--fg-3);
+  max-width: min(42ch, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ── Filter Lens Bar & Search ───────────────────────────────────────── */
 
 .ln-filter-bar {
@@ -449,6 +528,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
+  min-width: 0;
   padding: 3px 8px;
   background: var(--bg-2);
   border: 1px solid var(--line-1);
@@ -481,6 +562,8 @@
   font-size: var(--fs-10);
   font-weight: 400;
   color: var(--fg-3);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* ── Connected Left-to-Right Swimlane Table ─────────────────────────── */
@@ -784,9 +867,11 @@
 
 .ln-actor-badges {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   flex: none;
+  max-width: 100%;
 }
 
 .ln-where-row,
@@ -812,12 +897,16 @@
 
 .ln-reason-chip {
   padding: 1px 6px;
+  max-width: 100%;
   border-radius: var(--radius-pill);
   border: 1px solid var(--info-border, var(--line-2));
   background: var(--info-soft, var(--bg-3));
   color: var(--info-fg, var(--fg-2));
   font-size: var(--fs-10);
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ln-reason-chip--link {
@@ -826,6 +915,10 @@
   line-height: inherit;
   font-size: var(--fs-10);
   font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ln-reason-chip--link:hover {
@@ -1207,6 +1300,20 @@
   color: var(--fg-1);
 }
 
+.ln-dock-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.ln-dock-hint {
+  margin: 0;
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
 .ln-dock-list {
   display: flex;
   flex-direction: column;
@@ -1245,6 +1352,23 @@
 
 .ln-dock-row .ln-wake-btn {
   flex: none;
+}
+
+.ln-dock-tasks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ln-dock-row .ln-dock-task-btn {
+  flex: 0 1 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ln-dialog-panel {

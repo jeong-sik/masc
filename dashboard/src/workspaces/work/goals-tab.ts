@@ -82,6 +82,7 @@ import { ROUTE, entityPath } from '../../routes/paths'
 import {
   goalListKey,
   goalTopics,
+  goalsAnswerHoldsList,
   goalsAnswerWithoutListError,
   goalsTabOperation,
   refreshGoalList,
@@ -427,12 +428,9 @@ const goalsTabGoalsQuery = graphql`
 
 /** The answer in the Relay store, as the list this tab shows. */
 function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError> {
+  if (!goalsAnswerHoldsList(answer)) return err(goalsAnswerWithoutListError(answer))
   try {
     switch (answer.__typename) {
-      case 'GoalStoreUnavailable':
-      case 'ApprovalQueueUnavailable':
-      case '%other':
-        return err(goalsAnswerWithoutListError(answer))
       case 'GoalTaskLinksUnavailable': {
         const goals = answer.goals.map((ref) =>
           mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
@@ -636,6 +634,9 @@ export function GoalsTab(props: GoalsTabProps) {
         if (!current || relayEnvironment.check(goalsTabOperation).status !== 'missing') return
       }
       await refreshGoalList('manual')
+      // A change can start a read that replaces this one before it answers.
+      // The reread has ended once no read is out.
+      while (current && resourceCache.isFetching(goalListKey)) await refreshGoalList('sse')
       if (current) setIncompleteStoreReread('ended')
     }
     void askAgain()

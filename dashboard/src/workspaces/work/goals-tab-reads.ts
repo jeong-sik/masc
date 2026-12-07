@@ -114,12 +114,24 @@ export function unreadableGoalsAnswer(code: string, message: string, cause?: unk
     : { kind: 'decode', status: 200, code, message, retryable: false, cause }
 }
 
-/** An answer that holds no Goal list: the server said why, or it is a member this build does not name. */
-export type GoalsAnswerWithoutList = Extract<
+/** An answer that holds a Goal list. */
+export type GoalsAnswerWithList = Extract<
   GoalsAnswer,
-  { readonly __typename: 'GoalStoreUnavailable' | 'ApprovalQueueUnavailable' | '%other' }
+  { readonly __typename: 'GoalsSnapshot' | 'GoalTaskLinksUnavailable' }
 >
+export type GoalsAnswerWithoutList = Exclude<GoalsAnswer, GoalsAnswerWithList>
 
+/**
+ * Whether the answer is one of the two members that hold a list. The name is
+ * tested as it arrives: the generated type calls a member this build's query
+ * does not name '%other', but at run time that member comes under its own
+ * name, so no `case` can name it and it is whatever is not one of these two.
+ */
+export function goalsAnswerHoldsList(answer: GoalsAnswer): answer is GoalsAnswerWithList {
+  return answer.__typename === 'GoalsSnapshot' || answer.__typename === 'GoalTaskLinksUnavailable'
+}
+
+/** Why an answer without a list has none. */
 export function goalsAnswerWithoutListError(answer: GoalsAnswerWithoutList): ApiError {
   switch (answer.__typename) {
     case 'GoalStoreUnavailable': {
@@ -128,7 +140,8 @@ export function goalsAnswerWithoutListError(answer: GoalsAnswerWithoutList): Api
     }
     case 'ApprovalQueueUnavailable':
       return unreadableGoalsAnswer('approval_queue_unavailable', `${answer.title}: ${answer.operatorDetail}`)
-    case '%other':
+    // A member this build does not know. Its run-time name is not '%other'.
+    default:
       return unreadableGoalsAnswer('invalid_goals_union', '응답에서 목표 목록을 확인할 수 없습니다.')
   }
 }
@@ -139,15 +152,7 @@ export function goalsAnswerWithoutListError(answer: GoalsAnswerWithoutList): Api
  * again where a current list would be kept for its TTL.
  */
 function recordGoalsAnswer(answer: GoalsAnswer, environment: Environment): Result<GoalsQueryAnswer, ApiError> {
-  switch (answer.__typename) {
-    case 'GoalStoreUnavailable':
-    case 'ApprovalQueueUnavailable':
-    case '%other':
-      return err(goalsAnswerWithoutListError(answer))
-    case 'GoalsSnapshot':
-    case 'GoalTaskLinksUnavailable':
-      return ok({ environment })
-  }
+  return goalsAnswerHoldsList(answer) ? ok({ environment }) : err(goalsAnswerWithoutListError(answer))
 }
 
 function prepareGoalsQuery(): PreparedGoalsQuery {

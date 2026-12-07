@@ -740,6 +740,8 @@ describe('workspaces/work', () => {
       })
       expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'failed' })
       expect(reads.goals).toBe(1)
+      // The tab itself is up, as it was before the reads moved out of it.
+      expect(container.querySelector('input[aria-label="목표 검색"]')).not.toBeNull()
 
       // Within the time a current list would be kept.
       render(null, { container })
@@ -747,6 +749,54 @@ describe('workspaces/work', () => {
       openTab()
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
       expect(reads.goals).toBe(2)
+    })
+
+    it('says so when the answer is a member this build does not know, and keeps a list it had', async () => {
+      // A newer server can answer with a member this bundle's query does not name.
+      const unknownMember = () => jsonResponse({ data: { goals: { __typename: 'GoalsMovedElsewhere' } } })
+      goalsReply = unknownMember
+      openTab()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="alert"]')?.textContent)
+          .toContain('목표 목록 조회 불가 · 응답에서 목표 목록을 확인할 수 없습니다.')
+      })
+      expect(container.querySelector('input[aria-label="목표 검색"]')).not.toBeNull()
+
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
+      pressReread()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+
+      goalsReply = unknownMember
+      pressReread()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="alert"]')?.textContent)
+          .toContain('목표 목록 조회 불가 · 마지막 조회 표시 중 · 응답에서 목표 목록을 확인할 수 없습니다.')
+      })
+      expect(container.textContent).toContain('Read once')
+    })
+
+    it('waits for the read of the reopening when the store was left without this tab\'s fields', async () => {
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      render(null, { container })
+
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' }), gqlGoal({ id: 'late', title: 'Came later' })])
+      commitLocalUpdate(getRelayEnvironment(), (store) => {
+        const list = store.getRoot().getLinkedRecord('goals')
+        if (list === null || list === undefined) throw new Error('the Goal list is not in the Relay store')
+        const partial = store.create(btoa('Goal:late'), 'Goal')
+        partial.setValue(btoa('Goal:late'), 'id')
+        partial.setValue('Came later', 'title')
+        list.setLinkedRecords([...(list.getLinkedRecords('goals') ?? []), partial], 'goals')
+      })
+      // Past the time an answer is kept, so reopening reads.
+      const closed = Date.now()
+      vi.spyOn(Date, 'now').mockReturnValue(closed + 60_000)
+      openTab()
+      await vi.waitFor(() => expect(container.querySelectorAll('.wk-goal-row')).toHaveLength(2))
+      // The read of the reopening answered the store. The tab made no read of its own.
+      expect(reads.goals).toBe(2)
+      expect(container.querySelector('[role="alert"]')).toBeNull()
     })
 
     it('reads nothing when a pointer crosses the link of the open tab', async () => {

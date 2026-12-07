@@ -48,8 +48,6 @@ val contains_newline : string -> bool
 val update_runtime_scalar_text :
   string -> key:string -> runtime_id:string option ->
   (string, Toml_line_editor.refusal) result
-val update_runtime_string_array_text :
-  string -> key:string -> values:string list -> (string, Toml_line_editor.refusal) result
 val table_path_under : string -> string -> string
 val lane_table_path : string -> string
 val validated_lane_id : string -> (string, string) result

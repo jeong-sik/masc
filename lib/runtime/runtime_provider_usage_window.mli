@@ -151,11 +151,6 @@ val source_of_string : string -> source option
 (** The source {!source_to_string} wrote this word for; [None] for any other
     word. *)
 
-val window_kind_of_minutes : Positive_minutes.t -> window_kind
-(** A positive window length stated in minutes: exactly 300 is {!Five_hour},
-    exactly 10080 is {!Seven_day}, any other positive length is
-    {!Duration_minutes}. *)
-
 val window_role_to_string : window_role -> string
 (** The wire word for a role: ["gates_model_calls"], ["counts_other_use"]
     or ["unclassified_limit"]. *)

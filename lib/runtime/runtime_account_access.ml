@@ -171,11 +171,6 @@ let claude_quota_scope (sealed : Runtime_official_account.claude_code sealed) =
     Runtime_quota_window.scope_of_claude_code_home (Some person.account_home)
 ;;
 
-let is_person_sealed = function
-  | Person_account _ -> true
-  | Captured _ -> false
-;;
-
 let person_provider_account_id = function
   | Person_account person -> Some person.provider_account_id
   | Captured _ -> None
@@ -1195,10 +1190,6 @@ let authorize_native_for_account (authorized : _ authorized) posture =
     | (Published _ | Test_operator _), (Runtime_native_tools.Native_read | Native_full) ->
       Error (Native_tools_reach_other_homes posture))
   else authorize_native_for Operator_call posture
-;;
-
-let authorize_native_for_host Shared_by_host posture =
-  authorize_native_for Operator_call posture
 ;;
 
 (* Request-blind fallback: fails closed in Multi_account for Native_read/full. *)

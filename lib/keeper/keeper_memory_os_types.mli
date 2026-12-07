@@ -6,7 +6,6 @@
     persistence codec, and tests share one source. *)
 val wire_field_claim : string
 val wire_field_category : string
-val wire_field_memory_id : string
 val wire_field_reason : string
 val wire_field_origin : string
 val wire_field_basis : string
@@ -17,30 +16,6 @@ val wire_field_derivations : string
     again. *)
 val wire_field_first_seen : string
 val wire_field_last_seen : string
-
-(** On a librarian claim: the short id of the dropped memory this claim
-    continues. *)
-val wire_field_supersedes : string
-val wire_field_absorbs : string
-
-(** A new claim's [evidence]: the observations of the librarian's own input it
-    relied on. *)
-val wire_field_evidence : string
-
-val wire_evidence_conversation : string
-val wire_evidence_tools : string
-val wire_evidence_counterpart : string
-val wire_evidence_task_contexts : string
-
-(** Fields of the [evidence] object, all required. *)
-val wire_evidence_fields : string list
-
-(** Claim-object fields accepted from the librarian and rendered in retry
-    prompts. *)
-val wire_librarian_claim_fields : string list
-
-(** Dropped-statement object fields accepted from the librarian. *)
-val wire_librarian_dropped_fields : string list
 
 (** {1 Decode rejections}
 
@@ -159,15 +134,6 @@ val wire_json_field
   -> (string * Yojson.Safe.t) list
   -> (Yojson.Safe.t, wire_error) result
 
-(** The librarian's explicit reason for dropping one existing memory.
-    [memory_id] names a fact in the current snapshot; [reason] is one
-    non-empty sentence. Statements ride the journal line of the commit
-    they explain; the snapshot codec never stores them. *)
-type dropped_statement =
-  { memory_id : string
-  ; reason : string
-  }
-
 (** A current memory a new claim now says: [absorbed] leaves the snapshot and
     its removal is recorded in the commit log ({!Librarian_log}); [into] is the
     new claim's identity. No reason: the new claim is the reason. *)
@@ -198,13 +164,6 @@ val evidence
   -> task_contexts:bool
   -> evidence
 
-(** A claim that relied on no observation of the input. *)
-val no_evidence : evidence
-
-(** Everything either side cites: two claims with the same text are one
-    memory, so the merged claim relied on both. *)
-val union_evidence : evidence -> evidence -> evidence
-
 (** A new claim that continues a retired memory, both by exact memory id:
     [superseded] leaves the snapshot and [superseded_by] carries it on. The
     commit records it as a revision link in its journal row. *)
@@ -212,16 +171,6 @@ type revision =
   { superseded : string
   ; superseded_by : string
   }
-
-val dropped_statement_to_json : dropped_statement -> Yojson.Safe.t
-
-(** Inverse of {!dropped_statement_to_json}. Field-exact: an object carrying
-    anything besides [memory_id] and [reason] is rejected rather than being
-    read past, so a journal line written by a build with a wider statement
-    shape does not decode as this one. *)
-val dropped_statement_of_json
-  :  Yojson.Safe.t
-  -> (dropped_statement, wire_error) result
 
 (** Validated category name, constructed by {!category_of_string}. *)
 type category_name = private string
@@ -323,8 +272,6 @@ val board_ref_of_ids
 
 val wire_field_board : string
 val wire_field_post_id : string
-val wire_field_board_post_id : string
-val wire_field_board_comment_id : string
 
 val basis_to_json : basis -> Yojson.Safe.t
 

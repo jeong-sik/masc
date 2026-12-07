@@ -291,8 +291,6 @@ let kind_of_minutes minutes =
   else Duration_minutes minutes
 ;;
 
-let window_kind_of_minutes = kind_of_minutes
-
 let codex_window_kind ~slot = function
   | Some minutes -> kind_of_minutes minutes
   | None -> Provider_label slot

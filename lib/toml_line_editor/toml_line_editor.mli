@@ -14,9 +14,6 @@ val render_key : string -> string
 val scalar_line : key:string -> value:string -> string
 (** Render [key = "value"]. *)
 
-val string_array_line : key:string -> values:string list -> string
-(** Render [key = ["a", "b"]] on one line. *)
-
 val split_lines : string -> string list * bool
 (** Split content into lines and whether it ended with a trailing newline. *)
 

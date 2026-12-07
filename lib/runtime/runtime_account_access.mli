@@ -183,9 +183,6 @@ val keeper_access_environment : unit -> keeper_access_environment
     Returns [false] before publication. *)
 val is_person_home : string -> bool
 
-(** Whether [sealed] was built for a person's account ({!seal_person}). *)
-val is_person_sealed : _ sealed -> bool
-
 (** The provider account id of a person's sealed client context, or [None]
     for a single-user/captured seal. *)
 val person_provider_account_id : _ sealed -> Authz_types.Provider_account_id.t option
@@ -592,13 +589,6 @@ val authorize_native_for
     accounts check {!Runtime_account_home_layout.persons_remain}. *)
 val authorize_native_for_account
   :  _ authorized
-  -> Runtime_native_tools.posture
-  -> (unit, native_refusal) result
-
-(** Native-tool decision for a host-only CLI client (such as Antigravity):
-    checks {!Runtime_account_home_layout.persons_remain}. *)
-val authorize_native_for_host
-  :  host_account
   -> Runtime_native_tools.posture
   -> (unit, native_refusal) result
 

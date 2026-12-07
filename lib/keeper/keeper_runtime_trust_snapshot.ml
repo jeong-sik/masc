@@ -841,17 +841,11 @@ let read_approval_audit (config : Workspace.config) ~n keeper_name =
   Keeper_approval.Audit.read_recent ~base_path:config.base_path ~keeper_name ~n ()
 ;;
 
-let read_summary ~profile_snapshot ~(config : Workspace.config) ~meta =
+let summary_observation ~(config : Workspace.config) ~meta =
   let read_pending = pending_approval_projection_with_reader ~base_path:config.base_path
       ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace in
   summary_observation_inner ~read_pending ~read_approval_audit:(read_approval_audit config ~n:1)
-    ~profile_snapshot ~config ~meta
-;;
-
-let summary_observation ~config ~meta = read_summary ~profile_snapshot:None ~config ~meta
-
-let summary_observation_with_profile_snapshot ~profile_snapshot ~config ~meta =
-  read_summary ~profile_snapshot:(Some profile_snapshot) ~config ~meta
+    ~profile_snapshot:None ~config ~meta
 ;;
 
 let fleet_readers ~read_policy ~profile_snapshot ~(config : Workspace.config) =
@@ -870,15 +864,7 @@ let fleet_readers ~read_policy ~profile_snapshot ~(config : Workspace.config) =
     ~profile_snapshot:(Some profile_snapshot) ~config, attention
 ;;
 
-let fleet_summary_reader ~profile_snapshot ~config =
-  fst (fleet_readers ~read_policy:Current ~profile_snapshot ~config)
-;;
-
 let summary_json ~config ~meta = (summary_observation ~config ~meta).json
-;;
-
-let summary_json_with_profile_snapshot ~profile_snapshot ~config ~meta =
-  (summary_observation_with_profile_snapshot ~profile_snapshot ~config ~meta).json
 ;;
 
 let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows

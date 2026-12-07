@@ -1136,11 +1136,6 @@ let with_pending_locked_for_owner owner f =
       Result.map f read)
 ;;
 
-let with_pending_locked_result ~base_path ~keeper_name f =
-  Result.bind (resolve_owner ~base_path ~keeper_name) (fun owner ->
-    with_pending_locked_for_owner owner f)
-;;
-
 let load_result ~base_path ~keeper_name =
   load_with_projection ~projection:State.pending ~base_path ~keeper_name
 ;;

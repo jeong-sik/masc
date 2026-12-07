@@ -333,11 +333,6 @@ let observed_image_prompt ~driver ~cli_path =
     Hashtbl.find_opt observed_image_prompt_tbl (driver, String.trim cli_path))
 ;;
 
-let clear_observed_capabilities_for_tests () =
-  Stdlib.Mutex.protect observed_image_prompt_mu (fun () ->
-    Hashtbl.clear observed_image_prompt_tbl)
-;;
-
 type stream_event =
   | Text_delta of
       { text : string
@@ -1754,24 +1749,6 @@ let should_allow_tool_call
     (match identity with
      | Native_tool { kind; _ } -> is_read_only_tool_kind kind
      | Mcp_tool _ | Managed_mcp_schema_read _ | Host_session_tool _ -> false)
-;;
-
-let is_masc_mcp_tool ~driver ~mcp_server_name ~allowed_tool_names ~title ~kind =
-  let wire =
-    { tool_call_id = ""
-    ; title = trim_nonempty_opt (Some title)
-    ; name = None
-    ; kind
-    ; meta_server_name = None
-    ; meta_tool_name = None
-    ; raw_input = None
-    ; locations = []
-    }
-  in
-  let identity = classify_tool_call ~driver ~mcp_server_name wire in
-  should_allow_tool_call
-    ~policy:(Allow_masc_mcp_only { mcp_server_name; allowed_tool_names })
-    identity
 ;;
 
 let should_allow_permission ~driver ~policy ~title ~kind =

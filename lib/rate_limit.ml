@@ -284,4 +284,32 @@ module For_testing = struct
 
   let stored_agent_global_bucket ~key =
     stored_bucket (Eio.Lazy.force agent_global) ~key
+
+  let global () = Eio.Lazy.force global
+  let agent_global () = Eio.Lazy.force agent_global
+
+  (* The same steps [check] takes for one call made at [at]: a missing bucket
+     starts full at [at], the refill is [refilled_tokens], and a grant takes
+     one token. *)
+  let tokens_after_one_check limiter ~before ~at =
+    let start : bucket =
+      match before with
+      | Some { tokens; last_update } -> { tokens; last_update }
+      | None -> { tokens = float_of_int limiter.burst; last_update = at }
+    in
+    let refilled = refilled_tokens limiter start ~now:at in
+    Float.max 0.0 (if refilled >= 1.0 then refilled -. 1.0 else refilled)
+
+  let checked_exactly_once limiter ~key ~before =
+    match stored_bucket limiter ~key with
+    | None -> false
+    | Some after ->
+        let moved =
+          match before with
+          | None -> true
+          | Some b -> after.last_update > b.last_update
+        in
+        moved
+        && Float.equal after.tokens
+             (tokens_after_one_check limiter ~before ~at:after.last_update)
 end

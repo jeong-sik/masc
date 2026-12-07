@@ -1193,19 +1193,25 @@ let test_tool_observation_does_not_consume_operation_quota () =
          "/operation" (on_state "operation") in
   let key = match Rate_limit.agent_key_of_token_or_name ~token:worker_token () with
     | Some key -> key | None -> fail "worker has no quota key" in
-  let before = Rate_limit.remaining_agent_global ~key in
+  (* [remaining] adds the refill since the last write (20 tokens/s), so two
+     readings can differ with no charge. The stored bucket changes only when
+     [check] runs, so it is compared instead. *)
+  let limiter = Rate_limit.For_testing.agent_global () in
+  let stored key = Rate_limit.For_testing.stored_bucket limiter ~key in
+  let before = stored key in
   check int "first observation authorized" 200 (dispatch ~headers:worker_hdrs routes "/observation").status;
   check int "second observation authorized" 200 (dispatch ~headers:worker_hdrs routes "/observation").status;
-  check int "observations leave the operation bucket alone" before (Rate_limit.remaining_agent_global ~key);
+  check bool "observations leave the operation bucket alone" true (stored key = before);
   check int "operation authorized" 200 (dispatch ~headers:worker_hdrs routes "/operation").status;
-  check int "ordinary tool still consumes an operation" (before - 1) (Rate_limit.remaining_agent_global ~key);
+  check bool "ordinary tool still consumes an operation" true
+    (Rate_limit.For_testing.checked_exactly_once limiter ~key ~before);
   let admin_key = match Rate_limit.agent_key_of_token_or_name ~token:admin_token () with
     | Some key -> key | None -> fail "admin PAT has no quota key" in
-  let admin_before = Rate_limit.remaining_agent_global ~key:admin_key in
+  let admin_before = stored admin_key in
   check int "non-read method authorized" 200
     (dispatch ~method_:"POST" ~headers:admin_pat_hdrs routes "/observation").status;
-  check int "non-read method remains metered" (admin_before - 1)
-    (Rate_limit.remaining_agent_global ~key:admin_key)
+  check bool "non-read method remains metered" true
+    (Rate_limit.For_testing.checked_exactly_once limiter ~key:admin_key ~before:admin_before)
 ;;
 
 (* Exercise the production subpath dispatcher. Invalid cursors/identities stop

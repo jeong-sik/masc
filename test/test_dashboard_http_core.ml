@@ -4561,19 +4561,21 @@ let test_tools_routes_serve_prepared_http_representations () =
         check bool (protocol ^ " exact Keeper does not receive default snapshot decoration") false
           (String_util.contains_substring body "final-decoration"))
         [ "H1", tools_h1_wire_response ?body:None ~router; "H2", tools_h2_wire_response ~handler:h2_handler ];
-      (* Start from fresh address keys: a previously used bucket may refill during
-         the request, so comparing consecutive reads of it is timing-dependent. *)
+      (* [remaining] adds the refill since the last write, so even a fresh key
+         can read full again after one charge. Compare the stored bucket, which
+         only [check] writes. *)
       let check_first_h2_charge label headers target expected_status =
         let client_addr = `Unix (Filename.basename config.base_path ^ "-" ^ label) in
         let gateway = Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy in
         let handler h2_reqd = gateway
           ~stream_end:(stream_end_of ~sw ~clock:(Eio.Stdenv.clock env) h2_reqd) client_addr h2_reqd in
         let rl_key = Masc.Rate_limit.key_of_sockaddr client_addr in
-        let before = Masc.Rate_limit.remaining_global ~key:rl_key in
+        let limiter = Masc.Rate_limit.For_testing.global () in
+        let before = Masc.Rate_limit.For_testing.stored_bucket limiter ~key:rl_key in
         let status, _, _ = tools_h2_wire_response ~handler ~headers target in
         check int (label ^ " response") expected_status status;
-        check int (label ^ " charges exactly one client token") (before - 1)
-          (Masc.Rate_limit.remaining_global ~key:rl_key)
+        check bool (label ^ " charges exactly one client token") true
+          (Masc.Rate_limit.For_testing.checked_exactly_once limiter ~key:rl_key ~before)
       in
       check_first_h2_charge "observation" request_headers path 200;
       check_first_h2_charge "origin-refusal"

@@ -335,19 +335,26 @@ let test_the_ingress_counts_a_health_request_only_when_it_carries_a_credential (
   let key = Masc.Rate_limit.key_of_sockaddr limited_client in
   let full = Masc.Rate_limit.burst_of_config () in
   let left () = Masc.Rate_limit.remaining_global ~key in
+  (* [remaining] adds the refill since the last write, so it can read full
+     again soon after a charge. Whether a request was counted is read from the
+     stored bucket, which only [check] writes. *)
+  let limiter = Masc.Rate_limit.For_testing.global () in
+  let stored () = Masc.Rate_limit.For_testing.stored_bucket limiter ~key in
   let bearer = [ "authorization", "Bearer x" ] in
   Alcotest.(check int) "nothing has been counted for this client" full (left ());
+  let before = stored () in
   List.iter
     (fun (name, headers, path) ->
        Alcotest.(check int) (name ^ " is answered") 200 (ask ~headers path);
-       Alcotest.(check int) (name ^ " is not counted") full (left ()))
+       Alcotest.(check bool) (name ^ " is not counted") true (stored () = before))
     [ "the health route without a credential", [], Server_health_paths.health
     ; "liveness with a bearer", bearer, Server_health_paths.liveness
     ; "readiness with a bearer", bearer, Server_health_paths.readiness
     ];
   Alcotest.(check int) "the health route with a bearer is answered" 200
     (ask ~headers:bearer Server_health_paths.health);
-  Alcotest.(check int) "and takes one token" (full - 1) (left ());
+  Alcotest.(check bool) "and takes one token" true
+    (Masc.Rate_limit.For_testing.checked_exactly_once limiter ~key ~before);
   (* An empty bucket gains a token every few milliseconds, so a round empties
      it and asks at once; one round in which the ask arrives before the next
      token is enough. A request the limit leaves out is answered in every

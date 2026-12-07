@@ -105,4 +105,22 @@ module For_testing : sig
 
   val stored_agent_global_bucket : key:string -> stored_bucket option
   (** [stored_bucket] for the per-agent global limiter. *)
+
+  val global : unit -> t
+  (** The per-client-address limiter behind [check_global]. *)
+
+  val agent_global : unit -> t
+  (** The per-agent limiter behind [check_agent_global]. *)
+
+  val tokens_after_one_check :
+    t -> before:stored_bucket option -> at:float -> float
+  (** The tokens [check] stores when it runs once at [at] on a bucket that
+      was [before] ([None]: no bucket yet). *)
+
+  val checked_exactly_once :
+    t -> key:string -> before:stored_bucket option -> bool
+  (** [true] when the stored bucket for [key] is what one [check] after
+      [before] writes. Unlike two [remaining] readings, this does not depend on
+      how much refills between the reads. Two checks are told apart only while
+      the first one leaves the bucket below burst at the second. *)
 end

@@ -7,7 +7,7 @@ updated: 2026-12-07
 author: claude
 supersedes: []
 superseded_by: null
-related: []
+related: ["a-patch-cable-connects-named-jacks-across-modules", "lane-patch-feedback"]
 ---
 
 # RFC: Add-on 관측이 실패하면 입력 선마다 받은 것을 남기고, 원인은 binding 의 입력 하나로 가리킨다
@@ -159,6 +159,14 @@ val observation_failure :
   - `bound` 에 든 선은 「패키지가 원인으로 지목한 선」으로 그린다. `unbound` 와 `Unreadable_claim` 은 선이 없으니 모듈 글에 적는다.
 - `joinOf` 가 정하는 선의 `state` 는 그대로 둔다(`addon-rack.ts:330-347`). 「이을 수 있나」와 「실패 때 무엇을 받았나」는 다른 사실이다.
 
+### 4.5 패치베이 RFC 와의 관계
+
+`RFC-a-patch-cable-connects-named-jacks-across-modules` 가 Add-on 을 `addon:<run_id>/<installation_id>` 모듈로, 입력을 이름 있는 `In` 잭으로 일반화하고, 대시보드 `Lanes` 패치베이를 Stage 5 에서 GraphQL `Query.patchbay` 로 그린다. 새 API 는 REST 가 아니라 GraphQL 로만 낸다(그 RFC §7.4).
+
+- 기록(1단계 OCaml)은 그 RFC 와 겹치지 않는다. 실패 기록은 소비자 모듈 자신의 `lifecycle` 에 남고, 패치 파일이나 케이블 정의를 바꾸지 않는다.
+- 투영(1단계 대시보드)은 그 RFC 의 Stage 5 보다 먼저 오면 지금의 instance 목록 응답(REST)에 기대게 된다. 그 RFC 가 REST 를 늘리지 않기로 정했으므로, 대시보드 단계는 `Query.patchbay` 가 생긴 뒤 그 케이블 상태에 `atFailure` 를 싣는 쪽으로 옮긴다(제안). 그 전에는 1단계 OCaml 의 로그 측정만 한다.
+- 이름: binding 의 `source_id` 가 그 RFC 에서 Add-on `In` 잭 이름이 되면, `bound` 는 잭 이름 목록에서 찾는다. 찾는 규칙(§4.3, 정해진 목록에서 식별자 찾기)은 그대로다.
+
 ## 5. 되면 안 되는 것
 
 - Gate 가 아니다. `inflow` 나 `claim` 때문에 attach·관측·action 을 거절하지 않는다.
@@ -180,7 +188,7 @@ val observation_failure :
 | 기록 | `failed m e (Worker_failed message)`(`lane_addon_runtime.ml:1796-1798`), `failed`(`:942-947`) | `Observation_failed`, 로그 한 줄(1단계) |
 | 저장·다시 읽기 | `lifecycle` JSON(`lane_addon_runtime.ml:526-529`), `failure_to_json`·`failure_of_json`(`lane_addon_lifecycle.ml:171-234`), `lifecycle_of_fields`(`lane_addon_runtime.ml:490-492`, 읽는 곳 `:3049`, `:3358`) | 새 `kind`, 읽을 때 `bound` 확인(1단계) |
 | 소비(서버) | `Lifecycle.project`(`lane_addon_lifecycle.ml:282-287`), `status_coverage`(`lane_addon_runtime.ml:777-789`) | 그대로. `detail` 글이 지금 글과 같다 |
-| 소비(대시보드) | `types.ts:636-665`, `moduleOf`·`cablesOf`(`addon-rack.ts:283-368`) | `lifecycle` 읽기, 입력 선마다 `atFailure`(1단계 둘째 PR) |
+| 소비(대시보드) | `types.ts:636-665`, `moduleOf`·`cablesOf`(`addon-rack.ts:283-368`) | `lifecycle` 읽기, 입력 선마다 `atFailure`(1단계 둘째 PR, §4.5 에 따라 `Query.patchbay` 뒤) |
 | 부르는 곳 | instance 목록 응답(`lane_addon_runtime.ml:623-640`) → `rackOf`(`addon-rack.ts:370-416`) | 진입점 그대로 |
 
 ## 7. 다른 길

@@ -1714,12 +1714,16 @@ candidates = ["safe.model"]
       }
       if (url === '/api/v1/dashboard/tools') return jsonResponse({ tools: [] })
       if (url === '/api/v1/gate/keepers') return jsonResponse({ keepers: [] })
-      if (url === '/api/v1/dashboard/keeper-groups') {
+      if (url.startsWith('/graphql?query=') && url.includes('operationName=DashboardShellGroupsQuery')) {
         return jsonResponse({
-          configured_keeper_names: ['e-masc-the-leader', 'sangsu', 'code-reviewer-sister'],
-          groups: [
-            { group: 'core', keeper_count: 2, keepers: ['e-masc-the-leader', 'sangsu'] },
-          ],
+          data: {
+            keeperGroups: {
+              configuredKeeperNames: ['e-masc-the-leader', 'sangsu', 'code-reviewer-sister'],
+              groups: [
+                { name: 'core', keepers: ['e-masc-the-leader', 'sangsu'] },
+              ],
+            },
+          },
         })
       }
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools')) {

@@ -2,6 +2,7 @@ import { html } from '../../lib/html'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   KeeperGroupBar,
@@ -48,10 +49,15 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function isKeeperGroupsGraphqlUrl(url: string): boolean {
+  return url.startsWith('/graphql?query=') && url.includes('operationName=DashboardShellGroupsQuery')
+}
+
 describe('KeeperGroupBar', () => {
   beforeEach(() => {
     window.localStorage.clear()
     resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
     groupBarCollapsed.value = false
     collapsedGroupNames.value = []
     authSession.value = makeSignedInSession({ role: 'admin' })
@@ -92,12 +98,19 @@ describe('KeeperGroupBar', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (url === '/api/v1/dashboard/keeper-groups') {
-          return jsonResponse({ configured_keeper_names: ['configured-only', 'sangsu', 'dreamer'], groups: [
-            { group: 'General', keeper_count: 1, keepers: ['configured-only'] },
-            { group: 'ops', keeper_count: 1, keepers: ['sangsu'] },
-            { group: null, keeper_count: 1, keepers: ['dreamer'] },
-          ] })
+        if (isKeeperGroupsGraphqlUrl(url)) {
+          return jsonResponse({
+            data: {
+              keeperGroups: {
+                configuredKeeperNames: ['configured-only', 'sangsu', 'dreamer'],
+                groups: [
+                  { name: 'General', keepers: ['configured-only'] },
+                  { name: 'ops', keepers: ['sangsu'] },
+                  { name: null, keepers: ['dreamer'] },
+                ],
+              },
+            },
+          })
         }
         if (url.includes('/api/v1/config/schema')) {
           return jsonResponse({
@@ -198,11 +211,20 @@ describe('KeeperGroupBar', () => {
   })
 
   it('refreshes configured-only members while the Shell still shows its previous snapshot', async () => {
-    let groups = [{ group: 'old', keeper_count: 1, keepers: ['deleted'] }]
-    const staleShell = groups
+    let groups: ReadonlyArray<{ readonly name: string | null; readonly keepers: readonly string[] }> = [
+      { name: 'old', keepers: ['deleted'] },
+    ]
+    const staleShell = [{ group: 'old', keeper_count: 1, keepers: ['deleted'] }]
     const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-      String(input) === '/api/v1/dashboard/keeper-groups'
-        ? jsonResponse({ configured_keeper_names: groups.flatMap((group) => group.keepers), groups })
+      isKeeperGroupsGraphqlUrl(String(input))
+        ? jsonResponse({
+            data: {
+              keeperGroups: {
+                configuredKeeperNames: groups.flatMap((group) => group.keepers),
+                groups,
+              },
+            },
+          })
         : jsonResponse({ groups: staleShell }))
     vi.stubGlobal('fetch', fetchMock)
     const renderBar = (groupsRevision: number) => html`
@@ -216,14 +238,13 @@ describe('KeeperGroupBar', () => {
     `
     const view = render(renderBar(0))
     await view.findByTestId('kgb-group-old')
-    groups = [{ group: 'current', keeper_count: 1, keepers: ['new'] }]
+    groups = [{ name: 'current', keepers: ['new'] }]
     view.rerender(renderBar(1))
     await view.findByTestId('kgb-group-current')
     expect(view.queryByTestId('kgb-group-old')).toBeNull()
-    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
-      '/api/v1/dashboard/keeper-groups',
-      '/api/v1/dashboard/keeper-groups',
-    ])
+    const calledUrls = fetchMock.mock.calls.map(([input]) => String(input))
+    expect(calledUrls).toHaveLength(2)
+    expect(calledUrls.every(isKeeperGroupsGraphqlUrl)).toBe(true)
   })
 
   it('aborts group assignment without sending patch when schema fetch fails and surfaces group load errors', async () => {
@@ -232,7 +253,7 @@ describe('KeeperGroupBar', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url === '/api/v1/dashboard/keeper-groups') {
+        if (isKeeperGroupsGraphqlUrl(url)) {
           return jsonResponse({ error: 'group inventory unavailable' }, 503)
         }
         if (url.includes('/api/v1/config/schema')) {
@@ -274,7 +295,10 @@ describe('KeeperGroupBar', () => {
   })
 
   it('hides group assignment for Admin when activeKeeper is a Person Keeper (D4)', () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ groups: [] })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ data: { keeperGroups: { groups: [], configuredKeeperNames: [] } } })),
+    )
     const personKeeper = makeKeeper({
       name: 'alice-personal',
       group: null,

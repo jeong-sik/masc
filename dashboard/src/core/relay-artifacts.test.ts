@@ -5,6 +5,7 @@ import { buildSchema } from 'graphql'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readInlineData } from 'relay-runtime'
 import { readCacheMode } from '../api/core'
+import { fetchConfiguredKeeperGroups } from '../api/dashboard-shell-groups'
 import { GoalSourceUnavailableError } from '../api/dashboard-goals'
 import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
 import {
@@ -55,6 +56,8 @@ describe('Relay schema, artifacts, and transport contract', () => {
     expect(schema.getQueryType()?.name).toBe('Query')
     expect(schema.getType('PlanningResult')).toBeDefined()
     expect(schema.getType('GoalStoreUnavailable')).toBeDefined()
+    expect(schema.getType('KeeperGroup')).toBeDefined()
+    expect(schema.getType('KeeperGroupsSnapshot')).toBeDefined()
     expect(schema.getType('Node')).toBeDefined()
 
     const bin = resolve(dashboardRoot, 'node_modules/.bin/relay-compiler')
@@ -141,6 +144,47 @@ describe('Relay schema, artifacts, and transport contract', () => {
     expect(calls[0]?.url).toContain('/graphql?query=')
     expect(calls[0]?.cache).toBe('no-cache')
     expect(calls[1]?.ifNoneMatch).toBe('W/"relay-etag-1"')
+  })
+
+  it('fetches keeperGroups via Relay GET /graphql preserving nullable group names and unreadable keeper names', async () => {
+    const calls: Array<{ url: string; method: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        calls.push({ url, method: init?.method ?? 'GET' })
+        return jsonResponse({
+          data: {
+            keeperGroups: {
+              groups: [
+                { name: 'General', keepers: ['k-general'] },
+                { name: 'alpha', keepers: ['k-a1', 'k-a2'] },
+                { name: 'ungrouped', keepers: ['k-literal'] },
+                { name: null, keepers: ['k-none'] },
+              ],
+              configuredKeeperNames: ['k-a1', 'k-a2', 'k-general', 'k-literal', 'k-none', 'unreadable'],
+            },
+          },
+        })
+      }),
+    )
+
+    const res = await fetchConfiguredKeeperGroups()
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.value).toEqual({
+      groups: [
+        { group: 'General', keeper_count: 1, keepers: ['k-general'] },
+        { group: 'alpha', keeper_count: 2, keepers: ['k-a1', 'k-a2'] },
+        { group: 'ungrouped', keeper_count: 1, keepers: ['k-literal'] },
+        { group: null, keeper_count: 1, keepers: ['k-none'] },
+      ],
+      configuredKeeperNames: ['k-a1', 'k-a2', 'k-general', 'k-literal', 'k-none', 'unreadable'],
+    })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.method).toBe('GET')
+    expect(calls[0]?.url).toContain('/graphql?query=')
+    expect(calls[0]?.url).toContain('operationName=DashboardShellGroupsQuery')
   })
 
   it('decodes GoalStoreUnavailable union cleanly into GoalSourceUnavailableError', async () => {

@@ -1607,11 +1607,6 @@ trigger_policy = "mention_or_thread"
 [slack]
 trigger_policy = "mention_or_thread"
 
-# Board 글 닫기·다시 열기: 작성자 외에 이 목록의 Keeper도 도구를 쓸 수 있다.
-# 운영자는 별도 Dashboard 관리자 권한으로 처리한다. 빈 배열은 moderator를 끈다.
-[board]
-moderators = ["e-masc-the-leader"]
-
 # 운영자 Keeper 의 기록을 Admin 세션 말고 누가 읽는지 정한다. 채팅, 추론, 도구 인자와
 # 결과, raw trace 가 든다.
 # "admins": Admin 세션만 읽는다.

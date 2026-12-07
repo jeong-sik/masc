@@ -1,7 +1,7 @@
 name = "masc_board_reopen"
 description = """
-Reopen a Board post you authored or moderate.
-Operators use the dashboard. No-op when already open.
+Reopen a Board post you authored.
+No-op when already open.
 """
 
 defer_loading = true
@@ -18,4 +18,4 @@ description = "ID of the post to reopen"
 [[params]]
 name = "reopened_by"
 type = "string"
-description = "Caller identity, filled automatically. Must be the author or a configured Board moderator."
+description = "Caller identity, filled automatically. Must be the author."

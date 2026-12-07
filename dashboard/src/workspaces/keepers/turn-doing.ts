@@ -42,7 +42,7 @@ function preparationDoing(preparation: KeeperTurnPreparation): TurnDoing {
 // a turn that still prepares has opened nothing yet: neither says what
 // happens now. The TUI leaves the same two out (`fleet_store.ml`
 // `open_work_of_preview`).
-function listedOpenWork(preview: KeeperActiveTurnPreview): OpenWorkLead | null {
+export function listedOpenWork(preview: KeeperActiveTurnPreview): OpenWorkLead | null {
   if (preview.preparation !== null) return null
   switch (preview.activity) {
     case 'failed':

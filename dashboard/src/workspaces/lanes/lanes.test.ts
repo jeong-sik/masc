@@ -12,7 +12,7 @@ import { decodeSubscriptionConfig, SUBSCRIPTIONS_PATH } from '../runtime/addon-s
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/types'
 import type { ScheduleRow } from '../work/schedule-observation'
 import type { GoalItem, TaskItem } from '../work/types'
-import { buildWorkflowLanes } from './lanes-model'
+import { buildWorkflowLanes, matchesLaneLens, shortRuntimeLabel } from './lanes-model'
 import { WorkflowsTab } from './workflows-tab'
 
 const AUTH_METHODS = { google: false, github: false, local_operator: true } as const
@@ -270,6 +270,322 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(snap.unassignedGoals.map((g) => g.id)).toEqual(['g-unassigned'])
     expect(snap.idleKeepers.map((k) => k.name)).toEqual(['idle-keeper'])
     expect(snap.summary.attentionGoalCount).toBe(1)
+  })
+
+  it('joins cross-Keeper directives and goalless team groups without collapsing distinct Goals, hides wired detached corpses, and orders Spotlight', () => {
+    expect(shortRuntimeLabel('zai.glm-5_a1b2c3d4')).toBe('glm-5')
+    expect(shortRuntimeLabel('openai.gpt-5.4')).toBe('gpt-5.4')
+    expect(shortRuntimeLabel('claude-3.5-sonnet')).toBe('claude-3.5-sonnet')
+    expect(shortRuntimeLabel('unassigned')).toBeNull()
+
+    const detachedBase: LaneAddonInstanceRow = {
+      instance_id: 'old-probe-1',
+      addon_id: 'probe',
+      title: 'Old Detached Probe',
+      revision: 'r1',
+      incarnation: 'i1',
+      run_id: 'probe-run',
+      runtime_presence: 'live',
+      phase: { kind: 'detached' },
+      observation_seq: 1,
+      rows_count: 0,
+      action_schema: null,
+      configuration: { id: 'old-probe-up', source_path: '/cfg/old.toml', revision: 'r1' },
+      binding: { sources: [] },
+      visibility: { kind: 'shared' },
+      package: {
+        outputs: { out: {} },
+        exported_tools: [],
+        contributions: ['observe'],
+        refresh_policy: 'every_hint',
+        model_access: 'disabled',
+      },
+    }
+    const detachedConsumer: LaneAddonInstanceRow = {
+      ...detachedBase,
+      instance_id: 'old-probe-2',
+      title: 'Old Detached Consumer',
+      configuration: null,
+      binding: {
+        sources: [{ kind: 'lane_output', source_id: 'up', installation_id: 'old-probe-up', selection: 'latest_completed' }],
+      },
+    }
+    // `rackOf` already excludes undeclared `retained` rows; `buildWorkflowLanes` excludes
+    // undeclared `live` records in `detached` phase even when wired to each other.
+    const rack = rackOf(
+      {
+        configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] },
+        instances: [
+          detachedBase,
+          detachedConsumer,
+          { ...detachedBase, instance_id: 'old-probe-retained', runtime_presence: 'retained' },
+        ],
+        rows: [],
+        coverage: [],
+      },
+      [],
+    )
+
+    const directive: ScheduleRow = {
+      ...makeSchedule('s-dir', {
+        kind: 'keeper',
+        keeper: 'wkbl-growth',
+        message: 'check metrics',
+        title: '성장 지표 점검 지령',
+        urgency: null,
+        delivery: null,
+        watch: null,
+      }),
+      requestedBy: 'wkbl-web-leader',
+      requestedByKind: 'automated_actor',
+    }
+    const humanCollision: ScheduleRow = {
+      ...makeSchedule('s-human', {
+        kind: 'keeper',
+        keeper: 'solo-a',
+        message: 'manual ping',
+        title: '운영자 예약',
+        urgency: null,
+        delivery: null,
+        watch: null,
+      }),
+      requestedBy: 'wkbl-idle',
+      requestedByKind: 'human_operator',
+    }
+
+    const snap = buildWorkflowLanes({
+      rack,
+      subscriptions: null,
+      schedules: [directive, humanCollision],
+      keepers: [
+        makeKeeper('wkbl-web-leader', { group: 'wkbl', runtime_id: 'anthropic.claude-sonnet-4_1234abcd' }),
+        makeKeeper('wkbl-growth', {
+          group: 'wkbl',
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 1000,
+            preview: {
+              status_text: '실행 중',
+              activity: 'tool',
+              open_activities: [{
+                kind: 'tool',
+                tool_use_id: 'tu-1',
+                name: 'bash',
+                stage: 'executing',
+                started_at_unix: 1000,
+                since_unix: 1000,
+                cohort: null,
+                reach: 'sandbox',
+              }],
+              preparation: null,
+              work_context: { task_id: 'task-4436', start_reasons: ['scheduled_automation_due'] },
+              text_tail: 'checking\n  funnel',
+              last_tool: 'bash',
+              last_failure: null,
+              updated_at_unix: 1005,
+              revision: 1,
+            },
+          },
+        }),
+        makeKeeper('wkbl-front', { group: 'wkbl' }),
+        makeKeeper('wkbl-idle', { group: 'wkbl' }),
+        makeKeeper('solo-a'),
+        makeKeeper('broken-keeper', { health: 'failing', runtime_blocker_summary: 'provider auth expired' }),
+        makeKeeper('offline-queued', {
+          keepalive_running: false,
+          health: 'offline',
+          phase: 'offline',
+          waiting_summary: {
+            state: 'waiting',
+            count: 2,
+            state_holding_count: 2,
+            primary_reason: '예약 작업 도래',
+            due_at: null,
+            heads: [
+              { source: 'schedule', what: '미래 예약', next_action: 'wait_until_due', due_at: null },
+              { source: 'schedule', what: '일일 점검 도래', next_action: 'operator_start_keeper', due_at: null },
+            ],
+          },
+        }),
+      ],
+      goals: [],
+      tasks: [
+        makeTask('task-4436', '퍼널 지표 분석', 'InProgress', 'wkbl-growth', null),
+        makeTask('task-4437', '랜딩 QA', 'Claimed', 'wkbl-front', null),
+        makeTask('task-ext-1', '외부 PR 리뷰', 'InProgress', 'claude-069f6a65', null),
+      ],
+    })
+
+    // Both wired live-detached corpses are excluded (retained corpse already filtered by rackOf).
+    expect(snap.summary.hiddenAddonCount).toBe(2)
+    expect(snap.lanes.some((l) => l.title.includes('probe'))).toBe(false)
+
+    // Human operator matching a Keeper name does not create a cross-Keeper directive or wake wkbl-idle.
+    const soloLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'solo-a'))!
+    expect(soloLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBeNull()
+
+    const wkblLane = snap.lanes.find((l) => l.groups.includes('wkbl'))!
+    expect(wkblLane.title).toBe('wkbl 팀 흐름')
+    expect(wkblLane.keepers.map((k) => k.name)).toEqual(['wkbl-growth', 'wkbl-front', 'wkbl-web-leader'])
+    const growthNode = wkblLane.keepers.find((k) => k.name === 'wkbl-growth')!
+    const leaderNode = wkblLane.keepers.find((k) => k.name === 'wkbl-web-leader')!
+    expect(growthNode.inboundSchedules[0]?.directedByKeeper).toBe('wkbl-web-leader')
+    expect(growthNode.activeReachLabel).toBe('샌드박스')
+    expect(growthNode.turnStartReasons).toEqual(['예약 작업 도래'])
+    expect(growthNode.turnTextTail).toBe('checking funnel')
+    expect(leaderNode.outboundDirectives[0]?.toKeeper).toBe('wkbl-growth')
+
+    // Idle teammate stays idle; failing & queued Keepers do not disappear into idleKeepers.
+    expect(snap.idleKeepers.map((k) => k.name)).toEqual(['wkbl-idle'])
+
+    // External coding session is classified accurately.
+    const extLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'claude-069f6a65'))!
+    expect(extLane.keepers[0]!.actorKind).toBe('external_agent')
+
+    // Spotlight priority: running -> failing -> needs_start -> working (alpha tie-break).
+    expect(snap.spotlight.map((s) => [s.name, s.statusKind])).toEqual([
+      ['wkbl-growth', 'running'],
+      ['broken-keeper', 'failing'],
+      ['offline-queued', 'needs_start'],
+      ['claude-069f6a65', 'working'],
+      ['wkbl-front', 'working'],
+    ])
+    // Non-wait_until_due waiting head is prioritized first.
+    const offlineLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'offline-queued'))!
+    expect(offlineLane.keepers[0]!.waitingHeads[0]?.next_action).toBe('operator_start_keeper')
+  })
+
+  it('tracks hasBlocker on running+failing lanes, keeps distinct team Goals separate, honors rosterKnown, and handles waiting_summary edge cases', () => {
+    const snap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [
+        makeSchedule('s-unlisted', {
+          kind: 'keeper',
+          keeper: 'ghost-keeper',
+          message: 'ping',
+          title: '유령 예약',
+          urgency: null,
+          delivery: null,
+          watch: null,
+        }),
+      ],
+      keepers: [
+        makeKeeper('team-a', {
+          group: 'alpha',
+          health: 'failing',
+          runtime_blocker_summary: 'rate limit reached',
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '실패한 시도',
+              activity: 'failed',
+              open_activities: [{
+                kind: 'tool',
+                tool_use_id: 'stale-1',
+                name: 'curl',
+                stage: 'executing',
+                started_at_unix: 190,
+                since_unix: 190,
+                cohort: null,
+                reach: 'network',
+              }],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: 'curl',
+              last_failure: 'http 429',
+              updated_at_unix: 201,
+              revision: 2,
+            },
+          },
+        }),
+        makeKeeper('team-b', { group: 'alpha' }),
+        makeKeeper('idle-omitted-holding', {
+          waiting_summary: {
+            state: 'idle',
+            count: 3,
+            primary_reason: '미래 예약',
+            due_at: null,
+            heads: [{ source: 'schedule', what: '미래 예약', next_action: 'wait_until_due', due_at: null }],
+          },
+        }),
+        makeKeeper('idle-zero-holding', {
+          waiting_summary: {
+            state: 'idle',
+            count: 1,
+            state_holding_count: 0,
+            primary_reason: '미래 예약',
+            due_at: null,
+            heads: [{ source: 'schedule', what: '미래 예약', next_action: 'wait_until_due', due_at: null }],
+          },
+        }),
+        makeKeeper('queued-no-heads', {
+          waiting_summary: {
+            state: 'waiting',
+            count: 2,
+            state_holding_count: 2,
+            primary_reason: null,
+            due_at: null,
+            heads: [],
+          },
+        }),
+      ],
+      goals: [
+        makeGoal('g-a', '목표 A', 'Executing'),
+        makeGoal('g-b', '목표 B', 'Executing'),
+      ],
+      tasks: [
+        makeTask('t-a', '작업 A', 'InProgress', 'team-a', 'g-a'),
+        makeTask('t-b', '작업 B', 'InProgress', 'team-b', 'g-b'),
+      ],
+    })
+
+    // Same-group teammates on distinct open Goals stay in separate Goal cards.
+    const laneA = snap.lanes.find((l) => l.id === 'lane:goal:g-a')!
+    const laneB = snap.lanes.find((l) => l.id === 'lane:goal:g-b')!
+    expect(laneA.keepers.map((k) => k.name)).toEqual(['team-a'])
+    expect(laneB.keepers.map((k) => k.name)).toEqual(['team-b'])
+    expect(laneA.groups).toEqual(['alpha'])
+    expect(laneB.groups).toEqual(['alpha'])
+
+    // Running + failing lane keeps running pulse, sets hasBlocker, matches blocked lens,
+    // drops stale open_activities reach on `failed` preview, and surfaces unified status/blocker.
+    expect(laneA.flowPulse).toBe('running')
+    expect(laneA.hasBlocker).toBe(true)
+    expect(matchesLaneLens(laneA, 'blocked')).toBe(true)
+    expect(snap.summary.blockedCount).toBe(1)
+    expect(snap.summary.attentionFlowCount).toBe(2) // laneA (hasBlocker) + queued-no-heads (queuedHoldingCount > 0)
+    expect(laneA.keepers[0]!.activeReachLabel).toBeNull()
+    const spotA = snap.spotlight.find((s) => s.name === 'team-a')!
+    expect(spotA.statusLabel).toBe('실행 중 · 오류')
+    expect(spotA.tone).toBe('bad')
+    expect(spotA.whyText).toContain('rate limit reached')
+
+    // Idle Keepers with omitted or 0 holding count + wait_until_due heads stay in idleKeepers.
+    expect(snap.idleKeepers.map((k) => k.name)).toEqual(['idle-omitted-holding', 'idle-zero-holding'])
+
+    // Queued Keeper with empty heads is still tracked.
+    const qLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'queued-no-heads'))!
+    expect(qLane.keepers[0]!.queuedHoldingCount).toBe(2)
+    expect(qLane.keepers[0]!.waitingHeads).toEqual([])
+
+    // Unlisted schedule target is distinguished from external coding agent.
+    const ghostLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'ghost-keeper'))!
+    expect(ghostLane.keepers[0]!.actorKind).toBe('unlisted_keeper')
+
+    // When roster is not yet loaded (`rosterKnown: false`), assignees are `unknown`, never `external_agent`.
+    const unknownSnap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: [],
+      rosterKnown: false,
+      goals: [],
+      tasks: [makeTask('t-load', '로딩 중 작업', 'InProgress', 'real-keeper', null)],
+    })
+    expect(unknownSnap.lanes[0]!.keepers[0]!.actorKind).toBe('unknown')
   })
 })
 
@@ -608,5 +924,349 @@ describe('WorkflowsTab DOM integration', () => {
       expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('Goal 목록:')
       expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('goals.json')
     })
+  })
+
+  it('renders Live Spotlight, external agent chip, task links, and filters by lens and search without portrait fetches', async () => {
+    const requestedUrls: string[] = []
+    const onNavigate = vi.fn()
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      requestedUrls.push(url)
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) {
+        return planningResponse({
+          __typename: 'PlanningSnapshot',
+          goals: [jsonGoal('g-live', '실시간 API 점검', 'EXECUTING')],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [
+            {
+              id: 'task-101',
+              title: 'API 계약 점검',
+              status: 'InProgress',
+              priority: 1,
+              assignee: 'researcher',
+              goal_id: 'g-live',
+            },
+            {
+              id: 'task-202',
+              title: 'PR 리뷰 반영',
+              status: 'InProgress',
+              priority: 2,
+              assignee: 'claude-069f6a65',
+              goal_id: null,
+            },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({
+          status: 'ok',
+          schedule_store_known: true,
+          requests: [
+            {
+              schedule_id: 'sched-standby',
+              schedule_instance_id: 'sched-standby-1',
+              status: 'scheduled',
+              due_at_iso: '2026-12-08T00:00:00.000Z',
+              next_due_at_iso: '2026-12-08T00:00:00.000Z',
+              recurrence_kind: 'daily',
+              recurrence: { kind: 'daily', hour: 9, minute: 0, second: 0, timezone: 'Asia/Seoul' },
+              payload: {
+                kind: 'masc.keeper_wake',
+                body: { keeper_name: 'standby-bot', title: '아침 점검', message: 'ping' },
+              },
+              payload_keeper_name: 'standby-bot',
+            },
+          ],
+          total_count: 1,
+          truncated: false,
+          next_cursor: null,
+          keeper_targets: ['standby-bot'],
+          counts: { active: 1, due: 0, delivered: 0, terminal_without_success: 0 },
+        })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [
+            {
+              name: 'researcher',
+              status: 'active',
+              phase: 'ready',
+              health: 'ok',
+              paused: false,
+              keepalive_running: true,
+              activation_mode: 'always',
+              runtime_id: 'anthropic.claude-sonnet-4_deadbeef',
+              meta: { sandbox_profile: 'docker' },
+            },
+            {
+              name: 'offline-bot',
+              status: 'offline',
+              phase: 'offline',
+              health: 'offline',
+              paused: false,
+              keepalive_running: false,
+              activation_mode: 'always',
+              runtime_id: 'zai.glm-5_11223344',
+            },
+            {
+              name: 'standby-bot',
+              status: 'active',
+              phase: 'ready',
+              health: 'ok',
+              paused: false,
+              keepalive_running: true,
+              activation_mode: 'always',
+              runtime_id: 'openai.gpt-5.4',
+            },
+          ],
+        })
+      }
+      if (url.includes('/turns')) {
+        return jsonResponse({
+          keepers: [
+            {
+              name: 'researcher',
+              status: 'ok',
+              active_turn: {
+                lane: 'main',
+                turn_id: 'turn-101',
+                started_at_unix: 100,
+                preview: {
+                  revision: 1,
+                  status_text: 'bash 실행 중',
+                  activity: 'tool',
+                  updated_at_unix: 101,
+                  preparation: null,
+                  work_context: { task_id: 'task-101', start_reasons: ['mention_pending'] },
+                  text_tail: 'diffs verified',
+                  open_activities: [{
+                    kind: 'tool',
+                    tool_use_id: 't1',
+                    name: 'bash',
+                    stage: 'executing',
+                    started_at_unix: 100,
+                    since_unix: 100,
+                    cohort: null,
+                    reach: 'sandbox',
+                  }],
+                },
+              },
+            },
+            {
+              name: 'offline-bot',
+              status: 'ok',
+              active_turn: null,
+              waiting: {
+                state: 'waiting',
+                waiting_count: 2,
+                state_holding_count: 2,
+                due_at: null,
+                waiting_heads: [
+                  { source: 'schedule', what: '일일 점검 도래', next_action: 'operator_start_keeper', due_at: null },
+                ],
+              },
+            },
+          ],
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate, onInspect: vi.fn() }), { container })
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-live-spotlight"]')).not.toBeNull()
+    })
+
+    // Zero portrait fetches triggered by KeeperBadge sigil variant.
+    expect(requestedUrls.some((u) => u.includes('portrait.png'))).toBe(false)
+
+    // Spotlight renders running Keeper, offline queued Keeper, and external coding agent.
+    const spotlight = container.querySelector('[data-testid="lanes-live-spotlight"]')!
+    expect(spotlight.querySelector('[data-testid="lanes-spotlight-card-researcher"]')?.textContent).toContain('claude-sonnet-4')
+    expect(spotlight.querySelector('[data-testid="lanes-spotlight-card-researcher"]')?.textContent).toContain('샌드박스')
+    expect(spotlight.querySelector('[data-testid="lanes-spotlight-card-researcher"]')?.textContent).toContain('sandbox:docker')
+    expect(spotlight.querySelector('[data-testid="lanes-spotlight-card-researcher"]')?.textContent).toContain('멘션 도착')
+    expect(spotlight.querySelector('[data-testid="lanes-spotlight-card-researcher"]')?.textContent).toContain('task-101')
+    expect(spotlight.querySelector('[data-testid="lanes-spotlight-card-offline-bot"]')?.textContent).toContain('기동 필요')
+    expect(spotlight.querySelector('[data-testid="lanes-spotlight-card-claude-069f6a65"]')?.textContent).toContain('외부 에이전트')
+
+    // External agent is never labeled 미등록; clicking its task navigates to ROUTE.workTasks.
+    const extNode = container.querySelector('[data-testid="lane-keeper-claude-069f6a65"]')!
+    expect(extNode.textContent).toContain('외부 에이전트')
+    expect(extNode.textContent).not.toContain('미등록')
+
+    const extTaskBtn = container.querySelector('[data-testid="lane-task-task-202"]') as HTMLButtonElement
+    expect(extTaskBtn.textContent).toContain('PR 리뷰 반영')
+    fireEvent.click(extTaskBtn)
+    expect(onNavigate).toHaveBeenCalledWith('/work/tasks/task-202')
+
+    // Default `active` lens hides standby-bot.
+    expect(container.querySelector('[data-testid="lane-keeper-standby-bot"]')).toBeNull()
+
+    // `blocked` lens focuses on offline-bot (needs operator start).
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-lens-blocked"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lane-keeper-offline-bot"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-claude-069f6a65"]')).toBeNull()
+
+    // `all` lens reveals standby-bot.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-lens-all"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lane-keeper-standby-bot"]')).not.toBeNull()
+
+    // Search filters by Task ID and shows empty filter card when nothing matches.
+    const search = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
+    await act(async () => {
+      fireEvent.change(search, { target: { value: 'task-202' } })
+    })
+    expect(container.querySelectorAll('[data-testid="lane-workflow-card"]')).toHaveLength(1)
+    expect(container.querySelector('[data-testid="lane-keeper-claude-069f6a65"]')).not.toBeNull()
+
+    await act(async () => {
+      fireEvent.change(search, { target: { value: 'no-such-lane-xyz' } })
+    })
+    expect(container.querySelector('[data-testid="lanes-filter-empty"]')).not.toBeNull()
+  })
+
+  it('keeps standby lanes searchable during autoShowingAll fallback and surfaces waiting_errors + empty-head queues', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({
+          status: 'ok',
+          schedule_store_known: true,
+          requests: [
+            {
+              schedule_id: 'sched-quiet',
+              schedule_instance_id: 'sched-quiet-1',
+              status: 'scheduled',
+              due_at_iso: '2026-12-08T00:00:00.000Z',
+              next_due_at_iso: '2026-12-08T00:00:00.000Z',
+              recurrence_kind: 'daily',
+              recurrence: { kind: 'daily', hour: 9, minute: 0, second: 0, timezone: 'Asia/Seoul' },
+              payload: {
+                kind: 'masc.keeper_wake',
+                body: { keeper_name: 'quiet-bot', title: '아침 점검', message: 'ping' },
+              },
+              payload_keeper_name: 'quiet-bot',
+            },
+          ],
+          total_count: 1,
+          truncated: false,
+          next_cursor: null,
+          keeper_targets: ['quiet-bot'],
+          counts: { active: 1, due: 0, delivered: 0, terminal_without_success: 0 },
+        })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [
+            {
+              name: 'quiet-bot',
+              status: 'active',
+              phase: 'ready',
+              health: 'ok',
+              paused: false,
+              keepalive_running: true,
+              activation_mode: 'always',
+              runtime_id: 'openai.gpt-5.4',
+            },
+          ],
+        })
+      }
+      if (url.includes('/turns')) {
+        return jsonResponse({
+          waiting_errors: [{ what: 'inventory locked' }],
+          keepers: [
+            { name: 'quiet-bot', status: 'ok', active_turn: null },
+          ],
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-keeper-quiet-bot"]')).not.toBeNull()
+    })
+    // Waiting read error is surfaced both in warnings banner and inside the lane cell.
+    expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('대기 큐 조회 실패')
+    expect(container.textContent).toContain('대기 목록 읽기 실패')
+
+    // Searching while autoShowingAll is active keeps matching standby lanes visible.
+    const search = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
+    await act(async () => {
+      fireEvent.change(search, { target: { value: 'quiet' } })
+    })
+    expect(container.querySelector('[data-testid="lane-keeper-quiet-bot"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lanes-filter-empty"]')).toBeNull()
+  })
+
+  it('renders queue box count even when waiting_heads is empty', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [{ name: 'busy-q', status: 'active', phase: 'ready', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' }],
+        })
+      }
+      if (url.includes('/turns')) {
+        return jsonResponse({
+          keepers: [{
+            name: 'busy-q',
+            status: 'ok',
+            active_turn: null,
+            waiting: { state: 'waiting', waiting_count: 2, state_holding_count: 2, due_at: null, waiting_heads: [] },
+          }],
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-keeper-busy-q"]')).not.toBeNull()
+    })
+    expect(container.textContent).toContain('대기 큐 2건')
   })
 })

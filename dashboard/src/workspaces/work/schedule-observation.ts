@@ -91,6 +91,7 @@ export interface ScheduleRow {
   readonly nextDueUnix: number | null
   readonly requestedAt: string | null
   readonly requestedBy: string | null
+  readonly requestedByKind?: string | null
   readonly createdAt: string | null
   readonly editedAt: string | null
   readonly expiresAt: string | null
@@ -244,6 +245,7 @@ function readSchedule(r: unknown): ScheduleRow | null {
     nextDueUnix: unixInstant(r.next_due_at),
     requestedAt: timestamp(r.requested_at_iso, r.requested_at),
     requestedBy: asNonEmptyString(actor?.id),
+    requestedByKind: asNonEmptyString(actor?.kind),
     createdAt: timestamp(r.created_at_iso, r.created_at),
     editedAt: timestamp(r.edited_at_iso, r.edited_at),
     expiresAt: timestamp(r.expires_at_iso, r.expires_at),

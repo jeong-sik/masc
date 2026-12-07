@@ -1,4 +1,8 @@
-(** Subscriptions publish references, never original source bodies or wakeups.
+(** Subscriptions publish references, never original source bodies. When
+    [wake] is [false] (the default when omitted on input), a subscription never
+    wakes its Keeper; when [wake] is [true], the server's save and observation
+    observers may enqueue an idempotent one-shot [masc.keeper_wake] schedule
+    for unread observations the Keeper is authorized to read.
     Read receipts and explicit acknowledgements are distinct from semantic use.
     An unreadable producer phase cannot authorize reading or acknowledgement.
     Cursor bytes and their exact parent are strictly synced before accepting a
@@ -6,8 +10,24 @@
     [acknowledged=false], [published=true], and unconfirmed durability. Retrying
     exactly the current receipt revalidates its output and does not consume the
     next receipt. These guarantees concern process restart, not power loss. *)
-type subscription = {keeper_name:string; run_id:string; installation_id:string; output_id:string}
+type subscription = {
+  keeper_name : string;
+  run_id : string;
+  installation_id : string;
+  output_id : string;
+  wake : bool;
+}
+type wake_candidate = {
+  subscription : subscription;
+  instance_id : string;
+  after_sequence : int;
+  latest_sequence : int;
+}
 type operation = Inspect | Save | Read | Acknowledge
+val key : subscription -> string
+(** Deterministic SHA-256 identity derived strictly from the 4-tuple
+    [(keeper_name, run_id, installation_id, output_id)]. Toggling [wake]
+    preserves both {!key} and the persisted cursor receipt file. *)
 val json : subscription -> Yojson.Safe.t
 val decode : Yojson.Safe.t -> (subscription, string) result
 (** Omitted [access] is unauthenticated; caller text cannot grant private ownership. *)
@@ -16,6 +36,18 @@ val dispatch : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access
 (** [caller] selects a subscription; only explicit, verified [access] grants
     its private read or update authority. The default is unauthenticated. *)
 val observe : config:Workspace.config -> keeper_name:string -> (Yojson.Safe.t, string) result
+val unread_wake_candidates : config:Workspace.config -> (wake_candidate list, string) result
+(** Unread observations for subscriptions with [wake = true], evaluated under
+    each subscribing Keeper's own read authority. Unauthorized, stopped, or
+    unreadable producers are skipped individually without masking healthy ones. *)
+val active_wake_subscription_keys : config:Workspace.config -> (string list, string) result
+(** Deterministic 4-tuple {!key} values for currently configured subscriptions
+    with [wake = true] whose subscribing Keeper resolves to a readable turn
+    caller. Used to withdraw stale pending wakes when [wake] is disabled, a
+    subscription is removed, or Keeper authority is revoked. *)
+val install_save_observer : (config:Workspace.config -> unit) -> unit
+(** Register a post-commit callback invoked after a durable [Save] releases the
+    subscription mutex. *)
 val render : (Yojson.Safe.t, string) result -> string option
 val handle : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 

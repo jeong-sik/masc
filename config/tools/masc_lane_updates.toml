@@ -4,7 +4,7 @@ Manage explicit Lane subscriptions and read their retained changes.
 inspect returns configuration and its revision; save replaces the subscriptions using that revision.
 read returns the caller's next immutable observation and receipt, without advancing its cursor.
 acknowledge confirms reading that exact receipt; it does not verify source completeness or semantic correctness.
-No operation wakes a Keeper or injects original source bodies into a future turn.
+read and acknowledge never wake a Keeper or inject original source bodies; save may set wake=true on a subscription to enqueue a one-shot Keeper wake when unread observations arrive.
 """
 defer_loading = true
 
@@ -62,6 +62,11 @@ name = "output_id"
 type = "string"
 required = true
 min_length = 1
+
+[[params.items.params]]
+name = "wake"
+type = "boolean"
+description = "Optional; when true, unread observations enqueue an idempotent one-shot Keeper wake (defaults to false)."
 
 [[params]]
 name = "receipt"

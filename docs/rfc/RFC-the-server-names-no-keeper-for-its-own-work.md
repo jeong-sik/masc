@@ -127,7 +127,9 @@ reader 상태(`Repository_pulls.reader`)는 이렇게 바뀐다.
 
 ### 3.3 `[voice.gate] exempt_agents` 를 지운다
 
-- `Voice_config.gate` 에서 `exempt_agents` 를 지운다. Gate 를 건너뛰는지는 `always_allow` 만 정한다.
+- `Voice_config.gate` 에서 `exempt_agents` 를 지운다. workspace 전체는 `[voice.gate] always_allow` 가 정한다.
+- Keeper 하나만 Gate 를 건너뛰게 하는 길은 이미 있다. 그 Keeper 자기 설정의 `voice_always_allow`(또는 `always_allow`)다(`lib/keeper/keeper_tool_voice_runtime.ml`). 이것은 Keeper 자기 선언이라 남긴다.
+- 운영 설정의 `exempt_agents` 에 적힌 Keeper 가 예외를 계속 받아야 하면, 운영자가 그 Keeper 설정에 `voice_always_allow = true` 를 적는다(§4).
 - `voice_gate_always_allow_for_agent config agent_id` 는 agent 를 볼 일이 없어진다. 인자를 빼고 이름을 고친다.
 - voice 설정 쪽(`Server_voice_setup_actions`)의 `exempt_agents` 도 지운다.
 - `[voice.gate]` 는 모르는 키를 이름과 함께 거절한다. 그래서 `exempt_agents` 가 남은 설정은 voice 설정 전체를 싣지 못한다(§4).
@@ -136,7 +138,7 @@ reader 상태(`Repository_pulls.reader`)는 이렇게 바뀐다.
 
 옛 키를 읽어 주거나 옮겨 주는 코드는 만들지 않는다. 운영자가 설정을 고친다.
 
-1. `[voice.gate] exempt_agents` 를 지운다. 옛 빌드도 이 키가 없으면 빈 목록으로 읽으니 언제 지워도 된다.
+1. `[voice.gate] exempt_agents` 를 지운다. 예외가 필요한 Keeper 는 그 Keeper 설정에 `voice_always_allow = true` 를 적는다. 옛 빌드도 이 키가 없으면 빈 목록으로 읽으니 언제 해도 된다.
 2. 토큰 파일을 만든다. 권한은 `0600` 이다.
 3. 새 빌드로 재시작할 때 `[repositories]` 에서 `pr_reader` 를 지우고 `github_token_file` 을 적는다.
    - 옛 빌드는 `github_token_file` 을 모르는 키로 보고 PR 읽기만 멈춘다. 그래서 2와 3은 같은 재시작에 한다.

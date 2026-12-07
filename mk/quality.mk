@@ -16,9 +16,13 @@ fix-disk-hygiene-hard:
 fmt:
 	dune fmt --root . || true
 
-# Check formatting
+# Check formatting (if ocamlformat is installed)
 fmt-check:
-	dune fmt --root . --preview || true
+	@if command -v ocamlformat >/dev/null 2>&1; then \
+	  dune fmt --root . --preview; \
+	else \
+	  echo "fmt-check: skipped (ocamlformat not installed)"; \
+	fi
 
 # Build and run a Valgrind-based startup/MCP smoke check for memory leaks
 check-memory-leak:

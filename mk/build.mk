@@ -45,4 +45,4 @@ dev-setup:
 
 # Start the MCP server (local development, standard port 8935)
 run:
-	dune exec --root . masc -- start --port 8935
+	dune exec --root . masc -- start --port 8935 $(if $(strip $(value MASC_BASE_PATH)),--base-path "$$MASC_BASE_PATH")

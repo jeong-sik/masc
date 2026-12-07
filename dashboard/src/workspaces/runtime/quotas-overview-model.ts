@@ -364,120 +364,130 @@ function readEmailLabel(
   return null
 }
 
-function assignAccountLabels(
-  scopes: readonly ProviderUsageScope[],
-  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
-  poolTitle: string,
-  includePoolPrefix: boolean,
-): readonly string[] {
-  const poolSize = scopes.length
-  const baseLabels: string[] = []
-  let unnamedOrdinal = 0
-
-  for (const scope of scopes) {
-    const kind = credentialKindLabel(scope.credential_source)
-    const email = readEmailLabel(scope, accountEmails)
-    if (email !== null) {
-      baseLabels.push(includePoolPrefix && poolSize > 1 ? `${poolTitle} · ${email}` : email)
-      continue
-    }
-    const explicit = explicitProviderDisplayName(scope)
-    if (explicit !== null) {
-      if (poolSize === 1) {
-        baseLabels.push(`${explicit} · ${kind}`)
-        continue
-      }
-      if (explicit !== poolTitle) {
-        baseLabels.push(includePoolPrefix ? `${poolTitle} · ${explicit}` : explicit)
-        continue
-      }
-    }
-    if (poolSize === 1) {
-      baseLabels.push(scope.providers.length > 0 ? `${poolTitle} · ${kind}` : kind)
-      continue
-    }
-    unnamedOrdinal += 1
-    baseLabels.push(
-      includePoolPrefix
-        ? `${poolTitle} · 계정 #${unnamedOrdinal} · ${kind}`
-        : `계정 #${unnamedOrdinal} · ${kind}`,
-    )
-  }
-
-  // Disambiguate any colliding explicit labels or identical emails inside the same pool.
-  const totals = new Map<string, number>()
-  for (const label of baseLabels) totals.set(label, (totals.get(label) ?? 0) + 1)
-  const seen = new Map<string, number>()
-  return baseLabels.map((label) => {
-    if ((totals.get(label) ?? 0) < 2) return label
-    const n = (seen.get(label) ?? 0) + 1
-    seen.set(label, n)
-    return `${label} #${n}`
-  })
+export interface CanonicalScopeNaming {
+  readonly scopeId: string
+  readonly poolId: string
+  readonly poolTitle: string
+  /** Short identity inside `poolTitle` (e.g. `'계정 #1'`, `'alice@example.com · max'`). */
+  readonly memberLabel: string
+  /** Account row label inside `ProviderPoolRow.accounts` (e.g. `'계정 #1 · 로그인'`). */
+  readonly accountLabel: string
+  /** Qualified label inside the flat `silent` list (e.g. `'Claude Code · 계정 #1 · 로그인'`). */
+  readonly silentLabel: string
+  /** Qualified provider title for `humanRuntimeLabel` (`토큰 · 24시간` & `지금 도는 요청`). */
+  readonly providerTitle: string
 }
 
-/** Map each configured provider_id to a distinct human title for token & request tables. */
-export function buildProviderTitleMap(
-  scopes: readonly EnrichedQuotaScope[],
-): ReadonlyMap<string, string> {
-  const activeScopes = scopes.filter((item) => !(item.scope.windows.length === 0 && item.isUsable))
-  const byPool = new Map<string, { identity: ProviderPoolIdentity; items: EnrichedQuotaScope[] }>()
-  for (const item of scopes) {
+/** Assign one canonical naming record per `scope_id` across all scopes of each pool
+ *  (active + silent together) so account ordinals and emails never diverge between
+ *  `제공사별 가용 상태`, `한도를 알려 주지 않은 계정`, `토큰 · 24시간`, and `지금 도는 요청`. */
+function resolveCanonicalScopeNamings(
+  enrichedScopes: readonly EnrichedQuotaScope[],
+  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
+): ReadonlyMap<string, CanonicalScopeNaming> {
+  const byPool = new Map<string, { identity: ProviderPoolIdentity; allItems: EnrichedQuotaScope[] }>()
+  for (const item of enrichedScopes) {
     const identity = resolveScopePoolIdentity(item.scope)
     const bucket = byPool.get(identity.poolId)
-    if (bucket !== undefined) bucket.items.push(item)
-    else byPool.set(identity.poolId, { identity, items: [item] })
-  }
-  const activeCounts = new Map<string, number>()
-  for (const item of activeScopes) {
-    const id = resolveScopePoolIdentity(item.scope)
-    activeCounts.set(id.poolId, (activeCounts.get(id.poolId) ?? 0) + 1)
+    if (bucket !== undefined) bucket.allItems.push(item)
+    else byPool.set(identity.poolId, { identity, allItems: [item] })
   }
 
-  const map = new Map<string, string>()
-  for (const [poolId, { identity, items }] of byPool.entries()) {
-    const activeSize = activeCounts.get(poolId) ?? items.length
-    if (items.length === 1) {
-      const explicit = explicitProviderDisplayName(items[0]!.scope)
-      const title = identity.isOfficialClient && activeSize === 1 && explicit !== null ? explicit : identity.title
-      for (const p of items[0]!.scope.providers) map.set(p.id, title)
+  const byScopeId = new Map<string, CanonicalScopeNaming>()
+  for (const [poolId, { identity, allItems }] of byPool.entries()) {
+    if (allItems.length === 1) {
+      const scope = allItems[0]!.scope
+      const kind = credentialKindLabel(scope.credential_source)
+      const email = readEmailLabel(scope, accountEmails)
+      const explicit = explicitProviderDisplayName(scope)
+      const poolTitle = identity.isOfficialClient && explicit !== null ? explicit : identity.title
+      if (email !== null) {
+        byScopeId.set(scope.scope_id, {
+          scopeId: scope.scope_id,
+          poolId,
+          poolTitle,
+          memberLabel: email,
+          accountLabel: email,
+          silentLabel: `${poolTitle} · ${email}`,
+          providerTitle: `${poolTitle} (${email})`,
+        })
+      } else {
+        const hasDistinctExplicit = explicit !== null && explicit !== poolTitle
+        const memberLabel = hasDistinctExplicit ? explicit : poolTitle
+        const accountLabel = hasDistinctExplicit
+          ? `${explicit} · ${kind}`
+          : scope.providers.length > 0
+            ? `${poolTitle} · ${kind}`
+            : kind
+        byScopeId.set(scope.scope_id, {
+          scopeId: scope.scope_id,
+          poolId,
+          poolTitle,
+          memberLabel,
+          accountLabel,
+          silentLabel: accountLabel,
+          providerTitle: hasDistinctExplicit ? `${poolTitle} (${explicit})` : poolTitle,
+        })
+      }
       continue
     }
-    const baseTitles = items.map((item, idx) => {
-      const explicit = explicitProviderDisplayName(item.scope)
-      if (explicit !== null && explicit !== identity.title) return explicit
-      return `${identity.title} #${idx + 1}`
+
+    const poolTitle = identity.title
+    let unnamedOrdinal = 0
+    const drafts = allItems.map((item) => {
+      const scope = item.scope
+      const kind = credentialKindLabel(scope.credential_source)
+      const email = readEmailLabel(scope, accountEmails)
+      if (email !== null) {
+        return { scopeId: scope.scope_id, rawMember: email, needsKind: false, kind }
+      }
+      const explicit = explicitProviderDisplayName(scope)
+      if (explicit !== null && explicit !== poolTitle) {
+        return { scopeId: scope.scope_id, rawMember: explicit, needsKind: false, kind }
+      }
+      unnamedOrdinal += 1
+      return { scopeId: scope.scope_id, rawMember: `계정 #${unnamedOrdinal}`, needsKind: true, kind }
     })
+
+    // Disambiguate colliding emails or explicit names once across the whole pool.
     const totals = new Map<string, number>()
-    for (const t of baseTitles) totals.set(t, (totals.get(t) ?? 0) + 1)
+    for (const draft of drafts) totals.set(draft.rawMember, (totals.get(draft.rawMember) ?? 0) + 1)
     const seen = new Map<string, number>()
-    items.forEach((item, idx) => {
-      const base = baseTitles[idx]!
-      const resolved =
-        (totals.get(base) ?? 0) >= 2
-          ? (() => {
-              const n = (seen.get(base) ?? 0) + 1
-              seen.set(base, n)
-              return `${base} #${n}`
-            })()
-          : base
-      for (const p of item.scope.providers) map.set(p.id, resolved)
-    })
+
+    for (const draft of drafts) {
+      let memberLabel = draft.rawMember
+      if ((totals.get(draft.rawMember) ?? 0) >= 2) {
+        const n = (seen.get(draft.rawMember) ?? 0) + 1
+        seen.set(draft.rawMember, n)
+        memberLabel = `${draft.rawMember} #${n}`
+      }
+      const accountLabel = draft.needsKind ? `${memberLabel} · ${draft.kind}` : memberLabel
+      byScopeId.set(draft.scopeId, {
+        scopeId: draft.scopeId,
+        poolId,
+        poolTitle,
+        memberLabel,
+        accountLabel,
+        silentLabel: `${poolTitle} · ${accountLabel}`,
+        providerTitle: `${poolTitle} (${memberLabel})`,
+      })
+    }
   }
-  return map
+  return byScopeId
 }
 
 export function humanRuntimeLabel(
   runtimeId: string,
   runtimeById: ReadonlyMap<string, RuntimeResolution>,
   providerTitleById: ReadonlyMap<string, string>,
+  runtimeProviderTitleById?: ReadonlyMap<string, string>,
 ): string {
   const rt = runtimeById.get(runtimeId)
   if (rt === undefined) return runtimeId
-  const poolTitle = providerTitleById.get(rt.provider_id)
+  const scopedTitle = runtimeProviderTitleById?.get(runtimeId) ?? providerTitleById.get(rt.provider_id)
   const provider =
-    poolTitle !== undefined
-      ? poolTitle
+    scopedTitle !== undefined
+      ? scopedTitle
       : rt.provider.trim().length > 0 && rt.provider.trim() !== rt.provider_id.trim()
         ? rt.provider.trim()
         : rt.provider_id
@@ -547,6 +557,8 @@ export interface AccountQuotaRow {
   readonly scopeId: string
   readonly poolId: string
   readonly label: string
+  readonly memberLabel: string
+  readonly providerTitle: string
   readonly credentialKind: string
   readonly isUsable: boolean
   readonly status: AccountEffectiveStatus
@@ -584,6 +596,8 @@ export interface ProviderPoolRow {
 export interface SilentAccountRow {
   readonly scopeId: string
   readonly label: string
+  readonly memberLabel: string
+  readonly providerTitle: string
 }
 
 export interface ProviderPoolQuotaView {
@@ -592,6 +606,8 @@ export interface ProviderPoolQuotaView {
   readonly totalPoolCount: number
   readonly silent: readonly SilentAccountRow[]
   readonly silentScopes: readonly EnrichedQuotaScope[]
+  readonly providerTitleById: ReadonlyMap<string, string>
+  readonly runtimeProviderTitleById: ReadonlyMap<string, string>
 }
 
 function pctLabel(pct: number): string {
@@ -692,8 +708,7 @@ function accountRecoveryAt(
 
 function buildAccountRow(
   item: EnrichedQuotaScope,
-  poolId: string,
-  label: string,
+  naming: CanonicalScopeNaming,
   nowUnix: number,
 ): AccountQuotaRow {
   const { scope } = item
@@ -830,8 +845,10 @@ function buildAccountRow(
 
   return {
     scopeId: scope.scope_id,
-    poolId,
-    label,
+    poolId: naming.poolId,
+    label: naming.accountLabel,
+    memberLabel: naming.memberLabel,
+    providerTitle: naming.providerTitle,
     credentialKind: credentialKindLabel(scope.credential_source),
     isUsable,
     status,
@@ -897,39 +914,36 @@ export function buildProviderPoolView(
   accountEmails: ReadonlyMap<string, SetupAccountEmail>,
   nowUnix: number,
 ): ProviderPoolQuotaView {
-  const grouped = new Map<string, { identity: ProviderPoolIdentity; items: EnrichedQuotaScope[] }>()
+  const scopeNamingById = resolveCanonicalScopeNamings(enrichedScopes, accountEmails)
+  const providerTitleById = new Map<string, string>()
+  const runtimeProviderTitleById = new Map<string, string>()
+  const grouped = new Map<string, { title: string; items: EnrichedQuotaScope[] }>()
   const silentItems: EnrichedQuotaScope[] = []
 
   for (const item of enrichedScopes) {
+    const naming = scopeNamingById.get(item.scope.scope_id)!
+    for (const p of item.scope.providers) {
+      if (!providerTitleById.has(p.id)) providerTitleById.set(p.id, naming.providerTitle)
+    }
+    for (const rtId of item.scope.runtime_ids) {
+      if (!runtimeProviderTitleById.has(rtId)) runtimeProviderTitleById.set(rtId, naming.providerTitle)
+    }
     if (item.scope.windows.length === 0 && item.isUsable) {
       silentItems.push(item)
       continue
     }
-    const identity = resolveScopePoolIdentity(item.scope)
-    const bucket = grouped.get(identity.poolId)
+    const bucket = grouped.get(naming.poolId)
     if (bucket !== undefined) {
       bucket.items.push(item)
     } else {
-      grouped.set(identity.poolId, { identity, items: [item] })
+      grouped.set(naming.poolId, { title: naming.poolTitle, items: [item] })
     }
   }
 
   const pools: ProviderPoolRow[] = []
-  for (const [poolId, { identity, items }] of grouped.entries()) {
-    const singleExplicit =
-      identity.isOfficialClient && items.length === 1
-        ? explicitProviderDisplayName(items[0]!.scope)
-        : null
-    const title = singleExplicit ?? identity.title
-
-    const labels = assignAccountLabels(
-      items.map((item) => item.scope),
-      accountEmails,
-      title,
-      false,
-    )
+  for (const [poolId, { title, items }] of grouped.entries()) {
     const accounts = items
-      .map((item, idx) => buildAccountRow(item, poolId, labels[idx]!, nowUnix))
+      .map((item) => buildAccountRow(item, scopeNamingById.get(item.scope.scope_id)!, nowUnix))
       .sort(compareAccountRows)
 
     const usableCount = accounts.filter((acc) => acc.isUsable).length
@@ -1030,28 +1044,15 @@ export function buildProviderPoolView(
     return aRec - bRec || a.title.localeCompare(b.title)
   })
 
-  // Prefix poolTitle inside the flat `silent` list whenever a provider has multiple silent accounts.
-  const silentByPool = new Map<string, { identity: ProviderPoolIdentity; items: EnrichedQuotaScope[] }>()
-  for (const item of silentItems) {
-    const identity = resolveScopePoolIdentity(item.scope)
-    const bucket = silentByPool.get(identity.poolId)
-    if (bucket !== undefined) bucket.items.push(item)
-    else silentByPool.set(identity.poolId, { identity, items: [item] })
-  }
-  const silent: SilentAccountRow[] = []
-  for (const { identity, items } of silentByPool.values()) {
-    const explicit = identity.isOfficialClient && items.length === 1 ? explicitProviderDisplayName(items[0]!.scope) : null
-    const poolTitle = explicit ?? identity.title
-    const labels = assignAccountLabels(
-      items.map((item) => item.scope),
-      accountEmails,
-      poolTitle,
-      true,
-    )
-    items.forEach((item, idx) => {
-      silent.push({ scopeId: item.scope.scope_id, label: labels[idx]! })
-    })
-  }
+  const silent: SilentAccountRow[] = silentItems.map((item) => {
+    const naming = scopeNamingById.get(item.scope.scope_id)!
+    return {
+      scopeId: item.scope.scope_id,
+      label: naming.silentLabel,
+      memberLabel: naming.memberLabel,
+      providerTitle: naming.providerTitle,
+    }
+  })
 
   return {
     pools,
@@ -1059,6 +1060,8 @@ export function buildProviderPoolView(
     totalPoolCount: pools.length,
     silent,
     silentScopes: silentItems,
+    providerTitleById,
+    runtimeProviderTitleById,
   }
 }
 

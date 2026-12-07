@@ -226,7 +226,7 @@ function RuntimeRankRow(props: {
   const label = props.formatRuntimeName !== undefined ? props.formatRuntimeName(row.runtimeId) : row.runtimeId
   return html`
     <div class="qo-rank" role="listitem" data-testid=${`qo-runtime-${row.runtimeId}`}>
-      <span class="qo-rank-name mono" title=${row.runtimeId}>${label}</span>
+      <span class="qo-rank-name mono" title=${label !== row.runtimeId ? `${label} (${row.runtimeId})` : row.runtimeId}>${label}</span>
       <${PartsBar} parts=${row.parts} max=${props.max} />
       <span class="qo-rank-text mono tnum">
         ${count(row.input)}${row.avgInputPerTurn !== null ? ` (${formatCompactNumber(row.avgInputPerTurn)}/턴)` : ''} · 턴 ${row.turns}${row.cacheHitPct !== null ? ` · 캐시 ${pct(row.cacheHitPct)}` : ''}${row.errors > 0 ? ` · 오류 ${row.errors}` : ''}

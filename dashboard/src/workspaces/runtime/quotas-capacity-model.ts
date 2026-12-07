@@ -79,12 +79,15 @@ export function computeTurnEconomics(
   if (metrics.state !== 'ready') {
     return { kind: 'unavailable', reason: metrics.reason }
   }
+  if (!Number.isFinite(metrics.windowMinutes) || metrics.windowMinutes <= 0) {
+    return { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않아요.' }
+  }
   const totals = tokenTotals(metrics.runtimes)
   if (totals.turns <= 0) {
     return { kind: 'no_turns' }
   }
 
-  const windowMinutes = metrics.windowMinutes > 0 ? metrics.windowMinutes : 1440
+  const windowMinutes = metrics.windowMinutes
   const windowHours = windowMinutes / 60
   const windowDays = windowMinutes / 1440
   const dailyTurns = totals.turns / windowDays
@@ -528,7 +531,8 @@ function calibrateTurnsPerPct(
   metricById: ReadonlyMap<string, RuntimeCallMetricRow>,
   historyPoints: readonly ProviderUsageHistoryPoint[],
 ): { readonly source: 'bucket_overlap' | 'history_delta' | 'elapsed_burn'; readonly turnsPerPct: number } | null {
-  const windowSec = (metrics.windowMinutes > 0 ? metrics.windowMinutes : 1440) * 60
+  if (!Number.isFinite(metrics.windowMinutes) || metrics.windowMinutes <= 0) return null
+  const windowSec = metrics.windowMinutes * 60
   const hasBuckets = metrics.bucketMinutes > 0 && Number.isFinite(metrics.observedAt) && metrics.observedAt > 0
   const bucketSec = hasBuckets ? metrics.bucketMinutes * 60 : 0
   const metricsStart = hasBuckets ? metrics.observedAt - windowSec : 0
@@ -709,11 +713,14 @@ export function computeSevenDayCapacity(params: {
       reason: economics.kind === 'unavailable' ? economics.reason : '24시간 런타임 기록이 없어요.',
     }
   }
+  if (!Number.isFinite(metrics.windowMinutes) || metrics.windowMinutes <= 0) {
+    return { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않아요.' }
+  }
   if (economics.kind === 'no_turns') {
     return { kind: 'no_turns' }
   }
 
-  const windowDays = (metrics.windowMinutes > 0 ? metrics.windowMinutes : 1440) / 1440
+  const windowDays = metrics.windowMinutes / 1440
   const metricById = new Map(metrics.runtimes.map((row) => [row.runtime_id, row]))
   const historyPoints = history?.state === 'ready' ? history.points : []
   const contributions: PoolCapacityContribution[] = []

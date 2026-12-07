@@ -28,7 +28,6 @@ import {
 } from './quotas-capacity-model'
 import {
   buildProviderPoolView,
-  buildProviderTitleMap,
   computeFleetReadiness,
   formatRemainingPct,
   humanRuntimeLabel,
@@ -69,6 +68,7 @@ export interface QuotasOverviewProps {
   readonly history?: ProviderUsageHistoryResponse | null
   readonly metrics: OverviewRead<RuntimeMetrics24hSnapshot>
   readonly keeperCosts?: KeeperCostsPayload | null
+  readonly keeperCostsError?: string | null
   readonly nowUnix: number
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onOpenAccount: (scopeId: string) => void
@@ -107,6 +107,7 @@ const CALIBRATION_LABEL: Record<CalibrationSource, string> = {
 }
 
 const EMPTY_EMAILS: ReadonlyMap<string, SetupAccountEmail> = new Map()
+const EMPTY_TITLES: ReadonlyMap<string, string> = new Map()
 const METER_ERR_PCT = 15
 const METER_WARN_PCT = 50
 const MIN_VISIBLE_CELL_PCT = 8
@@ -344,6 +345,7 @@ function ReadinessCard(props: {
 function TurnEconomicsCard(props: {
   readonly metricsRead: OverviewRead<RuntimeMetrics24hSnapshot>
   readonly economics: TurnEconomics
+  readonly keeperCostsError?: string | null
 }) {
   const { metricsRead, economics } = props
   // Single-line admin notice rule: LimitsSection owns the sole admin-only notice.
@@ -431,7 +433,11 @@ function TurnEconomicsCard(props: {
         ${Math.round(economics.windowHours)}h ${economics.turns.toLocaleString('en-US')}턴 (${turnsPerHour >= 10 ? Math.round(turnsPerHour) : turnsPerHour.toFixed(1)}/시)
         ${economics.activeKeepers24h !== null && economics.activeKeepers24h > 0 && economics.turnsPerActiveKeeperDay !== null
           ? ` · 활동 ${economics.activeKeepers24h}기 (기당 ${Math.round(economics.turnsPerActiveKeeperDay)}턴/일)`
-          : ''}
+          : props.keeperCostsError
+            ? ' · 활동 Keeper 조회 실패'
+            : economics.activeKeepers24h === 0
+              ? ' · 활동 Keeper 0기'
+              : ' · 활동 Keeper 미확인'}
       </p>
     </article>
   `
@@ -443,6 +449,7 @@ function KeeperCapacityCard(props: {
   readonly accountsRead: OverviewRead<readonly EnrichedQuotaScope[]>
   readonly metricsRead: OverviewRead<RuntimeMetrics24hSnapshot>
   readonly capacity: SevenDayKeeperCapacity
+  readonly keeperCostsError?: string | null
 }) {
   const { accountsRead, metricsRead, capacity } = props
   // Single-line admin notice rule: LimitsSection owns the sole admin-only notice.
@@ -525,7 +532,11 @@ function KeeperCapacityCard(props: {
       <p class="qo-card-foot">
         ${capacity.activeKeepers24h !== null && capacity.activeKeepers24h > 0
           ? `현재 활동 ${capacity.activeKeepers24h}기 (${Math.round(capacity.currentDailyTurns).toLocaleString('en-US')}턴/일) · `
-          : ''}
+          : props.keeperCostsError
+            ? `활동 Keeper 조회 실패(${props.keeperCostsError})로 턴 예산만 표시 · `
+            : capacity.activeKeepers24h === 0
+              ? '24시간 활동 Keeper 0기(비-Keeper 호출)로 턴 예산만 표시 · '
+              : '활동 Keeper 수 미확인으로 턴 예산만 표시 · '}
         병목: ${capacity.bottleneckSummary}
         ${capacity.uncalibratedUsablePoolCount > 0 ? ` · 미보정 풀 ${capacity.uncalibratedUsablePoolCount}개 제외(하한)` : ''}
       </p>
@@ -618,6 +629,8 @@ function SingleAccountPoolRow(props: {
 }) {
   const { pool, nowUnix, onOpenAccount } = props
   const acc = pool.accounts[0]!
+  const defaultSingleLabel = `${pool.title} · ${acc.credentialKind}`
+  const metaText = acc.label !== defaultSingleLabel && acc.label !== acc.credentialKind ? acc.label : acc.credentialKind
   const extraWindows = acc.effectiveRemainingPct !== null
     ? acc.windows.filter((w) => !(w.kind === 'gating_pct' && w.isBottleneck))
     : acc.status === 'credit' || (!acc.isUsable && acc.windows.some((w) => w.kind === 'credit_or_note' && w.isCredit))
@@ -644,7 +657,7 @@ function SingleAccountPoolRow(props: {
           >
             ${pool.title}
           </button>
-          <span class="qo-provider-meta">${acc.credentialKind}</span>
+          <span class="qo-provider-meta" title=${metaText}>${metaText}</span>
           ${pool.keeperCount > 0 && html`<span class="qo-meta-chip mono tnum">Keeper ${pool.keeperCount}</span>`}
         </div>
 
@@ -1011,7 +1024,7 @@ function PoolRowView(props: {
   const displayNames = row.runtimeIds.map(formatRuntimeName).join(' · ')
   return html`
     <div class="qo-pool" role="listitem" data-testid=${`qo-pool-${row.pool}`}>
-      <span class="qo-pool-name mono" title=${rawNames}>${displayNames}</span>
+      <span class="qo-pool-name mono" title=${displayNames !== rawNames ? `${displayNames} (${rawNames})` : rawNames}>${displayNames}</span>
       ${row.kind === 'read'
         ? html`
             <span class="qo-meter" aria-hidden="true">
@@ -1078,10 +1091,8 @@ export function QuotasOverview(props: QuotasOverviewProps) {
     [props.accounts, emails, props.nowUnix],
   )
 
-  const providerTitleById = useMemo(
-    () => (props.accounts.kind === 'ready' ? buildProviderTitleMap(props.accounts.data) : new Map<string, string>()),
-    [props.accounts],
-  )
+  const providerTitleById = poolViewData?.providerTitleById ?? EMPTY_TITLES
+  const runtimeProviderTitleById = poolViewData?.runtimeProviderTitleById ?? EMPTY_TITLES
 
   const runtimeById = useMemo(
     () =>
@@ -1092,8 +1103,9 @@ export function QuotasOverview(props: QuotasOverviewProps) {
   )
 
   const formatRuntimeName = useMemo(
-    () => (runtimeId: string) => humanRuntimeLabel(runtimeId, runtimeById, providerTitleById),
-    [runtimeById, providerTitleById],
+    () => (runtimeId: string) =>
+      humanRuntimeLabel(runtimeId, runtimeById, providerTitleById, runtimeProviderTitleById),
+    [runtimeById, providerTitleById, runtimeProviderTitleById],
   )
 
   const readyMetrics =
@@ -1141,11 +1153,13 @@ export function QuotasOverview(props: QuotasOverviewProps) {
           <${TurnEconomicsCard}
             metricsRead=${props.metrics}
             economics=${economics}
+            keeperCostsError=${props.keeperCostsError}
           />
           <${KeeperCapacityCard}
             accountsRead=${props.accounts}
             metricsRead=${props.metrics}
             capacity=${capacity}
+            keeperCostsError=${props.keeperCostsError}
           />
         </div>
         ${standingsTableOpen && props.resolved.kind === 'ready' && readiness !== null && html`

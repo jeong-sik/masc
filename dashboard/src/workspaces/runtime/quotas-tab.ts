@@ -1589,6 +1589,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         history=${historyData}
         metrics=${metricsRead(runtimeMetricsObs, canManageHost)}
         keeperCosts=${keeperCostsObs.kind === 'value' ? keeperCostsObs.data : null}
+        keeperCostsError=${keeperCostsObs.kind === 'failed' ? keeperCostsObs.error.message : null}
         nowUnix=${nowUnix}
         onInspect=${props.onInspect}
         onOpenAccount=${(scopeId: string) => {

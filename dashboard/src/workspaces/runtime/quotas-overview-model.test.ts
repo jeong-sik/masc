@@ -3,7 +3,6 @@ import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { enrichQuotaScopes } from './quota-scope-view'
 import {
   buildProviderPoolView,
-  buildProviderTitleMap,
   computeFleetReadiness,
   formatRemainingPct,
   humanRuntimeLabel,
@@ -207,6 +206,13 @@ describe('provider pool grouping and human naming', () => {
         providers: [{ id: 'claude_code_56b2b1e8', display_name: 'claude_code_56b2b1e8' }],
         windows: [window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 8 }, resets_at: NOW + 6 * DAY + 2 * HOUR })],
       }),
+      scope('s4', {
+        credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/home/op/.claude-4' },
+        runtime_ids: ['claude_code_99990000.claude-opus'],
+        providers: [{ id: 'claude_code_99990000', display_name: 'claude_code_99990000' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
     ]
     const emails = new Map<string, SetupAccountEmail>([
       ['claude_code_ac22c1f2', { integration_id: 'claude_code_ac22c1f2', state: 'read', email: 'alice@example.com', plan: ['max'] }],
@@ -223,25 +229,62 @@ describe('provider pool grouping and human naming', () => {
     expect(cc.primarySummary).toBe('가용 잔여 89%–92%')
     expect(cc.timingLabel).toContain('다음 충원')
 
-    // Usable accounts first (89%, then 92%), exhausted account last; unnamed accounts number sequentially.
+    // Usable accounts first (89%, then 92%), exhausted account last; unnamed accounts number sequentially across active + silent.
     expect(cc.accounts.map((a) => a.scopeId)).toEqual(['s2', 's3', 's1'])
     expect(cc.accounts[0]!.label).toBe('alice@example.com · max')
     expect(cc.accounts[1]!.label).toBe('계정 #2 · 로그인')
     expect(cc.accounts[2]!.label).toBe('계정 #1 · 로그인')
+    expect(view.silent).toEqual([
+      {
+        scopeId: 's4',
+        label: 'Claude Code · 계정 #3 · 로그인',
+        memberLabel: '계정 #3',
+        providerTitle: 'Claude Code (계정 #3)',
+      },
+    ])
     for (const acc of cc.accounts) {
       expect(acc.label).not.toMatch(/claude_code_|\/home\//)
     }
 
-    // humanRuntimeLabel hides raw connection hash and disambiguates multi-account runtimes.
-    const titleMap = buildProviderTitleMap(enriched)
+    // 1-to-1 attribution parity: every active & silent scope shares the exact same canonical providerTitle
+    // in `제공사별 가용 상태` / `silent` and `humanRuntimeLabel` (`토큰 · 24시간` & `지금 도는 요청`).
     const rtMap = new Map([
       ['claude_code_f2458adc.claude-opus', runtime('claude_code_f2458adc.claude-opus', {
         provider: 'claude_code_f2458adc',
         provider_id: 'claude_code_f2458adc',
         model: 'claude-opus',
       })],
+      ['claude_code_ac22c1f2.claude-opus', runtime('claude_code_ac22c1f2.claude-opus', {
+        provider: 'claude_code_ac22c1f2',
+        provider_id: 'claude_code_ac22c1f2',
+        model: 'claude-opus',
+      })],
+      ['claude_code_56b2b1e8.claude-opus', runtime('claude_code_56b2b1e8.claude-opus', {
+        provider: 'claude_code_56b2b1e8',
+        provider_id: 'claude_code_56b2b1e8',
+        model: 'claude-opus',
+      })],
+      ['claude_code_99990000.claude-opus', runtime('claude_code_99990000.claude-opus', {
+        provider: 'claude_code_99990000',
+        provider_id: 'claude_code_99990000',
+        model: 'claude-opus',
+      })],
     ])
-    expect(humanRuntimeLabel('claude_code_f2458adc.claude-opus', rtMap, titleMap)).toBe('Claude Code #1 · claude-opus')
+    const expectedPairs: ReadonlyArray<readonly [string, string, string]> = [
+      ['s1', 'claude_code_f2458adc.claude-opus', 'Claude Code (계정 #1) · claude-opus'],
+      ['s2', 'claude_code_ac22c1f2.claude-opus', 'Claude Code (alice@example.com · max) · claude-opus'],
+      ['s3', 'claude_code_56b2b1e8.claude-opus', 'Claude Code (계정 #2) · claude-opus'],
+      ['s4', 'claude_code_99990000.claude-opus', 'Claude Code (계정 #3) · claude-opus'],
+    ]
+    const rowByScope = new Map<string, { readonly providerTitle: string }>([
+      ...cc.accounts.map((a) => [a.scopeId, a] as const),
+      ...view.silent.map((s) => [s.scopeId, s] as const),
+    ])
+    for (const [scopeId, rtId, expectedLabel] of expectedPairs) {
+      const rendered = humanRuntimeLabel(rtId, rtMap, view.providerTitleById, view.runtimeProviderTitleById)
+      expect(rendered).toBe(expectedLabel)
+      expect(rendered).toBe(`${rowByScope.get(scopeId)!.providerTitle} · claude-opus`)
+    }
   })
 
   it('marks an account with 7d = 0% and 5h = 100% as exhausted (0% effective) and keeps both windows together', () => {
@@ -396,7 +439,14 @@ describe('provider pool grouping and human naming', () => {
     const view = buildProviderPoolView(enrich(scopes, { runtimes: [restingRt, okRt] }), new Map(), NOW)
     expect(view.pools.map((p) => p.title)).toEqual(['Quota Plan'])
     expect(view.pools[0]!.status).toBe('exhausted')
-    expect(view.silent).toEqual([{ scopeId: 'ok-silent', label: 'Ollama Local · API 키' }])
+    expect(view.silent).toEqual([
+      {
+        scopeId: 'ok-silent',
+        label: 'Ollama Local · API 키',
+        memberLabel: 'Ollama Local',
+        providerTitle: 'Ollama Local',
+      },
+    ])
   })
 })
 

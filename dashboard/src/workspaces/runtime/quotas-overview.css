@@ -276,7 +276,7 @@
 .qo-pool-expander:hover .qo-provider-title { text-decoration: underline; text-underline-offset: 2px; }
 .qo-chevron { color: var(--fg-3); width: 10px; flex-shrink: 0; }
 .qo-provider-title { font-weight: 600; color: var(--fg-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qo-provider-meta { color: var(--fg-3); font-size: var(--fs-11); white-space: nowrap; }
+.qo-provider-meta { color: var(--fg-3); font-size: var(--fs-11); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 .qo-provider-gauge {
   display: grid;
@@ -521,7 +521,7 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
 .qo-ranks { display: flex; flex-direction: column; gap: var(--sp-1); }
 .qo-rank {
   display: grid;
-  grid-template-columns: minmax(8rem, 16rem) minmax(6rem, 1fr) minmax(12rem, auto);
+  grid-template-columns: minmax(10rem, 20rem) minmax(6rem, 1fr) minmax(12rem, auto);
   align-items: center;
   gap: var(--sp-3);
   font-size: var(--fs-12);

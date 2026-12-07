@@ -176,6 +176,26 @@ describe('computeTurnEconomics', () => {
     })
     expect(computeTurnEconomics(readyMetrics({ runtimes: [] }), keeperCosts(3))).toEqual({ kind: 'no_turns' })
   })
+
+  it('rejects non-positive metrics.windowMinutes explicitly instead of defaulting to 1440', () => {
+    const base = readyMetrics({
+      runtimes: [{ runtime_id: 'rt-1', entry_count: 10, reading_count: 10, total_input_tokens: 100_000 }],
+    })
+    const expected = { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않아요.' }
+    expect(computeTurnEconomics({ ...base, windowMinutes: 0 }, keeperCosts(2))).toEqual(expected)
+    expect(computeTurnEconomics({ ...base, windowMinutes: -60 }, keeperCosts(2))).toEqual(expected)
+
+    const validEcon = computeTurnEconomics(base, keeperCosts(2))
+    expect(
+      computeSevenDayCapacity({
+        pools: [],
+        metrics: { ...base, windowMinutes: 0 },
+        history: null,
+        economics: validEcon,
+        nowUnix: NOW,
+      }),
+    ).toEqual(expected)
+  })
 })
 
 describe('computeSevenDayCapacity', () => {

@@ -7,7 +7,7 @@ import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { decodeRuntimeMetrics24h, enrichQuotaScopes } from './quota-scope-view'
 import { QuotasOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
-import type { ProviderUsageScope, RuntimeResolvedPayload, SetupAccountEmail } from './types'
+import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload, SetupAccountEmail } from './types'
 
 const NOW = 1_700_000_000
 const DAY = 86_400
@@ -20,17 +20,33 @@ const pool = (name: string, active: number, queue: number): ProviderAdmissionPoo
   snapshot: { max_slots: 4, active, available: 4 - active, queue_length: queue },
 })
 
-const resolved = (pools: readonly ProviderAdmissionPool[]): OverviewRead<RuntimeResolvedPayload> => ({
+const resolved = (
+  pools: readonly ProviderAdmissionPool[],
+  runtimes: readonly RuntimeResolution[] = [],
+): OverviewRead<RuntimeResolvedPayload> => ({
   kind: 'ready',
   data: {
     config_path: null,
     default_route: null,
     default_runtime: null,
-    runtimes: [],
+    runtimes,
     lanes: [],
     assignments: [],
     provider_admission_pools: pools,
   },
+})
+
+const runtimeRow = (id: string, providerId: string, model: string): RuntimeResolution => ({
+  id,
+  provider: providerId,
+  provider_id: providerId,
+  model,
+  effective_max_context: 200_000,
+  max_context_source: 'capability',
+  max_output_tokens: null,
+  is_local: false,
+  is_default: false,
+  quota_rest: null,
 })
 
 describe('QuotasOverview', () => {
@@ -125,10 +141,14 @@ describe('QuotasOverview', () => {
     const emails = new Map<string, SetupAccountEmail>([
       ['claude_code_ac22c1f2', { integration_id: 'claude_code_ac22c1f2', state: 'read', email: 'alice@example.com', plan: ['max'] }],
     ])
+    const runtimes: RuntimeResolution[] = [
+      runtimeRow('claude_code_f2458adc.opus', 'claude_code_f2458adc', 'opus'),
+      runtimeRow('claude_code_ac22c1f2.opus', 'claude_code_ac22c1f2', 'opus'),
+    ]
     const enriched = enrichQuotaScopes({
       scopes,
       accountEmails: emails,
-      runtimes: [],
+      runtimes,
       lanes: [],
       assignments: [],
       history: null,
@@ -153,7 +173,7 @@ describe('QuotasOverview', () => {
     act(() => {
       render(html`
         <${QuotasOverview}
-          resolved=${resolved([])}
+          resolved=${resolved([], runtimes)}
           accounts=${{ kind: 'ready', data: enriched }}
           accountsRefreshNote=${null}
           accountEmails=${emails}
@@ -181,12 +201,14 @@ describe('QuotasOverview', () => {
       `, host)
     })
 
-    // Collapsed: 1 pool row, no raw hex hash or secret home path in visible text.
+    // Collapsed: 1 pool row, canonical email label in tokens table, no raw hex hash or secret home path.
     const overviewText = host.textContent ?? ''
     expect(host.querySelectorAll('[data-testid="qo-limit-row"]')).toHaveLength(1)
     expect(overviewText).toContain('Claude Code')
     expect(overviewText).toContain('1 / 2 가용')
+    expect(overviewText).toContain('Claude Code (alice@example.com · max) · opus')
     expect(overviewText).not.toContain('claude_code_f2458adc')
+    expect(overviewText).not.toContain('claude_code_ac22c1f2')
     expect(overviewText).not.toContain('/secret/home/')
 
     // Turn economics & 7d Keeper capacity cards render.
@@ -211,5 +233,73 @@ describe('QuotasOverview', () => {
       host.querySelector<HTMLButtonElement>('[data-testid="qo-account-cc-1"]')!.click()
     })
     expect(onOpenAccount).toHaveBeenCalledWith('cc-1')
+  })
+
+  it('surfaces explicit keeper-costs failure reason when switching capacity headline to daily turns', () => {
+    const runtimes: RuntimeResolution[] = [runtimeRow('or.opus', 'openrouter', 'opus')]
+    const scopes: ProviderUsageScope[] = [
+      {
+        scope: 'account:or',
+        scope_id: 'or-1',
+        credential_source: { kind: 'env', name: 'OR_KEY' },
+        runtime_ids: ['or.opus'],
+        credential_state: 'configured',
+        providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
+        state: 'reported',
+        windows: [{
+          limit_id: null,
+          window: { kind: 'provider_label', label: 'credits' },
+          utilization: { unit: 'credit_unlimited' },
+          resets_at: null,
+          observed_at: NOW - 60,
+          source: 'api',
+          role: 'gates_model_calls',
+        }],
+      },
+    ]
+    const enriched = enrichQuotaScopes({
+      scopes,
+      accountEmails: new Map(),
+      runtimes,
+      lanes: [],
+      assignments: [],
+      history: null,
+      nowUnix: NOW,
+    })
+    const metrics = decodeRuntimeMetrics24h({
+      history: {
+        state: 'ready',
+        window_minutes: 1440,
+        observed_at: NOW,
+        runtimes: [{
+          runtime_id: 'or.opus',
+          entry_count: 50,
+          reading_count: 50,
+          total_input_tokens: 50_000,
+          total_output_tokens: 5_000,
+        }],
+      },
+    })
+
+    act(() => {
+      render(html`
+        <${QuotasOverview}
+          resolved=${resolved([], runtimes)}
+          accounts=${{ kind: 'ready', data: enriched }}
+          accountsRefreshNote=${null}
+          metrics=${{ kind: 'ready', data: metrics }}
+          keeperCosts=${null}
+          keeperCostsError="HTTP 503"
+          nowUnix=${NOW}
+          onInspect=${() => {}}
+          onOpenAccount=${() => {}}
+        />
+      `, host)
+    })
+
+    expect(host.querySelector('[data-testid="qo-turn-economics"]')?.textContent).toContain('활동 Keeper 조회 실패')
+    const capacityText = host.querySelector('[data-testid="qo-keeper-capacity"]')?.textContent ?? ''
+    expect(capacityText).toContain('턴 / 일')
+    expect(capacityText).toContain('활동 Keeper 조회 실패(HTTP 503)')
   })
 })

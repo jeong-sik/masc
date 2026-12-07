@@ -279,19 +279,33 @@ let deliver_for_turn ~config ~(meta : Keeper_meta_contract.keeper_meta) ~turn_sa
             outcomes))
 ;;
 
+(* The correction sentences are managed prompts under the
+   keeper.paste_delivery prefix. One that does not render is logged and the
+   paste data goes out without it, so the pasted text still reaches the turn. *)
+let render_correction key vars ~fallback =
+  match Prompt_registry.render_prompt_template key vars with
+  | Ok text -> String.trim text
+  | Error detail ->
+    Log.Keeper.error
+      "paste delivery correction %s did not render, sending the bare data: %s"
+      key
+      detail;
+    fallback
+;;
+
 let correction_of_retained (retained : retained_paste) =
+  let reason = retain_reason_to_string retained.reason in
   match retained.content with
   | Some content ->
-    Printf.sprintf
-      "[Paste delivery correction: the note above says %s is in your working directory. It is not -- %s. The pasted text follows in full:\n\n%s]"
-      retained.file_name
-      (retain_reason_to_string retained.reason)
-      content
+    render_correction
+      Prompt_names.keeper_paste_delivery_correction_inlined
+      [ "file_name", retained.file_name; "reason", reason; "content", content ]
+      ~fallback:(String.concat "\n\n" [ retained.file_name; reason; content ])
   | None ->
-    Printf.sprintf
-      "[Paste delivery correction: %s could not be placed in your workspace (%s), and its staged copy could not be read back. Ask the operator to paste the text again.]"
-      retained.file_name
-      (retain_reason_to_string retained.reason)
+    render_correction
+      Prompt_names.keeper_paste_delivery_correction_unreadable
+      [ "file_name", retained.file_name; "reason", reason ]
+      ~fallback:(String.concat "\n\n" [ retained.file_name; reason ])
 ;;
 
 let inlined_correction = function

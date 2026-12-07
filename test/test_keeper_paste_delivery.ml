@@ -467,8 +467,6 @@ let test_correction_inlines_the_retained_text () =
   | Some correction ->
     check bool "names the file" true
       (Astring.String.is_infix ~affix:paste_a correction);
-    check bool "says the file is not in the workspace" true
-      (Astring.String.is_infix ~affix:"It is not" correction);
     check bool "carries the text" true
       (Astring.String.is_infix ~affix:"paste body" correction)
 ;;

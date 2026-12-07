@@ -138,9 +138,6 @@ let continuity_row_of_keeper ~(now_ts : float) keeper
     match liveness with
     | Cl_offline -> (Exec_critical, Tone_bad, "keeper 오프라인")
     | Cl_paused -> (Exec_warning, Tone_warn, "운영자 일시정지")
-    (* The word and tone the dashboard already gives failing health
-       (dashboard/src/lib/fleet-tone.ts), so this row and that chip say the
-       same thing. *)
     | Cl_failing -> (Exec_critical, Tone_bad, "오류 발생")
     | Cl_live ->
       if effective_activity_age_s >= keeper_action_stale_sec then

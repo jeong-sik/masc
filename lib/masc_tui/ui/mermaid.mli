@@ -197,13 +197,6 @@ type mapped_label = {
   source_ranges : label_source_range array;
 }
 
-val label_with_source_ranges : string -> mapped_label
-(** The parser's own label normalization with one original-input byte range per
-    resulting UTF-8 byte. Trimming and quote delimiters are excluded; the space
-    replacing a Mermaid [<br>] label break maps to the entire break tag.
-    A parser caller adds the raw label's statement/source offset. This primitive
-    does not yet attach label identities to a complete parsed diagram. *)
-
 type label_identity =
   | Node_label of node_id
   | Edge_label of int

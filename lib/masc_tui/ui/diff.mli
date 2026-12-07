@@ -26,10 +26,6 @@ val rows : before:string -> after:string -> row list
 val counts : row list -> int * int
 (** [(removed_count, added_count)]. *)
 
-val preview : context:int -> max_rows:int -> row list -> row list * int
-(** Keep at most [context] unchanged lines around the changed middle within
-    [max_rows], returning [(shown_rows, omitted_count)]. *)
-
 val number : old_start:int -> new_start:int option -> row list -> numbered list
 (** Attach old/new file line coordinates to each diff row. *)
 

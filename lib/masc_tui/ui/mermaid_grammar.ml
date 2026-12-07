@@ -244,9 +244,6 @@ let map_label_with_source_ranges ~as_newline raw =
   let label_text = normalize_label ~as_newline ~on_span:(fun span -> ranges := span :: !ranges) raw in
   {label_text; source_ranges=Array.of_list (List.rev !ranges)}
 
-let label_with_source_ranges raw =
-  map_label_with_source_ranges ~as_newline:false raw
-
 type label_identity =
   | Node_label of node_id
   | Edge_label of int

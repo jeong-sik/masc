@@ -7,9 +7,6 @@ let next t =
 
 let to_int t = t
 
-let of_int n =
-  if n >= 0 then Some n else None
-
 let equal = Int.equal
 let compare = Int.compare
 let is_current ~current ~reply = Int.equal current reply

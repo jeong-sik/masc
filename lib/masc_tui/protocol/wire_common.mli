@@ -33,11 +33,6 @@ val has_field : Yojson.Safe.t -> string -> bool
 (** True iff the JSON value is an object containing key [name] (even when its
     value is [null]). *)
 
-val reject_forbidden_field :
-  Yojson.Safe.t -> string -> context:string -> (unit, string) result
-(** Fail with a clear error when key [name] is present on the object, even as
-    [null]. Used e.g. to reject legacy [status] on Goals. *)
-
 val required_finite_float : Yojson.Safe.t -> string -> (float, string) result
 val optional_finite_float : Yojson.Safe.t -> string -> (float option, string) result
 val required_nonnegative_float : Yojson.Safe.t -> string -> (float, string) result
@@ -72,13 +67,6 @@ val observed_int :
   Yojson.Safe.t ->
   string ->
   (int Observed.t, string) result
-
-val observed_of_json :
-  observed_at:Clock.Mono.t ->
-  (Yojson.Safe.t -> ('a, string) result) ->
-  Yojson.Safe.t ->
-  string ->
-  ('a Observed.t, string) result
 
 (** {1 RFC3339 & Unix Timestamp Helpers} *)
 
@@ -184,7 +172,6 @@ type api_error = {
   observed_workspace_sha256 : string option;
 }
 
-val api_error_code_of_string : string -> api_error_code
 val api_error_code_to_string : api_error_code -> string
 val decode_api_error : Yojson.Safe.t -> (api_error, string) result
 (** Decode structured server error JSON [{ "error": { "code"; "message"; ... } }]

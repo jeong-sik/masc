@@ -281,8 +281,6 @@ let folded_footer_pill ~lang (st : state) =
   Printf.sprintf "%s @%s %s" (Glyph.to_utf8 Glyph.Prompt_caret) st.target_keeper hint
 
 let clamp_cursor = Masc_tui_core.Text_util.clamp_utf8_cursor
-let prev_utf8_boundary = Masc_tui_core.Text_util.prev_utf8_boundary
-let next_utf8_boundary = Masc_tui_core.Text_util.next_utf8_boundary
 
 let insert_text txt (st : state) =
   if String.length txt = 0 then st
@@ -292,17 +290,6 @@ let insert_text txt (st : state) =
     let after = String.sub st.draft cur (String.length st.draft - cur) in
     let draft = before ^ txt ^ after in
     { st with draft; cursor = cur + String.length txt }
-
-let insert_newline st = insert_text "\n" st
-
-let backspace (st : state) =
-  let cur = clamp_cursor st.draft st.cursor in
-  if cur <= 0 then st
-  else
-    let prev = prev_utf8_boundary st.draft cur in
-    let before = String.sub st.draft 0 prev in
-    let after = String.sub st.draft cur (String.length st.draft - cur) in
-    { st with draft = before ^ after; cursor = prev }
 
 let is_space_byte c =
   Char.equal c ' ' || Char.equal c '\t' || Char.equal c '\n'
@@ -322,17 +309,6 @@ let kill_word (st : state) =
     let before = String.sub st.draft 0 start in
     let after = String.sub st.draft cur (String.length st.draft - cur) in
     { st with draft = before ^ after; cursor = start }
-
-let move_cursor dir (st : state) =
-  let cur = clamp_cursor st.draft st.cursor in
-  let next =
-    match dir with
-    | `Left -> prev_utf8_boundary st.draft cur
-    | `Right -> next_utf8_boundary st.draft cur
-    | `Home -> 0
-    | `End -> String.length st.draft
-  in
-  { st with cursor = next }
 
 (* Braille symmetric waveform masks (0..4 vertical amplitude centered/bottom-up). *)
 let wave_left = [| 0x40; 0x40; 0x44; 0x46; 0x47 |]

@@ -9,8 +9,6 @@ type t
 val initial : t
 val next : t -> t
 val to_int : t -> int
-val of_int : int -> t option
-(** Strict parser: returns [None] for negative integers. *)
 
 val equal : t -> t -> bool
 val compare : t -> t -> int

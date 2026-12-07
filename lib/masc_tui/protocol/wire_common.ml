@@ -17,15 +17,6 @@ let assoc_member_opt key = function
 
 let has_field json key = Option.is_some (assoc_member_opt key json)
 
-let reject_forbidden_field json key ~context =
-  match json with
-  | `Assoc fields ->
-      if List.exists (fun (k, _) -> String.equal k key) fields then
-        Error
-          (Printf.sprintf "%s forbids legacy/unknown field %S" context key)
-      else Ok ()
-  | other -> field_type_error context "an object" other
-
 let required_finite_float json key =
   match required_member json key with
   | Error _ as err -> err

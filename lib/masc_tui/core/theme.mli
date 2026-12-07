@@ -86,15 +86,10 @@ val red : rgb -> int
 val green : rgb -> int
 val blue : rgb -> int
 
-val relative_luminance : rgb -> float
 val contrast_ratio : rgb -> rgb -> float
 (** WCAG 2 contrast ratio in [[1.0, 21.0]]. *)
 
-val to_oklab : rgb -> oklab
-val of_oklab : oklab -> rgb
 val oklab_lightness : rgb -> float
-val with_oklab_lightness : rgb -> float -> rgb
-val is_light : rgb -> bool
 
 val lift_for_contrast : background:rgb -> floor:float -> rgb -> rgb
 (** Move [rgb] along Oklab lightness away from [background] until

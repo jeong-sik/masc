@@ -320,15 +320,6 @@ let clear ?(style = Style.default) t =
   t.image_progress <- None;
   t.document_placements <- []
 
-let resize ~cols ~rows t =
-  let cols = Int.max 0 cols in
-  let rows = Int.max 0 rows in
-  if cols = t.cols && rows = t.rows then begin
-    clear t;
-    t
-  end
-  else create ~cols ~rows
-
 let document_placements t = List.rev t.document_placements
 
 let register_document_image_part t ~(rect : Rect.t) (part : document_image_part) =

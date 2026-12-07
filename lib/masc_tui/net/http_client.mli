@@ -281,16 +281,6 @@ val get_json :
   decode:(Yojson.Safe.t -> ('a, string) result) ->
   ('a, http_error) result
 
-val post_json :
-  io:Io_domain.t ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  endpoint ->
-  path:string ->
-  body:Yojson.Safe.t ->
-  decode:(Yojson.Safe.t -> ('a, string) result) ->
-  ('a, http_error) result
-
 (** {1 Binary Attachment Upload & Fetch ([/api/v1/attachments])} *)
 
 val max_video_attachment_upload_bytes : int

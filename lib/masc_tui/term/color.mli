@@ -33,9 +33,6 @@ val rgb_to_ansi256 : rgb -> int
 val rgb_to_ansi16 : rgb -> int
 (** Nearest ANSI-16 index in [0..15]. *)
 
-val downscale : depth:depth -> t -> t
-(** Project [t] deterministically to fit [depth]. *)
-
 val contrast_ratio : rgb -> rgb -> float
 val oklab_lightness : rgb -> float
 val lift_for_contrast : background:rgb -> floor:float -> rgb -> rgb

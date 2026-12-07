@@ -54,10 +54,6 @@ let secondary_style ~(theme : Theme.t) ?bg ?(attrs = Attr.none) () =
   Style.make ~fg:(Color.of_rgb theme.text_secondary) ~bg:(resolve_bg theme bg)
     ~attrs ()
 
-let muted_style ~(theme : Theme.t) ?bg ?(attrs = Attr.none) () =
-  Style.make ~fg:(Color.of_rgb theme.text_muted) ~bg:(resolve_bg theme bg)
-    ~attrs ()
-
 let whisper_style ~(theme : Theme.t) ?bg ?(italic = true) () =
   Typography.whisper ~bg:(resolve_bg theme bg) ~italic theme
 
@@ -479,75 +475,6 @@ let format_local_datetime ~tz_offset_sec ts =
         let oh = abs_s / 3600 in
         let om = (abs_s mod 3600) / 60 in
         Printf.sprintf "%s %c%02d:%02d" base sign oh om
-
-let wrap_lines ~max_width text =
-  let width = Int.max 1 max_width in
-  if String.equal (sanitize_single_line text) "" then []
-  else
-    let flush_cur acc cur =
-      let s = Buffer.contents cur in
-      Buffer.clear cur;
-      if String.equal s "" then acc else s :: acc
-    in
-    let push_long_word acc w =
-      let segs = Grapheme.split_clusters w in
-      let buf = Buffer.create (String.length w) in
-      let cur_w = ref 0 in
-      let out = ref acc in
-      List.iter
-        (fun (g_text, cell_w) ->
-          let gw = Int.max 1 cell_w in
-          if !cur_w > 0 && !cur_w + gw > width then begin
-            out := Buffer.contents buf :: !out;
-            Buffer.clear buf;
-            cur_w := 0
-          end;
-          Buffer.add_string buf g_text;
-          cur_w := !cur_w + gw)
-        segs;
-      if Buffer.length buf > 0 then out := Buffer.contents buf :: !out;
-      !out
-    in
-    let wrap_paragraph raw_line =
-      let clean = sanitize_single_line raw_line in
-      if String.equal clean "" then [ "" ]
-      else
-        let words = String.split_on_char ' ' clean in
-        let cur = Buffer.create width in
-        let cur_w = ref 0 in
-        let acc =
-          List.fold_left
-            (fun acc word ->
-              let ww = Grapheme.display_width word in
-              if !cur_w = 0 then begin
-                if ww <= width then begin
-                  Buffer.add_string cur word;
-                  cur_w := ww;
-                  acc
-                end
-                else push_long_word acc word
-              end
-              else if !cur_w + 1 + ww <= width then begin
-                Buffer.add_char cur ' ';
-                Buffer.add_string cur word;
-                cur_w := !cur_w + 1 + ww;
-                acc
-              end
-              else begin
-                let acc = flush_cur acc cur in
-                cur_w := 0;
-                if ww <= width then begin
-                  Buffer.add_string cur word;
-                  cur_w := ww;
-                  acc
-                end
-                else push_long_word acc word
-              end)
-            [] words
-        in
-        List.rev (flush_cur acc cur)
-    in
-    String.split_on_char '\n' text |> List.concat_map wrap_paragraph
 
 let short_hash = Text_util.short_hash
 

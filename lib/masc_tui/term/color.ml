@@ -81,17 +81,6 @@ let rgb_to_ansi16 target =
   done;
   !best_idx
 
-let downscale ~depth color =
-  match depth, color with
-  | Truecolor, c -> c
-  | Ansi256, Rgb c -> Ansi256 (rgb_to_ansi256 c)
-  | Ansi256, ((Default | Ansi16 _ | Ansi256 _) as c) -> c
-  | Ansi16, Rgb c -> Ansi16 (rgb_to_ansi16 c)
-  | Ansi16, Ansi256 idx ->
-      if idx >= 0 && idx < 16 then Ansi16 idx
-      else Ansi16 (rgb_to_ansi16 (ansi256_to_rgb idx))
-  | Ansi16, ((Default | Ansi16 _) as c) -> c
-
 let contrast_ratio = Theme.contrast_ratio
 let oklab_lightness = Theme.oklab_lightness
 let lift_for_contrast = Theme.lift_for_contrast

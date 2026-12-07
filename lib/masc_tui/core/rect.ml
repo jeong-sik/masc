@@ -9,7 +9,6 @@ let empty = { x = 0; y = 0; w = 0; h = 0 }
 let make ~x ~y ~w ~h = { x; y; w = Int.max 0 w; h = Int.max 0 h }
 let right r = r.x + r.w
 let bottom r = r.y + r.h
-let area r = r.w * r.h
 let is_empty r = r.w <= 0 || r.h <= 0
 
 let contains r ~x ~y =
@@ -39,12 +38,6 @@ let centered ~outer ~w ~h =
   let x = outer.x + ((outer.w - cw) / 2) in
   let y = outer.y + ((outer.h - ch) / 2) in
   make ~x ~y ~w:cw ~h:ch
-
-let split_h r ~left_w =
-  let lw = Int.max 0 (Int.min r.w left_w) in
-  let left = { x = r.x; y = r.y; w = lw; h = r.h } in
-  let right = { x = r.x + lw; y = r.y; w = r.w - lw; h = r.h } in
-  (left, right)
 
 let split_v r ~top_h =
   let th = Int.max 0 (Int.min r.h top_h) in

@@ -63,6 +63,7 @@ import {
   SUBSCRIPTIONS_PATH,
   withSubscription,
   withSubscriptionMoved,
+  withSubscriptionWake,
   withoutSubscription,
   type LaneSubscription,
   type SubscriptionConfig,
@@ -492,6 +493,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
           void saveSubscriptions(subscriptionsObs.data, withoutSubscription(subscriptionsObs.data, subscription), `${subscription.keeperName} 구독 삭제`),
         move: (subscription, runId) =>
           void saveSubscriptions(subscriptionsObs.data, withSubscriptionMoved(subscriptionsObs.data, subscription, runId), `${subscription.keeperName} 구독을 ${runId} 로 옮김`),
+        setWake: (subscription, wake) =>
+          void saveSubscriptions(
+            subscriptionsObs.data,
+            withSubscriptionWake(subscriptionsObs.data, subscription, wake),
+            `${subscription.keeperName} 구독 깨우기 ${wake ? '켜짐' : '꺼짐'}`,
+          ),
       }
     : null
   // The rack holds every declared module and every live worker; a retained

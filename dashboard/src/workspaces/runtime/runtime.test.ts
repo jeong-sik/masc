@@ -2023,7 +2023,7 @@ describe('workspaces/runtime', () => {
   })
 
   it('adds and removes a Keeper subscription by saving the whole configuration against the revision it read', async () => {
-    const wire = (keeper: string, output: string) => ({ keeper_name: keeper, run_id: 'study', installation_id: 'documents', output_id: output })
+    const wire = (keeper: string, output: string, wake = false) => ({ keeper_name: keeper, run_id: 'study', installation_id: 'documents', output_id: output, wake })
     // Like the real server: a save that names another revision than the configuration has is refused.
     const server = {
       subscriptions: [wire('sensei', 'changes')], revision: 1,
@@ -2083,8 +2083,9 @@ describe('workspaces/runtime', () => {
       await act(() => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     }
     const unsubscribe = async (keeper: string) => {
-      await vi.waitFor(() => expect(facts().querySelector<HTMLButtonElement>(`[data-subscriber="${keeper}"] button`)?.disabled).toBe(false))
-      await act(() => facts().querySelector<HTMLButtonElement>(`[data-subscriber="${keeper}"] button`)!.click())
+      const selector = `[data-subscriber="${keeper}"] button[aria-label*="삭제"]`
+      await vi.waitFor(() => expect(facts().querySelector<HTMLButtonElement>(selector)?.disabled).toBe(false))
+      await act(() => facts().querySelector<HTMLButtonElement>(selector)!.click())
     }
 
     await subscribe('summary', '  deshi ')
@@ -2168,7 +2169,7 @@ describe('workspaces/runtime', () => {
     await act(() => openDeclaration.click())
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-module-pending-run"]')?.textContent).toContain('elsewhere'))
     expect(facts().querySelector('form[data-subscribe-output]')).toBeNull()
-    expect(facts().querySelector('[data-subscriber="ronin"] button')).not.toBeNull()
+    expect(facts().querySelector('[data-subscriber="ronin"] button[aria-label*="삭제"]')).not.toBeNull()
   })
 
   it('does not ask for the subscription configuration in a session that is not an admin\'s', async () => {

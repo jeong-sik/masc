@@ -507,12 +507,10 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 let walk_s =
                   match fc.walk with
                   | Wire_keeper_context.Walk_order { lane_id; declared } ->
-                      Printf.sprintf "Lane %s [%s] · ckpt %d msgs · wake %s"
+                      Printf.sprintf "Lane %s [%s]"
                         lane_id (String.concat " → " declared)
-                        fc.checkpoint_messages (format_bytes fc.wake_line_bytes)
                   | Wire_keeper_context.Walk_refused reason ->
-                      Printf.sprintf "Walk refused: %s · ckpt %d msgs" reason
-                        fc.checkpoint_messages
+                      Printf.sprintf "Walk refused: %s" reason
                 in
                 push (Typography.structure ~bg ~bold:true theme) walk_s;
                 List.iter
@@ -531,21 +529,11 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                           ( Printf.sprintf "resting:%s (%s)" release_basis eta
                           , Theme.Status_attention )
                     in
-                    let lane_s =
-                      match cand.lane with
-                      | Wire_keeper_context.Forecast_agent_core -> "agent_core"
-                      | Wire_keeper_context.Forecast_not_applicable r ->
-                          "n/a:" ^ r
-                    in
-                    let parts_s =
+                    let parts_err =
                       match cand.parts with
-                      | Wire_keeper_context.Forecast_parts_ok p ->
-                          Printf.sprintf "instr %s · schemas %s · pinned %s"
-                            (format_bytes p.instructions_bytes)
-                            (format_bytes p.schemas_bytes)
-                            (format_bytes p.pinned_bytes)
+                      | Wire_keeper_context.Forecast_parts_ok _ -> ""
                       | Wire_keeper_context.Forecast_parts_error e ->
-                          "parts err: " ^ e
+                          " · parts err: " ^ e
                     in
                     let carried_s =
                       match cand.carried with
@@ -555,43 +543,18 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                             | Some t -> Printf.sprintf " (%d tok)" t
                             | None -> ""
                           in
-                          Printf.sprintf "carry %d/%d atoms (%s%s)"
+                          Printf.sprintf "%d/%d · %s%s"
                             c.kept_atoms cand.history_atoms
                             (format_bytes c.transmitted_bytes)
                             tok_s
                       | None ->
-                          Printf.sprintf "history %d atoms" cand.history_atoms
+                          Printf.sprintf "%d atoms" cand.history_atoms
                     in
                     push
                       (Typography.status ~bg ~bold:true theme rest_tok)
-                      (Printf.sprintf "#%d %s [%s · %s] · %s · %s"
-                         cand.place.walks_at cand.runtime_id rest_s lane_s
-                         parts_s carried_s);
-                    match cand.assembly with
-                    | Some slots when slots <> [] ->
-                        let slot_strs =
-                          List.map
-                            (function
-                              | Wire_keeper_context.Slot_system_prompt { bytes } ->
-                                  "sys:" ^ format_bytes bytes
-                              | Wire_keeper_context.Slot_tools { bytes } ->
-                                  "tools:" ^ format_bytes bytes
-                              | Wire_keeper_context.Slot_preamble { bytes } ->
-                                  "pre:" ^ format_bytes bytes
-                              | Wire_keeper_context.Slot_history
-                                  { atoms; of_atoms; bytes } ->
-                                  Printf.sprintf "hist:%d/%d(%s)" atoms of_atoms
-                                    (format_bytes bytes)
-                              | Wire_keeper_context.Slot_wake_line { bytes } ->
-                                  "wake:" ^ format_bytes bytes
-                              | Wire_keeper_context.Slot_system_context
-                                  { bytes; _ } ->
-                                  "ctx:" ^ format_bytes bytes)
-                            slots
-                        in
-                        push (Typography.whisper ~bg theme)
-                          ("  " ^ String.concat " → " slot_strs)
-                    | Some _ | None -> ())
+                      (Printf.sprintf "#%d %s [%s] · %s%s"
+                         cand.place.walks_at cand.runtime_id rest_s
+                         carried_s parts_err))
                   fc.candidates;
                 List.rev !acc
             | Observed.Loading _ ->
@@ -1181,15 +1144,6 @@ let draw_exact_input_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 weight = 1;
                 align = Table.Right;
               };
-              {
-                id = "sha";
-                header = Say.literal "SHA";
-                priority = 2;
-                min_width = 8;
-                max_width = Some 10;
-                weight = 1;
-                align = Table.Left;
-              };
             ]
           in
           let rows =
@@ -1214,9 +1168,6 @@ let draw_exact_input_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                           ~fg:(Color.of_rgb (Theme.status_color theme tok))
                           kind_s );
                       ("bytes", Table.text_cell (format_bytes p.part_bytes));
-                      ( "sha"
-                      , Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                          (short_sha p.part_sha256) );
                     ];
                 })
               manifest.parts
@@ -1257,10 +1208,9 @@ let draw_exact_input_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             | Some pc ->
                 let scrubbed = Ops_common.scrub_secrets_in_text pc.text in
                 let hdr =
-                  Printf.sprintf "%sPart #%d · %s · %s" right_prefix
+                  Printf.sprintf "%sPart #%d · %s" right_prefix
                     pc.part.part_index
                     (format_bytes pc.part.part_bytes)
-                    (short_sha pc.part.part_sha256)
                 in
                 ignore
                   (Ops_common.put_line ~clip:right_r grid ~x:right_r.x

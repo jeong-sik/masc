@@ -619,15 +619,7 @@ let keeper_memory_content_of_tabs_body ~(model : Model.t) ~name ~bp ~embedded
       in
       if hero_h > 0 then snd (Rect.split_v inner ~top_h:hero_h) else inner
     in
-    let content_rect =
-      if embedded && model.nav.pane_index = 0 && after_hero.h >= 3 then
-        let _, body_rect = Rect.split_v after_hero ~top_h:1 in
-        if body_rect.h >= 6 then
-          Rect.make ~x:body_rect.x ~y:(body_rect.y + 1) ~w:body_rect.w
-            ~h:(body_rect.h - 1)
-        else body_rect
-      else after_hero
-    in
+    let content_rect = after_hero in
     let content_rect =
       if Rect.is_empty content_rect then content_rect
       else

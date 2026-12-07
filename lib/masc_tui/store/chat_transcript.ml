@@ -3342,12 +3342,7 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
       ~has_keeper ~inner_h:card_inner_h
   in
   let after_hero_h = card_inner_h - hero_h in
-  let raw_content_h =
-    if embedded && model.nav.pane_index = 0 && after_hero_h >= 3 then
-      let body_h1 = after_hero_h - 1 in
-      if body_h1 >= 6 then body_h1 - 1 else body_h1
-    else after_hero_h
-  in
+  let raw_content_h = after_hero_h in
   let active_name_opt = Model.selected_keeper_name model in
   let banner_h =
     match active_name_opt with

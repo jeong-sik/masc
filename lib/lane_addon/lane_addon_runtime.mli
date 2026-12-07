@@ -325,6 +325,49 @@ val browser_service_status : config:Workspace.config -> access:Lane_addon_source
     Stopping/detached authority proves retirement. A retained
     record must be readable, visible and explicitly detached before it can
     retire a client after live handles are gone. *)
+type opened_ego_space = private { ego_service : browser_service; attached : bool }
+(** The installation that serves an ego Space a caller asked for. [attached]
+    says this call attached it; otherwise an installation that declares the
+    Space was already there. *)
+
+type ego_space_error = Ego_space_not_started of error | Ego_space_start_failed of string
+(** [Ego_space_not_started] is a call that started nothing: the request was
+    refused, or the runtime could not attach. [Ego_space_start_failed] is an
+    installation that was started for the Space and does not serve it; ego may
+    have made the Space before its worker failed. *)
+
+val open_ego_space : config:Workspace.config -> access:Lane_addon_sources.access ->
+  name:string -> profile:string -> (opened_ego_space, ego_space_error) result
+(** Trusted host boundary, not a Keeper tool
+    (RFC-browser-ego-spaces 4.3). Attaches one more installation of the ego
+    package an installation [access] reads already runs, with the binding
+    [space = { name, profile }], and returns once its worker serves or fails.
+
+    The package, and so the command that starts on the host, is the one the
+    operator admitted; only the Space name and the Profile id come from the
+    caller. The new installation has no declaration, reads as [access] and is
+    read by whoever reads the installation its package came from.
+
+    One name is one installation. Calls are served one at a time under the
+    lock every Attach and Detach holds, so a second call for a name finds the
+    first one's installation and waits for the same start. The lock is released
+    before that wait.
+    - An installation that declares the name in the same Profile and serves or
+      starts is returned with [attached = false].
+    - One that declares it in another Profile is refused: a Space stays in the
+      Profile it was made in.
+    - One that no longer serves is waited out or detached first when it has no
+      declaration, and refused when it has one, since the configuration pass
+      replaces that one.
+
+    A worker that does not start is detached before the error is returned.
+    One that fails later is detached then, because a failed installation still
+    counts as a live controller nobody can observe and refuses every ego
+    command. Nothing is stored beyond the installation itself: after a server
+    restart the Space is opened again by its name. *)
+val abandon_ego_space : config:Workspace.config -> opened_ego_space -> (unit, error) result
+(** Detaches the installation {!open_ego_space} attached and waits for its
+    cleanup. Does nothing when [attached] is false. *)
 val call_browser_service : config:Workspace.config -> access:Lane_addon_sources.access ->
   service:browser_service -> command:Browser_addon_wire.command ->
   (Browser_addon_wire.reply, Browser_addon_client.error) result

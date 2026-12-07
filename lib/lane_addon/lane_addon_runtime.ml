@@ -935,6 +935,7 @@ let persist m e = Eio.Mutex.use_ro e.persistence_mutex (fun () ->
          | _ -> Error detail))
 let failed m e cause =
   if not e.stopping then (e.state <- fail_state e cause; notify_exports m e);
+  Eio.Condition.broadcast e.changed;
   match persist m e with Ok () -> wake_dependents m e | Error error ->
     if not e.stopping then
       e.state <- fail_state e (Lifecycle.Persistence_failed (Lifecycle.failure_to_string cause ^ "; binding persistence: " ^ error))
@@ -1680,6 +1681,7 @@ let run ~sw ~read_browser_document backend m e =
             else failed m e failure
         | Ok c ->
             e.connection <- Some {export_owner;worker=c}; e.started <- true;
+            Eio.Condition.broadcast e.changed;
             notify_exports m e;
             (* Every stop this runtime asks for marks the entry stopping before
                the worker is told. A process that ends without that request
@@ -1695,6 +1697,7 @@ let run ~sw ~read_browser_document backend m e =
                   (Lifecycle.failure_to_string cause);
                 retire_admission e;
                 e.state <- fail_state e cause;
+                Eio.Condition.broadcast e.changed;
                 notify_exports m e;
                 (match persist m e with Ok () -> wake_dependents m e | Error detail ->
                   Log.Misc.error "Lane Add-on instance %s exit state persistence: %s" e.instance_id detail)));
@@ -3903,7 +3906,7 @@ let log_observe_requested (e : entry) =
       "run_id", `String e.run_id ])
     (Printf.sprintf "observe requested for %s instance %s" e.package.id e.instance_id)
 
-let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~source_access ~visibility ~max_exact_in_flight =
+let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~source_access ~visibility ~max_exact_in_flight =
   (* An image that is not on the host is not a worker that failed. Creating one
      would fail the same way on every attempt and leave an instance behind each
      time (#37897). Every caller looks first, so a declaration and a direct
@@ -3949,7 +3952,10 @@ let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~source_access ~
   log_attached ~configuration ~package ~run_id ~instance_id:e.instance_id;
   wake e; run ~sw ~read_browser_document:(read_browser_document m)
     (backend ~store:m.store ~artifact_store:m.artifact_store ()) m e;
-  Ok (entry_json e)
+  Ok e
+let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~source_access ~visibility ~max_exact_in_flight =
+  attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~source_access ~visibility ~max_exact_in_flight
+  |> Result.map entry_json
 
 let detach_entry ~sw m e =
   (match e.state with
@@ -3963,6 +3969,160 @@ let detach_entry ~sw m e =
     wake_dependents m e;
     stop_entry ~sw ~backend:(backend ~store:m.store ~artifact_store:m.artifact_store ()) m e);
   let* () = persist m e in Ok (entry_json e)
+
+(* RFC-browser-ego-spaces 4.3: a caller of the browser tools opens an ego
+   Space of its own. The worker that serves it is one more installation of the
+   ego package an installation here already runs. The command that starts on
+   the host is therefore the one the operator admitted, and the caller supplies
+   only the Space name and the Profile id its binding carries, so
+   [authorize_execution] is not asked again. *)
+type opened_ego_space = { ego_service : browser_service; attached : bool }
+type ego_space_error = Ego_space_not_started of error | Ego_space_start_failed of string
+
+(* The Space an ego installation serves, as its worker is told: its own
+   binding's, else the one [runtime.toml] declares. *)
+let ego_space_of (e : entry) = match e.package.worker_service with
+  | Lane_addon_types.Mcp_tools -> None
+  | Browser_service Browser_lane.Backend.Ego ->
+      let served =
+        let* default = browser_source_table (Runtime.browser_configuration ())
+            ~backend:Browser_lane.Backend.Ego Browser_configuration.Live_ego in
+        let* target = Browser_ego_installation.target e.binding in
+        Browser_ego_installation.resolve ~default target in
+      Result.to_option served
+      |> Option.map (fun (served : Browser_configuration.served_ego) -> served.admission)
+
+(* Detaches an installation that failed and waits for its cleanup, or waits
+   for a detach someone else began. *)
+let retire_failed ~sw m (e : entry) =
+  let detaching = Eio.Mutex.use_ro m.configuration_mutex (fun () -> match readiness e with
+    | Unready (Lane_addon_unready.Failed _) ->
+        Result.map (fun (_ : Yojson.Safe.t) -> true) (detach_entry ~sw m e)
+    | Unready (Lane_addon_unready.Stopping | Lane_addon_unready.Detaching) -> Ok true
+    | Ready _ | Unready Lane_addon_unready.Starting | Gone -> Ok false) in
+  match detaching with
+  | Error _ as error -> error
+  | Ok false -> Ok ()
+  | Ok true -> await_settled e
+
+(* An installation opened this way belongs to no declaration: no configuration
+   pass replaces it and no operator knows to detach it. One that failed is
+   still counted as a live controller nobody can observe, and that refuses
+   every ego command of every installation
+   ([Browser_addon_observation.check_ego_identity]). So it is detached when it
+   fails, whenever that is. *)
+let retire_when_failed ~sw m (e : entry) =
+  let rec serving () = match readiness e with
+    | Ready _ | Unready Lane_addon_unready.Starting -> Eio.Condition.await_no_mutex e.changed; serving ()
+    | Unready (Lane_addon_unready.Failed _ | Lane_addon_unready.Stopping | Lane_addon_unready.Detaching)
+    | Gone -> () in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    (try
+       serving ();
+       match retire_failed ~sw m e with
+       | Ok () -> ()
+       | Error detail ->
+           Log.Misc.error "Lane Add-on instance %s, an ego Space a caller opened, failed and was not detached: %s"
+             e.instance_id detail
+     with
+     | Eio.Cancel.Cancelled _ as exn -> raise exn
+     | exn -> Log.Misc.error "Lane Add-on instance %s, an ego Space a caller opened, is no longer watched: %s"
+                e.instance_id (Printexc.to_string exn));
+    `Stop_daemon)
+
+let open_ego_space ~config ~access ~name ~profile = Eio_context.run_on_owner_domain (fun () ->
+  let requested = { Browser_configuration.name; profile_id = profile } in
+  let started =
+  let* () = Browser_configuration.validate_admission (Profiled_space requested)
+    |> Result.map_error (fun detail -> Request_rejected ("an ego Space to open " ^ detail)) in
+  let* sw = match Eio_context.get_root_switch_opt () with
+    | Some sw -> Ok sw | None -> Error (Runtime_failed "server background owner unavailable") in
+  let m = manager config in
+  (* The mutex every Attach and Detach holds. Two callers that ask for one
+     name at once are served one after the other: the second finds the
+     installation the first attached and waits for the same start. *)
+  let* e, attached = Eio.Mutex.use_ro m.configuration_mutex (fun () ->
+    let egos = List.filter_map (fun (e : entry) -> match e.package.worker_service, readiness e with
+        | Lane_addon_types.Browser_service Browser_lane.Backend.Ego, Ready _ -> Some (e, None)
+        | Browser_service Browser_lane.Backend.Ego, Unready reason -> Some (e, Some reason)
+        | Browser_service Browser_lane.Backend.Ego, Gone | Mcp_tools, (Ready _ | Unready _ | Gone) -> None)
+        (entries m)
+      |> List.sort (fun ((a : entry), _) ((b : entry), _) -> String.compare a.instance_id b.instance_id) in
+    let attach () = match List.filter (fun ((e : entry), _) -> can_read access e.visibility) egos with
+      | [] -> Error (Request_rejected
+          "no ego browser installation is attached, so there is no ego package to open a Space with")
+      | ((source : entry), _) :: _ ->
+          let binding = `Assoc ["sources", `List [];
+            "space", Browser_configuration.admission_to_json (Profiled_space requested)] in
+          let* () = request_result (Browser_ego_installation.validate source.package.worker_service binding) in
+          let* e = runtime_result (attach_live_entry ~sw m ~run_id:source.run_id ~package:source.package ~binding
+            ~configuration:None ~source_access:access ~visibility:source.visibility
+            ~max_exact_in_flight:source.max_exact_in_flight) in
+          retire_when_failed ~sw m e;
+          Ok (e, true) in
+    let named = List.filter_map (fun ((e : entry), reason) -> match ego_space_of e with
+      | Some (Browser_configuration.Profiled_space declared) when String.equal declared.name name ->
+          Some (e, declared, reason)
+      | Some (Browser_configuration.Profiled_space _ | Agent_space _ | Claim_operator_space _) | None -> None) egos in
+    match named with
+    | [] -> attach ()
+    | ((e : entry), _, _) :: _ when not (can_read access e.visibility) ->
+        Error (Request_rejected (Printf.sprintf
+          "ego Space %S is served by an installation this caller cannot use; choose another name" name))
+    | (_, (declared : Browser_configuration.profiled), _) :: _ when not (String.equal declared.profile_id profile) ->
+        Error (Request_rejected (Printf.sprintf
+          "ego Space %S is declared in Profile %S, and a Space stays in the Profile it was made in; open it with that Profile or choose another name"
+          name declared.profile_id))
+    | (e, _, (None | Some Lane_addon_unready.Starting)) :: _ -> Ok (e, false)
+    | (e, _, Some ((Lane_addon_unready.Failed _ | Lane_addon_unready.Stopping | Lane_addon_unready.Detaching) as reason)) :: _ ->
+        (match e.configuration, reason with
+         (* A declaration's installation is replaced by its configuration pass. *)
+         | Some _, _ -> Error (Request_rejected (Printf.sprintf
+             "ego Space %S is declared by an installation that is not serving: %s" name (unready_message e reason)))
+         (* One attached without a declaration cannot serve again, so the
+            Space is opened on a new one once the old one is gone. *)
+         | None, Lane_addon_unready.Failed _ ->
+             let* (_ : Yojson.Safe.t) = runtime_result (detach_entry ~sw m e) in
+             let* () = runtime_result (await_settled e) in
+             attach ()
+         | None, (Lane_addon_unready.Stopping | Lane_addon_unready.Detaching | Lane_addon_unready.Starting) ->
+             let* () = runtime_result (await_settled e) in
+             attach ())) in
+  Ok (sw, m, e, attached) in
+  match started with
+  | Error error -> Error (Ego_space_not_started error)
+  | Ok (sw, m, (e : entry), attached) ->
+  let rec answered () = match readiness e with
+    | Unready Lane_addon_unready.Starting -> Eio.Condition.await_no_mutex e.changed; answered ()
+    | (Ready _ | Unready (Lane_addon_unready.Failed _ | Lane_addon_unready.Stopping | Lane_addon_unready.Detaching)
+      | Gone) as reading -> reading in
+  match answered () with
+  | Ready connection ->
+      (match browser_service_of e connection with
+       | Some ego_service -> Ok { ego_service; attached }
+       | None -> Error (Ego_space_start_failed "the installation opened for the ego Space is not a browser service"))
+  | Unready reason when not attached ->
+      Error (Ego_space_start_failed (Printf.sprintf "ego Space %S did not open: %s" name (unready_message e reason)))
+  | Unready _ | Gone ->
+      let removal = match retire_failed ~sw m e with
+        | Ok () -> "the installation started for it was removed"
+        | Error detail -> "the installation started for it was not removed: " ^ detail in
+      Error (Ego_space_start_failed (Printf.sprintf
+        "ego Space %S did not open in Profile %S, and %s. Its worker's own reason is in the server log under instance %s. ego does not open a Space whose name a Space the operator made holds, one that already lives in another Profile, or one in a Profile id it does not list"
+        name profile removal e.instance_id)))
+
+let abandon_ego_space ~config (opened : opened_ego_space) =
+  if not opened.attached then Ok () else Eio_context.run_on_owner_domain (fun () ->
+    match Hashtbl.find_opt managers (store_directory config), Eio_context.get_root_switch_opt () with
+    | None, (Some _ | None) -> Ok ()
+    | Some _, None -> Error (Runtime_failed "server background owner unavailable")
+    | Some m, Some sw ->
+        (match Hashtbl.find_opt m.entries opened.ego_service.instance_id with
+         | None -> Ok ()
+         | Some e ->
+             let* (_ : Yojson.Safe.t) = runtime_result (Eio.Mutex.use_ro m.configuration_mutex (fun () ->
+               detach_entry ~sw m e)) in
+             runtime_result (await_settled e)))
 
 let configuration_directory config =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in

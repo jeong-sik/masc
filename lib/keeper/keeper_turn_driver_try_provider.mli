@@ -169,11 +169,13 @@ type start_choice =
             holds for the rest of the turn; [None] when it moved nothing. *)
   }
 
-(** The size signal: at a
-    turn's first request, the window the pair's ledger last carried passes
-    the binding's input-token budget ({!Llm_provider.Input_budget.t}) once
-    the next turn grows as much as the largest turn grew since the ledger
-    started ({!Keeper_model_input_ledger.next_turn_peak}). *)
+(** The size signal: the window the pair's ledger last carried passes the
+    binding's input-token budget ({!Llm_provider.Input_budget.t}). At a
+    turn's first request it passes once the next turn grows as much as the
+    largest turn grew since the ledger started
+    ({!Keeper_model_input_ledger.next_turn_peak}, {!past_max_context}); later
+    in the turn, when the provider's count of the request before passes it
+    ({!past_max_context_in_turn}). *)
 type past_max_context =
   { window_first_atom : int
         (** Where the ledger's last request opened its range. *)
@@ -183,7 +185,10 @@ type past_max_context =
             ({!Keeper_carried_front.Librarian_point_at_max_context}), so the
             atoms the move drops are in memory; else the turn boundary
             ({!Keeper_carried_front.Turn_start_at_max_context}). *)
-  ; next_turn_peak : int
+  ; peak_tokens : int
+        (** The input the window was taken to reach: the next turn's peak,
+            or the provider's own count when the ledger cannot say one or
+            the request is later in the turn. *)
   ; input_limit : Llm_provider.Input_budget.t
   }
 
@@ -226,6 +231,21 @@ val past_max_context :
     first request does with the turn before it; the ledger reads its peak
     under it. Pure. *)
 
+val past_max_context_in_turn :
+  input_limit:Llm_provider.Input_budget.t option ->
+  continuity:continuity option ->
+  history_digest_at:(int -> string option) ->
+  turn_boundary:Keeper_carried_front.turn_start ->
+  Keeper_model_input_ledger.t option ->
+  past_max_context option
+(** The size signal at a request later in the turn (#52357): [Some] when the
+    provider-counted {!Keeper_model_input_ledger.last_input_tokens} of the
+    request before passes [input_limit], under the same conditions on the
+    ledger, the boundary and [continuity] as {!past_max_context}. That
+    request is the least this one carries, so the window moves before this
+    request goes out. A window that already opens at or past the turn
+    boundary stays: the move never cuts into the turn in hand. Pure. *)
+
 (** What a window that stays keeps where it last sent it. *)
 type held_window =
   { window_opened_at : int
@@ -257,8 +277,8 @@ val held_window :
     [finished_turn]): it has measured one turn's growth and, when the turn in
     hand is left as markers, that turn's first count. Without the signal,
     a window whose start never moves grows until the provider refuses it.
-    Later in the turn the window holds where its first request opened it,
-    which the ledger's last request records. Pure. *)
+    Later in the turn the window holds where the turn's last request opened
+    it, which the ledger records. Pure. *)
 
 val choose_range_start :
   past_max_context:past_max_context option ->

@@ -674,7 +674,7 @@ let test_the_size_signal_reads_the_ledger_and_the_declaration () =
    | Some signal ->
      check int "it moves the window that opened at 4" 4 signal.window_first_atom;
      check int "to the turn boundary" 8 signal.moved_to.Front.first_atom;
-     check int "the next turn's expected count" 3_300 signal.next_turn_peak;
+     check int "the next turn's expected count" 3_300 signal.peak_tokens;
      check string "named for the signal" "turn_start_at_max_context"
        (Front.source_to_string signal.moved_to.Front.source)
    | None -> fail "a next turn past input limit moves the window");
@@ -695,7 +695,7 @@ let test_the_size_signal_reads_the_ledger_and_the_declaration () =
    | Some signal ->
      check int "already-over-limit first window moves from 4" 4 signal.window_first_atom;
      check int "already-over-limit moves to turn boundary" 8 signal.moved_to.Front.first_atom;
-     check int "uses provider-counted last_input_tokens as lower bound" 3_100 signal.next_turn_peak;
+     check int "uses provider-counted last_input_tokens as lower bound" 3_100 signal.peak_tokens;
      check string "turn_start_at_max_context source" "turn_start_at_max_context"
        (Front.source_to_string signal.moved_to.Front.source)
    | None -> fail "last_input_tokens > input_limit must fire even before turn growth is measured");
@@ -708,7 +708,7 @@ let test_the_size_signal_reads_the_ledger_and_the_declaration () =
    | Some signal ->
      check int "already-over-limit with Librarian continuity moves to point 6" 6
        signal.moved_to.Front.first_atom;
-     check int "lower-bound peak uses latest provider count" 3_200 signal.next_turn_peak;
+     check int "lower-bound peak uses latest provider count" 3_200 signal.peak_tokens;
      check string "librarian_point_at_max_context source" "librarian_point_at_max_context"
        (Front.source_to_string signal.moved_to.Front.source)
    | None -> fail "already-over-limit window with Librarian continuity must move to point 6");
@@ -729,7 +729,7 @@ let test_the_size_signal_reads_the_ledger_and_the_declaration () =
    | None -> fail "expected #53504 input_limit");
   (match signal_over ~input_limit:reserved_limit ~history ledger_53504 with
    | Some signal ->
-     check int "#53504 peak" 272_780 signal.next_turn_peak;
+     check int "#53504 peak" 272_780 signal.peak_tokens;
      check int "#53504 signal input_limit" 272_000 (signal.input_limit :> int)
    | None -> fail "#53504 next_turn_peak 272_780 must pass input_limit 272_000");
   none "#53504 omitted optional reservation stays under 400_000"
@@ -779,8 +779,8 @@ let test_the_size_signal_moves_only_a_window_that_stays () =
   check at "a front a refusal held past the window moved it already"
     (10, "this_turn_start_after_refusal")
     (start ~front:(accepted_at ~source:Front.This_turn_start_after_refusal history 10) signal);
-  (* A later request of the same turn reads no signal; the front the first
-     request moved is held, and the point yields to it. *)
+  (* A later request of the same turn holds the front the first request
+     moved, and the point yields to it. *)
   let held = Option.map (fun (s : Try_provider.past_max_context) -> s.moved_to) signal in
   check at "the rest of the turn opens at the held front"
     (8, "turn_start_at_max_context")
@@ -889,7 +889,7 @@ let test_a_window_holds_only_while_the_size_signal_watches () =
     window_ledger ~history ~first_atom:4 [ true, 1_000; false, 2_900 ]
   in
   check at "no turn has grown under the ledger yet: the same" None (held unmeasured);
-  check at "later in the turn it holds where its first request opened it" (Some 4)
+  check at "later in the turn it holds where its last request opened it" (Some 4)
     (held ~opens_turn:false ~input_limit:None unmeasured);
   check at "no ledger holds nothing" None (held ~opens_turn:false None);
   check at "a ledger this history does not hold holds nothing" None
@@ -916,7 +916,7 @@ let test_the_signal_reads_the_turn_in_hand_as_the_next_turn_will_send_it () =
   in
   let peak finished_turn =
     Option.map
-      (fun (signal : Try_provider.past_max_context) -> signal.next_turn_peak)
+      (fun (signal : Try_provider.past_max_context) -> signal.peak_tokens)
       (Try_provider.past_max_context ~input_limit:(input_limit_of (Some 3_000)) ~finished_turn
          ~continuity:None ~history_digest_at ~turn_boundary:boundary_8 ledger)
   in
@@ -933,6 +933,90 @@ let test_the_signal_reads_the_turn_in_hand_as_the_next_turn_will_send_it () =
   check (option int) "carried whole, the signal watches the window" (Some 4)
     (held Ledger.Carried_whole);
   check (option int) "left as markers, nothing watches it" None (held Ledger.Left_as_markers)
+;;
+
+(* #52357: a binding declares a 500,000-token window on a wire nothing counts
+   before sending, and its provider takes more. The window opened at atom 4,
+   the last completed turn ended at atom 8, and this turn's requests grew
+   to 520,000 by the provider's count. The request after that one opens at
+   the turn boundary instead of growing on to the provider's own window. *)
+let test_a_request_later_in_the_turn_reads_the_count_before_it () =
+  let history = exchanges ~from:0 10 in
+  let history_digest_at = Window.atom_opening_digest history in
+  let declared_500k = input_limit_of (Some 500_000) in
+  (match declared_500k with
+   | Some limit -> check int "the declared window is the input limit" 500_000 (limit :> int)
+   | None -> fail "a declared 500,000 window resolves an input limit");
+  let this_turn = [ true, 450_000; false, 480_000; false, 520_000 ] in
+  let in_turn ?(input_limit = declared_500k) ?(turn_boundary = boundary_8) ?continuity
+        ?(history = history) ledger =
+    Try_provider.past_max_context_in_turn ~input_limit ~continuity
+      ~history_digest_at:(Window.atom_opening_digest history) ~turn_boundary ledger
+  in
+  let ledger = window_ledger ~history ~first_atom:4 this_turn in
+  let signal = in_turn ledger in
+  (match signal with
+   | Some signal ->
+     check int "it moves the window that opened at 4" 4 signal.window_first_atom;
+     check int "to the turn boundary" 8 signal.moved_to.Front.first_atom;
+     check int "on the provider's count of the request before" 520_000 signal.peak_tokens;
+     check string "named for the signal" "turn_start_at_max_context"
+       (Front.source_to_string signal.moved_to.Front.source)
+   | None -> fail "a count past the declared window moves the window before the next request");
+  (match in_turn ~continuity:(absorbed_at ~point:6) ledger with
+   | Some signal ->
+     check int "a Librarian point past the window takes the move" 6
+       signal.moved_to.Front.first_atom;
+     check string "named for the point" "librarian_point_at_max_context"
+       (Front.source_to_string signal.moved_to.Front.source)
+   | None -> fail "a count past the declared window moves to the Librarian point");
+  let none label signal = check bool label true (Option.is_none signal) in
+  none "a count at the declared window stays"
+    (in_turn (window_ledger ~history ~first_atom:4 [ true, 450_000; false, 500_000 ]));
+  none "an uncounted request says nothing"
+    (in_turn (window_ledger ~history ~first_atom:4 [ true, 450_000; false, 0 ]));
+  none "no declared window, no signal" (in_turn ~input_limit:None ledger);
+  none "no ledger, no signal" (in_turn None);
+  none "an unknown boundary names nowhere to move"
+    (in_turn ~turn_boundary:(Front.Turn_boundary_unknown { reason = "test" }) ledger);
+  none "a window at the turn boundary never cuts into the turn in hand"
+    (in_turn (window_ledger ~history ~first_atom:8 this_turn));
+  none "a ledger this history does not hold moves nothing"
+    (in_turn ~history:(exchanges ~from:100 10) ledger);
+  (* Where the request opens. Later in the turn the window holds where the
+     last request opened it; the signal moves it, and the moved front is
+     named for the driver to hold for the rest of the turn. *)
+  let start ~front ledger past_max_context =
+    let choice =
+      Try_provider.choose_range_start ~past_max_context
+        ~held_window:
+          (Try_provider.held_window ~opens_turn:false ~input_limit:declared_500k
+             ~finished_turn:Ledger.Carried_whole ~history_digest_at ledger)
+        ~continuity:None ~front:(Some front) ~accepted:None ~history_digest_at
+        ~turn_boundary:boundary_8 ~this_turn_start:None
+    in
+    ( opens choice.Try_provider.start
+    , Option.map (fun (seed : Front.seed) -> seed.first_atom) choice.moved_at_max_context )
+  in
+  let opened = pair int (option int) in
+  let ledger_4 = accepted_at ~source:Front.Ledger history 4 in
+  check opened "without the signal the request keeps the window at 4" (4, None)
+    (start ~front:ledger_4 ledger None);
+  check opened "with it the request opens at the boundary and names the move" (8, Some 8)
+    (start ~front:ledger_4 ledger signal);
+  let after_move = window_ledger ~history ~first_atom:8 [ false, 130_000 ] in
+  let held_8 = (Option.get signal).Try_provider.moved_to in
+  check opened "the next request opens at the held front and moves nothing" (8, None)
+    (start ~front:held_8 after_move (in_turn after_move));
+  (* The forecast asks the same rule. *)
+  let forecast =
+    Masc.Keeper_next_request_forecast.carry ?past_max_context:signal
+      ~measure:(Masc.Keeper_context_core.message_measurer ())
+      ~continuity:(Some Try_provider.No_read_end) ~front:(Some ledger_4) ~accepted:None
+      ~turn_start:boundary_8 ~this_turn_start:None
+      ~counted_tokens:(Some 520_000) history
+  in
+  check int "the forecast opens where the request will" 8 forecast.first_atom
 ;;
 
 (* P0-1b: Mid-turn current-turn tool demotion, deterministic preview fallback
@@ -1362,6 +1446,8 @@ let () =
             test_the_size_signal_reads_the_ledger_and_the_declaration
         ; test_case "it moves only a window that stays" `Quick
             test_the_size_signal_moves_only_a_window_that_stays
+        ; test_case "a request later in the turn reads the count before it" `Quick
+            test_a_request_later_in_the_turn_reads_the_count_before_it
         ] )
     ; ( "held window watch"
       , [ test_case "a window holds only while the size signal watches" `Quick

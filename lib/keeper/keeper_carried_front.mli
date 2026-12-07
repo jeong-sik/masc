@@ -53,13 +53,14 @@ type source =
           Rule 7 bounds it by where this turn began, not by the turn
           boundary. *)
   | Turn_start_at_max_context
-      (** No provider refused anything: at the turn's first request the
-          window stayed where the last request opened it, and that request's
-          count plus the largest growth one turn made since the ledger
-          started passed the request's input limit, the window less the
-          output the request reserves. The front moved to the turn boundary
-          for the rest of the turn, with no Librarian point or one at or
-          before where the window opened. *)
+      (** No provider refused anything: the window stayed where the last
+          request opened it, and the request's input limit, the window less
+          the output the request reserves, was passed. At the turn's first
+          request, by that request's count plus the largest growth one turn
+          made since the ledger started; later in the turn, by the
+          provider's count of the request before. The front moved to the
+          turn boundary for the rest of the turn, with no Librarian point or
+          one at or before where the window opened. *)
   | Librarian_point_at_max_context
       (** As {!Turn_start_at_max_context}, with a Librarian point past where
           the window opened: the front moved to the end of what the

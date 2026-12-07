@@ -1093,13 +1093,42 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(dupSubLane.id).not.toBe(dupTeamLane.id)
     expect(dupSubLane.title).toBe('dup 팀 흐름 (dup-hub-target 외 1명)')
     expect(dupTeamLane.title).toBe('dup 팀 흐름 (dup-mate-a 외 1명)')
+    expect(dupSubLane.titleSource).toBe('team_fallback')
+    expect(dupTeamLane.titleSource).toBe('team_fallback')
     expect(dupSnap.spotlight.find((s) => s.name === 'dup-hub-target')?.laneTitle).toBe(dupSubLane.title)
     expect(dupSnap.spotlight.find((s) => s.name === 'dup-mate-a')?.laneTitle).toBe(dupTeamLane.title)
     // Fallback card colliding with an explicit Goal title is suffixed while the Goal keeps its title.
     const clashGoalLane = dupSnap.lanes.find((l) => l.id === 'lane:goal:g-clash')!
     const clashTeamLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'clash-a'))!
+    const extDirLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'ext-dir'))!
+    const dupSoloLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'dup-solo'))!
     expect(clashGoalLane.title).toBe('clash 팀 흐름')
+    expect(clashGoalLane.titleSource).toBe('goal')
     expect(clashTeamLane.title).toBe('clash 팀 흐름 (clash-a 외 1명)')
+    expect(clashTeamLane.titleSource).toBe('team_fallback')
+    expect(extDirLane.titleSource).toBe('keeper')
+    expect(dupSoloLane.titleSource).toBe('schedule_title')
+    expect(gOrderLane.titleSource).toBe('goal')
+
+    // Verify remaining LaneTitleSource branches (`run`, `module`, `schedule_id`).
+    const runRack = makeRack([{ id: 'r-mod', run: 'run-42', outputs: ['out'] }])
+    const stoppedModOnlyRack = rackOf(
+      { configuration: { directory: '/cfg', complete: true, issues: [], declarations: [stoppedDecl] }, instances: [], rows: [], coverage: [] },
+      [],
+    )
+    const runSnap = buildWorkflowLanes({ rack: runRack, subscriptions: null, schedules: [], keepers: [], goals: [], tasks: [] })
+    expect(runSnap.lanes[0]?.titleSource).toBe('run')
+    const modSnap = buildWorkflowLanes({ rack: stoppedModOnlyRack, subscriptions: null, schedules: [], keepers: [], goals: [], tasks: [] })
+    expect(modSnap.lanes[0]?.titleSource).toBe('module')
+    const schedOnlySnap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [makeSchedule('s-lane-only', { kind: 'lane', installation: 'ext-inst', action: {} })],
+      keepers: [],
+      goals: [],
+      tasks: [],
+    })
+    expect(schedOnlySnap.lanes[0]?.titleSource).toBe('schedule_id')
   })
 })
 
@@ -2235,6 +2264,9 @@ describe('WorkflowsTab DOM integration', () => {
     expect(qaChip.textContent?.trim()).toBe('팀:qa · 2개 흐름')
     expect(qaChip.getAttribute('aria-pressed')).toBe('false')
     expect(qaChip.getAttribute('aria-label')).toContain('팀:qa · 2개 흐름')
+    expect(qaChip.getAttribute('aria-label')).toContain('전체 기준 · 같은 팀 모아 보기')
+    expect(qaChip.getAttribute('title')).toContain('전체 기준')
+    expect(qaChip.getAttribute('title')).toContain('(전체 보기로 전환)')
 
     // Pre-existing searchQuery is cleared when activating the team chip so all `N` team flows appear.
     const search = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
@@ -2253,7 +2285,11 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('[data-testid="lane-keeper-other-bot"]')).toBeNull()
     expect(container.querySelector('[data-testid="lane-keeper-qaops-bot"]')).toBeNull()
     expect(container.querySelector('[data-testid="lane-keeper-ext-coord"]')).toBeNull()
-    expect(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]')?.getAttribute('aria-pressed')).toBe('true')
+    const activeQaChip = container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement
+    expect(activeQaChip.getAttribute('aria-pressed')).toBe('true')
+    expect(activeQaChip.getAttribute('aria-label')).toContain('팀:qa · 2개 흐름')
+    expect(activeQaChip.getAttribute('aria-label')).toContain('전체 기준 · 필터 해제')
+    expect(activeQaChip.getAttribute('title')).toContain('전체 기준 2개 흐름')
 
     // Zero nested buttons in the rendered DOM.
     expect(container.querySelectorAll('button button')).toHaveLength(0)
@@ -2268,6 +2304,9 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).toBeNull()
     expect(container.querySelector('[data-testid="lane-keeper-other-bot"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="lane-keeper-qaops-bot"]')).not.toBeNull()
+    expect(
+      container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]')?.getAttribute('title'),
+    ).not.toContain('(전체 보기로 전환)')
 
     // Re-clicking active team chip toggles the filter off directly.
     await act(async () => {
@@ -2302,5 +2341,150 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).toBeNull()
     })
+  })
+
+  it('preserves exact button DOM identity and keyboard focus across expand/collapse on all 4 fold toggles', async () => {
+    // 9 working Keepers -> >8 triggers Spotlight toggle, >5 triggers Keeper rows toggle.
+    // f-k0 has 5 assigned tasks (>4 triggers per-Keeper tasks toggle).
+    // g-focus has 7 unassigned tasks (>6 triggers unassigned tasks toggle).
+    const keeperNames = Array.from({ length: 9 }, (_, i) => `f-k${i}`)
+    const assignedTasks = [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        id: `tf-k0-${i}`,
+        title: `k0 task ${i}`,
+        status: 'InProgress',
+        priority: 1,
+        assignee: 'f-k0',
+        goal_id: 'g-focus',
+      })),
+      ...keeperNames.slice(1).map((name, i) => ({
+        id: `tf-other-${i}`,
+        title: `${name} task`,
+        status: 'InProgress',
+        priority: 2,
+        assignee: name,
+        goal_id: 'g-focus',
+      })),
+    ]
+    const unassignedTasks = Array.from({ length: 7 }, (_, i) => ({
+      id: `tf-u-${i}`,
+      title: `unassigned ${i}`,
+      status: 'Todo',
+      priority: 3,
+      assignee: null,
+      goal_id: 'g-focus',
+    }))
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) {
+        return planningResponse({
+          __typename: 'PlanningSnapshot',
+          goals: [jsonGoal('g-focus', '포커스 유지 목표', 'EXECUTING')],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({ tasks: [...assignedTasks, ...unassignedTasks] })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: keeperNames.map((name) => ({
+            name,
+            status: 'active',
+            phase: 'ready',
+            health: 'ok',
+            paused: false,
+            keepalive_running: true,
+            activation_mode: 'always',
+            runtime_id: 'openai.gpt-5.4',
+          })),
+        })
+      }
+      if (url.includes('/turns')) {
+        return jsonResponse({ keepers: keeperNames.map((name) => ({ name, status: 'ok', active_turn: null })) })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-spotlight-toggle"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lane-keepers-more-lane:goal:g-focus"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lane-tasks-more-lane:goal:g-focus-f-k0"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lane-unassigned-more-lane:goal:g-focus"]')).not.toBeNull()
+    })
+
+    const assertFocusRetained = async (
+      collapsedSelector: string,
+      expandedSelector: string,
+      revealedSelector: string,
+    ) => {
+      const btn = container.querySelector(collapsedSelector) as HTMLButtonElement
+      expect(btn).not.toBeNull()
+      expect(container.querySelector(revealedSelector)).toBeNull()
+      expect(btn.getAttribute('aria-expanded')).toBe('false')
+      const collapsedText = btn.textContent?.trim() ?? ''
+      expect(collapsedText.length).toBeGreaterThan(0)
+      expect(btn.getAttribute('aria-label')).toContain(collapsedText)
+      btn.focus()
+      expect(document.activeElement).toBe(btn)
+
+      await act(async () => {
+        fireEvent.click(btn)
+      })
+      const afterExpand = container.querySelector(expandedSelector) as HTMLButtonElement
+      expect(afterExpand).toBe(btn)
+      expect(document.activeElement).toBe(btn)
+      expect(container.querySelector(revealedSelector)).not.toBeNull()
+      expect(btn.getAttribute('aria-expanded')).toBe('true')
+      const expandedText = btn.textContent?.trim() ?? ''
+      expect(expandedText.length).toBeGreaterThan(0)
+      expect(btn.getAttribute('aria-label')).toContain(expandedText)
+
+      await act(async () => {
+        fireEvent.click(btn)
+      })
+      const afterCollapse = container.querySelector(collapsedSelector) as HTMLButtonElement
+      expect(afterCollapse).toBe(btn)
+      expect(document.activeElement).toBe(btn)
+      expect(container.querySelector(revealedSelector)).toBeNull()
+      expect(btn.getAttribute('aria-expanded')).toBe('false')
+      const reCollapsedText = btn.textContent?.trim() ?? ''
+      expect(reCollapsedText.length).toBeGreaterThan(0)
+      expect(btn.getAttribute('aria-label')).toContain(reCollapsedText)
+    }
+
+    await assertFocusRetained(
+      '[data-testid="lanes-spotlight-toggle"]',
+      '[data-testid="lanes-spotlight-toggle"]',
+      '[data-testid="lanes-spotlight-card-f-k8"]',
+    )
+    await assertFocusRetained(
+      '[data-testid="lane-keepers-more-lane:goal:g-focus"]',
+      '[data-testid="lane-keepers-less-lane:goal:g-focus"]',
+      '[data-testid="lane-keeper-f-k8"]',
+    )
+    await assertFocusRetained(
+      '[data-testid="lane-tasks-more-lane:goal:g-focus-f-k0"]',
+      '[data-testid="lane-tasks-less-lane:goal:g-focus-f-k0"]',
+      '[data-testid="lane-task-tf-k0-4"]',
+    )
+    await assertFocusRetained(
+      '[data-testid="lane-unassigned-more-lane:goal:g-focus"]',
+      '[data-testid="lane-unassigned-less-lane:goal:g-focus"]',
+      '[data-testid="lane-task-tf-u-6"]',
+    )
   })
 })

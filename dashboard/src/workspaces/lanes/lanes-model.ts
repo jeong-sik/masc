@@ -99,9 +99,21 @@ export interface LaneStageActivity {
   readonly goalAttention: boolean
 }
 
+/** Provenance of `WorkflowLaneCard.title`; `'default'` is the defensive fallback in `deriveLaneTitle`. */
+export type LaneTitleSource =
+  | 'goal'
+  | 'run'
+  | 'team_fallback'
+  | 'schedule_title'
+  | 'keeper'
+  | 'module'
+  | 'schedule_id'
+  | 'default'
+
 export interface WorkflowLaneCard {
   readonly id: string
   readonly title: string
+  readonly titleSource: LaneTitleSource
   readonly runIds: readonly string[]
   readonly groups: readonly string[]
   readonly flowPulse: LaneFlowPulse
@@ -473,32 +485,44 @@ function deriveLaneTitle(
   schedules: readonly ScheduleRow[],
   keepers: readonly LaneKeeperNode[],
   modules: readonly RackModule[],
-): string {
+): { readonly title: string; readonly titleSource: LaneTitleSource } {
   const firstGoal = goals[0]
   if (firstGoal) {
-    return goals.length > 1 ? `${firstGoal.title} 외 ${goals.length - 1}개 목표` : firstGoal.title
+    return {
+      title: goals.length > 1 ? `${firstGoal.title} 외 ${goals.length - 1}개 목표` : firstGoal.title,
+      titleSource: 'goal',
+    }
   }
   const firstRun = runIds[0]
   if (firstRun) {
-    return runIds.length > 1 ? `묶음 ${firstRun} 외 ${runIds.length - 1}` : `묶음 · ${firstRun}`
+    return {
+      title: runIds.length > 1 ? `묶음 ${firstRun} 외 ${runIds.length - 1}` : `묶음 · ${firstRun}`,
+      titleSource: 'run',
+    }
   }
   if (groups.length === 1 && keepers.length > 1) {
-    return `${groups[0]} 팀 흐름`
+    return { title: `${groups[0]} 팀 흐름`, titleSource: 'team_fallback' }
   }
   const titledSchedule = schedules.find(
     (s) => s.definition?.kind === 'keeper' && s.definition.title !== null && s.definition.title.trim() !== '',
   )
   if (titledSchedule?.definition?.kind === 'keeper' && titledSchedule.definition.title) {
-    return titledSchedule.definition.title
+    return { title: titledSchedule.definition.title, titleSource: 'schedule_title' }
   }
   if (keepers.length > 0) {
     const first = keepers[0]!.name
-    return keepers.length > 1 ? `${first} 외 ${keepers.length - 1}명 흐름` : `${first} 작업 흐름`
+    return {
+      title: keepers.length > 1 ? `${first} 외 ${keepers.length - 1}명 흐름` : `${first} 작업 흐름`,
+      titleSource: 'keeper',
+    }
   }
   if (modules.length > 0) {
-    return modules[0]!.title
+    return { title: modules[0]!.title, titleSource: 'module' }
   }
-  return schedules[0]?.scheduleId ?? '작업 흐름'
+  if (schedules[0]) {
+    return { title: schedules[0].scheduleId, titleSource: 'schedule_id' }
+  }
+  return { title: '작업 흐름', titleSource: 'default' }
 }
 
 function compareBoolDesc(a: boolean, b: boolean): number {
@@ -1313,7 +1337,14 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     const hasBlocker = hasLaneBlocker(keeperNodes, goals, tasks)
     const flowPulse = deriveFlowPulse(stageActivity, hasBlocker, keeperNodes, goals, tasks, schedules, groupModules)
 
-    const title = deriveLaneTitle(goals, sortedRuns, sortedGroups, schedules, keeperNodes, groupModules)
+    const { title, titleSource } = deriveLaneTitle(
+      goals,
+      sortedRuns,
+      sortedGroups,
+      schedules,
+      keeperNodes,
+      groupModules,
+    )
     const idSeed = goals[0]
       ? `goal:${goals[0].id}`
       : sortedRuns[0] !== undefined
@@ -1329,6 +1360,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     lanes.push({
       id: `lane:${idSeed}`,
       title,
+      titleSource,
       runIds: sortedRuns,
       groups: sortedGroups,
       flowPulse,
@@ -1346,23 +1378,19 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     })
   }
 
-  // Disambiguate fallback `<group> 팀 흐름` titles when they collide with any other
-  // card title (another fallback team card from a stopped `runId === null` Add-on,
-  // or a Goal/Schedule/Add-on sharing the same text) before sorting & Spotlight generation.
-  const isFallbackTeamTitle = (lane: WorkflowLaneCard): boolean =>
-    lane.goals.length === 0
-    && lane.runIds.length === 0
-    && lane.groups.length === 1
-    && lane.keepers.length > 1
+  // Disambiguate `team_fallback` titles when they collide with any other card title
+  // (another fallback team card from a stopped `runId === null` Add-on, or a
+  // Goal/Schedule/Add-on sharing the same text) before sorting & Spotlight generation.
   const titleCounts = new Map<string, number>()
   for (const lane of lanes) {
     titleCounts.set(lane.title, (titleCounts.get(lane.title) ?? 0) + 1)
   }
   for (let i = 0; i < lanes.length; i += 1) {
     const lane = lanes[i]!
-    if (isFallbackTeamTitle(lane) && (titleCounts.get(lane.title) ?? 0) > 1) {
+    if (lane.titleSource === 'team_fallback' && (titleCounts.get(lane.title) ?? 0) > 1 && lane.keepers.length > 0) {
       const lead = lane.keepers[0]!.name
-      lanes[i] = { ...lane, title: `${lane.title} (${lead} 외 ${lane.keepers.length - 1}명)` }
+      const suffix = lane.keepers.length > 1 ? `${lead} 외 ${lane.keepers.length - 1}명` : lead
+      lanes[i] = { ...lane, title: `${lane.title} (${suffix})` }
     }
   }
 

@@ -502,22 +502,12 @@ let decode_server_health json =
     | Some (`String s) ->
         let trimmed = String.trim s in
         let disp = if String.equal trimmed "" then None else Some trimmed in
-        let* sec = optional_finite_float json "uptime_sec" in
-        let* sec =
-          match sec with
-          | Some _ -> Ok sec
-          | None -> optional_finite_float json "uptime_seconds"
-        in
+        let* sec = optional_finite_float json "uptime_seconds" in
         Ok (disp, sec)
     | Some (`Float f) when Float.is_finite f -> Ok (None, Some f)
     | Some (`Int i) -> Ok (None, Some (Float.of_int i))
     | Some `Null | None ->
-        let* sec = optional_finite_float json "uptime_sec" in
-        let* sec =
-          match sec with
-          | Some _ -> Ok sec
-          | None -> optional_finite_float json "uptime_seconds"
-        in
+        let* sec = optional_finite_float json "uptime_seconds" in
         Ok (None, sec)
     | Some bad -> field_type_error "uptime" "a string or finite number" bad
   in
@@ -666,7 +656,7 @@ let api_error_code_of_string = function
   | "sandbox_probe_pending" -> Sandbox_probe_pending
   | "sandbox_telemetry_missing" -> Sandbox_telemetry_missing
   | "conflict_cas" -> Conflict_cas
-  | "workspace_mismatch" | "workspace_changed" -> Workspace_mismatch
+  | "workspace_mismatch" -> Workspace_mismatch
   | "workspace_precondition_failed" -> Workspace_precondition_failed
   | "server_booting" -> Server_booting
   | "authorization_zone_uncertain" -> Authorization_zone_uncertain

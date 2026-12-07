@@ -7983,10 +7983,7 @@ let decode_addon_slice json =
   let rows =
     match optional_list_field body "rows" with
     | Ok xs -> xs
-    | Error _ -> (
-        match optional_list_field body "slices" with
-        | Ok xs -> xs
-        | Error _ -> [])
+    | Error _ -> []
   in
   let summary_lines =
     match rows with
@@ -7996,12 +7993,9 @@ let decode_addon_slice json =
         List.mapi
           (fun idx r ->
             let id_s =
-              match optional_nonblank_string r "row_id" with
+              match optional_nonblank_string r "id" with
               | Ok (Some s) -> s
-              | Ok None | Error _ -> (
-                  match optional_nonblank_string r "id" with
-                  | Ok (Some s) -> s
-                  | Ok None | Error _ -> Printf.sprintf "#%d" (idx + 1))
+              | Ok None | Error _ -> Printf.sprintf "#%d" (idx + 1)
             in
             let kind_s =
               match optional_nonblank_string r "lane_id" with

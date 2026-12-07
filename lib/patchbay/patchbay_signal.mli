@@ -256,6 +256,27 @@ val validate_graph :
     slot/branch references, guaranteed-disjoint payload ref requirements,
     [Mod_tool] vs [Filter_tool_name] consistency, absence of 0-delay
     combinational [Utility -> ... -> Utility] cycles, and absence of turnless
-    cycles composed solely of [Mod_addon] and/or [Mod_utility]. Every feedback
-    cycle must traverse at least one turn-bearing actor ([Mod_keeper] or
-    [Mod_group]). *)
+    cycles composed solely of [Mod_addon] and/or [Mod_utility] via deterministic
+    Tarjan SCC. Every feedback cycle must traverse at least one turn-bearing
+    actor ([Mod_keeper] or [Mod_group]). *)
+
+type cross_patch_cycle = {
+  patch_ids : string list;
+  path : string list;
+}
+
+val cross_patch_cycle_to_string :
+  ?for_patch_id:string -> cross_patch_cycle -> string
+(** Format a turnless cycle from {!validate_patch_union}. When [for_patch_id]
+    is supplied, explicitly names the conflicting peer patch ID(s). *)
+
+val validate_patch_union :
+  (string * (string * utility_spec) list * cable list) list ->
+  (unit, cross_patch_cycle list) result
+(** Validate the union graph of [(patch_id, utilities, cables)] entries using
+    deterministic Tarjan SCC over turnless nodes: utility vertices are scoped by
+    [(patch_id, utility_id)] (preventing cross-patch name collisions), add-on
+    vertices [{ run_id; installation_id }] are shared across patches, and edges
+    break at turn-bearing actors ([Mod_keeper], [Mod_group]). Each non-trivial
+    SCC returns sorted unique participating [patch_ids] and a deterministic
+    witness cycle [path] ([v0; ...; v0]). *)

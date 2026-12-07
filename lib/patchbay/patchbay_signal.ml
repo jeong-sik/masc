@@ -780,108 +780,271 @@ let check_unique_non_blank names =
     in
     loop [] names
 
-type visit_color =
-  | White
-  | Gray
-  | Black
+type union_node =
+  | Union_utility of { patch_id : string; utility_id : string }
+  | Union_addon of { run_id : string; installation_id : string }
 
-type cycle_node =
-  | Utility_node of string
-  | Addon_node of { run_id : string; installation_id : string }
-
-let compare_cycle_node a b =
+let compare_union_node a b =
   match (a, b) with
-  | Utility_node x, Utility_node y -> String.compare x y
-  | Utility_node _, Addon_node _ -> -1
-  | Addon_node _, Utility_node _ -> 1
-  | ( Addon_node { run_id = r1; installation_id = i1 },
-      Addon_node { run_id = r2; installation_id = i2 } ) ->
-      let c = String.compare r1 r2 in
-      if c <> 0 then c else String.compare i1 i2
+  | ( Union_utility { patch_id = p1; utility_id = u1 },
+      Union_utility { patch_id = p2; utility_id = u2 } ) ->
+      let cp = String.compare p1 p2 in
+      if cp <> 0 then cp else String.compare u1 u2
+  | Union_utility _, Union_addon _ -> -1
+  | Union_addon _, Union_utility _ -> 1
+  | ( Union_addon { run_id = r1; installation_id = i1 },
+      Union_addon { run_id = r2; installation_id = i2 } ) ->
+      let cr = String.compare r1 r2 in
+      if cr <> 0 then cr else String.compare i1 i2
 
-let equal_cycle_node a b = compare_cycle_node a b = 0
+let equal_union_node a b = compare_union_node a b = 0
 
-let cycle_node_label ~with_utility_prefix = function
-  | Utility_node id -> if with_utility_prefix then "utility:" ^ id else id
-  | Addon_node { run_id; installation_id } ->
-      Printf.sprintf "addon:%s/%s" run_id installation_id
+module Union_node_key = struct
+  type t = union_node
 
-let cycle_node_of_addr ~util_tbl = function
+  let compare = compare_union_node
+end
+
+module Union_node_map = Map.Make (Union_node_key)
+module Union_node_set = Set.Make (Union_node_key)
+
+let union_node_of_addr ~patch_id ~util_tbl = function
   | Mod_utility uid ->
-      if Hashtbl.mem util_tbl uid then Some (Utility_node uid) else None
+      if Hashtbl.mem util_tbl uid then
+        Some (Union_utility { patch_id; utility_id = uid })
+      else
+        None
   | Mod_addon { run_id; installation_id } ->
       if (not (is_blank run_id)) && not (is_blank installation_id) then
-        Some (Addon_node { run_id; installation_id })
+        Some (Union_addon { run_id; installation_id })
       else
         None
   | Mod_keeper _ | Mod_group _ | Mod_tool _ | Mod_domain _ -> None
 
-let detect_turnless_cycles ~nodes ~edges =
-  let sorted_nodes = List.sort_uniq compare_cycle_node nodes in
-  let color : (cycle_node, visit_color) Hashtbl.t =
-    Hashtbl.create (List.length sorted_nodes + 1)
+let pop_queue = function
+  | x :: xs, back -> Some (x, (xs, back))
+  | [], [] -> None
+  | [], back -> (
+      match List.rev back with
+      | x :: xs -> Some (x, (xs, []))
+      | [] -> None)
+
+let bfs_witness_cycle ~scc_set ~neighbors_of start =
+  let reconstruct_from curr pred =
+    let rec climb acc node =
+      if equal_union_node node start then
+        start :: acc
+      else
+        match Union_node_map.find_opt node pred with
+        | None -> start :: acc
+        | Some parent -> climb (node :: acc) parent
+    in
+    climb [ start ] curr
   in
-  List.iter (fun node -> Hashtbl.replace color node White) sorted_nodes;
-  let rec extract_cycle target acc = function
-    | [] -> List.rev (target :: acc)
-    | node :: rest ->
-        if equal_cycle_node node target then
-          target :: acc
+  let rec loop queue pred =
+    match pop_queue queue with
+    | None -> [ start; start ]
+    | Some (curr, rest) ->
+        let nexts =
+          neighbors_of curr
+          |> List.filter (fun w -> Union_node_set.mem w scc_set)
+        in
+        let rec scan (front, back) p = function
+          | [] -> loop (front, back) p
+          | w :: ws ->
+              if equal_union_node w start then
+                reconstruct_from curr p
+              else if Union_node_map.mem w p then
+                scan (front, back) p ws
+              else
+                scan (front, w :: back) (Union_node_map.add w curr p) ws
+        in
+        scan rest pred nexts
+  in
+  loop ([ start ], []) Union_node_map.empty
+
+type cyclic_scc = {
+  scc_patch_ids : string list;
+  witness : union_node list;
+}
+
+let compare_string_list a b = List.compare String.compare a b
+let compare_node_list a b = List.compare compare_union_node a b
+
+let find_turnless_sccs ~nodes ~adj =
+  let sorted_nodes = List.sort_uniq compare_union_node nodes in
+  let neighbors_of node =
+    match Union_node_map.find_opt node adj with
+    | None -> []
+    | Some es -> es |> List.map fst |> List.sort_uniq compare_union_node
+  in
+  let next_index = ref 0 in
+  let index_map = ref Union_node_map.empty in
+  let lowlink_map = ref Union_node_map.empty in
+  let on_stack = ref Union_node_set.empty in
+  let stack = ref [] in
+  let raw_sccs = ref [] in
+  let rec strongconnect v =
+    let idx = !next_index in
+    incr next_index;
+    index_map := Union_node_map.add v idx !index_map;
+    lowlink_map := Union_node_map.add v idx !lowlink_map;
+    stack := v :: !stack;
+    on_stack := Union_node_set.add v !on_stack;
+    List.iter
+      (fun w ->
+        match Union_node_map.find_opt w !index_map with
+        | None ->
+            strongconnect w;
+            let lv = Union_node_map.find v !lowlink_map in
+            let lw = Union_node_map.find w !lowlink_map in
+            if lw < lv then lowlink_map := Union_node_map.add v lw !lowlink_map
+        | Some w_idx ->
+            if Union_node_set.mem w !on_stack then
+              let lv = Union_node_map.find v !lowlink_map in
+              if w_idx < lv then
+                lowlink_map := Union_node_map.add v w_idx !lowlink_map)
+      (neighbors_of v);
+    if Union_node_map.find v !lowlink_map = idx then (
+      let rec pop acc =
+        match !stack with
+        | [] -> acc
+        | w :: rest ->
+            stack := rest;
+            on_stack := Union_node_set.remove w !on_stack;
+            let acc' = w :: acc in
+            if equal_union_node w v then acc' else pop acc'
+      in
+      let component = List.sort compare_union_node (pop []) in
+      raw_sccs := component :: !raw_sccs)
+  in
+  List.iter
+    (fun v -> if not (Union_node_map.mem v !index_map) then strongconnect v)
+    sorted_nodes;
+  let build_cyclic = function
+    | [] -> None
+    | [ u ] ->
+        if List.exists (equal_union_node u) (neighbors_of u) then
+          let pids =
+            match Union_node_map.find_opt u adj with
+            | None -> []
+            | Some es ->
+                es
+                |> List.filter_map (fun (dst, pid) ->
+                       if equal_union_node dst u then Some pid else None)
+                |> List.sort_uniq String.compare
+          in
+          Some { scc_patch_ids = pids; witness = [ u; u ] }
         else
-          extract_cycle target (node :: acc) rest
+          None
+    | (start :: _ :: _) as scc ->
+        let scc_set = Union_node_set.of_list scc in
+        let pids =
+          List.concat_map
+            (fun u ->
+              match Union_node_map.find_opt u adj with
+              | None -> []
+              | Some es ->
+                  List.filter_map
+                    (fun (dst, pid) ->
+                      if Union_node_set.mem dst scc_set then Some pid else None)
+                    es)
+            scc
+          |> List.sort_uniq String.compare
+        in
+        let witness = bfs_witness_cycle ~scc_set ~neighbors_of start in
+        Some { scc_patch_ids = pids; witness }
   in
-  let classify_cycle cycle =
-    let has_addon =
-      List.exists
-        (function Addon_node _ -> true | Utility_node _ -> false)
-        cycle
-    in
-    let labels =
-      List.map (cycle_node_label ~with_utility_prefix:has_addon) cycle
-    in
-    if has_addon then
-      Turnless_addon_cycle labels
-    else
-      Combinational_utility_cycle labels
-  in
-  let rec dfs stack node =
-    Hashtbl.replace color node Gray;
-    let neighbors =
-      match Hashtbl.find_opt edges node with
-      | None -> []
-      | Some ns -> List.sort_uniq compare_cycle_node ns
-    in
-    let rec check_neighbors = function
+  !raw_sccs |> List.filter_map build_cyclic
+  |> List.sort (fun a b ->
+         let cp = compare_string_list a.scc_patch_ids b.scc_patch_ids in
+         if cp <> 0 then cp else compare_node_list a.witness b.witness)
+
+let single_patch_node_label ~with_utility_prefix = function
+  | Union_utility { utility_id; _ } ->
+      if with_utility_prefix then "utility:" ^ utility_id else utility_id
+  | Union_addon { run_id; installation_id } ->
+      Printf.sprintf "addon:%s/%s" run_id installation_id
+
+let union_node_label = function
+  | Union_utility { patch_id; utility_id } ->
+      Printf.sprintf "utility:%s/%s" patch_id utility_id
+  | Union_addon { run_id; installation_id } ->
+      Printf.sprintf "addon:%s/%s" run_id installation_id
+
+type cross_patch_cycle = {
+  patch_ids : string list;
+  path : string list;
+}
+
+let cross_patch_cycle_to_string ?for_patch_id (cycle : cross_patch_cycle) =
+  let path_s = String.concat " -> " cycle.path in
+  match for_patch_id with
+  | Some self -> (
+      let peers =
+        List.filter (fun pid -> not (String.equal pid self)) cycle.patch_ids
+      in
+      match peers with
       | [] ->
-          Hashtbl.replace color node Black;
-          []
-      | next :: rest -> (
-          match Hashtbl.find_opt color next with
-          | None | Some Black -> check_neighbors rest
-          | Some Gray ->
-              let cycle = extract_cycle next [ next ] stack in
-              Hashtbl.replace color node Black;
-              [ classify_cycle cycle ]
-          | Some White -> (
-              match dfs (next :: stack) next with
-              | [] -> check_neighbors rest
-              | found ->
-                  Hashtbl.replace color node Black;
-                  found))
-    in
-    check_neighbors neighbors
-  in
-  let rec scan = function
-    | [] -> []
-    | node :: rest -> (
-        match Hashtbl.find_opt color node with
-        | Some White -> (
-            match dfs [ node ] node with
-            | [] -> scan rest
-            | found -> found)
-        | Some Gray | Some Black | None -> scan rest)
-  in
-  scan sorted_nodes
+          Printf.sprintf "turnless add-on/utility cycle in patch '%s': %s" self
+            path_s
+      | _ :: _ ->
+          let peers_s =
+            peers |> List.map (Printf.sprintf "'%s'") |> String.concat ", "
+          in
+          Printf.sprintf
+            "cross-patch turnless cycle involving patch '%s' conflicts with patch(es) %s (must traverse a keeper or group): %s"
+            self peers_s path_s)
+  | None ->
+      let ids_s =
+        cycle.patch_ids |> List.map (Printf.sprintf "'%s'") |> String.concat ", "
+      in
+      Printf.sprintf
+        "cross-patch turnless cycle across patch(es) %s (must traverse a keeper or group): %s"
+        ids_s path_s
+
+let build_union_graph entries =
+  let nodes = ref [] in
+  let adj = ref Union_node_map.empty in
+  List.iter
+    (fun (patch_id, utilities, cables) ->
+      let util_tbl : (string, unit) Hashtbl.t =
+        Hashtbl.create (List.length utilities + 1)
+      in
+      List.iter
+        (fun (uid, (_spec : utility_spec)) ->
+          if not (is_blank uid) then Hashtbl.replace util_tbl uid ())
+        utilities;
+      List.iter
+        (fun (cable : cable) ->
+          match
+            ( union_node_of_addr ~patch_id ~util_tbl cable.from_jack.owner,
+              union_node_of_addr ~patch_id ~util_tbl cable.to_jack.target )
+          with
+          | Some src, Some dst ->
+              nodes := src :: dst :: !nodes;
+              let prev =
+                Option.value (Union_node_map.find_opt src !adj) ~default:[]
+              in
+              adj := Union_node_map.add src ((dst, patch_id) :: prev) !adj
+          | Some _, None | None, Some _ | None, None -> ())
+        cables)
+    entries;
+  (!nodes, !adj)
+
+let validate_patch_union entries =
+  let nodes, adj = build_union_graph entries in
+  match find_turnless_sccs ~nodes ~adj with
+  | [] -> Ok ()
+  | sccs ->
+      Error
+        (List.map
+           (fun s ->
+             {
+               patch_ids = s.scc_patch_ids;
+               path = List.map union_node_label s.witness;
+             })
+           sccs)
 
 let validate_module_addr ~cable_id ~side addr =
   match addr with
@@ -1326,10 +1489,6 @@ let validate_graph ~utilities ~cables =
   let seen_cables : (string, unit) Hashtbl.t =
     Hashtbl.create (List.length cables + 1)
   in
-  let cycle_nodes = ref [] in
-  let cycle_edges : (cycle_node, cycle_node list) Hashtbl.t =
-    Hashtbl.create (List.length utilities + List.length cables + 1)
-  in
   List.iter
     (fun (cable : cable) ->
       if is_blank cable.id then
@@ -1341,20 +1500,28 @@ let validate_graph ~utilities ~cables =
       add_errs (validate_out_jack ~cable_id:cable.id ~util_tbl cable.from_jack);
       add_errs (validate_in_jack ~cable_id:cable.id ~util_tbl cable.to_jack);
       add_errs (validate_payload_refs cable);
-      add_errs (validate_tool_filter cable);
-      match
-        ( cycle_node_of_addr ~util_tbl cable.from_jack.owner,
-          cycle_node_of_addr ~util_tbl cable.to_jack.target )
-      with
-      | Some src, Some dst ->
-          cycle_nodes := src :: dst :: !cycle_nodes;
-          let prev =
-            Option.value (Hashtbl.find_opt cycle_edges src) ~default:[]
-          in
-          Hashtbl.replace cycle_edges src (dst :: prev)
-      | Some _, None | None, Some _ | None, None -> ())
+      add_errs (validate_tool_filter cable))
     cables;
-  add_errs (detect_turnless_cycles ~nodes:!cycle_nodes ~edges:cycle_edges);
+  let nodes, adj = build_union_graph [ ("", utilities, cables) ] in
+  let cycle_errs =
+    find_turnless_sccs ~nodes ~adj
+    |> List.map (fun s ->
+           let has_addon =
+             List.exists
+               (function Union_addon _ -> true | Union_utility _ -> false)
+               s.witness
+           in
+           let labels =
+             List.map
+               (single_patch_node_label ~with_utility_prefix:has_addon)
+               s.witness
+           in
+           if has_addon then
+             Turnless_addon_cycle labels
+           else
+             Combinational_utility_cycle labels)
+  in
+  add_errs cycle_errs;
   match List.rev !errors with
   | [] -> Ok ()
   | errs -> Error errs

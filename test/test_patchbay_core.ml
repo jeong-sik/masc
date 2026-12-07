@@ -773,6 +773,191 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
     "digest distinguishes '|' boundary" false
     (String.equal d_single_pipe d_two_refs)
 
+let test_signal_union_tarjan_scc () =
+  let a = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "a" } in
+  let b = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "b" } in
+  let c = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "c" } in
+  let grp = must_id "g" in
+  let gate_spec = `Gate Patchbay_signal.Gate_approval_clear in
+  (* 1. 2-patch turnless cycle: p1: a -> b, p2: b -> a *)
+  let p1_ab =
+    ( "p1",
+      [],
+      [
+        make_cable ~id:"ab" ~from_owner:a
+          ~from_port:(Patchbay_signal.Out_addon_output "x") ~to_target:b
+          ~to_port:Patchbay_signal.In_addon_refresh ();
+      ] )
+  in
+  let p2_ba =
+    ( "p2",
+      [],
+      [
+        make_cable ~id:"ba" ~from_owner:b
+          ~from_port:(Patchbay_signal.Out_addon_output "y") ~to_target:a
+          ~to_port:Patchbay_signal.In_addon_refresh ();
+      ] )
+  in
+  (match Patchbay_signal.validate_patch_union [ p2_ba; p1_ab ] with
+  | Ok () -> Alcotest.fail "expected 2-patch turnless cycle to fail"
+  | Error [ cyc ] ->
+      Alcotest.(check (list string))
+        "2-patch sorted patch_ids" [ "p1"; "p2" ] cyc.patch_ids;
+      Alcotest.(check (list string))
+        "2-patch deterministic witness path"
+        [ "addon:r/a"; "addon:r/b"; "addon:r/a" ]
+        cyc.path;
+      let msg =
+        Patchbay_signal.cross_patch_cycle_to_string ~for_patch_id:"p2" cyc
+      in
+      Alcotest.(check bool)
+        "message names peer 'p1'" true
+        (let sub = "'p1'" in
+         let sl = String.length sub and ml = String.length msg in
+         let rec f i =
+           if i > ml - sl then false
+           else if String.equal (String.sub msg i sl) sub then true
+           else f (i + 1)
+         in
+         ml >= sl && f 0)
+  | Error other ->
+      Alcotest.failf "expected 1 cycle, got %d" (List.length other));
+  (* 2. 3-patch cycle via utility: p1: a -> util -> b, p2: b -> c, p3: c -> a *)
+  let p1_3 =
+    ( "p1",
+      [ ("u", gate_spec) ],
+      [
+        make_cable ~id:"au" ~from_owner:a
+          ~from_port:(Patchbay_signal.Out_addon_output "x")
+          ~to_target:(Patchbay_signal.Mod_utility "u")
+          ~to_port:Patchbay_signal.In_utility_trigger ();
+        make_cable ~id:"ub"
+          ~from_owner:(Patchbay_signal.Mod_utility "u")
+          ~from_port:Patchbay_signal.Out_utility_fire ~to_target:b
+          ~to_port:Patchbay_signal.In_addon_refresh ();
+      ] )
+  in
+  let p2_3 =
+    ( "p2",
+      [],
+      [
+        make_cable ~id:"bc" ~from_owner:b
+          ~from_port:(Patchbay_signal.Out_addon_output "y") ~to_target:c
+          ~to_port:Patchbay_signal.In_addon_refresh ();
+      ] )
+  in
+  let p3_3 =
+    ( "p3",
+      [],
+      [
+        make_cable ~id:"ca" ~from_owner:c
+          ~from_port:(Patchbay_signal.Out_addon_output "z") ~to_target:a
+          ~to_port:Patchbay_signal.In_addon_refresh ();
+      ] )
+  in
+  (match Patchbay_signal.validate_patch_union [ p1_3; p2_3; p3_3 ] with
+  | Ok () -> Alcotest.fail "expected 3-patch cycle to fail"
+  | Error [ cyc ] ->
+      Alcotest.(check (list string))
+        "3-patch sorted patch_ids" [ "p1"; "p2"; "p3" ] cyc.patch_ids;
+      Alcotest.(check (list string))
+        "3-patch witness path scopes utility by patch_id"
+        [ "utility:p1/u"; "addon:r/b"; "addon:r/c"; "addon:r/a"; "utility:p1/u" ]
+        cyc.path
+  | Error other ->
+      Alcotest.failf "expected 1 3-patch cycle, got %d" (List.length other));
+  (* 3. Allowed cross-patch feedback through turn-bearing group *)
+  let p1_grp =
+    ( "p1",
+      [],
+      [
+        make_cable ~id:"ag" ~from_owner:a
+          ~from_port:(Patchbay_signal.Out_addon_output "x")
+          ~to_target:(Patchbay_signal.Mod_group grp)
+          ~to_port:Patchbay_signal.In_group_dispatch_one ();
+      ] )
+  in
+  let p2_grp =
+    ( "p2",
+      [],
+      [
+        make_cable ~id:"ga"
+          ~from_owner:(Patchbay_signal.Mod_group grp)
+          ~from_port:Patchbay_signal.Out_turn_closed ~to_target:a
+          ~to_port:Patchbay_signal.In_addon_refresh ();
+      ] )
+  in
+  (match Patchbay_signal.validate_patch_union [ p1_grp; p2_grp ] with
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "expected group-broken cross-patch loop Ok, got %d errs"
+        (List.length errs));
+  (* 4. Same-named utility:u1 in p1 and p2 do NOT collide across patches *)
+  let p1_u =
+    ( "p1",
+      [ ("u1", gate_spec) ],
+      [
+        make_cable ~id:"a-u1" ~from_owner:a
+          ~from_port:(Patchbay_signal.Out_addon_output "x")
+          ~to_target:(Patchbay_signal.Mod_utility "u1")
+          ~to_port:Patchbay_signal.In_utility_trigger ();
+      ] )
+  in
+  let p2_u =
+    ( "p2",
+      [ ("u1", gate_spec) ],
+      [
+        make_cable ~id:"u1-a"
+          ~from_owner:(Patchbay_signal.Mod_utility "u1")
+          ~from_port:Patchbay_signal.Out_utility_fire ~to_target:a
+          ~to_port:Patchbay_signal.In_addon_refresh ();
+      ] )
+  in
+  (match Patchbay_signal.validate_patch_union [ p1_u; p2_u ] with
+  | Ok () -> ()
+  | Error _ ->
+      Alcotest.fail "same-named utilities in distinct patches must not collide");
+  (* 5. Multi-branch single-patch cycle where earlier acyclic branch hits shared node *)
+  let mb_utils =
+    [ ("a0", gate_spec); ("shared", gate_spec); ("sink", gate_spec); ("loop", gate_spec) ]
+  in
+  let mb_cables =
+    [
+      make_cable ~id:"m1"
+        ~from_owner:(Patchbay_signal.Mod_utility "a0")
+        ~from_port:Patchbay_signal.Out_utility_fire
+        ~to_target:(Patchbay_signal.Mod_utility "shared")
+        ~to_port:Patchbay_signal.In_utility_trigger ();
+      make_cable ~id:"m2"
+        ~from_owner:(Patchbay_signal.Mod_utility "shared")
+        ~from_port:Patchbay_signal.Out_utility_fire
+        ~to_target:(Patchbay_signal.Mod_utility "sink")
+        ~to_port:Patchbay_signal.In_utility_trigger ();
+      make_cable ~id:"m3"
+        ~from_owner:(Patchbay_signal.Mod_utility "shared")
+        ~from_port:Patchbay_signal.Out_utility_fire
+        ~to_target:(Patchbay_signal.Mod_utility "loop")
+        ~to_port:Patchbay_signal.In_utility_trigger ();
+      make_cable ~id:"m4"
+        ~from_owner:(Patchbay_signal.Mod_utility "loop")
+        ~from_port:Patchbay_signal.Out_utility_fire
+        ~to_target:(Patchbay_signal.Mod_utility "shared")
+        ~to_port:Patchbay_signal.In_utility_trigger ();
+    ]
+  in
+  match Patchbay_signal.validate_graph ~utilities:mb_utils ~cables:mb_cables with
+  | Ok () -> Alcotest.fail "expected multi-branch utility cycle to be rejected"
+  | Error errs ->
+      Alcotest.(check bool)
+        "multi-branch single-patch cycle caught" true
+        (List.exists
+           (function
+             | Patchbay_signal.Combinational_utility_cycle
+                 [ "loop"; "shared"; "loop" ] ->
+                 true
+             | _ -> false)
+           errs)
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -797,5 +982,7 @@ let () =
             test_signal_rejects_bad_slots_branches_quorum_and_refs;
           Alcotest.test_case "tool and bidirectional addon jacks" `Quick
             test_signal_tool_and_bidirectional_addon_jacks;
+          Alcotest.test_case "union graph Tarjan SCC cycles" `Quick
+            test_signal_union_tarjan_scc;
         ] );
     ]

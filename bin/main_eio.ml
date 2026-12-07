@@ -411,6 +411,16 @@ let sweep_pre_keeper_state (judged : Server_runtime_bootstrap.judged) =
    serving process only (#48156). *)
 let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Refuse_previous_owner) ~prepare_identity ~executable_path host port cli_base_path accept_store_quarantine =
   Printexc.record_backtrace true;
+  (* Before the server opens anything it waits on: on macOS a descriptor
+     numbered OPEN_MAX or above makes the scheduler's poll(2) fail with
+     EINVAL and the server exit (#54638). Past the lowered limit an open
+     fails with EMFILE in the operation that asked. *)
+  (match Nofile_poll_ceiling.apply () with
+   | Nofile_poll_ceiling.No_poll_ceiling | Nofile_poll_ceiling.Within_poll_ceiling -> ()
+   | Nofile_poll_ceiling.Lowered_to_poll_ceiling { previous_soft; ceiling } ->
+     Log.Server.info
+       "open-file soft limit lowered from %d to %d: poll(2) here refuses descriptor numbers at or above %d"
+       previous_soft ceiling ceiling);
   (* Read before the workspace directory is created or its lease taken, so a
      host the socket cannot bind leaves nothing behind. *)
   let bind_address =

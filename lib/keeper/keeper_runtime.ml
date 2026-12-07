@@ -287,7 +287,6 @@ let keeper_meta_persistent_drift_categories
         (not
            (Keeper_runtime_instructions.text_equal
               current.instructions target.instructions));
-      drift_if "agent_core_env" (current.agent_core_env <> target.agent_core_env);
     ]
 
 let keeper_meta_overlay_drift_categories
@@ -415,12 +414,6 @@ let ensure_keeper_meta_and_defaults config name =
     let target_masc_tools_enabled =
       apply_default_opt defaults.masc_tools_enabled meta.masc_tools_enabled
     in
-    (* --- AGENT_CORE Env --- *)
-    let target_agent_core_env =
-      match defaults.agent_core_env with
-      | [] -> meta.agent_core_env
-      | env -> env
-    in
     let overlayed =
       { meta with
         instructions = target_instructions;
@@ -435,7 +428,6 @@ let ensure_keeper_meta_and_defaults config name =
         always_allow = target_always_allow;
         voice_always_allow = target_voice_always_allow;
         masc_tools_enabled = target_masc_tools_enabled;
-        agent_core_env = target_agent_core_env;
       }
     in
     (* Keep the runtime snapshot honest as well as the live overlay for fields
@@ -487,7 +479,6 @@ let ensure_keeper_meta_and_defaults config name =
              ; always_allow = persisted_updated.always_allow
              ; voice_always_allow = persisted_updated.voice_always_allow
              ; masc_tools_enabled = persisted_updated.masc_tools_enabled
-             ; agent_core_env = persisted_updated.agent_core_env
              ; updated_at = persisted_updated.updated_at
              })
       with

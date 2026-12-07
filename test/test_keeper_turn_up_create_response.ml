@@ -11,7 +11,6 @@ let envelope ?(sandbox_profile = Keeper_types_profile.Micro_vm)
     ~max_context_override:None
     ~sandbox_profile
     ~network_mode
-    ~agent_core_env:[]
 ;;
 
 let field key json =
@@ -62,9 +61,7 @@ let test_envelope_keeps_its_existing_fields () =
   check bool "activation_mode present" true
     (Option.is_some (field "activation_mode" json));
   check bool "max_context_override present" true
-    (Option.is_some (field "max_context_override" json));
-  check bool "agent_core_env present" true
-    (Option.is_some (field "agent_core_env" json))
+    (Option.is_some (field "max_context_override" json))
 ;;
 
 let () =

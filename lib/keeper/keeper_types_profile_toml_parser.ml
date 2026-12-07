@@ -2,7 +2,6 @@ include Keeper_config
 include Keeper_types_profile_sandbox
 include Keeper_types_profile_defaults
 include Keeper_types_profile_toml_normalizers
-include Keeper_types_profile_agent_core_env
 
 type keeper_toml_field_kind =
   | Field_string
@@ -72,15 +71,9 @@ let detect_unknown_keeper_toml_keys (doc : Keeper_toml_loader.toml_doc) =
   let known =
     List.map (fun key -> "keeper." ^ key) canonical_keeper_toml_key_names
   in
-  let agent_core_env_prefix_len = String.length agent_core_env_key_prefix in
-  let starts_with_agent_core_env key =
-    String.length key > agent_core_env_prefix_len
-    && String.starts_with key ~prefix:agent_core_env_key_prefix
-  in
   doc
   |> List.map fst
-  |> List.filter (fun key ->
-       not (List.mem key known) && not (starts_with_agent_core_env key))
+  |> List.filter (fun key -> not (List.mem key known))
   |> dedupe_keep_order
 
 let toml_value_kind = function
@@ -144,7 +137,6 @@ let validate_known_keeper_field_types doc =
   doc
   |> List.find_map (fun (key, value) ->
        if String.starts_with key ~prefix:"keeper."
-          && not (String.starts_with key ~prefix:agent_core_env_key_prefix)
        then
          match expected key with
          | Some (expected_kind, accepts) when not (accepts value) ->
@@ -155,14 +147,6 @@ let validate_known_keeper_field_types doc =
                 expected_kind
                 (toml_value_kind value))
          | Some _ | None -> None
-       else if String.starts_with key ~prefix:agent_core_env_key_prefix
-               && Option.is_none (string_of_toml_value_for_env value)
-       then
-         Some
-           (Printf.sprintf
-              "%s must be a scalar TOML value, got %s"
-              key
-              (toml_value_kind value))
        else None)
   |> function None -> Ok () | Some error -> Error error
 ;;
@@ -175,7 +159,6 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
   let int_ key = Keeper_toml_loader.toml_int_opt doc (k key) in
   let strs key = Keeper_toml_loader.toml_string_list doc (k key) in
   let has key = List.mem_assoc (k key) doc in
-  let agent_core_env = extract_agent_core_env_from_doc doc in
   let open Result.Syntax in
   (* A key whose value comes from a closed vocabulary is read once. The parsed
      value is what the cross-field checks below compare and what the record
@@ -195,11 +178,10 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
     | fields ->
         Error
           (Printf.sprintf
-             "unknown keeper TOML keys: %s; accepted keys: %s, %s<name>"
+             "unknown keeper TOML keys: %s; accepted keys: %s"
              (String.concat ", " fields)
              (String.concat ", " (List.map (fun key -> "keeper." ^ key)
-                                    canonical_keeper_toml_key_names))
-             agent_core_env_key_prefix)
+                                    canonical_keeper_toml_key_names)))
   in
   (* Do not use [strs] alone here: it maps an absent array and an explicit []
      to the same value. The profile contract gives those opposite meanings. *)
@@ -388,7 +370,6 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
       attached_tool_allow;
       tool_deny;
       meter = bool_ "meter";
-      agent_core_env;
     }
 
 (** Fields actually read by [profile_defaults_of_toml] from the [[keeper]]

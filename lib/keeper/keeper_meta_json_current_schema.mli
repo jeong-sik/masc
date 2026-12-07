@@ -36,7 +36,6 @@ type field =
   | Latched_reason
   | Current_task_id
   | Keeper_id
-  | Agent_core_env
 
 val all_fields : field list
 val field_name : field -> string
@@ -49,11 +48,6 @@ val object_of_field_values :
 
 val current_field_names : string list
 (** Derived from {!all_fields}; never maintained as a separate string list. *)
-
-val find_duplicate : ('a * 'b) list -> 'a option
-(** Return [Some key] for the first key that already occurred earlier in the
-    association list, or [None] when every key is distinct. Callers decide how
-    to report the duplicate. *)
 
 val validate_current_object :
   Yojson.Safe.t -> ((string * Yojson.Safe.t) list, validation_error) result

@@ -585,9 +585,7 @@ let test_unknown_key_error_names_the_accepted_keys () =
        check bool "names the accepted list" true
          (String_util.contains_substring detail "accepted keys:");
        check bool "the replacement is in the message" true
-         (String_util.contains_substring detail "keeper.activation_mode");
-       check bool "names the agent_core_env prefix" true
-         (String_util.contains_substring detail "keeper.agent_core_env."))
+         (String_util.contains_substring detail "keeper.activation_mode"))
 
 (* Every key of [keeper.tools] is declared, so the table is closed: a typo
    such as [tools.nativ] fails the load instead of leaving the runtime on its
@@ -1402,8 +1400,8 @@ name = "probe"
 "activation_mode"	= "autonomous"
 max_context_override	= 200000
 
-[keeper.agent_core_env]
-AGENT_CORE_OPENAI_BASE_URL = "http://127.0.0.1:1"
+[keeper.tools]
+deny = ["keeper_job_start"]
 |};
   (match
      TL.edit_keeper_toml_fields_strict_staged
@@ -1434,9 +1432,9 @@ AGENT_CORE_OPENAI_BASE_URL = "http://127.0.0.1:1"
       (TL.toml_string_list doc "keeper.mention_targets");
     check (option int) "context override removed" None
       (TL.toml_int_opt doc "keeper.max_context_override");
-    check (option string) "unrelated table survives"
-      (Some "http://127.0.0.1:1")
-      (TL.toml_string_opt doc "keeper.agent_core_env.AGENT_CORE_OPENAI_BASE_URL")
+    check (list string) "unrelated table survives"
+      [ "keeper_job_start" ]
+      (TL.toml_string_list doc "keeper.tools.deny")
 
 let test_keeper_toml_writer_rejects_table_assignment_shapes () =
   with_temp_dir "keeper-toml-invalid-writer-shape" @@ fun dir ->
@@ -1783,95 +1781,6 @@ timeout_count_5m_unhealthy = 3
       ; "provider_health.ttfrc_degraded_ms"
       ]
       (List.sort String.compare unknown)
-
-let test_agent_core_env_parses_allowed_keys () =
-  let input = {|
-[keeper]
-[keeper.agent_core_env]
-AGENT_CORE_DEFAULT_MODEL = "provider-a/fast"
-AGENT_CORE_MAX_TOKENS_DEFAULT = 16384
-|} in
-  match TL.parse_toml input with
-  | Error e -> fail e
-  | Ok doc ->
-    match KTP.profile_defaults_of_toml doc with
-    | Error e -> fail e
-    | Ok d ->
-      check int "agent_core_env count" 2 (List.length d.agent_core_env);
-      check string "default model value"
-        "provider-a/fast" (List.assoc "AGENT_CORE_DEFAULT_MODEL" d.agent_core_env);
-      check string "max tokens default value"
-        "16384" (List.assoc "AGENT_CORE_MAX_TOKENS_DEFAULT" d.agent_core_env)
-
-let test_agent_core_env_drops_non_agent_core_prefix () =
-  (* Guards against ambient env injection via keeper TOML: arbitrary keys
-     outside the audited allowlist are silently dropped. *)
-  let input = {|
-[keeper]
-[keeper.agent_core_env]
-PATH = "/evil/bin:/usr/bin"
-LD_PRELOAD = "/tmp/hack.so"
-AGENT_CORE_DEFAULT_MODEL = "provider-a/fast"
-MASC_KEEPER_UNLISTED_SETTING = "9999"
-RANDOM_VAR = "nope"
-|} in
-  match TL.parse_toml input with
-  | Error e -> fail e
-  | Ok doc ->
-    match KTP.profile_defaults_of_toml doc with
-    | Error e -> fail e
-    | Ok d ->
-      check int "only allowed AGENT_CORE_* survives" 1 (List.length d.agent_core_env);
-      check string "allowed AGENT_CORE key survives"
-        "provider-a/fast" (List.assoc "AGENT_CORE_DEFAULT_MODEL" d.agent_core_env);
-      check bool "PATH dropped" false (List.mem_assoc "PATH" d.agent_core_env);
-      check bool "LD_PRELOAD dropped" false (List.mem_assoc "LD_PRELOAD" d.agent_core_env);
-      check bool "unlisted keeper key dropped" false
-        (List.mem_assoc "MASC_KEEPER_UNLISTED_SETTING" d.agent_core_env);
-      check bool "RANDOM_VAR dropped" false (List.mem_assoc "RANDOM_VAR" d.agent_core_env)
-
-let test_agent_core_env_absent_means_empty () =
-  let input = {|
-[keeper]
-|} in
-  match TL.parse_toml input with
-  | Error e -> fail e
-  | Ok doc ->
-    match KTP.profile_defaults_of_toml doc with
-    | Error e -> fail e
-    | Ok d ->
-      check int "no table → empty list" 0 (List.length d.agent_core_env)
-
-let test_agent_core_env_not_flagged_as_unknown () =
-  let input = {|
-[keeper]
-[keeper.agent_core_env]
-AGENT_CORE_DEFAULT_MODEL = "provider-a/fast"
-|} in
-  match TL.parse_toml input with
-  | Error e -> fail e
-  | Ok doc ->
-    let unknown = KTP.detect_unknown_keeper_toml_keys doc in
-    check int "agent_core_env keys whitelisted" 0 (List.length unknown)
-
-let test_agent_core_env_coerces_bool_to_string () =
-  (* Bools in TOML become "1"/"0" strings for active AGENT_CORE boolean env knobs. *)
-  let input = {|
-[keeper]
-[keeper.agent_core_env]
-AGENT_CORE_ALLOW_TEST_PROVIDERS = true
-AGENT_CORE_DELTA_CHECKPOINT = false
-|} in
-  match TL.parse_toml input with
-  | Error e -> fail e
-  | Ok doc ->
-    match KTP.profile_defaults_of_toml doc with
-    | Error e -> fail e
-    | Ok d ->
-      check string "true → 1" "1"
-        (List.assoc "AGENT_CORE_ALLOW_TEST_PROVIDERS" d.agent_core_env);
-      check string "false → 0" "0"
-        (List.assoc "AGENT_CORE_DELTA_CHECKPOINT" d.agent_core_env)
 
 let test_load_keeper_toml_rejects_unknown_keys () =
   let tmp = Filename.temp_file "keeper_unknown" ".toml" in
@@ -2748,8 +2657,6 @@ let () =
             test_detect_unknown_keys_empty_when_all_canonical;
           test_case "flags provider_health table as unknown" `Quick
             test_detect_unknown_keys_flags_provider_health_table;
-          test_case "agent_core_env keys not flagged as unknown" `Quick
-            test_agent_core_env_not_flagged_as_unknown;
           test_case "load_keeper_toml rejects unknown keys" `Quick
             test_load_keeper_toml_rejects_unknown_keys;
           test_case "unknown-key scanner reports files" `Quick
@@ -2760,17 +2667,6 @@ let () =
             test_health_json_surfaces_typed_keeper_config_error;
           test_case "health JSON build exposes runtime binary identity" `Quick
             test_health_json_build_exposes_runtime_binary_identity;
-        ] );
-      ( "agent_core_env",
-        [
-          test_case "parses allowed AGENT_CORE_* keys" `Quick
-            test_agent_core_env_parses_allowed_keys;
-          test_case "drops non-AGENT_CORE_* keys (ambient injection guard)" `Quick
-            test_agent_core_env_drops_non_agent_core_prefix;
-          test_case "empty when table absent" `Quick
-            test_agent_core_env_absent_means_empty;
-          test_case "coerces bool → \"1\"/\"0\" string" `Quick
-            test_agent_core_env_coerces_bool_to_string;
         ] );
       ( "file_loading",
         [

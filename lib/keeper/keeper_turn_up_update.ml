@@ -430,7 +430,6 @@ let profile_update_command (meta : keeper_meta) =
     ; always_allow = meta.always_allow
     ; voice_always_allow = meta.voice_always_allow
     ; masc_tools_enabled = meta.masc_tools_enabled
-    ; agent_core_env = meta.agent_core_env
     ; updated_at = meta.updated_at
     }
 ;;

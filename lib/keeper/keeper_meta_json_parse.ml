@@ -114,26 +114,6 @@ let parse_keeper_id fields =
     invalidf "keeper_id must be a string or null, got %s" (Json_util.kind_name other)
 ;;
 
-let parse_agent_core_env fields =
-  let* value = required_field fields "agent_core_env" in
-  match value with
-  | `Assoc env_fields ->
-    (match find_duplicate env_fields with
-     | Some key -> invalidf "agent_core_env has duplicate key %S" key
-     | None ->
-       let rec collect acc = function
-         | [] -> Ok (List.rev acc)
-         | (key, `String value) :: rest -> collect ((key, value) :: acc) rest
-         | (key, other) :: _ ->
-           invalidf
-             "agent_core_env.%s must be a string, got %s"
-             key
-             (Json_util.kind_name other)
-       in
-       collect [] env_fields)
-  | other -> invalidf "agent_core_env must be an object, got %s" (Json_util.kind_name other)
-;;
-
 let decode_current_meta fields =
   let* schema = string_field fields "schema" in
   let* name = string_field fields "name" in
@@ -185,7 +165,6 @@ let decode_current_meta fields =
   let* latched_reason = parse_latched_reason fields in
   let* current_task_id = parse_current_task_id fields in
   let* keeper_id = parse_keeper_id fields in
-  let* agent_core_env = parse_agent_core_env fields in
   (* Kept now that the reader fails open: the exact-field check cannot see a
      format whose field names stayed the same while their meaning changed, and
      rejecting costs a reset rather than a dead keeper. *)
@@ -293,7 +272,6 @@ let decode_current_meta fields =
       ; telemetry_feedback_enabled = None
       ; telemetry_feedback_window_hours = None
       ; runtime
-      ; agent_core_env
       ; keeper_id
       }
     in

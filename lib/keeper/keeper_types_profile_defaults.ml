@@ -51,13 +51,6 @@ type keeper_profile_defaults = {
   tool_deny : string list;
   (* [Some true] puts the meter line on every Agent Core request. *)
   meter : bool option;
-  (* Per-keeper AGENT_CORE CLI transport env vars (AGENT_CORE 0.159+).
-     Parsed from [[keeper.agent_core_env]] table.  Keys MUST match
-     ^AGENT_CORE_[A-Z]+_.+ — any other entries are dropped with
-     a warning to avoid ambient env injection via keeper TOML.
-     Applied via Unix.putenv right before each turn so AGENT_CORE transport
-     build_args picks them up.  Empty list = no overrides. *)
-  agent_core_env : (string * string) list;
 }
 
 let empty_keeper_profile_defaults =
@@ -88,7 +81,6 @@ let empty_keeper_profile_defaults =
     attached_tool_allow = None;
     tool_deny = [];
     meter = None;
-    agent_core_env = [];
   }
 ;;
 

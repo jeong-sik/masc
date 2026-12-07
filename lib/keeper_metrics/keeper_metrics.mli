@@ -96,7 +96,6 @@ type t =
   | CheckpointFailures
   | DecisionAuditRingOverflows
   | HitlSummaryOutcomes
-  | Agent_coreEnvKeyRejections
   | MemoryLaneUnitFailures
   | MemoryLaneSubmitted
   | MemoryLaneRanInline

@@ -142,7 +142,6 @@ type keeper_meta = {
   runtime : agent_runtime_state;
   (* Identity & concurrency *)
   keeper_id : Keeper_id.Uid.t option;
-  agent_core_env : (string * string) list;
 }
 
 val effective_masc_tools_enabled : keeper_meta -> bool

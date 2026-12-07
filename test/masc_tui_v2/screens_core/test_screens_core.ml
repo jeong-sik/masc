@@ -1901,6 +1901,31 @@ let test_v25_pulse_4kpi_hero_and_5_companies () =
     (fun co ->
       assert_contains ~label:"v25_pulse_5co_compact_all5" ~needle:co txt_cmp)
     [ "MASC Core"; "Code Review"; "WKBL Startup"; "KidsNote Ops"; "Creative & R&D" ];
+  assert_contains ~label:"v25_pulse_compact_conflicts" ~needle:"2 충돌" txt_cmp;
+  assert_contains ~label:"v25_pulse_compact_unattrib" ~needle:"3 미귀속" txt_cmp;
+  let m_cmp_fail =
+    {
+      m with
+      viewport = { cols = 90; rows = 28 };
+      breakpoint = Model.Compact;
+      knowledge =
+        {
+          m.knowledge with
+          world_memory =
+            Observed.failed ~reason:"db timeout" ~retryable:true
+              ~at:Clock.Mono.zero;
+        };
+    }
+  in
+  let g_cmp_fail, _ = render_full ~model:m_cmp_fail ~cols:90 ~rows:28 in
+  assert_clean_grid ~label:"v25_pulse_5co_compact_wm_fail" g_cmp_fail;
+  let txt_cmp_fail = grid_all_text g_cmp_fail in
+  assert_contains ~label:"v25_pulse_compact_wm_fail_hdr"
+    ~needle:"기억 조회 실패" txt_cmp_fail;
+  assert_contains ~label:"v25_pulse_compact_wm_fail_reason"
+    ~needle:"db timeout" txt_cmp_fail;
+  assert_contains ~label:"v25_pulse_compact_wm_fail_unattrib"
+    ~needle:"3 미귀속" txt_cmp_fail;
   (* P3: Degenerate tiny Pulse rect (w=2, h=4) renders safely without OOB *)
   let tiny_g = Cell_grid.create ~cols:2 ~rows:4 in
   let tiny_cache = Card.Cache.create () in

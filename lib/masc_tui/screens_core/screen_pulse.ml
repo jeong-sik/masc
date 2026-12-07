@@ -280,20 +280,13 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
         let base = int_s fleet_vm ^ "vm · " ^ int_s fleet_ssh ^ "ssh" in
         Some (if fleet_dk > 0 then base ^ " · " ^ int_s fleet_dk ^ "dk" else base)
       else
-        match heap_summary model with
-        | Some h ->
+        match Observed.to_option company_count with
+        | Some n ->
             Some
               (match lang with
-               | Say.Lang_ko -> "힙 " ^ h
-               | Say.Lang_en -> "Heap " ^ h)
-        | None -> (
-            match Observed.to_option company_count with
-            | Some n ->
-                Some
-                  (match lang with
-                   | Say.Lang_ko -> int_s n ^ " 조직"
-                   | Say.Lang_en -> int_s n ^ " cos")
-            | None -> None)
+               | Say.Lang_ko -> int_s n ^ " 조직"
+               | Say.Lang_en -> int_s n ^ " cos")
+        | None -> None
     in
     let roster_ks =
       match Observed.to_option model.fleet.keepers with
@@ -363,15 +356,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
           whisper_st
     in
     let spend_kpi_label =
-      match spend_bd.source with
-      | Runtime_store.Spend_provider_24h ->
-          Say.resolve lang
-            (Say.make ~ko:"24h 캐시 · 프로바이더" ~en:"24h Cache · Prov")
-      | Runtime_store.Spend_keeper_turns_24h ->
-          Say.resolve lang
-            (Say.make ~ko:"24h 캐시 · 키퍼 귀속" ~en:"24h Cache · Keeper")
-      | Runtime_store.Spend_unreported ->
-          Say.resolve lang (Say.make ~ko:"24h 캐시 · 비용" ~en:"24h Cache & Cost")
+      Say.resolve lang (Say.make ~ko:"24h 캐시 · 비용" ~en:"24h Cache & Cost")
     in
     let calls_p95_str, calls_p95_st =
       match
@@ -607,9 +592,65 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
                               hero.active_goals_count)))
                ~left_style:pri_st ~right_text:ver_badge_str
                ~right_style:ver_badge_st;
-             put_left_right grid ~clip:(Rect.make ~x:rc.x ~y:y2 ~w:rc.w ~h:1)
-               ~y:y2 ~left_text:wm_hero_str ~left_style:wm_hero_st
-               ~right_text:candle_str ~right_style:candle_st
+             let wm_compact_left =
+               match model.knowledge.world_memory with
+               | Observed.Failed { reason; _ } ->
+                   let clean_r = Text_util.sanitize_single_line reason in
+                   if String.equal (String.trim clean_r) "" then wm_hero_str
+                   else wm_hero_str ^ ": " ^ clean_r
+               | Observed.Value _ | Observed.Loading _ | Observed.Unreported
+               | Observed.Absent ->
+                   wm_hero_str
+             in
+             let conf_opt =
+               match model.knowledge.world_memory with
+               | Observed.Value { data = wm; _ } when wm.conflicts_count > 0 ->
+                   Some
+                     (Say.resolve lang
+                        (Say.make
+                           ~ko:(Printf.sprintf "%s%d 충돌"
+                                  (Glyph.to_utf8 Glyph.Action_required)
+                                  wm.conflicts_count)
+                           ~en:(Printf.sprintf "%s%d conflicts"
+                                  (Glyph.to_utf8 Glyph.Action_required)
+                                  wm.conflicts_count)))
+               | Observed.Value _ | Observed.Failed _ | Observed.Loading _
+               | Observed.Unreported | Observed.Absent ->
+                   None
+             in
+             let unattrib_opt =
+               if unattrib_n > 0 then
+                 Some
+                   (Say.resolve lang
+                      (Say.make
+                         ~ko:(Printf.sprintf "%s%d 미귀속"
+                                (Glyph.to_utf8 Glyph.Warning_triangle) unattrib_n)
+                         ~en:(Printf.sprintf "%s%d unattributed"
+                                (Glyph.to_utf8 Glyph.Warning_triangle) unattrib_n)))
+               else None
+             in
+             let alert_parts = List.filter_map Fun.id [ conf_opt; unattrib_opt ] in
+             if alert_parts <> [] then begin
+               let alert_s = String.concat " · " alert_parts in
+               let r_clip = Rect.make ~x:rc.x ~y:y2 ~w:rc.w ~h:1 in
+               let rw = Int.min r_clip.w (Grapheme.display_width alert_s) in
+               let left_max = Int.max 0 (r_clip.w - rw - 1) in
+               if left_max > 0 then
+                 ignore
+                   (Cell_grid.put_text ~clip:r_clip grid ~x:r_clip.x ~y:y2
+                      ~style:wm_hero_st
+                      (Grapheme.truncate_to_width ~max_width:left_max
+                         wm_compact_left));
+               if rw > 0 then
+                 ignore
+                   (Cell_grid.put_text ~clip:r_clip grid ~x:(Rect.right r_clip - rw)
+                      ~y:y2 ~style:attn_st
+                      (Grapheme.truncate_to_width ~max_width:rw alert_s))
+             end
+             else
+               put_left_right grid ~clip:(Rect.make ~x:rc.x ~y:y2 ~w:rc.w ~h:1)
+                 ~y:y2 ~left_text:wm_compact_left ~left_style:wm_hero_st
+                 ~right_text:candle_str ~right_style:candle_st
            end
        | _ -> ());
       if rect.h >= 3 then
@@ -686,15 +727,19 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
                       in
                       let lbl =
                         if Wire_infra.host_storage_has_recent_enospc hs then
+                          let full_lbl =
+                            Say.resolve lang
+                              (Say.make ~ko:"디스크 부족" ~en:"Disk full")
+                          in
                           match hs.capacity_percent with
                           | Some pct ->
-                              Printf.sprintf "%s Disk %.0f%% · ENOSPC×%d"
+                              Printf.sprintf "%s %s %.0f%%"
                                 (Glyph.to_utf8 Glyph.Warning_triangle)
-                                pct hs.enospc_observations
+                                full_lbl pct
                           | None ->
-                              Printf.sprintf "%s ENOSPC×%d"
+                              Printf.sprintf "%s %s"
                                 (Glyph.to_utf8 Glyph.Warning_triangle)
-                                hs.enospc_observations
+                                full_lbl
                         else
                           match hs.capacity_percent with
                           | Some pct ->
@@ -870,25 +915,40 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
                 put_left_right grid ~clip:r1 ~y:r1.y ~left_text:wm_hero_str
                   ~left_style:wm_hero_st ~right_text:"" ~right_style:struct_st;
               if body_h >= 3 then begin
-                let right_note, right_st =
-                  if unattrib_n > 0 then
-                    ( Say.resolve lang
-                        (Say.make
-                           ~ko:(Printf.sprintf "%s%d 미귀속"
-                                  (Glyph.to_utf8 Glyph.Warning_triangle)
-                                  unattrib_n)
-                           ~en:(Printf.sprintf "%s%d unattributed"
-                                  (Glyph.to_utf8 Glyph.Warning_triangle)
-                                  unattrib_n)),
-                      attn_st )
-                  else
+                if unattrib_n > 0 then begin
+                  let right_note =
+                    Say.resolve lang
+                      (Say.make
+                         ~ko:(Printf.sprintf "%s%d 미귀속"
+                                (Glyph.to_utf8 Glyph.Warning_triangle)
+                                unattrib_n)
+                         ~en:(Printf.sprintf "%s%d unattributed"
+                                (Glyph.to_utf8 Glyph.Warning_triangle)
+                                unattrib_n))
+                  in
+                  let rw = Int.min r2.w (Grapheme.display_width right_note) in
+                  let left_max = Int.max 0 (r2.w - rw - 1) in
+                  if left_max > 0 then
+                    ignore
+                      (Cell_grid.put_text ~clip:r2 grid ~x:r2.x ~y:r2.y
+                         ~style:wm_conf_st
+                         (Grapheme.truncate_to_width ~max_width:left_max
+                            wm_conf_str));
+                  if rw > 0 then
+                    ignore
+                      (Cell_grid.put_text ~clip:r2 grid ~x:(Rect.right r2 - rw)
+                         ~y:r2.y ~style:attn_st
+                         (Grapheme.truncate_to_width ~max_width:rw right_note))
+                end
+                else
+                  let right_note =
                     match Observed.to_option model.knowledge.wiki_index with
-                    | Some wi -> (Printf.sprintf "Wiki %dp" wi.pages_total, whisper_st)
-                    | None -> ("", whisper_st)
-                in
-                put_left_right grid ~clip:r2 ~y:r2.y ~left_text:wm_conf_str
-                  ~left_style:wm_conf_st ~right_text:right_note
-                  ~right_style:right_st
+                    | Some wi -> Printf.sprintf "Wiki %dp" wi.pages_total
+                    | None -> ""
+                  in
+                  put_left_right grid ~clip:r2 ~y:r2.y ~left_text:wm_conf_str
+                    ~left_style:wm_conf_st ~right_text:right_note
+                    ~right_style:whisper_st
               end
         end
       in
@@ -1150,7 +1210,7 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           {
             (Card.default_spec ~title) with
             badge = Some badge;
-            hotkey = Some hotkey;
+            hotkey = (if pane_focused then Some hotkey else None);
             footer_hint = Option.map (Say.resolve lang) reads_note;
             focused = pane_focused;
             elevated = true;
@@ -1476,7 +1536,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           (Card.default_spec ~title) with
           subtitle;
           badge = comp_badge;
-          hotkey = Some hotkey;
+          hotkey = (if pane_focused then Some hotkey else None);
           focused = pane_focused;
         }
     in
@@ -1955,9 +2015,11 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
           badge;
           subtitle = (if goals = [] then None else goals_notice);
           hotkey =
-            Some
-              (Say.resolve lang
-                 (Say.make ~ko:"[2] 목표" ~en:"[2] Goals"));
+            (if pane_focused then
+               Some
+                 (Say.resolve lang
+                    (Say.make ~ko:"[2] 목표" ~en:"[2] Goals"))
+             else None);
           focused = pane_focused;
         }
     in
@@ -2006,7 +2068,6 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
           (Work_store.tasks model.work);
         !acc
       in
-      let unattrib = candle_unattributed_count model in
       let top_c = top_contributors_summary model in
       let top_line =
         if String.equal top_c "" then ""
@@ -2027,7 +2088,7 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
       let has_top_vel =
         (not (String.equal top_line "")) || not (String.equal vel_line "")
       in
-      let has_warn = unlinked > 0 || unattrib > 0 in
+      let has_warn = unlinked > 0 in
       (* Reserve only non-redundant footer rows (top contributors / velocity
          and unlinked/unattributed warnings); 24h KPIs already live in the top
          Hero KPI Band. *)
@@ -2228,27 +2289,12 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
           let r3 = Rect.make ~x:content.x ~y:!cy ~w:content.w ~h:1 in
           Card.draw_left_rail ~bg ~tone:Theme.Status_attention grid ~x:content.x
             ~y:!cy ~h:1 ~theme;
-          let parts =
-            (if unlinked > 0 then
-               [
-                 (match lang with
-                  | Say.Lang_ko -> "미연결 작업 " ^ int_s unlinked ^ "건"
-                  | Say.Lang_en -> int_s unlinked ^ " unlinked tasks");
-               ]
-             else [])
-            @
-            if unattrib > 0 then
-              [
-                (match lang with
-                 | Say.Lang_ko -> int_s unattrib ^ " 미귀속 캔들"
-                 | Say.Lang_en -> int_s unattrib ^ " unattributed candle");
-              ]
-            else []
-          in
           let warn =
-            Glyph.to_utf8 Glyph.Warning_triangle
-            ^ " "
-            ^ String.concat Typography.sep_dot parts
+            Printf.sprintf "%s %s"
+              (Glyph.to_utf8 Glyph.Warning_triangle)
+              (match lang with
+               | Say.Lang_ko -> "미연결 작업 " ^ int_s unlinked ^ "건"
+               | Say.Lang_en -> int_s unlinked ^ " unlinked tasks")
           in
           ignore
             (Cell_grid.put_text ~clip:r3 grid ~x:(content.x + 2) ~y:!cy
@@ -2303,7 +2349,7 @@ let one_line_excerpt_bounded ~max_width s =
     Bytes.unsafe_to_string b
 
 let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) ~(hero : Model.pulse_hero_metrics) ~bp =
+    ~(model : Model.t) ~bp =
   if Rect.is_empty rect then ()
   else
     let lang = model.lang in
@@ -2339,7 +2385,7 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         {
           (Card.default_spec ~title) with
           badge = Some badge;
-          hotkey = Some hotkey;
+          hotkey = (if pane_focused then Some hotkey else None);
           focused = pane_focused;
         }
     in
@@ -2351,13 +2397,7 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       let pri_st = Typography.primary ~bg theme in
       let struct_st = Typography.structure ~bg theme in
       let whisper_st = Typography.whisper ~bg theme in
-      let ok_st = Typography.status ~bg ~bold:true theme Theme.Status_ok in
-      let attn_st =
-        Typography.status ~bg ~bold:true theme Theme.Status_attention
-      in
-      let mem_rows = if content.h >= 6 then 2 else 1 in
-      let div_rows = if content.h >= 5 then 1 else 0 in
-      let thread_rows = Int.max 0 (content.h - mem_rows - div_rows) in
+      let thread_rows = content.h in
       let y = ref content.y in
       let thread_bottom = content.y + thread_rows in
       if thread_rows > 0 then begin
@@ -2379,8 +2419,8 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    (Grapheme.truncate_to_width ~max_width:content.w
                       (Say.resolve lang
                          (Say.make
-                            ~ko:(Glyph.to_utf8 Glyph.Live_idle ^ " 활성 신호 스레드 없음 (Verify 노이즈 제외)")
-                            ~en:(Glyph.to_utf8 Glyph.Live_idle ^ " No active signal threads (Verify noise hidden)")))));
+                            ~ko:(Glyph.to_utf8 Glyph.Live_idle ^ " 활성 신호 스레드 없음")
+                            ~en:(Glyph.to_utf8 Glyph.Live_idle ^ " No active signal threads")))));
               incr y
             end
             else
@@ -2608,162 +2648,10 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 end
               in
               draw_thread start_thread_idx
-      end;
-      (* Footer Hairline Band: Live World Memory + Candle Highlight *)
-      let mem_y = Rect.bottom content - mem_rows in
-      if div_rows = 1 && mem_y - 1 >= content.y then
-        Card.draw_hairline ~pad_x ~bg
-          ~label:(Say.resolve lang (Say.make ~ko:"월드 기억 · 캔들" ~en:"World Memory & Candle"))
-          grid ~rect:inner ~y:(mem_y - 1) ~theme;
-      if mem_y >= content.y && mem_y < Rect.bottom content then begin
-        let row1 = Rect.make ~x:content.x ~y:mem_y ~w:content.w ~h:1 in
-        let unattrib = candle_unattributed_count model in
-        match model.knowledge.world_memory with
-        | Observed.Failed { reason; _ } ->
-            let err_st =
-              Typography.status ~bg ~bold:true theme Theme.Status_critical
-            in
-            let err_msg =
-              Printf.sprintf "%s %s: %s"
-                (Glyph.to_utf8 Glyph.Live_failing)
-                (Say.resolve lang
-                   (Say.make ~ko:"월드 기억 조회 실패" ~en:"World Memory failed"))
-                reason
-            in
-            let candle_s, candle_st =
-              candle_hero_display ~lang ~theme ~bg ~model ~hero
-            in
-            put_left_right grid ~clip:row1 ~y:mem_y ~left_text:err_msg
-              ~left_style:err_st ~right_text:candle_s ~right_style:candle_st
-        | Observed.Loading _ ->
-            let loading_msg =
-              Printf.sprintf "%s %s"
-                (Glyph.to_utf8 Glyph.Transport_reconnecting)
-                (Say.resolve lang
-                   (Say.make ~ko:"월드 기억 스냅샷 불러오는 중…"
-                      ~en:"Loading World Memory snapshot…"))
-            in
-            let candle_s, candle_st =
-              candle_hero_display ~lang ~theme ~bg ~model ~hero
-            in
-            put_left_right grid ~clip:row1 ~y:mem_y ~left_text:loading_msg
-              ~left_style:whisper_st ~right_text:candle_s ~right_style:candle_st
-        | Observed.Unreported | Observed.Absent ->
-            let unrep_msg =
-              match model.knowledge.world_memory with
-              | Observed.Unreported ->
-                  Printf.sprintf "%s %s"
-                    (Glyph.to_utf8 Glyph.Missing_unreported)
-                    (Say.resolve lang
-                       (Say.make ~ko:"월드 기억 미보고"
-                          ~en:"World Memory unreported"))
-              | Observed.Absent | Observed.Loading _ | Observed.Failed _
-              | Observed.Value _ ->
-                  Printf.sprintf "%s %s"
-                    (Glyph.to_utf8 Glyph.Missing_absent)
-                    (Say.resolve lang
-                       (Say.make ~ko:"월드 기억 비어 있음"
-                          ~en:"World Memory empty"))
-            in
-            let candle_s, candle_st =
-              candle_hero_display ~lang ~theme ~bg ~model ~hero
-            in
-            put_left_right grid ~clip:row1 ~y:mem_y ~left_text:unrep_msg
-              ~left_style:whisper_st ~right_text:candle_s ~right_style:candle_st
-        | Observed.Value { data = wm; _ } ->
-            let headline =
-              match wm.briefing.text with
-              | Some txt when not (String.equal (String.trim txt) "") -> (
-                  match String.split_on_char '\n' (String.trim txt) with
-                  | h :: _ -> String.trim h
-                  | [] -> "")
-              | Some _ | None ->
-                  Say.resolve lang
-                    (match wm.briefing.status with
-                     | Wire_knowledge.Briefing_current ->
-                         Say.make ~ko:"브리핑 최신" ~en:"Briefing current"
-                     | Wire_knowledge.Briefing_stale ->
-                         Say.make ~ko:"브리핑 갱신 필요" ~en:"Briefing stale"
-                     | Wire_knowledge.Briefing_missing ->
-                         Say.make ~ko:"인벤토리 동기화" ~en:"Inventory synced"
-                     | Wire_knowledge.Briefing_unavailable ->
-                         Say.make ~ko:"브리핑 미가용" ~en:"Briefing unavailable")
-            in
-            let conflicts_str, conf_st =
-              if wm.conflicts_count > 0 then
-                ( Printf.sprintf "%s %d %s"
-                    (Glyph.to_utf8 Glyph.Action_required)
-                    wm.conflicts_count
-                    (Say.resolve lang (Say.make ~ko:"충돌" ~en:"conflicts")),
-                  attn_st )
-              else
-                ( Printf.sprintf "%s 0 %s"
-                    (Glyph.to_utf8 Glyph.Live_healthy)
-                    (Say.resolve lang (Say.make ~ko:"충돌" ~en:"conflicts")),
-                  ok_st )
-            in
-            let counts_str =
-              Printf.sprintf "%d %s %s %d %s %s " wm.claims_count
-                (Say.resolve lang (Say.make ~ko:"주장" ~en:"claims"))
-                (Glyph.to_utf8 Glyph.Separator_dot)
-                wm.facts_count
-                (Say.resolve lang (Say.make ~ko:"사실" ~en:"facts"))
-                (Glyph.to_utf8 Glyph.Separator_dot)
-            in
-            let stats_w =
-              Grapheme.display_width counts_str
-              + Grapheme.display_width conflicts_str
-            in
-            let stats_x = Rect.right content - stats_w in
-            let hl_w = Int.max 0 (stats_x - content.x - 2) in
-            if hl_w > 6 then
-              ignore
-                (Cell_grid.put_text ~clip:row1 grid ~x:content.x ~y:mem_y
-                   ~style:pri_st
-                   (Grapheme.truncate_to_width ~max_width:hl_w headline));
-            if stats_x >= content.x then begin
-              let a1 =
-                Cell_grid.put_text ~clip:row1 grid ~x:stats_x ~y:mem_y
-                  ~style:struct_st counts_str
-              in
-              ignore
-                (Cell_grid.put_text ~clip:row1 grid ~x:(stats_x + a1) ~y:mem_y
-                   ~style:conf_st conflicts_str)
-            end;
-            if mem_rows >= 2 && mem_y + 1 < Rect.bottom content then begin
-              let row2 =
-                Rect.make ~x:content.x ~y:(mem_y + 1) ~w:content.w ~h:1
-              in
-              let wiki_part =
-                match Observed.to_option model.knowledge.wiki_index with
-                | Some wi ->
-                    if wi.lint.total_findings > 0 then
-                      Printf.sprintf "Wiki %dp (%s%d)" wi.pages_total
-                        (Glyph.to_utf8 Glyph.Warning_triangle)
-                        wi.lint.total_findings
-                    else Printf.sprintf "Wiki %dp" wi.pages_total
-                | None -> ""
-              in
-              let left_line = wiki_part in
-              let right_candle, right_st =
-                if unattrib > 0 then
-                  ( Printf.sprintf "%s%d %s"
-                      (Glyph.to_utf8 Glyph.Warning_triangle)
-                      unattrib
-                      (Say.resolve lang
-                         (Say.make ~ko:"미귀속" ~en:"unattributed")),
-                    attn_st )
-                else candle_hero_display ~lang ~theme ~bg ~model ~hero
-              in
-              put_left_right grid ~clip:row2 ~y:(mem_y + 1)
-                ~left_text:left_line
-                ~left_style:whisper_st
-                ~right_text:right_candle ~right_style:right_st
-            end
       end
     end
 
-(* ---------- Compact Available Runtimes · Usage & Balance Strip (h=2, surface_1) ---------- *)
+(* ---------- Compact Available Runtimes · Usage & Balance Strip (h=1, surface_1) ---------- *)
 
 let pulse_window_short_label = function
   | Wire_runtime.Window_five_hour -> "5h"
@@ -2933,7 +2821,7 @@ let has_pulse_runtime_strip (model : Model.t) =
 
 let render_runtime_usage_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =
-  if Rect.is_empty rect || rect.h < 2 then ()
+  if Rect.is_empty rect || rect.h < 1 then ()
   else
     let lang = model.lang in
     let rt = model.runtime in
@@ -2942,6 +2830,7 @@ let render_runtime_usage_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     let whisper_st = Typography.whisper ~bg theme in
     let struct_st = Typography.structure ~bg theme in
     let ok_st = Typography.status ~bg ~bold:true theme Theme.Status_ok in
+    let attn_st = Typography.status ~bg ~bold:true theme Theme.Status_attention in
     Cell_grid.fill_rect ~clip:rect grid ~rect ~style:pri_st ();
     let now_unix =
       if Float.is_finite model.freshness.last_wall_unix
@@ -2961,7 +2850,7 @@ let render_runtime_usage_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     let inner =
       Rect.make ~x:(rect.x + 1) ~y:rect.y
         ~w:(Int.max 0 (rect.w - 2))
-        ~h:rect.h
+        ~h:1
     in
     if Rect.is_empty inner then ()
     else begin
@@ -2969,48 +2858,52 @@ let render_runtime_usage_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         if credit_totals = [] then ""
         else " " ^ sep_dot_space ^ String.concat " + " credit_totals
       in
+      let hdr_glyph =
+        if usable_n > 0 then Glyph.Live_healthy
+        else if unusable_n > 0 then Glyph.Warning_triangle
+        else Glyph.Live_idle
+      in
       let left_hdr =
         Printf.sprintf "%s %s %s%s"
-          (Glyph.to_utf8 Glyph.Live_healthy)
-          (Say.resolve lang
-             (Say.make ~ko:"사용 가능 런타임" ~en:"Available Runtimes"))
+          (Glyph.to_utf8 hdr_glyph)
+          (Say.resolve lang (Say.make ~ko:"런타임" ~en:"Runtimes"))
           (int_s usable_n) totals_suffix
       in
       let right_hdr =
         if unusable_n > 0 then
-          Say.resolve lang
-            (Say.make
-               ~ko:(Printf.sprintf "사용 불가 %d 숨김 · [5] 전체" unusable_n)
-               ~en:(Printf.sprintf "%d unusable hidden · [5] Quotas" unusable_n))
-        else
-          Say.resolve lang
-            (Say.make ~ko:"[5] 런타임 전체" ~en:"[5] All Quotas")
+          if usable_n = 0 then
+            Say.resolve lang
+              (Say.make
+                 ~ko:(Printf.sprintf "사용 불가 %d · [5]" unusable_n)
+                 ~en:(Printf.sprintf "%d unusable · [5]" unusable_n))
+          else
+            Say.resolve lang
+              (Say.make
+                 ~ko:(Printf.sprintf "숨김 %d · [5]" unusable_n)
+                 ~en:(Printf.sprintf "%d hidden · [5]" unusable_n))
+        else "[5]"
       in
-      let hdr_clip = Rect.make ~x:inner.x ~y:inner.y ~w:inner.w ~h:1 in
-      put_left_right grid ~clip:hdr_clip ~y:inner.y ~left_text:left_hdr
-        ~left_style:(if usable_n > 0 then ok_st else whisper_st)
-        ~right_text:right_hdr ~right_style:whisper_st;
-      let row_y = inner.y + 1 in
-      let row_clip = Rect.make ~x:inner.x ~y:row_y ~w:inner.w ~h:1 in
-      if usable = [] then
-        let empty_msg =
-          Say.resolve lang
-            (Say.make
-               ~ko:
-                 (Printf.sprintf
-                    "현재 사용 가능한 런타임 없음 · [5]에서 사용 불가 %d개 확인"
-                    unusable_n)
-               ~en:
-                 (Printf.sprintf
-                    "No usable runtimes right now · press [5] to inspect %d unusable"
-                    unusable_n))
-        in
+      let row_y = inner.y in
+      let right_w = Grapheme.display_width right_hdr in
+      let right_x = Int.max inner.x (Rect.right inner - right_w) in
+      if right_w > 0 && right_x > inner.x then
         ignore
-          (Cell_grid.put_text ~clip:row_clip grid ~x:inner.x ~y:row_y
-             ~style:whisper_st
-             (Grapheme.truncate_to_width ~max_width:inner.w empty_msg))
-      else
-        let right_limit = Rect.right inner in
+          (Cell_grid.put_text ~clip:inner grid ~x:right_x ~y:row_y
+             ~style:whisper_st right_hdr);
+      let left_limit = Int.max inner.x (right_x - 2) in
+      let left_clip =
+        Rect.make ~x:inner.x ~y:row_y ~w:(left_limit - inner.x) ~h:1
+      in
+      let hdr_adv =
+        Cell_grid.put_text ~clip:left_clip grid ~x:inner.x ~y:row_y
+          ~style:
+            (if usable_n > 0 then ok_st
+             else if unusable_n > 0 then attn_st
+             else whisper_st)
+          (Grapheme.truncate_to_width ~max_width:left_clip.w left_hdr)
+      in
+      let start_x = inner.x + hdr_adv in
+      if usable <> [] && start_x + 6 < left_limit then begin
         let rec draw_items cx remaining_items =
           match remaining_items with
           | [] -> ()
@@ -3022,46 +2915,48 @@ let render_runtime_usage_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
               let metric_s, tone =
                 pulse_runtime_metric ~lang ~now_unix ~rt acct
               in
-              let sep_w = if cx = inner.x then 0 else 3 in
+              let sep_s = " " ^ sep_dot_space in
+              let sep_w = Grapheme.display_width sep_s in
               let item_w =
                 Grapheme.display_width alias + 1
                 + Grapheme.display_width metric_s
               in
-              let overflow_reserve = if rest = [] then 0 else 6 in
-              if cx + sep_w + item_w + overflow_reserve <= right_limit then begin
+              let overflow_reserve = if rest = [] then 0 else 5 in
+              if cx + sep_w + item_w + overflow_reserve <= left_limit then begin
                 let x0 =
-                  if cx = inner.x then cx
-                  else
-                    cx
-                    + Cell_grid.put_text ~clip:row_clip grid ~x:cx ~y:row_y
-                        ~style:struct_st (" " ^ sep_dot_space)
+                  cx
+                  + Cell_grid.put_text ~clip:left_clip grid ~x:cx ~y:row_y
+                      ~style:struct_st sep_s
                 in
                 let a1 =
-                  Cell_grid.put_text ~clip:row_clip grid ~x:x0 ~y:row_y
+                  Cell_grid.put_text ~clip:left_clip grid ~x:x0 ~y:row_y
                     ~style:pri_st (alias ^ " ")
                 in
                 let m_st = Typography.status ~bg ~bold:true theme tone in
                 let a2 =
-                  Cell_grid.put_text ~clip:row_clip grid ~x:(x0 + a1) ~y:row_y
+                  Cell_grid.put_text ~clip:left_clip grid ~x:(x0 + a1) ~y:row_y
                     ~style:m_st metric_s
                 in
                 draw_items (x0 + a1 + a2) rest
               end
-              else if cx > inner.x then
-                let more_s = Printf.sprintf " +%d" (List.length remaining_items) in
-                ignore
-                  (Cell_grid.put_text ~clip:row_clip grid ~x:cx ~y:row_y
-                     ~style:whisper_st more_s)
               else
-                let fit =
-                  Grapheme.truncate_to_width ~max_width:inner.w
-                    (alias ^ " " ^ metric_s)
+                let more_s = Printf.sprintf " +%d" (List.length remaining_items) in
+                let more_st =
+                  match tone with
+                  | Theme.Status_critical when cx = start_x ->
+                      Typography.status ~bg ~bold:true theme Theme.Status_critical
+                  | Theme.Status_critical | Theme.Status_ok | Theme.Status_active
+                  | Theme.Status_attention | Theme.Status_ai
+                  | Theme.Status_historical ->
+                      whisper_st
                 in
-                ignore
-                  (Cell_grid.put_text ~clip:row_clip grid ~x:inner.x ~y:row_y
-                     ~style:pri_st fit)
+                if cx + Grapheme.display_width more_s <= left_limit then
+                  ignore
+                    (Cell_grid.put_text ~clip:left_clip grid ~x:cx ~y:row_y
+                       ~style:more_st more_s)
         in
-        draw_items inner.x usable
+        draw_items start_x usable
+      end
     end
 
 (* ---------- Adaptive Layout Orchestration (Wide / Standard / Compact) ---------- *)
@@ -3116,10 +3011,10 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         let top_gap = if gap_y > 0 then 1 else 0 in
         let strip_r =
           Rect.make ~x:below_hero.x ~y:(below_hero.y + top_gap) ~w:below_hero.w
-            ~h:2
+            ~h:1
         in
         render_runtime_usage_strip grid ~rect:strip_r ~theme ~model;
-        let used = top_gap + 2 in
+        let used = top_gap + 1 in
         Rect.make ~x:below_hero.x ~y:(below_hero.y + used) ~w:below_hero.w
           ~h:(Int.max 0 (below_hero.h - used))
       end
@@ -3176,7 +3071,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                      ~theme ~model ~bp
                | _ -> ());
               render_world_pulse_panel grid ~cache ~rect:right_col ~theme ~model
-                ~hero ~bp
+                ~bp
           | _ -> ())
       | Layout.Compact | Layout.Micro -> (
           let attn_h = attention_panel_height model ~max_rows:4 in
@@ -3200,6 +3095,6 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 ~live_failing_keepers ~resting_keepers ~bp;
               render_goals_and_scorecard_panel grid ~cache ~rect:g_r ~theme
                 ~model ~bp;
-              render_world_pulse_panel grid ~cache ~rect:w_r ~theme ~model ~hero
+              render_world_pulse_panel grid ~cache ~rect:w_r ~theme ~model
                 ~bp
           | _ -> ())

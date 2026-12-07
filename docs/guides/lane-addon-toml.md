@@ -575,7 +575,7 @@ repository_id = "masc"
 - GitHub 은 merge 된 pull request 를 만든 시각이나 고친 시각 순으로만 나열한다. 그래서 순서는 등록된 checkout 의 기본 브랜치 first-parent 커밋에서 가져온다. 커서도 `repository` 처럼 커밋 SHA 다.
 - host 는 커밋마다 그 커밋을 merge commit 으로 가진 pull request 를 GitHub 에 묻는다. 기록 하나는 그 pull request 다: 번호, 제목, 본문, merge commit, merge 시각, 작성자, 그리고 review 전부(id, 작성자, 제출 시각, 상태, 본문)와 review 마다의 댓글(id, 작성자, 시각, 경로, 줄, 본문). review 와 댓글은 page 를 끝까지 넘겨 읽는다.
 - pull request 가 merge 하지 않은 커밋(브랜치에 바로 올린 커밋, rebase merge 의 앞쪽 커밋)은 기록을 내지 않고 커서만 지나간다. 시각은 GitHub 이 쓴 그대로이고, 지운 계정의 작성자는 `null` 이다.
-- GitHub 은 runtime.toml `[repositories] pr_reader` Keeper 의 token 으로 읽는다. PR 개요가 쓰는 것과 같은 reader 다. reader 가 없거나 준비되지 않았거나, GitHub 이 rate limit·인증 거절·오류로 답하면 `source_unavailable` 로 다음 사건을 기다린다.
+- GitHub 은 runtime.toml `[repositories] github_token_file` 에 적힌 서버 토큰 파일로 읽는다. PR 개요가 쓰는 것과 같은 reader 다. reader 가 없거나 준비되지 않았거나, GitHub 이 rate limit·인증 거절·오류로 답하면 `source_unavailable` 로 다음 사건을 기다린다.
 - `read_file` 은 `github_pulls` 를 읽지 않는다(`not_allowed`).
 
 ## 세계와 연결되는 통로

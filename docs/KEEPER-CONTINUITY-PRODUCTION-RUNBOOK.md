@@ -78,6 +78,8 @@ file:
 [FATAL] Critical startup failed before readiness; refusing partial BasePath ownership: Keeper persistence preparation failed: boot refused: 1 store(s) this build cannot read
   memory_current keeper=sound path=<base>/.masc/config/keepers/sound.memory-current.json: <path>: invalid JSON: ...
 strip or repair the files and run `deployment_preflight_helper validate-stores` against this base path, or start with --accept-store-quarantine to move them aside and start those keepers with empty stores
+--accept-store-quarantine moves aside only files of the stores boot refuses on: keeper meta, official-client session state, memory OS current snapshot, keeper event queue
+the flag leaves in place these stores, which boot does not refuse on; run `deployment_preflight_helper validate-stores` against this base path to read them: gate pending approvals, memory-source current claims, ..., lane-addon bindings, ...
 ```
 
 The files are not touched. Two ways forward:
@@ -88,7 +90,10 @@ The files are not touched. Two ways forward:
 2. Start with `--accept-store-quarantine`. Each refused file moves to
    `<path>.rejected-<timestamp>` (kept as bytes), and the Keeper starts with an
    empty store. For a Memory OS snapshot, its journal also gets a `quarantined`
-   line. The flag is
+   line. The flag moves only files of the `Refuse_boot` stores in the table
+   above. A `Preflight_only` store or Lane Add-on record this build cannot
+   read stays in place, and its readers meet it after the server starts. Run
+   `validate-stores` first to find those. The flag is
    for one start; do not put it in a launcher. Note: if a store is left in an
    unrecoverable publication state, `--accept-store-quarantine` is also refused;
    repair the store and re-verify with `validate-stores --base-path <base>`

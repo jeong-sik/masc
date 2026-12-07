@@ -123,7 +123,11 @@ val refusal_to_string : refusal list -> string
 (** The boot refusal: one line per store (kind, keeper, path, rejection) and
     the required repair or quarantine action. File I/O failures, failed
     inventory reads and failed quarantine moves cannot be bypassed with
-    the quarantine flag. *)
+    the quarantine flag. When the refusal offers the flag, it also names,
+    by the names [deployment_preflight_helper validate-stores] prints, the
+    [Refuse_boot] stores the flag moves, and the [Preflight_only] stores and
+    {!Lane_addon_store_preflight.Store.all} it leaves in place for
+    [validate-stores] to read. *)
 
 type quarantined =
   { store : Keeper_durable_store.Refusing.t

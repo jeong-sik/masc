@@ -206,7 +206,7 @@ let build_provenance_inode_flag = "build-provenance-inode"
 
 let accept_store_quarantine =
   let doc =
-    "Let boot move aside every keeper store this build cannot decode and start those keepers with empty stores. Without this flag boot refuses to start while such a store exists and prints each path with its rejection (RFC-0420). The deployment preflight never passes it: it refuses the same files before the executable is replaced or started."
+    "Let boot move aside every file this build cannot decode in the stores boot refuses on, and start those keepers with empty stores. Without this flag boot refuses to start while such a file exists and prints each path with its rejection (RFC-0420). Files of other stores stay in place, including those only deployment_preflight_helper validate-stores reads. The deployment preflight never passes it: it refuses the same files before the executable is replaced or started."
   in
   Arg.(value & flag & info [ accept_store_quarantine_flag ] ~doc)
 

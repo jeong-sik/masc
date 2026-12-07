@@ -2741,24 +2741,32 @@ describe('fetchRuntimeModelMetrics', () => {
 })
 
 describe('fetchRuntimeDefaults', () => {
-  it('reads the resolved runtime-defaults surface and parses it', async () => {
-    const rawResponse = {
-      generated_at_iso: '2026-06-21T00:00:00Z',
-      dashboard_surface: '/api/v1/dashboard/runtime-defaults',
-      source: 'runtime_config',
-      config_path: '/cfg/runtime.toml',
-      default_runtime_id: 'openai.gpt-4o',
-      default_model: 'gpt-4o',
-      default_max_context: 128000,
-      runtimes: [
-        { id: 'openai.gpt-4o', provider: 'OpenAI', model: 'gpt-4o', max_context: 128000, is_default: true },
-      ],
-      model_routing: {
-        media: { vision_reader: null, image_generator: null },
+  it('reads Query.runtimeDefaults via Relay and maps the resolved snapshot', async () => {
+    const gqlResponse = {
+      data: {
+        runtimeDefaults: {
+          generatedAt: '2026-06-21T00:00:00Z',
+          configPath: '/cfg/runtime.toml',
+          defaultRuntimeId: 'openai.gpt-4o',
+          defaultModel: 'gpt-4o',
+          defaultMaxContext: 128000,
+          runtimes: [
+            {
+              id: 'openai.gpt-4o',
+              provider: 'OpenAI',
+              model: 'gpt-4o',
+              maxContext: 128000,
+              isDefault: true,
+              supportsImageInput: true,
+              supportsImageOutput: false,
+            },
+          ],
+          media: { visionReader: null, imageGenerator: null },
+        },
       },
     }
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(rawResponse), {
+      new Response(JSON.stringify(gqlResponse), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
@@ -2767,10 +2775,31 @@ describe('fetchRuntimeDefaults', () => {
 
     const result = await fetchRuntimeDefaults()
 
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/dashboard/runtime-defaults')
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '')
+    expect(calledUrl.startsWith('/graphql?')).toBe(true)
+    const params = new URL(calledUrl, 'http://localhost').searchParams
+    expect(params.get('operationName')).toBe('dashboardRuntimeDefaultsQuery')
+    expect(params.get('query')).toContain('runtimeDefaults')
+    expect(result.config_path).toBe('/cfg/runtime.toml')
     expect(result.default_runtime_id).toBe('openai.gpt-4o')
     expect(result.default_model).toBe('gpt-4o')
+    expect(result.default_max_context).toBe(128000)
     expect(result.runtimes[0]?.is_default).toBe(true)
+    expect(result.runtimes[0]?.supports_image_input).toBe(true)
+    expect(result.runtimes[0]?.supports_image_output).toBe(false)
+    expect(result.model_routing.media).toEqual({ vision_reader: null, image_generator: null })
+  })
+
+  it('rejects GraphQL error envelopes fail-closed', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ errors: [{ message: 'Permission denied' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchRuntimeDefaults()).rejects.toThrow('Permission denied')
   })
 })
 

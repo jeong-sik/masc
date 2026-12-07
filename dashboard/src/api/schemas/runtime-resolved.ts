@@ -2,7 +2,7 @@
 //
 // Bugs #14/#15/#36: the dashboard previously derived "what runtime/model is
 // applied" from divergent projections (a raw runtime.toml re-parse, the
-// assignments-only /api/v1/dashboard/runtime-defaults listing, and a
+// assignments-only Query.runtimeDefaults listing, and a
 // hand-rolled fallback that faked runtime-provider catalog fields from that
 // listing). This is the single resolved document instead: effective
 // max-context plus the declaration scope or capability provenance that

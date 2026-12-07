@@ -1561,8 +1561,20 @@ describe('Proposal A+ Shell components', () => {
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url === '/api/v1/dashboard/runtime-defaults') {
-        return hitlJson({ default_runtime_id: 'claude-code', runtimes: [] })
+      if (url.startsWith('/graphql?') && url.includes('runtimeDefaults')) {
+        return hitlJson({
+          data: {
+            runtimeDefaults: {
+              generatedAt: '2026-12-07T00:00:00Z',
+              configPath: null,
+              defaultRuntimeId: 'claude-code',
+              defaultModel: null,
+              defaultMaxContext: null,
+              runtimes: [],
+              media: { visionReader: null, imageGenerator: null },
+            },
+          },
+        })
       }
       return hitlJson({})
     })
@@ -1579,7 +1591,8 @@ describe('Proposal A+ Shell components', () => {
     expect(shellToasts.value.some((t) => t.tone === 'info' && t.message.includes('관리자 전용'))).toBe(true)
 
     await defaultsCmd.run()
-    expect(seenUrls).toContain('/api/v1/dashboard/runtime-defaults')
+    expect(seenUrls.some((u) => u.startsWith('/graphql?') && u.includes('runtimeDefaults'))).toBe(true)
+    expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('Default runtime: claude-code (0 configured)'))).toBe(true)
 
     resetShellStateForTests()
     navigate('/work/inbox')

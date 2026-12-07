@@ -4,7 +4,8 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  *
  * Respects all 3 wire envelopes from #36:
  * - V2Envelope (`apiGetV2`): `/api/v1/memory/world`, `/api/v1/candle/ledger`
- * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`)
+ * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`),
+ *   `Query.taskLoop` (`pulseTaskLoopQuery`)
  * - Flat JSON (`apiGet`): `/api/v1/dashboard/shell`, `/api/v1/gate/keepers`,
  *   `/api/v1/dashboard/keeper-costs`, `/api/v1/dashboard/provider-usage-history`,
  *   `/api/v1/keepers/tool-approvals`, `/api/v1/keepers/asks`,
@@ -38,7 +39,7 @@ import {
 } from '../runtime/operator-accounts-read'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { timeWindowProviderDays, type TimeWindow } from '../../core/time-window'
-import { decodeTaskLoop, taskLoopPath, type TaskLoopReading } from './pulse-task-loop'
+import { fetchPulseTaskLoop, type TaskLoopReading } from './pulse-task-loop'
 import type {
   PulseApprovalItem,
   PulseAskItem,
@@ -754,7 +755,7 @@ export async function loadPulseBundle(
     ),
     resourceCache.fetch<TaskLoopReading>(
       PULSE_CACHE_KEYS.taskLoop(win),
-      (signal) => wrapResult(apiGet(taskLoopPath(win), { signal, decode: decodeTaskLoop })),
+      (signal) => wrapResult(fetchPulseTaskLoop(win, signal)),
       { ttlMs: 60_000, topics: PULSE_RESOURCE_TOPICS.taskLoop, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<PulseWorldMemoryDigest>(

@@ -1,17 +1,70 @@
 // How Tasks went round the submit–verdict loop over the page's time window.
 //
 // The server measures it from the task event log each time it is asked
-// (GET /api/v1/dashboard/task-loop). This module decodes that answer, turns
+// (GraphQL Query.taskLoop). This module fetches and maps that answer, turns
 // it into the rows the card shows, and draws the card. A verdict count on
 // its own says how many; these rows say how long a submission waited, how
 // often it came back rejected, and what its producer did next.
 
+import { graphql } from 'relay-runtime'
 import { html } from '../../lib/html'
-import { timeWindowDays, type TimeWindow } from '../../core/time-window'
+import { err, ok, type Result } from '../../lib/result'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import type { ApiError } from '../../core/transport'
+import type { TimeWindow } from '../../core/time-window'
 import { formatObserved, type Observed } from '../../core/resource-cache'
 import { formatDuration } from '../../lib/format-time'
 import { isRecord } from '../../lib/type-guards'
 import { tasksRouteForFilter } from '../../routes/work-tasks-view'
+import type {
+  pulseTaskLoopQuery,
+  TaskLoopWindow,
+} from '../../__generated__/pulseTaskLoopQuery.graphql'
+
+const pulseTaskLoopQueryNode = graphql`
+  query pulseTaskLoopQuery($window: TaskLoopWindow!) {
+    taskLoop(window: $window) {
+      __typename
+      ... on TaskLoopSnapshot {
+        windowDays
+        generatedAt
+        windowStart
+        windowEnd
+        approved
+        rejected
+        submitToVerdict {
+          samples
+          p50Seconds
+          p90Seconds
+        }
+        verdictsWithoutSubmission
+        rejectionToNextMove {
+          samples
+          p50Seconds
+          p90Seconds
+        }
+        rejectionToResubmission {
+          samples
+          p50Seconds
+          p90Seconds
+        }
+        afterRejection {
+          resubmitted
+          released
+          cancelled
+          completed
+          unanswered
+        }
+        unreadableRows
+      }
+      ... on TaskLoopUnreadable {
+        windowDays
+        generatedAt
+        error
+      }
+    }
+  }
+`
 
 export interface TaskLoopDurations {
   readonly samples: number
@@ -42,9 +95,16 @@ export interface TaskLoopReading {
   readonly unreadableRows: number
 }
 
-/** The request for the page's window. The server takes whole days and has no default. */
-export function taskLoopPath(win: TimeWindow): string {
-  return `/api/v1/dashboard/task-loop?days=${timeWindowDays(win)}`
+/** Maps the page's time window to the closed GraphQL TaskLoopWindow enum. */
+export function taskLoopWindowOf(win: TimeWindow): TaskLoopWindow {
+  switch (win) {
+    case '24h':
+      return 'DAY'
+    case '7d':
+      return 'WEEK'
+    case '30d':
+      return 'MONTH'
+  }
 }
 
 function count(raw: Record<string, unknown>, key: string): number {
@@ -67,33 +127,37 @@ function durations(raw: Record<string, unknown>, key: string): TaskLoopDurations
   const value = raw[key]
   if (value === null) return null
   if (!isRecord(value)) throw new Error(`검증 루프 응답의 ${key} 값을 읽을 수 없습니다.`)
-  return { samples: count(value, 'samples'), p50S: seconds(value, 'p50_s'), p90S: seconds(value, 'p90_s') }
+  return {
+    samples: count(value, 'samples'),
+    p50S: seconds(value, 'p50Seconds'),
+    p90S: seconds(value, 'p90Seconds'),
+  }
 }
 
 /**
- * The server's answer as a reading. An answer that says the event log could
- * not be read is thrown with the server's reason: an unread log is a failed
- * read here, never a loop of zeros.
+ * Projects a Relay `TaskLoopResult` union payload into a validated reading.
+ * `TaskLoopUnreadable` throws with the server's reason so an unread event log
+ * always surfaces as a failed read, never as a loop of zeros.
  */
-export function decodeTaskLoop(raw: unknown): TaskLoopReading {
+export function mapRelayTaskLoop(raw: unknown): TaskLoopReading {
   if (!isRecord(raw)) throw new Error('검증 루프 응답 형식이 잘못되었습니다.')
-  if (raw.status === 'unreadable') {
+  if (raw.__typename === 'TaskLoopUnreadable') {
     const reason = typeof raw.error === 'string' && raw.error !== '' ? raw.error : '이유 없음'
     throw new Error(`이벤트 기록을 읽지 못했습니다: ${reason}`)
   }
-  if (raw.status !== 'ok') throw new Error('검증 루프 응답의 status 값을 확인할 수 없습니다.')
-  const loop = raw.loop
-  if (!isRecord(loop)) throw new Error('검증 루프 응답에 loop 가 없습니다.')
-  const after = loop.after_rejection
-  if (!isRecord(after)) throw new Error('검증 루프 응답에 after_rejection 이 없습니다.')
+  if (raw.__typename !== 'TaskLoopSnapshot') {
+    throw new Error('검증 루프 응답의 __typename 값을 확인할 수 없습니다.')
+  }
+  const after = raw.afterRejection
+  if (!isRecord(after)) throw new Error('검증 루프 응답에 afterRejection 이 없습니다.')
   return {
-    windowDays: count(raw, 'window_days'),
-    approved: count(loop, 'approved'),
-    rejected: count(loop, 'rejected'),
-    submitToVerdict: durations(loop, 'submit_to_verdict'),
-    verdictsWithoutSubmission: count(loop, 'verdicts_without_submission'),
-    rejectionToNextMove: durations(loop, 'rejection_to_next_move'),
-    rejectionToResubmission: durations(loop, 'rejection_to_resubmission'),
+    windowDays: count(raw, 'windowDays'),
+    approved: count(raw, 'approved'),
+    rejected: count(raw, 'rejected'),
+    submitToVerdict: durations(raw, 'submitToVerdict'),
+    verdictsWithoutSubmission: count(raw, 'verdictsWithoutSubmission'),
+    rejectionToNextMove: durations(raw, 'rejectionToNextMove'),
+    rejectionToResubmission: durations(raw, 'rejectionToResubmission'),
     afterRejection: {
       resubmitted: count(after, 'resubmitted'),
       released: count(after, 'released'),
@@ -101,7 +165,36 @@ export function decodeTaskLoop(raw: unknown): TaskLoopReading {
       completed: count(after, 'completed'),
       unanswered: count(after, 'unanswered'),
     },
-    unreadableRows: count(raw, 'unreadable_rows'),
+    unreadableRows: count(raw, 'unreadableRows'),
+  }
+}
+
+export async function fetchPulseTaskLoop(
+  win: TimeWindow,
+  signal: AbortSignal,
+): Promise<Result<TaskLoopReading, ApiError>> {
+  const res = await fetchRelayQuery<pulseTaskLoopQuery>(
+    pulseTaskLoopQueryNode,
+    { window: taskLoopWindowOf(win) },
+    { signal },
+  )
+  if (!res.ok) return res
+  const payload = res.value.taskLoop
+  try {
+    return ok(mapRelayTaskLoop(payload))
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : '검증 루프 응답 형식이 잘못되었습니다.'
+    const code = isRecord(payload) && payload.__typename === 'TaskLoopUnreadable'
+      ? 'task_loop_unreadable'
+      : 'decode_failed'
+    return err({
+      kind: 'decode',
+      status: 200,
+      code,
+      message,
+      retryable: false,
+      cause,
+    })
   }
 }
 

@@ -75,6 +75,8 @@ describe('a roster row', () => {
           : null,
         words: turnLine?.querySelector('.kp-roster-words')?.textContent ?? null,
         lines: [...row.querySelectorAll('.kp-roster-line')].map((line) => [...line.children].map((part) => part.className.split(' ')[0])),
+        side: row.querySelector('.kp-roster-side')?.textContent ?? null,
+        tone: row.querySelector('.kp-status-dot')?.getAttribute('data-tone') ?? null,
       }]
     }))
     view.unmount()
@@ -216,6 +218,27 @@ describe('a roster row', () => {
     ])
     expect(seen.get('a-blocked')).toMatchObject({ line: '⚠ provider refused the key', parts: null })
     expect(seen.get('b-resting')).toMatchObject({ line: '⏸ 휴식 · rt-rest', parts: null })
+  })
+
+  it('says a Keeper declared but never started has not started and what it still needs', () => {
+    const declared = { keepalive_running: false, status: 'unbooted', phase: 'offline', health: 'unknown', context_ratio: null }
+    const seen = rows([
+      keeper('a-declared', {
+        ...declared, declaration: { requirements: ['runtime_check_required', 'sandbox_check_required'] },
+      }),
+      keeper('b-invalid', {
+        ...declared,
+        declaration: { requirements: ['declaration_invalid', 'runtime_check_required', 'sandbox_check_required'] },
+      }),
+    ])
+    // No runtime has measured a context it never had, so the row carries no Ctx pill.
+    expect(seen.get('a-declared')).toMatchObject({
+      line: '모델 연결 확인 · 샌드박스 확인', side: '시작 안 함', tone: 'idle',
+      lines: [['kp-roster-name'], ['kp-roster-state', 'kp-roster-sub']],
+    })
+    expect(seen.get('b-invalid')).toMatchObject({
+      line: '선언 수정 필요 · 모델 연결 확인 · 샌드박스 확인', side: '시작 안 함', tone: 'bad',
+    })
   })
 
   it("colors a row's Ctx pill by how full the context is and leaves it plain with no reading", () => {

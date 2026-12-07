@@ -4252,6 +4252,26 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(isKeeperBooted(makeRosterKeeper({ keepalive_running: false, status: 'stopped', phase: 'stopped', paused: false }))).toBe(false)
   })
 
+  it('reads a Keeper declared but never started apart from a runtime row and refuses a requirement it does not know', () => {
+    const items = decodeKeeperRoster({ keepers: [
+      { name: 'alpha', status: 'running', phase: 'running', health: 'healthy' },
+      {
+        name: 'imp', runtime_class: 'keeper', status: 'unbooted', phase: 'offline', registered: false,
+        keepalive_running: false, declaration_only: true, group: 'ops',
+        preparation_requirements: ['runtime_check_required', 'sandbox_check_required'],
+      },
+    ] })
+    expect(items.map((item) => [item.name, item.declaration])).toEqual([
+      ['alpha', null],
+      ['imp', { requirements: ['runtime_check_required', 'sandbox_check_required'] }],
+    ])
+    expect(items[1]?.group).toBe('ops')
+    const declared = (more: Record<string, unknown>) => ({ keepers: [{ name: 'imp', declaration_only: true, ...more }] })
+    expect(() => decodeKeeperRoster(declared({ preparation_requirements: ['pray'] }))).toThrow('pray')
+    expect(() => decodeKeeperRoster(declared({}))).toThrow('preparation_requirements')
+    expect(() => decodeKeeperRoster({ keepers: [{ name: 'imp', declaration_only: 'yes' }] })).toThrow('declaration_only')
+  })
+
   it('reads configured Keeper groups and unassigned rows without inventing a group name', () => {
     const items = decodeKeeperRoster({ keepers: [
       { name: 'named-general', group: 'General' },

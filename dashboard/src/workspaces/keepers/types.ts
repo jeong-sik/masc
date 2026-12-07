@@ -210,8 +210,23 @@ export type KeeperOwnership =
   | { readonly kind: 'person'; readonly ownerAccountId: string }
   | { readonly kind: 'unknown' }
 
+/** What a Keeper declared in config and never started still needs before it
+ *  can start (server `Keeper_declared_roster.requirement`). */
+export type KeeperPreparationRequirement =
+  | 'runtime_check_required'
+  | 'sandbox_check_required'
+  | 'declaration_invalid'
+
+/** A Keeper declared in config that has never started: the server sends its
+ *  row with `declaration_only: true` and no runtime record. */
+export interface KeeperDeclaration {
+  readonly requirements: readonly KeeperPreparationRequirement[]
+}
+
 export interface KeeperRosterItem {
   readonly name: string
+  /** Absent or null for a Keeper with a runtime record. */
+  readonly declaration?: KeeperDeclaration | null
   readonly ownership?: KeeperOwnership
   readonly status: string
   readonly phase: string

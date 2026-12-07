@@ -157,6 +157,10 @@ type value =
   | Int of int
   | Float of float
   | Bool of bool
+  | String_list of string list
+      (** An array of basic strings, written on one line: [key = []] or
+          [key = ["a", "b"]]. A grant's [visibilities] and [paths] are such
+          arrays. *)
 (** A typed entry field. One [\[\[a.b\]\]] entry mixes types — a voice endpoint
     carries [id] and [kind] strings, an [enabled] bool and a [timeout_seconds]
     float in the same table — so a writer that rendered every field as a string
@@ -164,7 +168,10 @@ type value =
 
 val value_line : key:string -> value:value -> string
 (** Render [key = value] in TOML's spelling for the type. A [Float] always keeps
-    a point or an exponent, so it does not read back as an integer. *)
+    a point or an exponent, so it does not read back as an integer. A
+    [String_list] is one line, whatever its length. Replacing a key that
+    holds a multi-line array takes every line of that array, and the comment
+    after its closing bracket stays on the new line. *)
 
 type nested_edit_error =
   | Invalid_document

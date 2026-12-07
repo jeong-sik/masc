@@ -90,35 +90,44 @@ Keeper 도구의 결과도 같은 문서다.
 ## 입력 항목 하나만 고친 글 받기
 
 `POST /api/v1/lane-addons/declaration/edit`는 선언 원문과 요청 하나를 받아
-`binding.sources`의 항목 하나만 고친 원문을 돌려준다. 파일을 읽지 않고 쓰지 않는다.
+`binding.sources` 또는 `binding.records`의 항목 하나만 고친 원문을 돌려준다. 파일을
+읽지 않고 쓰지 않는다.
 받은 원문은 위의 수정 요청(`mode="save"`)으로 저장한다. 권한, 검증, revision 확인은
-그 저장이 한다.
+그 저장이 한다. 두 배열의 항목은 모두 `source_id`로 가리킨다.
 
 | `change.kind` | 하는 일 | 거절 |
 |---|---|---|
 | `add_source` | `source_id`와 `fields`로 새 항목을 마지막 항목 뒤에 붙인다 | 그 id가 이미 있으면 409 `source_exists` |
 | `replace_source` | 그 id의 항목이 `source_id`와 `fields`만 갖게 한다. 요청에 없는 옛 필드는 지운다 | 그 id가 없으면 404 `no_such_source` |
 | `remove_source` | 그 id의 항목을 지운다. 마지막 항목이 빠지면 빈 `sources`를 적는다 | 그 id가 없으면 404 `no_such_source` |
+| `add_record` | `add_source`와 같다. `[[binding.records]]`에 붙인다 | 그 id가 이미 있으면 409 `record_exists` |
+| `replace_record` | `replace_source`와 같다 | 그 id가 없으면 404 `no_such_record` |
+| `remove_record` | 그 id의 항목을 지운다. 마지막 항목이 빠지면 빈 `records`를 적는다 | 그 id가 없으면 404 `no_such_record` |
 
-`fields`의 값은 문자열, 정수, 실수, 불리언이다. 모르는 `kind`와 키, 두 번 적은 키,
-`fields` 안의 `source_id`는 400 `invalid_request`다. 답은 `{"source_text": …}`이다.
+`fields`의 값은 문자열, 정수, 실수, 불리언, 문자열 배열이다. 문자열 배열은 한 줄로
+적는다(`visibilities = ["public"]`). 여러 줄로 적힌 배열을 바꾸면 그 줄을 모두
+바꾸고, 닫는 괄호 뒤의 주석은 새 줄 끝에 남긴다. 문자열이 아닌 원소가 섞인 배열,
+모르는 `kind`와 키, 두 번 적은 키, `fields` 안의 `source_id`는 400
+`invalid_request`다. 답은 `{"source_text": …}`이다.
 
-주석과 요청이 가리키지 않은 줄은 그대로 남는다. 하나만 다르다. 빈 `sources`를 항목으로
+주석과 요청이 가리키지 않은 줄은 그대로 남는다. 하나만 다르다. 빈 배열을 항목으로
 바꿀 때 그 키의 줄이 사라지고, 그 줄 끝의 주석과 여러 줄로 적은 빈 배열 안의 주석도
-같이 사라진다. 다음 조건을 모두 채운 원문만 고친다.
+같이 사라진다. 다음 조건을 모두 채운 원문만 고친다. 배열 조건은 요청이 가리키는
+배열(`sources` 또는 `records`)에만 적용한다.
 어긋나면 422 `uneditable_form`으로 답하고, 그 원문은 위의 원문 편집으로 고친다.
 이 판정은 id를 보기 전에 한다.
 
 1. loader의 parser로 읽히고 열린 채 끝나는 값이 없다.
 2. 첫 표 머리줄 앞에 `binding`으로 시작하는 키가 없다(`binding.sources = …`, `binding = { … }`).
-3. `binding`이 없거나 표다. `binding.sources`는 없거나, 빈 배열이거나, 모든 항목이
-   `[[binding.sources]]`로 적혀 있다.
+3. `binding`이 없거나 표다. 그 배열은 없거나, 빈 배열이거나, 모든 항목이
+   `[[binding.sources]]` 또는 `[[binding.records]]`로 적혀 있다.
 4. 항목마다 한 줄 문자열 `source_id`가 있고 서로 다르다.
 
 고친 원문은 내보내기 전에 다시 읽어, 원래 문서에 요청만 적용한 것과 같은지 본다.
 항목 아래 하위 표가 있는 선언처럼 줄 단위 편집이 다른 값을 건드리는 경우는 여기서
-422가 된다. 빈 `sources = []`였던 선언은 넣고 뺀 뒤 빈 배열의 자리와 모양이 달라질 수
-있다. 읽은 내용은 같다.
+422가 된다. 빈 `sources = []`나 `records = []`였던 선언은 넣고 뺀 뒤 빈 배열의 자리와
+모양이 달라질 수 있다. 읽은 내용은 같다. `records`가 없던 선언에 넣었다 빼면
+`records = []`가 남는다. loader는 이를 권한 없음으로 읽는다.
 
 ## 세 revision과 저장 영수증
 

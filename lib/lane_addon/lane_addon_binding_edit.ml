@@ -4,6 +4,9 @@ type change =
   | Add_source of { source_id : string; fields : (string * Editor.value) list }
   | Replace_source of { source_id : string; fields : (string * Editor.value) list }
   | Remove_source of { source_id : string }
+  | Add_record of { source_id : string; fields : (string * Editor.value) list }
+  | Replace_record of { source_id : string; fields : (string * Editor.value) list }
+  | Remove_record of { source_id : string }
 
 type uneditable =
   | Text_does_not_parse
@@ -14,6 +17,10 @@ type uneditable =
   | Sources_is_not_an_array
   | Entry_without_a_one_line_source_id
   | Entries_share_a_source_id
+  | Records_is_an_inline_array_with_entries
+  | Records_is_not_an_array
+  | Record_entry_without_a_one_line_source_id
+  | Record_entries_share_a_source_id
   | Line_editor_refused
   | Edited_text_does_not_parse
   | Edited_text_reads_differently
@@ -22,13 +29,24 @@ type refusal =
   | Invalid_request of string
   | No_such_source of string
   | Source_exists of string
+  | No_such_record of string
+  | Record_exists of string
   | Uneditable_form of uneditable
 
 type request = { source_text : string; change : change }
 
 let ( let* ) = Result.bind
-let sources_path = "binding.sources"
 let id_key = "source_id"
+
+(* The two arrays of tables under [binding] this edits. An entry of either is
+   named by its [source_id] (Lane_addon_sources, Lane_addon_records). *)
+type collection = Sources | Records
+
+let collection_key = function
+  | Sources -> "sources"
+  | Records -> "records"
+
+let collection_path collection = "binding." ^ collection_key collection
 
 (* ── the request ─────────────────────────────────────────────────────── *)
 
@@ -55,6 +73,13 @@ let string_field ~what name fields =
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None ->
       invalid (what ^ "." ^ name ^ " must be a string")
 
+let string_list ~name items =
+  let strings = List.filter_map (function
+    | `String text -> Some text
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ -> None) items in
+  if List.length strings = List.length items then Ok (Editor.String_list strings)
+  else invalid ("change.fields." ^ name ^ " must be an array of strings")
+
 let entry_fields json =
   match json with
   | `Assoc fields ->
@@ -73,9 +98,13 @@ let entry_fields json =
           (* The loader refuses a declaration with a number that is not finite. *)
           | `Float _ -> invalid ("change.fields." ^ name ^ " must be a finite number")
           | `Bool flag -> Ok ((name, Editor.Bool flag) :: parsed)
+          | `List items ->
+              let* strings = string_list ~name items in
+              Ok ((name, strings) :: parsed)
           | `Intlit _ -> invalid ("change.fields." ^ name ^ " is an integer too large to write")
-          | `Null | `Assoc _ | `List _ ->
-              invalid ("change.fields." ^ name ^ " must be a string, an integer, a float or a boolean"))
+          | `Null | `Assoc _ ->
+              invalid ("change.fields." ^ name
+                       ^ " must be a string, an integer, a float, a boolean or an array of strings"))
           (Ok []) fields
         |> Result.map List.rev
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
@@ -91,15 +120,20 @@ let change_of_json json =
     let* source_id = string_field ~what:"change" id_key fields in
     let* entry = entry_fields (List.assoc "fields" fields) in
     Ok (make source_id entry) in
+  let take make =
+    let* fields = object_fields ~what:"change" ~required:["kind"; id_key] json in
+    let* source_id = string_field ~what:"change" id_key fields in
+    Ok (make source_id) in
   match kind with
   | Some (`String "add_source") -> put (fun source_id fields -> Add_source { source_id; fields })
   | Some (`String "replace_source") -> put (fun source_id fields -> Replace_source { source_id; fields })
-  | Some (`String "remove_source") ->
-      let* fields = object_fields ~what:"change" ~required:["kind"; id_key] json in
-      let* source_id = string_field ~what:"change" id_key fields in
-      Ok (Remove_source { source_id })
+  | Some (`String "remove_source") -> take (fun source_id -> Remove_source { source_id })
+  | Some (`String "add_record") -> put (fun source_id fields -> Add_record { source_id; fields })
+  | Some (`String "replace_record") -> put (fun source_id fields -> Replace_record { source_id; fields })
+  | Some (`String "remove_record") -> take (fun source_id -> Remove_record { source_id })
   | Some (`String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None ->
-      invalid "change.kind must be add_source, replace_source or remove_source"
+      invalid "change.kind must be add_source, replace_source, remove_source, add_record, \
+               replace_record or remove_record"
 
 let request_of_json json =
   let* fields = object_fields ~what:"request" ~required:["source_text"; "change"] json in
@@ -166,6 +200,7 @@ let node_of_value = function
   | Editor.Int value -> Integer value
   | Editor.Float value -> Number value
   | Editor.Bool value -> Flag value
+  | Editor.String_list values -> Sequence (List.map (fun value -> Text value) values)
 
 let table_field key = function
   | Table fields -> List.assoc_opt key fields
@@ -183,10 +218,10 @@ let entry_id entry =
 
 let structural lines = List.combine lines (Editor.structural_lines lines)
 
-let source_headers lines =
+let entry_headers collection lines =
+  let header = Some (Editor.Table_array ["binding"; collection_key collection]) in
   structural lines
-  |> List.filter (fun (line, is_structure) ->
-       is_structure && Editor.header_of_line line = Some (Editor.Table_array ["binding"; "sources"]))
+  |> List.filter (fun (line, is_structure) -> is_structure && Editor.header_of_line line = header)
   |> List.length
 
 (* A key before the first header whose path starts with the segment
@@ -208,15 +243,35 @@ let binding_set_at_top_level lines =
 type form = {
   document : node;
   binding : (string * node) list option;
-  sources : node list;
-  empty_inline_sources : bool;
-      (** [sources] is assigned as an empty array, which is taken out before an
-          entry is appended beside it. *)
+  entries : node list;
+      (** The entries of the collection the change names. *)
+  empty_inline : bool;
+      (** That collection is assigned as an empty array, which is taken out
+          before an entry is appended beside it. *)
 }
 
 let uneditable reason = Error (Uneditable_form reason)
 
-let form_of text =
+let inline_array_with_entries = function
+  | Sources -> Sources_is_an_inline_array_with_entries
+  | Records -> Records_is_an_inline_array_with_entries
+
+let not_an_array = function
+  | Sources -> Sources_is_not_an_array
+  | Records -> Records_is_not_an_array
+
+let entry_without_an_id = function
+  | Sources -> Entry_without_a_one_line_source_id
+  | Records -> Record_entry_without_a_one_line_source_id
+
+let entries_share_an_id = function
+  | Sources -> Entries_share_a_source_id
+  | Records -> Record_entries_share_a_source_id
+
+(* Only the collection the change names is judged here. A change to one
+   leaves the other's lines alone, and the comparison after the edit stops a
+   text the line editor would alter beside it. *)
+let form_of collection text =
   let lines, _ = Editor.split_lines text in
   let* document = match parse text with
     | Some document -> Ok (node_of document)
@@ -233,37 +288,38 @@ let form_of text =
     | Some (Table fields) -> Ok (Some fields)
     | Some (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Sequence _) ->
         uneditable Binding_is_not_a_table in
-  let assigned = Option.bind binding (List.assoc_opt "sources") in
-  let headers = source_headers lines in
-  let* sources = match assigned with
+  let assigned = Option.bind binding (List.assoc_opt (collection_key collection)) in
+  let headers = entry_headers collection lines in
+  let* entries = match assigned with
     | None when headers = 0 -> Ok []
     | Some (Sequence entries) when List.length entries = headers -> Ok entries
-    | Some (Sequence _) when headers = 0 -> uneditable Sources_is_an_inline_array_with_entries
-    (* A [[binding.sources]] header with no body: the parser reads no entry
-       from it, and an entry appended beside it could not be taken out again. *)
-    | None | Some (Sequence _) -> uneditable Entry_without_a_one_line_source_id
+    | Some (Sequence _) when headers = 0 -> uneditable (inline_array_with_entries collection)
+    (* A header with no body: the parser reads no entry from it, and an entry
+       appended beside it could not be taken out again. *)
+    | None | Some (Sequence _) -> uneditable (entry_without_an_id collection)
     | Some (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Table _) ->
-        uneditable Sources_is_not_an_array in
-  let ids = List.filter_map entry_id sources in
+        uneditable (not_an_array collection) in
+  let ids = List.filter_map entry_id entries in
   let* () =
-    if List.length ids <> List.length sources
+    if List.length ids <> List.length entries
        (* The line editor reads an id only from a one-line string; an entry it
           cannot address is one this does not edit beside. *)
-       || Editor.table_array_entry_ids text ~path:sources_path ~id_key <> ids
-    then uneditable Entry_without_a_one_line_source_id
+       || Editor.table_array_entry_ids text ~path:(collection_path collection) ~id_key <> ids
+    then uneditable (entry_without_an_id collection)
     else if List.length (List.sort_uniq String.compare ids) <> List.length ids
-    then uneditable Entries_share_a_source_id
+    then uneditable (entries_share_an_id collection)
     else Ok () in
-  Ok { document; binding; sources;
-       empty_inline_sources = headers = 0 && Option.is_some assigned }
+  Ok { document; binding; entries;
+       empty_inline = headers = 0 && Option.is_some assigned }
 
 (* ── the edit ────────────────────────────────────────────────────────── *)
 
-let with_sources form entries =
+let with_entries collection form entries =
   match form.document with
   | Table root ->
       let binding = Option.value form.binding ~default:[] in
-      with_table_field "binding" (with_table_field "sources" (Sequence entries) binding) root
+      with_table_field "binding"
+        (with_table_field (collection_key collection) (Sequence entries) binding) root
   | (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Sequence _) as other -> other
 
 let entry_node source_id fields =
@@ -274,49 +330,70 @@ let line_edit result = Result.map_error (fun _ -> Uneditable_form Line_editor_re
 
 (* The entry's lines: the fields the request gives, and a removal for every
    field the entry holds that the request does not give. *)
-let write_entry form text ~source_id ~fields ~held =
+let write_entry collection form text ~source_id ~fields ~held =
   let stale = List.filter_map (fun (key, _) ->
     if String.equal key id_key || List.mem_assoc key fields then None else Some (key, None)) held in
   let* cleared =
-    if form.empty_inline_sources
-    then line_edit (Editor.edit_table_scalar text ~path:"binding" ~key:"sources" ~value:None)
+    if form.empty_inline
+    then line_edit (Editor.edit_table_scalar text ~path:"binding" ~key:(collection_key collection) ~value:None)
     else Ok text in
-  line_edit (Editor.upsert_table_array_entry cleared ~path:sources_path ~id_key ~id:source_id
+  line_edit (Editor.upsert_table_array_entry cleared ~path:(collection_path collection) ~id_key ~id:source_id
     ~fields:(List.map (fun (key, value) -> key, Some value) fields @ stale))
 
 let held_fields = function
   | Table fields -> fields
   | Text _ | Integer _ | Number _ | Flag _ | Moment _ | Sequence _ -> []
 
+type action =
+  | Add of (string * Editor.value) list
+  | Replace of (string * Editor.value) list
+  | Remove
+
+let target = function
+  | Add_source { source_id; fields } -> Sources, source_id, Add fields
+  | Replace_source { source_id; fields } -> Sources, source_id, Replace fields
+  | Remove_source { source_id } -> Sources, source_id, Remove
+  | Add_record { source_id; fields } -> Records, source_id, Add fields
+  | Replace_record { source_id; fields } -> Records, source_id, Replace fields
+  | Remove_record { source_id } -> Records, source_id, Remove
+
+let no_such collection source_id =
+  match collection with
+  | Sources -> No_such_source source_id
+  | Records -> No_such_record source_id
+
+let already_held collection source_id =
+  match collection with
+  | Sources -> Source_exists source_id
+  | Records -> Record_exists source_id
+
 let edit text change =
-  let* form = form_of text in
-  let entry_with id = List.find_opt (fun entry -> entry_id entry = Some id) form.sources in
-  let* expected, lines_changed = match change with
-    | Add_source { source_id; fields } ->
-        (match entry_with source_id with
-         | Some _ -> Error (Source_exists source_id)
-         | None ->
-             Ok (with_sources form (form.sources @ [entry_node source_id fields]),
-                 fun () -> write_entry form text ~source_id ~fields ~held:[]))
-    | Replace_source { source_id; fields } ->
-        (match entry_with source_id with
-         | None -> Error (No_such_source source_id)
-         | Some held ->
-             let replaced = List.map (fun entry ->
-               if entry_id entry = Some source_id then entry_node source_id fields else entry) form.sources in
-             Ok (with_sources form replaced,
-                 fun () -> write_entry form text ~source_id ~fields ~held:(held_fields held)))
-    | Remove_source { source_id } ->
-        (match entry_with source_id with
-         | None -> Error (No_such_source source_id)
-         | Some _ ->
-             let left = List.filter (fun entry -> entry_id entry <> Some source_id) form.sources in
-             Ok (with_sources form left, fun () ->
-               let* removed = line_edit (Editor.remove_table_array_entry text ~path:sources_path ~id_key ~id:source_id) in
-               match left with
-               | _ :: _ -> Ok removed
-               (* The loader refuses a binding with no [sources] key. *)
-               | [] -> line_edit (Editor.edit_table_multiline_array removed ~path:"binding" ~key:"sources" ~values:[]))) in
+  let collection, source_id, action = target change in
+  let* form = form_of collection text in
+  let held = List.find_opt (fun entry -> entry_id entry = Some source_id) form.entries in
+  let* expected, lines_changed = match action, held with
+    | Add _, Some _ -> Error (already_held collection source_id)
+    | (Replace _ | Remove), None -> Error (no_such collection source_id)
+    | Add fields, None ->
+        Ok (with_entries collection form (form.entries @ [entry_node source_id fields]),
+            fun () -> write_entry collection form text ~source_id ~fields ~held:[])
+    | Replace fields, Some entry ->
+        let replaced = List.map (fun other ->
+          if entry_id other = Some source_id then entry_node source_id fields else other) form.entries in
+        Ok (with_entries collection form replaced,
+            fun () -> write_entry collection form text ~source_id ~fields ~held:(held_fields entry))
+    | Remove, Some _ ->
+        let left = List.filter (fun entry -> entry_id entry <> Some source_id) form.entries in
+        Ok (with_entries collection form left, fun () ->
+          let* removed = line_edit (Editor.remove_table_array_entry text
+            ~path:(collection_path collection) ~id_key ~id:source_id) in
+          match left with
+          | _ :: _ -> Ok removed
+          (* The loader refuses a binding with no [sources] key. An emptied
+             [records] is written the same way, as an empty array, which the
+             loader reads as no grant. *)
+          | [] -> line_edit (Editor.edit_table_multiline_array removed ~path:"binding"
+                    ~key:(collection_key collection) ~values:[])) in
   if same expected form.document
   then
     (* Only a replacement with the values the entry already holds leaves the
@@ -336,6 +413,8 @@ let refusal_code = function
   | Invalid_request _ -> "invalid_request"
   | No_such_source _ -> "no_such_source"
   | Source_exists _ -> "source_exists"
+  | No_such_record _ -> "no_such_record"
+  | Record_exists _ -> "record_exists"
   | Uneditable_form _ -> "uneditable_form"
 
 let uneditable_message = function
@@ -350,6 +429,12 @@ let uneditable_message = function
   | Entry_without_a_one_line_source_id ->
       "a binding.sources entry has no source_id written as a one-line string"
   | Entries_share_a_source_id -> "two binding.sources entries share a source_id"
+  | Records_is_an_inline_array_with_entries ->
+      "binding.records is an inline array with entries; write each entry as [[binding.records]]"
+  | Records_is_not_an_array -> "binding.records is not an array"
+  | Record_entry_without_a_one_line_source_id ->
+      "a binding.records entry has no source_id written as a one-line string"
+  | Record_entries_share_a_source_id -> "two binding.records entries share a source_id"
   | Line_editor_refused -> "the declaration text is written in a form the line editor does not change"
   | Edited_text_does_not_parse -> "the change leaves a text that does not parse; nothing was changed"
   | Edited_text_reads_differently ->
@@ -359,4 +444,6 @@ let refusal_message = function
   | Invalid_request message -> message
   | No_such_source source_id -> Printf.sprintf "binding.sources holds no entry with source_id %S" source_id
   | Source_exists source_id -> Printf.sprintf "binding.sources already holds an entry with source_id %S" source_id
+  | No_such_record source_id -> Printf.sprintf "binding.records holds no entry with source_id %S" source_id
+  | Record_exists source_id -> Printf.sprintf "binding.records already holds an entry with source_id %S" source_id
   | Uneditable_form reason -> uneditable_message reason

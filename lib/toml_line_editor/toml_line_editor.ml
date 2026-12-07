@@ -664,6 +664,7 @@ type value =
   | Int of int
   | Float of float
   | Bool of bool
+  | String_list of string list
 
 (* The shortest spelling that reads back as the same float. [%.17g] round-trips
    every double but renders 0.1 as 0.10000000000000001, so precision climbs
@@ -696,11 +697,14 @@ let float_text v =
   if has '.' || has 'e' || has 'E' || has 'n' || has 'i' then rendered else rendered ^ ".0"
 ;;
 
+let basic_string v = Printf.sprintf "\"%s\"" (escape_string v)
+
 let value_text = function
-  | String v -> Printf.sprintf "\"%s\"" (escape_string v)
+  | String v -> basic_string v
   | Int v -> string_of_int v
   | Float v -> float_text v
   | Bool v -> string_of_bool v
+  | String_list vs -> "[" ^ String.concat ", " (List.map basic_string vs) ^ "]"
 ;;
 
 let value_line ~key ~value = render_key key ^ " = " ^ value_text value
@@ -924,7 +928,7 @@ let replace_or_append_value section_lines ~table ~headers ~key ~value =
      | opening :: rest ->
        let extra_lines, after = split_value ~opening rest in
        let line = match value with
-         | Bool _ | String _ | Int _ | Float _ ->
+         | Bool _ | String _ | Int _ | Float _ | String_list _ ->
            line ^ trailing_comment_of_span ~opening ~extra_lines
        in
        Ok (before @ (line :: after)))
@@ -1145,7 +1149,8 @@ let edit_nested_scalar content ~path ~key ~value =
     | String x -> T.TomlString x
     | Int x -> T.TomlInteger x
     | Float x -> T.TomlFloat x
-    | Bool x -> T.TomlBoolean x) value in
+    | Bool x -> T.TomlBoolean x
+    | String_list xs -> T.TomlArray (List.map (fun x -> T.TomlString x) xs)) value in
   let rec set path node =
     let edit_fields fields =
       match path with

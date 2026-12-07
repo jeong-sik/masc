@@ -667,7 +667,8 @@ let save_declaration state caller request reqd =
         respond_declaration request reqd result)
 
 (* docs/guides/lane-declaration-editor.md: the declaration
-   text with one binding.sources entry put in, replaced or taken out. No file
+   text with one binding.sources or binding.records entry put in, replaced or
+   taken out. No file
    is read or written and no configuration lock is taken. The caller saves the
    answer through the declaration route above, which checks authority,
    validity and the revision as it does for any other text. *)
@@ -687,8 +688,10 @@ let edit_declaration _state _caller request reqd =
       | Error refusal ->
           let status = match refusal with
             | Lane_addon_binding_edit.Invalid_request _ -> `Bad_request
-            | Lane_addon_binding_edit.No_such_source _ -> `Not_found
-            | Lane_addon_binding_edit.Source_exists _ -> `Conflict
+            | Lane_addon_binding_edit.No_such_source _
+            | Lane_addon_binding_edit.No_such_record _ -> `Not_found
+            | Lane_addon_binding_edit.Source_exists _
+            | Lane_addon_binding_edit.Record_exists _ -> `Conflict
             | Lane_addon_binding_edit.Uneditable_form _ -> `Code 422 in
           respond_json_value_with_cors ~status request reqd
             (`Assoc [ "error", `String (Lane_addon_binding_edit.refusal_message refusal);

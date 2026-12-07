@@ -145,6 +145,8 @@ let apply_change contents { table; key; value; _ } =
       Toml_line_editor.edit_table_float contents ~path:table ~key ~value:number
     | Toml_line_editor.String text ->
       Toml_line_editor.edit_table_scalar contents ~path:table ~key ~value:(Some text)
+    | Toml_line_editor.String_list values ->
+      Toml_line_editor.edit_table_multiline_array contents ~path:table ~key ~values
   in
   match edited with
   | Ok edited -> edited
@@ -210,6 +212,16 @@ let read_back doc ({ value; _ } as change) =
     Option.equal Float.equal (Keeper_toml_loader.toml_float_opt doc dotted) (Some number)
   | Toml_line_editor.String text ->
     Option.equal String.equal (Keeper_toml_loader.toml_string_opt doc dotted) (Some text)
+  | Toml_line_editor.String_list values ->
+    let module L = Keeper_toml_loader in
+    (match List.assoc_opt dotted doc with
+     | Some (L.Toml_string_array held) -> List.equal String.equal held values
+     | Some
+         ( L.Toml_string _ | L.Toml_int _ | L.Toml_float _ | L.Toml_bool _ | L.Toml_array _
+         | L.Toml_table _ | L.Toml_inline_table _ | L.Toml_table_array _
+         | L.Toml_offset_datetime _ | L.Toml_local_datetime _ | L.Toml_local_date _
+         | L.Toml_local_time _ )
+     | None -> false)
 ;;
 
 (* The edited text has to read back as the requested settings before it is

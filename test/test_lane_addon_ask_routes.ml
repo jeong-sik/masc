@@ -182,7 +182,8 @@ let test_a_withdrawn_question_refuses_its_answer () =
     check (list string) "the open one stays listed" [ "quiz-2" ] (row_ids (snd (call "/api/v1/lane-addons/asks"))))
 
 (* docs/guides/lane-declaration-editor.md: the edit route
-   answers a declaration text with one binding.sources entry changed. It is
+   answers a declaration text with one binding.sources or binding.records
+   entry changed. It is
    given the text and reads no file; the declaration file this writes is there
    to see that the route leaves it alone. *)
 let test_the_declaration_edit_answers_a_text () =
@@ -230,6 +231,22 @@ let test_the_declaration_edit_answers_a_text () =
     let status, body = post (request declaration "put_source" lane_output) in
     check int "an unknown change" 400 status;
     check string "is an invalid request" "invalid_request" (text "code" body);
+    let board =
+      [ "fields", `Assoc [ "kind", `String "board"; "visibilities", `List [ `String "public" ] ] ] in
+    let status, body = post (request declaration "add_record" board) in
+    check int "a grant is answered" 200 status;
+    let granted = text "source_text" body in
+    check bool "the grant is written as a table, its array on one line" true
+      (contains "[[binding.records]]\nsource_id = \"first\"\nkind = \"board\"\nvisibilities = [\"public\"]\n" granted);
+    let status, body = post (request granted "add_record" board) in
+    check int "a grant id the text holds is not added again" 409 status;
+    check string "and says so" "record_exists" (text "code" body);
+    let status, body = post (request declaration "replace_record" board) in
+    check int "a grant id the text does not hold is not replaced" 404 status;
+    check string "and says so" "no_such_record" (text "code" body);
+    let status, body = post (request granted "remove_record" []) in
+    check int "the grant is taken out again" 200 status;
+    check bool "and the grant is gone" false (contains "[[binding.records]]" (text "source_text" body));
     check string "the declaration file is as it was" declaration (In_channel.with_open_bin file In_channel.input_all);
     check (list string) "and nothing else was written beside it" [ "consumer.toml" ] (Array.to_list (Sys.readdir directory)))
 

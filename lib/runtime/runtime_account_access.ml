@@ -621,19 +621,6 @@ let multi_account ~zone ~base_path ~now request claim =
       own_key ~runtime_root state provider_account_id claim)
 ;;
 
-let check_key_file_before_capture path =
-  match Atomic.get state with
-  | Unpublished -> Ok ()
-  | Test_operator { base_path } ->
-    if Layout.under_persons ~base_path path
-    then Error Operator_cannot_use_person_home
-    else Ok ()
-  | Published access ->
-    if Layout.under_persons ~base_path:(published_base_path access) path
-    then Error Operator_cannot_use_person_home
-    else Ok ()
-;;
-
 let judge request claim =
   match Atomic.get state with
   | Unpublished -> Error Not_published

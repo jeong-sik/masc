@@ -1605,11 +1605,10 @@ let claude_code_execution (provider : Runtime_schema.provider)
     (* The key goes the way of the declaration of the provider (RFC
        a-persons-api-key-is-their-own-provider-account 3.4): read by the
        check of every credential file, captured with the account, and
-       handed to a child only by [Runtime_account_access.authorize]. *)
-    let* () =
-      Runtime_account_access.check_key_file_before_capture path
-      |> Result.map_error Runtime_account_access.refusal_to_string
-    in
+       handed to a child only by [Runtime_account_access.authorize]. A
+       person's key account is made here too, on its file under
+       .masc/accounts, so where the file is says nothing yet: only
+       [authorize] knows who asks (issue #57142). *)
     (match
        Runtime_official_account.capture_on_key
          ~declaration:provider.account_home

@@ -6,7 +6,7 @@
  * - Artifact Check (`✓ 확인됨` / `확인`) badge & toggle wired to `published-artifact-checks.ts`.
  * - Collaborative block-based Markdown editing (`ArtifactDraftEditor`) for Markdown artifacts.
  * - Safe sandboxed HTML iframe preview (`sandbox=""`) with authenticated `/api/v1/media/<sha256>`
- *   data-URI hydration for read-only HTML artifacts — ZERO Office/HWP/PDF/Yjs bloat!
+ *   data-URI hydration for read-only HTML artifacts.
  */
 
 import { html } from 'htm/preact'

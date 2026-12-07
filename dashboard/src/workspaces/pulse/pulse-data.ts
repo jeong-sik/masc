@@ -372,7 +372,7 @@ function decodeBoardPosts(raw: unknown): PulseBoardPost[] {
   for (const p of list) {
     if (!isRecord(p)) continue
     const id = asStr(p.id)
-    const author = asStr(p.author) ?? asStr(p.agent_name)
+    const author = asStr(p.author)
     if (!id || !author) continue
     const mentions = Array.isArray(p.mentions)
       ? p.mentions.filter((x): x is string => typeof x === 'string')
@@ -383,9 +383,9 @@ function decodeBoardPosts(raw: unknown): PulseBoardPost[] {
     out.push({
       id,
       title: asStr(p.title) ?? '',
-      body: asStr(p.body) ?? asStr(p.content) ?? '',
+      body: asStr(p.body) ?? '',
       author,
-      hearth: asStr(p.hearth) ?? asStr(p.sub_board),
+      hearth: asStr(p.hearth),
       created_at: asStr(p.created_at),
       reply_count: asNum(p.comment_count) ?? asNum(p.reply_count) ?? 0,
       mentions,

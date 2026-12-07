@@ -2,7 +2,7 @@
  * `3 Knowledge > World Memory & Librarian` Tab (`memory-tab.ts` — BRAND NEW!)
  *
  * - Wired to `GET /api/v1/memory/world` (`V2Envelope`, handles both MVCC DB & legacy ledger shapes per `#36`,
- *   with graceful 404 fallback to `/api/v1/dashboard/workspace-memory-inventory`).
+ *   `/api/v1/memory/world`).
  * - Wired to `GET /api/v1/memory/diff?scope=world&window=24h|7d|30d` (ALWAYS passes `scope=world`,
  *   automatically synced to the global `timeWindow` signal!).
  * - `UPlotChart` Memory Flow (`Added ▲ / Retracted ▼` vs `Net Total`, shared `masc-telemetry` crosshair).
@@ -29,7 +29,7 @@ import { markViewSynced, subscribeObserverReconnect, subscribeObserverResync } f
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
 import { setTimeWindow, TIME_WINDOW_PARAM, timeWindow, type TimeWindow } from '../../core/time-window'
-import { apiGet, apiGetV2, apiMutate } from '../../core/transport'
+import { apiGetV2, apiMutate } from '../../core/transport'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -79,7 +79,6 @@ import {
   buildMemoryFlowSeries,
   buildMemoryRecoveryPayload,
   buildWorldMemoryDiffUrl,
-  decodeWorkspaceInventoryFallback,
   decodeWorldDiff,
   decodeWorldMemory,
   formatBytes,
@@ -142,7 +141,7 @@ function loadWorld(reason: 'mount' | 'manual' | 'sse') {
   return resourceCache.fetch<WorldMemoryBundle>(
     WORLD_KEY,
     async (signal) => {
-      const world = await apiGetV2('/api/v1/memory/world', {
+      return apiGetV2('/api/v1/memory/world', {
         signal,
         decode: (raw) => {
           const decoded = decodeWorldMemory(raw)
@@ -150,22 +149,6 @@ function loadWorld(reason: 'mount' | 'manual' | 'sse') {
           return {
             world: decoded.value,
             edges: decodeWorldMemoryEdges(raw),
-          } satisfies WorldMemoryBundle
-        },
-      })
-      if (
-        world.ok
-        || (world.error.kind !== 'not_found' && world.error.status !== 404)
-        || !canAccessMemberWorkspace(authSession.peek())
-      ) return world
-      return apiGet('/api/v1/dashboard/workspace-memory-inventory', {
-        signal,
-        decode: (raw) => {
-          const decoded = decodeWorkspaceInventoryFallback(raw)
-          if (!decoded.ok) throw new Error(decoded.error)
-          return {
-            world: decoded.value,
-            edges: [],
           } satisfies WorldMemoryBundle
         },
       })
@@ -989,11 +972,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       <div class="kn-toolbar wm-provenance">
         <div class="kn-chips">
           ${world && html`<span class="kn-badge kn-badge--info">
-            ${world.sourceKind === 'world_memory_db'
-              ? 'MVCC World DB'
-              : world.sourceKind === 'workspace_inventory_fallback'
-                ? 'Legacy Inventory Fallback'
-                : 'Legacy Ledger'}
+            ${world.sourceKind === 'world_memory_db' ? 'MVCC World DB' : 'Legacy Ledger'}
           </span>`}
           ${world?.ledgerSha256 && html`
             <span class="mono kn-sub-id">

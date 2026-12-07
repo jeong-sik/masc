@@ -21,7 +21,7 @@ vi.mock('uplot', () => {
   }
   return { default: MockUPlot }
 })
-import { decodeWorkspaceInventoryFallback, decodeWorldDiff } from './types'
+import { decodeWorldDiff } from './types'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -77,14 +77,6 @@ describe('workspaces/knowledge', () => {
     expect(complete).toMatchObject({
       ok: true, value: { retrievalHeat: { neverRetrieved: 2, totalEvents: 0 } },
     })
-  })
-
-  it('does not treat an unknown inventory status as missing', () => {
-    expect(decodeWorkspaceInventoryFallback({ status: 'missing' }).ok).toBe(true)
-    expect(decodeWorkspaceInventoryFallback({ status: 'available' }).ok).toBe(true)
-    for (const status of [undefined, 'unavailable', 'future']) {
-      expect(decodeWorkspaceInventoryFallback({ status }).ok).toBe(false)
-    }
   })
 
   let container: HTMLDivElement
@@ -2709,16 +2701,13 @@ describe('workspaces/knowledge', () => {
     })
   })
 
-  it('enforces unified RBAC across Artifacts, Memory fallback, and Board moderation for Admin, Worker, and Player', async () => {
+  it('enforces unified RBAC across Artifacts, Memory, and Board moderation for Admin, Worker, and Player', async () => {
     const seenUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
       if (url.startsWith('/api/v1/memory/world')) {
         return jsonResponse({ error: { code: 'not_found', message: 'not found' } }, 404)
-      }
-      if (url.startsWith('/api/v1/dashboard/workspace-memory-inventory')) {
-        return jsonResponse({ status: 'available', claims: [], facts: [], active_conflicts: [], writers: [] })
       }
       if (url.startsWith('/api/v1/memory/diff')) {
         return jsonResponse({
@@ -2749,7 +2738,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
 
-    // 1. Admin: Artifacts reads /api/v1/published-artifacts; Memory uses /workspace-memory-inventory fallback on 404
+    // 1. Admin: Artifacts reads /api/v1/published-artifacts; Memory reads /api/v1/memory/world without legacy fallback
     authSession.value = makeSignedInSession({ role: 'admin' })
     render(html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(8)
@@ -2759,7 +2748,8 @@ describe('workspaces/knowledge', () => {
     resourceCache.clearAll()
     render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(8)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/workspace-memory-inventory'))).toBe(true)
+    expect(seenUrls.some((u) => u.startsWith('/api/v1/memory/world'))).toBe(true)
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/workspace-memory-inventory'))).toBe(false)
 
     // 2. Worker: Board hides Pin & Delete (CanAdmin) while allowing member reads/writes, and reads Artifacts
     seenUrls.length = 0

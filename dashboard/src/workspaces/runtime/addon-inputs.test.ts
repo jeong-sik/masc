@@ -1,21 +1,31 @@
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
+import { AddonDeclarationCard } from './addon-declaration-card'
 import {
   candidateLabel,
   changeBody,
   fileEntryOf,
+  fileRecordEntryOf,
   inputCandidatesOf,
   inputRowsOf,
+  isLaneOutputChange,
+  isRecordChange,
+  isValidRecordPath,
   parseNonNegativeInt,
+  parseRecordPaths,
+  recordRowsOf,
+  recordSpecFromEntry,
   sourceSpecFromEntry,
+  suggestedRecordIdForKind,
   suggestedSourceId,
   suggestedSourceIdForKind,
   type InputChange,
   type InputRow,
+  type RecordRow,
 } from './addon-inputs'
-import { AddonInputsSection } from './addon-inputs-section'
+import { AddonInputsSection, AddonRecordsSection } from './addon-inputs-section'
 import { rackOf } from './addon-rack'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
@@ -285,6 +295,7 @@ describe('suggestedSourceIdForKind / parseNonNegativeInt / sourceSpecFromEntry',
 describe('AddonInputsSection (non-lane_output editing & removal)', () => {
   const containers: HTMLDivElement[] = []
   afterEach(() => {
+    cleanup()
     while (containers.length > 0) containers.pop()?.remove()
   })
 
@@ -408,5 +419,327 @@ describe('AddonInputsSection (non-lane_output editing & removal)', () => {
         requestId: 'req-1',
       },
     }])
+  })
+})
+
+const recordStandings = (rows: readonly RecordRow[]) => rows.map((row) => `${row.record.sourceId}:${row.standing}`)
+
+describe('binding.records helpers', () => {
+  it('treats omitted binding.records cleanly as empty and tracks standing across file and worker', () => {
+    const empty = recordRowsOf({ sources: [] }, { sources: [] })
+    expect(empty.ok && empty.value).toEqual([])
+
+    const boardPub = { source_id: 'b', kind: 'board', visibilities: ['public'] }
+    const boardReordered = { visibilities: ['public'], kind: 'board', source_id: 'b' }
+    const wiki = { source_id: 'w', kind: 'wiki' }
+    const oldRepo = { source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['lib/'] }
+    const rows = recordRowsOf(
+      { sources: [], records: [boardPub, wiki] },
+      { sources: [], records: [oldRepo, boardReordered] },
+    )
+    expect(rows.ok && recordStandings(rows.value)).toEqual(['b:applied', 'w:file_only', 'r:worker_only'])
+    expect(recordRowsOf({ sources: [], records: 'nope' }, null).ok).toBe(false)
+    expect(recordRowsOf({ sources: [] }, { sources: [], records: {} }).ok).toBe(false)
+    expect(recordRowsOf({ sources: [], records: [{ source_id: 'x', kind: 'unknown' }] }, null).ok).toBe(false)
+  })
+
+  it('reads canonical fileRecordEntryOf and generates unique default ids', () => {
+    const binding = { sources: [], records: [{ source_id: 'b', kind: 'board', visibilities: ['public'] }] }
+    const rows = recordRowsOf(binding, null)
+    expect(rows.ok && rows.value[0]?.entry).toBe(fileRecordEntryOf(binding, 'b'))
+    expect(fileRecordEntryOf({ sources: [] }, 'b')).toBeNull()
+    expect(fileRecordEntryOf(binding, 'missing')).toBeNull()
+    expect(suggestedRecordIdForKind('board', ['board'])).toBe('board-2')
+    expect(suggestedRecordIdForKind('repository', [])).toBe('repo')
+    expect(suggestedRecordIdForKind('wiki', [])).toBe('wiki')
+    expect(suggestedRecordIdForKind('github_pulls', ['pulls', 'pulls-2'])).toBe('pulls-3')
+  })
+
+  it('validates and parses repository relative paths matching Lane_addon_records.valid_path', () => {
+    expect(isValidRecordPath('lib/')).toBe(true)
+    expect(isValidRecordPath('README.md')).toBe(true)
+    expect(isValidRecordPath('a/b/c.ml')).toBe(true)
+    expect(isValidRecordPath('')).toBe(false)
+    expect(isValidRecordPath('/etc/passwd')).toBe(false)
+    expect(isValidRecordPath('.')).toBe(false)
+    expect(isValidRecordPath('..')).toBe(false)
+    expect(isValidRecordPath('lib/../secret')).toBe(false)
+    expect(isValidRecordPath('./lib')).toBe(false)
+
+    expect(parseRecordPaths('lib/,\n README.md , docs/')).toEqual(ok(['lib/', 'README.md', 'docs/']))
+    expect(parseRecordPaths('  , \n ')).toMatchObject({ ok: false })
+    expect(parseRecordPaths('lib/, lib/')).toMatchObject({ ok: false })
+    expect(parseRecordPaths('lib/, ../outside')).toMatchObject({ ok: false })
+    expect(parseRecordPaths('/abs/path')).toMatchObject({ ok: false })
+  })
+
+  it('round-trips recordSpecFromEntry for all 4 kinds and rejects malformed or extra-key entries', () => {
+    const file = {
+      sources: [],
+      records: [
+        { source_id: 'b', kind: 'board', visibilities: ['public', 'internal'] },
+        { source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['lib/', 'README.md'] },
+        { source_id: 'w', kind: 'wiki' },
+        { source_id: 'p', kind: 'github_pulls', repository_id: 'masc' },
+      ],
+    }
+    expect(recordSpecFromEntry(fileRecordEntryOf(file, 'b')!)).toEqual({ kind: 'board', visibilities: ['public', 'internal'] })
+    expect(recordSpecFromEntry(fileRecordEntryOf(file, 'r')!)).toEqual({ kind: 'repository', repositoryId: 'masc', paths: ['lib/', 'README.md'] })
+    expect(recordSpecFromEntry(fileRecordEntryOf(file, 'w')!)).toEqual({ kind: 'wiki' })
+    expect(recordSpecFromEntry(fileRecordEntryOf(file, 'p')!)).toEqual({ kind: 'github_pulls', repositoryId: 'masc' })
+
+    expect(recordSpecFromEntry('{bad')).toBeNull()
+    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'b', kind: 'board', visibilities: [] }))).toBeNull()
+    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'b', kind: 'board', visibilities: ['secret'] }))).toBeNull()
+    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'b', kind: 'board', visibilities: ['public', 'public'] }))).toBeNull()
+    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'w', kind: 'wiki', extra: true }))).toBeNull()
+    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'r', kind: 'repository', repository_id: ' masc ', paths: ['lib/'] }))).toBeNull()
+    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['../x'] }))).toBeNull()
+  })
+
+  it('serializes add_record, replace_record, and remove_record wire bodies and classifies changes', () => {
+    const addBoard: InputChange = { kind: 'add_record', sourceId: 'b', record: { kind: 'board', visibilities: ['public', 'direct'] } }
+    const replaceRepo: InputChange = { kind: 'replace_record', sourceId: 'r', record: { kind: 'repository', repositoryId: 'masc', paths: ['lib/'] }, shown: 'e' }
+    const addWiki: InputChange = { kind: 'add_record', sourceId: 'w', record: { kind: 'wiki' } }
+    const addPulls: InputChange = { kind: 'add_record', sourceId: 'p', record: { kind: 'github_pulls', repositoryId: 'masc' } }
+    const removeRec: InputChange = { kind: 'remove_record', sourceId: 'b', shown: 'e' }
+
+    expect(changeBody(addBoard)).toEqual({ kind: 'add_record', source_id: 'b', fields: { kind: 'board', visibilities: ['public', 'direct'] } })
+    expect(changeBody(replaceRepo)).toEqual({ kind: 'replace_record', source_id: 'r', fields: { kind: 'repository', repository_id: 'masc', paths: ['lib/'] } })
+    expect(changeBody(addWiki)).toEqual({ kind: 'add_record', source_id: 'w', fields: { kind: 'wiki' } })
+    expect(changeBody(addPulls)).toEqual({ kind: 'add_record', source_id: 'p', fields: { kind: 'github_pulls', repository_id: 'masc' } })
+    expect(changeBody(removeRec)).toEqual({ kind: 'remove_record', source_id: 'b' })
+
+    expect(isRecordChange(addBoard)).toBe(true)
+    expect(isRecordChange(removeRec)).toBe(true)
+    expect(isLaneOutputChange(addBoard)).toBe(false)
+    expect(isLaneOutputChange({ kind: 'add_source', sourceId: 's', source: { kind: 'msx_capture' } })).toBe(false)
+    expect(isLaneOutputChange({ kind: 'add_source', sourceId: 's', to: { installationId: 'p', outputId: null } })).toBe(true)
+  })
+})
+
+describe('AddonRecordsSection (DOM)', () => {
+  afterEach(() => {
+    cleanup()
+  })
+
+  function mountRecords(fileRecords?: readonly unknown[], workerRecords?: readonly unknown[]) {
+    const fileBinding = fileRecords === undefined ? { sources: [] } : { sources: [], records: fileRecords }
+    const workerBinding = workerRecords === undefined ? { sources: [] } : { sources: [], records: workerRecords }
+    const rows = recordRowsOf(fileBinding, workerBinding)
+    expect(rows.ok).toBe(true)
+    const calls: InputChange[] = []
+    const rendered = render(
+      html`<${AddonRecordsSection} rows=${rows} locked=${null} onChange=${async (change: InputChange) => { calls.push(change); return true }} />`,
+    )
+    return { container: rendered.container, calls }
+  }
+
+  it('offers remove with shown CAS on file-backed grants and omits controls on worker_only rows', async () => {
+    const wiki = { source_id: 'w', kind: 'wiki' }
+    const gone = { source_id: 'old', kind: 'github_pulls', repository_id: 'masc' }
+    const { container, calls } = mountRecords([wiki], [gone])
+    const removes = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="addon-record-remove"]'))
+    expect(removes.map((b) => b.getAttribute('aria-label'))).toEqual(['w 빼기'])
+    await act(async () => { removes[0]!.click() })
+    expect(calls).toEqual([{
+      kind: 'remove_record',
+      sourceId: 'w',
+      shown: fileRecordEntryOf({ sources: [], records: [wiki] }, 'w'),
+    }])
+    expect(container.querySelectorAll('[data-testid="addon-record-edit"]')).toHaveLength(1)
+  })
+
+  it('requires at least one board visibility and submits add_record with selected visibilities', async () => {
+    const { container, calls } = mountRecords()
+    const submit = () => container.querySelector<HTMLButtonElement>('[data-testid="addon-record-submit"]')!
+    const pub = container.querySelector<HTMLInputElement>('input[aria-label="visibility public"]')!
+    const internal = container.querySelector<HTMLInputElement>('input[aria-label="visibility internal"]')!
+    expect(pub.checked).toBe(true)
+    fireEvent.click(pub)
+    expect(submit().disabled).toBe(true)
+    fireEvent.click(pub)
+    fireEvent.click(internal)
+    expect(submit().disabled).toBe(false)
+    await act(async () => { submit().click() })
+    expect(calls).toEqual([{
+      kind: 'add_record',
+      sourceId: 'board',
+      record: { kind: 'board', visibilities: ['public', 'internal'] },
+    }])
+  })
+
+  it('validates repository paths, blocks cross-kind overwrite, and prefills 편집 for replace_record', async () => {
+    const repo = { source_id: 'code', kind: 'repository', repository_id: 'masc', paths: ['lib/', 'README.md'] }
+    const wiki = { source_id: 'notes', kind: 'wiki' }
+    const { container, calls } = mountRecords([repo, wiki])
+    const editBtn = container.querySelector<HTMLButtonElement>('button[aria-label="code 편집"]')!
+    fireEvent.click(editBtn)
+    const submit = () => container.querySelector<HTMLButtonElement>('[data-testid="addon-record-submit"]')!
+    const idInput = container.querySelector<HTMLInputElement>('input[aria-label="기록 권한 id"]')!
+    const pathsArea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="저장소 경로"]')!
+    expect(pathsArea.value).toBe('lib/\nREADME.md')
+    expect(submit().textContent?.trim()).toBe('권한 바꾸기')
+
+    // Reject parent traversal
+    fireEvent.input(pathsArea, { target: { value: 'lib/, ../secret' } })
+    expect(submit().disabled).toBe(true)
+
+    // Cross-kind id held by wiki stays blocked
+    fireEvent.input(pathsArea, { target: { value: 'lib/\ndocs/' } })
+    fireEvent.input(idInput, { target: { value: 'notes' } })
+    expect(submit().disabled).toBe(true)
+    expect(submit().title).toBe('그 id 는 다른 종류의 기록 권한이 쓰고 있어요.')
+
+    fireEvent.input(idInput, { target: { value: 'code' } })
+    expect(submit().disabled).toBe(false)
+    await act(async () => { submit().click() })
+    expect(calls).toEqual([{
+      kind: 'replace_record',
+      sourceId: 'code',
+      record: { kind: 'repository', repositoryId: 'masc', paths: ['lib/', 'docs/'] },
+      shown: fileRecordEntryOf({ sources: [], records: [repo, wiki] }, 'code'),
+    }])
+  })
+
+  it('shows raw-edit hint and disables replace for unreadable record entries while keeping 빼기 active', () => {
+    const oddBoard = { source_id: 'odd', kind: 'board', visibilities: ['public'], unexpected: 1 }
+    const oddWiki = { source_id: 'odd-wiki', kind: 'wiki', unexpected: 1 }
+    const { container, calls } = mountRecords([oddBoard, oddWiki])
+    const submit = () => container.querySelector<HTMLButtonElement>('[data-testid="addon-record-submit"]')!
+    const hint = () => container.querySelector('[data-testid="addon-record-edit-hint"]')
+    const idInput = () => container.querySelector<HTMLInputElement>('input[aria-label="기록 권한 id"]')!
+
+    // Unreadable board: public must NOT be pre-checked, submit stays disabled even after checking public
+    fireEvent.click(container.querySelector<HTMLButtonElement>('button[aria-label="odd 편집"]')!)
+    expect(hint()?.textContent).toContain('열기')
+    const publicBox = container.querySelector<HTMLInputElement>('input[aria-label="visibility public"]')!
+    expect(publicBox.checked).toBe(false)
+    expect(submit().disabled).toBe(true)
+    expect(submit().title).toContain('열기')
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="odd 빼기"]')?.disabled).toBe(false)
+
+    fireEvent.click(publicBox)
+    expect(publicBox.checked).toBe(true)
+    expect(submit().disabled).toBe(true)
+    expect(hint()?.textContent).toContain('열기')
+    fireEvent.click(submit())
+    expect(calls).toEqual([])
+
+    // Switching to a fresh id lifts the unreadable block
+    fireEvent.input(idInput(), { target: { value: 'fresh' } })
+    expect(hint()).toBeNull()
+    expect(submit().disabled).toBe(false)
+
+    // Typing an unreadable board id directly also blocks replace_record
+    fireEvent.input(idInput(), { target: { value: 'odd' } })
+    expect(hint()?.textContent).toContain('열기')
+    expect(submit().disabled).toBe(true)
+
+    // Unreadable wiki (no extra fields): submit stays disabled
+    fireEvent.click(container.querySelector<HTMLButtonElement>('button[aria-label="odd-wiki 편집"]')!)
+    expect(hint()?.textContent).toContain('열기')
+    expect(submit().disabled).toBe(true)
+    expect(submit().title).toContain('열기')
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="odd-wiki 빼기"]')?.disabled).toBe(false)
+    fireEvent.click(submit())
+    expect(calls).toEqual([])
+  })
+})
+
+describe('AddonDeclarationCard (binding.records CAS & runId independence)', () => {
+  const originalFetch = globalThis.fetch
+  afterEach(() => {
+    cleanup()
+    globalThis.fetch = originalFetch
+  })
+
+  const jsonRes = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+  it('does not block record edits on runId mismatch, enforces records CAS, and opens editor on uneditable_form', async () => {
+    let runId = 'run-a'
+    let records: unknown[] = [{ source_id: 'w', kind: 'wiki' }]
+    let editMode: 'ok' | 'uneditable' = 'ok'
+    const editCalls: unknown[] = []
+    const saveCalls: unknown[] = []
+    const doc = () => ({
+      file_name: 'consumer.toml',
+      source_path: `${dir}/consumer.toml`,
+      source_revision: `rev-${runId}-${JSON.stringify(records)}`,
+      run_id: runId,
+      binding: { sources: [], records },
+      source_text: `id = "consumer"\nrun_id = "${runId}"\nenabled = true\n[binding]\nsources = []\n`,
+      validation: { messages: [] },
+    })
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/declaration?')) return jsonRes(doc())
+      if (url === '/api/v1/lane-addons/declaration/edit') {
+        const parsed = JSON.parse(String(init?.body ?? '{}'))
+        editCalls.push(parsed.change)
+        if (editMode === 'uneditable') {
+          return jsonRes({ error: { code: 'uneditable_form', message: 'records is inline' }, code: 'uneditable_form', message: 'records is inline' }, 422)
+        }
+        return jsonRes({ source_text: `${parsed.source_text}# edited\n` })
+      }
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        saveCalls.push(JSON.parse(String(init.body ?? '{}')))
+        const last = editCalls.at(-1) as { kind?: string; source_id?: string } | undefined
+        if (last?.kind === 'remove_record') {
+          records = []
+        } else if (last?.kind === 'add_record') {
+          records = [...records, { source_id: last.source_id, kind: 'board', visibilities: ['public'] }]
+        }
+        return jsonRes({ document: doc(), write: { state: 'saved', durability: 'durable' } })
+      }
+      return jsonRes({})
+    }) as typeof fetch
+
+    const { container } = render(html`
+      <${AddonDeclarationCard}
+        sourcePath=${`${dir}/consumer.toml`}
+        enabled=${true}
+        listedRevision="rev-0"
+        lateSaves=${0}
+        run=${{
+          applied: 'run-a',
+          known: ['run-a', 'run-b'],
+          moveOf: () => ({ joins: [], restarts: false, inputsLost: [], inputsGained: [], readersLost: [], readersGained: [], unknown: [] }),
+          onRead: () => {},
+          subscribers: [],
+        }}
+        inputs=${{ workerBinding: { sources: [], records: [] }, candidatesOf: () => [] }}
+        onSaved=${() => {}}
+      />
+    `)
+
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-record-remove"]')).not.toBeNull())
+
+    // 1. Concurrent modification of the record entry is refused by fileRecordEntryOf CAS.
+    records = [{ source_id: 'w', kind: 'github_pulls', repository_id: 'masc' }]
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="addon-record-remove"]')!.click() })
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('파일이 그사이 바뀌어서 기록 권한 w'))
+    expect(editCalls).toEqual([])
+
+    // 2. Server 422 uneditable_form opens the raw TOML editor.
+    editMode = 'uneditable'
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="addon-record-remove"]')!.click() })
+    await vi.waitFor(() => expect(container.querySelector('textarea[aria-label="선언 TOML"]')).not.toBeNull())
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('records is inline')
+
+    // 3. Close editor, change runId concurrently — remove_record and add_record MUST both proceed (not runId-scoped!).
+    fireEvent.click(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.trim() === '닫기')!)
+    editMode = 'ok'
+    runId = 'run-b'
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="addon-record-remove"]')!.click() })
+    await vi.waitFor(() => expect(saveCalls).toHaveLength(1))
+    expect(editCalls.at(-1)).toEqual({ kind: 'remove_record', source_id: 'w' })
+
+    runId = 'run-c'
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="addon-record-submit"]')!.click() })
+    await vi.waitFor(() => expect(saveCalls).toHaveLength(2))
+    expect(editCalls.at(-1)).toEqual({ kind: 'add_record', source_id: 'board', fields: { kind: 'board', visibilities: ['public'] } })
   })
 })

@@ -8,20 +8,29 @@ import { html } from '../../lib/html'
 import { useId, useState, type SyntheticEvent } from 'react'
 import type { Result } from '../../lib/result'
 import {
+  BOARD_VISIBILITIES,
   candidateKey,
   candidateLabel,
   NON_LANE_SOURCE_KINDS,
   parseNonNegativeInt,
+  parseRecordPaths,
+  RECORD_KINDS,
+  recordSpecFromEntry,
   sourceSpecFromEntry,
+  suggestedRecordIdForKind,
   suggestedSourceId,
   suggestedSourceIdForKind,
+  type BoardVisibility,
   type InputCandidate,
   type InputChange,
   type InputRow,
   type InputStanding,
   type NonLaneSourceKind,
+  type RecordRow,
+  type RecordSpec,
   type SourceSpec,
 } from './addon-inputs'
+import type { RackRecordKind } from './addon-rack'
 
 export interface AddonInputsSectionProps {
   /** null when the server's loader refuses the file: there is no reading of its inputs to show. */
@@ -354,6 +363,227 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
         </div>
         ${editHint !== null && html`
           <div className="rack-inputs-note" data-testid="addon-source-edit-hint">${editHint}</div>
+        `}
+      </details>
+    </div>
+  `
+}
+
+export interface AddonRecordsSectionProps {
+  /** Parsed `binding.records` standing rows; omitted when the server refused the declaration file. */
+  readonly rows: Result<readonly RecordRow[], string>
+  /** Why nothing can be changed just now; null when it can. */
+  readonly locked: string | null
+  /** Makes the change, and answers whether it was saved. What was typed stays for another try when it was not. */
+  readonly onChange: (change: InputChange) => Promise<boolean>
+}
+
+interface RecordDraft {
+  readonly visibilities: readonly BoardVisibility[]
+  readonly repositoryId: string
+  readonly pathsText: string
+}
+
+const EMPTY_RECORD_DRAFT: RecordDraft = {
+  visibilities: ['public'],
+  repositoryId: '',
+  pathsText: '',
+}
+
+const UNREADABLE_RECORD_HINT = '이 항목의 필드를 읽지 못했어요. 「열기」로 원문을 고쳐 주세요.'
+
+function readsRecord(row: RecordRow): string {
+  const spec = recordSpecFromEntry(row.entry)
+  if (spec === null) return row.record.kind
+  switch (spec.kind) {
+    case 'board':
+      return `board · ${spec.visibilities.join(', ')}`
+    case 'repository':
+      return `repository · ${spec.repositoryId} (${spec.paths.join(', ')})`
+    case 'wiki':
+      return 'wiki'
+    case 'github_pulls':
+      return `github_pulls · ${spec.repositoryId}`
+  }
+}
+
+function buildRecordSpec(
+  kind: RackRecordKind,
+  draft: RecordDraft,
+): { readonly spec: RecordSpec } | { readonly reason: string } {
+  switch (kind) {
+    case 'wiki':
+      return { spec: { kind: 'wiki' } }
+    case 'board':
+      if (draft.visibilities.length === 0) return { reason: 'Board 공개 범위를 하나 이상 골라 주세요.' }
+      return { spec: { kind: 'board', visibilities: draft.visibilities } }
+    case 'repository': {
+      const repositoryId = draft.repositoryId.trim()
+      if (repositoryId === '') return { reason: 'repository_id 를 적어 주세요.' }
+      const parsed = parseRecordPaths(draft.pathsText)
+      if (!parsed.ok) return { reason: parsed.error }
+      return { spec: { kind: 'repository', repositoryId, paths: parsed.value } }
+    }
+    case 'github_pulls': {
+      const repositoryId = draft.repositoryId.trim()
+      if (repositoryId === '') return { reason: 'repository_id 를 적어 주세요.' }
+      return { spec: { kind: 'github_pulls', repositoryId } }
+    }
+  }
+}
+
+export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSectionProps) {
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [recordKind, setRecordKind] = useState<RackRecordKind>('board')
+  const [typedId, setTypedId] = useState<string | null>(null)
+  const [draft, setDraft] = useState<RecordDraft>(EMPTY_RECORD_DRAFT)
+  const idListId = useId()
+
+  if (!rows.ok) {
+    return html`<div className="rack-reason" data-testid="addon-records-unread">기록 권한을 읽지 못했어요: ${rows.error}</div>`
+  }
+
+  const inFile = rows.value.filter((row) => row.standing !== 'worker_only')
+  const taken = inFile.map((row) => row.record.sourceId)
+  const shownId = typedId ?? suggestedRecordIdForKind(recordKind, taken)
+  const sourceId = shownId.trim()
+  const held = inFile.find((row) => row.record.sourceId === sourceId) ?? null
+  const heldByAnotherKind = held !== null && held.record.kind !== recordKind
+  const heldUnreadable = held !== null && recordSpecFromEntry(held.entry) === null
+  const built = buildRecordSpec(recordKind, draft)
+  const ready = sourceId !== '' && !heldByAnotherKind && !heldUnreadable && 'spec' in built
+  const blocked = locked
+    ?? (heldByAnotherKind ? '그 id 는 다른 종류의 기록 권한이 쓰고 있어요.'
+      : heldUnreadable ? UNREADABLE_RECORD_HINT
+      : sourceId === '' ? '기록 권한 id 를 적어 주세요.'
+      : 'reason' in built ? built.reason
+      : undefined)
+
+  const submit = (asked: InputChange, reset = false) => {
+    void onChange(asked).then((saved) => {
+      if (!saved || !reset) return
+      setTypedId(null)
+      setDraft(EMPTY_RECORD_DRAFT)
+    })
+  }
+
+  const startEditRow = (row: RecordRow) => {
+    const spec = recordSpecFromEntry(row.entry)
+    setRecordKind(row.record.kind)
+    setTypedId(row.record.sourceId)
+    setEditorOpen(true)
+    if (spec === null) {
+      setDraft({ ...EMPTY_RECORD_DRAFT, visibilities: [] })
+      return
+    }
+    switch (spec.kind) {
+      case 'board':
+        setDraft({ ...EMPTY_RECORD_DRAFT, visibilities: spec.visibilities })
+        break
+      case 'repository':
+        setDraft({ ...EMPTY_RECORD_DRAFT, repositoryId: spec.repositoryId, pathsText: spec.paths.join('\n') })
+        break
+      case 'github_pulls':
+        setDraft({ ...EMPTY_RECORD_DRAFT, repositoryId: spec.repositoryId })
+        break
+      case 'wiki':
+        setDraft(EMPTY_RECORD_DRAFT)
+        break
+    }
+  }
+
+  const toggleVisibility = (vis: BoardVisibility, checked: boolean) => {
+    setDraft((prev) => {
+      const next = checked
+        ? BOARD_VISIBILITIES.filter((v) => v === vis || prev.visibilities.includes(v))
+        : prev.visibilities.filter((v) => v !== vis)
+      return { ...prev, visibilities: next }
+    })
+  }
+
+  return html`
+    <div className="rack-inputs" role="group" aria-label="기록 권한" data-testid="addon-records">
+      <span className="rack-inputs-title">기록 권한</span>
+      ${rows.value.length === 0 && html`<span className="rack-inputs-none">파일에 적힌 기록 권한이 없어요.</span>`}
+      <ul>
+        ${rows.value.map((row) => html`
+          <li key=${`${row.standing}:${row.record.sourceId}`} data-standing=${row.standing} data-source-id=${row.record.sourceId}>
+            <span className="mono">${row.record.sourceId}</span>
+            <span>${readsRecord(row)}</span>
+            ${STANDING_NOTE[row.standing] !== null && html`<span className="rack-inputs-note">${STANDING_NOTE[row.standing]}</span>`}
+            ${row.standing !== 'worker_only' && html`
+              <button type="button" className="btn-ghost" data-testid="addon-record-edit" aria-label=${`${row.record.sourceId} 편집`}
+                disabled=${locked !== null} title=${locked ?? undefined}
+                onClick=${() => startEditRow(row)}>편집</button>
+              <button type="button" className="btn-ghost" data-testid="addon-record-remove" aria-label=${`${row.record.sourceId} 빼기`}
+                disabled=${locked !== null} title=${locked ?? undefined}
+                onClick=${() => submit({ kind: 'remove_record', sourceId: row.record.sourceId, shown: row.entry })}>빼기</button>
+            `}
+          </li>
+        `)}
+      </ul>
+      <details open=${editorOpen} data-testid="addon-record-editor"
+        onToggle=${(event: SyntheticEvent) => setEditorOpen((event.currentTarget as HTMLDetailsElement).open)}>
+        <summary style=${{ cursor: 'pointer', color: 'var(--fg-2)' }}>기록 권한 추가 · 바꾸기</summary>
+        <div className="rack-inputs-join" style=${{ marginTop: 'var(--sp-1)' }}>
+          <select aria-label="기록 권한 종류" value=${recordKind} disabled=${locked !== null}
+            onChange=${(event: SyntheticEvent) => {
+              setRecordKind((event.currentTarget as HTMLSelectElement).value as RackRecordKind)
+              if (typedId !== null && typedId.trim() === '') setTypedId(null)
+            }}>
+            ${RECORD_KINDS.map((kind) => html`<option key=${kind} value=${kind}>${kind}</option>`)}
+          </select>
+          <input type="text" list=${idListId} value=${shownId} placeholder="source_id" aria-label="기록 권한 id"
+            disabled=${locked !== null}
+            onInput=${(event: SyntheticEvent) => setTypedId((event.currentTarget as HTMLInputElement).value)} />
+          <datalist id=${idListId}>
+            ${inFile.filter((row) => row.record.kind === recordKind).map((row) => html`<option key=${row.record.sourceId} value=${row.record.sourceId}></option>`)}
+          </datalist>
+          ${recordKind === 'board' && html`
+            <span role="group" aria-label="Board 공개 범위" style=${{ display: 'inline-flex', flexWrap: 'wrap', gap: 'var(--sp-2)', alignItems: 'center' }}>
+              ${BOARD_VISIBILITIES.map((vis) => html`
+                <label key=${vis} style=${{ display: 'inline-flex', gap: '4px', alignItems: 'center', fontSize: 'var(--fs-11)' }}>
+                  <input type="checkbox" aria-label=${`visibility ${vis}`} checked=${draft.visibilities.includes(vis)}
+                    disabled=${locked !== null}
+                    onChange=${(event: SyntheticEvent) => toggleVisibility(vis, (event.currentTarget as HTMLInputElement).checked)} />
+                  <span className="mono">${vis}</span>
+                </label>
+              `)}
+            </span>
+          `}
+          ${(recordKind === 'repository' || recordKind === 'github_pulls') && html`
+            <input type="text" value=${draft.repositoryId} placeholder="repository_id" aria-label="저장소 id"
+              disabled=${locked !== null}
+              onInput=${(event: SyntheticEvent) => {
+                const repositoryId = (event.currentTarget as HTMLInputElement).value
+                setDraft((prev) => ({ ...prev, repositoryId }))
+              }} />
+          `}
+          ${recordKind === 'repository' && html`
+            <textarea rows=${2} value=${draft.pathsText} placeholder="lib/, README.md (줄바꿈 또는 쉼표)" aria-label="저장소 경로"
+              disabled=${locked !== null}
+              onInput=${(event: SyntheticEvent) => {
+                const pathsText = (event.currentTarget as HTMLTextAreaElement).value
+                setDraft((prev) => ({ ...prev, pathsText }))
+              }} />
+          `}
+          ${recordKind === 'wiki' && html`
+            <span className="rack-inputs-note">추가 필드 없음</span>
+          `}
+          <button type="button" className="btn-ghost" data-testid="addon-record-submit"
+            disabled=${locked !== null || !ready} title=${blocked}
+            onClick=${() => {
+              if (!ready || !('spec' in built)) return
+              submit(
+                held === null
+                  ? { kind: 'add_record', sourceId, record: built.spec }
+                  : { kind: 'replace_record', sourceId, record: built.spec, shown: held.entry },
+                true,
+              )
+            }}>${held === null ? '권한 추가' : '권한 바꾸기'}</button>
+        </div>
+        ${heldUnreadable && !heldByAnotherKind && html`
+          <div className="rack-inputs-note" data-testid="addon-record-edit-hint">${UNREADABLE_RECORD_HINT}</div>
         `}
       </details>
     </div>

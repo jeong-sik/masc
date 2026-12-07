@@ -21,7 +21,7 @@ import type { LaneAddonApplication, LaneAddonAskRow, LaneAddonDeclaration, LaneA
 /** Mirrors `Lane_addon_sources.kind_to_string`. */
 const SOURCE_KINDS = ['lane_output', 'snapshot_file', 'msx_capture', 'dos_capture', 'browser_document', 'fusion_run'] as const
 /** Mirrors the kinds `Lane_addon_records` reads from `binding.records`. */
-const RECORD_KINDS = ['board', 'repository', 'wiki', 'github_pulls'] as const
+export const RECORD_KINDS = ['board', 'repository', 'wiki', 'github_pulls'] as const
 const CONTRIBUTIONS = ['observe', 'derive', 'act'] as const
 const REFRESH_POLICIES = ['every_hint', 'source_changes'] as const
 /** Mirrors `Lane_addon_runtime.visibility_to_json`. */
@@ -187,7 +187,8 @@ export function decodeInput(raw: unknown): Result<RackInput, string> {
   return ok({ kind, sourceId, installationId, outputId: outputId ?? null })
 }
 
-function decodeRecord(raw: unknown): Result<RackRecord, string> {
+/** One entry of `binding.records`, of a worker record or of a declaration document alike. */
+export function decodeRecord(raw: unknown): Result<RackRecord, string> {
   if (!isJsonRecord(raw)) return err('a binding record is not an object')
   const kind = oneOf(RECORD_KINDS, raw.kind)
   if (kind === null) return err(`binding record kind ${JSON.stringify(raw.kind)} is not one this dashboard knows`)

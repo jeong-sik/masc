@@ -25,16 +25,12 @@
 type config =
   { port : int
   ; host : string
-  ; max_connections : int
   ; listen_backlog : int
   }
 
 (** [make_config ~port ~host] is the listener on [host]:[port]. The caller
     names the address it binds, so neither is read here.
-    [max_connections] comes from {!Env_config_runtime.Transport.max_connections},
-    which checks the environment, workspace TOML and shipped configuration in
-    that order. [listen_backlog] is MASC_TCP_LISTEN_BACKLOG or 128. Both
-    settings are read on each call. *)
+    [listen_backlog] is MASC_TCP_LISTEN_BACKLOG or 128, read on each call. *)
 val make_config : port:int -> host:string -> config
 
 (** {1 Request handler type} *)

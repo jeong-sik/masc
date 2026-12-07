@@ -1,9 +1,7 @@
 (** Pins the operator surface to the value the server actually applies.
 
     [Env_config_snapshot] is what [masc_config_*] introspection, the H2 gateway
-    and the dashboard answer with when asked what a knob defaults to. It stated
-    MASC_HTTP_MAX_CONNECTIONS as 128 while [Http_server_eio] used 512, for the
-    three months between #14143 raising the reader and this suite.
+    and the dashboard answer with when asked what a knob defaults to.
 
     These tests compare the applied defaults with the JSON the operator
     receives. *)
@@ -160,27 +158,6 @@ let test_declarations_reach_the_operator_surface () =
   check (list string) "declared knobs the snapshot omits" [] missing
 ;;
 
-(* The ceiling the listener applies. It does not depend on the address the
-   listener binds, so any address reads it. *)
-let any_listener_port = 1
-
-let applied_max_connections () =
-  (Masc.Http_server_eio.make_config ~port:any_listener_port ~host:"127.0.0.1")
-    .Masc.Http_server_eio.max_connections
-;;
-
-let test_max_connections_matches_the_server () =
-  match entry_default ~env_name:"MASC_HTTP_MAX_CONNECTIONS" with
-  | [ reported ] ->
-    check
-      string
-      "the snapshot reports the ceiling the HTTP server applies"
-      (string_of_int (applied_max_connections ()))
-      reported
-  | [] -> fail "MASC_HTTP_MAX_CONNECTIONS is absent from the operator snapshot"
-  | many -> failf "MASC_HTTP_MAX_CONNECTIONS appears %d times" (List.length many)
-;;
-
 let test_base_path_lease_directory_is_visible () =
   match entry_default ~env_name:"MASC_BASE_PATH_LEASE_DIR" with
   | [ reported ] ->
@@ -279,12 +256,8 @@ let test_a_file_owned_name_is_answered_from_the_file () =
 let () =
   run
     "env snapshot reports the applied default"
-    [ ( "http server"
+    [ ( "operator snapshot"
       , [ test_case
-            "max connections matches the server"
-            `Quick
-            test_max_connections_matches_the_server
-        ; test_case
             "base path lease directory is visible"
             `Quick
             test_base_path_lease_directory_is_visible

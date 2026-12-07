@@ -844,16 +844,6 @@ let all =
       ~category:Transport
       "Address the HTTP server binds when --host is not given"
   ; shipped_setting
-      ~range:(int_range ~min:1 ())
-      ~effective:
-        (Reader (fun () -> display_int (Env_config_runtime.Transport.max_connections ())))
-      ~env_name:Env_config_runtime.Transport.max_connections_env
-      ~toml_key:Env_config_runtime.Transport.max_connections_toml_key
-      ~value_kind:Integer
-      ~consumers:[ "Http_server_eio.make_config" ]
-      ~category:Transport
-      "Connections the HTTP server serves at once"
-  ; shipped_setting
       ~range:(float_range ~min:0.0 ())
       ~effective:
         (Reader (fun () -> display_file_float (Env_config_runtime.Rate_bucket.rate ())))

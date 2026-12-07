@@ -11,14 +11,12 @@
 type config = {
   port: int;
   host: string;
-  max_connections: int;
   listen_backlog: int;
 }
 
 let make_config ~port ~host = {
   port;
   host;
-  max_connections = Env_config_runtime.Transport.max_connections ();
   listen_backlog = Env_setting.Int_knob.get Tcp_listen_backlog;
 }
 

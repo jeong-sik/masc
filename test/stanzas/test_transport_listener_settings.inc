@@ -1,4 +1,4 @@
-; The HTTP listener's address and connection ceiling read from runtime.toml:
+; The HTTP listener's address read from runtime.toml:
 ; the order a server binds in without --host, and what the file refuses.
 (test
  (name test_transport_listener_settings)

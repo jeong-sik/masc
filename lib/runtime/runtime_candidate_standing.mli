@@ -84,7 +84,31 @@ val order_exact :
     walks at [now] (RFC-exact-lane-waits-for-a-stated-reset). A held
     candidate is not removed: it is in [held], and a read at a [now] past its
     time finds it in [walk] again. A candidate whose projections are missing
-    is never held. Failed-attempt marks are not read. *)
+    is never held. Failed-attempt marks are not read. [walk] is
+    [ready @ resting] of {!split_exact} at the same [now]. *)
+
+type 'a exact_split =
+  { ready : 'a list
+      (** The candidates that may be called now and nothing rests, declared
+          order. *)
+  ; resting : 'a list
+      (** The candidates that may be called now but rest on a rest MASC
+          chose (an undated quota observation, or a rate limit inside the
+          floor because it carried no usable Retry-After), declared order.
+          Their provider gave no time, so only a call tells whether the
+          rest is over. *)
+  ; held : ('a * float) list  (** As in {!exact_order}. *)
+  }
+
+val split_exact :
+  now:float ->
+  quota_scope_of:('a -> Runtime_quota_window.scope option) ->
+  candidate_backpressure_of:('a -> Runtime_candidate_backpressure.candidate option) ->
+  'a list -> 'a exact_split
+(** {!order_exact} with the candidates nothing rests kept apart from the
+    resting ones. A walk that chooses among free seats reads this, so that
+    a resting candidate's free seat does not win over a busy candidate
+    nothing rests. *)
 
 type observation =
   | Answered of { started_at : float option }

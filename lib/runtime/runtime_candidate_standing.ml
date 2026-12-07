@@ -137,22 +137,37 @@ let stated_until ~now ~quota_scope_of ~candidate_backpressure_of candidate =
   | (Some _ as until), None | None, (Some _ as until) -> until
   | None, None -> None
 
-let order_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates =
+type 'a exact_split =
+  { ready : 'a list
+  ; resting : 'a list
+  ; held : ('a * float) list
+  }
+
+(* A rest MASC chose: an undated quota observation, or a rate limit inside
+   the floor. Failed-attempt marks belong to Keeper walks; an exact walk does
+   not read them. *)
+let rests_exact ~now ~quota_scope_of ~candidate_backpressure_of candidate =
+  quota_rests ~now ~quota_scope_of candidate
+  || (match observed ~now ~candidate_backpressure_of candidate with
+      | None -> false
+      | Some {Backpressure.rate_limit; failed_attempt = _} ->
+        rate_rests ~now ~rest_sec:exact_rate_rest_sec rate_limit)
+
+let split_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates =
   let held, callable = List.partition_map (fun candidate ->
     match stated_until ~now ~quota_scope_of ~candidate_backpressure_of candidate with
     | Some until -> Either.Left (candidate, until)
     | None -> Either.Right candidate) candidates in
-  (* Failed-attempt marks belong to Keeper walks; an exact walk does not
-     read them. *)
-  let demotion candidate =
-    if quota_rests ~now ~quota_scope_of candidate then Told_to_rest
-    else match observed ~now ~candidate_backpressure_of candidate with
-    | None -> Not_demoted
-    | Some {Backpressure.rate_limit; failed_attempt = _} ->
-      if rate_rests ~now ~rest_sec:exact_rate_rest_sec rate_limit then Told_to_rest
-      else Not_demoted
+  let resting, ready =
+    List.partition (rests_exact ~now ~quota_scope_of ~candidate_backpressure_of) callable
   in
-  { walk = in_demotion_order demotion callable; held }
+  { ready; resting; held }
+
+let order_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates =
+  let { ready; resting; held } =
+    split_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates
+  in
+  { walk = ready @ resting; held }
 
 type observation =
   | Answered of { started_at : float option }

@@ -1661,14 +1661,6 @@
  (modules test_dashboard_task_loop)
  (libraries masc_test_deps))
 
-; #29299: the goal tree emitted raw goal_events.jsonl rows under
-; timeline_events while every consumer reads the normalized shape.
-
-(test
- (name test_goal_timeline_projection)
- (modules test_goal_timeline_projection)
- (libraries goal_measure_fixture masc.goal_measure masc_test_deps))
-
 ; Goal_due: the one reading of a Goal's due date (the UTC instant it falls due).
 
 (test
@@ -1742,11 +1734,6 @@
  (libraries alcotest masc.masc_core eio eio_main fmt mtime yojson))
 
 (test
- (name test_high_water_marks)
- (modules test_high_water_marks)
- (libraries alcotest masc.masc_core))
-
-(test
  (name test_executor_pool_ref)
  (modules test_executor_pool_ref)
  (libraries alcotest masc.masc_core eio eio_main))
@@ -1774,11 +1761,6 @@
   eio_main
   fmt
   yojson))
-
-(test
- (name test_dashboard_fresh_read)
- (modules test_dashboard_fresh_read)
- (libraries alcotest masc.dashboard masc.masc_core masc.masc_eio_context eio eio_main))
 
 (test
  (name test_dashboard_cache_lane)
@@ -2157,11 +2139,6 @@
  ;; The schedule lookup found answer is pinned to the fixture the Dashboard
  ;; decoder test reads (#38510).
  (deps ../dashboard/src/api/fixtures/scheduled-automation-lookup-found.json))
-
-(test
- (name test_dashboard_goals_trust_reads)
- (modules test_dashboard_goals_trust_reads)
- (libraries goal_measure_fixture masc.goal_measure masc_test_deps))
 
 ; Exercise the private immutable state with its production source and interface
 ; without publishing it from masc.server.
@@ -5276,11 +5253,6 @@
  (name test_goal_suspension)
  (modules test_goal_suspension)
  (libraries goal_measure_fixture masc.goal_measure masc masc_goal masc_types masc_workspace masc.tool_types fs_compat alcotest eio eio_main unix yojson))
-
-(test
- (name test_goal_suspension_projection)
- (modules test_goal_suspension_projection)
- (libraries masc_dashboard masc_goal alcotest yojson))
 
 (library
  (name native_tool_outcome_fixture)

@@ -25,7 +25,7 @@ import {
 } from '../../core/observer'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { apiGet, apiMutate, apiRequest, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import {
   expectOptionalArrayField,
@@ -87,8 +87,10 @@ import { LanesComposer } from './lanes-composer'
 import {
   buildWorkflowLanes,
   classifyNonUrgentKeeperActivity,
+  collapseSingleLine,
   matchesLaneLens,
   matchesLaneQuery,
+  type LaneAddonServiceItem,
   type LaneFilterLens,
   type LaneFlowPulse,
   type LaneKeeperNode,
@@ -102,13 +104,17 @@ const SCHEDULES_CACHE_KEY = 'lanes:schedules'
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
 const ASKS_CACHE_KEY = 'runtime:lane-addons-asks'
 const GOALS_CACHE_KEY = 'lanes:goals'
+const ACTIVE_AGENTS_CACHE_KEY = 'lanes:active-agents'
 
 const SPOTLIGHT_COLLAPSED_LIMIT = 8
 const KEEPERS_COLLAPSED_LIMIT = 5
 const TASKS_COLLAPSED_LIMIT = 4
 const UNASSIGNED_TASKS_LIMIT = 6
+const DISCONNECTED_SESSIONS_COLLAPSED_LIMIT = 5
 
 const RELEVANT_TOPICS = new Set([
+  'agent',
+  'agents',
   'lane_addons',
   'lane_addon',
   'lane_addon_asks_changed',
@@ -183,6 +189,125 @@ function decodeLaneAddonAsksPayload(raw: unknown): LaneAddonAsksResponse {
     return { ...(askRec as unknown as LaneAddonAskRow), questions }
   })
   return { ...(rec as unknown as LaneAddonAsksResponse), asks }
+}
+
+type WireAgentStatus = 'active' | 'busy' | 'listening' | 'inactive'
+
+function decodeWireAgentStatus(raw: unknown, index: number): WireAgentStatus {
+  switch (raw) {
+    case 'active':
+    case 'busy':
+    case 'listening':
+    case 'inactive':
+      return raw
+    default: {
+      const rendered = typeof raw === 'string' ? raw : (() => { try { return JSON.stringify(raw) } catch { return String(raw) } })()
+      throw new Error(`GET /api/v1/agents agents[${index}]: 알 수 없는 status (${rendered})`)
+    }
+  }
+}
+
+/** Strict decoder for `GET /api/v1/agents` `OkData` inner payload (`{"agents": [...]}`).
+ *  Mirrors `server_ide_http.ml:460-478` and `types_core.ml:37-41` (`agent_status_to_string`). */
+function decodeActiveAgentsData(raw: unknown): ReadonlySet<string> {
+  const rec = expectWireRecord(raw, 'GET /api/v1/agents data')
+  if (rec.agents === undefined) {
+    throw new Error('GET /api/v1/agents: agents 배열이 누락되었습니다.')
+  }
+  if (!Array.isArray(rec.agents)) {
+    throw new Error('GET /api/v1/agents: agents 필드는 배열이어야 합니다.')
+  }
+  const active = new Set<string>()
+  for (let i = 0; i < rec.agents.length; i += 1) {
+    const entry = expectWireRecord(rec.agents[i], `GET /api/v1/agents agents[${i}]`)
+    if (typeof entry.name !== 'string' || entry.name.trim() === '') {
+      throw new Error(`GET /api/v1/agents agents[${i}]: 비어 있지 않은 name 문자열이 필요합니다.`)
+    }
+    const status = decodeWireAgentStatus(entry.status, i)
+    if (status !== 'inactive') {
+      active.add(entry.name.trim())
+    }
+  }
+  return active
+}
+
+function formatSubscriptionNote(svc: LaneAddonServiceItem): string {
+  const suffixes: string[] = []
+  if (svc.subscriptionRunUnknown) suffixes.push('실행 전')
+  if (svc.hasUnavailableSubscription) suffixes.push('끊김')
+  return suffixes.length > 0 ? ` (${suffixes.join(', ')})` : ''
+}
+
+function describeAddonServiceRole(svc: LaneAddonServiceItem): string {
+  const stoppedSuffix = svc.exportedToolCount > 0 && !svc.toolsActive ? ' (중지)' : ''
+  switch (svc.role) {
+    case 'every_keeper_tools':
+      return `전체 Keeper 도구 ${svc.exportedToolCount}개${stoppedSuffix}`
+    case 'one_keeper_tools':
+      return `${svc.ownerKeeper ?? 'Keeper'} 전용 도구 ${svc.exportedToolCount}개${stoppedSuffix}`
+    case 'browser_host_tools':
+      return `Browser 호스트 도구 ${svc.exportedToolCount}개${stoppedSuffix}`
+    case 'operator_tools':
+      return `운영자 전용 도구 ${svc.exportedToolCount}개${stoppedSuffix}`
+    case 'unknown_scope_tools':
+      return `도구 ${svc.exportedToolCount}개 · 범위 미확인${stoppedSuffix}`
+    case 'subscription_feed':
+      return `구독 ${svc.subscribedKeepers.join(', ')}${formatSubscriptionNote(svc)}`
+    case 'keeper_observation':
+      return `${svc.ownerKeeper ?? 'Keeper'} 전용 관측${svc.observationSeq !== null ? ` · seq ${svc.observationSeq}` : ''}`
+    case 'operator_observation':
+      return svc.observationSeq !== null ? `운영자 전용 관측 · seq ${svc.observationSeq}` : '운영자 전용 관측'
+    case 'shared_observation':
+      return svc.observationSeq !== null ? `공유 관측 · seq ${svc.observationSeq}` : '공유 관측'
+    case 'unknown_observation':
+      return svc.observationSeq !== null ? `관측 · 범위 미확인 · seq ${svc.observationSeq}` : '관측 · 범위 미확인'
+  }
+}
+
+function describeModuleOnlyCard(modules: readonly RackModule[]): string {
+  let sharedToolCount = 0
+  let browserToolCount = 0
+  let operatorToolCount = 0
+  let keeperToolCount = 0
+  let unknownToolCount = 0
+  let openAsks = 0
+  const privateOwners = new Set<string>()
+  const activePrivateToolOwners = new Set<string>()
+  for (const mod of modules) {
+    openAsks += mod.openAsks
+    if (mod.wiring === null || !mod.wiring.ok) continue
+    const vis = mod.wiring.value.visibility
+    const privateOwner = vis?.kind === 'keeper' ? vis.keeper.trim() : ''
+    if (privateOwner !== '') privateOwners.add(privateOwner)
+    if (!mod.live || mod.lamp !== 'on') continue
+    const count = mod.wiring.value.exportedTools.length
+    if (count === 0) continue
+    if (mod.wiring.value.browserService) browserToolCount += count
+    else if (vis === null) unknownToolCount += count
+    else if (vis.kind === 'shared') sharedToolCount += count
+    else if (vis.kind === 'keeper') {
+      keeperToolCount += count
+      if (privateOwner !== '') activePrivateToolOwners.add(privateOwner)
+    } else if (vis.kind === 'operator') operatorToolCount += count
+  }
+  const parts: string[] = []
+  if (sharedToolCount > 0) parts.push(`전체 Keeper 도구 ${sharedToolCount}개 제공 중`)
+  if (keeperToolCount > 0) {
+    const ownerLabel = activePrivateToolOwners.size === 1 ? [...activePrivateToolOwners][0]! : 'Keeper'
+    parts.push(`${ownerLabel} 전용 도구 ${keeperToolCount}개 제공 중`)
+  }
+  if (browserToolCount > 0) parts.push(`Browser 호스트 도구 ${browserToolCount}개 제공 중`)
+  if (operatorToolCount > 0) parts.push(`운영자 전용 도구 ${operatorToolCount}개 제공 중`)
+  if (unknownToolCount > 0) parts.push(`범위 미확인 도구 ${unknownToolCount}개 제공 중`)
+  if (openAsks > 0) parts.push(`운영자 응답 대기 질문 ${openAsks}건`)
+  if (parts.length > 0) return `${parts.join(' · ')} · 구독 연결된 Keeper 없음`
+  if (modules.every((m) => !m.live && !m.workerHidden)) {
+    return '중지된 Add-on 모듈 · 구독 연결된 Keeper 없음'
+  }
+  if (privateOwners.size === 1) {
+    return `${[...privateOwners][0]!} 전용 Add-on 모듈 · 미등록 또는 비활성`
+  }
+  return '독립 Add-on 관측 모듈 · 구독 연결된 Keeper 없음'
 }
 
 // The goal rows are the same full shape the Goals tab reads, so the query
@@ -296,7 +421,7 @@ function scrollLaneIntoView(el: HTMLElement): void {
 }
 
 function keeperTone(node: LaneKeeperNode): 'info' | 'bad' | 'warn' | 'idle' {
-  if (node.failing || (node.running && node.activeTurnDoing?.tone === 'bad')) return 'bad'
+  if (node.failing) return 'bad'
   if (node.running) return 'info'
   if (
     node.needsOperatorStart
@@ -306,7 +431,9 @@ function keeperTone(node: LaneKeeperNode): 'info' | 'bad' | 'warn' | 'idle' {
   ) {
     return 'warn'
   }
-  if (node.actorKind === 'external_agent') return node.activeTaskCount > 0 ? 'info' : 'idle'
+  if (node.actorKind === 'external_agent') {
+    return node.externalConnection === 'disconnected' ? 'idle' : node.activeTaskCount > 0 ? 'info' : 'idle'
+  }
   if (node.queuedHoldingCount > 0) return 'warn'
   return 'idle'
 }
@@ -317,7 +444,9 @@ function keeperStatusText(node: LaneKeeperNode): string {
   if (node.running) return '실행 중'
   if (node.needsOperatorStart) return '기동 필요'
   if (node.resting) return '휴식'
-  if (node.actorKind === 'external_agent') return '외부 에이전트'
+  if (node.actorKind === 'external_agent') {
+    return node.externalConnection === 'disconnected' ? '외부 세션 · 미접속' : '외부 에이전트'
+  }
   if (node.actorKind === 'unlisted_keeper') return '미등록 Keeper'
   if (node.actorKind === 'unknown') return '확인 중'
   if (node.paused) return '일시정지'
@@ -390,6 +519,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [teamFilter, setTeamFilter] = useState<string | null>(null)
   const [showAllSpotlight, setShowAllSpotlight] = useState(false)
+  const [showAllDisconnected, setShowAllDisconnected] = useState(false)
   const [expandedTaskBuckets, setExpandedTaskBuckets] = useState<Readonly<Record<string, boolean>>>({})
   const [focusedLaneId, setFocusedLaneId] = useState<string | null>(null)
 
@@ -439,6 +569,18 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         fetchWorkflowGoals,
         { ttlMs: 10_000, topics: ['goal', 'goals', 'goal_updated', 'goal_projection_changed', 'planning'], reason },
       ),
+      resourceCache.fetch<ReadonlySet<string>>(
+        ACTIVE_AGENTS_CACHE_KEY,
+        (signal) =>
+          apiRequest<ReadonlySet<string>>({
+            method: 'GET',
+            path: '/api/v1/agents',
+            envelope: 'ok_data',
+            signal,
+            decode: decodeActiveAgentsData,
+          }),
+        { ttlMs: 10_000, topics: ['agent', 'agents', 'execution_snapshot'], reason },
+      ),
       loadTaskSources(reason),
       loadKeeperRoster(reason),
     ])
@@ -459,6 +601,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     setSearchQuery('')
     setTeamFilter(null)
     setShowAllSpotlight(false)
+    setShowAllDisconnected(false)
     setExpandedTaskBuckets({})
     setFocusedLaneId(null)
     pendingScrollLaneRef.current = null
@@ -515,6 +658,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const schedObs = resourceCache.observe<ScheduleProjection>(SCHEDULES_CACHE_KEY).value
   const goalsObs = resourceCache.observe<readonly GoalItem[]>(GOALS_CACHE_KEY).value
   const execTasksObs = resourceCache.observe<ExecutionTasks>(executionKey).value
+  const activeAgentsObs = resourceCache.observe<ReadonlySet<string>>(ACTIVE_AGENTS_CACHE_KEY).value
   const { roster: listingObs, turns: turnsObs } = readKeeperRosterSources()
 
   const turnsObservation = useMemo(
@@ -553,6 +697,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     || schedObs.kind === 'loading'
     || goalsObs.kind === 'loading'
     || execTasksObs.kind === 'loading'
+    || activeAgentsObs.kind === 'loading'
     || listingObs.kind === 'loading'
   const goalsKnown = goalsObs.kind === 'value'
 
@@ -566,6 +711,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   }
   if (goalsObs.kind === 'failed') sourceWarnings.push(`Goal 목록: ${goalsObs.error.message}`)
   if (execTasksObs.kind === 'failed') sourceWarnings.push(`Task 목록: ${execTasksObs.error.message}`)
+  if (activeAgentsObs.kind === 'failed') sourceWarnings.push(`접속 에이전트 목록: ${activeAgentsObs.error.message}`)
   if (listingObs.kind === 'failed') sourceWarnings.push(`Keeper 목록: ${listingObs.error.message}`)
   if (turnsObs.kind === 'failed') {
     sourceWarnings.push(`Keeper 실행 상태: ${turnsObs.error.message}`)
@@ -578,6 +724,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   }
 
   const rosterKnown = listingObs.kind === 'value'
+  const activeAgentNames = activeAgentsObs.kind === 'value' ? activeAgentsObs.data : null
   const snapshot = useMemo(
     () =>
       buildWorkflowLanes({
@@ -586,10 +733,12 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         subscriptions: subConfig,
         keepers: mergedKeepers,
         rosterKnown,
+        goalsKnown,
+        activeAgentNames,
         goals,
         tasks,
       }),
-    [schedules, rack, subConfig, mergedKeepers, rosterKnown, goals, tasks],
+    [schedules, rack, subConfig, mergedKeepers, rosterKnown, goalsKnown, activeAgentNames, goals, tasks],
   )
 
   // Invariant: `buildWorkflowLanes` partitions Keepers via a single DisjointSet key (`keeper:<name>`),
@@ -643,6 +792,34 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         && matchesLaneQuery(card, searchQuery),
     )
   }, [snapshot.lanes, autoShowingAll, lens, activeTeamFilter, searchQuery])
+
+  const visibleDisconnectedSessions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (q === '') return snapshot.disconnectedSessions
+    const filtered: Array<{ readonly name: string; readonly tasks: readonly TaskItem[] }> = []
+    for (const session of snapshot.disconnectedSessions) {
+      if (session.name.toLowerCase().includes(q)) {
+        filtered.push(session)
+        continue
+      }
+      const matchedTasks = session.tasks.filter(
+        (t) => t.id.toLowerCase().includes(q) || t.title.toLowerCase().includes(q),
+      )
+      if (matchedTasks.length > 0) {
+        filtered.push({ name: session.name, tasks: matchedTasks })
+      }
+    }
+    return filtered
+  }, [snapshot.disconnectedSessions, searchQuery])
+  const visibleDisconnectedTaskCount = useMemo(
+    () => visibleDisconnectedSessions.reduce((acc, s) => acc + s.tasks.length, 0),
+    [visibleDisconnectedSessions],
+  )
+  const shownDisconnectedSessions =
+    showAllDisconnected || searchQuery.trim() !== ''
+      ? visibleDisconnectedSessions
+      : visibleDisconnectedSessions.slice(0, DISCONNECTED_SESSIONS_COLLAPSED_LIMIT)
+  const hiddenDisconnectedCount = visibleDisconnectedSessions.length - shownDisconnectedSessions.length
 
   useEffect(() => {
     const targetId = pendingScrollLaneRef.current
@@ -896,6 +1073,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                   type="button"
                   className="ln-mod-chip"
                   data-tone=${LAMP_TONE[mod.lamp]}
+                  title=${mod.reasons.length > 0 ? mod.reasons.join(' · ') : undefined}
                   onClick=${() =>
                     mod.installationId
                       ? props.onNavigate(entityPath(ROUTE.lanesAddons, mod.installationId))
@@ -904,7 +1082,19 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                   <span className="ln-mod-chip-title">${mod.title}</span>
                   <span className="ln-pill" data-tone=${LAMP_TONE[mod.lamp]}>${LAMP_TEXT[mod.lamp]}</span>
                   <span className="ln-mod-chip-sub mono">
-                    ${mod.instance ? `seq ${mod.instance.observation_seq} · ${mod.instance.rows_count}건` : '미실행'}
+                    ${mod.live && mod.instance !== null
+                      ? `seq ${mod.instance.observation_seq} · ${mod.instance.rows_count}건`
+                      : mod.workerHidden && mod.lamp === 'on'
+                        ? '실행 중'
+                        : mod.reasons[0]
+                          ? `미실행 · ${collapseSingleLine(mod.reasons[0], 56) ?? mod.reasons[0]}`
+                          : '미실행'}
+                    ${mod.live && mod.lamp === 'trouble' && mod.reasons[0]
+                      ? ` · 오류: ${collapseSingleLine(mod.reasons[0], 48) ?? mod.reasons[0]}`
+                      : ''}
+                    ${mod.live && mod.lamp === 'on' && mod.wiring !== null && mod.wiring.ok && mod.wiring.value.exportedTools.length > 0
+                      ? ` · 도구 ${mod.wiring.value.exportedTools.length}개`
+                      : ''}
                     ${mod.openAsks > 0 ? ` · 질문 ${mod.openAsks}` : ''}
                   </span>
                 </button>
@@ -921,7 +1111,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     const hasUnreadSub = k.subscriptions.some((p) => subscriptionState(p) === 'unread')
     const hasLiveInbound = k.inboundSchedules.some((item) => isRowScheduleLive(item.row))
     const inLive = hasLiveInbound || hasUnreadSub || (k.running && k.turnStartReasons.length > 0)
-    const outLive = (k.running && (k.assignedTasks.length > 0 || k.turnTaskId !== null)) || k.activeTaskCount > 0
+    const outLive =
+      (k.running && (k.assignedTasks.length > 0 || k.turnTaskId !== null))
+      || (k.activeTaskCount > 0 && k.externalConnection !== 'disconnected')
 
     const taskBucketKey = `keeper:${card.id}::${k.name}`
     const tasksExpanded = Boolean(expandedTaskBuckets[taskBucketKey])
@@ -1107,6 +1299,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             </div>
             <div className="ln-actor-badges">
               <span className="ln-pill" data-tone=${tone}>${keeperStatusText(k)}</span>
+              ${k.faultState === 'recovering_turn' && html`
+                <span className="ln-pill" data-tone="warn">재시도 중</span>
+              `}
               ${k.activeTurnStartedAtMs !== null && turnsObservation !== null && html`
                 <${KeeperTurnElapsed}
                   startedAt=${k.activeTurnStartedAtMs}
@@ -1129,7 +1324,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
           ${k.running && k.activeTurnDoing !== null
             ? html`
                 <div className="ln-actor-activity">
-                  ${(k.turnStartReasons.length > 0 || k.turnTaskId !== null) && html`
+                  ${(k.turnStartReasons.length > 0 || k.turnTaskId !== null || k.addonToolLinks.length > 0) && html`
                     <div className="ln-reason-row">
                       ${k.turnStartReasons.map((reason) => html`
                         <span key=${reason} className="ln-reason-chip">${reason}</span>
@@ -1143,6 +1338,21 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                           ${k.turnTaskId}
                         </button>
                       `}
+                      ${k.addonToolLinks.map((link) => html`
+                        <button
+                          key=${link.moduleId}
+                          type="button"
+                          className="ln-reason-chip ln-reason-chip--link mono"
+                          data-testid=${`lane-keeper-addon-tool-${k.name}-${link.moduleId}`}
+                          title=${`${link.moduleTitle} Add-on 도구: ${link.toolNames.join(', ')}`}
+                          onClick=${() =>
+                            props.onNavigate(
+                              link.installationId ? entityPath(ROUTE.lanesAddons, link.installationId) : ROUTE.lanesAddons,
+                            )}
+                        >
+                          Add-on · ${link.moduleTitle} (${link.toolNames[0]}${link.toolNames.length > 1 ? ` 외 ${link.toolNames.length - 1}` : ''})
+                        </button>
+                      `)}
                     </div>
                   `}
                   <span
@@ -1154,6 +1364,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                   </span>
                   ${k.failing && k.blockerText !== null && html`
                     <span className="ln-doing" data-tone="bad">${k.blockerText}</span>
+                  `}
+                  ${k.faultState === 'recovering_turn' && k.blockerText !== null && html`
+                    <span className="ln-tail" data-testid=${`lane-keeper-prior-fault-${k.name}`}>직전 실패: ${k.blockerText}</span>
                   `}
                   ${k.turnTextTail !== null && html`<span className="ln-tail">${k.turnTextTail}</span>`}
                 </div>
@@ -1236,7 +1449,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                     <button
                       key="tasks-toggle"
                       type="button"
-                      className="btn-ghost ln-wake-btn ln-more-btn tnum"
+                      className=${`btn-ghost ln-wake-btn ln-more-btn${hiddenTaskCount > 0 ? ' tnum' : ''}`}
                       data-testid=${hiddenTaskCount > 0 ? `lane-tasks-more-${card.id}-${k.name}` : `lane-tasks-less-${card.id}-${k.name}`}
                       aria-expanded=${hiddenTaskCount === 0}
                       aria-label=${hiddenTaskCount > 0 ? `${k.name} 담당 Task +${hiddenTaskCount}건 더 보기` : `${k.name} 담당 Task 접기`}
@@ -1404,7 +1617,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                   <button
                     key="keepers-toggle"
                     type="button"
-                    className="btn-ghost ln-wake-btn ln-more-btn tnum"
+                    className=${`btn-ghost ln-wake-btn ln-more-btn${hiddenKeeperCount > 0 ? ' tnum' : ''}`}
                     data-testid=${hiddenKeeperCount > 0 ? `lane-keepers-more-${card.id}` : `lane-keepers-less-${card.id}`}
                     aria-expanded=${hiddenKeeperCount === 0}
                     aria-label=${hiddenKeeperCount > 0 ? `${card.title} +${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}` : `${card.title} 작업자 접기`}
@@ -1417,14 +1630,14 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             `
           : html`
               <div className="ln-empty-slot">
-                <span>배치된 Keeper 없음</span>
+                <span>${card.modules.length > 0 ? describeModuleOnlyCard(card.modules) : '배치된 Keeper 없음'}</span>
                 ${canWrite && html`
                   <button
                     type="button"
                     className="btn-ghost ln-wake-btn"
                     onClick=${() => setComposerInit({ goalId: card.goals[0]?.id })}
                   >
-                    + Keeper 배치
+                    ${card.modules.length > 0 ? '+ 구독 · Keeper 연결' : '+ Keeper 배치'}
                   </button>
                 `}
               </div>
@@ -1439,7 +1652,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                 <button
                   key="unassigned-toggle"
                   type="button"
-                  className="btn-ghost ln-wake-btn tnum"
+                  className=${`btn-ghost ln-wake-btn${hiddenUnassigned > 0 ? ' tnum' : ''}`}
                   data-testid=${hiddenUnassigned > 0 ? `lane-unassigned-more-${card.id}` : `lane-unassigned-less-${card.id}`}
                   aria-expanded=${hiddenUnassigned === 0}
                   aria-label=${hiddenUnassigned > 0 ? `${card.title} 미할당 Task +${hiddenUnassigned}건 더` : `${card.title} 미할당 Task 접기`}
@@ -1608,7 +1821,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
               <button
                 key="spotlight-toggle"
                 type="button"
-                className="btn-ghost ln-wake-btn tnum"
+                className=${`btn-ghost ln-wake-btn${showAllSpotlight ? '' : ' tnum'}`}
                 data-testid="lanes-spotlight-toggle"
                 aria-expanded=${showAllSpotlight}
                 aria-label=${showAllSpotlight ? '가동 · 주목 목록 접기' : `가동 · 주목 +${hiddenSpotlightCount}명 더 보기`}
@@ -1624,7 +1837,85 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         </section>
       `}
 
-      ${snapshot.lanes.length > 0 && html`
+      ${(snapshot.addonServices.length > 0 || snapshot.summary.refusedAddonCount > 0) && html`
+        <section className="ln-addon-strip" data-testid="lanes-addon-services" aria-label="Add-on 연결 및 도구 현황">
+          <header className="ln-addon-strip-head">
+            <div className="ln-spotlight-title-wrap">
+              <h2 className="ln-spotlight-title">Add-on 연결 · 도구 현황</h2>
+              <span className="ln-pill tnum" data-tone=${snapshot.summary.liveAddonCount > 0 ? 'ok' : undefined}>
+                ${snapshot.summary.liveAddonCount} / ${snapshot.addonServices.length} 켜짐
+              </span>
+              ${snapshot.summary.refusedAddonCount > 0 && html`
+                <button
+                  type="button"
+                  className="ln-pill ln-pill--interactive tnum"
+                  data-tone="bad"
+                  data-testid="lanes-addon-refused-link"
+                  onClick=${() => props.onNavigate(ROUTE.lanesAddons)}
+                >
+                  읽히지 않은 선언 ${snapshot.summary.refusedAddonCount}건
+                </button>
+              `}
+            </div>
+            <button
+              type="button"
+              className="btn-ghost ln-wake-btn"
+              onClick=${() => props.onNavigate(ROUTE.lanesAddons)}
+            >
+              모듈 랙 관리 →
+            </button>
+          </header>
+          ${snapshot.addonServices.length > 0 && html`
+            <div className="ln-addon-strip-list">
+              ${snapshot.addonServices.map((svc) => {
+                const tooltipParts = [svc.title, describeAddonServiceRole(svc)]
+                if (svc.sampleTools.length > 0) {
+                  const extra = svc.exportedToolCount > svc.sampleTools.length
+                    ? ` 외 ${svc.exportedToolCount - svc.sampleTools.length}`
+                    : ''
+                  tooltipParts.push(`도구: ${svc.sampleTools.join(', ')}${extra}`)
+                }
+                if (svc.subscribedKeepers.length > 0) tooltipParts.push(`구독: ${svc.subscribedKeepers.join(', ')}`)
+                if (svc.activeCallerKeepers.length > 0) tooltipParts.push(`호출 중: ${svc.activeCallerKeepers.join(', ')}`)
+                if (svc.issueReason !== null) tooltipParts.push(`사유: ${svc.issueReason}`)
+                return html`
+                  <button
+                    key=${svc.moduleId}
+                    type="button"
+                    className="ln-addon-svc-chip"
+                    data-testid=${`lanes-addon-service-${svc.moduleId}`}
+                    data-tone=${LAMP_TONE[svc.lamp]}
+                    title=${tooltipParts.join(' · ')}
+                    onClick=${() =>
+                      props.onNavigate(
+                        svc.installationId ? entityPath(ROUTE.lanesAddons, svc.installationId) : ROUTE.lanesAddons,
+                      )}
+                  >
+                    <span className="ln-addon-svc-top">
+                      <span className="ln-addon-svc-title">${svc.title}</span>
+                      <span className="ln-pill" data-tone=${LAMP_TONE[svc.lamp]}>${LAMP_TEXT[svc.lamp]}</span>
+                    </span>
+                    <span className=${`ln-addon-svc-meta${svc.exportedToolCount > 0 || svc.observationSeq !== null || svc.openAsks > 0 || svc.unreadableSubscriberCount > 0 ? ' tnum' : ''}`}>
+                      ${describeAddonServiceRole(svc)}
+                      ${svc.role !== 'subscription_feed' && svc.subscribedKeepers.length > 0
+                        ? ` · 구독 ${svc.subscribedKeepers.join(', ')}${formatSubscriptionNote(svc)}`
+                        : ''}
+                      ${svc.unreadableSubscriberCount > 0 ? ` · 권한 없음 ${svc.unreadableSubscriberCount}` : ''}
+                      ${svc.activeCallerKeepers.length > 0 ? ` · 호출 중: ${svc.activeCallerKeepers.join(', ')}` : ''}
+                      ${svc.openAsks > 0 ? ` · 질문 ${svc.openAsks}` : ''}
+                      ${((!svc.live && !svc.workerHidden) || svc.lamp === 'trouble') && svc.issueReason !== null
+                        ? ` · ${collapseSingleLine(svc.issueReason, 44) ?? svc.issueReason}`
+                        : ''}
+                    </span>
+                  </button>
+                `
+              })}
+            </div>
+          `}
+        </section>
+      `}
+
+      ${(snapshot.lanes.length > 0 || snapshot.disconnectedSessions.length > 0 || searchQuery.trim() !== '') && html`
         <div className="ln-filter-bar" data-testid="lanes-filter-bar" role="region" aria-label="흐름 필터 및 검색">
           <div className="ln-lens-group" role="group" aria-label="흐름 보기 기준">
             <button
@@ -1718,9 +2009,25 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                     ? '작업 흐름 상태를 불러오는 중입니다…'
                     : sourceWarnings.length > 0
                       ? '일부 원본 데이터를 읽지 못해 작업 흐름을 완전히 표시할 수 없습니다. 새로고침으로 다시 시도하세요.'
-                      : '아직 연결된 작업 흐름이 없습니다. Keeper를 배치하거나 Schedule·Add-on 모듈을 연결해 시작하세요.'}
+                      : searchQuery.trim() !== ''
+                        ? visibleDisconnectedSessions.length > 0
+                          ? `연결된 활성 작업 흐름은 없으며, 검색 조건에 일치하는 미접속 외부 세션 보유 Task ${visibleDisconnectedSessions.length}세션(${visibleDisconnectedTaskCount}건)이 아래에 표시됩니다.`
+                          : '현재 검색 조건에 맞는 작업 흐름이나 미접속 외부 세션 보유 Task가 없습니다.'
+                        : snapshot.disconnectedSessions.length > 0
+                          ? `연결된 활성 작업 흐름은 없으며, 아래 미접속 외부 세션 보유 Task ${snapshot.disconnectedSessions.length}세션(${snapshot.summary.disconnectedSessionTaskCount}건)이 유지되고 있습니다.`
+                          : '아직 연결된 작업 흐름이 없습니다. Keeper를 배치하거나 Schedule·Add-on 모듈을 연결해 시작하세요.'}
                 </p>
                 <div className="ap-placeholder-actions">
+                  ${searchQuery.trim() !== '' && html`
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      data-testid="lanes-empty-reset-search"
+                      onClick=${() => setSearchQuery('')}
+                    >
+                      검색 초기화
+                    </button>
+                  `}
                   ${canWrite && html`
                     <button type="button" className="btn-primary" onClick=${() => setComposerInit({})}>
                       + 첫 작업 흐름 배치
@@ -1743,7 +2050,11 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
           : visibleLanes.length === 0
             ? html`
                 <div className="ap-card ln-filter-empty" data-testid="lanes-filter-empty">
-                  <p className="ap-muted">현재 필터 조건에 맞는 작업 흐름이 없습니다.</p>
+                  <p className="ap-muted">
+                    ${visibleDisconnectedSessions.length > 0 && searchQuery.trim() !== ''
+                      ? `플로우 카드 0건 · 아래 미접속 외부 세션 보유 Task ${visibleDisconnectedSessions.length}세션(${visibleDisconnectedTaskCount}건)이 일치합니다.`
+                      : '현재 필터 조건에 맞는 작업 흐름이 없습니다.'}
+                  </p>
                   <button
                     type="button"
                     className="btn-ghost"
@@ -1760,7 +2071,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             : visibleLanes.map(renderLaneCard)}
       </div>
 
-      ${(snapshot.unassignedGoals.length > 0 || snapshot.idleKeepers.length > 0) && html`
+      ${(snapshot.unassignedGoals.length > 0 || snapshot.idleKeepers.length > 0 || visibleDisconnectedSessions.length > 0) && html`
         <div className="ln-dock">
           ${snapshot.unassignedGoals.length > 0 && html`
             <section className="ln-dock-panel" data-testid="lanes-unassigned-goals">
@@ -1803,6 +2114,58 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                         흐름 시작
                       </button>
                     `}
+                  </div>
+                `)}
+              </div>
+            </section>
+          `}
+
+          ${visibleDisconnectedSessions.length > 0 && html`
+            <section className="ln-dock-panel" data-testid="lanes-disconnected-sessions">
+              <div className="ln-dock-head">
+                <h3 className="tnum">
+                  미접속 외부 세션 보유 Task (${visibleDisconnectedSessions.length}세션 · ${visibleDisconnectedTaskCount}건)
+                </h3>
+                ${(hiddenDisconnectedCount > 0 || (showAllDisconnected && searchQuery.trim() === '' && visibleDisconnectedSessions.length > DISCONNECTED_SESSIONS_COLLAPSED_LIMIT)) && html`
+                  <button
+                    key="disconnected-toggle"
+                    type="button"
+                    className=${`btn-ghost ln-wake-btn${hiddenDisconnectedCount > 0 ? ' tnum' : ''}`}
+                    data-testid="lanes-disconnected-toggle"
+                    aria-expanded=${hiddenDisconnectedCount === 0}
+                    aria-label=${hiddenDisconnectedCount > 0
+                      ? `미접속 외부 세션 +${hiddenDisconnectedCount}세션 더 보기`
+                      : '미접속 외부 세션 접기'}
+                    onClick=${() => setShowAllDisconnected((v) => !v)}
+                  >
+                    ${hiddenDisconnectedCount > 0 ? `+${hiddenDisconnectedCount}세션 더 보기` : '접기'}
+                  </button>
+                `}
+              </div>
+              <p className="ln-dock-hint">
+                현재 서버에 접속하지 않은 과거 외부 세션에 할당된 독립·종료 Goal Task입니다. 만료되지 않고 유지되며 각 Task로 바로 이동할 수 있습니다.
+              </p>
+              <div className="ln-dock-list">
+                ${shownDisconnectedSessions.map((session) => html`
+                  <div key=${session.name} className="ln-dock-row" data-testid=${`lanes-disconnected-session-${session.name}`}>
+                    <span className="ln-dock-label">
+                      <span className="ln-truncate mono">${session.name}</span>
+                      <span className="ln-pill tnum">${session.tasks.length}건</span>
+                    </span>
+                    <div className="ln-dock-tasks">
+                      ${session.tasks.map((task) => html`
+                        <button
+                          key=${task.id}
+                          type="button"
+                          className="btn-ghost ln-wake-btn ln-dock-task-btn mono"
+                          data-testid=${`lanes-disconnected-task-${task.id}`}
+                          title=${`${task.id} · ${task.title}`}
+                          onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, task.id))}
+                        >
+                          ${task.id}
+                        </button>
+                      `)}
+                    </div>
                   </div>
                 `)}
               </div>

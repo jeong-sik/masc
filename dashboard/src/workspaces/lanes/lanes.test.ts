@@ -16,6 +16,7 @@ import {
   buildWorkflowLanes,
   classifyNonUrgentKeeperActivity,
   matchesLaneLens,
+  matchesLaneQuery,
   shortRuntimeLabel,
 } from './lanes-model'
 import { WorkflowsTab } from './workflows-tab'
@@ -1130,6 +1131,682 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     })
     expect(schedOnlySnap.lanes[0]?.titleSource).toBe('schedule_id')
   })
+
+  it('separates disconnected external sessions using activeAgentNames while preserving Goal tasks and verification/rejection attention', () => {
+    const rejectedTask: TaskItem = {
+      ...makeTask('t-dead-rej', '거절된 작업', 'InProgress', 'claude-dead-rej', null),
+      unansweredRejection: { kind: 'unreadable' },
+    }
+    const snap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: [makeKeeper('real-keeper')],
+      activeAgentNames: new Set(['real-keeper', 'codex-live']),
+      goals: [makeGoal('g-ext', '외부 세션 목표', 'Executing')],
+      tasks: [
+        makeTask('t-live', '실시간 외부 작업', 'InProgress', 'codex-live', null),
+        makeTask('t-dead-1', '오래된 세션 작업 1', 'InProgress', 'claude-dead-1', null),
+        makeTask('t-dead-2', '오래된 세션 작업 2', 'Claimed', 'claude-dead-1', null),
+        makeTask('t-dead-goal', '목표 연결 작업', 'InProgress', 'claude-dead-goal', 'g-ext'),
+        makeTask('t-dead-verify', '검증 대기 작업', 'AwaitingVerification', 'claude-dead-verify', null),
+        rejectedTask,
+      ],
+    })
+
+    // Connected external agent stays on main board and Spotlight.
+    const liveLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'codex-live'))!
+    expect(liveLane.keepers[0]!.externalConnection).toBe('connected')
+    expect(liveLane.flowPulse).toBe('attention')
+    expect(snap.spotlight.find((s) => s.name === 'codex-live')?.statusKind).toBe('working')
+
+    // Goalless disconnected external session moves to disconnectedSessions dock without inflating lanes/spotlight.
+    expect(snap.lanes.some((l) => l.keepers.some((k) => k.name === 'claude-dead-1'))).toBe(false)
+    expect(snap.spotlight.some((s) => s.name === 'claude-dead-1')).toBe(false)
+    expect(snap.disconnectedSessions).toHaveLength(1)
+    expect(snap.disconnectedSessions[0]!.name).toBe('claude-dead-1')
+    expect(snap.disconnectedSessions[0]!.tasks.map((t) => t.id)).toEqual(['t-dead-1', 't-dead-2'])
+    expect(snap.disconnectedSessions[0]!.activeTaskCount).toBe(2)
+    expect(snap.summary.disconnectedSessionTaskCount).toBe(2)
+
+    // Goal-linked disconnected task preserves Goal taskCounts without inflating Spotlight or `active` pulse.
+    const goalLane = snap.lanes.find((l) => l.id === 'lane:goal:g-ext')!
+    expect(goalLane.taskCounts.inProgress).toBe(1)
+    expect(goalLane.keepers[0]!.externalConnection).toBe('disconnected')
+    expect(classifyNonUrgentKeeperActivity(goalLane.keepers[0]!)).toBeNull()
+    expect(goalLane.flowPulse).toBe('standby')
+    expect(snap.spotlight.some((s) => s.name === 'claude-dead-goal')).toBe(false)
+
+    // AwaitingVerification and unansweredRejection stay visible on main board.
+    expect(snap.lanes.some((l) => l.keepers.some((k) => k.name === 'claude-dead-verify'))).toBe(true)
+    expect(snap.spotlight.find((s) => s.name === 'claude-dead-verify')?.statusKind).toBe('awaiting_verification')
+    const rejLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'claude-dead-rej'))!
+    expect(rejLane.hasBlocker).toBe(true)
+    expect(rejLane.flowPulse).toBe('blocked')
+
+    // Mixed session (open Goal task + goalless task) stays atomically on the main board without splitting.
+    const mixedSnap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: [makeKeeper('real-keeper')],
+      activeAgentNames: new Set(['real-keeper']),
+      goals: [
+        makeGoal('g-open', '열린 목표', 'Executing'),
+        makeGoal('g-done', '완료 목표', 'Completed'),
+      ],
+      tasks: [
+        makeTask('tm-goal', '열린 목표 작업', 'InProgress', 'claude-mixed', 'g-open'),
+        makeTask('tm-free', '무목표 작업', 'InProgress', 'claude-mixed', null),
+        makeTask('tm-closed', '종료 목표 작업', 'InProgress', 'claude-closed-only', 'g-done'),
+      ],
+    })
+    expect(mixedSnap.disconnectedSessions.map((s) => s.name)).toEqual(['claude-closed-only'])
+    const mixedLane = mixedSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'claude-mixed'))!
+    expect(mixedLane.keepers[0]!.assignedTasks.map((t) => t.id)).toEqual(['tm-free', 'tm-goal'])
+
+    // When goalsKnown is false (goals loading/failed), Goal-linked tasks stay on the main board.
+    const goalsUnknownSnap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: [],
+      goalsKnown: false,
+      activeAgentNames: new Set(),
+      goals: [],
+      tasks: [
+        makeTask('tu-goal', '목표 미로딩 작업', 'InProgress', 'claude-wait-goal', 'g-unloaded'),
+        makeTask('tu-free', '순수 무목표 작업', 'InProgress', 'claude-no-goal', null),
+      ],
+    })
+    expect(goalsUnknownSnap.lanes.some((l) => l.keepers.some((k) => k.name === 'claude-wait-goal'))).toBe(true)
+    expect(goalsUnknownSnap.disconnectedSessions.map((s) => s.name)).toEqual(['claude-no-goal'])
+  })
+
+  it('distinguishes recovering_turn from active_fault against real Detail_row payloads and structural blockers', () => {
+    const snap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: [
+        // Real Detail_row payload: non-null runtime_blocker_summary for retryable provider/turn prior failure.
+        makeKeeper('k-recover', {
+          health: 'failing',
+          failing_since: 100,
+          runtime_blocker_summary: 'Provider timeout during stream_idle: retrying',
+          operator_disposition: 'retry_later',
+          last_failure: { cause: 'provider', at_unix: 100 },
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '추론 중',
+              activity: 'streaming',
+              open_activities: [],
+              preparation: null,
+              work_context: null,
+              text_tail: 'retrying cleanly',
+              last_tool: null,
+              last_failure: null,
+              updated_at_unix: 205,
+              revision: 3,
+            },
+          },
+        }),
+        // Same-turn attempt retry with healthy roster health but non-null preview.last_failure.
+        makeKeeper('k-same-turn-retry', {
+          health: 'healthy',
+          runtime_blocker_summary: null,
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '스트리밍',
+              activity: 'streaming',
+              open_activities: [],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: null,
+              last_failure: 'http 503 on candidate 1',
+              updated_at_unix: 205,
+              revision: 2,
+            },
+          },
+        }),
+        // Hard structural blockers remain active_fault even while a turn runs.
+        makeKeeper('k-config-blocked', {
+          health: 'failing',
+          runtime_blocker_summary: 'Keeper configuration error',
+          last_failure: { cause: 'configuration', at_unix: 100 },
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '대기 중',
+              activity: 'waiting',
+              open_activities: [],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: null,
+              last_failure: null,
+              updated_at_unix: 205,
+              revision: 1,
+            },
+          },
+        }),
+        makeKeeper('k-op-action', {
+          health: 'failing',
+          runtime_blocker_summary: 'auth refused',
+          operator_disposition: 'operator_action_required',
+          last_failure: { cause: 'provider', at_unix: 100 },
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '대기 중',
+              activity: 'waiting',
+              open_activities: [],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: null,
+              last_failure: null,
+              updated_at_unix: 205,
+              revision: 1,
+            },
+          },
+        }),
+        makeKeeper('k-no-preview', {
+          health: 'failing',
+          last_failure: { cause: 'turn', at_unix: 100 },
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: null,
+          },
+        }),
+        makeKeeper('k-failed-with-prep', {
+          health: 'ok',
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '실패',
+              activity: 'failed',
+              open_activities: [],
+              preparation: { phase: 'context', state: 'active', started_at_unix: 200 },
+              work_context: null,
+              text_tail: '',
+              last_tool: null,
+              last_failure: 'stream timeout',
+              updated_at_unix: 205,
+              revision: 1,
+            },
+          },
+        }),
+        makeKeeper('k-dir-issue', {
+          health: 'failing',
+          directory_issue: 'bad keeper toml',
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '대기 중',
+              activity: 'waiting',
+              open_activities: [],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: null,
+              last_failure: null,
+              updated_at_unix: 205,
+              revision: 1,
+            },
+          },
+        }),
+        makeKeeper('k-idle-fail', {
+          health: 'failing',
+          last_failure: { cause: 'turn', at_unix: 90 },
+          active_turn: null,
+        }),
+        makeKeeper('k-op-unknown', {
+          health: 'failing',
+          operator_disposition: 'unknown',
+          last_failure: { cause: 'provider', at_unix: 100 },
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '대기 중',
+              activity: 'waiting',
+              open_activities: [],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: null,
+              last_failure: null,
+              updated_at_unix: 205,
+              revision: 1,
+            },
+          },
+        }),
+        makeKeeper('k-unknown-cause', {
+          health: 'failing',
+          operator_disposition: 'retry_later',
+          last_failure: { cause: 'future_unmapped', at_unix: 100 },
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '대기 중',
+              activity: 'waiting',
+              open_activities: [],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: null,
+              last_failure: null,
+              updated_at_unix: 205,
+              revision: 1,
+            },
+          },
+        }),
+        makeKeeper('k-runtime-exhausted', {
+          health: 'failing',
+          operator_disposition: 'fail_open_next_runtime',
+          operator_disposition_reason: 'runtime_exhausted',
+          last_failure: { cause: 'provider', at_unix: 100 },
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '대기 중',
+              activity: 'waiting',
+              open_activities: [],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: null,
+              last_failure: null,
+              updated_at_unix: 205,
+              revision: 1,
+            },
+          },
+        }),
+        makeKeeper('k-unknown-blocker-class', {
+          health: 'failing',
+          runtime_blocker_class: 'future_blocker_class',
+          last_failure: { cause: 'turn', at_unix: 100 },
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 200,
+            preview: {
+              status_text: '대기 중',
+              activity: 'waiting',
+              open_activities: [],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: null,
+              last_failure: null,
+              updated_at_unix: 205,
+              revision: 1,
+            },
+          },
+        }),
+      ],
+      goals: [],
+      tasks: [],
+    })
+
+    const recoverLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'k-recover'))!
+    const recoverNode = recoverLane.keepers[0]!
+    expect(recoverNode.faultState).toBe('recovering_turn')
+    expect(recoverNode.failing).toBe(false)
+    expect(recoverNode.blockerText).toContain('Provider timeout')
+    expect(recoverLane.hasBlocker).toBe(false)
+    expect(matchesLaneLens(recoverLane, 'blocked')).toBe(false)
+    const recoverSpot = snap.spotlight.find((s) => s.name === 'k-recover')!
+    expect(recoverSpot.statusLabel).toBe('실행 중 · 재시도')
+    expect(recoverSpot.tone).toBe('info')
+    expect(recoverSpot.whyText).toContain('직전 실패: Provider timeout')
+
+    const sameTurnLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'k-same-turn-retry'))!
+    expect(sameTurnLane.keepers[0]!.faultState).toBe('recovering_turn')
+    expect(sameTurnLane.hasBlocker).toBe(false)
+    expect(snap.spotlight.find((s) => s.name === 'k-same-turn-retry')?.whyText).toContain('http 503')
+
+    for (const badName of [
+      'k-config-blocked',
+      'k-op-action',
+      'k-no-preview',
+      'k-failed-with-prep',
+      'k-dir-issue',
+      'k-idle-fail',
+      'k-op-unknown',
+      'k-unknown-cause',
+      'k-runtime-exhausted',
+      'k-unknown-blocker-class',
+    ]) {
+      const badLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === badName))!
+      expect(badLane.keepers[0]!.faultState).toBe('active_fault')
+      expect(badLane.keepers[0]!.failing).toBe(true)
+      expect(badLane.hasBlocker).toBe(true)
+      expect(snap.spotlight.find((s) => s.name === badName)?.tone).toBe('bad')
+    }
+  })
+
+  it('projects tool Add-on services, unions Keeper-private modules, matches exact active tool calls, and searches exportedTools/reasons', () => {
+    const rack = rackOf(
+      {
+        configuration: {
+          directory: '/cfg',
+          complete: true,
+          issues: [
+            {
+              source_path: '/cfg/wkbl-pbp.toml',
+              id: 'wkbl-pbp',
+              message: 'host_process execution requires operator configuration',
+            },
+            {
+              source_path: '/cfg/bad-legacy.toml',
+              id: null,
+              message: 'package "legacy" is not carried',
+            },
+          ],
+          declarations: [
+            {
+              id: 'msx-machine',
+              source_path: '/cfg/msx-machine.toml',
+              enabled: true,
+              instance_id: 'w-msx',
+              source_revision: 's-msx',
+              desired_revision: 'r-msx',
+              application: { kind: 'applied', instance_id: 'w-msx' },
+              title: 'MSX machine',
+              ui_category: null,
+            },
+            {
+              id: 'browser-ego',
+              source_path: '/cfg/browser-ego.toml',
+              enabled: true,
+              instance_id: 'w-browser',
+              source_revision: 's-br',
+              desired_revision: 'r-br',
+              application: { kind: 'applied', instance_id: 'w-browser' },
+              title: 'Browser ego',
+              ui_category: 'browser',
+            },
+            {
+              id: 'private-note',
+              source_path: '/cfg/private-note.toml',
+              enabled: true,
+              instance_id: 'w-priv',
+              source_revision: 's-priv',
+              desired_revision: 'r-priv',
+              application: { kind: 'applied', instance_id: 'w-priv' },
+              title: 'Private note',
+              ui_category: null,
+            },
+            {
+              id: 'wkbl-pbp',
+              source_path: '/cfg/wkbl-pbp.toml',
+              enabled: true,
+              instance_id: null,
+              source_revision: 's-pbp',
+              desired_revision: 'r-pbp',
+              application: { kind: 'failed', messages: ['host_process execution requires operator configuration'] },
+              title: 'WKBL pbp',
+              ui_category: 'analysis',
+            },
+          ],
+        },
+        instances: [
+          {
+            instance_id: 'w-msx',
+            addon_id: 'msx-machine',
+            title: 'MSX machine',
+            revision: '0.2.0',
+            incarnation: 'i-msx',
+            run_id: 'shared-msx',
+            runtime_presence: 'live',
+            phase: { kind: 'attached' },
+            observation_seq: 3,
+            rows_count: 1,
+            action_schema: null,
+            configuration: { id: 'msx-machine', source_path: '/cfg/msx-machine.toml', revision: 'r-msx' },
+            binding: { sources: [] },
+            visibility: { kind: 'shared' },
+            package: {
+              outputs: { screen: { lanes: ['msx/screen'] } },
+              exported_tools: ['masc_msx_step', 'masc_msx_screen'],
+              contributions: ['observe'],
+              refresh_policy: 'every_hint',
+              model_access: 'disabled',
+            },
+          },
+          {
+            instance_id: 'w-browser',
+            addon_id: 'browser-ego',
+            title: 'Browser ego',
+            revision: '0.1.0',
+            incarnation: 'i-br',
+            run_id: 'browser-ego',
+            runtime_presence: 'live',
+            phase: { kind: 'attached' },
+            observation_seq: 7,
+            rows_count: 1,
+            action_schema: null,
+            configuration: { id: 'browser-ego', source_path: '/cfg/browser-ego.toml', revision: 'r-br' },
+            binding: { sources: [] },
+            visibility: { kind: 'shared' },
+            package: {
+              service: 'browser',
+              outputs: { connections: { all_lanes: true } },
+              exported_tools: ['browser_command'],
+              contributions: ['observe'],
+              refresh_policy: 'every_hint',
+              model_access: 'disabled',
+            },
+          },
+          {
+            instance_id: 'w-priv',
+            addon_id: 'private-note',
+            title: 'Private note',
+            revision: '0.1.0',
+            incarnation: 'i-priv',
+            run_id: 'priv-run',
+            runtime_presence: 'live',
+            phase: { kind: 'attached' },
+            observation_seq: 1,
+            rows_count: 2,
+            action_schema: null,
+            configuration: { id: 'private-note', source_path: '/cfg/private-note.toml', revision: 'r-priv' },
+            binding: { sources: [] },
+            visibility: { kind: 'keeper', keeper: 'msx-bot' },
+            package: {
+              outputs: { notes: {} },
+              exported_tools: ['note_write'],
+              contributions: ['observe'],
+              refresh_policy: 'every_hint',
+              model_access: 'disabled',
+            },
+          },
+        ],
+        rows: [],
+        coverage: [],
+      },
+      [],
+    )
+    const subscriptions = decodeSubscriptionConfig({
+      source_path: '/cfg/lane-subscriptions.toml',
+      source_revision: 'r-sub',
+      subscriptions: [
+        { keeper_name: 'wkbl-data', run_id: 'wkbl-046', installation_id: 'wkbl-pbp', output_id: 'runs', wake: false },
+      ],
+      reader_states: [],
+    })
+    const snap = buildWorkflowLanes({
+      rack,
+      subscriptions,
+      schedules: [],
+      keepers: [
+        makeKeeper('msx-bot', {
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 100,
+            preview: {
+              status_text: 'running tool',
+              activity: 'tool',
+              open_activities: [{
+                kind: 'tool',
+                tool_use_id: 't1',
+                name: 'masc_msx_step',
+                stage: 'executing',
+                started_at_unix: 100,
+                since_unix: 100,
+                cohort: null,
+                reach: 'masc_state',
+              }],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: 'masc_msx_screen_extra', // non-exact name must NOT match
+              last_failure: null,
+              updated_at_unix: 101,
+              revision: 1,
+            },
+          },
+        }),
+        makeKeeper('wkbl-data'),
+      ],
+      goals: [],
+      tasks: [],
+    })
+
+    // Private Keeper Add-on unions onto its owner's lane card without overriding the title with `묶음 · priv-run`.
+    const msxBotLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'msx-bot'))!
+    expect(msxBotLane.modules.map((m) => m.id)).toEqual(['private-note'])
+    expect(msxBotLane.title).toBe('msx-bot 작업 흐름')
+    expect(msxBotLane.titleSource).toBe('keeper')
+    const msxBotNode = msxBotLane.keepers.find((k) => k.name === 'msx-bot')!
+    expect(msxBotNode.addonToolLinks).toEqual([
+      {
+        moduleId: 'msx-machine',
+        installationId: 'msx-machine',
+        moduleTitle: 'MSX machine',
+        toolNames: ['masc_msx_step'],
+      },
+    ])
+
+    const msxSvc = snap.addonServices.find((s) => s.moduleId === 'msx-machine')!
+    expect(msxSvc.role).toBe('every_keeper_tools')
+    expect(msxSvc.exportedToolCount).toBe(2)
+    expect(msxSvc.activeCallerKeepers).toEqual(['msx-bot'])
+
+    const brSvc = snap.addonServices.find((s) => s.moduleId === 'browser-ego')!
+    expect(brSvc.role).toBe('browser_host_tools')
+
+    const privSvc = snap.addonServices.find((s) => s.moduleId === 'private-note')!
+    expect(privSvc.role).toBe('one_keeper_tools')
+    expect(privSvc.ownerKeeper).toBe('msx-bot')
+
+    const pbpSvc = snap.addonServices.find((s) => s.moduleId === 'wkbl-pbp')!
+    expect(pbpSvc.role).toBe('subscription_feed')
+    expect(pbpSvc.subscribedKeepers).toEqual(['wkbl-data'])
+    expect(pbpSvc.issueReason).toContain('operator configuration')
+
+    expect(snap.summary.liveAddonCount).toBe(3)
+    expect(snap.summary.refusedAddonCount).toBe(1)
+
+    // matchesLaneQuery matches exported tool names and refusal reasons.
+    const msxOnlyLane = snap.lanes.find((l) => l.modules.some((m) => m.id === 'msx-machine'))!
+    expect(matchesLaneQuery(msxOnlyLane, 'masc_msx_step')).toBe(true)
+    const pbpLane = snap.lanes.find((l) => l.modules.some((m) => m.id === 'wkbl-pbp'))!
+    expect(matchesLaneQuery(pbpLane, 'operator configuration')).toBe(true)
+
+    // Server contract guards: browserService non-reachability, clashingTools quarantine,
+    // failed live worker exclusion, finished last_tool exclusion, and team grouping across private runs.
+    const guardRack = rackOf(
+      {
+        configuration: {
+          directory: '/cfg',
+          complete: true,
+          issues: [],
+          declarations: [
+            { id: 'twin-a', source_path: '/cfg/twin-a.toml', enabled: true, instance_id: 'w-ta', source_revision: 's', desired_revision: 'r', application: { kind: 'applied', instance_id: 'w-ta' }, title: 'Twin A', ui_category: null },
+            { id: 'twin-b', source_path: '/cfg/twin-b.toml', enabled: true, instance_id: 'w-tb', source_revision: 's', desired_revision: 'r', application: { kind: 'applied', instance_id: 'w-tb' }, title: 'Twin B', ui_category: null },
+            { id: 'br-host', source_path: '/cfg/br-host.toml', enabled: true, instance_id: 'w-bh', source_revision: 's', desired_revision: 'r', application: { kind: 'applied', instance_id: 'w-bh' }, title: 'Browser Host', ui_category: 'browser' },
+            { id: 'failed-mod', source_path: '/cfg/failed-mod.toml', enabled: true, instance_id: 'w-fm', source_revision: 's', desired_revision: 'r', application: { kind: 'applied', instance_id: 'w-fm' }, title: 'Failed Mod', ui_category: null },
+            { id: 'priv-a', source_path: '/cfg/priv-a.toml', enabled: true, instance_id: 'w-pa', source_revision: 's', desired_revision: 'r', application: { kind: 'applied', instance_id: 'w-pa' }, title: 'Priv A', ui_category: null },
+            { id: 'priv-b', source_path: '/cfg/priv-b.toml', enabled: true, instance_id: 'w-pb', source_revision: 's', desired_revision: 'r', application: { kind: 'applied', instance_id: 'w-pb' }, title: 'Priv B', ui_category: null },
+            { id: 'priv-ghost', source_path: '/cfg/priv-ghost.toml', enabled: true, instance_id: 'w-pg', source_revision: 's', desired_revision: 'r', application: { kind: 'applied', instance_id: 'w-pg' }, title: 'Priv Ghost', ui_category: null },
+            { id: 'op-obs', source_path: '/cfg/op-obs.toml', enabled: true, instance_id: 'w-oo', source_revision: 's', desired_revision: 'r', application: { kind: 'applied', instance_id: 'w-oo' }, title: 'Op Obs', ui_category: null },
+            { id: 'unresolved-tools', source_path: '/cfg/unresolved-tools.toml', enabled: true, instance_id: null, source_revision: 's', desired_revision: 'r', application: { kind: 'failed', messages: ['upstream producer unresolved'] }, title: 'Unresolved Tools', ui_category: null, run_id: 'unresolved-run', visibility: null, binding: { sources: [] }, package: { outputs: {}, exported_tools: ['unresolved_tool'], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+            { id: 'unresolved-obs', source_path: '/cfg/unresolved-obs.toml', enabled: true, instance_id: null, source_revision: 's', desired_revision: 'r', application: { kind: 'failed', messages: ['upstream producer unresolved'] }, title: 'Unresolved Obs', ui_category: null, run_id: 'unresolved-run', visibility: null, binding: { sources: [] }, package: { outputs: {}, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+          ],
+        },
+        instances: [
+          { instance_id: 'w-ta', addon_id: 'twin', title: 'Twin A', revision: '1', incarnation: '1', run_id: 'ra', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 1, action_schema: null, configuration: { id: 'twin-a', source_path: '/cfg/twin-a.toml', revision: 'r' }, binding: { sources: [] }, visibility: { kind: 'shared' }, package: { outputs: {}, exported_tools: ['dup_tool', 'only_a'], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+          { instance_id: 'w-tb', addon_id: 'twin', title: 'Twin B', revision: '1', incarnation: '1', run_id: 'rb', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 1, action_schema: null, configuration: { id: 'twin-b', source_path: '/cfg/twin-b.toml', revision: 'r' }, binding: { sources: [] }, visibility: { kind: 'shared' }, package: { outputs: {}, exported_tools: ['dup_tool'], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+          { instance_id: 'w-bh', addon_id: 'br', title: 'Browser Host', revision: '1', incarnation: '1', run_id: 'rbh', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 1, action_schema: null, configuration: { id: 'br-host', source_path: '/cfg/br-host.toml', revision: 'r' }, binding: { sources: [] }, visibility: { kind: 'shared' }, package: { service: 'browser', outputs: {}, exported_tools: ['browser_command'], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+          { instance_id: 'w-fm', addon_id: 'fm', title: 'Failed Mod', revision: '1', incarnation: '1', run_id: 'rfm', runtime_presence: 'live', phase: { kind: 'failed', message: 'worker crashed' }, observation_seq: 1, rows_count: 1, action_schema: null, configuration: { id: 'failed-mod', source_path: '/cfg/failed-mod.toml', revision: 'r' }, binding: { sources: [] }, visibility: { kind: 'shared' }, package: { outputs: {}, exported_tools: ['dead_tool'], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+          { instance_id: 'w-pa', addon_id: 'pa', title: 'Priv A', revision: '1', incarnation: '1', run_id: 'rpa', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 1, action_schema: null, configuration: { id: 'priv-a', source_path: '/cfg/priv-a.toml', revision: 'r' }, binding: { sources: [] }, visibility: { kind: 'keeper', keeper: 'mate-a' }, package: { outputs: {}, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+          { instance_id: 'w-pb', addon_id: 'pb', title: 'Priv B', revision: '1', incarnation: '1', run_id: 'rpb', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 1, action_schema: null, configuration: { id: 'priv-b', source_path: '/cfg/priv-b.toml', revision: 'r' }, binding: { sources: [] }, visibility: { kind: 'keeper', keeper: 'mate-b' }, package: { outputs: {}, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+          { instance_id: 'w-pg', addon_id: 'pg', title: 'Priv Ghost', revision: '1', incarnation: '1', run_id: 'rpg', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 1, action_schema: null, configuration: { id: 'priv-ghost', source_path: '/cfg/priv-ghost.toml', revision: 'r' }, binding: { sources: [] }, visibility: { kind: 'keeper', keeper: 'ghost-owner' }, package: { outputs: {}, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+          { instance_id: 'w-oo', addon_id: 'oo', title: 'Op Obs', revision: '1', incarnation: '1', run_id: 'roo', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 2, rows_count: 1, action_schema: null, configuration: { id: 'op-obs', source_path: '/cfg/op-obs.toml', revision: 'r' }, binding: { sources: [] }, visibility: { kind: 'operator' }, package: { outputs: {}, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+        ],
+        rows: [],
+        coverage: [],
+      },
+      [],
+    )
+    const guardSnap = buildWorkflowLanes({
+      rack: guardRack,
+      subscriptions: null,
+      schedules: [],
+      keepers: [
+        makeKeeper('mate-a', {
+          group: 'squad',
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 100,
+            preview: {
+              status_text: 'calling tools',
+              activity: 'tool',
+              open_activities: [
+                { kind: 'tool', tool_use_id: '1', name: 'dup_tool', stage: 'executing', started_at_unix: 100, since_unix: 100, cohort: null, reach: 'masc_state' },
+                { kind: 'tool', tool_use_id: '2', name: 'browser_command', stage: 'executing', started_at_unix: 100, since_unix: 100, cohort: null, reach: 'masc_state' },
+                { kind: 'tool', tool_use_id: '3', name: 'dead_tool', stage: 'executing', started_at_unix: 100, since_unix: 100, cohort: null, reach: 'masc_state' },
+                { kind: 'tool', tool_use_id: '4', name: 'unresolved_tool', stage: 'executing', started_at_unix: 100, since_unix: 100, cohort: null, reach: 'masc_state' },
+              ],
+              preparation: null,
+              work_context: null,
+              text_tail: '',
+              last_tool: 'only_a', // finished tool must NOT count as active calling link
+              last_failure: null,
+              updated_at_unix: 101,
+              revision: 1,
+            },
+          },
+        }),
+        makeKeeper('mate-b', { group: 'squad' }),
+      ],
+      goals: [],
+      tasks: [makeTask('tg-1', 'ghost task', 'InProgress', 'ghost-owner', null)],
+    })
+    const squadLane = guardSnap.lanes.find((l) => l.groups.includes('squad'))!
+    expect(squadLane.title).toBe('squad 팀 흐름')
+    expect(squadLane.keepers.map((k) => k.name)).toEqual(['mate-a', 'mate-b'])
+    expect(squadLane.keepers.find((k) => k.name === 'mate-a')!.addonToolLinks).toEqual([])
+    expect(guardSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'ghost-owner'))!.keepers[0]!.actorKind).toBe('unlisted_keeper')
+    expect(guardSnap.addonServices.find((s) => s.moduleId === 'priv-a')?.role).toBe('keeper_observation')
+    expect(guardSnap.addonServices.find((s) => s.moduleId === 'op-obs')?.role).toBe('operator_observation')
+    expect(guardSnap.addonServices.find((s) => s.moduleId === 'unresolved-tools')?.role).toBe('unknown_scope_tools')
+    expect(guardSnap.addonServices.find((s) => s.moduleId === 'unresolved-obs')?.role).toBe('unknown_observation')
+  })
 })
 
 describe('WorkflowsTab DOM integration', () => {
@@ -1159,6 +1836,7 @@ describe('WorkflowsTab DOM integration', () => {
       const method = (init?.method ?? 'GET').toUpperCase()
       const parsedBody = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
 
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({
           configuration: {
@@ -1368,6 +2046,7 @@ describe('WorkflowsTab DOM integration', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       requestedUrls.push(url)
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({
           configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] },
@@ -1435,6 +2114,7 @@ describe('WorkflowsTab DOM integration', () => {
   it('surfaces the goal store reason when planning reports the store unavailable', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -1476,6 +2156,18 @@ describe('WorkflowsTab DOM integration', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       requestedUrls.push(url)
+      if (url === '/api/v1/agents') {
+        return jsonResponse({
+          ok: true,
+          data: {
+            agents: [
+              { name: 'researcher', status: 'active', current_task: 'task-101', model: null },
+              { name: 'standby-bot', status: 'active', current_task: null, model: null },
+              { name: 'claude-069f6a65', status: 'active', current_task: 'task-202', model: null },
+            ],
+          },
+        })
+      }
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -1689,6 +2381,7 @@ describe('WorkflowsTab DOM integration', () => {
   it('keeps standby lanes searchable during autoShowingAll fallback and surfaces waiting_errors + empty-head queues', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -1774,6 +2467,7 @@ describe('WorkflowsTab DOM integration', () => {
   it('renders queue box count even when waiting_heads is empty', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -1817,6 +2511,7 @@ describe('WorkflowsTab DOM integration', () => {
     const teamNames = ['k-run', 'k-fail', 'k-idle-1', 'k-idle-2', 'k-idle-3', 'k-idle-4', 'k-idle-5']
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -1975,6 +2670,7 @@ describe('WorkflowsTab DOM integration', () => {
     ]
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -2113,6 +2809,7 @@ describe('WorkflowsTab DOM integration', () => {
     const names = ['w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6']
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -2176,6 +2873,7 @@ describe('WorkflowsTab DOM integration', () => {
   it('renders interactive team filter chips for multi-card groups and filters strictly by exact group without substring collisions', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -2377,6 +3075,7 @@ describe('WorkflowsTab DOM integration', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -2486,5 +3185,368 @@ describe('WorkflowsTab DOM integration', () => {
       '[data-testid="lane-unassigned-less-lane:goal:g-focus"]',
       '[data-testid="lane-task-tf-u-6"]',
     )
+    // Collapse buttons omit `tnum` when showing digitless labels.
+    const spotToggle = container.querySelector('[data-testid="lanes-spotlight-toggle"]') as HTMLButtonElement
+    expect(spotToggle.className).toContain('tnum')
+    await act(async () => {
+      fireEvent.click(spotToggle)
+    })
+    expect(spotToggle.className).not.toContain('tnum')
+  })
+
+  it('renders addon services strip, recovering_turn without false-red blocker, active tool links, and focus-retaining disconnected sessions dock from /api/v1/agents', async () => {
+    const onNavigate = vi.fn()
+    const deadTasks = [
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `td-${i}`,
+        title: `stale task ${i}`,
+        status: 'InProgress',
+        priority: 2,
+        assignee: `claude-dead-${i}`,
+        goal_id: null,
+      })),
+      { id: 'td-5-extra', title: 'second matched task', status: 'Claimed', priority: 3, assignee: 'claude-dead-5', goal_id: null },
+      { id: 'td-5-other', title: 'unrelated item', status: 'Todo', priority: 3, assignee: 'claude-dead-5', goal_id: null },
+    ]
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') {
+        return jsonResponse({
+          ok: true,
+          data: {
+            agents: [
+              { name: 'msx-bot', status: 'active', current_task: 't-msx', model: null },
+              { name: 'codex-live', status: 'busy', current_task: 't-live', model: null },
+              { name: 'claude-dead-0', status: 'inactive', current_task: null, model: null },
+            ],
+          },
+        })
+      }
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({
+          configuration: {
+            directory: '/cfg',
+            complete: true,
+            issues: [
+              { source_path: '/cfg/wkbl-pbp.toml', id: 'wkbl-pbp', message: 'host_process execution requires operator configuration' },
+              { source_path: '/cfg/broken.toml', id: null, message: 'world.exact_protocol is missing' },
+            ],
+            declarations: [
+              {
+                id: 'msx-machine',
+                source_path: '/cfg/msx-machine.toml',
+                enabled: true,
+                instance_id: 'w-msx',
+                source_revision: 's-msx',
+                desired_revision: 'r-msx',
+                application: { kind: 'applied', instance_id: 'w-msx' },
+                title: 'MSX machine',
+                ui_category: 'execution_environment',
+              },
+              {
+                id: 'wkbl-pbp',
+                source_path: '/cfg/wkbl-pbp.toml',
+                enabled: true,
+                instance_id: null,
+                source_revision: 's-pbp',
+                desired_revision: 'r-pbp',
+                application: { kind: 'failed', messages: ['host_process execution requires operator configuration'] },
+                title: 'WKBL pbp',
+                ui_category: 'analysis',
+              },
+            ],
+          },
+          instances: [
+            {
+              instance_id: 'w-msx',
+              addon_id: 'msx-machine',
+              title: 'MSX machine',
+              revision: '0.2.0',
+              incarnation: 'i-msx',
+              run_id: 'shared-msx',
+              runtime_presence: 'live',
+              phase: { kind: 'attached' },
+              observation_seq: 5,
+              rows_count: 1,
+              action_schema: null,
+              configuration: { id: 'msx-machine', source_path: '/cfg/msx-machine.toml', revision: 'r-msx' },
+              binding: { sources: [] },
+              visibility: { kind: 'shared' },
+              package: {
+                outputs: { screen: { lanes: ['msx/screen'] } },
+                exported_tools: ['masc_msx_step'],
+                contributions: ['observe'],
+                refresh_policy: 'every_hint',
+                model_access: 'disabled',
+              },
+            },
+          ],
+          rows: [],
+          coverage: [],
+        })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) {
+        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [
+            { id: 't-msx', title: 'MSX hotseat', status: 'InProgress', priority: 1, assignee: 'msx-bot', goal_id: null },
+            { id: 't-live', title: 'Live MCP fix', status: 'InProgress', priority: 1, assignee: 'codex-live', goal_id: null },
+            ...deadTasks,
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [
+            {
+              name: 'msx-bot',
+              status: 'active',
+              phase: 'running',
+              health: 'failing',
+              paused: false,
+              keepalive_running: true,
+              activation_mode: 'always',
+              runtime_id: 'glm-coding.glm-5-4',
+              runtime_blocker_summary: 'Provider timeout during stream_idle',
+              operator_disposition: 'retry_later',
+              last_failure: { cause: 'provider', at_unix: 90 },
+            },
+          ],
+        })
+      }
+      if (url.includes('/turns')) {
+        return jsonResponse({
+          keepers: [
+            {
+              name: 'msx-bot',
+              status: 'ok',
+              active_turn: {
+                lane: 'main',
+                turn_id: 'turn-msx',
+                started_at_unix: 100,
+                preview: {
+                  revision: 1,
+                  status_text: 'tool executing',
+                  activity: 'tool',
+                  updated_at_unix: 102,
+                  preparation: null,
+                  work_context: { task_id: 't-msx', start_reasons: ['autonomous'] },
+                  text_tail: '',
+                  open_activities: [{
+                    kind: 'tool',
+                    tool_use_id: 'tu-1',
+                    name: 'masc_msx_step',
+                    stage: 'executing',
+                    started_at_unix: 100,
+                    since_unix: 100,
+                    cohort: null,
+                    reach: 'masc_state',
+                  }],
+                },
+              },
+            },
+          ],
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate, onInspect: vi.fn() }), { container })
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-addon-services"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lane-keeper-addon-tool-msx-bot-msx-machine"]')).not.toBeNull()
+    })
+
+    // Recovering running Keeper with real Detail_row runtime_blocker_summary renders blue `info` tone without red `차단 · 오류 동반`.
+    const spotMsx = container.querySelector('[data-testid="lanes-spotlight-card-msx-bot"]')!
+    expect(spotMsx.getAttribute('data-tone')).toBe('info')
+    expect(spotMsx.textContent).toContain('실행 중 · 재시도')
+    expect(spotMsx.textContent).toContain('직전 실패: Provider timeout during stream_idle')
+    expect(container.querySelector('[data-testid="lane-keeper-prior-fault-msx-bot"]')?.textContent).toContain('직전 실패: Provider timeout during stream_idle')
+    expect(container.textContent).not.toContain('차단 · 오류 동반')
+
+    // Active tool link chip navigates to the Add-on declaration page.
+    const toolChip = container.querySelector('[data-testid="lane-keeper-addon-tool-msx-bot-msx-machine"]') as HTMLButtonElement
+    expect(toolChip).not.toBeNull()
+    fireEvent.click(toolChip)
+    expect(onNavigate).toHaveBeenCalledWith('/lanes/addons/msx-machine')
+
+    // Add-on services strip shows live caller, stopped refusal reason, and refused declarations link.
+    const msxSvcBtn = container.querySelector('[data-testid="lanes-addon-service-msx-machine"]') as HTMLButtonElement
+    expect(msxSvcBtn.textContent).toContain('전체 Keeper 도구 1개')
+    expect(msxSvcBtn.textContent).toContain('호출 중: msx-bot')
+    const pbpSvcBtn = container.querySelector('[data-testid="lanes-addon-service-wkbl-pbp"]') as HTMLButtonElement
+    expect(pbpSvcBtn.textContent).toContain('host_process')
+    const refusedLink = container.querySelector('[data-testid="lanes-addon-refused-link"]') as HTMLButtonElement
+    expect(refusedLink.textContent).toContain('읽히지 않은 선언 1건')
+
+    // Connected external agent stays visible; 6 disconnected sessions (incl. inactive `claude-dead-0`) move to dock.
+    // `claude-dead-5` has 2 active tasks + 1 todo (3 total), so it sorts first; `claude-dead-4` is 6th (hidden until expand).
+    expect(container.querySelector('[data-testid="lane-keeper-codex-live"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-claude-dead-0"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lanes-disconnected-session-claude-dead-4"]')).toBeNull()
+
+    // Disconnected sessions dock toggle preserves exact DOM button node & focus.
+    const discToggle = container.querySelector('[data-testid="lanes-disconnected-toggle"]') as HTMLButtonElement
+    expect(discToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(discToggle.className).toContain('tnum')
+    discToggle.focus()
+    await act(async () => {
+      fireEvent.click(discToggle)
+    })
+    expect(container.querySelector('[data-testid="lanes-disconnected-toggle"]')).toBe(discToggle)
+    expect(document.activeElement).toBe(discToggle)
+    expect(discToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(discToggle.className).not.toContain('tnum')
+    expect(container.querySelector('[data-testid="lanes-disconnected-session-claude-dead-4"]')).not.toBeNull()
+
+    // Searching a query matching 1 of 3 tasks on `claude-dead-5` reports exact matched count (1건) and renders direct link.
+    const search = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
+    await act(async () => {
+      fireEvent.change(search, { target: { value: 'td-5-extra' } })
+    })
+    expect(container.querySelector('[data-testid="lanes-filter-empty"]')?.textContent).toContain('미접속 외부 세션 보유 Task 1세션(1건)')
+    expect(container.querySelector('[data-testid="lanes-disconnected-task-td-5-other"]')).toBeNull()
+    fireEvent.click(container.querySelector('[data-testid="lanes-disconnected-task-td-5-extra"]') as HTMLButtonElement)
+    expect(onNavigate).toHaveBeenCalledWith('/work/tasks/td-5-extra')
+    expect(container.querySelectorAll('button button')).toHaveLength(0)
+  })
+
+  it('surfaces source warnings for malformed /api/v1/agents payloads and keeps search bar visible when only disconnected sessions exist', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') {
+        return jsonResponse({ ok: true, data: { agents: [{ name: 'bad-agent', status: 'bogus_state' }] } })
+      }
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      const warn = container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent ?? ''
+      expect(warn).toContain('접속 에이전트 목록:')
+      expect(warn).toContain('bogus_state')
+    })
+
+    // Missing `agents` inside OkData envelope also produces an explicit warning (never silent null).
+    render(null, { container })
+    resourceCache.clearAll()
+    sessionEpoch.value += 1
+    vi.restoreAllMocks()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: {} })
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('agents 배열이 누락')
+    })
+
+    // When `lanes.length === 0` and only disconnected sessions exist, filter bar & empty-state guidance remain rendered.
+    render(null, { container })
+    resourceCache.clearAll()
+    sessionEpoch.value += 1
+    vi.restoreAllMocks()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [
+            { id: 't-only-dead', title: 'orphan task', status: 'InProgress', priority: 2, assignee: 'claude-orphan', goal_id: null },
+            { id: 't-second-dead', title: 'second orphan', status: 'Claimed', priority: 2, assignee: 'claude-second', goal_id: null },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).not.toBeNull()
+    })
+    expect(container.querySelector('[data-testid="lanes-filter-bar"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('미접속 외부 세션 보유 Task 2세션(2건)')
+
+    // Partial search match reports filtered disconnected counts rather than unfiltered totals.
+    const emptySearch = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
+    await act(async () => {
+      fireEvent.change(emptySearch, { target: { value: 't-only-dead' } })
+    })
+    expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('일치하는 미접속 외부 세션 보유 Task 1세션(1건)')
+    expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).not.toBeNull()
+
+    // Non-matching search unmounts the dock and switches copy to zero-match without dangling "아래" guidance.
+    await act(async () => {
+      fireEvent.change(emptySearch, { target: { value: 'no-such-session' } })
+    })
+    expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).toBeNull()
+    const zeroMatchText = container.querySelector('[data-testid="lanes-empty-state"]')?.textContent ?? ''
+    expect(zeroMatchText).toContain('현재 검색 조건에 맞는 작업 흐름이나 미접속 외부 세션 보유 Task가 없습니다.')
+    expect(zeroMatchText).not.toContain('아래')
+    const resetBtn = container.querySelector('[data-testid="lanes-empty-reset-search"]') as HTMLButtonElement
+    expect(resetBtn).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(resetBtn)
+    })
+    expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('미접속 외부 세션 보유 Task 2세션(2건)')
   })
 })

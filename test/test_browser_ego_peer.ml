@@ -377,8 +377,9 @@ let test_a_declared_space_opens_under_node_whether_or_not_it_exists () =
     incr scripts;
     (match (sent_of ~window_s script).step, !closed with
      | "space.open", Some id ->
-         Out_channel.with_open_bin spaces (fun out -> output_string out (Yojson.Safe.to_string (`List
-           (List.filter (fun row -> Yojson.Safe.Util.member "id" row <> `Int id) (listed ())))))
+         (* Read before the file is opened for writing, which empties it. *)
+         let kept = List.filter (fun row -> Yojson.Safe.Util.member "id" row <> `Int id) (listed ()) in
+         listing kept
      | _ -> ());
     let path = Filename.concat directory (Printf.sprintf "open-%d.js" !scripts) in
     Out_channel.with_open_bin path (fun out ->

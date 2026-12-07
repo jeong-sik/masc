@@ -62,8 +62,10 @@ if "name" in space:
     threading.Thread(target=leave,daemon=True).start()
     # A worker a test holds does not answer its start until it is released.
     held=os.path.join(a.root,"held",space["name"])
-    # A worker whose observation a test fails says so each time it is asked
-    # to observe. A worker started for the name afterwards observes again.
+    # A worker whose observation a test fails answers no snapshot. The
+    # runtime observes a browser worker by its snapshot, so each observation
+    # fails while the worker keeps running. A worker started for the name
+    # afterwards observes again.
     unobservable=os.path.join(a.root,"unobservable",space["name"])
     if os.path.exists(unobservable): os.unlink(unobservable)
     # The reply to the one next command is lost: the transport fails and the
@@ -91,7 +93,10 @@ def control(conn):
             conn.sendall((json.dumps({"reply":"poll","command":None,"state_id":"fixture"})+"\n").encode())
             return
         if op!="snapshot": raise RuntimeError("fixture exposes snapshot, poll, retirement and download grants only")
-        if os.path.exists(os.path.join(a.root,"snapshot-unavailable")):
+        # The fixture's own worker stops answering its snapshot for every
+        # reader; a worker opened for a Space does so by its own marker.
+        if (opened is None and os.path.exists(os.path.join(a.root,"snapshot-unavailable"))) or \
+           (opened is not None and os.path.exists(unobservable)):
             conn.sendall((json.dumps({"reply":"receipt"})+"\n").encode())
             return
         with open(os.path.join(a.root,"clients.json")) as src: clients=json.load(src)
@@ -135,8 +140,6 @@ for line in sys.stdin:
             while not os.path.exists(answer): time.sleep(0.001)
             with open(answer) as src: result=json.load(src)
             os.unlink(answer)
-        elif req["params"]["name"]=="lane_observe" and opened is not None and os.path.exists(unobservable):
-            result={"content":[{"type":"text","text":"scripted observation failure"}],"isError":True}
         else: result={"content":[],"structuredContent":{"rows":[],"coverage":[]}}
     else: raise RuntimeError(method)
     print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":result}),flush=True)

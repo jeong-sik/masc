@@ -59,9 +59,11 @@ type attached = {
           start until {!release_space}: its installation stays coming up. *)
   release_space : string -> unit;
   fail_observation : string -> unit;
-      (** The worker that serves the Space of this name fails each
-          observation it is asked for and keeps running. A worker started for
-          the name afterwards observes again. *)
+      (** The worker that serves the Space of this name answers no snapshot
+          and keeps running. The runtime observes a browser worker by its
+          snapshot, so each observation of it fails, and so does every other
+          reading of its connections. A worker started for the name
+          afterwards observes again. *)
   lose_reply : string -> unit;
       (** The reply to the next command the worker that serves the Space of
           this name receives is lost: its transport fails, the command is not

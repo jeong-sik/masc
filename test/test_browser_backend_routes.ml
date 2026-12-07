@@ -361,10 +361,16 @@ let a_space_whose_observation_fails_is_detached () =
       let source=only_worker attached in
       let opened ()=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Default") in
       ignore (opened ());
+      let opened_id=match List.filter (fun id -> not (List.mem id own)) (installations ~config) with
+        | [id] -> id
+        | []|_::_::_ -> fail "one installation serves the opened Space" in
       source.F.fail_observation "Keeper space";
-      (* A command that may have changed the page is followed by an
-         observation. Its own answer is not what this case reads. *)
-      ignore (issue_on ~config mine);
+      (* Whoever reads an installation may ask it to observe; here the
+         operator does. The answer is not read: an observation that was
+         already under way may have failed and ended the installation. *)
+      ignore (Lane_addon_runtime.dispatch ~caller:"backend-routes"
+        ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_runtime.Observe
+        (`Assoc ["instance_id",`String opened_id]));
       eventually "the installation whose observation failed is detached" (fun () -> installations ~config=own);
       answers ~config ego;
       let again=opened () in

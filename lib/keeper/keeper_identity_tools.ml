@@ -327,14 +327,26 @@ let refresh ~attachment ~mcp_post ~(config : Workspace.config) ~keeper_name ~(pr
   | Keeper_oauth_pending.Publication_failed detail -> Error detail
 ;;
 
-(* -32601 read through the typed sum rather than the bare integer.  The code
-   proves only that the server rejected a method/name; it does not by itself
-   prove that the requested tool disappeared.  A fresh catalog supplies that
-   second fact below. *)
-let is_method_not_found_error = function
+(* The two refusals that say the written catalog may be behind the service.
+   A turn offers tools from that catalog, so a catalog left behind repeats
+   the refusal on every turn until someone attaches the Keeper again: from
+   2026-10-28 one attached read tool was refused this way 27 times and did
+   not succeed once.
+
+   [Name_refused_after_send] is -32601 read through the typed sum rather
+   than the bare integer. It proves only that the server rejected a
+   method/name, not that the tool disappeared; a fresh catalog supplies
+   that second fact. [Schema_refused_before_send] proves the service lists
+   the tool with an input schema or read-only hint other than the approved
+   one. *)
+type stale_catalog_sign =
+  | Name_refused_after_send
+  | Schema_refused_before_send
+
+let stale_catalog_sign = function
   | Mcp_client.Rpc { code; _ } ->
     (match Mcp_error_code.of_wire_code code with
-     | Some Mcp_error_code.Method_not_found -> true
+     | Some Mcp_error_code.Method_not_found -> Some Name_refused_after_send
      | Some (Mcp_error_code.Parse_error) | None | Some (Mcp_error_code.Invalid_request)
      | Some (Mcp_error_code.Invalid_params) | Some (Mcp_error_code.Internal_error)
      | Some (Mcp_error_code.Auth_error) | Some (Mcp_error_code.Not_ready)
@@ -342,10 +354,19 @@ let is_method_not_found_error = function
      | Some (Mcp_error_code.Backpressure_shed) | Some (Mcp_error_code.Session_evicted)
      | Some (Mcp_error_code.Insufficient_scope)
      | Some (Mcp_error_code.Header_mismatch) | Some (Mcp_error_code.Unsupported_protocol_version)
-     | Some (Mcp_error_code.Quiet _) -> false)
+     | Some (Mcp_error_code.Quiet _) -> None)
+  | Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed -> Some Schema_refused_before_send
+  | Mcp_client.Before_tool_call
+      ( Mcp_client.Transport _ | Mcp_client.Unauthorized _ | Mcp_client.Http _
+      | Mcp_client.Rpc _ | Mcp_client.Malformed _ | Mcp_client.Input_required _
+      | Mcp_client.Before_tool_call _ )
   | Mcp_client.Transport _ | Mcp_client.Unauthorized _ | Mcp_client.Http _
-  | Mcp_client.Malformed _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
-  | Mcp_client.Before_tool_call _ -> false
+  | Mcp_client.Malformed _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed -> None
+;;
+
+let stale_catalog_sign_to_string = function
+  | Name_refused_after_send -> "a method-not-found"
+  | Schema_refused_before_send -> "a schema refusal before send"
 ;;
 
 (* What changed between the catalog a turn was assembled from and what the
@@ -368,6 +389,67 @@ let catalog_contains tools name =
   List.exists
     (fun (tool : Mcp_client.tool) -> String.equal tool.Mcp_client.name name)
     tools
+;;
+
+(* A -32601 for a name the written catalog never carried is the model
+   guessing, not drift, and a listing would learn nothing. A schema refusal
+   proves the service lists the tool, so any written catalog may be behind:
+   one that lacks the tool is behind too. *)
+let rediscovery_due sign ~previous ~remote_name =
+  match sign with
+  | Name_refused_after_send -> catalog_contains previous remote_name
+  | Schema_refused_before_send -> true
+;;
+
+(* List the service's tools on the same session and write them as this
+   Keeper's catalog, so the next turn offers what the service offers now.
+   The refused request is never sent again here. After a -32601 it was
+   already sent and its effect is unknown. After a schema refusal it was
+   never sent, and its arguments and approval were made against the schema
+   the service no longer lists: the next turn's call is a new request that
+   goes through the Gate with the current schema in its input. *)
+let rediscover_catalog ~attachment ~mcp_post ~keeper_name ~(provider : Provider.t)
+      ~remote_name ~sign ~(previous : catalog) client =
+  let cause = stale_catalog_sign_to_string sign in
+  match Keeper_oauth_pending.begin_catalog attachment with
+  | None -> ()
+  | Some publication ->
+    (match Mcp_client.list_tools ~post:mcp_post client with
+     | Error rediscovery_error ->
+       Log.Keeper.emit Log.Warn ~keeper_name
+         (Printf.sprintf
+            "keeper_identity_tools: %s catalog rediscovery after %s for %s \
+             failed: %s"
+            provider.Provider.id cause remote_name
+            (Mcp_client.error_to_string rediscovery_error))
+     | Ok tools ->
+       let fresh =
+         { provider_id = provider.Provider.id
+         ; provider_label = provider.Provider.label
+         ; discovered_at = Time_compat.now ()
+         ; tools
+         }
+       in
+       let lost, gained = drift_of ~previous:previous.tools ~fresh:tools in
+       (* emit, not info: a computed string goes through
+          [LOGGER.emit]; the format-taking [info] is for literals. *)
+       Log.Keeper.emit Log.Info ~keeper_name
+         (Printf.sprintf
+            "keeper_identity_tools: %s catalog rediscovered after %s for %s \
+             — %d tools before, %d after (lost %d, gained %d), catalog time \
+             %.0f"
+            provider.Provider.id cause remote_name
+            (List.length previous.tools) (List.length tools)
+            (List.length lost) (List.length gained) fresh.discovered_at);
+       (match save ~publication fresh with
+        | Keeper_oauth_pending.Published ()
+        | Keeper_oauth_pending.Publication_superseded -> ()
+        | Keeper_oauth_pending.Publication_failed problem ->
+          Log.Keeper.emit Log.Warn ~keeper_name
+            (Printf.sprintf
+               "keeper_identity_tools: rediscovered %s catalog could not be \
+                saved: %s"
+               provider.Provider.id problem)))
 ;;
 
 type offered_tool = {
@@ -920,63 +1002,25 @@ let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_n
       | Error error -> Error (Mcp { phase = Session_open; error })
       | Ok client -> (
         match Mcp_client.call_tool ~post:mcp_post ~catalog_authority client ~name:remote_name ~arguments with
-        | Error error when is_method_not_found_error error -> (
-          (* Refresh the catalog for subsequent decisions; never replay the
-             already-sent tool request based only on a remote error. *)
-          match load ~base_path ~keeper_name ~provider_id:provider.Provider.id with
-          | Ok (Some previous_catalog)
-            when catalog_contains previous_catalog.tools remote_name -> (
-            match Keeper_oauth_pending.begin_catalog attachment with
-            | None -> Error (Mcp { phase = Tool_call; error })
-            | Some publication ->
-            match Mcp_client.list_tools ~post:mcp_post client with
-            | Error rediscovery_error ->
-              Log.Keeper.emit Log.Warn ~keeper_name
-                (Printf.sprintf
-                   "keeper_identity_tools: %s catalog rediscovery after a \
-                    method-not-found for %s failed: %s"
-                   provider.Provider.id remote_name
-                   (Mcp_client.error_to_string rediscovery_error));
-              Error (Mcp { phase = Tool_call; error })
-            | Ok tools ->
-              let fresh =
-                { provider_id = provider.Provider.id
-                ; provider_label = provider.Provider.label
-                ; discovered_at = Time_compat.now ()
-                ; tools
-                }
-              in
-              let lost, gained = drift_of ~previous:previous_catalog.tools ~fresh:tools in
-              (* emit, not info: a computed string goes through
-                 [LOGGER.emit]; the format-taking [info] is for literals. *)
-              Log.Keeper.emit Log.Info ~keeper_name
-                (Printf.sprintf
-                   "keeper_identity_tools: %s catalog rediscovered after a \
-                    method-not-found for %s — %d tools before, %d after \
-                    (lost %d, gained %d), catalog time %.0f"
-                   provider.Provider.id remote_name
-                   (List.length previous_catalog.tools) (List.length tools)
-                   (List.length lost) (List.length gained) fresh.discovered_at);
-              (match save ~publication fresh with
-               | Keeper_oauth_pending.Published ()
-               | Keeper_oauth_pending.Publication_superseded -> ()
-               | Keeper_oauth_pending.Publication_failed problem ->
-                 Log.Keeper.emit Log.Warn ~keeper_name
-                   (Printf.sprintf
-                      "keeper_identity_tools: rediscovered %s catalog could \
-                       not be saved: %s"
-                      provider.Provider.id problem));
-              Error (Mcp { phase = Tool_call; error }))
-          | Error problem ->
-            Log.Keeper.emit Log.Warn ~keeper_name
-              (Printf.sprintf
-                 "keeper_identity_tools: %s catalog could not be read while \
-                  investigating method-not-found for %s: %s"
-                 provider.Provider.id remote_name problem);
-            Error (Mcp { phase = Tool_call; error })
-          | Ok None | Ok (Some _) -> Error (Mcp { phase = Tool_call; error }))
-        | Error error -> Error (Mcp { phase = Tool_call; error })
-        | Ok result -> Ok result)
+        | Ok result -> Ok result
+        | Error error ->
+          (match stale_catalog_sign error with
+           | None -> ()
+           | Some sign ->
+             (match load ~base_path ~keeper_name ~provider_id:provider.Provider.id with
+              | Ok (Some previous)
+                when rediscovery_due sign ~previous:previous.tools ~remote_name ->
+                rediscover_catalog ~attachment ~mcp_post ~keeper_name ~provider
+                  ~remote_name ~sign ~previous client
+              | Error problem ->
+                Log.Keeper.emit Log.Warn ~keeper_name
+                  (Printf.sprintf
+                     "keeper_identity_tools: %s catalog could not be read \
+                      while investigating %s for %s: %s"
+                     provider.Provider.id (stale_catalog_sign_to_string sign)
+                     remote_name problem)
+              | Ok None | Ok (Some _) -> ()));
+          Error (Mcp { phase = Tool_call; error }))
     in
     result, attachment
 ;;

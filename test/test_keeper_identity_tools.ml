@@ -852,6 +852,151 @@ let test_an_expected_not_found_does_not_reach_for_the_catalog () =
          (fun (_, _, body) -> Str.string_match (Str.regexp ".*tools/list") body 0)
          (List.rev !sent))
 
+(* ── schema refusal: catalog reconciliation ──────────────────────── *)
+
+(* From 2026-10-28 an attached read tool was refused with "the tool schema
+   changed since approval" on every turn: the service had changed the tool's
+   schema once, and the catalog written at attach time kept offering the old
+   one. The refusal stays; what these pin is that the written catalog
+   catches up, so the refusal happens once per change rather than forever. *)
+
+let string_properties names =
+  `Assoc
+    [ ("type", `String "object");
+      ( "properties",
+        `Assoc (List.map (fun name -> (name, `Assoc [ ("type", `String "string") ])) names) )
+    ]
+
+(* Lists getJiraIssue under whatever schema [listed] holds and answers any
+   tools/call, so a refusal is the client's own and every sent tool request
+   is counted. *)
+let schema_listing_transport listed =
+  let sent = ref [] in
+  let calls = ref 0 in
+  let post ~url ~headers ~body =
+    sent := (url, headers, body) :: !sent;
+    let request = Yojson.Safe.from_string body in
+    let id = Yojson.Safe.Util.member "id" request in
+    let reply result =
+      Yojson.Safe.to_string
+        (`Assoc [ ("jsonrpc", `String "2.0"); ("id", id); ("result", result) ])
+    in
+    let answer =
+      match Yojson.Safe.Util.member "method" request with
+      | `String "server/discover" ->
+        Yojson.Safe.to_string
+          (`Assoc
+             [ ("jsonrpc", `String "2.0"); ("id", id);
+               ( "error",
+                 `Assoc [ ("code", `Int (-32601)); ("message", `String "Method not found") ] )
+             ])
+      | `String "notifications/initialized" -> "{}"
+      | `String "initialize" ->
+        reply
+          (`Assoc
+             [ ("protocolVersion", `String Mcp_transport_protocol.default_protocol_version);
+               ("capabilities", `Assoc [])
+             ])
+      | `String "tools/list" ->
+        reply
+          (`Assoc
+             [ ( "tools",
+                 `List
+                   [ `Assoc
+                       [ ("name", `String "getJiraIssue");
+                         ("description", `String "does getJiraIssue");
+                         ("inputSchema", !listed);
+                         ("annotations", `Assoc [ ("readOnlyHint", `Bool true) ])
+                       ]
+                   ] )
+             ])
+      | `String "tools/call" ->
+        incr calls;
+        reply
+          (`Assoc
+             [ ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "PK-1") ] ])
+             ])
+      | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+        Alcotest.failf "the fixture was asked something it does not answer: %s" body
+    in
+    Ok
+      { Masc_http_client.status = 200
+      ; headers = [ ("content-type", "application/json") ]
+      ; body = answer
+      }
+  in
+  (post, sent, calls)
+
+(* The binding [Keeper_identity_gate] hands the wire for an offered tool,
+   and the one an approval record carries for a replay. *)
+let approved_as (offered : Identity_tools.offered_tool) =
+  Mcp_client.Bound
+    (Some
+       { Mcp_client.input_schema = offered.Identity_tools.remote_input_schema
+       ; read_only = offered.Identity_tools.read_only
+       })
+
+let call_approved_as ~post ~base_path ~approval (offered : Identity_tools.offered_tool) =
+  Identity_tools.run_call ~transports:(transports_of_post post)
+    ~config:(Masc.Workspace.default_config base_path) ~keeper_name:"acme-daycare"
+    ~provider:offered.Identity_tools.provider ~remote_name:offered.Identity_tools.remote_name
+    ~arguments:(`Assoc [ ("key", `String "PK-1") ]) ~catalog_authority:approval ()
+
+let schema_json = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal
+
+let expect_schema_refusal what = function
+  | Error
+      (Identity_tools.Mcp
+         { error = Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed; _ }) -> ()
+  | Error other ->
+    Alcotest.failf "%s: refused for another reason: %s" what
+      (Identity_tools.call_error_to_string other)
+  | Ok _ -> Alcotest.failf "%s: a changed schema was sent" what
+
+let test_a_schema_refusal_rewrites_the_catalog_the_next_turn_reads () =
+  let base_path = temp_base () in
+  write_catalog ~base_path ~keeper_name:"acme-daycare" [ tool ~read_only:true "getJiraIssue" ];
+  project_token ~base_path;
+  let current = string_properties [ "key"; "fields" ] in
+  let post, _, calls = schema_listing_transport (ref current) in
+  let this_turn = single_offered ~base_path in
+  expect_schema_refusal "the turn assembled from the old catalog"
+    (call_approved_as ~post ~base_path ~approval:(approved_as this_turn) this_turn);
+  check Alcotest.int "the refused request was not sent" 0 !calls;
+  let next_turn = single_offered ~base_path in
+  check schema_json "the written catalog now holds the service's schema" current
+    next_turn.Identity_tools.remote_input_schema;
+  match call_approved_as ~post ~base_path ~approval:(approved_as next_turn) next_turn with
+  | Error error ->
+    Alcotest.failf "the next turn was refused an unchanged schema: %s"
+      (Identity_tools.call_error_to_string error)
+  | Ok result ->
+    check str "and its call reaches the service" "PK-1" result.Mcp_client.text;
+    check Alcotest.int "exactly one tool request was sent" 1 !calls
+
+let test_a_schema_change_after_approval_is_still_refused () =
+  let base_path = temp_base () in
+  write_catalog ~base_path ~keeper_name:"acme-daycare" [ tool ~read_only:true "getJiraIssue" ];
+  project_token ~base_path;
+  let listed = ref (string_properties [ "key"; "fields" ]) in
+  let post, _, calls = schema_listing_transport listed in
+  let approved_before_the_change = single_offered ~base_path in
+  let old_approval = approved_as approved_before_the_change in
+  expect_schema_refusal "the first call after the change"
+    (call_approved_as ~post ~base_path ~approval:old_approval approved_before_the_change);
+  (* A rewritten catalog is not a new approval: a replay that carries the
+     old schema meets the same check against the service. *)
+  expect_schema_refusal "a replay of the approval made against the old schema"
+    (call_approved_as ~post ~base_path ~approval:old_approval approved_before_the_change);
+  let refreshed = single_offered ~base_path in
+  let changed_again = string_properties [ "key"; "fields"; "expand" ] in
+  listed := changed_again;
+  expect_schema_refusal "a change after the catalog caught up"
+    (call_approved_as ~post ~base_path ~approval:(approved_as refreshed) refreshed);
+  check Alcotest.int "no refused request reached the service" 0 !calls;
+  check schema_json "the catalog follows the second change too" changed_again
+    (single_offered ~base_path).Identity_tools.remote_input_schema
+
 (* ── the approval policy ─────────────────────────────────────────────── *)
 
 module Policy = Masc.Keeper_tool_approval_policy
@@ -1635,5 +1780,9 @@ let () =
             test_post_send_errors_do_not_prove_no_effect;
           Alcotest.test_case "an expected not-found leaves the catalog alone"
             `Quick test_an_expected_not_found_does_not_reach_for_the_catalog;
+          Alcotest.test_case "a schema refusal rewrites the catalog the next turn reads"
+            `Quick test_a_schema_refusal_rewrites_the_catalog_the_next_turn_reads;
+          Alcotest.test_case "a schema change after approval is still refused"
+            `Quick test_a_schema_change_after_approval_is_still_refused;
         ] );
     ]

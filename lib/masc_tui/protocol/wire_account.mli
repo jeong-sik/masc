@@ -33,9 +33,6 @@ type provider_account_kind =
   | Provider_login
   | Provider_key of provider_key_state
 
-val equal_provider_account_kind :
-  provider_account_kind -> provider_account_kind -> bool
-
 type provider_removal_state =
   | Removal_start_given_up
   | Removal_key_not_removed
@@ -48,8 +45,6 @@ val provider_removal_state_to_string : provider_removal_state -> string
 type provider_replacement_state =
   | Replacement_start_given_up
 
-val equal_provider_replacement_state :
-  provider_replacement_state -> provider_replacement_state -> bool
 val provider_replacement_state_to_string : provider_replacement_state -> string
 
 type provider_account = {
@@ -172,8 +167,6 @@ type runtime_record_outcome =
   | Runtime_made
   | Runtime_existing
 
-val equal_runtime_record_outcome :
-  runtime_record_outcome -> runtime_record_outcome -> bool
 val runtime_record_outcome_to_string : runtime_record_outcome -> string
 
 type verified_runtime = {

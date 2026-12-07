@@ -470,7 +470,6 @@ type http_reply =
       (Wire_runtime.runtime_probe_snapshot, http_error) result
   | Reply_exact_lane_runs of
       (Wire_runtime.exact_lane_run list, http_error) result
-  | Reply_fusion_runs of (Wire_runtime.fusion_run list, http_error) result
   | Reply_fusion_launch of (unit, http_error) result
   | Reply_tool_series of (Wire_runtime.tool_series, http_error) result
   | Reply_tool_series_summary of {

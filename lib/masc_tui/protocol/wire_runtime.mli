@@ -703,7 +703,6 @@ type fusion_launch_request = {
 
 val fusion_topology_of_string : string -> fusion_topology option
 val fusion_topology_to_string : fusion_topology -> string
-val decode_fusion_runs : Yojson.Safe.t -> (fusion_run list, string) result
 val encode_fusion_launch : fusion_launch_request -> Yojson.Safe.t
 
 (** {1 Tool Metrics, Connectors, Browser Lane & MCP Clients} *)

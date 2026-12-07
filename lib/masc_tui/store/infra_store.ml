@@ -1039,11 +1039,6 @@ let selected_timeline_entry t =
   let vis = visible_timeline t in
   List.nth_opt vis (clamp_index (List.length vis) t.selected_index)
 
-let selected_log t =
-  match selected_timeline_entry t with
-  | Some (Entry_log e) -> Some e
-  | Some (Entry_event _) | None -> None
-
 let has_module_token ~tokens raw =
   let s = String.lowercase_ascii (String.trim raw) in
   let len = String.length s in
@@ -2244,9 +2239,6 @@ let apply_git_diff ~observed_at ~scope ~path diff t =
               t.code.git_diff;
         };
     }
-
-let find_log_by_seq seq t =
-  List.find_opt (fun (e : Wire_infra.system_log_entry) -> Int.equal e.seq seq) t.logs
 
 let apply_repository_pulls ~observed_at snap t =
   {

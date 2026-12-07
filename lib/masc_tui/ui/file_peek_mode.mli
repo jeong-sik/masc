@@ -29,11 +29,6 @@ val can_wrap_source : t -> bool
 val badge : t -> string
 (** Short uppercase mode label shown in the File Peek header. *)
 
-val rendered_row_count :
-  theme:Theme.t -> width:int -> mode:t -> content:string -> int
-(** Exact number of rows painted by File Peek for [mode] at viewport column
-    [width]. *)
-
 val max_scroll :
   theme:Theme.t ->
   width:int ->

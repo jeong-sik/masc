@@ -109,8 +109,6 @@ let is_attachment_store_path path =
 
 let attachment_path id = attachment_path_prefix ^ percent_encode (String.trim id)
 
-let attachment_meta_path id = attachment_path id ^ "/meta"
-
 let canonical_attachment_base_path raw =
   let base = strip_query (String.trim raw) in
   if String.starts_with ~prefix:attachment_path_prefix base then

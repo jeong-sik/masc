@@ -3638,9 +3638,6 @@ let selected_memory_diff_item_for ~keeper_opt t =
   let items = filtered_memory_diff_items_for ~keeper_opt t in
   List.nth_opt items (clamp_index (List.length items) t.selected_diff_index)
 
-let selected_memory_diff_item t =
-  selected_memory_diff_item_for ~keeper_opt:t.memory_diff_keeper t
-
 let move_memory_diff_cursor ~delta t =
   let len = memory_diff_entry_count t in
   let selected_diff_index = clamp_index len (t.selected_diff_index + delta) in

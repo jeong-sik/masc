@@ -9,10 +9,6 @@
 
 open Masc_tui_core
 
-val voice_config_path : string
-val voice_transcribe_path : string
-val voice_probe_stt_path : string
-
 type phase =
   | Voice_idle
   | Voice_recording of { started_ns : Clock.Mono.t; level_db : float option }
@@ -40,11 +36,6 @@ type audio_platform =
   | Audio_macos
   | Audio_linux_pulse
   | Audio_linux_alsa
-
-val detect_audio_platform : unit -> audio_platform
-(** Detect the host recording audio backend: macOS ([Audio_macos]) or Linux
-    PulseAudio/PipeWire ([Audio_linux_pulse]) with ALSA fallback
-    ([Audio_linux_alsa]). *)
 
 val resolve_recorder_from :
   find:(string -> string option) -> (recorder_kind * string) option

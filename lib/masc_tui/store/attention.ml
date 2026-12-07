@@ -186,13 +186,6 @@ let rebuild ~asks ~tool_approvals ~gate_pending ~goals t =
   in
   reanchor_unfiltered items { t with in_flight_ids }
 
-let upsert_entry (e : entry) t =
-  let filtered =
-    List.filter (fun (x : entry) -> not (String.equal x.id e.id)) t.items
-  in
-  let items = sort_and_dedup (e :: filtered) in
-  reanchor_unfiltered items t
-
 let remove_by_id id t =
   let items =
     List.filter (fun (x : entry) -> not (String.equal x.id id)) t.items

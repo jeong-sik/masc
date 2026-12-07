@@ -9,7 +9,6 @@ open Masc_tui_protocol
 
 module String_map : Map.S with type key = string
 
-val max_logs : int
 val max_activity : int
 
 type activity_kind =
@@ -303,7 +302,6 @@ val visible_activity_events : t -> activity_row list
 val visible_timeline : t -> timeline_entry list
 val set_source_filter : activity_source_filter -> t -> t
 val cycle_source_filter : t -> t
-val set_log_level_filter : Wire_infra.log_level option -> t -> t
 val cycle_log_level_filter : t -> t
 val set_log_keeper_filter : string option -> t -> t
 
@@ -335,15 +333,11 @@ val change_preview_rows : Wire_infra.file_change -> Masc_tui_ui.Diff.numbered li
 (** The rows the preview pane draws: the edit's before and after, the whole
     written body, or the inserted text, numbered where the row records the
     position. A materialized blob has no text to show. *)
-val selected_log : t -> Wire_infra.system_log_entry option
 val selected_timeline_entry : t -> timeline_entry option
-val is_sandbox_related_log : Wire_infra.system_log_entry -> bool
-(** [true] iff the log's source or module carries a sandbox/VM/SSH/container
-    token (matched on identifier boundaries, not loose substrings). *)
 
 val sandbox_inspector_logs : keeper:string -> t -> Wire_infra.system_log_entry list
 (** Logs rendered in the sandbox inspector tail pane for [keeper]: keeper-scoped
-    logs when present, else {!is_sandbox_related_log} entries. *)
+    logs when present, else [is_sandbox_related_log] entries. *)
 
 val sandbox_inspector_event_count : keeper:string -> t -> int
 (** Exact combined log + activity row count rendered in the sandbox inspector
@@ -577,4 +571,3 @@ val apply_git_diff :
   Wire_infra.git_diff_snapshot ->
   t ->
   t
-val find_log_by_seq : int -> t -> Wire_infra.system_log_entry option

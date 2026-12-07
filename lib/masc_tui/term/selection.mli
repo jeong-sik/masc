@@ -13,9 +13,6 @@
 
 open Masc_tui_core
 
-val is_blank_cell : Cell_grid.cell -> bool
-(** [true] iff the cell carries no glyph ([Empty], or Braille mask [0]). *)
-
 val extract_text : Cell_grid.t -> rect:Rect.t -> string
 (** Concatenate cell glyphs row by row, joining rows with [\n].
     Trailing blank cells of each row are dropped and trailing blank

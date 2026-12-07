@@ -62,10 +62,6 @@ val diff_streams :
   active:Stream_spec.t list -> desired:Stream_spec.t list -> sync_diff
 (** Pure subscription diff between currently [active] and [desired] streams. *)
 
-val reconnect_delay_s : attempt:int -> jitter_unit:float -> float
-(** Exponential reconnect delay ([0.5s -> 1s -> 2s -> 4s -> max 10s]) with
-    [+/-20%] jitter where [jitter_unit] is clamped to [[-1.0; 1.0]]. *)
-
 val next_reconnect_attempt : prev_attempt:int -> reached_live:bool -> int
 (** Reset retry attempt counter to [1] after a connection reached healthy live
     state; otherwise increment [prev_attempt]. *)
@@ -77,11 +73,6 @@ type handshake_outcome =
       reason : string;
     }
   | Handshake_invalid of string
-
-val evaluate_observer_handshake :
-  cursor:Sse_wire.observer_cursor option ->
-  headers:(string * string) list ->
-  handshake_outcome
 
 type hub_event =
   | Freshness of {

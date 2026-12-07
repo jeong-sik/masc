@@ -52,6 +52,12 @@ import {
   detachDeletesDeclaration,
   detachDeclarationOutcome,
 } from './addon-detach'
+import {
+  groupCatalogPackages,
+  isBrowserAddonSelection,
+  scopeAsksForModule,
+  visibleMachineStreamSources,
+} from './addon-catalog'
 import { inputCandidatesOf } from './addon-inputs'
 import { configurationOf, rackOf, runMoveOf } from './addon-rack'
 import { AddonModuleFacts, AddonRackView, shortIdentifier, type SubscriptionEditing } from './addon-rack-view'
@@ -771,6 +777,31 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const selectedSource = machineStreamSources.find((source) => source.addonId === selectedInstance?.addon_id)
+  const hasSelection = selectedModule !== null || selectedInstance !== null
+  const showMachineStreamCard = !hasSelection || selectedSource !== undefined || spectator !== null
+  const scopedMachineSources = visibleMachineStreamSources(hasSelection, machineStreamSources, selectedSource, spectator)
+  const showBrowserLaneCard = !hasSelection || isBrowserAddonSelection(selectedModule, selectedInstance)
+  const readyPackageGroups = groupCatalogPackages(readyPackages)
+  const allAsks = asksObs.kind === 'value' ? asksObs.data.asks ?? [] : []
+  const scopedAsks = scopeAsksForModule(allAsks, selectedModule?.installationId ?? null)
+
+  const renderReadyPackageRow = (entry: CatalogPackage) => html`
+    <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
+      <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <span className="mono" title=${entry.revision}>${entry.id} @ ${/^[0-9a-f]{24,64}$/i.test(entry.revision) ? `${entry.revision.slice(0, 12)}…` : entry.revision}</span>
+        <span style=${{ color: 'var(--fg-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.title}</span>
+        <span className="mono" title=${entry.manifest_path} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.manifest_path}</span>
+        ${preview?.manifest_path === entry.manifest_path && preview.execution.imageIssue && html`
+          <span role="status" style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
+            이미지 확인 실패 · ${preview.execution.imageIssue}
+          </span>
+        `}
+      </span>
+      <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
+        미리보기
+      </button>
+    </div>
+  `
 
   const openSpectator = (source: MachineStreamSource, opener: HTMLButtonElement) => {
     spectatorOpener.current = opener
@@ -883,23 +914,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
             <button type="button" className="btn-ghost" onClick=${closeCatalog}>닫기</button>
           </div>
           <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-            ${readyPackages.map((entry) => html`
-              <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
-                <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                  <span className="mono" title=${entry.revision}>${entry.id} @ ${/^[0-9a-f]{24,64}$/i.test(entry.revision) ? `${entry.revision.slice(0, 12)}…` : entry.revision}</span>
-                  <span style=${{ color: 'var(--fg-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.title}</span>
-                  <span className="mono" title=${entry.manifest_path} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.manifest_path}</span>
-                  ${preview?.manifest_path === entry.manifest_path && preview.execution.imageIssue && html`
-                    <span role="status" style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
-                      이미지 확인 실패 · ${preview.execution.imageIssue}
-                    </span>
-                  `}
-                </span>
-                <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
-                  미리보기
-                </button>
-              </div>
-            `)}
+            ${readyPackageGroups.map((group) => group.older.length === 0
+              ? renderReadyPackageRow(group.primary)
+              : html`
+                  <div key=${group.id} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+                    ${renderReadyPackageRow(group.primary)}
+                    <details data-testid="addon-catalog-older-versions" style=${{ marginLeft: 'var(--sp-2)' }}>
+                      <summary style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', cursor: 'pointer' }}>
+                        다른 판 (${group.older.length})
+                      </summary>
+                      <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', marginTop: 'var(--sp-1)' }}>
+                        ${group.older.map(renderReadyPackageRow)}
+                      </div>
+                    </details>
+                  </div>
+                `)}
             ${readyPackages.length === 0 ? html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>설치된 패키지가 없습니다.</div>` : ''}
           </div>
           ${unverifiedPackages.length > 0 && html`
@@ -1076,12 +1105,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <div className="ap-error" role="alert">Lane-Addon 질문 조회 실패: ${asksObs.error.message}</div>
       `}
 
-      ${asksObs.kind === 'value' && (asksObs.data.asks?.length ?? 0) > 0 && html`
+      ${asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
         <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
           <div className="wka-h">
-            <h3>열린 Lane-Addon 질문 (${asksObs.data.asks!.length})</h3>
+            <h3>열린 Lane-Addon 질문 (${scopedAsks.visible.length})</h3>
           </div>
-          ${asksObs.data.asks!.map((ask, askIndex) => html`
+          ${scopedAsks.visible.map((ask, askIndex) => html`
             <div key=${ask.ask_id} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
               <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${ask.title}</div>
               <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
@@ -1127,120 +1156,137 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   `}
             </div>
           `)}
-        </div>
-      `}
-
-      <section className="wka-card" aria-label="Machine 스트림" tabIndex=${-1} ref=${spectatorPanel}>
-        <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
-          <h3>Machine 스트림</h3>
-          <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
-            <div role="group" aria-label="출력 소스" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-              ${machineStreamSources.map((source) => html`
-                <button key=${source.id} type="button" className="btn-ghost" aria-pressed=${spectator === source}
-                  onClick=${(event: ReactMouseEvent) => {
-                    if (spectator === null) spectatorOpener.current = event.currentTarget as HTMLButtonElement
-                    setSpectator(source)
-                  }}>${source.label}</button>
-              `)}
-            </div>
-            ${spectator !== null && html`<button type="button" className="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
-            <a className="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">게임룸</a>
-          </div>
-        </div>
-        ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator.id} source=${spectator} epoch=${epoch} />`}
-      </section>
-
-      <div className="wka-h">
-        <h3>Browser Lane 클라이언트 & 온디맨드 탭</h3>
-        <${RefreshButton} onRefresh=${() => loadBrowserLane()} />
-      </div>
-
-      ${browserState.kind === 'loading' && html`<div className="dtable-absent">Browser Lane 상태 확인 중…</div>`}
-
-      ${browserState.kind === 'unattached_503' && html`
-        <div
-          className="wka-card"
-          data-testid="browser-lane-503"
-          role="status"
-          style=${{ borderColor: 'var(--warn-border)', background: 'var(--warn-soft)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
-        >
-          <div style=${{ fontWeight: 600, color: 'var(--warn-fg)' }}>
-            ⚠ Browser Lane 미연결 (HTTP 503)
-          </div>
-          <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-            ${browserState.reason}
-          </div>
-          <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-            <button type="button" className="btn-ghost" onClick=${() => void loadCatalog()}>왼쪽 카탈로그에서 애드온 Attach</button>
-            <${RefreshButton} label="다시 확인" onRefresh=${() => loadBrowserLane()} />
-          </div>
-        </div>
-      `}
-
-      ${browserState.kind === 'failed' && html`
-        <div className="ap-error" role="alert">Browser Lane 조회 실패: ${browserState.message}</div>
-      `}
-
-      ${browserState.kind === 'ready' && (() => {
-        const browserClients = browserState.data.clients
-        const inventoryIssues = browserState.data.inventoryIssues
-        return html`
-        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-          <div className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-            클라이언트 ${browserClients.length}개 · 인벤토리 ${browserState.data.inventoryComplete ? '완전' : '불완전'}
-          </div>
-
-          ${inventoryIssues.length > 0 && html`
-            <div className="ap-error sev-warn" role="alert">
-              ${inventoryIssues.map((iss, i) => html`
-                <div key=${i} className="mono" style=${{ fontSize: 'var(--fs-11)' }}>
-                  [${iss.kind}] ${iss.message ?? iss.instanceId ?? ''}
-                </div>
-              `)}
+          ${scopedAsks.otherCount > 0 && html`
+            <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
+              다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있어요.
             </div>
           `}
-
-          ${browserClients.length === 0
-            ? html`<div className="dtable-absent">연결된 브라우저 클라이언트가 없습니다.</div>`
-            : browserClients.map((client) => {
-                const tabs = tabsByClient[client.clientId]
-                return html`
-                  <article key=${client.clientId} className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
-                    <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                      <div>
-                        <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${client.browser} (${client.version})</div>
-                        <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                          ${client.clientId} · ${client.transport} ${client.space ? `· space:${client.space.name}` : ''}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        style=${{ minWidth: '116px' }}
-                        disabled=${readingClient === client.clientId}
-                        onClick=${() => void handleReadOpenTabs(client)}
-                      >
-                        ${readingClient === client.clientId ? '읽는 중…' : 'Open Tabs 읽기'}
-                      </button>
-                    </div>
-                    ${tabs && html`
-                      <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-1)' }}>
-                        ${tabs.length === 0
-                          ? html`<span className="dtable-absent" style=${{ fontSize: 'var(--fs-11)' }}>열린 탭 없음</span>`
-                          : tabs.slice(0, 8).map((t) => html`
-                              <div key=${t.id} style=${{ fontSize: 'var(--fs-11)', display: 'flex', gap: 'var(--sp-1)', minWidth: 0 }}>
-                                <span style=${{ color: t.active ? 'var(--ok-fg)' : 'var(--fg-3)' }}>${t.active ? '●' : '○'}</span>
-                                <span style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${t.title || t.url}</span>
-                              </div>
-                            `)}
-                      </div>
-                    `}
-                  </article>
-                `
-              })}
         </div>
-      `
-      })()}
+      `}
+
+      ${asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
+        <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
+          다른 모듈에 열린 Lane-Addon 질문 ${scopedAsks.otherCount}건이 있어요.
+        </div>
+      `}
+
+      ${showMachineStreamCard && html`
+        <section className="wka-card" aria-label="Machine 스트림" tabIndex=${-1} ref=${spectatorPanel}>
+          <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
+            <h3>Machine 스트림</h3>
+            <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+              <div role="group" aria-label="출력 소스" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+                ${scopedMachineSources.map((source) => html`
+                  <button key=${source.id} type="button" className="btn-ghost" aria-pressed=${spectator === source}
+                    onClick=${(event: ReactMouseEvent) => {
+                      if (spectator === null) spectatorOpener.current = event.currentTarget as HTMLButtonElement
+                      setSpectator(source)
+                    }}>${source.label}</button>
+                `)}
+              </div>
+              ${spectator !== null && html`<button type="button" className="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
+              <a className="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">게임룸</a>
+            </div>
+          </div>
+          ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator.id} source=${spectator} epoch=${epoch} />`}
+        </section>
+      `}
+
+      ${showBrowserLaneCard && html`
+        <div style=${{ display: 'contents' }} data-testid="browser-lane-section">
+        <div className="wka-h">
+          <h3>Browser Lane 클라이언트 & 온디맨드 탭</h3>
+          <${RefreshButton} onRefresh=${() => loadBrowserLane()} />
+        </div>
+
+        ${browserState.kind === 'loading' && html`<div className="dtable-absent">Browser Lane 상태 확인 중…</div>`}
+
+        ${browserState.kind === 'unattached_503' && html`
+          <div
+            className="wka-card"
+            data-testid="browser-lane-503"
+            role="status"
+            style=${{ borderColor: 'var(--warn-border)', background: 'var(--warn-soft)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
+          >
+            <div style=${{ fontWeight: 600, color: 'var(--warn-fg)' }}>
+              ⚠ Browser Lane 미연결 (HTTP 503)
+            </div>
+            <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
+              ${browserState.reason}
+            </div>
+            <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+              <button type="button" className="btn-ghost" onClick=${() => void loadCatalog()}>왼쪽 카탈로그에서 애드온 Attach</button>
+              <${RefreshButton} label="다시 확인" onRefresh=${() => loadBrowserLane()} />
+            </div>
+          </div>
+        `}
+
+        ${browserState.kind === 'failed' && html`
+          <div className="ap-error" role="alert">Browser Lane 조회 실패: ${browserState.message}</div>
+        `}
+
+        ${browserState.kind === 'ready' && (() => {
+          const browserClients = browserState.data.clients
+          const inventoryIssues = browserState.data.inventoryIssues
+          return html`
+          <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+            <div className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+              클라이언트 ${browserClients.length}개 · 인벤토리 ${browserState.data.inventoryComplete ? '완전' : '불완전'}
+            </div>
+
+            ${inventoryIssues.length > 0 && html`
+              <div className="ap-error sev-warn" role="alert">
+                ${inventoryIssues.map((iss, i) => html`
+                  <div key=${i} className="mono" style=${{ fontSize: 'var(--fs-11)' }}>
+                    [${iss.kind}] ${iss.message ?? iss.instanceId ?? ''}
+                  </div>
+                `)}
+              </div>
+            `}
+
+            ${browserClients.length === 0
+              ? html`<div className="dtable-absent">연결된 브라우저 클라이언트가 없습니다.</div>`
+              : browserClients.map((client) => {
+                  const tabs = tabsByClient[client.clientId]
+                  return html`
+                    <article key=${client.clientId} className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
+                      <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                        <div>
+                          <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${client.browser} (${client.version})</div>
+                          <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                            ${client.clientId} · ${client.transport} ${client.space ? `· space:${client.space.name}` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          style=${{ minWidth: '116px' }}
+                          disabled=${readingClient === client.clientId}
+                          onClick=${() => void handleReadOpenTabs(client)}
+                        >
+                          ${readingClient === client.clientId ? '읽는 중…' : 'Open Tabs 읽기'}
+                        </button>
+                      </div>
+                      ${tabs && html`
+                        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-1)' }}>
+                          ${tabs.length === 0
+                            ? html`<span className="dtable-absent" style=${{ fontSize: 'var(--fs-11)' }}>열린 탭 없음</span>`
+                            : tabs.slice(0, 8).map((t) => html`
+                                <div key=${t.id} style=${{ fontSize: 'var(--fs-11)', display: 'flex', gap: 'var(--sp-1)', minWidth: 0 }}>
+                                  <span style=${{ color: t.active ? 'var(--ok-fg)' : 'var(--fg-3)' }}>${t.active ? '●' : '○'}</span>
+                                  <span style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${t.title || t.url}</span>
+                                </div>
+                              `)}
+                        </div>
+                      `}
+                    </article>
+                  `
+                })}
+          </div>
+        `
+        })()}
+        </div>
+      `}
     </div>
   `
 

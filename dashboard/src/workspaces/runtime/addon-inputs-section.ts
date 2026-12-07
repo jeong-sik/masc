@@ -1,16 +1,27 @@
 /**
- * Runtime → Add-ons: the inputs of the picked module's declaration file, and the form that joins the module to
- * another module's output. It is drawn inside the declaration card, which reads the file and saves the edited
- * text; this section only says what to change.
+ * Runtime → Add-ons: the inputs of the picked module's declaration file, and the forms that join the module to
+ * another module's output or edit flat scalar `[[binding.sources]]` entries. Drawn inside the declaration card,
+ * which reads the file and saves the edited text; this section only says what to change.
  */
 
 import { html } from '../../lib/html'
 import { useId, useState, type SyntheticEvent } from 'react'
 import type { Result } from '../../lib/result'
 import {
-  candidateKey, candidateLabel, suggestedSourceId, type InputCandidate, type InputChange, type InputRow, type InputStanding,
+  candidateKey,
+  candidateLabel,
+  NON_LANE_SOURCE_KINDS,
+  parseNonNegativeInt,
+  sourceSpecFromEntry,
+  suggestedSourceId,
+  suggestedSourceIdForKind,
+  type InputCandidate,
+  type InputChange,
+  type InputRow,
+  type InputStanding,
+  type NonLaneSourceKind,
+  type SourceSpec,
 } from './addon-inputs'
-import type { RackInput } from './addon-rack'
 
 export interface AddonInputsSectionProps {
   /** null when the server's loader refuses the file: there is no reading of its inputs to show. */
@@ -29,17 +40,91 @@ const STANDING_NOTE: Readonly<Record<InputStanding, string | null>> = {
   worker_only: '파일에서 빠짐 · worker 에 아직 남음',
 }
 
-function reads(input: RackInput): string {
+interface SourceDraft {
+  readonly path: string
+  readonly runId: string
+  readonly installationId: string
+  readonly clientId: string
+  readonly tabId: string
+  readonly targetId: string
+  readonly environment: string
+  readonly requestId: string
+}
+
+const EMPTY_DRAFT: SourceDraft = {
+  path: '',
+  runId: '',
+  installationId: '',
+  clientId: '',
+  tabId: '',
+  targetId: '',
+  environment: '',
+  requestId: '',
+}
+
+function reads(row: InputRow): string {
+  const { input } = row
+  const spec = sourceSpecFromEntry(row.entry)
   switch (input.kind) {
     case 'lane_output':
       return `← ${input.installationId}${input.outputId === null ? ' · 출력 전체' : ` / ${input.outputId}`}`
     case 'browser_document':
-      return `← ${input.installationId} 의 문서`
+      return spec?.kind === 'browser_document'
+        ? `← ${input.installationId} 의 문서 (tab #${spec.tabId})`
+        : `← ${input.installationId} 의 문서`
     case 'snapshot_file':
+      return spec?.kind === 'snapshot_file' ? `snapshot_file · ${spec.path}` : input.kind
+    case 'fusion_run':
+      return spec?.kind === 'fusion_run' ? `fusion_run · ${spec.runId}` : input.kind
     case 'msx_capture':
     case 'dos_capture':
-    case 'fusion_run':
       return input.kind
+  }
+}
+
+function buildSourceSpec(kind: NonLaneSourceKind, draft: SourceDraft): { readonly spec: SourceSpec } | { readonly reason: string } {
+  switch (kind) {
+    case 'msx_capture':
+      return { spec: { kind: 'msx_capture' } }
+    case 'dos_capture':
+      return { spec: { kind: 'dos_capture' } }
+    case 'snapshot_file': {
+      const path = draft.path.trim()
+      if (path === '') return { reason: '스냅샷 파일 경로를 적어 주세요.' }
+      if (!path.startsWith('/')) return { reason: 'snapshot_file 경로는 / 로 시작하는 절대 경로여야 해요.' }
+      return { spec: { kind: 'snapshot_file', path } }
+    }
+    case 'fusion_run': {
+      const runId = draft.runId.trim()
+      if (runId === '') return { reason: 'Fusion run_id 를 적어 주세요.' }
+      return { spec: { kind: 'fusion_run', runId } }
+    }
+    case 'browser_document': {
+      const installationId = draft.installationId.trim()
+      const clientId = draft.clientId.trim()
+      const tabId = parseNonNegativeInt(draft.tabId)
+      const targetId = draft.targetId.trim()
+      const environment = draft.environment.trim()
+      const requestId = draft.requestId.trim()
+      if (installationId === '') return { reason: '브라우저 설치 id 를 적어 주세요.' }
+      if (clientId === '') return { reason: '브라우저 client_id (UUID) 를 적어 주세요.' }
+      if (tabId === null) return { reason: 'tab_id 는 0 이상의 정수여야 해요.' }
+      if (targetId === '') return { reason: 'target_id 를 적어 주세요.' }
+      if (environment === '') return { reason: 'environment 를 적어 주세요.' }
+      if (requestId === '') return { reason: 'request_id 를 적어 주세요.' }
+      return {
+        spec: {
+          kind: 'browser_document',
+          installationId,
+          lane: 'live',
+          clientId,
+          tabId,
+          targetId,
+          environment,
+          requestId,
+        },
+      }
+    }
   }
 }
 
@@ -51,7 +136,13 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
    * so it steps on when the file takes that id. The field always shows the id a press would send.
    */
   const [typedId, setTypedId] = useState<string | null>(null)
+  const [sourceEditorOpen, setSourceEditorOpen] = useState(false)
+  const [sourceKind, setSourceKind] = useState<NonLaneSourceKind>('snapshot_file')
+  const [typedSourceId, setTypedSourceId] = useState<string | null>(null)
+  const [draft, setDraft] = useState<SourceDraft>(EMPTY_DRAFT)
+  const [editHint, setEditHint] = useState<string | null>(null)
   const idListId = useId()
+  const sourceIdListId = useId()
   if (rows === null) {
     return html`
       <div className="dtable-absent" data-testid="addon-inputs-unread">
@@ -75,13 +166,75 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
     ?? (heldByAnotherKind ? '그 id 는 다른 종류의 입력이 쓰고 있어요.'
       : candidate !== null && sourceId === '' ? '입력 id 를 적어 주세요.'
       : undefined)
-  const change = (asked: InputChange) => {
+
+  const shownSourceId = typedSourceId ?? suggestedSourceIdForKind(sourceKind, taken)
+  const trimmedSourceId = shownSourceId.trim()
+  const heldSource = inFile.find((row) => row.input.sourceId === trimmedSourceId) ?? null
+  const heldByAnotherSourceKind = heldSource !== null && heldSource.input.kind !== sourceKind
+  const built = buildSourceSpec(sourceKind, draft)
+  const sourceReady = trimmedSourceId !== '' && !heldByAnotherSourceKind && 'spec' in built
+  const sourceBlocked = locked
+    ?? (heldByAnotherSourceKind ? '그 id 는 다른 종류의 입력이 쓰고 있어요.'
+      : trimmedSourceId === '' ? '소스 id 를 적어 주세요.'
+      : 'reason' in built ? built.reason
+      : undefined)
+
+  const change = (asked: InputChange, resetSourceForm = false) => {
     void onChange(asked).then((saved) => {
       if (!saved || asked.kind === 'remove_source') return
-      setChosen('')
-      setTypedId(null)
+      if (resetSourceForm) {
+        setTypedSourceId(null)
+        setDraft(EMPTY_DRAFT)
+        setEditHint(null)
+      } else {
+        setChosen('')
+        setTypedId(null)
+      }
     })
   }
+
+  const startEditRow = (row: InputRow) => {
+    if (row.input.kind === 'lane_output') return
+    const spec = sourceSpecFromEntry(row.entry)
+    setSourceKind(row.input.kind)
+    setTypedSourceId(row.input.sourceId)
+    setSourceEditorOpen(true)
+    if (spec === null || spec.kind === 'lane_output') {
+      setDraft(EMPTY_DRAFT)
+      setEditHint('이 항목의 필드를 읽지 못했어요. 「열기」로 원문을 고쳐 주세요.')
+      return
+    }
+    setEditHint(null)
+    switch (spec.kind) {
+      case 'snapshot_file':
+        setDraft({ ...EMPTY_DRAFT, path: spec.path })
+        break
+      case 'fusion_run':
+        setDraft({ ...EMPTY_DRAFT, runId: spec.runId })
+        break
+      case 'browser_document':
+        setDraft({
+          ...EMPTY_DRAFT,
+          installationId: spec.installationId,
+          clientId: spec.clientId,
+          tabId: String(spec.tabId),
+          targetId: spec.targetId,
+          environment: spec.environment,
+          requestId: spec.requestId,
+        })
+        break
+      case 'msx_capture':
+      case 'dos_capture':
+        setDraft(EMPTY_DRAFT)
+        break
+    }
+  }
+
+  const updateDraft = (patch: Partial<SourceDraft>) => {
+    setEditHint(null)
+    setDraft((prev) => ({ ...prev, ...patch }))
+  }
+
   return html`
     <div className="rack-inputs" role="group" aria-label="입력" data-testid="addon-inputs">
       <span className="rack-inputs-title">입력</span>
@@ -90,9 +243,14 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
         ${rows.value.map((row) => html`
           <li key=${`${row.standing}:${row.input.sourceId}`} data-standing=${row.standing} data-source-id=${row.input.sourceId}>
             <span className="mono">${row.input.sourceId}</span>
-            <span>${reads(row.input)}</span>
+            <span>${reads(row)}</span>
             ${STANDING_NOTE[row.standing] !== null && html`<span className="rack-inputs-note">${STANDING_NOTE[row.standing]}</span>`}
-            ${row.standing !== 'worker_only' && row.input.kind === 'lane_output' && html`
+            ${row.standing !== 'worker_only' && row.input.kind !== 'lane_output' && html`
+              <button type="button" className="btn-ghost" data-testid="addon-source-edit" aria-label=${`${row.input.sourceId} 편집`}
+                disabled=${locked !== null} title=${locked ?? undefined}
+                onClick=${() => startEditRow(row)}>편집</button>
+            `}
+            ${row.standing !== 'worker_only' && html`
               <button type="button" className="btn-ghost" data-testid="addon-input-remove" aria-label=${`${row.input.sourceId} 빼기`}
                 disabled=${locked !== null} title=${locked ?? undefined}
                 onClick=${() => change({ kind: 'remove_source', sourceId: row.input.sourceId, shown: row.entry })}>빼기</button>
@@ -129,6 +287,75 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
               }}>${held === null ? '잇기' : '선 옮기기'}</button>
           </span>
         `}
+      <details open=${sourceEditorOpen} data-testid="addon-source-editor"
+        onToggle=${(event: SyntheticEvent) => setSourceEditorOpen((event.currentTarget as HTMLDetailsElement).open)}>
+        <summary style=${{ cursor: 'pointer', color: 'var(--fg-2)' }}>다른 입력 소스 추가 · 바꾸기</summary>
+        <div className="rack-inputs-join" style=${{ marginTop: 'var(--sp-1)' }}>
+          <select aria-label="소스 종류" value=${sourceKind} disabled=${locked !== null}
+            onChange=${(event: SyntheticEvent) => {
+              const nextKind = (event.currentTarget as HTMLSelectElement).value as NonLaneSourceKind
+              setSourceKind(nextKind)
+              setEditHint(null)
+              if (typedSourceId !== null && typedSourceId.trim() === '') setTypedSourceId(null)
+            }}>
+            ${NON_LANE_SOURCE_KINDS.map((kind) => html`<option key=${kind} value=${kind}>${kind}</option>`)}
+          </select>
+          <input type="text" list=${sourceIdListId} value=${shownSourceId} placeholder="소스 id" aria-label="소스 id"
+            disabled=${locked !== null}
+            onInput=${(event: SyntheticEvent) => setTypedSourceId((event.currentTarget as HTMLInputElement).value)} />
+          <datalist id=${sourceIdListId}>
+            ${inFile.filter((row) => row.input.kind === sourceKind).map((row) => html`<option key=${row.input.sourceId} value=${row.input.sourceId}></option>`)}
+          </datalist>
+          ${sourceKind === 'snapshot_file' && html`
+            <input type="text" value=${draft.path} placeholder="/abs/path/snapshot.json" aria-label="스냅샷 경로"
+              disabled=${locked !== null}
+              onInput=${(event: SyntheticEvent) => updateDraft({ path: (event.currentTarget as HTMLInputElement).value })} />
+          `}
+          ${sourceKind === 'fusion_run' && html`
+            <input type="text" value=${draft.runId} placeholder="run_id" aria-label="Fusion run_id"
+              disabled=${locked !== null}
+              onInput=${(event: SyntheticEvent) => updateDraft({ runId: (event.currentTarget as HTMLInputElement).value })} />
+          `}
+          ${sourceKind === 'browser_document' && html`
+            <input type="text" value=${draft.installationId} placeholder="installation_id" aria-label="브라우저 설치 id"
+              disabled=${locked !== null}
+              onInput=${(event: SyntheticEvent) => updateDraft({ installationId: (event.currentTarget as HTMLInputElement).value })} />
+            <input type="text" value=${draft.clientId} placeholder="client_id (UUID)" aria-label="브라우저 client_id"
+              disabled=${locked !== null}
+              onInput=${(event: SyntheticEvent) => updateDraft({ clientId: (event.currentTarget as HTMLInputElement).value })} />
+            <input type="text" inputMode="numeric" value=${draft.tabId} placeholder="tab_id" aria-label="브라우저 tab_id"
+              disabled=${locked !== null}
+              onInput=${(event: SyntheticEvent) => updateDraft({ tabId: (event.currentTarget as HTMLInputElement).value })} />
+            <input type="text" value=${draft.targetId} placeholder="target_id" aria-label="브라우저 target_id"
+              disabled=${locked !== null}
+              onInput=${(event: SyntheticEvent) => updateDraft({ targetId: (event.currentTarget as HTMLInputElement).value })} />
+            <input type="text" value=${draft.environment} placeholder="environment" aria-label="브라우저 environment"
+              disabled=${locked !== null}
+              onInput=${(event: SyntheticEvent) => updateDraft({ environment: (event.currentTarget as HTMLInputElement).value })} />
+            <input type="text" value=${draft.requestId} placeholder="request_id" aria-label="브라우저 request_id"
+              disabled=${locked !== null}
+              onInput=${(event: SyntheticEvent) => updateDraft({ requestId: (event.currentTarget as HTMLInputElement).value })} />
+            <span className="rack-inputs-note mono">lane=live</span>
+          `}
+          ${(sourceKind === 'msx_capture' || sourceKind === 'dos_capture') && html`
+            <span className="rack-inputs-note">추가 필드 없음</span>
+          `}
+          <button type="button" className="btn-ghost" data-testid="addon-source-submit"
+            disabled=${locked !== null || !sourceReady} title=${sourceBlocked}
+            onClick=${() => {
+              if (!('spec' in built)) return
+              change(
+                heldSource === null
+                  ? { kind: 'add_source', sourceId: trimmedSourceId, source: built.spec }
+                  : { kind: 'replace_source', sourceId: trimmedSourceId, source: built.spec, shown: heldSource.entry },
+                true,
+              )
+            }}>${heldSource === null ? '소스 추가' : '소스 바꾸기'}</button>
+        </div>
+        ${editHint !== null && html`
+          <div className="rack-inputs-note" data-testid="addon-source-edit-hint">${editHint}</div>
+        `}
+      </details>
     </div>
   `
 }

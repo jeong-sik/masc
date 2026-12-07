@@ -2821,7 +2821,8 @@ describe('workspaces/runtime', () => {
   it('does not touch an input another writer put under the id the admin was shown', async () => {
     const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
     const { rows, joinButton, choose, typeId, edits, saves, writeElsewhere, removes, alert } = await mountInputs([scores])
-    // The id now names a screen capture, which this form neither takes out nor turns into a wire.
+    // The id now names a screen capture, so the stale lane_output removal is refused by CAS;
+    // once reloaded, 빼기 is offered on the file-backed entry while wire-join overwrite stays blocked.
     writeElsewhere([{ source_id: 'scores', kind: 'msx_capture' }])
     await act(() => removes()[0]!.click())
     await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 입력 scores 를 고치지 않았어요'))
@@ -2829,7 +2830,7 @@ describe('workspaces/runtime', () => {
     expect(saves).toEqual([])
     // What is shown is the file as it is now.
     await vi.waitFor(() => expect(rows()).toEqual(['scores:file_only']))
-    expect(removes()).toHaveLength(0)
+    expect(removes()).toHaveLength(1)
     await choose('producer / runs')
     await typeId('scores')
     expect(joinButton().disabled).toBe(true)
@@ -3000,10 +3001,10 @@ describe('workspaces/runtime', () => {
     expect(card().querySelector('[data-testid="addon-input-join"]')).toBeNull()
   })
 
-  it('leaves an input that is not a wire between modules alone, and does not turn it into one', async () => {
+  it('offers remove on a non-wire file input while refusing to turn it into a module wire', async () => {
     const { card, rows, joinButton, choose, typeId } = await mountInputs([{ source_id: 'screen', kind: 'msx_capture' }])
     expect(rows()).toEqual(['screen:file_only'])
-    expect(card().querySelector('[data-testid="addon-input-remove"]')).toBeNull()
+    expect(card().querySelector('[data-testid="addon-input-remove"]')).not.toBeNull()
     await choose('producer / runs')
     await typeId('screen')
     expect(joinButton().disabled).toBe(true)

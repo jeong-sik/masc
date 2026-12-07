@@ -90,6 +90,7 @@
 - `masc browser-lane-setup --mode ego` writes only the `command` of `[browser.live.ego]` and prints the declared Space. The `masc-keepers` default name, the `--ego-space` flag and the setup-time check of ego lite's task space listing are removed (#57657).
 - A Space declared by `operator_space_id` is not opened while the operator owns it; the Keeper's take_over claims it. A Space declared by `name` and `profile` or by `agent_space_id` that the operator owns is refused instead of claimed, and a number-declared Space is not opened when ego's task space listing cannot be read. A Space declared by `name` and `profile` is refused when it already lives in another Profile (#57657).
 - A step refused because the operator holds the ego task space now also names `open_space` as the way to continue in another space (#57714).
+- The pull request reader no longer names a Keeper. `GET /api/v1/repositories/pulls` reports `reader.state` as `not_declared`, `declaration_invalid` (with `reason`), `token_unreadable` (with `error`, the credential file check that failed) or `ready`; `keeper_missing`, `token_unavailable` and the `keeper` field are gone. Dashboard Repos and the TUI Infra screen show the failed check (#57727).
 
 ### Removed
 
@@ -114,6 +115,8 @@
 - Zero-caller internal `.mli`/`.ml` exports and cascading dead helpers across 11 backend module pairs in `lib/server/`, `lib/dashboard/`, `lib/notify`, `lib/published_artifact_store`, and `packages/agent_core/lib/` (`dashboard_gate_http_json`, `dashboard_goals_tree_http_json`, `dashboard_transport_health_http_json`, `server_state_error_json`, `serve_stored`/`stored_query`, `not_initialized_response`/`is_dashboard_bootstrap_path`, `keeper_tail_lines_or_empty`, `escape_applescript`, `register_agent_emoji`/constant `agent_emoji_table`, `latest_revisions`, `with_latest_locked`, `memo_encoded_bytes`, `is_non_overflow_http_refusal_status`, and unused `capability_vocab` `*_values` lists) (#57745).
 - Unused zero-caller TypeScript exports, constants, error classes, types, and cascading private helpers/imports across 31 files under `dashboard/src/`, narrowing `BearerTokenValidation` to file-private and updating two stale TUI crosswalk rows in `dashboard/design-system/SPEC.md` (#57747).
 - Zero-caller non-PPX internal `.mli`/`.ml` exports and cascading dead helpers/types across 16 backend module pairs under `lib/` (`Lane_addon_tool_request_owner` unused `verified_body`/`scope_observation` subsystem, `Lane_addon_exact`, `Lane_addon_sources`, `Typesafeai_client` unused `on_destination_recovered`/`recovery_listeners` fan-out, `Voice_wizard`, `Json_decode_fields`, `World_memory_store`, `Workspace_memory_briefing`, `Discord_rest_client`, `Repo_manager_types`, `Skill_catalog_snapshot`, `Tool_result`, `Authz_boot_mode_read`, `Json_util`, `Scheduler_lag`, `Durable_file_identity`) (#57749).
+- `[voice.gate] exempt_agents` and the `exempt_agents` field of the voice setup `gate` object. `[voice.gate] always_allow` exempts every agent; one Keeper is exempted by its own `voice_always_allow` (#57729).
+- `[board] moderators` and the moderator entry the shipped `runtime.toml` carried. A Board post is closed and reopened by its author alone; any other caller is refused as not its author. No setting names another agent for the job, and no operator close path exists. A `[board]` table left in a workspace `runtime.toml` is not read, and `board` is no longer a reserved provider id (#57732).
 
 ### Fixed
 
@@ -213,6 +216,8 @@
   release, the alert ends with `the receipt's candidate walk is unreadable
   (runtime.lane_evidence)` until the Keeper's next turn writes a new receipt.
   It names the receipt's older shape, not damaged data (#57739).
+- The server reads GitHub (the open pull request overview, `github_pulls` Lane Add-on reads and scheduled CI run reads) with its own token file, named by `[repositories] github_token_file = "<absolute path>"` in `runtime.toml`. `[repositories] pr_reader` is removed: a `runtime.toml` that still has it is refused as an unknown key and the server reads no pull requests until the line is deleted; the server itself still starts. Put the token on one line in a file the server's user owns with mode `0600`. A classic token needs the `repo` scope when any registered repository is private, `public_repo` otherwise. A fine-grained token has no Checks permission and GitHub does not support the Checks API with it, so check run states may not be read. Add `github_token_file` together with the new build: the previous build refuses it as an unknown key (#57727).
+- `[voice.gate] exempt_agents` is removed. A voice config that still has it is refused naming `gate.exempt_agents`, and voice speak, transcribe and the voice checks refuse until the line is deleted. The previous build reads a gate without the key as no exemptions, so it can be deleted before the upgrade. A Keeper that should keep skipping the Gate sets `voice_always_allow = true` in its own Keeper settings (#57729).
 
 ### Fresh state required
 

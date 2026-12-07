@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  approvalContinuationLabel,
-  approvalOriginSummary,
   normalizeKeeperApprovalContinuationChannel as channel,
   normalizeKeeperApprovalOrigin as origin,
 } from './keeper-approval-origin'
@@ -16,9 +14,6 @@ describe('approval origin wire contract', () => {
     expect(origin(admitted)).toEqual(admitted)
     const unavailable = { source: { kind: 'no_admitted_source' }, turn_ref: null }
     expect(origin(unavailable)).toEqual(unavailable)
-    expect(approvalOriginSummary(origin(direct)!)).toBe('직접 요청 · operation-1')
-    expect(approvalOriginSummary(origin(admitted)!)).toBe('접수된 입력 1건 · Board board-1')
-    expect(approvalOriginSummary(origin(unavailable)!)).toBe('요청 출처 확인 불가')
   })
 
   it.each([
@@ -49,24 +44,22 @@ describe('approval origin wire contract', () => {
     expect(origin({ ...admitted, source: { kind: 'admitted_sources', sources } })).toBeNull()
   })
 
-  it('describes admitted input without inventing a Board source', () => {
-    const value = origin({ ...admitted, source: { kind: 'admitted_sources', sources: [{ ...source, board_post_id: null }] } })!
-    expect(approvalOriginSummary(value)).toBe('접수된 입력 1건')
+  it('preserves admitted input without a Board source', () => {
+    const value = origin({ ...admitted, source: { kind: 'admitted_sources', sources: [{ ...source, board_post_id: null }] } })
+    expect(value?.source.kind).toBe('admitted_sources')
   })
 })
 
 describe('approval continuation wire contract', () => {
   it.each([
-    [{ kind: 'dashboard', thread_id: 'dashboard-thread' }, 'Dashboard · dashboard-thread'],
-    [{ kind: 'discord', guild_id: 'guild', channel_id: 'channel', parent_channel_id: 'parent', thread_id: 'thread', reply_to_message_id: 'message', user_id: 'user' }, 'Discord · channel / thread'],
-    [{ kind: 'slack', team_id: 'team', channel_id: 'channel', thread_ts: '123.456', user_id: 'user' }, 'Slack · channel / 123.456'],
-    [{ kind: 'imessage', chat_identifier: 'conversation', chat_guid: 'guid', user_id: 'user' }, 'iMessage · conversation'],
-    [{ kind: 'keeper', keeper_name: 'keeper-a' }, 'Keeper · keeper-a'],
-    [{ kind: 'unrouted', reason: 'no admitted reply route' }, '응답 경로 확인 불가 · no admitted reply route'],
-  ])('preserves actual route fields: %j', (raw, label) => {
-    const parsed = channel(raw)
-    expect(parsed).toEqual(raw)
-    expect(approvalContinuationLabel(parsed!)).toBe(label)
+    { kind: 'dashboard', thread_id: 'dashboard-thread' },
+    { kind: 'discord', guild_id: 'guild', channel_id: 'channel', parent_channel_id: 'parent', thread_id: 'thread', reply_to_message_id: 'message', user_id: 'user' },
+    { kind: 'slack', team_id: 'team', channel_id: 'channel', thread_ts: '123.456', user_id: 'user' },
+    { kind: 'imessage', chat_identifier: 'conversation', chat_guid: 'guid', user_id: 'user' },
+    { kind: 'keeper', keeper_name: 'keeper-a' },
+    { kind: 'unrouted', reason: 'no admitted reply route' },
+  ])('preserves actual route fields: %j', raw => {
+    expect(channel(raw)).toEqual(raw)
   })
 
   it.each([

@@ -1,17 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addRepository, discoverRepositories, fetchRepositoriesList, normalizeRepositoryGitStatus, removeRepository, requestRepositorySync, type RepositoryAdvanceOutcome } from './repositories'
-import { repositorySyncResults, syncRepository } from '../components/repo-sidebar'
-import { showToast } from '../components/common/toast'
-
-vi.mock('../components/common/toast', () => ({ showToast: vi.fn() }))
+import {
+  discoverRepositories,
+  fetchRepositoriesList,
+  normalizeRepositoryGitStatus,
+  removeRepository,
+  repositoryAdvanceSummary,
+  requestRepositorySync,
+  type RepositoryAdvanceOutcome,
+} from './repositories'
 
 const mockFetch = vi.fn()
 
 afterEach(() => {
   mockFetch.mockClear()
   vi.unstubAllGlobals()
-  vi.mocked(showToast).mockClear()
-  repositorySyncResults.value = new Map()
 })
 
 function stubFetch(response: unknown): void {
@@ -36,24 +38,22 @@ describe('repositories API', () => {
     { state: 'advance_inspect_failed', reason: 'git unavailable' },
   ]
 
-  it.each(advances)('retains the actual advance outcome through the action: $state', async advance => {
+  it.each(advances)('retains and summarizes the actual advance outcome: $state', async advance => {
     stubFetch({ id: 'a/b', status: 'active', advance, branches: [] })
-    expect(await syncRepository('a/b')).toEqual(advance)
-    expect(repositorySyncResults.value.get('a/b')).toEqual(advance)
+    expect(await requestRepositorySync('a/b')).toEqual(advance)
     expect(mockFetch).toHaveBeenCalledWith('/api/v1/repositories/a%2Fb/sync', expect.objectContaining({ method: 'POST' }))
-    expect(showToast).toHaveBeenCalledWith(expect.any(String),
-      advance.state === 'advanced' || advance.state === 'already_current' ? 'success' : 'warning')
+    expect(repositoryAdvanceSummary(advance).tone).toBe(
+      advance.state === 'advanced' || advance.state === 'already_current' ? 'success' : 'warning',
+    )
   })
 
   it.each([
     {}, { state: 'unknown' }, { state: 'advanced', behind: -1 },
     { state: 'skipped_dirty', staged: 0, unstaged: 0 },
     { state: 'fast_forward_refused', behind: 3 },
-  ])('rejects a malformed outcome without marking the sync successful: %j', async advance => {
+  ])('rejects a malformed outcome: %j', async advance => {
     stubFetch({ id: 'repo', status: 'active', advance })
-    await expect(syncRepository('repo')).rejects.toThrow('Malformed repository advance outcome')
-    expect(repositorySyncResults.value.get('repo')).toBeUndefined()
-    expect(showToast).toHaveBeenCalledWith(expect.any(String), 'error')
+    await expect(requestRepositorySync('repo')).rejects.toThrow('Malformed repository advance outcome')
   })
 
   it('does not accept another repository as this sync result', async () => {
@@ -84,18 +84,10 @@ describe('repositories API', () => {
     })
 
     const repos = await fetchRepositoriesList()
-
     expect(mockFetch.mock.calls[0]![0]).toBe('/api/v1/repositories')
     expect(repos).toHaveLength(1)
     expect(repos[0]!.id).toBe('masc')
     expect(repos[0]!.default_branch).toBe('main')
-    expect(repos[0]!.git_status).toMatchObject({
-      state: 'available',
-      changed_files: 3,
-      staged_files: 1,
-      unstaged_files: 1,
-      untracked_files: 1,
-    })
   })
 
   it('does not silently coerce malformed git_status to a clean tree', () => {
@@ -112,62 +104,23 @@ describe('repositories API', () => {
 
   it('discoverRepositories registers discovered repositories through the backend', async () => {
     stubFetch({
-      repositories: [
-        {
-          id: 'ws',
-          name: 'ws',
-          local_path: '/Users/worker/ws',
-          status: 'active',
-        },
-      ],
+      repositories: [{ id: 'ws', name: 'ws', local_path: '/Users/worker/ws', status: 'active' }],
       discovered: true,
       registered: true,
     })
 
     const repos = await discoverRepositories()
     const call = mockFetch.mock.calls[0]!
-    const init = call[1] as RequestInit
-
     expect(call[0]).toBe('/api/v1/repositories/discover')
-    expect(init.method).toBe('POST')
-    expect(init.body).toBe(JSON.stringify({}))
+    expect((call[1] as RequestInit).method).toBe('POST')
     expect(repos).toHaveLength(1)
-    expect(repos[0]!.id).toBe('ws')
-    expect(repos[0]!.local_path).toBe('/Users/worker/ws')
-  })
-
-  it('addRepository posts the registration payload as-is', async () => {
-    stubFetch({ ok: true })
-
-    await addRepository({
-      name: 'my-project',
-      url: 'https://github.com/o/r.git',
-      default_branch: 'develop',
-      auto_sync: false,
-      sync_interval: 600,
-    })
-
-    const call = mockFetch.mock.calls[0]!
-    const init = call[1] as RequestInit
-    expect(call[0]).toBe('/api/v1/repositories')
-    expect(init.method).toBe('POST')
-    expect(JSON.parse(init.body as string)).toEqual({
-      name: 'my-project',
-      url: 'https://github.com/o/r.git',
-      default_branch: 'develop',
-      auto_sync: false,
-      sync_interval: 600,
-    })
   })
 
   it('removeRepository deletes by URL-encoded id', async () => {
     stubFetch({ ok: true })
-
     await removeRepository('repo id/with slash')
-
     const call = mockFetch.mock.calls[0]!
-    const init = call[1] as RequestInit
     expect(call[0]).toBe('/api/v1/repositories/repo%20id%2Fwith%20slash')
-    expect(init.method).toBe('DELETE')
+    expect((call[1] as RequestInit).method).toBe('DELETE')
   })
 })

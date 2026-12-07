@@ -11,7 +11,6 @@ export {
   AudioAttachmentCard,
   DocumentAttachmentCard,
   MidiAttachmentCard,
-  TtsAudioClipCard,
   VideoAttachmentCard,
   YoutubeEmbedCard,
   buildYoutubeEmbedUrl,
@@ -20,7 +19,6 @@ export {
   type AudioAttachmentCardProps,
   type DocumentAttachmentCardProps,
   type MidiAttachmentCardProps,
-  type TtsAudioClipCardProps,
   type VideoAttachmentCardProps,
   type YoutubeEmbedCardProps,
 } from './attachment-cards'

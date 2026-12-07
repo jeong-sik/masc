@@ -259,9 +259,6 @@
   background: var(--bg-2);
 }
 
-.kn-surface-alt {
-  background: var(--bg-1);
-}
 
 .kn-conflict-box {
   border-color: var(--err-border);

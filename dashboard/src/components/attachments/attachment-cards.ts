@@ -6,8 +6,6 @@
  * - `<AudioAttachmentCard>`: authenticated blob + Web Audio `<AudioWaveform>`
  *   peak scrubber (with abort, size, and duration guards), duration readout,
  *   Download, Copy ID, and retry.
- * - `<TtsAudioClipCard>`: inline playback for TTS voice clips with explicit
- *   expired-clip state.
  * - `<VideoAttachmentCard>`: authenticated `<video controls playsInline>` with
  *   best-effort `?max_px=640&format=png` poster, duration + natural dims,
  *   playback rate toggle (`1x | 1.25x | 1.5x | 2x`), unified `<MediaLightbox>`,
@@ -425,36 +423,6 @@ export function AudioAttachmentCard({
           duration=${durationSec ?? 0}
         />
       `}
-    </div>
-  `
-}
-
-export interface TtsAudioClipCardProps {
-  readonly audioUrl?: string | null
-  readonly mime?: string
-  readonly label?: string
-  readonly expired?: boolean
-}
-
-export function TtsAudioClipCard({
-  audioUrl,
-  mime = 'audio/mpeg',
-  label = '음성 응답',
-  expired = false,
-}: TtsAudioClipCardProps) {
-  const badge = audioFormatBadge(mime)
-  return html`
-    <div class="att-card att-audio-card att-tts-card" data-testid="tts-audio-clip-card">
-      <div class="att-card-head">
-        <span class="att-audio-badge mono">TTS · ${badge}</span>
-        <div class="att-card-info">
-          <div class="att-card-title">${label}</div>
-          <div class="att-card-meta mono">${expired ? '만료됨' : mime}</div>
-        </div>
-      </div>
-      ${expired || !audioUrl
-        ? html`<div class="att-card-meta" role="status">${expired ? '만료됨' : '오디오 경로가 없습니다.'}</div>`
-        : html`<audio class="att-audio-player" controls preload="none" src=${audioUrl} />`}
     </div>
   `
 }

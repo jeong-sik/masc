@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   idle, loading, loaded, failed,
-  isLoaded, isLoading, isFailed,
+  isLoading,
   getData, isAbortError, createAsyncResource, createManagedAsyncResource,
 } from './async-state'
 
@@ -13,22 +13,9 @@ describe('async-state constructors', () => {
   it('failed wraps message', () => { expect(failed('oops')).toEqual({ status: 'error', message: 'oops' }) })
 })
 
-describe('isLoaded', () => {
-  it('returns true for loaded', () => { expect(isLoaded(loaded('data'))).toBe(true) })
-  it('returns false for idle', () => { expect(isLoaded(idle)).toBe(false) })
-  it('returns false for loading', () => { expect(isLoaded(loading)).toBe(false) })
-  it('returns false for failed', () => { expect(isFailed(failed('err'))).toBe(true) })
-})
-
 describe('isLoading', () => {
   it('returns true for loading', () => { expect(isLoading(loading)).toBe(true) })
   it('returns false for loaded', () => { expect(isLoading(loaded(1))).toBe(false) })
-})
-
-describe('isFailed', () => {
-  it('returns true for failed', () => { expect(isFailed(failed('err'))).toBe(true) })
-  it('returns false for idle', () => { expect(isFailed(idle)).toBe(false) })
-  it('returns false for loaded', () => { expect(isFailed(loaded(1))).toBe(false) })
 })
 
 describe('getData', () => {

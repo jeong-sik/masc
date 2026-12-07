@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   normalizeBoardAttachments,
   asNullableIsoTimestamp,
-  normalizePendingConfirmation,
   normalizeKeeperApprovalQueueItem,
 } from './board'
 
@@ -52,45 +51,6 @@ describe('asNullableIsoTimestamp', () => {
 
   it('returns null for Infinity', () => {
     expect(asNullableIsoTimestamp(Infinity)).toBeNull()
-  })
-})
-
-// ================================================================
-// normalizePendingConfirmation (board)
-// ================================================================
-
-describe('normalizePendingConfirmation (board)', () => {
-  const pendingConfirmation = {
-    confirm_token: 'tok-1',
-    trace_id: 'trace-1',
-    actor: 'agent-1',
-    action_type: 'keeper_probe',
-    target_type: 'keeper',
-    target_id: 'janitor',
-    payload: {},
-    delegated_tool: 'masc_keeper_status',
-    created_at: '2026-04-17T12:00:00Z',
-    expires_at: null,
-  }
-
-  it('returns null for null', () => {
-    expect(normalizePendingConfirmation(null)).toBeNull()
-  })
-
-  it('returns null when confirm_token is missing', () => {
-    expect(normalizePendingConfirmation({ actor: 'a1' })).toBeNull()
-  })
-
-  it('extracts confirm_token', () => {
-    const result = normalizePendingConfirmation(pendingConfirmation)
-    expect(result!.confirm_token).toBe('tok-1')
-  })
-
-  it('extracts the complete item', () => {
-    const result = normalizePendingConfirmation(pendingConfirmation)
-    expect(result!.actor).toBe('agent-1')
-    expect(result!.target_id).toBe('janitor')
-    expect(result!.delegated_tool).toBe('masc_keeper_status')
   })
 })
 

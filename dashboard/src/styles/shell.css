@@ -550,11 +550,6 @@
   color: var(--info-fg);
 }
 
-.ap-popover-hint {
-  font-size: var(--fs-11);
-  color: var(--fg-3);
-  line-height: 1.4;
-}
 
 .ap-switcher-identity-row {
   display: flex;
@@ -573,20 +568,9 @@
   color: var(--fg-3);
 }
 
-.ap-switcher-oauth,
-.ap-switcher-bearer {
+.ap-switcher-oauth {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.ap-switcher-label {
-  font-size: var(--fs-11);
-  color: var(--fg-2);
-}
-
-.ap-switcher-bearer-row {
-  display: flex;
   gap: var(--sp-2);
 }
 
@@ -1320,14 +1304,6 @@
   min-width: 0;
 }
 
-.ap-qpeek-banner {
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
-  color: var(--fg-2);
-  font-size: var(--fs-12);
-}
 
 .ap-mini-kpis {
   display: grid;
@@ -1491,18 +1467,6 @@
   justify-content: flex-end;
 }
 
-.ap-inspect-json {
-  margin: 0;
-  padding: var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-0);
-  font-size: var(--fs-12);
-  overflow-x: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
 
 /* ── Workspaces, Placeholders, Gates & Unified /account Surface ── */
 .ap-workspace,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { decodeGoalResumePhase, goalLifecycleActions } from './goal-lifecycle'
+import { decodeGoalResumePhase } from './goal-lifecycle'
 
 describe('Goal suspension contract', () => {
   it.each(['paused', 'blocked'])('requires the full %s lifecycle', phase => {
@@ -13,9 +13,5 @@ describe('Goal suspension contract', () => {
   it('rejects targets on an unsuspended Goal', () => {
     expect(decodeGoalResumePhase('executing', undefined)).toBeNull()
     expect(() => decodeGoalResumePhase('completed', 'executing')).toThrow()
-  })
-  it('uses server availability and excludes verifier-only actions', () => {
-    expect(goalLifecycleActions(['resume', 'block', 'drop', 'reopen', 'record_proof_proven'])).toEqual(['resume', 'block', 'drop', 'reopen'])
-    expect(goalLifecycleActions([])).toEqual([])
   })
 })

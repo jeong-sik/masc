@@ -16,30 +16,6 @@ export function isOk<A, E>(result: Result<A, E>): result is { readonly ok: true;
   return result.ok
 }
 
-export function isErr<A, E>(result: Result<A, E>): result is { readonly ok: false; readonly error: E } {
-  return !result.ok
-}
-
-export function mapResult<A, B, E>(result: Result<A, E>, fn: (value: A) => B): Result<B, E> {
-  return result.ok ? ok(fn(result.value)) : result
-}
-
-export function mapError<A, E, F>(result: Result<A, E>, fn: (error: E) => F): Result<A, F> {
-  return result.ok ? result : err(fn(result.error))
-}
-
-export function unwrapResultError<A, E>(result: Result<A, E>): E {
-  if (!result.ok) return result.error
-  throw new Error('Expected Result error, got Ok')
-}
-
-export function flatMapResult<A, B, E, F>(
-  result: Result<A, E>,
-  fn: (value: A) => Result<B, F>,
-): Result<B, E | F> {
-  return result.ok ? fn(result.value) : result
-}
-
 export type Either<A, E> =
   | { readonly _tag: 'Right'; readonly right: A }
   | { readonly _tag: 'Left'; readonly left: E }
@@ -112,18 +88,4 @@ export namespace Option {
   export type Option<A> =
     | { readonly _tag: 'Some'; readonly value: A }
     | { readonly _tag: 'None' }
-}
-
-export function TaggedError<Tag extends string>(tag: Tag) {
-  return function <Props extends Record<string, unknown>>() {
-    return class TaggedErrorImpl extends Error {
-      readonly _tag: Tag = tag
-      constructor(props: Props) {
-        const msg = typeof props.message === 'string' ? props.message : tag
-        super(msg)
-        this.name = tag
-        Object.assign(this, props)
-      }
-    } as unknown as new (props: Props) => Error & { readonly _tag: Tag } & Readonly<Props>
-  }
 }

@@ -17,6 +17,33 @@ import { WorkflowsTab } from './workflows-tab'
 
 const AUTH_METHODS = { google: false, github: false, local_operator: true } as const
 
+function jsonGoal(id: string, title: string, phase: 'EXECUTING' | 'AWAITING_CONFIRMATION') {
+  return {
+    id: btoa(`Goal:${id}`),
+    goalId: id,
+    criterionRevision: `rev-${id}`,
+    title,
+    measure: { __typename: 'GoalDoneWhenMeasure', condition: '검증 통과' },
+    procedure: '리뷰',
+    dueDate: null,
+    priority: 1,
+    phase: { kind: phase, resumePhase: null },
+    lastReviewNote: null,
+    createdAt: '2026-12-07T00:00:00Z',
+    updatedAt: '2026-12-07T00:00:00Z',
+    criterionReview: { state: 'UNCHECKED', reason: null, detail: null },
+    verification: {
+      __typename: 'GoalVerificationRecord',
+      goalId: id,
+      completion: { __typename: 'GoalCompletionIdle', idle: true },
+    },
+  }
+}
+
+function planningResponse(planning: unknown): Response {
+  return jsonResponse({ data: { planning } })
+}
+
 function makeKeeper(name: string, over: Partial<KeeperRosterItem> = {}): KeeperRosterItem {
   return {
     name,
@@ -365,17 +392,10 @@ describe('WorkflowsTab DOM integration', () => {
         })
       }
 
-      if (url.startsWith('/api/v1/dashboard/planning')) {
-        return jsonResponse({
-          goals: [{
-            id: 'g-1',
-            title: '문서 검증 완료',
-            phase: 'awaiting_confirmation',
-            priority: 1,
-            measure: { kind: 'boolean', label: '검증 통과' },
-            procedure: '리뷰',
-          }],
-          tasks: [],
+      if (url.startsWith('/graphql')) {
+        return planningResponse({
+          __typename: 'PlanningSnapshot',
+          goals: [jsonGoal('g-1', '문서 검증 완료', 'AWAITING_CONFIRMATION')],
         })
       }
 
@@ -497,7 +517,7 @@ describe('WorkflowsTab DOM integration', () => {
           coverage: [],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [] })
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
       if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({
@@ -553,7 +573,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(snap.idleKeepers.map((k) => k.name)).toEqual(['done-only'])
   })
 
-  it('surfaces a strict parse alert when /api/v1/dashboard/planning returns a malformed payload', async () => {
+  it('surfaces the goal store reason when planning reports the store unavailable', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/api/v1/lane-addons') {
@@ -562,7 +582,16 @@ describe('WorkflowsTab DOM integration', () => {
       if (url === SUBSCRIPTIONS_PATH) {
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: null, subscriptions: [], reader_states: [] })
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ ok: false, reason: 'ledger unavailable' })
+      if (url.startsWith('/graphql')) {
+        return planningResponse({
+          __typename: 'GoalStoreUnavailable',
+          reason: 'UNREADABLE',
+          field: null,
+          file: 'goals.json',
+          mirror: { status: 'MIRROR_ABSENT', goalCount: null },
+          resetStep: 'RESTORE_PERMISSION',
+        })
+      }
       if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
@@ -576,7 +605,8 @@ describe('WorkflowsTab DOM integration', () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => {
-      expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('ledger unavailable')
+      expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('Goal 목록:')
+      expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('goals.json')
     })
   })
 })

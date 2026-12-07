@@ -4,7 +4,6 @@ module Http = Http_server_eio
 module Current = Keeper_memory_os_current
 module Types = Keeper_memory_os_types
 
-let permission = Masc_domain.CanAdmin
 let prefix = Server_dashboard_http_keeper_api_types.keeper_api_prefix
 
 let route path =

@@ -294,7 +294,7 @@ let acp_argv ?(skip_permissions = false) driver posture =
       dangerously_skip_permissions = skip_permissions
     }
     ~temp_gemini_dir:None
-    ~muse_plugin_capabilities:[]
+    ~muse_extensions:Runtime_muse_operator_extensions.empty
 ;;
 
 let acp_env driver posture =

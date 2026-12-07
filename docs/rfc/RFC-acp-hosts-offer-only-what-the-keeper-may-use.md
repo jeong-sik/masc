@@ -3,7 +3,7 @@ rfc: "acp-hosts-offer-only-what-the-keeper-may-use"
 title: "MASC 가 띄운 ACP 호스트는 Keeper 가 쓸 수 있는 것만 싣는다"
 status: Draft
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-07
 author: claude
 supersedes: []
 superseded_by: null
@@ -63,6 +63,7 @@ TUI 도구 행에 오류가 두 가지로 쌓인다. Muse Keeper 에는 `omm:` �
 - hook, reminder, MCP server 를 가리지 않고 끈다. 운영자 플러그인이 Keeper 세션에 들어갈 이유가 없다.
 - `start` 를 부르는 곳(Keeper, 검증자, fusion, probe)이 모두 이 규칙을 따른다.
 - 플러그인의 skill 과 command 는 runtime capability 가 아니라서 이 결정 밖이다. 모델이 skill 도구를 받는지는 `run.toolset` 이 정한다.
+  - 그 뒤 #54680 에서 설치된 플러그인의 skill 과 운영자 개인 skill 도 끄기로 했다. `inspect` 출력의 skill id 와 `muse skills list --source user --json` 의 경로를 `-c skills.activation.plugin`·`-c skills.activation.user` 로 넘긴다. command 는 여전히 이 결정 밖이다.
 - 운영자의 `settings.json` 과 플러그인 켜짐 상태는 건드리지 않는다. 운영자가 직접 여는 Muse 세션은 그대로다.
 
 ### D2. Kimi `none` 호스트는 작업 폴더의 profile 로 MASC 도구만 내놓는다
@@ -135,4 +136,4 @@ TUI 도구 행에 오류가 두 가지로 쌓인다. Muse Keeper 에는 `omm:` �
 ## 6. 남은 것
 
 - Kimi `read`·`full`: 허용 목록을 넘길 길이 작업 폴더 profile 밖에 없다. 운영 Keeper 31개 중 native 수준을 적은 파일은 없다(11-26). 별도 이슈로 둔다.
-- Muse 플러그인의 skill·command 가 Keeper 세션에 보이는지는 재지 않았다.
+- Muse 플러그인의 skill 은 #54680 에서 쟀다(echo provider, 실행의 skill 목록). command 가 Keeper 세션에 보이는지는 재지 않았다.

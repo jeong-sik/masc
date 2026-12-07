@@ -1,5 +1,13 @@
 let ( let* ) = Result.bind
 
+type t =
+  { runtime_capability_ids : string list
+  ; plugin_skill_ids : string list
+  ; user_skill_paths : string list
+  }
+
+let empty = { runtime_capability_ids = []; plugin_skill_ids = []; user_skill_paths = [] }
+
 type failure =
   | Did_not_start of Process_eio.spawn_refusal
   | Command_failed of string
@@ -63,6 +71,12 @@ let non_empty_string = function
   | None -> None
 ;;
 
+let string_field name json =
+  match field name json with
+  | Some (`String text) -> Some text
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None -> None
+;;
+
 let has_control_or_whitespace text =
   String.exists
     (fun c ->
@@ -115,6 +129,38 @@ let capability_ids_of_inspect text =
        | Some id when not (is_valid_capability_id id) -> Error "has invalid capability stable_id"
        | Some id -> Ok id)
     capabilities
+;;
+
+(* The kind [muse plugins inspect] gives a plugin's skills among its
+   effective capabilities; its commands have the kind [command]. *)
+let skill_kind = "skill"
+
+let skill_ids_of_inspect text =
+  let* json = parse_json text in
+  let* capabilities = list_field "effective_capabilities" json in
+  let* skill_ids =
+    read_each
+      ~list_name:"effective_capabilities"
+      (fun capability ->
+         match string_field "kind" capability, non_empty_string (field "stable_id" capability) with
+         | None, (Some _ | None) -> Error "has no string kind"
+         | Some _, None -> Error "has no non-empty string stable_id"
+         | Some kind, Some id -> Ok (if String.equal kind skill_kind then Some id else None))
+      capabilities
+  in
+  Ok (List.filter_map Fun.id skill_ids)
+;;
+
+let user_skill_paths_of_list text =
+  let* json = parse_json text in
+  let* skills = list_field "skills" json in
+  read_each
+    ~list_name:"skills"
+    (fun skill ->
+       match non_empty_string (field "path" skill) with
+       | None -> Error "has no non-empty string path"
+       | Some path -> Ok path)
+    skills
 ;;
 
 let exit_status_to_string = function
@@ -205,7 +251,7 @@ let read_output argv parse output =
   Result.map_error (fun detail -> { argv; failure = Unreadable_output detail }) (parse output)
 ;;
 
-let installed_capability_ids ~proc_mgr ~clock ?cwd ~env ~cli_path () =
+let read ~proc_mgr ~clock ?cwd ~env ~cli_path () =
   let deadline_at = Eio.Time.now clock +. total_deadline_s in
   let remaining_deadline () =
     Float.min command_deadline_s (deadline_at -. Eio.Time.now clock)
@@ -216,13 +262,18 @@ let installed_capability_ids ~proc_mgr ~clock ?cwd ~env ~cli_path () =
   let list_argv = [ cli_path; "plugins"; "list"; "--json" ] in
   let* listed = run_bounded list_argv in
   let* plugin_ids = read_output list_argv plugin_ids_of_list listed in
-  let rec inspect_each acc = function
-    | [] -> Ok (List.concat (List.rev acc))
+  let rec inspect_each capability_ids skill_ids = function
+    | [] -> Ok (List.concat (List.rev capability_ids), List.concat (List.rev skill_ids))
     | plugin_id :: rest ->
       let inspect_argv = [ cli_path; "plugins"; "inspect"; plugin_id; "--json" ] in
       let* inspected = run_bounded inspect_argv in
-      let* ids = read_output inspect_argv capability_ids_of_inspect inspected in
-      inspect_each (ids :: acc) rest
+      let* capabilities = read_output inspect_argv capability_ids_of_inspect inspected in
+      let* skills = read_output inspect_argv skill_ids_of_inspect inspected in
+      inspect_each (capabilities :: capability_ids) (skills :: skill_ids) rest
   in
-  inspect_each [] plugin_ids
+  let* runtime_capability_ids, plugin_skill_ids = inspect_each [] [] plugin_ids in
+  let skills_argv = [ cli_path; "skills"; "list"; "--source"; "user"; "--json" ] in
+  let* skills_listed = run_bounded skills_argv in
+  let* user_skill_paths = read_output skills_argv user_skill_paths_of_list skills_listed in
+  Ok { runtime_capability_ids; plugin_skill_ids; user_skill_paths }
 ;;

@@ -170,7 +170,7 @@ let prepare ~upload_paths tool json =
         | (Automatic|Exact (B.Live_route _)),(None|Some _) -> Ok () in
       prepared request Raw (B.Page_goto {url;tab_id=request.tab_id})
 type metadata_request = Connections | Bind_goal of {goal_id:string;client_id:B.client_id} | Goal_status of string
-  | Unbind_goal of string | Open_space of {name:string;profile:string}
+  | Unbind_goal of string | Open_space of {name:string;profile:string option}
 type request = Browser of prepared | Metadata of metadata_request
 let prepare_request ~upload_paths tool json =
   let* _=Lane_addon_action.canonical json in
@@ -212,8 +212,15 @@ let prepare_request ~upload_paths tool json =
         | Some (`String value) -> Ok value
         | None|Some _ -> Error (key ^ " must be text") in
       let* name=text "name" in
-      let* profile=text "profile" in
-      let* ()=Browser_configuration.validate_admission (Profiled_space {name;profile_id=profile})
+      (* Left out, the Space opens in the Profile of the ego Space the
+         operator declared; the runtime knows which that is. *)
+      let* profile=match List.assoc_opt "profile" fields with
+        | None|Some `Null -> Ok None
+        | Some (`String value) -> Ok (Some value)
+        | Some _ -> Error "profile must be text when given: the id of a browser Profile, such as Default. Leave it out to open the space in the Profile of the ego space the operator declared" in
+      let* ()=(match profile with
+        | Some profile_id -> Browser_configuration.validate_admission (Profiled_space {name;profile_id})
+        | None -> if String.trim name<>"" then Ok () else Error "must name a non-empty task space")
         |> Result.map_error (fun detail -> "open_space " ^ detail) in
       Ok (Metadata (Open_space {name;profile}))
   | (C.Session|Tabs|Read|Interact|Act|Goto),_ ->
@@ -349,7 +356,7 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
                    "space",(match opened.client.space with
                      | Some (space:B.ego_space) -> `Assoc ["id",`Int space.id;"name",`String space.name]
                      | None -> `Null);
-                   "profile",`String profile;
+                   "profile",(match opened.profile with Some profile -> `String profile|None -> `Null);
                    "alreadyOpen",`Bool opened.already_open]) ())
           | Browser request ->
             match initial_goal_space initial_goal_ids config request with

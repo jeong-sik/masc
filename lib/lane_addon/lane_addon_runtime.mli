@@ -325,7 +325,7 @@ val browser_service_status : config:Workspace.config -> access:Lane_addon_source
     Stopping/detached authority proves retirement. A retained
     record must be readable, visible and explicitly detached before it can
     retire a client after live handles are gone. *)
-type opened_ego_space = private { ego_service : browser_service; attached : bool }
+type opened_ego_space = private { ego_service : browser_service; attached : bool; ego_profile : string option }
 (** The installation that serves an ego Space a caller asked for. [attached]
     says this call attached it; otherwise an installation that declares the
     Space was already there. *)
@@ -343,7 +343,7 @@ type ego_space_error = Ego_space_not_started of error | Ego_space_start_failed o
     server log under the instance the text names. *)
 
 val open_ego_space : replacing:string option -> config:Workspace.config -> access:Lane_addon_sources.access ->
-  name:string -> profile:string -> (opened_ego_space, ego_space_error) result
+  name:string -> profile:string option -> (opened_ego_space, ego_space_error) result
 (** Trusted host boundary, not a Keeper tool
     (RFC-browser-ego-spaces 4.3). Attaches one more installation of the ego
     package, with the binding [space = { name, profile }], and returns once
@@ -355,7 +355,11 @@ val open_ego_space : replacing:string option -> config:Workspace.config -> acces
     The package, and so the command that starts on the host, comes from an
     ego installation the operator attached whose worker runs, never from one
     opened here; only the Space name and the Profile id come from the
-    caller. The new installation has no declaration, reads as [access]
+    caller. Without a [profile] the Space is opened in the Profile the
+    operator's ego Spaces are declared in, when the installations this
+    caller reads declare exactly one; otherwise the request is refused,
+    naming the Profiles declared. [ego_profile] is the Profile the answered
+    installation's Space is declared in. The new installation has no declaration, reads as [access]
     and is read by whoever reads the installation its package came from.
     Nothing is started while an ego installation the operator attached is
     failed and stays so: the host refuses every ego command until it is

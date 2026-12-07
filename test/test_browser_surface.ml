@@ -431,19 +431,22 @@ let test_open_space_is_checked_before_any_browser () =
   let named = ["name",`String "Mine";"profile",`String "Default"] in
   List.iter (fun (name, result) -> check bool name true (refused_as_input result))
     [ "a Space with no name", open_space ["profile",`String "Default"]
-    ; "a Space with no Profile", open_space ["name",`String "Mine"]
     ; "a Profile that is not text", open_space ["name",`String "Mine";"profile",`Int 1]
     ; "an empty name", open_space ["name",`String "";"profile",`String "Default"]
     ; "a Space opened on a named connection",
       open_space (("clientId",`String "0c000000-0000-4000-8000-000000000001") :: named)
     ; "a Space opened on a lane", open_space (("lane",`String "live") :: named)
     ; "a Space opened on a tab", open_space (("tabId",`Int 1) :: named) ];
-  match open_space named with
-  | Tool_result.Failed failure ->
-      check bool "a well-formed request goes on to the runtime and starts nothing" true
-        (Tool_result.failure_class (Tool_result.Failed failure) = Some Tool_result.Runtime_failure
-         && failure.effect_disposition = Tool_result.Proven_pre_effect)
-  | Tool_result.Completed _ | Tool_result.Deferred _ -> fail "no Space opens where no server runs"
+  (* A Keeper need not know a Profile id: with none, the runtime chooses. *)
+  List.iter (fun (name, fields) -> match open_space fields with
+    | Tool_result.Failed failure ->
+        check bool (name ^ " goes on to the runtime and starts nothing") true
+          (Tool_result.failure_class (Tool_result.Failed failure) = Some Tool_result.Runtime_failure
+           && failure.effect_disposition = Tool_result.Proven_pre_effect)
+    | Tool_result.Completed _ | Tool_result.Deferred _ -> fail "no Space opens where no server runs")
+    [ "a well-formed request", named
+    ; "a request with no Profile", ["name",`String "Mine"]
+    ; "a request with a null Profile", ["name",`String "Mine";"profile",`Null] ]
 
 (* An ego snapshot is read over a live connection only, with its scope and
    root given to that mode alone and a root that is a ref. *)

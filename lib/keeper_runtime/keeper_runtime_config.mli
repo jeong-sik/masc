@@ -84,14 +84,6 @@ val workspace_string :
     not read or parse fails as it does in {!load_and_apply}; another type at
     [key] is a [Validate] failure. *)
 
-val judge_file : base_path:string -> (unit, load_failure) result
-(** The file {!load_and_apply} reads for [base_path], judged as it judges the
-    file before storing any value: the same [Read], [Parse] or [Validate]
-    failure when it would refuse the file, [Ok ()] when the file would load or
-    is absent. Nothing is stored or declared, so a process can ask before it
-    replaces a server that will load the file. The process environment is not
-    judged. *)
-
 (** Read the raw TOML value for [env_name] from the shadow registry.
     Returns [None] when the key was absent from [runtime.toml]
     or the file did not exist.

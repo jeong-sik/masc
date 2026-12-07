@@ -185,6 +185,42 @@ let test_not_read =
     reads "a relative path" "api-keys/account-1/1" "key_unreadable:path_not_absolute")
 ;;
 
+(* Every credential file goes through [read_file]: the secret file of a login
+   client and the file a provider declares, as well as the key file. A
+   credential is one line; the newline that ends it is not part of it. *)
+let file_error_name = function
+  | Ok value -> "value:" ^ value
+  | Error K.Relative_path -> "relative_path"
+  | Error K.Not_an_owned_regular_file -> "not_an_owned_regular_file"
+  | Error K.Missing -> "missing"
+  | Error K.Not_private -> "not_private"
+  | Error K.Empty -> "empty"
+  | Error K.Control_character -> "control_character"
+  | Error K.Json_document -> "json_document"
+;;
+
+let test_one_line =
+  with_root (fun ~base_path:_ ~runtime_root ->
+    let file = Filename.concat runtime_root "credential" in
+    let holding label content expected =
+      Out_channel.with_open_gen
+        [ Open_wronly; Open_creat; Open_trunc ]
+        0o600
+        file
+        (fun channel -> Out_channel.output_string channel content);
+      Alcotest.(check string) label expected (file_error_name (K.read_file file))
+    in
+    holding "one line" "sk-test-first\n" "value:sk-test-first";
+    holding "one line ended by CRLF" "sk-test-first\r\n" "value:sk-test-first";
+    holding "two lines" "sk-test-first\nsk-test-second\n" "control_character";
+    holding "a tab inside" "sk-test\tfirst" "control_character";
+    holding "a carriage return inside" "sk-test\rfirst" "control_character";
+    holding "blanks only" " \n" "empty";
+    holding "a JSON object" {|{"api_key":"sk-test-first"}|} "json_document";
+    holding "two lines once more" "sk-test-first\nsk-test-second" "control_character";
+    reads "the key file reader refuses it the same way" file "key_unreadable:not_a_key")
+;;
+
 let test_open_folder =
   with_root (fun ~base_path:_ ~runtime_root ->
     let file = file_of ~runtime_root in
@@ -233,6 +269,7 @@ let () =
     ; ( "read"
       , [ Alcotest.test_case "only a private regular file that holds a key" `Quick test_not_read
         ; Alcotest.test_case "what a key is" `Quick test_key_of_string
+        ; Alcotest.test_case "a credential file holds one line" `Quick test_one_line
         ] )
     ]
 ;;

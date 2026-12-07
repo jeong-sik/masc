@@ -1864,7 +1864,12 @@ let test_builds_a_client_from_its_secret_file () =
         match
           Server_account_login.clients_of_config ~getenv:(fun (_ : string) -> None) configured
         with
-        | Ok { Server_account_login.google = None; github = Some _ } -> "built"
+        | Ok { Server_account_login.google = None; github = Some client } ->
+          (* The secret the token request sends: the line, without the
+             newline that ends the file. *)
+          (match List.assoc_opt "client_secret" (Login_client.token_request_fields client) with
+           | Some secret -> "built with " ^ secret
+           | None -> "built with no secret")
         | Ok { Server_account_login.google = Some _; github = _ }
         | Ok { Server_account_login.google = None; github = None } -> "built another client"
         | Error
@@ -1882,7 +1887,31 @@ let test_builds_a_client_from_its_secret_file () =
         path
         (fun channel -> output_string channel "secret-of-the-file\n");
       Unix.chmod path 0o600;
-      Alcotest.(check string) "a private file" "built" (outcome ());
+      Alcotest.(check string)
+        "a private file"
+        "built with secret-of-the-file"
+        (outcome ());
+      Out_channel.with_open_gen
+        [ Open_wronly; Open_creat; Open_trunc ]
+        0o600
+        path
+        (fun channel -> output_string channel "secret-of-the-file\nsecond-line\n");
+      Alcotest.(check string) "a file of two lines" "secret_file_unreadable" (outcome ());
+      (match
+         Server_account_login.clients_of_config ~getenv:(fun (_ : string) -> None) configured
+       with
+       | Error
+           (Server_account_login.Client_secret_file_refused
+              { provider = Login_routes.Github
+              ; path = (_ : string)
+              ; error = Runtime_api_key_file.Control_character
+              }) -> ()
+       | Ok _ | Error _ -> Alcotest.fail "a file of two lines is refused for its control character");
+      Out_channel.with_open_gen
+        [ Open_wronly; Open_creat; Open_trunc ]
+        0o600
+        path
+        (fun channel -> output_string channel "secret-of-the-file\n");
       Unix.chmod path 0o644;
       Alcotest.(check string) "a file others can read" "secret_file_unreadable" (outcome ());
       match
@@ -1904,6 +1933,77 @@ let test_builds_a_client_from_its_secret_file () =
           "the refusal holds nothing of the content"
           false
           (holds "secret-of-the-file"))
+;;
+
+(* [judge_boot] binds nothing: the port only names the listener of the policy. *)
+let judged_port = 8935
+
+(* masc restart asks [judge_boot] before it stops a running server. It judges
+   the login clients of the workspace by the functions of the boot: the
+   secret through [getenv], then the redirect against the base URL the
+   operator set. Each case is one refusal the boot stops on, or none. *)
+let test_judges_the_login_clients_as_the_boot_does () =
+  let judge ?(getenv = fun (_ : string) -> None) ?operator_base_url base =
+    match
+      Server_account_login.judge_boot
+        ~base_path:base
+        ~getenv
+        ~operator_base_url
+        ~bind_host:"127.0.0.1"
+        ~bind_port:judged_port
+    with
+    | Ok () -> "judged as the boot would start"
+    | Error (Server_account_login.Config_refused (_ : Authz_boot_mode.refusal)) ->
+      "config.json refused"
+    | Error (Server_account_login.Login_refused refusal) ->
+      refusal_label (Server_accounts.Login_client_refused refusal)
+    | Error
+        (Server_account_login.Trust_policy_refused
+           (_ : Server_request_authority.trust_policy_error)) -> "base URL refused"
+  in
+  let judged ?getenv ?operator_base_url auth_config =
+    with_installation
+      ~auth_config
+      (fun (_ : Eio_unix.Stdenv.base) { base; config = _; store = _; multi_account = _ } ->
+        judge ?getenv ?operator_base_url base)
+  in
+  let github_client =
+    with_github_client ~redirect_uri:https_redirect ~client_secret_env:github_secret_env
+  in
+  let secret name = if String.equal name github_secret_env then Some "secret-of-the-case" else None in
+  Alcotest.(check string)
+    "no login client"
+    "judged as the boot would start"
+    (judged no_login_client);
+  Alcotest.(check string)
+    "the variable is not set in this environment"
+    ("github client refused: the variable " ^ github_secret_env ^ " is not set")
+    (judged github_client);
+  Alcotest.(check string)
+    "the variable is set and no base URL is set"
+    "judged as the boot would start"
+    (judged ~getenv:secret github_client);
+  Alcotest.(check string)
+    "the redirect is on the base URL"
+    "judged as the boot would start"
+    (judged ~getenv:secret ~operator_base_url:"https://masc.example" github_client);
+  Alcotest.(check string)
+    "the base URL is another workspace's"
+    "github redirect on https://masc.example, the base URL is on https://other.example"
+    (judged ~getenv:secret ~operator_base_url:"https://other.example" github_client);
+  Alcotest.(check string)
+    "the base URL is not an origin"
+    "base URL refused"
+    (judged ~getenv:secret ~operator_base_url:"not a url" github_client);
+  (* The installation is judged on its config.json when it is made, so the
+     file the boot does not read is written after that. *)
+  Alcotest.(check string)
+    "config.json holds a member the boot does not read"
+    "config.json refused"
+    (with_installation
+       (fun (_ : Eio_unix.Stdenv.base) { base; config = _; store = _; multi_account = _ } ->
+          write_file (Auth.auth_config_file base) {|{"gitlab":{}}|};
+          judge base))
 ;;
 
 let () =
@@ -1989,6 +2089,10 @@ let () =
             "a client is built from its secret file"
             `Quick
             test_builds_a_client_from_its_secret_file
+        ; Alcotest.test_case
+            "the login clients are judged as the boot judges them"
+            `Quick
+            test_judges_the_login_clients_as_the_boot_does
         ; Alcotest.test_case "it serves its table alone" `Quick test_serves_its_table_alone
         ] )
     ]

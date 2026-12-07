@@ -44,12 +44,17 @@ type file_error =
       (** Another user owns the file, or its group or others have a
           permission on it. *)
   | Empty
+  | Control_character
+      (** A control character is left once the blanks around the content are
+          taken off: a second line, a tab or a carriage return inside it. A
+          credential is one line, and a client would send these characters
+          to its provider. *)
   | Json_document
 
 (** The content of the credential file at [path], without the blanks around
     it. The file is a regular file the user of the process owns, with no
-    permission for its group or for others, and its content is neither empty
-    nor a JSON object or array. *)
+    permission for its group or for others, and its content is not empty,
+    holds no control character, and is not a JSON object or array. *)
 val read_file : string -> (string, file_error) result
 
 (** Why the key file of an account gives no key. *)

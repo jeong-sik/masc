@@ -45,7 +45,15 @@ let responses_usage_of_response response =
 
 let cache_write_breakdown_of_usage usage =
   let open Yojson.Safe.Util in
-  match usage |> member "input_tokens_details" |> member "cache_write_tokens_details" with
+  (* [input_tokens_details] is optional: a usage object without it, or with
+     it null, reports no cache write breakdown. [member] on a non-object
+     raises, so the details object is matched before it is read. *)
+  let ttl_details =
+    match usage |> member "input_tokens_details" with
+    | `Assoc _ as input_details -> input_details |> member "cache_write_tokens_details"
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> `Null
+  in
+  match ttl_details with
   | `Assoc _ as details ->
     let default_tokens = responses_member_int_opt "ttl_30m_tokens" details in
     let extended_tokens = responses_member_int_opt "ttl_12h_tokens" details in

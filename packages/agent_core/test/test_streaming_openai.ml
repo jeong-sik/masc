@@ -1544,6 +1544,41 @@ let test_responses_stream_cache_write_and_reasoning_tokens () =
   | Error _ -> Alcotest.fail "non-int detail must not fail terminal responses frame"
 ;;
 
+(* A usage object whose [input_tokens_details] is null reports no cache
+   detail; decoding it must not raise (task-4464, #56680). *)
+let test_responses_stream_null_input_tokens_details () =
+  let state =
+    S.create_openai_stream_state ~provider:"openai_compat" ~model:"gpt-5.6-sol" ()
+  in
+  let acc = Acc.create_stream_acc () in
+  let feed event_type frame =
+    let events, _ = S.responses_sse_to_events state (Some event_type) frame in
+    List.iter (Acc.accumulate_event acc) events
+  in
+  feed
+    "response.output_text.delta"
+    {|{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"ok"}|}
+  ;
+  feed
+    "response.completed"
+    {|{"type":"response.completed","response":{"id":"resp_sse_3","model":"gpt-5.6-sol","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":30,"output_tokens":4,"input_tokens_details":null}}}|}
+  ;
+  match Acc.finalize_stream_acc acc with
+  | Ok { usage = Some u; telemetry; _ } ->
+    Alcotest.(check int) "null details input" 30 u.input_tokens;
+    Alcotest.(check int) "null details cache_read" 0 u.cache_read_input_tokens;
+    Alcotest.(check int) "null details cache_write" 0 u.cache_creation_input_tokens;
+    (match telemetry with
+     | Some tel ->
+       Alcotest.(check bool)
+         "null details no breakdown"
+         true
+         (Option.is_none tel.cache_write_breakdown)
+     | None -> ())
+  | Ok { usage = None; _ } -> Alcotest.fail "expected finalized usage"
+  | Error _ -> Alcotest.fail "null input_tokens_details must not fail the terminal frame"
+;;
+
 let test_responses_stream_reasoning_tool_and_terminal () =
   let state =
     S.create_openai_stream_state ~provider:"openai_compat" ~model:"gpt-5.5" ()
@@ -2752,6 +2787,10 @@ let () =
             "responses sse cache_write and reasoning_tokens"
             `Quick
             test_responses_stream_cache_write_and_reasoning_tokens
+        ; test_case
+            "responses sse null input_tokens_details"
+            `Quick
+            test_responses_stream_null_input_tokens_details
         ; test_case
             "reasoning tool and terminal"
             `Quick

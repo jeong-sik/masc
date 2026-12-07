@@ -1307,14 +1307,6 @@
   font-size: var(--fs-11);
   color: var(--fg-3);
 }
-.att-md-fallback {
-  display: inline-block;
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px dashed var(--line-1);
-  color: var(--fg-3);
-  font-size: var(--fs-12);
-}
 .rt-cap-chip {
   display: inline-flex;
   align-items: center;
@@ -1379,11 +1371,6 @@
   line-height: 1.35;
 }
 
-.ap-field-hint {
-  color: var(--fg-3);
-  font-size: var(--fs-11);
-  line-height: 1.35;
-}
 
 .ap-touch-label {
   display: inline-flex;
@@ -1477,10 +1464,6 @@
   cursor: not-allowed;
 }
 
-.ap-seg--sm .ap-seg-btn {
-  padding: var(--sp-0) var(--sp-2);
-  font-size: var(--fs-11);
-}
 
 /* ── Pattern Atlas: overflow-tabs (multi-doc & subtab strip) ── */
 .ap-otabs {

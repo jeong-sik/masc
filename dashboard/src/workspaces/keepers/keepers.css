@@ -11,21 +11,7 @@
   background: var(--bg-0);
 }
 
-.kp-scope-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
-  border-bottom: 1px solid var(--line-1);
-  background: var(--bg-1);
-  flex-shrink: 0;
-}
 
-.kp-scope-bar .kp-modes {
-  width: auto;
-  flex-shrink: 0;
-}
 
 @media (max-width: 767px) {
   .kp-root {
@@ -2803,9 +2789,6 @@ details[open] > .kp-sub-summary::before {
 }
 
 /* The answer, its generating call, and the retained request parts. */
-.kp-reply-evidence-actions {
-  display: flex;
-}
 
 .kp-reply-evidence-trigger {
   border: 0;

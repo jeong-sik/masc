@@ -1,6 +1,5 @@
 
 import { isRecord, asNullableString, asString, asNumber, asInt } from '../components/common/normalize'
-import { normalizePendingConfirmation } from '../pending-confirm'
 import { normalizeKeeperApprovalOrigin, normalizeKeeperApprovalContinuationChannel } from '../lib/keeper-approval-origin'
 import { decodeApprovalQueuePhase } from '../lib/gate-approval-labels'
 import type {
@@ -22,9 +21,6 @@ export function asNullableIsoTimestamp(value: unknown): string | null {
   }
   return null
 }
-
-// normalizePendingConfirmation re-exported from pending-confirm.ts (SSOT)
-export { normalizePendingConfirmation }
 
 function normalizeGateJudgment(raw: unknown): GateJudgment | null {
   return raw === 'approve' || raw === 'deny' || raw === 'require_human' ? raw : null

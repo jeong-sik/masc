@@ -82,26 +82,3 @@ export function normalizeKeeperApprovalContinuationChannel(raw: unknown): Keeper
     default: return null
   }
 }
-
-export function approvalOriginSummary(origin: KeeperApprovalOrigin): string {
-  switch (origin.source.kind) {
-    case 'direct_operation': return `직접 요청 · ${origin.source.operation_id}`
-    case 'admitted_sources': {
-      const posts = [...new Set(origin.source.sources.flatMap(source => source.board_post_id === null ? [] : [source.board_post_id]))]
-      const intake = `접수된 입력 ${origin.source.sources.length}건`
-      return posts.length ? `${intake} · Board ${posts.join(', ')}` : intake
-    }
-    case 'no_admitted_source': return '요청 출처 확인 불가'
-  }
-}
-
-export function approvalContinuationLabel(channel: KeeperApprovalContinuationChannel): string {
-  switch (channel.kind) {
-    case 'dashboard': return `Dashboard · ${channel.thread_id}`
-    case 'discord': return `Discord · ${channel.channel_id}${channel.thread_id ? ` / ${channel.thread_id}` : ''}`
-    case 'slack': return `Slack · ${channel.channel_id}${channel.thread_ts ? ` / ${channel.thread_ts}` : ''}`
-    case 'imessage': return `iMessage · ${channel.chat_identifier}`
-    case 'keeper': return `Keeper · ${channel.keeper_name}`
-    case 'unrouted': return `응답 경로 확인 불가 · ${channel.reason}`
-  }
-}

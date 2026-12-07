@@ -229,8 +229,8 @@ export interface KeeperTrustTerminalReason {
 }
 
 // The values Keeper_trust_disposition.to_wire sends, in its declaration
-// order. trust-disposition.test.ts and test_keeper_trust_disposition
-// each check this against api/fixtures/trust-dispositions.json.
+// order. test_keeper_trust_disposition checks this against
+// api/fixtures/trust-dispositions.json.
 export const TRUST_DISPOSITIONS = ['Pass', 'Alert', 'Blocked', 'Degraded'] as const
 
 export type TrustDisposition = (typeof TRUST_DISPOSITIONS)[number]

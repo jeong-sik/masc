@@ -697,14 +697,6 @@
   min-width: 0;
 }
 
-.hst-raw-pre {
-  margin: 0;
-  font-size: var(--fs-11);
-  overflow-x: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--fg-2);
-}
 
 /* ── Live Sandbox Terminal Viewer (.kst-*) ── */
 .kst-root {

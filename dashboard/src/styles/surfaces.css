@@ -14,19 +14,6 @@
   overflow: hidden;
 }
 
-.ov-2col {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: var(--sp-4);
-  align-items: start;
-}
-
-@media (max-width: 1023px) {
-  .ov-2col {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 .ov-head {
   display: flex;
   flex-wrap: wrap;
@@ -710,15 +697,6 @@
   gap: var(--sp-2);
 }
 
-.set-export-pre {
-  margin: 0;
-  font-size: var(--fs-11);
-  overflow-x: auto;
-  white-space: pre-wrap;
-  background: var(--bg-0);
-  padding: var(--sp-3);
-  border-radius: var(--radius-sm);
-}
 
 .set-shell[data-resizable="true"] {
   grid-template-columns: minmax(180px, min(var(--set-nav-w, 220px), 40%)) 6px minmax(0, 1fr);

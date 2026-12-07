@@ -44,6 +44,27 @@ export function decodeRepositoryAdvance(raw: unknown, id: string): RepositoryAdv
   throw new Error('Malformed repository advance outcome')
 }
 
+export function repositoryAdvanceSummary(outcome: RepositoryAdvanceOutcome): { message: string; tone: 'success' | 'warning' } {
+  switch (outcome.state) {
+    case 'advanced': return { message: `원격의 새 커밋 ${outcome.behind}개를 작업 트리에 반영했습니다.`, tone: 'success' }
+    case 'already_current': return { message: '작업 트리가 이미 원격과 같습니다.', tone: 'success' }
+    case 'skipped_dirty': {
+      const parts: string[] = []
+      if (outcome.conflicted > 0) parts.push(`충돌 ${outcome.conflicted}`)
+      if (outcome.unstaged > 0) parts.push(`수정 ${outcome.unstaged}`)
+      if (outcome.staged > 0) parts.push(`staged ${outcome.staged}`)
+      const what = parts.length > 0 ? `커밋 안 된 변경(${parts.join(' · ')})` : '커밋 안 된 변경'
+      return { message: `원격은 가져왔습니다. ${what}이 있어 작업 트리는 그대로 두었습니다.`, tone: 'warning' }
+    }
+    case 'skipped_not_on_default_branch':
+      return { message: `원격은 가져왔습니다. 작업 트리가 기본 브랜치가 아닌 ${outcome.current_branch}에 있어 그대로 두었습니다.`, tone: 'warning' }
+    case 'fast_forward_refused':
+      return { message: `원격은 가져왔습니다. 새 커밋 ${outcome.behind}개를 작업 트리에 반영하지 못했습니다: ${outcome.reason}`, tone: 'warning' }
+    case 'advance_inspect_failed':
+      return { message: `원격은 가져왔습니다. 작업 트리 상태를 확인하지 못했습니다: ${outcome.reason}`, tone: 'warning' }
+  }
+}
+
 export async function requestRepositorySync(id: string): Promise<RepositoryAdvanceOutcome> {
   return decodeRepositoryAdvance(await post<unknown>(`/api/v1/repositories/${encodeURIComponent(id)}/sync`, {}), id)
 }
@@ -193,34 +214,9 @@ export async function fetchRepositoriesList(opts: GetOptions = {}): Promise<Repo
   return repositoryRows(raw).map(normalizeRepository).filter((r): r is Repository => r !== null)
 }
 
-// git_status and sync_currency each cost a subprocess against the working
-// tree, so the list no longer carries them; this asks for one repository's
-// observation. The status bar shows one repository, which is why listing five
-// of them used to run ten git processes on every load.
-export async function fetchRepositoryObservation(
-  id: string,
-  opts: GetOptions = {},
-): Promise<Repository | null> {
-  const raw = await get<unknown>(`/api/v1/repositories/${encodeURIComponent(id)}`, opts)
-  return normalizeRepository(raw)
-}
-
 export async function discoverRepositories(): Promise<Repository[]> {
   const raw = await post<unknown>('/api/v1/repositories/discover', {})
   return repositoryRows(raw).map(normalizeRepository).filter((r): r is Repository => r !== null)
-}
-
-export interface AddRepositoryPayload {
-  name: string
-  url: string
-  default_branch: string
-  auto_sync: boolean
-  sync_interval: number
-  local_path?: string
-}
-
-export async function addRepository(payload: AddRepositoryPayload): Promise<void> {
-  await post<unknown>('/api/v1/repositories', payload)
 }
 
 export async function removeRepository(id: string): Promise<void> {

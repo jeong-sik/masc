@@ -28,16 +28,8 @@ export function failed(message: string): Failed { return { status: 'error', mess
 
 // ── Type guards ──
 
-export function isLoaded<T>(state: AsyncState<T>): state is Loaded<T> {
-  return state.status === 'loaded'
-}
-
 export function isLoading<T>(state: AsyncState<T>): state is Loading {
   return state.status === 'loading'
-}
-
-export function isFailed<T>(state: AsyncState<T>): state is Failed {
-  return state.status === 'error'
 }
 
 // ── Data extraction (returns undefined for non-loaded states) ──

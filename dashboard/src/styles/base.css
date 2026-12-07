@@ -119,9 +119,6 @@
   font-variant-numeric: tabular-nums slashed-zero;
 }
 
-.min-w-0-safe {
-  min-width: 0;
-}
 
 /* Extreme-size & long-data overflow guards */
 .markdown-content table {

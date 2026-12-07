@@ -21,7 +21,6 @@ import {
   AttachmentGallery,
   AudioAttachmentCard,
   DocumentAttachmentCard,
-  TtsAudioClipCard,
   VideoAttachmentCard,
   YoutubeEmbedCard,
   ATTACHMENT_INPUT_ACCEPT,
@@ -821,31 +820,6 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     `)
     expect(view.getByTestId('attachment-document-card').textContent).toContain('DOCX')
     expect(view.getByTestId('custom-doc-preview').textContent).toBe('Preview design.docx')
-  })
-
-  it('renders TtsAudioClipCard in both active and expired states', () => {
-    const expiredView = render(html`
-      <${TtsAudioClipCard}
-        audioUrl="blob:tts-expired"
-        mime="audio/mpeg"
-        label="voice.mp3"
-        expired=${true}
-      />
-    `)
-    expect(expiredView.getByTestId('tts-audio-clip-card').textContent).toContain('만료')
-    expect(expiredView.container.querySelector('audio')).toBeNull()
-    expiredView.unmount()
-
-    const activeView = render(html`
-      <${TtsAudioClipCard}
-        audioUrl="blob:tts-clip"
-        mime="audio/mpeg"
-        label="voice.mp3"
-      />
-    `)
-    const audio = activeView.container.querySelector('audio')
-    expect(audio?.getAttribute('src')).toBe('blob:tts-clip')
-    expect(activeView.getByTestId('tts-audio-clip-card').textContent).toContain('voice.mp3')
   })
 
   it('renders YoutubeEmbedCard with zero third-party iframes before click and sandboxed youtube-nocookie iframe after click', () => {

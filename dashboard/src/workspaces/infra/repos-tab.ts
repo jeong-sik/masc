@@ -11,9 +11,8 @@
 
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { decodeRepositoryAdvance } from '../../api/repositories'
+import { decodeRepositoryAdvance, repositoryAdvanceSummary } from '../../api/repositories'
 import { RefreshButton } from '../../components/primitives'
-import { repositoryAdvanceSummary } from '../../components/repo-sidebar'
 import { apiMutate, authSession, currentSessionEpoch, isEpochCurrent, resourceCache } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import { RepoDetail, type UnfinishedSync } from './repos-detail'

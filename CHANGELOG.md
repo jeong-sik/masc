@@ -118,6 +118,7 @@
 - `[voice.gate] exempt_agents` and the `exempt_agents` field of the voice setup `gate` object. `[voice.gate] always_allow` exempts every agent; one Keeper is exempted by its own `voice_always_allow` (#57729).
 - `[board] moderators` and the moderator entry the shipped `runtime.toml` carried. A Board post is closed and reopened by its author alone; any other caller is refused as not its author. No setting names another agent for the job, and no operator close path exists. A `[board]` table left in a workspace `runtime.toml` is not read, and `board` is no longer a reserved provider id (#57732).
 - Final zero-caller non-PPX internal `.mli`/`.ml` exports and cascading private helpers across 6 backend module pairs (`Artifact_draft`, `Artifact_draft_store`, `Draft_block`, `Draft_block_diff3`, `Draft_block_markdown`, `Types_core.agent_status_of_string_r`) (#57751).
+- Unused core entity declarations in `dashboard/src/types/core.ts`, orphaned `keeper-turn-pulse` and `keeper-cost-coverage` helper modules (with tests), dead `formatCompactCount` in `workspaces/work/types.ts`, 14 unused dashboard schema/wire type aliases, and stale `not_initialized_response` comment citations (#57755)
 
 ### Fixed
 

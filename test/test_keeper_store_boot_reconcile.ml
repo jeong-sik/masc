@@ -315,18 +315,29 @@ let test_refusal_names_each_store_both_ways_forward_and_what_the_flag_leaves () 
   has "memory_current keeper=sound path=/w/config/keepers/sound.memory-current.json: invalid JSON: Line 1";
   has "validate-stores";
   has "--accept-store-quarantine";
-  (* The flag moves only the stores boot refuses on; the refusal that offers
-     it names each store it leaves in place, by the name validate-stores
-     prints (#57468). *)
-  List.iter (fun store -> has (R.store_to_string store)) D.Refusing.all;
+  let lines = String.split_on_char '\n' text in
+  check int "one line per store plus the heading, the ways forward and what the flag reaches" 6
+    (List.length lines);
+  (* The last two lines say what the flag moves and what it leaves, each
+     store by the name validate-stores prints (#57468). *)
+  let moved_line, left_line =
+    match List.rev lines with
+    | left :: moved :: _ -> moved, left
+    | [] | [ _ ] -> fail "the refusal has fewer than two lines"
+  in
+  let in_line label line name =
+    check bool (label ^ " names " ^ name) true (String_util.contains_substring line name)
+  in
   List.iter
     (fun id ->
        match D.reader id with
-       | D.Preflight_only _ -> has (D.name id)
-       | D.Refuse_boot _ | D.Degrade_typed _ -> ())
+       | D.Refuse_boot _ -> in_line "the moved line" moved_line (D.name id)
+       | D.Preflight_only _ -> in_line "the left line" left_line (D.name id)
+       | D.Degrade_typed _ -> ())
     D.Id.all;
-  check int "one line per store plus the heading, the ways forward and what the flag reaches" 6
-    (List.length (String.split_on_char '\n' text))
+  List.iter
+    (fun store -> in_line "the left line" left_line (Lane_addon_store_preflight.name store))
+    Lane_addon_store_preflight.Store.all
 ;;
 
 let test_metadata_io_failure_never_accepts_quarantine () =

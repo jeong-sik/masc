@@ -316,26 +316,31 @@ let admit_after_recovery ~recovery_refusals ~accept_quarantine examination =
 ;;
 
 (* What [--accept-store-quarantine] reaches and what it leaves, for the
-   refusal that offers it. Both lists come from [D.reader], so a store sent
-   to either policy is named here without editing this text. On 2026-12-06 a
-   refused restart offered the flag while tool outbox receipts and other
-   [Preflight_only] stores of an earlier format were still on disk, and
-   nothing said the flag would leave them (#57468). *)
+   refusal that offers it, by the names [validate-stores] prints. The
+   lists come from [D.reader] and [Lane_addon_store_preflight.Store.all],
+   the lists [validate-stores] reads, so a store added to either is named
+   here without editing this text. On 2026-12-06 a refused restart offered
+   the flag while tool outbox receipts of an earlier format were still on
+   disk, and nothing said the flag would leave them (#57468). *)
 let quarantine_reach =
-  let refusing = List.map store_to_string D.Refusing.all in
-  let preflight_only =
-    List.filter_map
-      (fun id ->
+  let moved, left =
+    List.fold_right
+      (fun id (moved, left) ->
          match D.reader id with
-         | D.Preflight_only _ -> Some (D.name id)
-         | D.Refuse_boot _ | D.Degrade_typed _ -> None)
+         | D.Refuse_boot _ -> D.name id :: moved, left
+         | D.Preflight_only _ -> moved, D.name id :: left
+         | D.Degrade_typed _ -> moved, left)
       D.Id.all
+      ([], [])
+  in
+  let left =
+    left @ List.map Lane_addon_store_preflight.name Lane_addon_store_preflight.Store.all
   in
   [ "--accept-store-quarantine moves aside only files of the stores boot refuses on: "
-    ^ String.concat ", " refusing
-  ; "the flag leaves in place the stores boot does not read; run \
+    ^ String.concat ", " moved
+  ; "the flag leaves in place these stores, which boot does not refuse on; run \
      `deployment_preflight_helper validate-stores` against this base path to read them: "
-    ^ String.concat ", " preflight_only
+    ^ String.concat ", " left
   ]
 ;;
 

@@ -1401,7 +1401,7 @@ let test_mcp_clients_and_node_roundtrip () =
       hostname = None;
       tty = None;
       parent_task = None;
-      keeper_name = Some "sangsu";
+      keeper_name = Some "mcp-fixture-keeper";
       keeper_id = Some "keeper-1";
     }
   in
@@ -1472,7 +1472,7 @@ let test_mcp_clients_and_node_roundtrip () =
   Alcotest.(check string) "record id" expected_id (record_row |> member "id" |> to_string);
   Alcotest.(check string) "record status" "BUSY" (record_row |> member "status" |> to_string);
   Alcotest.(check string) "record source" "AGENT_RECORD" (record_row |> member "source" |> to_string);
-  Alcotest.(check string) "record keeperName" "sangsu" (record_row |> member "keeperName" |> to_string);
+  Alcotest.(check string) "record keeperName" "mcp-fixture-keeper" (record_row |> member "keeperName" |> to_string);
   Alcotest.(check string) "record keeperId" "keeper-1" (record_row |> member "keeperId" |> to_string);
   Alcotest.(check string) "record currentTask" "task-42" (record_row |> member "currentTask" |> to_string);
   Alcotest.(check string)

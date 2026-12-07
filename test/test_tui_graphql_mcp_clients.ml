@@ -111,7 +111,7 @@ let test_live_graphql_roundtrip_via_atdgen () =
       hostname = None;
       tty = None;
       parent_task = None;
-      keeper_name = Some "sangsu";
+      keeper_name = Some "mcp-fixture-keeper";
       keeper_id = Some "keeper-7";
     }
   in
@@ -158,7 +158,7 @@ let test_live_graphql_roundtrip_via_atdgen () =
   let r1 = List.nth rows 1 in
   Alcotest.(check string) "sorted second" "tui-beta" r1.name;
   Alcotest.(check string) "status listening" "listening" r1.status;
-  Alcotest.(check (option string)) "keeper_name" (Some "sangsu") r1.keeper_name;
+  Alcotest.(check (option string)) "keeper_name" (Some "mcp-fixture-keeper") r1.keeper_name;
   Alcotest.(check (option string)) "keeper_id" (Some "keeper-7") r1.keeper_id;
   Alcotest.(check (option string)) "current_task" (Some "task-11") r1.current_task;
   Alcotest.(check bool) "record session_bound_at Some" true

@@ -1610,10 +1610,15 @@ let test_board_context_inference_uses_current_owner_contract_and_actor () =
   init_runtime_default_for_tests ();
   with_authenticated_activity_router
     ~prefix:"board-context-inference-http-actor-"
-  @@ fun ~fx:_ ~base_path ~config ~state ~sw ~clock ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
+  @@ fun ~fx ~base_path ~config ~state ~sw ~clock ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path
   @@ fun () ->
   let keeper_name = "context-inference-target" in
+  (* A Keeper the authz zone does not know has no default Runtime route, so
+     the submit preflight refuses it before the queue. The server registers
+     its operator Keepers in the zone; this fixture has no boot, so the test
+     does it. *)
+  Masc_test_rbac_fixture.register_operator_keeper fx keeper_name;
   let keepers_dir =
     Config_dir_resolver.keepers_dir_for_base_path ~base_path
   in
@@ -1679,8 +1684,9 @@ let test_board_context_inference_uses_current_owner_contract_and_actor () =
     | Ok operations -> operations
     | Error error -> fail (Masc.Keeper_owner_registry.command_error_to_string error)
   in
-  check int "each explicit request is durably admitted once" 2 (List.length queued);
   let open Yojson.Safe.Util in
+  (* Statuses first: a refused request leaves the queue empty, and only this
+     message shows the refusal body. *)
   if status <> 202 || repeated_status <> 202
   then
     failf
@@ -1689,6 +1695,7 @@ let test_board_context_inference_uses_current_owner_contract_and_actor () =
       (String.concat "," (List.map (fun (operation : Keeper_chat_operation.t) ->
            operation.source |> member "submitted_by" |> to_string) queued))
       (Yojson.Safe.to_string response) (Yojson.Safe.to_string repeated_response);
+  check int "each explicit request is durably admitted once" 2 (List.length queued);
   let repeated_id = repeated_response |> member "operation_id" |> to_string in
   check bool "separate requests have separate operation receipts" false
     (String.equal repeated_id (response |> member "operation_id" |> to_string));

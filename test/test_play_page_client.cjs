@@ -73,13 +73,22 @@ function decodePng(blob) {
 const RED = pngOf(1, 1, [255, 0, 0]);
 const GREEN = pngOf(1, 1, [0, 255, 0]);
 const BLACK = pngOf(1, 1, [0, 0, 0]);
+// The frame JSON names its PNG blob; the picture comes from the screen route
+// as image/png (#49804).
+const SCREEN_PATH = '/api/v1/lane-addons/live/screen.png?source_kind=';
+const pictureResponse = (base64, status = 200) => ({ ok: status >= 200 && status < 300, status,
+  blob: async () => ({ parts: [Buffer.from(base64, 'base64')], type: status === 200 ? 'image/png' : 'application/json' }) });
+const pictureOf = url => pictureResponse(url.includes('msx_capture') ? GREEN : RED);
+const notPng = () => ({ ok: true, status: 200,
+  blob: async () => ({ parts: [Buffer.from('not a png')], type: 'image/png' }) });
+const screenNamed = name => ({ format: 'png', width: 1, height: 1, png: { uri: 'lane-evidence:' + name, sha256: name } });
 
 const activity = [{ at: 1, who: 'operator', action: 'pass minsu' }];
 const seat = { name: 'minsu', connected:true, machine: true, controller: 'minsu', controller_recoverable: false, saves_name: 'game' };
 const roster = { participants: ['minsu', 'operator'] };
 const PARTICIPANTS_PATH = '/api/v1/play/participants';
 const frame = { state: 'changed', change_count: 3, incarnation: 'machine-1',
-  screen: { format: 'png', width: 1, height: 1, png_base64: RED }, activity };
+  screen: screenNamed('dos'), activity };
 const layout = { saves_name: 'game', buttons: [
   { button: 'BTN_SOUTH', label: '결정', keys: ['return'] },
 ] };
@@ -90,7 +99,8 @@ const gameReply = ({ url }) => response(url === '/api/v1/play/seat' ? seat : url
   : url === PARTICIPANTS_PATH ? roster : frame);
 
 function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamType = 'text/event-stream', roomReply = () => response(emptyRoom),
-  sessionReply = ({ body }) => response({ ok:true, connected:body.connected }), decode = decodePng } = {}) {
+  sessionReply = ({ body }) => response({ ok:true, connected:body.connected }), decode = decodePng,
+  screenReply = ({ url }) => pictureOf(url) } = {}) {
   const nodes = new Map();
   function element() {
     let disabled = false;
@@ -187,8 +197,6 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamTy
     TextEncoder, TextDecoder, URLSearchParams,
     AbortController,
     requestAnimationFrame() {},
-    atob,
-    Blob: class { constructor(parts, options) { this.parts = parts; this.type = options?.type ?? ''; } },
     createImageBitmap: async blob => decode(blob),
     performance: { now: () => now },
     setTimeout: (callback, delay) => {
@@ -206,6 +214,7 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamTy
       if (url.startsWith('/api/v1/play/events?')) return streamReply(init.signal);
       if (url === '/api/v1/play/room') return roomReply(request, init.signal);
       if (url === '/api/v1/play/session') return sessionReply(request);
+      if (url.startsWith(SCREEN_PATH)) return screenReply(request, init.signal);
       return reply(request, init.signal);
     },
   });
@@ -218,7 +227,9 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamTy
     get streamCount() { return observation && !observation.closed ? 1 : 0; },
     get idleTimerCount() { return timers.length; },
     get allRequests() { return requests; },
-    get requests() { return requests.filter(request => request.url !== '/api/v1/play/room' && !request.url.startsWith('/api/v1/play/events?')); },
+    get requests() { return requests.filter(request => request.url !== '/api/v1/play/room' && !request.url.startsWith('/api/v1/play/events?')
+      && !request.url.startsWith(SCREEN_PATH)); },
+    get screenRequests() { return requests.filter(request => request.url.startsWith(SCREEN_PATH)); },
     get roomRequests() { return requests.filter(request => request.url === '/api/v1/play/room'); },
     async refreshRoom() { vm.runInContext('refreshRoom();', context); await settle(); },
     get reloads() { return reloads; },
@@ -420,7 +431,7 @@ test('MSX observation uses the same room and never takes the DOS controller', as
 
 test('a late DOS frame cannot repaint the selected MSX view', async () => {
   let finish, oldSignal;
-  const msx = { ...frame, screen:{ ...frame.screen, png_base64:GREEN } };
+  const msx = { ...frame, screen:screenNamed('msx') };
   const page = fixture((request, signal) => {
     if (request.url.includes('dos_capture')) {
       oldSignal = signal;
@@ -443,7 +454,7 @@ test('a late DOS frame cannot repaint the selected MSX view', async () => {
 
 test('a DOS frame still decoding when the view switches to MSX does not paint over it', async () => {
   const held = [];
-  const msx = { ...frame, screen:{ ...frame.screen, png_base64:GREEN } };
+  const msx = { ...frame, screen:screenNamed('msx') };
   const page = fixture(request => request.url.includes('msx_capture') ? response(msx) : gameReply(request), {
     decode: blob => held.length === 0
       ? new Promise(resolve => held.push(() => resolve(decodePng(blob)))) : decodePng(blob),
@@ -803,9 +814,8 @@ test('a failed seat read retries without a new move and restores playable contro
 });
 
 for (const [name, badScreen] of [
-  ['a size its picture does not have', { ...frame.screen, width: 2 }],
-  ['invalid base64', { ...frame.screen, png_base64: '!' }],
   ['raw rgb8 pixels', { format: 'rgb8', width: 1, height: 1, rgb_base64: '/wAA' }],
+  ['a missing screen', undefined],
 ]) {
   test(`a frame rejected for ${name} is fetched again before acknowledging its mark`, async () => {
     let liveReads = 0;
@@ -827,6 +837,41 @@ for (const [name, badScreen] of [
     assert.equal(live[2].url.includes('since=3'), true, 'drawn frame is acknowledged');
   });
 }
+
+for (const [name, badPicture] of [
+  ['a refused screen read', () => pictureResponse(RED, 503)],
+  ['a picture that is not announced as image/png', () => ({ ok: true, status: 200,
+    blob: async () => ({ parts: [Buffer.from(RED, 'base64')], type: 'application/json' }) })],
+  ['bytes that are not a PNG', notPng],
+  ['a dropped screen connection', () => { throw new Error('connection closed'); }],
+]) {
+  test(`a frame whose picture fails as ${name} is read again before acknowledging its mark`, async () => {
+    let screenReads = 0;
+    const page = fixture(gameReply, {
+      screenReply: ({ url }) => ++screenReads === 1 ? badPicture() : pictureOf(url),
+    });
+    await page.settle();
+    assert.equal(page.rendered.length, 0);
+    assert.match(page.get('status').textContent, /화면을 읽지 못했어요/);
+    await page.snapshotChanged();
+    assert.deepEqual(page.rendered, [[255, 0, 0, 255]], 'the next picture is drawn');
+    await page.snapshotChanged();
+    const live = page.requests.filter(r => r.url.includes('/live?'));
+    assert.equal(live[1].url.includes('since='), false, 'failed frame is not acknowledged');
+    assert.equal(live[2].url.includes('since=3'), true, 'drawn frame is acknowledged');
+  });
+}
+
+test('the picture is read from the screen route with the invite, once per changed frame', async () => {
+  const page = fixture(request => request.url.includes('since=')
+    ? response({ ...frame, state: 'unchanged' }) : gameReply(request));
+  await page.settle();
+  assert.deepEqual(page.rendered, [[255, 0, 0, 255]]);
+  assert.deepEqual(page.screenRequests.map(r => [r.url, r.authorization]),
+    [[SCREEN_PATH + 'dos_capture', 'Bearer fixture-token']]);
+  await page.snapshotChanged();
+  assert.equal(page.screenRequests.length, 1, 'an unchanged frame reads no picture');
+});
 
 test('a failed seat request after an input retries while the activity feed is unchanged', async () => {
   let afterInput = false;
@@ -905,9 +950,8 @@ test('a malformed frame does not prevent new activity from refreshing the contro
     if (url === '/api/v1/play/seat') return response(corrupt ? { ...seat, controller: 'operator' } : seat);
     if (url === '/api/v1/play/pad') return response(layout);
     return response(corrupt ? { ...frame, change_count: 4,
-      screen: { ...frame.screen, png_base64: '!' },
       activity: [{ at: 2, who: 'minsu', action: 'pass operator' }] } : frame);
-  });
+  }, { screenReply: ({ url }) => corrupt ? notPng() : pictureOf(url) });
   await page.settle();
   corrupt = true;
   await page.snapshotChanged();
@@ -2645,9 +2689,8 @@ test('a stalled periodic seat read cannot stop live frames or admit stale contro
     if (method === 'POST') return response({ ok: true });
     liveReads += 1;
     return response({ ...frame, change_count: liveReads,
-      screen: { ...frame.screen, png_base64: liveReads >= 3 ? BLACK : RED },
       activity: [{ at: liveReads, who: 'operator', action: 'frame-' + liveReads }] });
-  });
+  }, { screenReply: () => pictureResponse(liveReads >= 3 ? BLACK : RED) });
   await page.settle();
   assert.match(page.get('turn').textContent, /내 차례/);
   await page.seatsChanged();
@@ -3467,10 +3510,9 @@ for (const failure of ['http', 'schema', 'png']) {
       if (bad && request.url.startsWith('/api/v1/lane-addons/live')) {
         if (failure === 'http') return response({}, 409);
         if (failure === 'schema') return response({ state:'unexpected' });
-        return response({ ...frame, screen:{ ...frame.screen, png_base64:'!' } });
       }
       return gameReply(request);
-    });
+    }, { screenReply: ({ url }) => bad && failure === 'png' ? notPng() : pictureOf(url) });
     await page.settle();
     bad = false;
     await page.reconnect();

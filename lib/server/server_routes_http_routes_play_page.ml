@@ -166,6 +166,7 @@ const STREAM_RETRY_MS = Number(document.getElementById('play-client').dataset.re
 const EVENTS_PATH = '/api/v1/play/events';
 const ACTIVITY_SHOWN = 8;
 const LIVE_PATH = '/api/v1/lane-addons/live?source_kind=';
+const SCREEN_PATH = '/api/v1/lane-addons/live/screen.png?source_kind=';
 const SEAT_PATH = '/api/v1/play/seat';
 const PARTICIPANTS_PATH = '/api/v1/play/participants';
 const SESSION_PATH = '/api/v1/play/session';
@@ -1010,31 +1011,30 @@ function pollGamepads() {
 }
 
 // Whether the frame was drawn; a frame that was not says why in the status.
-// The frame is a PNG and the browser decodes it. Decoding waits, so nothing is
-// painted once current() says this read's view has moved on.
-async function draw(screen, current) {
-  if (!screen || screen.format !== 'png' || typeof screen.png_base64 !== 'string') {
+// The frame JSON names a PNG. The picture comes from the screen route and the
+// browser decodes it (#49804). The route answers the machine's current
+// screen, which can be a newer frame than this JSON; it is drawn as it is.
+// Both steps wait, so nothing is painted once current() says this read's view
+// has moved on.
+async function draw(screen, watched, signal, current) {
+  if (!screen || screen.format !== 'png') {
     setStatus('frame', '이 화면 형식은 아직 그릴 수 없어요');
     return false;
   }
   let picture;
   try {
-    const raw = atob(screen.png_base64);
-    const bytes = new Uint8Array(raw.length);
-    for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
-    picture = await createImageBitmap(new Blob([bytes], { type:'image/png' }));
+    const response = await fetch(SCREEN_PATH + watched + '_capture', { signal,
+      headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', credentials: 'omit' });
+    if (!response.ok) throw new Error('screen ' + response.status);
+    const body = await response.blob();
+    if (body.type !== 'image/png') throw new Error('screen is not image/png');
+    picture = await createImageBitmap(body);
   } catch (_) {
     if (current()) setStatus('frame', '화면을 읽지 못했어요. 다시 읽고 있어요.');
     return false;
   }
   try {
     if (!current()) return false;
-    // A picture that is not the size the frame names is not drawn.
-    if (picture.width !== screen.width || picture.height !== screen.height) {
-      setStatus('frame', '화면을 읽지 못했어요 (' + screen.width + 'x' + screen.height
-        + ', 그림 ' + picture.width + 'x' + picture.height + ')');
-      return false;
-    }
     if (canvas.width !== picture.width || canvas.height !== picture.height) {
       canvas.width = picture.width;
       canvas.height = picture.height;
@@ -1287,8 +1287,10 @@ async function readFrame(revision, signal) {
           showPad(undefined, []);
         }
       }
-      // Decoding waits; the seat and activity below do not wait for it.
-      drawing = draw(live.screen, () => !ended && !signal.aborted && revision === viewRevision);
+      // Reading and decoding the picture wait; the seat and activity below
+      // do not wait for them.
+      drawing = draw(live.screen, watched, signal,
+        () => !ended && !signal.aborted && revision === viewRevision);
     }
     const activity = live.activity || [];
     renderActivity(activity);

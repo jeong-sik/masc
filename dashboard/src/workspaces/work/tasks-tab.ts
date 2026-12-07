@@ -389,14 +389,6 @@ export function TasksTab(props: TasksTabProps) {
     if (chip === 'schedules' ? schedulesCurrent : tasksCurrent) markViewSynced()
   }, [chip, planningObs, executionObs, scheduleObs, tasksCurrent, schedulesCurrent])
   useEffect(() => {
-    setSelectedTaskId((prev) => {
-      // The task a link names stays selected when the list does not hold it:
-      // the detail says so, and no other task is selected in its place.
-      if (prev && (!tasksCurrent || prev === props.entityId || tasks.some((t) => t.id === prev))) return prev
-      return tasks[0]?.id ?? null
-    })
-  }, [tasks, tasksCurrent, props.entityId, epoch])
-  useEffect(() => {
     if (schedules?.state !== 'available') return
     setSelectedScheduleId((prev) => {
       if (prev && (!schedulesCurrent || schedules.rows.some((row) => scheduleKey(row) === prev))) return prev
@@ -499,6 +491,14 @@ export function TasksTab(props: TasksTabProps) {
   // With nothing chosen the detail shows the first row the list shows. A
   // chosen task is looked up among all tasks, so a link opens it even when
   // the chip leaves it out of the list.
+  useEffect(() => {
+    setSelectedTaskId((prev) => {
+      // The task a link names stays selected when the list does not hold it:
+      // the detail says so, and no other task is selected in its place.
+      if (prev && (!tasksCurrent || prev === props.entityId || tasks.some((t) => t.id === prev))) return prev
+      return filteredTasks[0]?.id ?? null
+    })
+  }, [tasks, filteredTasks, tasksCurrent, props.entityId, epoch])
   const listedTask = useMemo(
     () => tasks.find((t) => t.id === selectedTaskId) ?? (selectedTaskId === null ? filteredTasks[0] ?? null : null),
     [tasks, filteredTasks, selectedTaskId],

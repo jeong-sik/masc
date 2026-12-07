@@ -1958,6 +1958,7 @@ describe('workspaces/work', () => {
       { container },
     )
     await flushUi(4)
+    await pickTasksFilter('all')
 
     expect(container.textContent).toContain('Verification Verdicts')
     expect(container.textContent).toContain('전체 검증 저장소에서 3건 읽기 불가')
@@ -2009,6 +2010,7 @@ describe('workspaces/work', () => {
     })
     render(html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
+    await pickTasksFilter('all')
     expect(container.textContent).toContain('First Workspace Task')
     expect(container.textContent).toContain('Evidence from first')
 
@@ -3094,6 +3096,7 @@ describe('workspaces/work', () => {
       { container },
     )
     await flushUi(4)
+    await pickTasksFilter('all')
     const shownPane = () => container.querySelector('.md-split')!.getAttribute('data-pane')
     const detailSwitch = () => container.querySelectorAll<HTMLButtonElement>('.md-switch-btn')[1]!
 

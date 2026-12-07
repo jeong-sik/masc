@@ -331,7 +331,10 @@ export function PermissionSetsTab(): ReactElement {
             required
             placeholder="예: 읽기만, Claude 계정만"
             value=${editor.name}
-            onInput=${(e: SyntheticEvent) => setEditor((prev) => ({ ...prev, name: (e.currentTarget as HTMLInputElement).value }))}
+            onInput=${(e: SyntheticEvent) => {
+              const name = (e.currentTarget as HTMLInputElement).value
+              setEditor((prev) => ({ ...prev, name }))
+            }}
           />
         </label>
 
@@ -403,7 +406,10 @@ export function PermissionSetsTab(): ReactElement {
               data-field="permission-set-runtimes"
               placeholder="쉼표 또는 공백으로 구분 (예: rt-claude-1, rt-codex-2)"
               value=${editor.runtimeIdsText}
-              onInput=${(e: SyntheticEvent) => setEditor((prev) => ({ ...prev, runtimeIdsText: (e.currentTarget as HTMLInputElement).value }))}
+              onInput=${(e: SyntheticEvent) => {
+                const runtimeIdsText = (e.currentTarget as HTMLInputElement).value
+                setEditor((prev) => ({ ...prev, runtimeIdsText }))
+              }}
             />
           `}
         </fieldset>

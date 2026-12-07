@@ -6261,6 +6261,52 @@ let apply_http_reply ~now (m : Model.t) reply =
         record_http_incident ~now ~source:Health.Source_client_http
           ~context:(Say.make ~ko:"스킬 검증 미리보기" ~en:"Skill preview") err m
       in
+      let next =
+        { next with runtime = { next.runtime with skill_editor_preview = Observed.absent } }
+      in
+      ( Model.with_toast ~now ~level:Model.Toast_error
+          (Msg.http_error_summary err) next
+      , cmds )
+  | Msg.Reply_skill_editor_preview_new (Ok preview) ->
+      let in_skill_create_modal =
+        match m.inline_modal with
+        | Some modal ->
+            Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form
+        | None -> false
+      in
+      if not in_skill_create_modal then (m, [])
+      else
+        let runtime =
+          Runtime_store.apply_skill_editor_preview ~observed_at:now preview
+            m.runtime
+        in
+        let diag_n = List.length preview.diagnostics in
+        let toast =
+          if diag_n = 0 then
+            Say.make ~ko:"스킬 검증 통과 (진단 경고 없음)"
+              ~en:"Skill preview valid (0 diagnostics)"
+          else
+            Say.make
+              ~ko:(Printf.sprintf "스킬 검증 완료 (%d건 진단)" diag_n)
+              ~en:(Printf.sprintf "Skill preview completed (%d diagnostic(s))" diag_n)
+        in
+        ({ m with runtime } |> Model.with_toast ~now ~level:Model.Toast_info toast, [])
+  | Msg.Reply_skill_editor_preview_new (Error err) ->
+      let in_skill_create_modal =
+        match m.inline_modal with
+        | Some modal ->
+            Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form
+        | None -> false
+      in
+      let next, cmds =
+        record_http_incident ~now ~source:Health.Source_client_http
+          ~context:(Say.make ~ko:"새 스킬 검증 미리보기" ~en:"New skill preview") err m
+      in
+      let next =
+        if in_skill_create_modal then
+          { next with runtime = { next.runtime with skill_editor_preview = Observed.absent } }
+        else next
+      in
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds )
@@ -8121,6 +8167,31 @@ let apply_http_reply ~now (m : Model.t) reply =
             (Say.make ~ko:("애드온 선언 저장: " ^ file_name)
                ~en:("Save addon declaration: " ^ file_name))
           err { m with inline_modal }
+      in
+      ( Model.with_toast ~now ~level:Model.Toast_error
+          (Msg.http_error_summary err) next
+      , cmds )
+  | Msg.Reply_lane_addon_action_status (Ok recp) ->
+      let runtime =
+        Runtime_store.apply_addon_action_receipt ~observed_at:now recp m.runtime
+      in
+      let toast =
+        Say.make
+          ~ko:
+            (Printf.sprintf "애드온 액션 상태: %s [%s]" recp.request_id recp.state)
+          ~en:
+            (Printf.sprintf "Addon action status: %s [%s]" recp.request_id
+               recp.state)
+      in
+      ( { m with runtime }
+        |> Model.with_toast ~now ~level:Model.Toast_info toast
+      , [] )
+  | Msg.Reply_lane_addon_action_status (Error err) ->
+      let next, cmds =
+        record_http_incident ~now ~source:Health.Source_client_http
+          ~context:
+            (Say.make ~ko:"애드온 액션 상태 조회" ~en:"Addon action status")
+          err m
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next

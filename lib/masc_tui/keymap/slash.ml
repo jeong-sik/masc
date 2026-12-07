@@ -153,6 +153,7 @@ type addon_action =
       answers_json : string;
     }
   | Addon_operator of { instance_id : string; args_json : string option }
+  | Addon_status of { instance_id : string; request_id : string }
 
 type browser_action =
   | Browser_scene of {
@@ -507,6 +508,7 @@ let addon_action_rank = function
   | Addon_asks _ -> 9
   | Addon_ask_answer _ -> 10
   | Addon_operator _ -> 11
+  | Addon_status _ -> 12
 
 let equal_addon_action a b =
   if not (Int.equal (addon_action_rank a) (addon_action_rank b)) then false
@@ -541,6 +543,9 @@ let equal_addon_action a b =
     | Addon_operator x, Addon_operator y ->
         String.equal x.instance_id y.instance_id
         && Option.equal String.equal x.args_json y.args_json
+    | Addon_status x, Addon_status y ->
+        String.equal x.instance_id y.instance_id
+        && String.equal x.request_id y.request_id
     | ( Addon_attach _
       | Addon_detach _
       | Addon_observe _
@@ -552,7 +557,8 @@ let equal_addon_action a b =
       | Addon_slice _
       | Addon_asks _
       | Addon_ask_answer _
-      | Addon_operator _ ),
+      | Addon_operator _
+      | Addon_status _ ),
       _ ->
         false
 
@@ -917,8 +923,8 @@ let all : spec list =
     mk Cmd_addon "/addon"
       ~arg_hint:
         (Say.make
-           ~ko:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator> ..."
-           ~en:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator> ...")
+           ~ko:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status> ..."
+           ~en:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status> ...")
       ~ko:"레인 애드온 운영 제어 (attach/detach/observe/act/선언/질문 응답)"
       ~en:"Lane Add-ons operator control (attach, detach, observe, act, decl, asks)" ();
     mk Cmd_browser "/browser"
@@ -1702,7 +1708,7 @@ let parse raw =
             invalid
               ~expected:
                 (Say.literal
-                   "attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator")
+                   "attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status")
               ""
         | Some raw_arg -> (
             let sub_raw, rest = split_command_and_arg raw_arg in
@@ -1874,11 +1880,29 @@ let parse raw =
                 Ok (Addon (Addon_operator { instance_id; args_json }))
             | "operator", None ->
                 invalid ~expected:(Say.literal "<instance_id> [args_json]") ""
+            | "status", Some a -> (
+                let instance_id, r1 = split_first_token a in
+                match r1 with
+                | Some s1 -> (
+                    let request_id, extra = split_first_token s1 in
+                    match extra with
+                    | None ->
+                        Ok (Addon (Addon_status { instance_id; request_id }))
+                    | Some tok ->
+                        Error
+                          (Unexpected_argument
+                             { command = "/addon status"; arg = tok }))
+                | None ->
+                    invalid
+                      ~expected:(Say.literal "<instance_id> <request_id>")
+                      a)
+            | "status", None ->
+                invalid ~expected:(Say.literal "<instance_id> <request_id>") ""
             | other, _ ->
                 invalid
                   ~expected:
                     (Say.literal
-                       "attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator")
+                       "attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status")
                   other))
     | "/browser" -> (
         let invalid ~expected got =
@@ -2363,6 +2387,7 @@ let complete ~prefix =
             "asks";
             "answer";
             "operator";
+            "status";
           ]
     | "/browser" ->
         complete_args ~cmd ~arg_prefix

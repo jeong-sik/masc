@@ -38746,4 +38746,171 @@ let () =
                 (Rbac_policy.decide_get Rbac.service_worker keeper_diff);
               check_batch "service worker" Rbac.service_worker 2);
         ] );
+      ( "infra_log_and_wiki_search_behavior",
+        [
+          Alcotest.test_case
+            "Infra_store @keeper activity log filter and off-tab sync" `Quick
+            (fun () ->
+              let mk_log ~seq ~keeper ~message : Wire_infra.system_log_entry =
+                {
+                  seq;
+                  ts = "2026-12-07T00:00:00Z";
+                  level = Wire_infra.Log_info;
+                  source = "keeper";
+                  module_name = "test";
+                  message;
+                  keeper = Some keeper;
+                  turn_id = None;
+                  category = None;
+                  details = `Null;
+                }
+              in
+              let entries =
+                [
+                  mk_log ~seq:1 ~keeper:"alice" ~message:"request timeout";
+                  mk_log ~seq:2 ~keeper:"ALICE" ~message:"heartbeat ok";
+                  mk_log ~seq:3 ~keeper:"bob" ~message:"request timeout";
+                ]
+              in
+              let seqs s =
+                List.map
+                  (fun (e : Wire_infra.system_log_entry) -> e.seq)
+                  (Infra_store.visible_logs s)
+              in
+              let s =
+                Infra_store.empty
+                |> Infra_store.apply_log_snapshot entries
+                |> Infra_store.set_tab Nav.Infra_activity_logs
+                |> Infra_store.set_filter "@Alice\ttimeout"
+              in
+              Alcotest.(check (option string))
+                "extracts @Alice keeper filter" (Some "Alice")
+                s.Infra_store.log_keeper_filter;
+              Alcotest.(check string)
+                "extracts residual timeout text" "timeout"
+                (Infra_store.log_filter_text s);
+              Alcotest.(check (list int))
+                "filters case-insensitively on keeper and text" [ 1 ] (seqs s);
+              let s_all_alice = Infra_store.set_filter "@alice" s in
+              Alcotest.(check (list int))
+                "matches both alice and ALICE in seq descending order" [ 2; 1 ]
+                (seqs s_all_alice);
+              let s_off =
+                Infra_store.empty
+                |> Infra_store.apply_log_snapshot entries
+                |> Infra_store.set_tab Nav.Infra_sandboxes
+                |> Infra_store.set_filter "@bob"
+              in
+              Alcotest.(check (option string))
+                "off-tab filter does not mutate log_keeper_filter" None
+                s_off.Infra_store.log_keeper_filter;
+              let s_on =
+                Infra_store.set_tab Nav.Infra_activity_logs s_off
+              in
+              Alcotest.(check (option string))
+                "switching to activity logs syncs @bob" (Some "bob")
+                s_on.Infra_store.log_keeper_filter;
+              Alcotest.(check (list int))
+                "visible_logs reflects synced @bob filter" [ 3 ] (seqs s_on));
+          Alcotest.test_case
+            "Knowledge_store wiki_search ranking and stale-reply guard" `Quick
+            (fun () ->
+              let mk_hit ~slug ~title ~score : Wire_knowledge.wiki_search_result
+                  =
+                {
+                  slug;
+                  title;
+                  summary = title ^ " summary";
+                  source = Wire_knowledge.Source_research;
+                  updated = "2026-12-07T00:00:00Z";
+                  revision = 1;
+                  tags = [];
+                  score;
+                  match_tier = Wire_knowledge.Tier_whole_query;
+                  snippets = [];
+                }
+              in
+              let resp_match : Wire_knowledge.wiki_search_response =
+                {
+                  query = "  OCaml ";
+                  count = 2;
+                  limit = 30;
+                  results =
+                    [
+                      mk_hit ~slug:"beta" ~title:"Beta" ~score:0.9;
+                      mk_hit ~slug:"alpha" ~title:"Alpha" ~score:0.5;
+                    ];
+                }
+              in
+              let resp_stale : Wire_knowledge.wiki_search_response =
+                {
+                  query = "rust";
+                  count = 1;
+                  limit = 30;
+                  results =
+                    [ mk_hit ~slug:"stale-slug" ~title:"Stale" ~score:1.0 ];
+                }
+              in
+              let slugs ks =
+                List.map
+                  (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+                  (Knowledge_store.wiki_pages_filtered ks)
+              in
+              let ks =
+                Knowledge_store.empty
+                |> Knowledge_store.set_filter "ocaml"
+                |> Knowledge_store.apply_wiki_search ~observed_at:t0 resp_match
+              in
+              Alcotest.(check bool)
+                "wiki_search_matching_query trims and ignores case" true
+                (Option.is_some (Knowledge_store.wiki_search_matching_query ks));
+              Alcotest.(check (list string))
+                "wiki_pages_filtered preserves server-ranked order"
+                [ "beta"; "alpha" ] (slugs ks);
+              let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+              let m1 =
+                {
+                  m0 with
+                  knowledge = Knowledge_store.set_filter "ocaml" m0.knowledge;
+                }
+              in
+              let m2, _ =
+                Update_http_knowledge.wiki_search ~now:t0 (Ok resp_match) m1
+              in
+              Alcotest.(check (option string))
+                "matching wiki_search response is stored" (Some "  OCaml ")
+                (Option.map
+                   (fun (r : Wire_knowledge.wiki_search_response) -> r.query)
+                   (Knowledge_store.wiki_search_matching_query m2.knowledge));
+              Alcotest.(check (list string))
+                "stored wiki_search yields ranked slugs" [ "beta"; "alpha" ]
+                (slugs m2.knowledge);
+              let m3, cmds_stale =
+                Update_http_knowledge.wiki_search ~now:t1 (Ok resp_stale) m2
+              in
+              Alcotest.(check int)
+                "stale out-of-order wiki_search emits no commands" 0
+                (List.length cmds_stale);
+              Alcotest.(check (list string))
+                "stale out-of-order wiki_search does not overwrite results"
+                [ "beta"; "alpha" ] (slugs m3.knowledge);
+              let m_empty =
+                {
+                  m0 with
+                  knowledge = Knowledge_store.set_filter "" m0.knowledge;
+                }
+              in
+              let m_empty2, cmds_empty =
+                Update_http_knowledge.wiki_search ~now:t2 (Ok resp_match)
+                  m_empty
+              in
+              Alcotest.(check int)
+                "wiki_search reply ignored when filter_query is empty" 0
+                (List.length cmds_empty);
+              Alcotest.(check bool)
+                "empty filter_query has no matching wiki_search" false
+                (Option.is_some
+                   (Knowledge_store.wiki_search_matching_query
+                      m_empty2.knowledge)));
+        ] );
     ]

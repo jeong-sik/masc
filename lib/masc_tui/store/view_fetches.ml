@@ -1176,6 +1176,15 @@ let fetches_for_workspace ~force (m : Model.t) =
                Cmd.Get_board_hearths)
           @ selected_thread_req
       | Nav.Knowledge_wiki ->
+          let wiki_search_q = String.trim m.knowledge.filter_query in
+          let needs_wiki_search =
+            (not (String.equal wiki_search_q ""))
+            &&
+            (needs_fetch ~force m.knowledge.wiki_search
+            || (Option.is_some (Observed.to_option m.knowledge.wiki_search)
+                && Option.is_none
+                     (Knowledge_store.wiki_search_matching_query m.knowledge)))
+          in
           ([]
           |> add_if
                (needs_fetch ~force m.knowledge.wiki_index)
@@ -1183,7 +1192,9 @@ let fetches_for_workspace ~force (m : Model.t) =
           |> add_if (needs_fetch ~force m.knowledge.wiki_lint) Cmd.Get_wiki_lint
           |> add_if
                (needs_fetch ~force m.knowledge.wiki_log)
-               (Cmd.Get_wiki_log { limit = Some 30; page = None }))
+               (Cmd.Get_wiki_log { limit = Some 30; page = None })
+          |> add_if needs_wiki_search
+               (Cmd.Get_wiki_search { query = wiki_search_q; limit = Some 30 }))
           @ selected_wiki_page_reqs ~force m
       | Nav.Knowledge_artifacts ->
           let selected_artifact_req =

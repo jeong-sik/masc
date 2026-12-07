@@ -537,7 +537,10 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
       , [ Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_skills_refresh } ]
       )
   | Slash.Skill_new ->
-      let m1, cmds = Update_nav.open_inline_modal m Nav.Skill_create_form in
+      let m0 =
+        { m with runtime = { m.runtime with skill_editor_preview = Observed.absent } }
+      in
+      let m1, cmds = Update_nav.open_inline_modal m0 Nav.Skill_create_form in
       let m2 =
         match Observed.to_option m.runtime.skill_editor_sources with
         | Some (first :: _) -> prefill_field ~key:"source_id" ~value:first m1

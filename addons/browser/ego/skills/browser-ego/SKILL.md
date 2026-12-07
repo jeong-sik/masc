@@ -103,9 +103,13 @@ a Space of your own: BrowserAct `{"action":"open_space","name":"<name>",
 carries the new connection's `clientId`. One name is one Space: a name that is
 already open answers that connection with `alreadyOpen`. A Space stays in the
 Profile it was made in and shares that Profile's sign-ins, so another Profile
-id does not open it. A name an operator-made Space holds does not open. The
-connection does not survive a server restart; `open_space` with the same name
-reaches the Space again. A name whose Space `finish_space` closed opens again
+id does not open it. A name an operator-made Space holds does not open, and
+neither does the name of a Space another installation serves by its number:
+a Space has one controller. The call is answered within the window a
+`take_over` is (60 seconds); a Space that does not open by then is answered
+as a failure, nothing the call attached is left, and the same call can be
+made again. The connection does not survive a server restart; `open_space`
+with the same name reaches the Space again. A name whose Space `finish_space` closed opens again
 too, on a new connection. A Space finished with Pages kept for the operator,
 or with tabs you did not open left in it, is not closed: it becomes the
 operator's and keeps its name, so that name no longer opens. Choose another.

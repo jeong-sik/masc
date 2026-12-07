@@ -76,10 +76,7 @@ function retainMusicLifecycle(): () => void {
     const resync = subscribeObserverResync(() => refresh('manual'))
     dropLifecycle = () => { unsubscribe(); reconnect(); resync() }
   }
-  let released = false
   return () => {
-    if (released) return
-    released = true
     lifecycleViews -= 1
     if (lifecycleViews === 0 && dropLifecycle !== null) {
       dropLifecycle()

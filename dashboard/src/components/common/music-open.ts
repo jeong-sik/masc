@@ -4,7 +4,9 @@ import { activeMusicCapability, bindMusicCommands, musicBytesToBase64, useMusicI
 import { currentSessionEpoch } from '../../core/auth'
 import { navigate } from '../../routes/router'
 import { musicStudioPath } from '../../routes/paths'
+import type { Observed } from '../../core/resource-cache'
 import { installationAddressOf, readLaneAddons } from '../../workspaces/runtime/addon-address'
+import type { LaneAddonsPayload } from '../../workspaces/runtime/types'
 
 interface Props {
   name: string
@@ -12,6 +14,26 @@ interface Props {
   epoch: number
   fallbackExtension?: '.gp' | '.mid'
   label?: string
+}
+
+type StudioAddress = { readonly ok: true; readonly address: string } | { readonly ok: false; readonly reason: string }
+
+/** The Add-on address of the studio for one Music lane, or why there is none. */
+function studioAddressOf(addons: Observed<LaneAddonsPayload>, instanceId: string): StudioAddress {
+  switch (addons.kind) {
+    case 'value': {
+      const address = installationAddressOf(addons.data, instanceId)
+      return address === undefined
+        ? { ok: false, reason: 'Music Studio Lane 을 가진 Add-on 설치를 찾지 못해 가져오지 않았습니다. Runtime → Add-ons 에서 확인하세요.' }
+        : { ok: true, address }
+    }
+    case 'failed':
+      return { ok: false, reason: `Add-on 목록을 읽지 못해 가져오지 않았습니다: ${addons.error.message}` }
+    case 'loading':
+    case 'absent':
+    case 'unreported':
+      return { ok: false, reason: 'Add-on 목록을 아직 읽지 못해 가져오지 않았습니다. 다시 눌러 주세요.' }
+  }
 }
 
 export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label = 'Music에서 열기' }: Props) {
@@ -38,15 +60,15 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
       // Music lane. The address comes first, so a click that cannot open the
       // studio imports nothing: every import creates a new project.
       const lane = activeMusicCapability()?.lane
-      const addons = await readLaneAddons('mount')
-      const address = lane !== undefined && addons.kind === 'value'
-        ? installationAddressOf(addons.data, lane.instance_id)
-        : undefined
+      const studio: StudioAddress = lane === undefined
+        ? { ok: false, reason: '실행 중인 Music Studio Lane 이 없어 가져오지 않았습니다.' }
+        : studioAddressOf(await readLaneAddons('mount'), lane.instance_id)
       if (owner.signal.aborted || currentSessionEpoch() !== epoch) return
-      if (address === undefined) {
-        setError('Music Studio Add-on 주소를 찾지 못해 가져오지 않았습니다. Runtime → Add-ons 에서 Music Studio 를 확인하세요.')
+      if (!studio.ok) {
+        setError(studio.reason)
         return
       }
+      const address = studio.address
       const source = await bytes(owner.signal)
       const clean = name.replace(/[\\/\u0000-\u001f]/g, '_').trim() || 'Score'
       const file =

@@ -122,11 +122,13 @@ export function groupLaneAddonMenuEntries(
 const NO_GROUPS: readonly LaneAddonMenuGroup[] = Object.freeze([])
 
 /**
- * Menu groups of the Add-ons tab's `GET /api/v1/lane-addons` read in the
- * resource cache. The tab sends the request and decodes the answer, the route
- * gate and the server decide who may read it, and the cache drops the read
- * when the session epoch changes. The menu sends no request and checks no
- * access of its own, so it lists groups only while that read holds a value.
+ * Menu groups of the shared `GET /api/v1/lane-addons` read in the resource
+ * cache. The Add-on views send the request and decode the answer through
+ * `readLaneAddons`: the Add-ons tab, the Music Studio, the Music opener and
+ * the Logs tab's installation box. The route gate and the server decide who
+ * may read it, and the cache drops the read when the session epoch changes.
+ * The menu sends no request and checks no access of its own, so it lists
+ * groups only while that read holds a value.
  */
 export const laneAddonMenu: ReadonlySignal<readonly LaneAddonMenuGroup[]> = computed(
   (): readonly LaneAddonMenuGroup[] => {

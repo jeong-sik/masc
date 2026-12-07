@@ -3,8 +3,8 @@
     keeper-world-state-shows-open-work S1).
 
     The reader that fills it stays in [masc_server]
-    ([Server_repository_pulls]: GraphQL, the reader Keeper's token, one refresh
-    every 60 seconds). The data types, the JSON projection and the current
+    ([Server_repository_pulls]: GraphQL, the server's own token file, one
+    refresh every 60 seconds). The data types, the JSON projection and the current
     value live here so that code in [masc], such as a Keeper tool, reads the
     same snapshot the HTTP route shows. Nothing here is persisted: GitHub is
     the source of these facts, so a restart starts at {!initial} and the next
@@ -116,7 +116,7 @@ type failure =
           this repository (a private repository it has no access to, or a
           remote that no longer exists). *)
   | Token_rejected
-      (** 401: the token was refused. hosts.yml is still read on every
+      (** 401: the token was refused. The token file is still read on every
           refresh, but GitHub is asked again only once it holds a different
           token; until then this failure stands with its first
           [observed_at]. *)
@@ -160,23 +160,17 @@ type repository_pulls =
 
 type reader =
   | Reader_not_declared
-      (** runtime.toml declares no [\[repositories\] pr_reader]. *)
+      (** runtime.toml declares no [\[repositories\] github_token_file]. *)
   | Reader_declaration_invalid of string
-      (** runtime.toml is unreadable, [pr_reader] is not a Keeper name,
+      (** runtime.toml is unreadable, [\[repositories\]] has a key this
+          build does not know, [github_token_file] is not a string,
           [github_host] is not a bare hostname, [graphql_url] is not an
           [https://] URL, or a non-default [github_host] has no
           [graphql_url]. *)
-  | Reader_keeper_missing of { keeper : string }
-      (** No [keepers/<keeper>.toml] declares the named Keeper. *)
-  | Reader_token_unavailable of
-      { keeper : string
-      ; reason : string
-      }
-      (** The Keeper exists but no token for the configured host can be
-          read for it on this host: its GitHub CLI holds none, its meta could
-          not be read, or it is a Remote_ssh Keeper whose login lives on its
-          endpoint ({!Keeper_github_login_lane.stored_token}). *)
-  | Reader_ready of { keeper : string }
+  | Reader_token_unreadable of Runtime_api_key_file.file_error
+      (** The declared token file fails the check of every credential file
+          ({!Runtime_api_key_file.read_file}). *)
+  | Reader_ready
 
 (** {1 Snapshot} *)
 
@@ -267,8 +261,15 @@ val failure_to_yojson : failure -> Yojson.Safe.t
 (** [{"kind": ...}] plus the fields of that failure. The HTTP route and the
     Lane Add-on GitHub read report a failure this way. *)
 
+val token_file_error_to_string : Runtime_api_key_file.file_error -> string
+(** [relative_path] | [not_an_owned_regular_file] | [missing] | [not_private]
+    | [empty] | [control_character] | [json_document]. Neither the path nor
+    the content is in it. *)
+
 val reader_to_yojson : reader -> Yojson.Safe.t
-(** [{"state": ...}] plus the fields of that state. *)
+(** [{"state": ...}] plus the fields of that state.
+    [{"state": "token_unreadable", "error": e}] names the file check that
+    failed with {!token_file_error_to_string}. *)
 
 val snapshot_to_yojson : snapshot -> Yojson.Safe.t
 (** Each pull carries ["author"] and ["keeper"] (string or [null]) and

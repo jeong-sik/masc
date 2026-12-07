@@ -66,7 +66,7 @@ let repo_entry ?(slug = Some "jeong-sik/masc") id pulls : R.repository_entry =
 let read ~at pulls = R.Pulls_read { observed_at = at; pulls; undecodable = 0 }
 
 let snapshot
-      ?(reader = R.Reader_ready { keeper = "reader" })
+      ?(reader = R.Reader_ready)
       ?(keepers = R.Keepers_listed [ "code-reviewer"; "pr-updater" ])
       ?(error = None)
       repositories

@@ -159,7 +159,7 @@ val owner_of_reason : unreadable -> owner
 
 - `External` 은 store 에 불투명한 참조와 범용 전송 사유로만 남는다. URL 문법과 reader 는 `Verification_collaboration_evidence` 옆에 두고 composition root 에서 설치한다.
 - 이것이 PR #28995 철회(2026-08-18)의 사유에 대한 답이다. 철회는 「workspace store 에 GitHub 모양 타입과 URL 파서를 1급 개념으로 박았다」 는 결합이었다(#24332). 「PR 은 capture 하지 않는다」 는 문장은 없고, 역할은 운영자가 2026-10-06 에 바꿨다. 인용된 GitHub 객체에 한해 #29001 의 기제를 다시 연다. LLM 판정(RFC-0222)과 코어의 제품 의미 금지는 그대로다.
-- 서버가 typed 값으로 API URL 을 조립한다. 생산자가 준 URL 에 인증을 붙이지 않는다. 자격은 `[repositories] pr_reader` 다. reader 는 `lib/server/server_github_run_reader.ml` 의 것을 넓힌다.
+- 서버가 typed 값으로 API URL 을 조립한다. 생산자가 준 URL 에 인증을 붙이지 않는다. 자격은 `[repositories] github_token_file` 의 서버 토큰이다. reader 는 `lib/server/server_github_run_reader.ml` 의 것을 넓힌다.
 - 로그와 artifact 는 302 로 간다. `Location` 의 host 를 허용 목록으로 걸러 Authorization 없이 다시 읽는다.
 - 첫 버전은 공개 저장소만 읽는다. 등록만으로는 안 된다. `wkbl` 은 등록된 비공개 저장소다(task-3780·3817·3909 의 404). 공개 여부는 등록 항목에 적히지 않는다. resolver 가 인증 없이 저장소 메타를 한 번 읽어 정한다. 비공개 저장소의 `gh:` 인용은 `Not_public` 로 제출에서 거절된다. 그 저장소의 Keeper 는 `board:` 를 쓴다. 항목에 `visibility` 를 두되 첫 버전에는 `Public` 만 있다.
 - 기록에 `{ reader; token_digest; fetched_at; http_status; sha256 }` 를 남긴다. resolver 에 총 시간 상한을 두고 넘으면 `Timeout` 이다.

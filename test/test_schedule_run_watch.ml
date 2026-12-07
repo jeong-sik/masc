@@ -273,7 +273,7 @@ let test_read_failure_permanence () =
     ; Watch.Token_rejected
     ; Watch.Forbidden
     ; Watch.Response_unreadable "not json"
-    ; Watch.Reader_unavailable "no pr_reader declared"
+    ; Watch.Reader_unavailable "no GitHub token file is declared for the server"
     ; Watch.Http_status 301
     ; Watch.Http_status 400
     ; Watch.Http_status 409

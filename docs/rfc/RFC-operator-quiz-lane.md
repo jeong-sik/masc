@@ -190,7 +190,7 @@ Add-ons have no timer of their own, and a worker cannot start anything: it only 
 - **Board:** the host Board store (`lib/board/board.mli:1`). Post ids start with `p-` and comment ids with `c-` followed by lowercase hex (`lib/board_types/board_types.ml:85`, `:100-109`). Posts can be edited (`config/tools/masc_board_post_update.toml`).
 - **Wiki:** pages carry a `revision` that starts at 1 and grows by one per update (`lib/wiki_page.mli:70`).
 - **Git:** registered repositories have a local clone path (`lib/repo_manager/repo_store.mli:39`).
-- **GitHub:** the server already reads open PRs of registered repositories over GraphQL, with the token of the Keeper named by `[repositories] pr_reader` (`lib/server/server_repository_pulls.mli:1-22`). It does not read merged PRs or review comments.
+- **GitHub:** the server already reads open PRs of registered repositories over GraphQL, with the server's token in `[repositories] github_token_file` (`lib/server/server_repository_pulls.mli`). It does not read merged PRs or review comments.
 - **Changelog fragments:** each PR adds `changelog.d/<PR>.md` (`changelog.d/README.md:3-17`). Release folds them into `CHANGELOG.md` and deletes them (`:20-23`), so a question cites a fragment by commit.
 
 ### 3.7 The existing "Quiz Lane" pair (deleted by O1)
@@ -444,7 +444,7 @@ repository_id = "masc"
 | `board` | posts and comments: id, author, created and updated time, title, body |
 | `wiki` | pages, each once at its latest `log.md` line: name, revision, title, summary, author, body as it is now. The wiki keeps one body per page and only a day for `updated`, so a record carries no time, and an older revision is readable only from a page retained earlier |
 | `repository` | first-parent commits on the default branch: SHA, author, commit time, subject, body, changed paths; the reply names the clone head it read |
-| `github_pulls` | merged PRs (number, title, body, merge commit, merge time, author), each with its reviews (id, author, time, state, body) and their comments (comment id, author, time, path, line, body), read with the `[repositories] pr_reader` token. GitHub lists merged PRs by creation or update time, not by merge, so the order and the cursor come from the registered clone's first-parent commits, as for `repository`; each commit gives the PR whose merge commit it is, and a commit no PR merged gives no record |
+| `github_pulls` | merged PRs (number, title, body, merge commit, merge time, author), each with its reviews (id, author, time, state, body) and their comments (comment id, author, time, path, line, body), read with the `[repositories] github_token_file` token. GitHub lists merged PRs by creation or update time, not by merge, so the order and the cursor come from the registered clone's first-parent commits, as for `repository`; each commit gives the PR whose merge commit it is, and a commit no PR merged gives no record |
 
 `read_file` returns one file's bytes at a commit, under the grant's `paths`.
 
@@ -809,7 +809,7 @@ Day to day:
 ### 13.2 Recorded later the same day
 
 - **Q1. Where the operator answers.** Decided: Approvals, through K4. A5 (answering in the add-on detail screen) is not built.
-- **Q2. GitHub credential.** Decided: K3 reads merged PRs and review comments with the `[repositories] pr_reader` Keeper's token, read-only, as the PR overview does today (`lib/server/server_repository_pulls.mli:3-7`). No separate credential is introduced.
+- **Q2. GitHub credential.** Decided: K3 reads merged PRs and review comments with the server's `[repositories] github_token_file` token, read-only, as the PR overview does (`lib/server/server_repository_pulls.mli`). No separate credential is introduced.
 - **Q3. Leftover history.** Decided: L13 keeps the released `CHANGELOG.md` lines (`CHANGELOG.md:5479`, `:5605-5606`) and the evidence manifests that only list file hashes. They record what shipped or what a past run read; they do not describe the current system.
 
 No operator decision is open. The choice of a separate K4 store (§12 A6) is the author's; the operator can reverse it.

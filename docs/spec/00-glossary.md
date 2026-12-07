@@ -3419,14 +3419,16 @@ status: reference
   그린다.
   → [Repo_manager_types](../../lib/repo_manager/repo_manager_types.mli)
 
-**PR Reader (PR 읽기 Keeper)**
-: 서버가 등록된 GitHub 저장소의 열린 PR 을 읽을 때 쓰는 GitHub 토큰의 주인 Keeper.
-  runtime.toml `[repositories] pr_reader = "<keeper>"` 로 선언한다. 토큰은 그 Keeper 의
-  `github-cli/hosts.yml` 에서 읽을 때마다 새로 읽고 복사해 두지 않는다. 선언이 없거나
-  runtime.toml 을 못 읽거나 `pr_reader` 가 Keeper 이름이 아니거나 Keeper 가 없거나
-  토큰이 없으면 서버는 그 이유(`Reader_not_declared`·`Reader_declaration_invalid`·
-  `Reader_keeper_missing`·`Reader_token_unavailable`)를 말하고, 다른 자격으로 대신
-  읽지 않는다. 결과는 메모리에만 두고 `GET /api/v1/repositories/pulls` 로 보인다.
+**PR Reader (PR 읽기 자격)**
+: 서버가 등록된 GitHub 저장소의 열린 PR 과 Actions run 을 읽을 때 쓰는 서버 자신의
+  GitHub 토큰. runtime.toml `[repositories] github_token_file = "<절대 경로>"` 로
+  선언한다. 어느 Keeper 의 로그인도 빌리지 않는다. 파일은 모든 자격 파일과 같은 검사
+  (`Runtime_api_key_file.read_file`: 서버 사용자의 일반 파일, 그룹과 남에게 권한 없음,
+  한 줄)를 거치고, 읽을 때마다 새로 읽어 복사해 두지 않는다. 선언이 없거나
+  runtime.toml 을 못 읽거나 파일이 검사에 걸리면 서버는 그 이유(`Reader_not_declared`·
+  `Reader_declaration_invalid`·`Reader_token_unreadable`)를 말하고, 다른 자격으로
+  대신 읽지 않는다. 결과는 메모리에만 두고 `GET /api/v1/repositories/pulls` 로
+  보인다.
   → [Server_repository_pulls](../../lib/server/server_repository_pulls.mli),
     [Repository_pulls](../../lib/repository_pulls.mli)
 

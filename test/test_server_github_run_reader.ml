@@ -175,23 +175,17 @@ let rec rm_rf path =
     else Sys.remove path
 ;;
 
-let reader_keeper = "pr-reader"
+(* runtime.toml names the server's token file in the workspace, and the file
+   holds [token] with no permission for group or others. *)
+let token_file_of config = Filename.concat config.Workspace.base_path "github-reader-token"
 
-(* runtime.toml names the reader, the Keeper is declared and its GitHub CLI
-   holds [token] for [host]. *)
-let declare_reader ?(host = "github.com") ?(declaration = "") config token =
+let declare_reader ?(declaration = "") config token =
   let base_path = config.Workspace.base_path in
   write_file
     (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-    (Printf.sprintf "[repositories]\npr_reader = %S\n%s" reader_keeper declaration);
-  write_file
-    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path reader_keeper)
-    "[keeper]\n";
-  match Keeper_github_identity.secret_files_of_base_path ~base_path ~keeper_name:reader_keeper with
-  | [ hosts ] ->
-    write_file hosts (Printf.sprintf "%s:\n  user: reader\n  oauth_token: %s\n" host token);
-    Unix.chmod hosts 0o600
-  | _ -> fail "expected one hosts.yml path for the reader"
+    (Printf.sprintf "[repositories]\ngithub_token_file = %S\n%s" (token_file_of config) declaration);
+  write_file (token_file_of config) token;
+  Unix.chmod (token_file_of config) 0o600
 ;;
 
 let with_workspace f =
@@ -248,7 +242,6 @@ let test_read_on_another_host_does_not_reach_github () =
   @@ fun config ->
   declare_reader
     config
-    ~host:"ghe.example"
     ~declaration:"github_host = \"ghe.example\"\ngraphql_url = \"https://ghe.example/api/graphql\"\n"
     "gho_enterprise";
   let http_get, calls = stub_get (Ok (response 200 completed_run)) in
@@ -271,43 +264,42 @@ let read_once config =
   Reader.read ~now:(fun () -> now_s) ~http_get ~config (target 41895911884), calls
 ;;
 
-(* A declaration that cannot be used and a declared reader whose token cannot
-   be found are states the next pass may find changed: a file being written, a
-   login that finishes. Reading them as permanent would wake every watched
-   schedule early and drop its watch for good. *)
+(* A declaration that cannot be used and a declared token file that cannot
+   be read are states the next pass may find changed: a file being written or
+   replaced. Reading them as permanent would wake every watched schedule early
+   and drop its watch for good. *)
 let test_a_reader_that_is_not_ready_can_pass () =
   with_workspace
   @@ fun config ->
-  write_runtime_toml config "[repositories]\npr_reader = 42\n";
+  write_runtime_toml config "[repositories]\ngithub_token_file = 42\n";
   let invalid, calls = read_once config in
   (match invalid with
    | Error (Watch.Reader_not_ready _ as failure) ->
      check bool "an invalid declaration can pass" false (Watch.read_failure_is_permanent failure)
    | Ok _ | Error _ -> fail "an invalid declaration must read as not ready");
   check int "no request" 0 (List.length (calls ()));
-  write_runtime_toml config (Printf.sprintf "[repositories]\npr_reader = %S\n" reader_keeper);
-  write_file
-    (Config_dir_resolver.keeper_toml_path_for_base_path
-       ~base_path:config.Workspace.base_path
-       reader_keeper)
-    "[keeper]\n";
+  write_runtime_toml
+    config
+    (Printf.sprintf "[repositories]\ngithub_token_file = %S\n" (token_file_of config));
   match fst (read_once config) with
   | Error (Watch.Reader_not_ready _ as failure) ->
-    check bool "a missing token can pass" false (Watch.read_failure_is_permanent failure)
-  | Ok _ | Error _ -> fail "a reader without a token must read as not ready"
+    check bool "a missing token file can pass" false (Watch.read_failure_is_permanent failure)
+  | Ok _ | Error _ -> fail "a declared token file that is not there must read as not ready"
 ;;
 
 (* The text of a permanent reader failure goes into the Keeper's wake message,
-   so it carries no name from runtime.toml and no file text. *)
-let test_a_pr_reader_that_is_not_a_keeper_is_permanent_and_names_nothing () =
+   so it carries no path from runtime.toml and no file text. A token file the
+   operator has not declared stays undeclared until someone declares it. *)
+let test_an_undeclared_token_file_is_permanent_and_names_nothing () =
   with_workspace
   @@ fun config ->
-  write_runtime_toml config (Printf.sprintf "[repositories]\npr_reader = %S\n" reader_keeper);
+  write_runtime_toml config "[repositories]\ngithub_host = \"github.com\"\n";
   match fst (read_once config) with
   | Error (Watch.Reader_unavailable text as failure) ->
     check bool "permanent" true (Watch.read_failure_is_permanent failure);
-    check bool "the text names no Keeper" false (String_util.contains_substring text reader_keeper)
-  | Ok _ | Error _ -> fail "a pr_reader that is not a Keeper must read as unavailable"
+    check bool "the text names no path" false
+      (String_util.contains_substring text config.Workspace.base_path)
+  | Ok _ | Error _ -> fail "a [repositories] table with no token file must read as unavailable"
 ;;
 
 let test_read_reports_a_request_that_did_not_complete () =
@@ -754,9 +746,9 @@ let () =
             `Quick
             test_a_reader_that_is_not_ready_can_pass
         ; test_case
-            "a pr_reader that is not a Keeper is permanent and names nothing"
+            "an undeclared token file is permanent and names nothing"
             `Quick
-            test_a_pr_reader_that_is_not_a_keeper_is_permanent_and_names_nothing
+            test_an_undeclared_token_file_is_permanent_and_names_nothing
         ; test_case
             "reports a request that did not complete"
             `Quick

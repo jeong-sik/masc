@@ -48,7 +48,7 @@ const pull = (number: number, over: Record<string, unknown> = {}) => ({
 })
 
 const PULLS = {
-  reader: { state: 'ready', keeper: 'pr-updater' },
+  reader: { state: 'ready' },
   repositories_error: null,
   keepers: { state: 'listed' },
   repositories: [

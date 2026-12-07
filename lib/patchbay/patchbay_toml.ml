@@ -1297,6 +1297,197 @@ let patches_dir ~config_root = Filename.concat config_root "patches"
 let patch_file_path ~config_root ~id =
   Filename.concat (patches_dir ~config_root) (id ^ ".toml")
 
+type refused_reason =
+  | Refused_dir_error
+  | Refused_invalid_filename
+  | Refused_io_error
+  | Refused_invalid_toml
+  | Refused_invalid_schema
+  | Refused_invalid_graph
+
+let refused_reason_to_string = function
+  | Refused_dir_error -> "dir_error"
+  | Refused_invalid_filename -> "invalid_filename"
+  | Refused_io_error -> "io_error"
+  | Refused_invalid_toml -> "invalid_toml"
+  | Refused_invalid_schema -> "invalid_schema"
+  | Refused_invalid_graph -> "invalid_graph"
+
+let refused_reason_of_parse_error = function
+  | Invalid_toml _ -> Refused_invalid_toml
+  | Invalid_schema _ -> Refused_invalid_schema
+  | Invalid_graph _ -> Refused_invalid_graph
+
+type refused_patch = {
+  id_or_file : string;
+  reason : refused_reason;
+  detail : string;
+}
+
+type scan_result = {
+  active_patches : patch_doc list;
+  refused_patches : refused_patch list;
+}
+
+let is_enoent_path path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (code, _, _) -> code = Unix.ENOENT
+  | (_ : Unix.stats) -> false
+
+type file_read_outcome =
+  | File_absent
+  | File_contents of string
+  | File_error of string
+
+let read_regular_file path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (code, _, _) ->
+      if code = Unix.ENOENT then
+        File_absent
+      else
+        File_error (Printf.sprintf "stat %s: %s" path (Unix.error_message code))
+  | st ->
+      if st.Unix.st_kind <> Unix.S_REG then
+        File_error (Printf.sprintf "%s is not a regular file" path)
+      else (
+        match Fs_compat.load_file path with
+        | content -> File_contents content
+        | exception Unix.Unix_error (code, _, _) ->
+            if code = Unix.ENOENT then
+              File_absent
+            else
+              File_error
+                (Printf.sprintf "read %s: %s" path (Unix.error_message code))
+        | exception Sys_error msg ->
+            if is_enoent_path path then File_absent else File_error msg)
+
+let strip_toml_suffix filename =
+  if Filename.check_suffix filename ".toml" then
+    Some (String.sub filename 0 (String.length filename - 5))
+  else
+    None
+
+let scan_dir ~config_root =
+  let dir = patches_dir ~config_root in
+  match Sys.readdir dir with
+  | exception Unix.Unix_error (code, _, _) ->
+      if code = Unix.ENOENT then
+        { active_patches = []; refused_patches = [] }
+      else
+        {
+          active_patches = [];
+          refused_patches =
+            [
+              {
+                id_or_file = dir;
+                reason = Refused_dir_error;
+                detail =
+                  Printf.sprintf "readdir %s: %s" dir (Unix.error_message code);
+              };
+            ];
+        }
+  | exception Sys_error msg ->
+      if is_enoent_path dir then
+        { active_patches = []; refused_patches = [] }
+      else
+        {
+          active_patches = [];
+          refused_patches =
+            [ { id_or_file = dir; reason = Refused_dir_error; detail = msg } ];
+        }
+  | entries ->
+      let docs = ref [] in
+      let invalid_files = ref [] in
+      let refused_ids = ref [] in
+      Array.iter
+        (fun filename ->
+          match strip_toml_suffix filename with
+          | None -> ()
+          | Some stem -> (
+              match validate_patch_id stem with
+              | Error detail ->
+                  invalid_files :=
+                    {
+                      id_or_file = filename;
+                      reason = Refused_invalid_filename;
+                      detail;
+                    }
+                    :: !invalid_files
+              | Ok id -> (
+                  let path = patch_file_path ~config_root ~id in
+                  match read_regular_file path with
+                  | File_absent -> ()
+                  | File_error detail ->
+                      refused_ids :=
+                        { id_or_file = id; reason = Refused_io_error; detail }
+                        :: !refused_ids
+                  | File_contents content -> (
+                      match parse_toml ~id content with
+                      | Ok doc -> docs := doc :: !docs
+                      | Error err ->
+                          refused_ids :=
+                            {
+                              id_or_file = id;
+                              reason = refused_reason_of_parse_error err;
+                              detail = parse_error_to_string err;
+                            }
+                            :: !refused_ids))))
+        entries;
+      let sorted_docs =
+        List.sort
+          (fun (a : patch_doc) (b : patch_doc) -> String.compare a.id b.id)
+          !docs
+      in
+      let enabled_entries =
+        sorted_docs
+        |> List.filter (fun (d : patch_doc) -> d.enabled)
+        |> List.map (fun (d : patch_doc) -> (d.id, d.utilities, d.cables))
+      in
+      let active_patches, cycle_refused =
+        match Patchbay_signal.validate_patch_union enabled_entries with
+        | Ok () -> (sorted_docs, [])
+        | Error cycles ->
+            let cycles_for pid =
+              List.filter
+                (fun (c : Patchbay_signal.cross_patch_cycle) ->
+                  List.exists (String.equal pid) c.patch_ids)
+                cycles
+            in
+            List.fold_right
+              (fun (d : patch_doc) (keep, quarantined) ->
+                if not d.enabled then
+                  (d :: keep, quarantined)
+                else
+                  match cycles_for d.id with
+                  | [] -> (d :: keep, quarantined)
+                  | cs ->
+                      let detail =
+                        cs
+                        |> List.map
+                             (Patchbay_signal.cross_patch_cycle_to_string
+                                ~for_patch_id:d.id)
+                        |> String.concat "; "
+                      in
+                      ( keep,
+                        {
+                          id_or_file = d.id;
+                          reason = Refused_invalid_graph;
+                          detail;
+                        }
+                        :: quarantined ))
+              sorted_docs ([], [])
+      in
+      let sort_refused =
+        List.sort (fun (a : refused_patch) (b : refused_patch) ->
+            String.compare a.id_or_file b.id_or_file)
+      in
+      {
+        active_patches;
+        refused_patches =
+          sort_refused !invalid_files
+          @ sort_refused (cycle_refused @ !refused_ids);
+      }
+
 let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
   match validate_patch_id doc.id with
   | Error _ as err -> err
@@ -1325,15 +1516,69 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
                     match parse_toml ~id:valid_id rendered with
                     | Error err -> Error (parse_error_to_string err)
                     | Ok _ -> (
-                        let dir = patches_dir ~config_root in
-                        match Fs_compat.mkdir_p dir with
-                        | exception Unix.Unix_error (code, _, _) ->
-                            Error
-                              (Printf.sprintf "mkdir %s: %s" dir
-                                 (Unix.error_message code))
-                        | exception Sys_error msg -> Error msg
-                        | () ->
-                            let path =
-                              patch_file_path ~config_root ~id:valid_id
-                            in
-                            Fs_compat.save_file_atomic path rendered)))))
+                        let union_check =
+                          if not normalized.enabled then
+                            Ok ()
+                          else
+                            let scan = scan_dir ~config_root in
+                            match
+                              List.find_opt
+                                (fun (r : refused_patch) ->
+                                  match r.reason with
+                                  | Refused_dir_error -> true
+                                  | Refused_invalid_filename | Refused_io_error
+                                  | Refused_invalid_toml
+                                  | Refused_invalid_schema
+                                  | Refused_invalid_graph ->
+                                      false)
+                                scan.refused_patches
+                            with
+                            | Some dir_err -> Error dir_err.detail
+                            | None -> (
+                                let peer_enabled =
+                                  List.filter
+                                    (fun (p : patch_doc) ->
+                                      p.enabled
+                                      && not (String.equal p.id valid_id))
+                                    scan.active_patches
+                                in
+                                let union_entries =
+                                  ( valid_id,
+                                    normalized.utilities,
+                                    normalized.cables )
+                                  :: List.map
+                                       (fun (p : patch_doc) ->
+                                         (p.id, p.utilities, p.cables))
+                                       peer_enabled
+                                in
+                                match
+                                  Patchbay_signal.validate_patch_union
+                                    union_entries
+                                with
+                                | Ok () -> Ok ()
+                                | Error cycles ->
+                                    let msg =
+                                      cycles
+                                      |> List.map
+                                           (Patchbay_signal
+                                            .cross_patch_cycle_to_string
+                                              ~for_patch_id:valid_id)
+                                      |> String.concat "; "
+                                    in
+                                    Error msg)
+                        in
+                        match union_check with
+                        | Error _ as err -> err
+                        | Ok () -> (
+                            let dir = patches_dir ~config_root in
+                            match Fs_compat.mkdir_p dir with
+                            | exception Unix.Unix_error (code, _, _) ->
+                                Error
+                                  (Printf.sprintf "mkdir %s: %s" dir
+                                     (Unix.error_message code))
+                            | exception Sys_error msg -> Error msg
+                            | () ->
+                                let path =
+                                  patch_file_path ~config_root ~id:valid_id
+                                in
+                                Fs_compat.save_file_atomic path rendered))))))

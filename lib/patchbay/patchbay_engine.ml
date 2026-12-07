@@ -16,6 +16,9 @@ type group_inbox_item = {
   cable_id : string;
 }
 
+type act_authority =
+  | Operator_declared
+
 type dispatched_effect =
   | Wake_keeper of {
       keeper_name : string;
@@ -39,7 +42,7 @@ type dispatched_effect =
     }
   | Trigger_addon_act of {
       patch_id : string;
-      operator_authority : bool;
+      authority : act_authority;
       run_id : string;
       installation_id : string;
       action_id : string;
@@ -324,8 +327,28 @@ let addon_act_request_id ~patch_id ~cable_id ~subject_key ~revision_digest =
 
 let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject initial_state
     initial_env =
-  let enabled_patches =
+  let raw_enabled =
     List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patches
+  in
+  let enabled_patches =
+    let union_entries =
+      List.map
+        (fun (p : Patchbay_toml.patch_doc) -> (p.id, p.utilities, p.cables))
+        raw_enabled
+    in
+    match Patchbay_signal.validate_patch_union union_entries with
+    | Ok () -> raw_enabled
+    | Error cycles ->
+        let cyclic_ids =
+          List.concat_map
+            (fun (c : Patchbay_signal.cross_patch_cycle) -> c.patch_ids)
+            cycles
+          |> List.sort_uniq String.compare
+        in
+        List.filter
+          (fun (p : Patchbay_toml.patch_doc) ->
+            not (List.exists (String.equal p.id) cyclic_ids))
+          raw_enabled
   in
   let rec route_envelope ~allow_stall_route ~stalled_only st
       (env : Patchbay_signal.trigger_envelope) =
@@ -745,41 +768,44 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject initial_state
                         cable_id = cable.id;
                       };
                   ] ))
-        | Patchbay_signal.In_addon_act action_id -> (
-            match check_sample_hold st ~patch_id:patch.id ~cable ~env with
-            | `Stalled ->
-                emit_stalled_for_cable ~allow_stall_route ~patch_id:patch.id st
-                  ~cable ~env
-            | `Deliver digest_opt ->
-                let revision_digest =
-                  match digest_opt with
-                  | Some d -> d
-                  | None -> Patchbay_signal.envelope_revision_digest env
-                in
-                let request_id =
-                  addon_act_request_id ~patch_id:patch.id ~cable_id:cable.id
-                    ~subject_key:env.subject_key ~revision_digest
-                in
-                let st' =
-                  record_sample_hold st ~patch_id:patch.id ~cable_id:cable.id
-                    ~subject_key:env.subject_key digest_opt
-                in
-                ( st',
-                  [
-                    Trigger_addon_act
-                      {
-                        patch_id = patch.id;
-                        operator_authority = patch.operator_authority;
-                        run_id;
-                        installation_id;
-                        action_id;
-                        subject_key = env.subject_key;
-                        revision_digest;
-                        request_id;
-                        envelope = env;
-                        cable_id = cable.id;
-                      };
-                  ] ))
+        | Patchbay_signal.In_addon_act action_id ->
+            if not patch.operator_authority then
+              (st, [])
+            else (
+              match check_sample_hold st ~patch_id:patch.id ~cable ~env with
+              | `Stalled ->
+                  emit_stalled_for_cable ~allow_stall_route ~patch_id:patch.id
+                    st ~cable ~env
+              | `Deliver digest_opt ->
+                  let revision_digest =
+                    match digest_opt with
+                    | Some d -> d
+                    | None -> Patchbay_signal.envelope_revision_digest env
+                  in
+                  let request_id =
+                    addon_act_request_id ~patch_id:patch.id ~cable_id:cable.id
+                      ~subject_key:env.subject_key ~revision_digest
+                  in
+                  let st' =
+                    record_sample_hold st ~patch_id:patch.id ~cable_id:cable.id
+                      ~subject_key:env.subject_key digest_opt
+                  in
+                  ( st',
+                    [
+                      Trigger_addon_act
+                        {
+                          patch_id = patch.id;
+                          authority = Operator_declared;
+                          run_id;
+                          installation_id;
+                          action_id;
+                          subject_key = env.subject_key;
+                          revision_digest;
+                          request_id;
+                          envelope = env;
+                          cable_id = cable.id;
+                        };
+                    ] ))
         | Patchbay_signal.In_keeper_inbox
         | Patchbay_signal.In_group_dispatch_one
         | Patchbay_signal.In_group_route_owner

@@ -86,12 +86,47 @@ val authorize_delete :
 val patches_dir : config_root:string -> string
 val patch_file_path : config_root:string -> id:string -> string
 
+type refused_reason =
+  | Refused_dir_error
+  | Refused_invalid_filename
+  | Refused_io_error
+  | Refused_invalid_toml
+  | Refused_invalid_schema
+  | Refused_invalid_graph
+
+val refused_reason_to_string : refused_reason -> string
+
+type refused_patch = {
+  id_or_file : string;
+  reason : refused_reason;
+  detail : string;
+}
+
+type scan_result = {
+  active_patches : patch_doc list;
+  refused_patches : refused_patch list;
+}
+
+val scan_dir : config_root:string -> scan_result
+(** Scan [<config_root>/patches] deterministically for [.toml] files, enforcing
+    regular-file reads, strict slug filenames, {!parse_toml}, and cross-patch
+    turnless cycle detection via {!Patchbay_signal.validate_patch_union} over
+    all parsed [enabled] patches. A missing directory yields empty lists. Any
+    [enabled] patch participating in a cyclic turnless SCC is quarantined into
+    [refused_patches] with [Refused_invalid_graph] naming conflicting peer patch
+    IDs and witness path; unaffected and disabled patches stay in
+    [active_patches]. *)
+
 val save_atomic :
   config_root:string ->
   caller:caller ->
   existing:patch_doc option ->
   patch_doc ->
   (unit, string) result
-(** Validate patch id, 2-tier authority, static graph, and canonical TOML
-    round-trip via {!parse_toml} before creating directories or writing
-    atomically via [Fs_compat.save_file_atomic]. *)
+(** Validate patch id, 2-tier authority, static graph, canonical TOML round-trip
+    via {!parse_toml}, and — when [doc.enabled = true] — absence of cross-patch
+    turnless cycles against active enabled peer patches via {!scan_dir} and
+    {!Patchbay_signal.validate_patch_union} before creating directories or
+    writing atomically via [Fs_compat.save_file_atomic]. When
+    [doc.enabled = false], union-graph cycle validation is skipped so callers
+    can disable a patch to break an offline cycle. *)

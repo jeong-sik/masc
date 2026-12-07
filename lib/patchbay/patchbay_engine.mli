@@ -27,6 +27,9 @@ type group_inbox_item = {
   cable_id : string;
 }
 
+type act_authority =
+  | Operator_declared
+
 type dispatched_effect =
   | Wake_keeper of {
       keeper_name : string;
@@ -50,7 +53,7 @@ type dispatched_effect =
     }
   | Trigger_addon_act of {
       patch_id : string;
-      operator_authority : bool;
+      authority : act_authority;
       run_id : string;
       installation_id : string;
       action_id : string;
@@ -105,15 +108,19 @@ val step_trigger :
   Patchbay_signal.trigger_envelope ->
   state * dispatched_effect list
 (** Deterministically route an incoming [trigger_envelope] across all enabled
-    patches. Join barriers and Sample & Hold digests are scoped by [patch.id].
-    For non-[Patch_stalled] deliveries to a [Keeper], [Group], or [Addon], if
-    the envelope's revision digest equals the Sample & Hold digest already
-    delivered on [(patch.id, cable_id, subject_key)], suppresses duplicate
-    delivery and emits a [Patch_stalled] trigger from [envelope.source],
-    routing it only to [Out_stalled] cables. Incoming or re-injected
-    [Patch_stalled] envelopes are routed strictly with [stalled_only = true] and
-    [allow_stall_route = false], so they match only [Out_stalled] cables (never
-    [Out_trigger_all]) and cannot cascade further stalls. *)
+    patches that do not participate in a turnless cross-patch SCC (defense in
+    depth via {!Patchbay_signal.validate_patch_union}). Join barriers and Sample
+    & Hold digests are scoped by [patch.id]. [Trigger_addon_act] is emitted only
+    for patches carrying [operator_authority = true] (witnessed by
+    [Operator_declared]). For non-[Patch_stalled] deliveries to a [Keeper],
+    [Group], or [Addon], if the envelope's revision digest equals the Sample &
+    Hold digest already delivered on [(patch.id, cable_id, subject_key)],
+    suppresses duplicate delivery and emits a [Patch_stalled] trigger from
+    [envelope.source], routing it only to [Out_stalled] cables. Incoming or
+    re-injected [Patch_stalled] envelopes are routed strictly with
+    [stalled_only = true] and [allow_stall_route = false], so they match only
+    [Out_stalled] cables (never [Out_trigger_all]) and cannot cascade further
+    stalls. *)
 
 val drain_group_on_member_idle :
   group_id:Keeper_group_config.id ->

@@ -2132,7 +2132,7 @@ exclude_actor = false
         | Patchbay_engine.Trigger_addon_act
             {
               patch_id;
-              operator_authority;
+              authority;
               run_id;
               installation_id;
               action_id;
@@ -2144,7 +2144,7 @@ exclude_actor = false
             } ->
             Some
               ( patch_id,
-                operator_authority,
+                authority,
                 run_id,
                 installation_id,
                 action_id,
@@ -2164,7 +2164,7 @@ exclude_actor = false
     match extract_acts fx4 with
     | [
         ( patch_id,
-          operator_authority,
+          authority,
           run_id,
           installation_id,
           action_id,
@@ -2174,7 +2174,8 @@ exclude_actor = false
           cable_id );
       ] ->
         Alcotest.(check string) "act patch_id" "tool-addon-e2e" patch_id;
-        Alcotest.(check bool) "act operator_authority" true operator_authority;
+        Alcotest.(check bool) "act authority is Operator_declared" true
+          (match authority with Patchbay_engine.Operator_declared -> true);
         Alcotest.(check string) "act run_id" "run1" run_id;
         Alcotest.(check string) "act installation_id" "pub" installation_id;
         Alcotest.(check string) "act action_id" "publish_card" action_id;
@@ -2546,6 +2547,199 @@ wake = "now"
             (Sys.file_exists (Patchbay_toml.patches_dir ~config_root))
       | Ok () -> Alcotest.fail "expected blank insert id rejected by save_atomic")
 
+let test_cross_patch_union_save_scan_and_engine () =
+  let has_sub ~sub text =
+    let sl = String.length sub and tl = String.length text in
+    let rec loop i =
+      if i > tl - sl then false
+      else if String.equal (String.sub text i sl) sub then true
+      else loop (i + 1)
+    in
+    sl = 0 || (tl >= sl && loop 0)
+  in
+  let a = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "a" } in
+  let b = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "b" } in
+  let p1 : Patchbay_toml.patch_doc =
+    {
+      id = "p1";
+      name = "P1 a to b";
+      description = "";
+      enabled = true;
+      operator_authority = false;
+      utilities = [];
+      cables =
+        [
+          make_cable ~id:"ab" ~from_owner:a
+            ~from_port:(Patchbay_signal.Out_addon_output "x") ~to_target:b
+            ~to_port:Patchbay_signal.In_addon_refresh ();
+        ];
+      inserts = [];
+    }
+  in
+  let p2 : Patchbay_toml.patch_doc =
+    {
+      id = "p2";
+      name = "P2 b to a";
+      description = "";
+      enabled = true;
+      operator_authority = false;
+      utilities = [];
+      cables =
+        [
+          make_cable ~id:"ba" ~from_owner:b
+            ~from_port:(Patchbay_signal.Out_addon_output "y") ~to_target:a
+            ~to_port:Patchbay_signal.In_addon_refresh ();
+        ];
+      inserts = [];
+    }
+  in
+  let p3 : Patchbay_toml.patch_doc =
+    {
+      id = "p3";
+      name = "P3 healthy";
+      description = "";
+      enabled = true;
+      operator_authority = false;
+      utilities = [];
+      cables =
+        [
+          make_cable ~id:"tk"
+            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+            ~from_port:Patchbay_signal.Out_task_submitted
+            ~to_target:(Patchbay_signal.Mod_keeper "alice")
+            ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ];
+      inserts = [];
+    }
+  in
+  let keeper = Patchbay_toml.Keeper "alice" in
+  with_temp_dir (fun config_root ->
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None p1
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "save p1 failed: %s" msg);
+      (* Enabled p2 closing cycle with p1 is refused naming 'p1' *)
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None p2
+       with
+      | Ok () -> Alcotest.fail "expected cross-patch cycle save p2 to fail"
+      | Error msg ->
+          Alcotest.(check bool)
+            "save error names peer 'p1'" true (has_sub ~sub:"'p1'" msg);
+          Alcotest.(check bool)
+            "p2.toml not written on rejection" false
+            (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"p2")));
+      (* Disabled p2 skips union-graph check and succeeds *)
+      let p2_disabled = { p2 with enabled = false } in
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None
+           p2_disabled
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "save disabled p2 failed: %s" msg);
+      (* Toggling p2 enabled = false -> true is refused naming 'p1' *)
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper
+           ~existing:(Some p2_disabled) p2
+       with
+      | Ok () -> Alcotest.fail "expected re-enable p2 to fail"
+      | Error msg ->
+          Alcotest.(check bool)
+            "re-enable error names peer 'p1'" true (has_sub ~sub:"'p1'" msg));
+      (* Offline cyclic p1.toml + p2.toml quarantined by scan_dir; p3 stays active *)
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None p3
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "save p3 failed: %s" msg);
+      (match
+         Fs_compat.save_file_atomic
+           (Patchbay_toml.patch_file_path ~config_root ~id:"p2")
+           (Patchbay_toml.to_toml_string p2)
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "offline write p2 failed: %s" msg);
+      let scan = Patchbay_toml.scan_dir ~config_root in
+      Alcotest.(check (list string))
+        "scan_dir keeps only unrelated p3 active" [ "p3" ]
+        (List.map (fun (d : Patchbay_toml.patch_doc) -> d.id) scan.active_patches);
+      let find_refused id =
+        List.find_opt
+          (fun (r : Patchbay_toml.refused_patch) -> String.equal r.id_or_file id)
+          scan.refused_patches
+      in
+      (match find_refused "p1" with
+      | Some { reason = Patchbay_toml.Refused_invalid_graph; detail; _ } ->
+          Alcotest.(check bool)
+            "quarantined p1 names 'p2'" true (has_sub ~sub:"'p2'" detail)
+      | _ -> Alcotest.fail "expected p1 quarantined with Refused_invalid_graph");
+      (match find_refused "p2" with
+      | Some { reason = Patchbay_toml.Refused_invalid_graph; detail; _ } ->
+          Alcotest.(check bool)
+            "quarantined p2 names 'p1'" true (has_sub ~sub:"'p1'" detail)
+      | _ -> Alcotest.fail "expected p2 quarantined with Refused_invalid_graph"));
+  (* step_trigger defense-in-depth skips cyclic p1/p2 while routing healthy p3 *)
+  let eval_gate _ = true in
+  let owner_of_subject ~subject_key:_ = None in
+  let _, fx_cyc =
+    Patchbay_engine.step_trigger ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
+      ~owner_of_subject Patchbay_engine.empty_state
+      {
+        event_id = "ev-cyc";
+        source = a;
+        subject_key = "s1";
+        fact = Patchbay_signal.Addon_output_committed { output_id = "x" };
+        refs = [];
+        actor = None;
+      }
+  in
+  Alcotest.(check int)
+    "step_trigger excludes cyclic p1/p2" 0 (List.length fx_cyc);
+  let _, fx_ok =
+    Patchbay_engine.step_trigger ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
+      ~owner_of_subject Patchbay_engine.empty_state
+      {
+        event_id = "ev-ok";
+        source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+        subject_key = "t1";
+        fact = Patchbay_signal.Task_submitted;
+        refs = [ task_ref "t1" "r1" ];
+        actor = None;
+      }
+  in
+  Alcotest.(check (list string))
+    "step_trigger still routes healthy p3" [ "alice" ] (woke_keepers fx_ok);
+  (* Unflagged in-memory in.act patch fails closed in step_trigger *)
+  let unflagged_act : Patchbay_toml.patch_doc =
+    {
+      p3 with
+      id = "unflagged";
+      operator_authority = false;
+      cables =
+        [
+          make_cable ~id:"bad-act"
+            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+            ~from_port:Patchbay_signal.Out_task_submitted ~to_target:b
+            ~to_port:(Patchbay_signal.In_addon_act "do_it") ();
+        ];
+    }
+  in
+  let _, fx_unflagged =
+    Patchbay_engine.step_trigger ~patches:[ unflagged_act ] ~eval_gate
+      ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state
+      {
+        event_id = "ev-unflagged";
+        source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+        subject_key = "t2";
+        fact = Patchbay_signal.Task_submitted;
+        refs = [ task_ref "t2" "r1" ];
+        actor = None;
+      }
+  in
+  Alcotest.(check int)
+    "unflagged in-memory in.act emits no effect" 0 (List.length fx_unflagged)
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -2600,5 +2794,8 @@ let () =
             "multi-patch scoping, stall isolation, strict JSON, save round-trip"
             `Quick
             test_engine_multi_patch_scoping_stall_isolation_and_strict_json;
+          Alcotest.test_case
+            "cross-patch union save_atomic, scan_dir quarantine, engine defense"
+            `Quick test_cross_patch_union_save_scan_and_engine;
         ] );
     ]

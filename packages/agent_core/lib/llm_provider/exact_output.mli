@@ -1037,11 +1037,15 @@ val flow_execution_binding_standing
     full capacity or upstream 5xx outage ([Overloaded], [Server_error],
     [Capacity_exhausted]), an account that cannot pay ([Payment_required]), or
     a network or timeout failure before the generation request was dispatched
-    ([No_generation_dispatch]). Such a failure says nothing about the input, so
-    the same input can be served once a binding frees or the network returns. A
-    visit rejected before dispatch, an input-sized or input-shaped refusal, an
+    ([No_generation_dispatch]). A candidate passed over because every seat of
+    its endpoint was held ([Seats_full]) counts the same: it was not asked, and
+    its binding was busy. Such a failure says nothing about the input, so the
+    same input can be served once a binding frees or the network returns. Any
+    other rejection before dispatch, an input-sized or input-shaped refusal, an
     unusable answer, an unknown effect, or a network failure after the dispatch
-    started makes it [Not_every_binding_resting].
+    started makes it [Not_every_binding_resting]. A flow never ends on a
+    passed-over candidate: when every remaining endpoint is full it waits for a
+    seat ({!execute_flow_once}).
     This is narrower than {!flow_execution_terminal_kind}, which admits any
     failure a successor might serve. *)
 

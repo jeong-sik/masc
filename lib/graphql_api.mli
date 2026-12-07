@@ -7,7 +7,11 @@
     [verificationRuns : VerificationRunsSnapshot!],
     [goalVerificationRuns : GoalVerificationRunsSnapshot!],
     [runtimeObservables : RuntimeObservablesSnapshot!],
-    [mcpClients : McpClientsSnapshot!], and [cacheStats : DashboardCacheStats!],
+    [mcpClients : McpClientsSnapshot!],
+    [cacheStats : DashboardCacheStats!],
+    [runtimeDefaults : RuntimeDefaultsSnapshot!],
+    [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!], and
+    [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
     built with closed-sum enums and unions (no payload-carrying enum types, no
     flat status strings).
 

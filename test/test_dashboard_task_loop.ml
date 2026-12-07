@@ -3,7 +3,7 @@
    durations it reports. *)
 
 module E = Workspace_task_loop_event
-module L = Dashboard_task_loop
+module L = Masc.Dashboard_task_loop
 module Tag = Masc_domain.Task_status_tag
 module Verdict = Masc_domain.Completion_verdict_tag
 

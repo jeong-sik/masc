@@ -166,12 +166,20 @@ let test_enum_exhaustiveness () =
         ] )
     ; ( "GoalVerificationReviewKind"
       , [ "PROOF" ] )
+    ; ( "HarnessEvaluationGate"
+      , [ "STRUCTURED_TOOL"; "INVALID_VERDICT"; "EVALUATOR_UNAVAILABLE" ] )
+    ; ( "HarnessRailStatus"
+      , [ "HEALTHY"; "WARNING"; "STALE"; "IDLE" ] )
+    ; ( "HarnessVerdictDecision"
+      , [ "APPROVE"; "REJECT" ] )
     ; ( "McpClientSource"
       , [ "AGENT_RECORD"; "WORKSPACE_STATE"; "KEEPER_REGISTRY" ] )
     ; ( "RuntimeStorePartialReason"
       , [ "DEPTH_LIMIT"; "ENTRY_LIMIT"; "SCAN_READ_FAILED" ] )
     ; ( "RuntimeStoreUnavailableReason"
       , [ "NOT_A_DIRECTORY"; "ROOT_READ_FAILED" ] )
+    ; ( "TaskLoopWindow"
+      , [ "DAY"; "WEEK"; "MONTH" ] )
     ; ( "TaskStatusKind"
       , [ "TODO"
         ; "CLAIMED"
@@ -519,6 +527,9 @@ let test_permission_set_narrowing_denies_reads () =
     [ ("verificationRuns", "{ verificationRuns { generatedAt } }")
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
+    ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
+    ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
+    ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
   let gid = Graphql_api.encode_global_id ~type_name:"Goal" "missing-goal" in
   let denied_node =
@@ -564,6 +575,9 @@ let test_permission_set_narrowing_denies_reads () =
     ; "runtimeObservables"
     ; "mcpClients"
     ; "cacheStats"
+    ; "runtimeDefaults"
+    ; "taskLoop"
+    ; "harnessHealth"
     ; "node"
     ];
   List.iter
@@ -1602,6 +1616,397 @@ let test_cache_stats_union_and_fail_closed () =
     (legacy_stats |> member "entries_truncated_to" |> to_int)
     (live_stats |> member "entriesTruncatedTo" |> to_int)
 
+(* 17. Query.runtimeDefaults returns the live immutable snapshot without
+       raising when uninitialized, and RBAC denies Player on all 3 Wave 3 fields. *)
+let test_runtime_defaults_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let query =
+    {|{
+        runtimeDefaults {
+          generatedAt
+          configPath
+          defaultRuntimeId
+          defaultModel
+          defaultMaxContext
+          runtimes {
+            id
+            provider
+            model
+            maxContext
+            isDefault
+            supportsImageInput
+            supportsImageOutput
+          }
+          media {
+            visionReader
+            imageGenerator
+          }
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let json = exec_ok ~config ~allow_mutations:false query in
+  Alcotest.(check bool) "no errors" true (member "errors" json = `Null);
+  let snap = json |> member "data" |> member "runtimeDefaults" in
+  Alcotest.(check bool) "generatedAt non-empty" true
+    (String.length (snap |> member "generatedAt" |> to_string) > 0);
+  let runtimes = snap |> member "runtimes" |> to_list in
+  let expected_snap = Runtime.dashboard_runtime_defaults_snapshot () in
+  Alcotest.(check int) "runtimes count matches live snapshot"
+    (List.length expected_snap.runtimes) (List.length runtimes);
+  Alcotest.(check (option string)) "defaultRuntimeId matches live snapshot"
+    (Option.map (fun (rt : Runtime_instance.t) -> rt.id)
+       expected_snap.default_runtime)
+    (snap |> member "defaultRuntimeId" |> to_string_option);
+  Alcotest.(check (option string)) "visionReader matches live snapshot"
+    expected_snap.media.vision_reader
+    (snap |> member "media" |> member "visionReader" |> to_string_option);
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  List.iter
+    (fun (label, q) ->
+      let denied = exec_ok ~config ~caller:player q in
+      let errs = denied |> member "errors" |> to_list in
+      Alcotest.(check bool)
+        ("player denied on Query." ^ label)
+        true (List.length errs >= 1))
+    [ ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
+    ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
+    ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
+    ]
+
+(* 18. Query.taskLoop(window: $window) accepts JSON string enum variables
+       ({"window": "WEEK"}), computes loop metrics, rejects unknown enum
+       strings, and projects store read failures as TaskLoopUnreadable. *)
+let test_task_loop_query_and_enum_variable () =
+  let query =
+    {|query TaskLoopByWindow($window: TaskLoopWindow!) {
+        taskLoop(window: $window) {
+          __typename
+          ... on TaskLoopSnapshot {
+            windowDays
+            generatedAt
+            windowStart
+            windowEnd
+            approved
+            rejected
+            submitToVerdict { samples p50Seconds p90Seconds }
+            verdictsWithoutSubmission
+            rejectionToNextMove { samples p50Seconds p90Seconds }
+            rejectionToResubmission { samples p50Seconds p90Seconds }
+            afterRejection { resubmitted released cancelled completed unanswered }
+            unreadableRows
+          }
+          ... on TaskLoopUnreadable {
+            windowDays
+            generatedAt
+            error
+          }
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  with_workspace (fun ~base_path ~config ->
+    let events_dir =
+      Dated_jsonl.Store.(at (root_of_base_path ~base_path) Root.Events)
+    in
+    let store = Dated_jsonl.open_store events_dir in
+    let now = Unix.gettimeofday () in
+    let module K = Workspace_task_loop_event.Key in
+    Dated_jsonl.append store
+      (`Assoc
+         [ (K.event_type, `String Workspace_task_loop_event.transition_type)
+         ; (K.recorded_at, `String (Masc_domain.iso8601_of_unix_seconds (now -. 120.0)))
+         ; (K.transition_task, `String "task-gql-loop-1")
+         ; (K.from_status, `String (Masc_domain.Task_status_tag.to_string In_progress))
+         ; (K.to_status, `String (Masc_domain.Task_status_tag.to_string Awaiting_verification))
+         ]);
+    Dated_jsonl.append store
+      (`Assoc
+         [ (K.event_type, `String Workspace_task_loop_event.verdict_type)
+         ; (K.recorded_at, `String (Masc_domain.iso8601_of_unix_seconds (now -. 30.0)))
+         ; (K.verdict_task, `String "task-gql-loop-1")
+         ; (K.verdict, `String (Masc_domain.Completion_verdict_tag.to_string Approved))
+         ]);
+    let json =
+      exec_ok ~config ~allow_mutations:false
+        ~variables_json:(`Assoc [ ("window", `String "WEEK") ])
+        query
+    in
+    Alcotest.(check bool) "no errors for WEEK variable" true
+      (member "errors" json = `Null);
+    let loop = json |> member "data" |> member "taskLoop" in
+    Alcotest.(check string) "snapshot typename" "TaskLoopSnapshot"
+      (loop |> member "__typename" |> to_string);
+    Alcotest.(check int) "WEEK windowDays" 7
+      (loop |> member "windowDays" |> to_int);
+    Alcotest.(check int) "approved count" 1
+      (loop |> member "approved" |> to_int);
+    Alcotest.(check int) "rejected count" 0
+      (loop |> member "rejected" |> to_int);
+    Alcotest.(check int) "submitToVerdict samples" 1
+      (loop |> member "submitToVerdict" |> member "samples" |> to_int);
+    Alcotest.(check int) "verdictsWithoutSubmission" 0
+      (loop |> member "verdictsWithoutSubmission" |> to_int);
+    Alcotest.(check bool) "rejectionToNextMove null" true
+      (loop |> member "rejectionToNextMove" = `Null);
+    Alcotest.(check int) "unreadableRows" 0
+      (loop |> member "unreadableRows" |> to_int);
+    let day_json =
+      exec_ok ~config ~allow_mutations:false
+        ~variables_json:(`Assoc [ ("window", `String "DAY") ])
+        query
+    in
+    Alcotest.(check int) "DAY windowDays" 1
+      (day_json |> member "data" |> member "taskLoop" |> member "windowDays"
+       |> to_int);
+    let month_json =
+      exec_ok ~config ~allow_mutations:false
+        ~variables_json:(`Assoc [ ("window", `String "MONTH") ])
+        query
+    in
+    Alcotest.(check int) "MONTH windowDays" 30
+      (month_json |> member "data" |> member "taskLoop" |> member "windowDays"
+       |> to_int);
+    let bad_var =
+      exec_ok ~config ~allow_mutations:false
+        ~variables_json:(`Assoc [ ("window", `String "YEAR") ])
+        query
+    in
+    Alcotest.(check bool) "invalid enum variable produces error" true
+      (List.length (bad_var |> member "errors" |> to_list) >= 1));
+  with_workspace (fun ~base_path ~config ->
+    let events_dir =
+      Dated_jsonl.Store.(at (root_of_base_path ~base_path) Root.Events)
+    in
+    cleanup_dir events_dir;
+    mkdir_p events_dir;
+    let tm = Unix.gmtime (Unix.gettimeofday ()) in
+    let month_name = Printf.sprintf "%04d-%02d" (tm.tm_year + 1900) (tm.tm_mon + 1) in
+    write_raw (Filename.concat events_dir month_name) "not-a-directory";
+    let json =
+      exec_ok ~config ~allow_mutations:false
+        ~variables_json:(`Assoc [ ("window", `String "WEEK") ])
+        query
+    in
+    Alcotest.(check bool) "unreadable returns union not top-level error" true
+      (member "errors" json = `Null);
+    let unreadable = json |> member "data" |> member "taskLoop" in
+    Alcotest.(check string) "unreadable typename" "TaskLoopUnreadable"
+      (unreadable |> member "__typename" |> to_string);
+    Alcotest.(check int) "unreadable windowDays" 7
+      (unreadable |> member "windowDays" |> to_int);
+    Alcotest.(check bool) "unreadable error non-empty" true
+      (String.length (unreadable |> member "error" |> to_string) > 0))
+
+(* 19. Query.harnessHealth exposes closed rail/gate/decision enums, exact
+       calibration math, modelIdentityObservation, and separate decision+reason. *)
+let test_harness_health_query () =
+  with_workspace @@ fun ~base_path ~config ->
+  let query =
+    {|query HarnessHealth($since: String, $until: String) {
+        harnessHealth(since: $since, until: $until) {
+          generatedAt
+          scopeNote
+          overview {
+            evaluatorStatus
+            lastSignalAt
+            staleAt
+            evaluatorLastEventAt
+            fallbackRatio
+            distinctRuntimeRate
+            distinctRuntimeCount
+            verdictsWithGeneratorRuntime
+            modelIdentityObservation {
+              observedVerdictCount
+              unobservedVerdictCount
+              sameModelIdentityCount
+              distinctModelIdentityCount
+              distinctModelIdentityRate
+              unobservedCauses { producer evaluator both }
+            }
+          }
+          calibration {
+            totalVerdicts
+            approveCount
+            rejectCount
+            gateDistribution { gate count }
+            labeledCount
+            falsePositiveCount
+            falseNegativeCount
+            agreementRate
+            fallbackCount
+            verdictsWithGeneratorRuntime
+            distinctRuntimeCount
+            distinctRuntimeRate
+            modelIdentityObservation {
+              observedVerdictCount
+              unobservedVerdictCount
+              sameModelIdentityCount
+              distinctModelIdentityCount
+              distinctModelIdentityRate
+              unobservedCauses { producer evaluator both }
+            }
+            recentFallbackReasons
+            unreadableRecordCount
+          }
+          recentVerdicts {
+            timestamp
+            taskId
+            taskTitle
+            agentName
+            gate
+            decision
+            reason
+            evaluatorRuntime
+            fallbackReason
+            notesHash
+          }
+          recentVerdictsUnreadableCount
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let empty_snap =
+    exec_ok ~config ~allow_mutations:false query
+    |> member "data" |> member "harnessHealth"
+  in
+  Alcotest.(check string) "empty status IDLE" "IDLE"
+    (empty_snap |> member "overview" |> member "evaluatorStatus" |> to_string);
+  Alcotest.(check int) "empty totalVerdicts" 0
+    (empty_snap |> member "calibration" |> member "totalVerdicts" |> to_int);
+  Alcotest.(check bool) "empty distinctRuntimeRate null" true
+    (empty_snap |> member "overview" |> member "distinctRuntimeRate" = `Null);
+  let module Review = Masc.Task.Anti_rationalization in
+  let req1 : Review.review_request =
+    {
+      task_title = "approve case";
+      task_description = "desc";
+      task_id = "task-hh-1";
+      completion_notes = "notes-1";
+      agent_name = "producer-a";
+      evidence_refs = [];
+      evidence_images = [];
+    }
+  in
+  let res1 : Review.review_result =
+    {
+      verdict = Some (Review.Approve "verified:ok");
+      evaluator_runtime = "judge-rt";
+      generator_runtime = Some "prod-rt";
+      evaluator_execution = None;
+      gate = Review.Structured_tool;
+      fallback_reason = None;
+      retryable_runtimes = [];
+      model_absent_runtimes = [];
+    }
+  in
+  Masc.Eval_calibration.record_verdict ~base_path ~task_id:"task-hh-1"
+    ~req:req1 ~result:res1 ();
+  let req2 : Review.review_request =
+    {
+      task_title = "reject case";
+      task_description = "desc";
+      task_id = "task-hh-2";
+      completion_notes = "notes-2";
+      agent_name = "producer-b";
+      evidence_refs = [];
+      evidence_images = [];
+    }
+  in
+  let res2 : Review.review_result =
+    {
+      verdict = Some (Review.Reject "missing proof");
+      evaluator_runtime = "judge-rt";
+      generator_runtime = Some "judge-rt";
+      evaluator_execution = None;
+      gate = Review.Invalid_verdict;
+      fallback_reason = Some "parse failed";
+      retryable_runtimes = [];
+      model_absent_runtimes = [];
+    }
+  in
+  Masc.Eval_calibration.record_verdict ~base_path ~task_id:"task-hh-2"
+    ~req:req2 ~result:res2 ();
+  let hash1 =
+    Masc.Eval_calibration.notes_hash ~task_title:req1.task_title
+      ~notes:req1.completion_notes
+  in
+  Masc.Eval_calibration.record_human_label ~base_path ~notes_hash:hash1
+    ~human_verdict:Masc.Eval_calibration.Reject_label ~labeler:"op-1"
+    ~reason:"actually incomplete";
+  let snap =
+    exec_ok ~config ~allow_mutations:false query
+    |> member "data" |> member "harnessHealth"
+  in
+  let overview = snap |> member "overview" in
+  let cal = snap |> member "calibration" in
+  Alcotest.(check string) "status HEALTHY at 0.5 fallback ratio" "HEALTHY"
+    (overview |> member "evaluatorStatus" |> to_string);
+  Alcotest.(check (float 1e-6)) "fallbackRatio 0.5" 0.5
+    (overview |> member "fallbackRatio" |> to_float);
+  Alcotest.(check (float 1e-6)) "distinctRuntimeRate 0.5" 0.5
+    (overview |> member "distinctRuntimeRate" |> to_float);
+  Alcotest.(check int) "totalVerdicts" 2 (cal |> member "totalVerdicts" |> to_int);
+  Alcotest.(check int) "approveCount" 1 (cal |> member "approveCount" |> to_int);
+  Alcotest.(check int) "rejectCount" 1 (cal |> member "rejectCount" |> to_int);
+  Alcotest.(check int) "fallbackCount" 1 (cal |> member "fallbackCount" |> to_int);
+  Alcotest.(check int) "labeledCount" 1 (cal |> member "labeledCount" |> to_int);
+  Alcotest.(check int) "falsePositiveCount" 1
+    (cal |> member "falsePositiveCount" |> to_int);
+  Alcotest.(check int) "falseNegativeCount" 0
+    (cal |> member "falseNegativeCount" |> to_int);
+  Alcotest.(check (float 1e-6)) "agreementRate" 0.0
+    (cal |> member "agreementRate" |> to_float);
+  Alcotest.(check (list (pair string int))) "gateDistribution sorted"
+    [ ("INVALID_VERDICT", 1); ("STRUCTURED_TOOL", 1) ]
+    (cal |> member "gateDistribution" |> to_list
+     |> List.map (fun g -> (g |> member "gate" |> to_string, g |> member "count" |> to_int)));
+  Alcotest.(check (list string)) "recentFallbackReasons" [ "parse failed" ]
+    (cal |> member "recentFallbackReasons" |> to_list |> List.map to_string);
+  Alcotest.(check int) "unobserved both count" 2
+    (cal |> member "modelIdentityObservation" |> member "unobservedCauses"
+     |> member "both" |> to_int);
+  let recent = snap |> member "recentVerdicts" |> to_list in
+  Alcotest.(check int) "2 recentVerdicts" 2 (List.length recent);
+  let find_verdict tid =
+    match
+      List.find_opt
+        (fun r -> String.equal (r |> member "taskId" |> to_string) tid)
+        recent
+    with
+    | Some r -> r
+    | None -> Alcotest.failf "missing verdict %s" tid
+  in
+  let v1 = find_verdict "task-hh-1" in
+  Alcotest.(check string) "v1 decision APPROVE" "APPROVE"
+    (v1 |> member "decision" |> to_string);
+  Alcotest.(check string) "v1 reason preserves colon" "verified:ok"
+    (v1 |> member "reason" |> to_string);
+  Alcotest.(check string) "v1 gate STRUCTURED_TOOL" "STRUCTURED_TOOL"
+    (v1 |> member "gate" |> to_string);
+  let v2 = find_verdict "task-hh-2" in
+  Alcotest.(check string) "v2 decision REJECT" "REJECT"
+    (v2 |> member "decision" |> to_string);
+  Alcotest.(check string) "v2 reason" "missing proof"
+    (v2 |> member "reason" |> to_string);
+  Alcotest.(check string) "v2 gate INVALID_VERDICT" "INVALID_VERDICT"
+    (v2 |> member "gate" |> to_string);
+  Alcotest.(check (option string)) "v2 fallbackReason" (Some "parse failed")
+    (v2 |> member "fallbackReason" |> to_string_option);
+  let empty_window =
+    exec_ok ~config ~allow_mutations:false
+      ~variables_json:
+        (`Assoc
+           [ ("since", `String "2020-01-01")
+           ; ("until", `String "2020-01-02")
+           ])
+      query
+    |> member "data" |> member "harnessHealth"
+  in
+  Alcotest.(check int) "out-of-range window has 0 verdicts" 0
+    (empty_window |> member "calibration" |> member "totalVerdicts" |> to_int)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -1644,6 +2049,18 @@ let () =
             `Quick test_mcp_clients_and_node_roundtrip
         ; test_case "cacheStats union branches, fail-closed reader, live parity"
             `Quick test_cache_stats_union_and_fail_closed
+        ] )
+    ; ( "runtimeDefaults"
+      , [ test_case "live snapshot parity without raising and player RBAC"
+            `Quick test_runtime_defaults_query
+        ] )
+    ; ( "taskLoop"
+      , [ test_case "enum variable WEEK/DAY/MONTH, snapshot metrics, and unreadable union"
+            `Quick test_task_loop_query_and_enum_variable
+        ] )
+    ; ( "harnessHealth"
+      , [ test_case "idle/healthy overview, calibration math, closed decision/reason, date window"
+            `Quick test_harness_health_query
         ] )
     ; ( "auth"
       , [ test_case "permission set narrowing denies planning, goals, keeperGroups, and node"

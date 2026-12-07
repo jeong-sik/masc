@@ -875,7 +875,7 @@ let localhost_authority () =
   | Error `Malformed -> fail "invalid localhost test authority"
 
 (* Use the production router and file reader: a surviving project file must
-   never stand in for the selected scope after its catalog was accepted. *)
+   never stand in for the selected scope after that scope was read. *)
 let workspace_http_response ?(meth = "GET") ?(body = "") ?(headers = []) ~router target =
   Server_request_authority.with_current (localhost_authority ()) (fun () ->
     let output = Buffer.create 1024 in
@@ -1007,9 +1007,19 @@ let test_file_read_rejects_lost_scope lost () =
             let request route path = workspace_http_response ~headers:admin_get ~router
                 (route ^ "?path=" ^ encode path ^ "&" ^ scope ^ "&" ^ binding) in
             let status, catalog = request "/api/v1/workspace/files" "" in
-            check_workspace_http_status "selected scope catalog succeeds" 200 status catalog;
-            check (list string) "catalog preserves selected file path" [path]
-              Yojson.Safe.Util.(catalog |> member "files" |> to_list |> List.map to_string);
+            (match lost with
+             | Repository_scope _ ->
+                 check_workspace_http_status "selected scope catalog succeeds" 200 status catalog;
+                 check (list string) "catalog preserves selected file path" [path]
+                   Yojson.Safe.Util.(catalog |> member "files" |> to_list |> List.map to_string)
+             | Keeper_scope _ ->
+                 (* The catalog lists files with git, and git does not run on
+                    the host over a Keeper playground (#57172). The playground
+                    is still read and written as files below. *)
+                 check_workspace_http_status "Keeper scope catalog refuses host git" 501 status catalog;
+                 check string "Keeper scope catalog says git did not run"
+                   Server_refusal.Code.(to_string (Workspace Workspace_keeper_git_not_run))
+                   Yojson.Safe.Util.(catalog |> member "code" |> to_string));
             let status, body = request "/api/v1/workspace/file" path in
             check_workspace_http_status "selected scope file succeeds" 200 status body;
             check string "reads the selected scope, not its project namesake" selected_content

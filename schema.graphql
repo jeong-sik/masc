@@ -1,3 +1,10 @@
+enum AgentStatus {
+  ACTIVE
+  BUSY
+  LISTENING
+  INACTIVE
+}
+
 type ApprovalQueueUnavailable {
   title: String!
   operatorDetail: String!
@@ -7,6 +14,43 @@ type ApprovalQueueUnavailable {
 enum CompletionAuthorityKind {
   SYSTEM_LLM_AGENT
   HUMAN_OPERATOR
+}
+
+type DashboardCacheComputingEntry {
+  key: String!
+  computingForMs: Int!
+  hasStaleFallback: Boolean!
+}
+
+union DashboardCacheEntry = DashboardCacheComputingEntry | DashboardCacheReadyEntry
+
+type DashboardCacheReadyEntry {
+  key: String!
+  state: DashboardCacheReadyState!
+  ttlRemainingMs: Int!
+  staleRemainingMs: Int!
+}
+
+enum DashboardCacheReadyState {
+  FRESH
+  STALE
+  EXPIRED
+}
+
+type DashboardCacheStats {
+  entries: Int!
+  fresh: Int!
+  stale: Int!
+  expired: Int!
+  computing: Int!
+  maxEntries: Int!
+  hitsTotal: Int!
+  missesTotal: Int!
+  hitRatio: Float!
+  timeoutCircuitOpen: Int!
+  timeoutCircuitTracked: Int!
+  entriesTruncatedTo: Int!
+  entryDetails: [DashboardCacheEntry!]!
 }
 
 type Goal implements Node {
@@ -364,6 +408,32 @@ type KeeperGroupsSnapshot {
   configuredKeeperNames: [String!]!
 }
 
+type McpClient implements Node {
+  id: ID!
+  name: String!
+  agentType: String!
+  keeperName: String
+  keeperId: String
+  status: AgentStatus!
+  source: McpClientSource!
+  currentTask: String
+  sessionBoundAt: String
+  lastSeen: String
+  capabilities: [String!]!
+}
+
+enum McpClientSource {
+  AGENT_RECORD
+  WORKSPACE_STATE
+  KEEPER_REGISTRY
+}
+
+type McpClientsSnapshot {
+  generatedAt: String!
+  clients: [McpClient!]!
+  readFailures: [String!]!
+}
+
 interface Node {
   id: ID!
 }
@@ -385,6 +455,8 @@ type Query {
   verificationRuns: VerificationRunsSnapshot!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   runtimeObservables: RuntimeObservablesSnapshot!
+  mcpClients: McpClientsSnapshot!
+  cacheStats: DashboardCacheStats!
 }
 
 type RuntimeConsoleSinkMetrics {

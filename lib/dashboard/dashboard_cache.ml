@@ -1407,29 +1407,15 @@ module For_testing = struct
   let compute_under_timeout = compute_under_timeout
 end
 
-(* Slot kind string used in [stats ()] entry list and tests.  Kept as a
-   total function rather than a string buried in [stats ()] so callers can
-   pattern-match it (e.g. dashboard UI filters by kind). *)
-type slot_kind = Fresh | Stale | Expired | Computing_slot
-
-let slot_kind_to_string = function
-  | Fresh -> "fresh"
-  | Stale -> "stale"
-  | Expired -> "expired"
-  | Computing_slot -> "computing"
-;;
-
-let slot_kind ~now_ts = function
-  | Ready e ->
-    if now_ts <= e.expires_at then Fresh
-    else if now_ts <= e.stale_until then Stale
-    else Expired
-  | Computing _ -> Computing_slot
+let ready_slot_state_to_string = function
+  | Graphql_api.Cache_fresh -> "fresh"
+  | Graphql_api.Cache_stale -> "stale"
+  | Graphql_api.Cache_expired -> "expired"
 ;;
 
 let max_entries_in_stats = 50
 
-let stats () =
+let stats_snapshot () : Graphql_api.cache_stats_snapshot =
   let map = Atomic.get table in
   let now_ts = Time_compat.now () in
   let ready_fresh = ref 0 in
@@ -1438,50 +1424,49 @@ let stats () =
   let computing = ref 0 in
   let entries_acc = ref [] in
   SMap.iter (fun k v ->
-    let kind = slot_kind ~now_ts v in
-    (match kind with
-     | Fresh -> incr ready_fresh
-     | Stale -> incr ready_stale
-     | Expired -> incr ready_expired
-     | Computing_slot -> incr computing);
-    let entry_json =
+    let entry_stat =
       match v with
       | Ready e ->
-        `Assoc [
-          ("key", `String k);
-          ("kind", `String (slot_kind_to_string kind));
-          ("ttl_remaining_ms", `Int (int_of_float ((e.expires_at -. now_ts) *. 1000.0)));
-          ("stale_remaining_ms",
-           `Int (int_of_float ((e.stale_until -. now_ts) *. 1000.0)));
-        ]
+        let state =
+          if now_ts <= e.expires_at then (
+            incr ready_fresh;
+            Graphql_api.Cache_fresh)
+          else if now_ts <= e.stale_until then (
+            incr ready_stale;
+            Graphql_api.Cache_stale)
+          else (
+            incr ready_expired;
+            Graphql_api.Cache_expired)
+        in
+        Graphql_api.Cache_ready_entry {
+          key = k;
+          state;
+          ttl_remaining_ms = int_of_float ((e.expires_at -. now_ts) *. 1000.0);
+          stale_remaining_ms = int_of_float ((e.stale_until -. now_ts) *. 1000.0);
+        }
       | Computing { started_at; stale; _ } ->
-        `Assoc [
-          ("key", `String k);
-          ("kind", `String "computing");
-          ("computing_for_ms", `Int (int_of_float ((now_ts -. started_at) *. 1000.0)));
-          ("has_stale_fallback", `Bool (Option.is_some stale));
-        ]
+        incr computing;
+        Graphql_api.Cache_computing_entry {
+          key = k;
+          computing_for_ms = int_of_float ((now_ts -. started_at) *. 1000.0);
+          has_stale_fallback = Option.is_some stale;
+        }
     in
-    entries_acc := entry_json :: !entries_acc
+    entries_acc := entry_stat :: !entries_acc
   ) map;
   (* Truncate per-entry list to bound payload size — operators looking for
      specific keys can use the configured telemetry backend for the full surface. *)
-  let entries_list =
+  let entry_details =
     let all = List.rev !entries_acc in
     if List.length all <= max_entries_in_stats
     then all
     else (
       (* Keep the [max_entries_in_stats] entries closest to expiry (most
-         actionable) — sort by ttl_remaining_ms ascending and take first N. *)
+         actionable) — sort computing slots first (by -computing_for_ms), then
+         ready slots by ttl_remaining_ms ascending, and take first N. *)
       let key_of = function
-        | `Assoc fields ->
-          (match List.assoc_opt "ttl_remaining_ms" fields with
-           | Some (`Int n) -> n
-           | _ ->
-             (match List.assoc_opt "computing_for_ms" fields with
-              | Some (`Int n) -> -n  (* computing slots first *)
-              | _ -> max_int))
-        | _ -> max_int
+        | Graphql_api.Cache_ready_entry { ttl_remaining_ms; _ } -> ttl_remaining_ms
+        | Graphql_api.Cache_computing_entry { computing_for_ms; _ } -> -computing_for_ms
       in
       List.sort (fun a b -> compare (key_of a) (key_of b)) all
       |> List.filteri (fun i _ -> i < max_entries_in_stats))
@@ -1498,20 +1483,56 @@ let stats () =
       if c.opened_until > now_ts then acc + 1 else acc
     ) timeout_circuit_map 0
   in
+  {
+    Graphql_api.entries = SMap.cardinal map;
+    fresh = !ready_fresh;
+    stale = !ready_stale;
+    expired = !ready_expired;
+    computing = !computing;
+    max_entries;
+    hits_total = hits;
+    misses_total = misses;
+    hit_ratio;
+    timeout_circuit_open = circuit_open_count;
+    timeout_circuit_tracked = SMap.cardinal timeout_circuit_map;
+    entries_truncated_to = max_entries_in_stats;
+    entry_details;
+  }
+;;
+
+let entry_stat_to_json = function
+  | Graphql_api.Cache_ready_entry { key; state; ttl_remaining_ms; stale_remaining_ms } ->
+    `Assoc [
+      ("key", `String key);
+      ("kind", `String (ready_slot_state_to_string state));
+      ("ttl_remaining_ms", `Int ttl_remaining_ms);
+      ("stale_remaining_ms", `Int stale_remaining_ms);
+    ]
+  | Graphql_api.Cache_computing_entry { key; computing_for_ms; has_stale_fallback } ->
+    `Assoc [
+      ("key", `String key);
+      ("kind", `String "computing");
+      ("computing_for_ms", `Int computing_for_ms);
+      ("has_stale_fallback", `Bool has_stale_fallback);
+    ]
+;;
+
+let stats () =
+  let s = stats_snapshot () in
   `Assoc [
-    ("entries", `Int (SMap.cardinal map));
-    ("fresh", `Int !ready_fresh);
-    ("stale", `Int !ready_stale);
-    ("expired", `Int !ready_expired);
-    ("ready_fresh", `Int !ready_fresh);
-    ("ready_stale", `Int !ready_stale);
-    ("computing", `Int !computing);
-    ("max_entries", `Int max_entries);
-    ("hits_total", `Int hits);
-    ("misses_total", `Int misses);
-    ("hit_ratio", `Float hit_ratio);
-    ("timeout_circuit_open", `Int circuit_open_count);
-    ("timeout_circuit_tracked", `Int (SMap.cardinal timeout_circuit_map));
-    ("entries_truncated_to", `Int max_entries_in_stats);
-    ("entry_details", `List entries_list);
+    ("entries", `Int s.entries);
+    ("fresh", `Int s.fresh);
+    ("stale", `Int s.stale);
+    ("expired", `Int s.expired);
+    ("ready_fresh", `Int s.fresh);
+    ("ready_stale", `Int s.stale);
+    ("computing", `Int s.computing);
+    ("max_entries", `Int s.max_entries);
+    ("hits_total", `Int s.hits_total);
+    ("misses_total", `Int s.misses_total);
+    ("hit_ratio", `Float s.hit_ratio);
+    ("timeout_circuit_open", `Int s.timeout_circuit_open);
+    ("timeout_circuit_tracked", `Int s.timeout_circuit_tracked);
+    ("entries_truncated_to", `Int s.entries_truncated_to);
+    ("entry_details", `List (List.map entry_stat_to_json s.entry_details));
   ]

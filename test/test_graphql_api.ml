@@ -64,10 +64,11 @@ let read_schema_file () =
   | Some path -> read_raw path
   | None -> Alcotest.fail "schema.graphql not found in test working directory"
 
-let exec_ok ~config ?caller ?allow_mutations ?variables_json ?operation_name query =
+let exec_ok ~config ?caller ?read_cache_stats ?allow_mutations ?variables_json
+    ?operation_name query =
   let response =
-    Graphql_api.handle_query ~config ?caller ?allow_mutations ?variables_json
-      ?operation_name ~query ()
+    Graphql_api.handle_query ~config ?caller ?read_cache_stats ?allow_mutations
+      ?variables_json ?operation_name ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -106,8 +107,12 @@ let test_sdl_matches_schema_file () =
 let test_enum_exhaustiveness () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let expected_enums =
-    [ ( "CompletionAuthorityKind"
+    [ ( "AgentStatus"
+      , [ "ACTIVE"; "BUSY"; "LISTENING"; "INACTIVE" ] )
+    ; ( "CompletionAuthorityKind"
       , [ "SYSTEM_LLM_AGENT"; "HUMAN_OPERATOR" ] )
+    ; ( "DashboardCacheReadyState"
+      , [ "FRESH"; "STALE"; "EXPIRED" ] )
     ; ( "GoalActivitySource"
       , [ "TASK"; "APPROVAL"; "RUNTIME"; "GOAL_METADATA"; "MULTIPLE" ] )
     ; ( "GoalConfirmationStage"
@@ -161,6 +166,8 @@ let test_enum_exhaustiveness () =
         ] )
     ; ( "GoalVerificationReviewKind"
       , [ "PROOF" ] )
+    ; ( "McpClientSource"
+      , [ "AGENT_RECORD"; "WORKSPACE_STATE"; "KEEPER_REGISTRY" ] )
     ; ( "RuntimeStorePartialReason"
       , [ "DEPTH_LIMIT"; "ENTRY_LIMIT"; "SCAN_READ_FAILED" ] )
     ; ( "RuntimeStoreUnavailableReason"
@@ -523,6 +530,21 @@ let test_permission_set_narrowing_denies_reads () =
   Alcotest.(check bool)
     "narrowed worker gets node(id:) error" true
     (List.length node_errors >= 1);
+  let denied_clients =
+    exec_ok ~config ~caller:narrowed_caller
+      "{ mcpClients { generatedAt readFailures } }"
+  in
+  Alcotest.(check bool)
+    "narrowed worker gets mcpClients error" true
+    (List.length (denied_clients |> member "errors" |> to_list) >= 1);
+  let denied_cache =
+    exec_ok ~config ~caller:narrowed_caller
+      ~read_cache_stats:Dashboard_cache.stats_snapshot
+      "{ cacheStats { entries } }"
+  in
+  Alcotest.(check bool)
+    "narrowed worker gets cacheStats error" true
+    (List.length (denied_cache |> member "errors" |> to_list) >= 1);
   List.iter
     (fun field_name ->
       Alcotest.(check bool)
@@ -540,8 +562,22 @@ let test_permission_set_narrowing_denies_reads () =
     ; "verificationRuns"
     ; "goalVerificationRuns"
     ; "runtimeObservables"
+    ; "mcpClients"
+    ; "cacheStats"
     ; "node"
-    ]
+    ];
+  List.iter
+    (fun type_name ->
+      Alcotest.(check bool)
+        ("field_permissions declares Node." ^ type_name)
+        true
+        (List.exists
+           (fun (parent, field, perm) ->
+             parent = "Node"
+             && field = type_name
+             && perm = Masc_domain.CanReadState)
+           Graphql_api.field_permissions))
+    [ "Goal"; "McpClient" ]
 
 (* 6. Pre-execution validation catches unknown fields in empty lists, unvisited
       union branches, excessive query depth, and mutations when disallowed. *)
@@ -1337,6 +1373,235 @@ let test_runtime_observables_query_and_coverage () =
         ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
         ])
 
+(* 12. mcpClients sorts by name, preserves timestamp provenance (Agent_record vs
+      Workspace_state), and resolves McpClient via Relay node(id:). *)
+let test_mcp_clients_and_node_roundtrip () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let agents_dir = Workspace.agents_dir config in
+  if not (Sys.file_exists agents_dir) then Unix.mkdir agents_dir 0o755;
+  let meta : Masc_domain.agent_meta =
+    {
+      session_id = "sess-z";
+      agent_type = "mcp";
+      pid = None;
+      hostname = None;
+      tty = None;
+      parent_task = None;
+      keeper_name = Some "sangsu";
+      keeper_id = Some "keeper-1";
+    }
+  in
+  let z_agent : Masc_domain.agent =
+    {
+      id = None;
+      name = "z-agent";
+      agent_type = "mcp";
+      status = Masc_domain.Busy;
+      capabilities = [ "code"; "review" ];
+      current_task = Some "task-42";
+      session_bound_at = "2026-12-07T09:00:00Z";
+      last_seen = "2026-12-07T09:05:00Z";
+      meta = Some meta;
+    }
+  in
+  write_raw
+    (Filename.concat agents_dir "z-agent.json")
+    (Yojson.Safe.to_string (Masc_domain.agent_to_yojson z_agent));
+  let ws_state = Workspace.read_state config in
+  Workspace.write_state config
+    { ws_state with Masc_domain.active_agents = [ "a-state-only" ] };
+  let query =
+    {|{
+        mcpClients {
+          generatedAt
+          readFailures
+          clients {
+            id
+            name
+            agentType
+            keeperName
+            keeperId
+            status
+            source
+            currentTask
+            sessionBoundAt
+            lastSeen
+            capabilities
+          }
+        }
+      }|}
+  in
+  let json = exec_ok ~config query in
+  let open Yojson.Safe.Util in
+  let snap = json |> member "data" |> member "mcpClients" in
+  Alcotest.(check bool)
+    "generatedAt non-empty" true
+    (String.length (snap |> member "generatedAt" |> to_string) > 0);
+  let clients = snap |> member "clients" |> to_list in
+  let names = List.map (fun c -> c |> member "name" |> to_string) clients in
+  Alcotest.(check (list string))
+    "clients sorted ascending" [ "a-state-only"; "z-agent" ] names;
+  let state_row = List.nth clients 0 in
+  Alcotest.(check string)
+    "state-only source" "WORKSPACE_STATE"
+    (state_row |> member "source" |> to_string);
+  Alcotest.(check bool)
+    "state-only sessionBoundAt null" true
+    (state_row |> member "sessionBoundAt" = `Null);
+  Alcotest.(check bool)
+    "state-only lastSeen null" true
+    (state_row |> member "lastSeen" = `Null);
+  let record_row = List.nth clients 1 in
+  let expected_id =
+    Graphql_api.encode_global_id ~type_name:"McpClient" "z-agent"
+  in
+  Alcotest.(check string) "record id" expected_id (record_row |> member "id" |> to_string);
+  Alcotest.(check string) "record status" "BUSY" (record_row |> member "status" |> to_string);
+  Alcotest.(check string) "record source" "AGENT_RECORD" (record_row |> member "source" |> to_string);
+  Alcotest.(check string) "record keeperName" "sangsu" (record_row |> member "keeperName" |> to_string);
+  Alcotest.(check string) "record keeperId" "keeper-1" (record_row |> member "keeperId" |> to_string);
+  Alcotest.(check string) "record currentTask" "task-42" (record_row |> member "currentTask" |> to_string);
+  Alcotest.(check string)
+    "record sessionBoundAt" "2026-12-07T09:00:00Z"
+    (record_row |> member "sessionBoundAt" |> to_string);
+  Alcotest.(check string)
+    "record lastSeen" "2026-12-07T09:05:00Z"
+    (record_row |> member "lastSeen" |> to_string);
+  Alcotest.(check (list string))
+    "record capabilities" [ "code"; "review" ]
+    (record_row |> member "capabilities" |> to_list |> List.map to_string);
+  let node_json =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ ("id", `String expected_id) ])
+      {|query NodeMcp($id: ID!) {
+          node(id: $id) {
+            __typename
+            id
+            ... on McpClient { name status source }
+          }
+        }|}
+  in
+  let node = node_json |> member "data" |> member "node" in
+  Alcotest.(check string) "node typename" "McpClient" (node |> member "__typename" |> to_string);
+  Alcotest.(check string) "node name" "z-agent" (node |> member "name" |> to_string);
+  Alcotest.(check string) "node status" "BUSY" (node |> member "status" |> to_string);
+  let missing_id =
+    Graphql_api.encode_global_id ~type_name:"McpClient" "no-such-agent"
+  in
+  let missing_json =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ ("id", `String missing_id) ])
+      "query NodeMissing($id: ID!) { node(id: $id) { id } }"
+  in
+  Alcotest.(check bool)
+    "missing McpClient node is null" true
+    (missing_json |> member "data" |> member "node" = `Null)
+
+(* 9. cacheStats fails closed when reader is omitted, projects both union entry
+      variants cleanly, and matches live Dashboard_cache.stats_snapshot. *)
+let test_cache_stats_union_and_fail_closed () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let unconfigured = exec_ok ~config "{ cacheStats { entries } }" in
+  Alcotest.(check bool)
+    "unconfigured cacheStats fails closed with error" true
+    (List.length (unconfigured |> member "errors" |> to_list) >= 1);
+  let synthetic () : Graphql_api.cache_stats_snapshot =
+    {
+      entries = 2;
+      fresh = 1;
+      stale = 0;
+      expired = 0;
+      computing = 1;
+      max_entries = 128;
+      hits_total = 9;
+      misses_total = 3;
+      hit_ratio = 0.75;
+      timeout_circuit_open = 1;
+      timeout_circuit_tracked = 4;
+      entries_truncated_to = 50;
+      entry_details =
+        [ Graphql_api.Cache_ready_entry
+            {
+              key = "shell:main";
+              state = Graphql_api.Cache_fresh;
+              ttl_remaining_ms = 12000;
+              stale_remaining_ms = 60000;
+            }
+        ; Graphql_api.Cache_computing_entry
+            {
+              key = "tools:global";
+              computing_for_ms = 450;
+              has_stale_fallback = true;
+            }
+        ];
+    }
+  in
+  let query =
+    {|{
+        cacheStats {
+          entries
+          fresh
+          stale
+          expired
+          computing
+          maxEntries
+          hitsTotal
+          missesTotal
+          hitRatio
+          timeoutCircuitOpen
+          timeoutCircuitTracked
+          entriesTruncatedTo
+          entryDetails {
+            __typename
+            ... on DashboardCacheReadyEntry {
+              key
+              state
+              ttlRemainingMs
+              staleRemainingMs
+            }
+            ... on DashboardCacheComputingEntry {
+              key
+              computingForMs
+              hasStaleFallback
+            }
+          }
+        }
+      }|}
+  in
+  let json = exec_ok ~config ~read_cache_stats:synthetic query in
+  let stats = json |> member "data" |> member "cacheStats" in
+  Alcotest.(check int) "entries" 2 (stats |> member "entries" |> to_int);
+  Alcotest.(check int) "fresh" 1 (stats |> member "fresh" |> to_int);
+  Alcotest.(check int) "computing" 1 (stats |> member "computing" |> to_int);
+  Alcotest.(check int) "maxEntries" 128 (stats |> member "maxEntries" |> to_int);
+  Alcotest.(check (float 0.0001)) "hitRatio" 0.75 (stats |> member "hitRatio" |> to_float);
+  Alcotest.(check int) "entriesTruncatedTo" 50 (stats |> member "entriesTruncatedTo" |> to_int);
+  let details = stats |> member "entryDetails" |> to_list in
+  Alcotest.(check int) "2 entry details" 2 (List.length details);
+  let d0 = List.nth details 0 in
+  Alcotest.(check string) "ready typename" "DashboardCacheReadyEntry" (d0 |> member "__typename" |> to_string);
+  Alcotest.(check string) "ready state" "FRESH" (d0 |> member "state" |> to_string);
+  Alcotest.(check int) "ready ttl" 12000 (d0 |> member "ttlRemainingMs" |> to_int);
+  let d1 = List.nth details 1 in
+  Alcotest.(check string) "computing typename" "DashboardCacheComputingEntry" (d1 |> member "__typename" |> to_string);
+  Alcotest.(check int) "computing ms" 450 (d1 |> member "computingForMs" |> to_int);
+  Alcotest.(check bool) "hasStaleFallback" true (d1 |> member "hasStaleFallback" |> to_bool);
+  let live_json =
+    exec_ok ~config ~read_cache_stats:Dashboard_cache.stats_snapshot
+      "{ cacheStats { maxEntries entriesTruncatedTo } }"
+  in
+  let live_stats = live_json |> member "data" |> member "cacheStats" in
+  let legacy_stats = Dashboard_cache.stats () in
+  Alcotest.(check int)
+    "live maxEntries matches Dashboard_cache.stats"
+    (legacy_stats |> member "max_entries" |> to_int)
+    (live_stats |> member "maxEntries" |> to_int);
+  Alcotest.(check int)
+    "live entriesTruncatedTo matches Dashboard_cache.stats"
+    (legacy_stats |> member "entries_truncated_to" |> to_int)
+    (live_stats |> member "entriesTruncatedTo" |> to_int)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -1373,6 +1638,12 @@ let () =
     ; ( "runtimeObservables"
       , [ test_case "served metric coverage, decimal byte strings, store enums, and player RBAC"
             `Quick test_runtime_observables_query_and_coverage
+        ] )
+    ; ( "runtime"
+      , [ test_case "mcpClients sorting, timestamp provenance, node round-trip"
+            `Quick test_mcp_clients_and_node_roundtrip
+        ; test_case "cacheStats union branches, fail-closed reader, live parity"
+            `Quick test_cache_stats_union_and_fail_closed
         ] )
     ; ( "auth"
       , [ test_case "permission set narrowing denies planning, goals, keeperGroups, and node"

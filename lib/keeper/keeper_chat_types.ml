@@ -92,12 +92,14 @@ type speaker_authority =
   | Owner
   | External
   | Keeper
+  | Agent_session
 [@@deriving enumerate]
 
 let authority_label = function
   | Owner -> "owner"
   | External -> "external"
   | Keeper -> "keeper"
+  | Agent_session -> "agent_session"
 
 let authority_of_label s = List.find_opt (fun v -> String.equal (authority_label v) s) all_of_speaker_authority
 
@@ -122,6 +124,9 @@ type speaker = {
 let keeper_speaker keeper_id =
   let id = Keeper_identity.Keeper_id.to_string keeper_id in
   { speaker_id = Some id; speaker_name = Some id; speaker_authority = Keeper }
+
+let agent_session_speaker name =
+  { speaker_id = Some name; speaker_name = Some name; speaker_authority = Agent_session }
 
 (* A reaction someone put on a Discord message. The row that records it is not
    that message and has no message id of its own. *)

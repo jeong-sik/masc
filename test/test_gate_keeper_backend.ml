@@ -22,7 +22,7 @@ let stream_payload_exn
       ?(channel_user_id = "")
       ?(channel_user_name = "")
       ?(channel_workspace_id = "")
-      ?sender_keeper
+      ?(sender = Server_routes_http_keeper_stream.Route_speaker)
       ~name
       ~message
       ()
@@ -57,7 +57,7 @@ let stream_payload_exn
   ; channel_user_id
   ; channel_user_name
   ; channel_workspace_id
-  ; sender_keeper
+  ; sender
   ; attachments
   ; direct_message
   ; admission_intent = Server_routes_http_keeper_stream.Queue_only
@@ -4333,21 +4333,87 @@ let test_chat_speaker_of_request_sender_keeper_is_keeper () =
   in
   let payload =
     stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
-      ~sender_keeper:keeper_id ()
+      ~sender:(Server_routes_http_keeper_stream.Sender_keeper keeper_id) ()
   in
   let speaker = Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload in
   check (option string) "keeper speaker id" (Some "masc-the-leader") speaker.speaker_id;
   check bool "keeper speaker authority is keeper" true
     (speaker.speaker_authority = Keeper_chat_store.Keeper)
 
-(* The same agent-channel request without a sender Keeper is the dashboard or
-   an unregistered caller: it stays the owner. *)
+(* An HTTP chat request whose channel label reads "agent" names no sender:
+   the label is not who sent it, so it stays the owner. *)
 let test_chat_speaker_of_request_agent_channel_without_sender_is_owner () =
   let payload = stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"agent" () in
   let speaker = Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload in
   check (option string) "owner speaker id" None speaker.speaker_id;
   check bool "agent channel without sender stays owner" true
     (speaker.speaker_authority = Keeper_chat_store.Owner)
+
+(* A masc_keeper_msg from a session that is not a Keeper's own turn (#55106):
+   its line is the agent session's under the name it gave, not the operator's,
+   and its turn keeps the tool approval gate. *)
+let test_chat_speaker_of_request_agent_session_is_agent_session () =
+  let payload =
+    stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
+      ~sender:(Server_routes_http_keeper_stream.Agent_session "codex-session") ()
+  in
+  let speaker = Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload in
+  check (option string) "agent session speaker id" (Some "codex-session") speaker.speaker_id;
+  check (option string) "agent session speaker name" (Some "codex-session")
+    speaker.speaker_name;
+  check string "agent session speaker authority" "agent_session"
+    (Keeper_chat_store.authority_label speaker.speaker_authority);
+  check bool "agent session keeps the approval gate" true
+    (Server_routes_http_keeper_stream.For_testing.approval_gate_for_speaker speaker
+       ~create:(fun () -> ())
+     |> Option.is_some)
+
+(* The sender comes from the stored source the operation runner decodes. The
+   tool path writes the Agent surface; with no sender Keeper it is an agent
+   session named by [submitted_by]. The chat route writes the Dashboard
+   surface, which stays the route's own speaker. *)
+let test_request_sender_of_source () =
+  let keeper_id =
+    match Keeper_identity.Keeper_id.of_string "masc-the-leader" with
+    | Some keeper_id -> keeper_id
+    | None -> fail "keeper id fixture"
+  in
+  let decoded ~surface ~sender_keeper =
+    let thread_id = "keeper-luna-thread" in
+    let continuation_channel =
+      match Keeper_continuation_channel.dashboard ~thread_id with
+      | Ok channel -> channel
+      | Error detail -> fail detail
+    in
+    let json =
+      match
+        Keeper_chat_operation_payload.source_to_json ~submitted_by:"codex-session"
+          ~thread_id ~continuation_channel ~surface ~channel:"agent"
+          ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
+          ~conversation_id:None ~external_message_id:None ~workspace_id:None
+          ~extra_mentions:[] ~sender_keeper
+          ~user_row_origin:Keeper_chat_store.Needs_append
+      with
+      | Ok json -> json
+      | Error detail -> fail detail
+    in
+    match Keeper_chat_operation_payload.source_of_json json with
+    | Ok source -> source
+    | Error detail -> fail detail
+  in
+  let sender ~surface ~sender_keeper =
+    Server_routes_http_keeper_stream.request_sender_of_source
+      (decoded ~surface ~sender_keeper)
+  in
+  check bool "agent surface without a sender Keeper is an agent session" true
+    (sender ~surface:Surface_ref.Agent ~sender_keeper:None
+     = Server_routes_http_keeper_stream.Agent_session "codex-session");
+  check bool "agent surface with a sender Keeper is that Keeper" true
+    (sender ~surface:Surface_ref.Agent ~sender_keeper:(Some keeper_id)
+     = Server_routes_http_keeper_stream.Sender_keeper keeper_id);
+  check bool "dashboard surface is the route's own speaker" true
+    (sender ~surface:(Surface_ref.Dashboard { session_id = None }) ~sender_keeper:None
+     = Server_routes_http_keeper_stream.Route_speaker)
 
 (* The speaker the turn stamps on its User message comes from
    the same typed request as the chat row's speaker, case for case. *)
@@ -4371,11 +4437,15 @@ let test_input_speaker_of_request_matches_chat_speaker () =
              { Keeper_input_speaker.channel = "discord"; user_id = Some "user-42"; user_name = Some "Alice" }) )
     ; ( "sender keeper"
       , stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
-          ~sender_keeper:keeper_id ()
+          ~sender:(Server_routes_http_keeper_stream.Sender_keeper keeper_id) ()
       , Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id) )
     ; ( "agent channel without sender"
       , stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"agent" ()
       , Keeper_input_speaker.Person Keeper_input_speaker.Owner )
+    ; ( "agent session"
+      , stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
+          ~sender:(Server_routes_http_keeper_stream.Agent_session "codex-session") ()
+      , Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session "codex-session") )
     ]
   in
   List.iter
@@ -4395,6 +4465,8 @@ let test_input_speaker_of_request_matches_chat_speaker () =
          | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Keeper_chat_store.Keeper
          | Keeper_input_speaker.Person (Keeper_input_speaker.External _) ->
            Keeper_chat_store.External
+         | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) ->
+           Keeper_chat_store.Agent_session
          | Keeper_input_speaker.Host_prompt _ -> fail (label ^ ": a request is never host text")
        in
        check bool (label ^ " agrees with the chat row authority") true
@@ -4730,6 +4802,10 @@ let () =
             test_chat_speaker_of_request_sender_keeper_is_keeper;
           test_case "agent channel without sender Keeper stays owner" `Quick
             test_chat_speaker_of_request_agent_channel_without_sender_is_owner;
+          test_case "agent session request speaker is agent session" `Quick
+            test_chat_speaker_of_request_agent_session_is_agent_session;
+          test_case "stored source names the request sender" `Quick
+            test_request_sender_of_source;
           test_case "turn input speaker matches the chat row speaker" `Quick
             test_input_speaker_of_request_matches_chat_speaker;
         ] );

@@ -401,6 +401,11 @@ let peer_label (lang : Say.lang) (peer : Wire_fleet.chat_peer)
         (match sanitize_peer_part name with
          | Some clean -> clean
          | None -> unknown_sender ())
+    | Wire_fleet.Peer_agent_session name ->
+        let kind = say_in lang ~ko:"에이전트 세션" ~en:"agent session" in
+        (match sanitize_peer_part name with
+         | None -> kind
+         | Some clean -> Printf.sprintf "%s (%s)" clean kind)
     | Wire_fleet.Peer_unresolved None -> unknown_sender ()
     | Wire_fleet.Peer_unresolved (Some id) ->
         (match sanitize_peer_part id with

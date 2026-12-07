@@ -1274,7 +1274,10 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
             : undefined
   const speakerAuthorityRaw = asStr(raw.speaker_authority)?.toLowerCase()
   const speakerAuthority: ChatSpeakerAuthority | null =
-    speakerAuthorityRaw === 'owner' || speakerAuthorityRaw === 'keeper' || speakerAuthorityRaw === 'external'
+    speakerAuthorityRaw === 'owner'
+      || speakerAuthorityRaw === 'keeper'
+      || speakerAuthorityRaw === 'external'
+      || speakerAuthorityRaw === 'agent_session'
       ? speakerAuthorityRaw
       : null
   const speakerName = asStr(raw.speaker_name)

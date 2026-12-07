@@ -3,6 +3,7 @@ type source =
   | Keeper of Keeper_identity.Keeper_id.t
   | Local_request
   | External of Keeper_input_speaker.external_speaker
+  | Agent_session of string
   | Host_cue of host_cue
 type t = { operation_id : Keeper_chat_operation.Operation_id.t; source : source }
 
@@ -11,6 +12,7 @@ let of_admitted_input ~operation_id ~speaker =
     | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id) -> Keeper keeper_id
     | Keeper_input_speaker.Person Keeper_input_speaker.Owner -> Local_request
     | Keeper_input_speaker.Person (Keeper_input_speaker.External speaker) -> External speaker
+    | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session name) -> Agent_session name
     | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake _) -> Host_cue Autonomous_wake
     | Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume -> Host_cue Official_client_resume in
   { operation_id; source }
@@ -22,6 +24,8 @@ let source_json = function
   | Local_request -> `Assoc [ "kind", `String "local_request" ]
   | External speaker ->
     Keeper_input_speaker.to_json (Keeper_input_speaker.Person (Keeper_input_speaker.External speaker))
+  | Agent_session name ->
+    Keeper_input_speaker.to_json (Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session name))
   | Host_cue cue ->
     `Assoc
       [ "kind", `String "host_prompt"

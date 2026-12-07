@@ -1002,9 +1002,12 @@ target and operation ID for the result.
 
 For a direct request, MASC also tells the receiving model who sent the original
 operation. A registered Keeper stays distinct from an unattributed
-`local_request`; the latter is not proof of operator identity. This source
-observation remains bound to that operation through tool use and host resume
-cues. It grants neither operator authority nor Task ownership.
+`local_request`; the latter is not proof of operator identity. A tool call
+from a session that is not a Keeper's own turn, such as an MCP client, is an
+`agent_session` under the name that session gave; MASC does not verify that
+name. The chat history shows it as an agent session, not as the operator.
+This source observation remains bound to that operation through tool use and
+host resume cues. It grants neither operator authority nor Task ownership.
 
 Open a Keeper's Turn Inspector and select a turn, then **입력과 실행**
 (input and execution). The view uses the complete `turn_ref` — trace and

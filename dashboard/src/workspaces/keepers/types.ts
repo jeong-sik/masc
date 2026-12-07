@@ -315,7 +315,10 @@ export type ChatEntryKind =
   | 'autonomous'
   | 'system_internal'
 
-export type ChatSpeakerAuthority = 'owner' | 'keeper' | 'external'
+// `agent_session`: a tool caller that is not a Keeper's own turn (an MCP
+// client, an HTTP tool route). The server records the name it gave without
+// verifying it.
+export type ChatSpeakerAuthority = 'owner' | 'keeper' | 'external' | 'agent_session'
 
 export interface ConnectorLocation {
   readonly serverName: string | null

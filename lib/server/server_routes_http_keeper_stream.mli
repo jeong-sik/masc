@@ -83,6 +83,21 @@ type user_input_block = Keeper_multimodal_input.user_input_block =
 type admission_intent = Queue_only | Interactive of {
   control_token : string; target : Keeper_owner_registry.interactive_target option }
 
+(** Who sent a request besides the route's own speaker. Only a durable
+    operation source names one; the HTTP body cannot: the parser always yields
+    [Route_speaker]. *)
+type request_sender =
+  | Route_speaker
+      (** The route speaks for itself: the operator, or the connector person
+          in [channel_user_id]. *)
+  | Sender_keeper of Keeper_identity.Keeper_id.t
+      (** A Keeper's own turn sent it ([Keeper_dispatch_ref.Turn_caller]). A
+          caller over MCP or HTTP never does, whatever name it gives. *)
+  | Agent_session of string
+      (** A tool call on the agent channel that is not a Keeper's own turn:
+          an MCP client or an HTTP tool route, carrying the name it gave or
+          its route resolved. Nothing verified that name. *)
+
 type keeper_chat_stream_request = {
   admission_intent : admission_intent;
   request_id : Keeper_owner.Chat_operation.Operation_id.t;
@@ -95,12 +110,9 @@ type keeper_chat_stream_request = {
   channel_user_id : string;
   channel_user_name : string;
   channel_workspace_id : string;
-  sender_keeper : Keeper_identity.Keeper_id.t option;
-      (** The Keeper whose own turn sent this request, carried from the
-          durable operation source. Only a Keeper's own turn submits one
-          ([Keeper_dispatch_ref.Turn_caller]); a caller over MCP or HTTP never
-          does, whatever name it gives. The HTTP body cannot set it: the
-          parser always yields [None]. *)
+  sender : request_sender;
+      (** Carried from the durable operation source by
+          {!request_sender_of_source}. *)
   attachments : Keeper_chat_store.attachment list;
   direct_message : Keeper_invocation_contract.direct_message;
   since_seq : Server_keeper_chat_replay.resume;
@@ -113,6 +125,13 @@ type keeper_chat_stream_request = {
           Decoded by {!Server_keeper_chat_replay.resume_of_wire}: absent
           or an integer [>= 0]; anything else fails the parse. *)
 }
+
+val request_sender_of_source :
+  Keeper_chat_operation_payload.decoded_source -> request_sender
+(** Who sent a durable operation, read from its typed source. A sender Keeper
+    wins. The Agent surface without one was written by a tool caller that is
+    not a Keeper's own turn ([Keeper_tool_surface_ops.Named_caller]), named by
+    [submitted_by]. Every other surface is the route's own speaker. *)
 (** Parsed payload of a keeper chat-stream HTTP request.
     [message] retains the nonblank request text verbatim, or uses a text fallback
     when it is blank; [user_blocks] preserves semantic text/media input for the
@@ -455,8 +474,8 @@ module For_testing : sig
   val approval_gate_for_speaker :
     Keeper_chat_store.speaker -> create:(unit -> 'gate) -> 'gate option
   (** The tool approval gate a turn gets from who started it: [create ()]
-      for the operator and for a person on a connector, [None] for a request
-      a Keeper sent. *)
+      for the operator, for a person on a connector and for an agent session,
+      [None] for a request a Keeper sent. *)
   val input_speaker_of_request : keeper_chat_stream_request -> Keeper_input_speaker.t
   val turn_instructions_for_request : keeper_chat_stream_request -> string option
   val direct_message_of_request :

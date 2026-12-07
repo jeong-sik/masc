@@ -31,6 +31,7 @@ let all_speakers =
   ; S.Person (S.Keeper (keeper_id "beta"))
   ; S.Person external_speaker
   ; S.Person (S.External { S.channel = "discord"; user_id = None; user_name = None })
+  ; S.Person (S.Agent_session "codex-session")
   ; S.Host_prompt (S.Autonomous_wake { answered_asks = [] })
   ; S.Host_prompt S.Official_client_resume
   ; S.Host_prompt
@@ -58,6 +59,7 @@ let test_invalid_json_is_rejected () =
     (`Assoc [ "kind", `String "keeper"; "keeper_id", `String "Beta" ]);
   rejected "missing external user fields"
     (`Assoc [ "kind", `String "external"; "channel", `String "slack" ]);
+  rejected "agent session without a name" (`Assoc [ "kind", `String "agent_session" ]);
   rejected "unknown host prompt"
     (`Assoc
         [ "kind", `String "host_prompt"

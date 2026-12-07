@@ -2511,7 +2511,10 @@ let discord_sources_in_history ~keeper (m : Model.t) =
     | Wire_fleet.Role_tool
     | Wire_fleet.Role_request_failure -> None
     | Wire_fleet.Role_peer
-        { peer = Wire_fleet.Peer_keeper _ | Wire_fleet.Peer_unresolved _;
+        { peer =
+            ( Wire_fleet.Peer_keeper _
+            | Wire_fleet.Peer_agent_session _
+            | Wire_fleet.Peer_unresolved _ );
           surface = _ } ->
         None
     | Wire_fleet.Role_peer { peer = Wire_fleet.Peer_external name; surface } ->

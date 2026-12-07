@@ -15,13 +15,6 @@ export const EXACT_LANE_IDS = [
 ] as const
 export type ExactLane = typeof EXACT_LANE_IDS[number]
 
-// Retained logical work is independent of the current builtin model routes.
-// Verifier uses Task/Goal registries. This list is OCaml
-// `Lane_run_identity.all` filtered by `keeps_run_records`: `librarian_memory`
-// keeps no run records, so it is absent and no run link opens for it.
-export const LANE_RUN_IDENTITIES = [...EXACT_LANE_IDS, 'verifier_exact'] as const
-export type LaneRunIdentity = typeof LANE_RUN_IDENTITIES[number]
-
 export type ExactLaneRunStatus =
   | 'running'
   | 'succeeded'
@@ -50,7 +43,7 @@ export type ExactLaneAnswerSource =
 
 // A listing row. The exact input and output payloads are deliberately absent:
 // a lane run embeds the whole rendered prompt, so carrying them here made one
-// listing 246 MB. They arrive from fetchExactLaneRun when a row is opened.
+// listing 246 MB. They arrive from the single-run detail endpoint when a row is opened.
 export type ExactLaneCompletionOrigin = 'producer' | 'restart_replay'
 
 export interface ExactLaneRunSummary {
@@ -539,15 +532,4 @@ export async function fetchExactLaneRuns(
     { signal: opts?.signal },
   )
   return parseExactLaneRunsResponse(raw)
-}
-
-export async function fetchExactLaneRun(
-  runId: string,
-  opts?: AbortableRequestOptions,
-): Promise<ExactLaneRunRecord> {
-  const raw = await get<unknown>(
-    `/api/v1/dashboard/exact-lane-runs/${encodeURIComponent(runId)}`,
-    { signal: opts?.signal },
-  )
-  return parseExactLaneRunResponse(raw)
 }

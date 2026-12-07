@@ -96,23 +96,6 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-type InferField<F> =
-  F extends OptionalField<infer A> ? A :
-  F extends WireSchema<infer A> ? A :
-  never
-
-type OptionalKeys<Fields extends Record<string, FieldSpec>> = {
-  [K in keyof Fields]: Fields[K] extends OptionalField<unknown> ? K : never
-}[keyof Fields]
-
-type RequiredKeys<Fields extends Record<string, FieldSpec>> = Exclude<keyof Fields, OptionalKeys<Fields>>
-
-type StructType<Fields extends Record<string, FieldSpec>> = {
-  readonly [K in RequiredKeys<Fields>]: InferField<Fields[K]>
-} & {
-  readonly [K in OptionalKeys<Fields>]?: InferField<Fields[K]>
-}
-
 // Preserve optionality cleanly for Option-returning optionalWith fields
 type ResolveFieldType<F> =
   F extends { readonly _mode: 'option'; readonly _valueType: infer A } ? Option<A> :
@@ -532,19 +515,4 @@ export namespace Schema {
   }
 }
 
-export const ParseResult = {
-  ArrayFormatter: {
-    formatErrorSync(error: WireParseError): ReadonlyArray<SchemaIssue> {
-      return error.issues
-    },
-  },
-} as const
-
-export namespace ParseResult {
-  export type ArrayFormatterIssue = SchemaIssue
-  export type ParseError = WireParseError
-}
-
-export type ArrayFormatterIssue = SchemaIssue
 export type ParseError = WireParseError
-export type { StructType }

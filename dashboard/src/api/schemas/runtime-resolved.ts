@@ -204,13 +204,6 @@ const RuntimeResolvedResponseSchema = object({
   provider_admission_pools: optional(array(ProviderAdmissionPoolSchema)),
 })
 
-export type RuntimeCredentialState = InferOutput<typeof RuntimeCredentialStateSchema>
-export type RuntimeCapabilities = InferOutput<typeof RuntimeCapabilitiesSchema>
-export type RuntimeResolution = InferOutput<typeof RuntimeResolutionSchema>
-export type RuntimeAttemptFailure = InferOutput<typeof RuntimeAttemptFailureSchema>
-export type RuntimeFailedAttempt = InferOutput<typeof RuntimeFailedAttemptSchema>
-export type RuntimeLaneSnapshot = InferOutput<typeof RuntimeLaneSchema>
-export type RuntimeAssignment = InferOutput<typeof RuntimeAssignmentSchema>
 export type RuntimeProviderAdmission = InferOutput<typeof RuntimeProviderAdmissionSchema>
 export type ProviderAdmissionPool = InferOutput<typeof ProviderAdmissionPoolSchema>
 export type RuntimeResolvedResponse = InferOutput<typeof RuntimeResolvedResponseSchema>

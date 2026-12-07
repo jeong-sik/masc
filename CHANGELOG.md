@@ -22,6 +22,8 @@
   route's `CanPlayMachine` gate and makes no worker call. No loaded machine is
   404; no worker, or a blob that is not the PNG its observation names, is 503
   (#57688).
+- Add-on Lane subscriptions accept an optional `wake = true` flag (`lane-subscriptions.toml` and `masc_lane_updates`) that coalesces unread observations into at most one pending one-shot `masc.keeper_wake` schedule per subscription and withdraws pending wakes when `wake` is disabled or the subscription is removed (#57715).
+- `1 Lanes → Workflows` projects Schedules, Add-on Lane modules, live Keeper turns, subscription `wake` toggles, and Task/Goal progress into loose workflow cards with a TOML-free `+ 새 작업 흐름 만들기` composer (#57717).
 
 ### Changed
 
@@ -68,6 +70,7 @@
   and the TUI machine view read the picture from the screen route (#57688).
 - Replace the legacy GraphQL API with the RFC `#57418` Stage 1 typed `planning` read trunk (`Query.planning`, Relay `Node`/`node(id:)`), canonical `schema.graphql`, `Auth_gate.holds` permission enforcement, and `GET /graphql?query=...` weak ETag/304 revalidation under `Ready_read_signed_in` (#57705).
 - Migrate the Dashboard SPA from Preact to React 19.3.1 using the repeatable codemod in `dashboard/scripts/react-move/` (RFC `#57418` Stage 2), preserving signal tracking via `src/lib/html.ts` and multi-root `Fragment` parity in `dev/source-context-runtime.ts` (#57719).
+- The dashboard now opens on `1 Lanes` (`#/lanes`, with `Workflows` and `Add-ons` tabs and Music Studio at `#/lanes/addons/:id/studio`) and groups `Pulse`, `Runtime`, and `Infra` under `5 Observability` (`#/observability/*`, shortcuts `1`–`5`, moving Keepers to `3` and Knowledge to `4`), while redirecting legacy `#/pulse*`, `#/runtime*`, and `#/infra*` bookmarks (#57716).
 
 ### Removed
 
@@ -158,6 +161,7 @@
 - A `masc_keeper_msg` or `masc_keeper_delegate` sent by an agent session that is not a Keeper's own turn (an MCP client or an HTTP tool route) is recorded under the new `agent_session` speaker with the name that session gave, instead of as the operator; the dashboard and TUI label it as an agent session and its turn keeps the tool approval gate (#57687).
 - `scripts/run-local.sh --build-dashboard` runs a pnpm found on PATH directly instead of through node. Node cannot read a standalone pnpm launcher (a shell script) or pnpm 12's native binary, so the dashboard build stopped at reading the pnpm version on such machines (#57666).
 - Replaced removed `stop_keeper_best_effort` stubs in `test/fixtures/coding_eval_operation_response.sh` and `test/fixtures/coding_eval_admission_failure.sh` with `request_keeper_shutdown`, guarded `mk/quality.mk` `fmt-check` on `ocamlformat` availability while propagating its exit status instead of masking errors with `|| true` (`.ocamlformat` remains disabled repo-wide), and safely forwarded `MASC_BASE_PATH` to `make run` in `mk/build.mk` (#57703).
+- An exact lane walk no longer calls a slot resting on a rest MASC chose (an undated hard quota, or a rate limit without a usable Retry-After) while a slot nothing rests is only busy. It waits for the busy slots' seats and calls a resting slot only when no slot nothing rests remains in that walk. A slot passed over for full seats now counts toward the lane resting, the rule #57726 gives Agent Core's flow judgment (#57728).
 
 ### Upgrade notes
 

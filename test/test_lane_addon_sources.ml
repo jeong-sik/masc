@@ -294,9 +294,11 @@ let test_named_port_uses_exact_instance_and_keeps_coverage () = with_store (fun 
 
 (* Source fixtures provide already retained worker rows. Emulator setup below
    produces test data only; the source adapter cannot call an emulator. *)
-let retained_machine_output ~store ~machine ~incarnation ~count ~entries ~fields ~width ~height ~rgb =
-  let image = `Assoc ["format",`String "rgb8";"width",`Int width;"height",`Int height;
-    "rgb_base64",`String (Base64.encode_string rgb)] in
+let png_screen ~width ~height ~rgb =
+  `Assoc ["format",`String "png";"width",`Int width;"height",`Int height;
+    "png_base64",`String (Base64.encode_string (require (Rgb_png.encode ~width ~height ~rgb)))]
+
+let retained_machine_output ~store ~machine ~incarnation ~count ~entries ~fields ~image =
   let live = `Assoc ["source_kind",`String (Sources.kind_to_string (Sources.kind_of_machine machine));
     "state",`String "changed";"incarnation",`String incarnation;"screen",image] in
   let live_ref = require (Store.write_blob store (Yojson.Safe.to_string live)) in
@@ -315,7 +317,7 @@ let retained_machine_output ~store ~machine ~incarnation ~count ~entries ~fields
 let test_machine_source_requires_current_worker () = with_store (fun dir store ->
   let snapshot = retained_machine_output ~store ~machine:Masc.Machine_lane.Msx
     ~incarnation:"load-1" ~count:0 ~entries:[] ~fields:["frame",`Int 7]
-    ~width:1 ~height:1 ~rgb:"\000\001\002" in
+    ~image:(png_screen ~width:1 ~height:1 ~rgb:"\000\001\002") in
   let acquire resolve_machine_output = require (Sources.acquire ~read_browser_document:no_browser ~access:Sources.Operator_configuration
     ~resolve_machine_output ~resolve_lane_output:(fun ~installation_id:_ -> Error "unused")
     ~store ~package:(package dir 16384)
@@ -326,6 +328,19 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
   assert_unavailable "no worker means no machine context" (acquire (fun _ -> Error "not attached"));
   let source = acquire (fun _ -> Ok snapshot) in
   check bool "completed worker capture supplies context" true (member "complete" source = `Bool true);
+  let screen = member "observations" source |> list |> List.hd |> member "screen" |> own_reference
+    |> Store.read_blob store |> require |> Yojson.Safe.from_string in
+  check string "the retained screen is a PNG" "png" (member "format" screen |> text);
+  check bool "its bytes start with the PNG signature" true
+    (String.starts_with ~prefix:Rgb_png.signature (member "png_base64" screen |> text |> Base64.decode_exn));
+  let raw = retained_machine_output ~store ~machine:Masc.Machine_lane.Msx
+    ~incarnation:"load-1" ~count:0 ~entries:[] ~fields:["frame",`Int 7]
+    ~image:(`Assoc ["format",`String "rgb8";"width",`Int 1;"height",`Int 1;
+      "rgb_base64",`String (Base64.encode_string "\000\001\002")]) in
+  let refused = acquire (fun _ -> Ok raw) in
+  assert_unavailable "raw rgb8 pixels are not a frame to retain" refused;
+  check string "and the refusal names the missing PNG" "machine screen artifact has no PNG frame"
+    (member "detail" refused |> text);
   List.iter (fun replacement ->
     let reads = ref 0 in
     assert_unavailable "detach or replacement during artifact read cannot publish old context"
@@ -347,7 +362,8 @@ let test_native_input_history_is_frozen_with_capture () = with_store (fun dir st
       let c = msx (Msx_lane.capture_with_identity ()) in
       let snapshot = retained_machine_output ~store ~machine:Masc.Machine_lane.Msx
         ~incarnation:c.incarnation ~count:c.input_count ~entries:(List.map Msx_lane.entry_json c.input_ledger)
-        ~fields:["frame",`Int c.frame.number] ~width:c.frame.width ~height:c.frame.height ~rgb:c.frame.rgb in
+        ~fields:["frame",`Int c.frame.number]
+        ~image:(png_screen ~width:c.frame.width ~height:c.frame.height ~rgb:c.frame.rgb) in
       require (Sources.acquire ~read_browser_document:no_browser ~access:Sources.Operator_configuration ~resolve_machine_output:(fun _ -> Ok snapshot) ~resolve_lane_output:(fun ~installation_id:_ -> Error "no upstream")
         ~store ~package:(package dir 16384)
         ~binding:(binding [`Assoc ["kind",`String "msx_capture";"source_id",`String "native"]]))
@@ -414,7 +430,7 @@ let test_dos_capture_retains_the_machines_history () = with_store (fun dir store
         ~fields:["steps",`Int c.observation.steps;
           "controller",Option.fold ~none:`Null ~some:(fun name -> `String name) c.observation.controller;
           "program",Option.fold ~none:`Null ~some:(fun name -> `String name) c.observation.program]
-        ~width:c.frame.width ~height:c.frame.height ~rgb:c.frame.rgb in
+        ~image:(png_screen ~width:c.frame.width ~height:c.frame.height ~rgb:c.frame.rgb) in
       require (Sources.acquire ~read_browser_document:no_browser ~access:Sources.Operator_configuration ~resolve_machine_output:(fun _ -> Ok snapshot) ~resolve_lane_output:(fun ~installation_id:_ -> Error "no upstream")
         ~store ~package:(package dir 2_000_000)
         ~binding:(binding [`Assoc ["kind",`String "dos_capture";"source_id",`String "dos"]]))

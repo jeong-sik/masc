@@ -581,10 +581,13 @@ let test_live_route () =
           let n = int_member "change_count" json in
           let incarnation = string_member "incarnation" json in
           let screen = match member "screen" json with Some s -> s | None -> fail "no screen" in
-          check string "the screen is rgb8" "rgb8" (string_member "format" screen);
-          check int "the pixels are width*height*3 bytes"
-            (int_member "width" screen * int_member "height" screen * 3)
-            (String.length (Base64.decode_exn (string_member "rgb_base64" screen)));
+          check string "the screen is a PNG" "png" (string_member "format" screen);
+          let png = Base64.decode_exn (string_member "png_base64" screen) in
+          check bool "the screen bytes start with the PNG signature" true
+            (String.starts_with ~prefix:Rgb_png.signature png);
+          check (option (pair int int)) "the PNG holds the declared raster"
+            (Some (int_member "width" screen, int_member "height" screen))
+            (Rgb_png.dimensions png);
           (* Every watcher of one observation gets the one prepared frame. *)
           let again = get live in
           check bool "the same observation is the same frame body" true
@@ -660,9 +663,10 @@ let test_live_route () =
             (let action = string_member "action" newest in
              String.length action >= 4 && String.sub action 0 4 = "load");
           let screen = match member "screen" json with Some s -> s | None -> fail "no screen" in
-          check int "the DOS pixels are width*height*3 bytes"
-            (int_member "width" screen * int_member "height" screen * 3)
-            (String.length (Base64.decode_exn (string_member "rgb_base64" screen)));
+          check string "the DOS screen is a PNG" "png" (string_member "format" screen);
+          check (option (pair int int)) "the DOS PNG holds the declared raster"
+            (Some (int_member "width" screen, int_member "height" screen))
+            (Rgb_png.dimensions (Base64.decode_exn (string_member "png_base64" screen)));
           let since =
             "&since=" ^ string_of_int (int_member "change_count" json)
             ^ "&incarnation=" ^ string_member "incarnation" json in

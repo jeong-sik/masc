@@ -2180,7 +2180,7 @@ status: reference
   기계 정체(`incarnation`)의 한 쌍이다(`change_mark`). 관전자는 지난번에 읽은 쌍을
   `GET /api/v1/lane-addons/live?source_kind=msx_capture|dos_capture&since=<count>&incarnation=<id>`
   에 넘긴다. 쌍이 그대로면 화면 없이 `state: "unchanged"`만, 바뀌었으면 `"changed"`와 새 쌍과
-  화면(`rgb8`)을, 기계가 없으면 `"no_machine"`을 받는다. `since`와 `incarnation`은 함께만 쓴다.
+  화면(`png`)을, 기계가 없으면 `"no_machine"`을 받는다. `since`와 `incarnation`은 함께만 쓴다.
   이 라우트는 읽기 권한만 요구하고 Lane 저장소에 아무것도 쓰지 않는다(#38733).
   - `count`: 기계를 돌리거나 갈아 끼운 호출마다 오른다. 프레임을 돌린 호출은 도중에 실패해도
     올리고, DOS에서 첫 명령에서 fault가 나 `steps`가 그대로인 실행도 올린다. load·eject(MSX는

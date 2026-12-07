@@ -340,8 +340,11 @@ def main():
                 assert row['lane_id'] == ident + '/' + machine + '/screen'
                 assert live['incarnation'] == row['subject_id']
                 screen = live['screen']
-                pixels = base64.b64decode(screen['rgb_base64'], validate=True)
-                assert len(pixels) == screen['width'] * screen['height'] * 3
+                assert screen['format'] == 'png'
+                picture = base64.b64decode(screen['png_base64'], validate=True)
+                assert picture.startswith(b'\x89PNG\r\n\x1a\n') and picture[12:16] == b'IHDR'
+                assert (int.from_bytes(picture[16:20], 'big'), int.from_bytes(picture[20:24], 'big')) \
+                    == (screen['width'], screen['height'])
                 receipt['instances'][machine]['live'] = {k: v for k, v in live.items() if k != 'screen'}
                 rows = host.api('/slice?' + urllib.parse.urlencode({'run_id': 'host-proof-' + machine}))['rows']
                 assert rows and any(r['lane_id'] == ident + '/' + machine + '/screen' for r in rows)

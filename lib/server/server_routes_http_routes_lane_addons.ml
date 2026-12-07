@@ -332,7 +332,7 @@ type live_frame = {
   identity : string;
   zstd : encoded Eio.Lazy.t;
   gzip : encoded Eio.Lazy.t;
-  stream_event : (string, string) result Eio.Lazy.t;
+  stream_event : string Eio.Lazy.t;
 }
 
 (* What a live read found, before any HTTP encoding: a small answer, or the
@@ -384,28 +384,6 @@ let encode_lazily identity encoding =
 
 let stream_event_type = "machine_frame"
 
-(* The machine stream has no HTTP content encoding, so a raw RGB frame went out
-   as it is (1.2 MB for a 640x480 screen, #56657). The stream carries the same
-   pixels as a PNG. The live route keeps rgb8: it is compressed on the wire. *)
-let png_screen_fields fields =
-  match List.assoc_opt "screen" fields with
-  | Some (`Assoc screen) ->
-      (match List.assoc_opt "format" screen, List.assoc_opt "width" screen,
-             List.assoc_opt "height" screen, List.assoc_opt "rgb_base64" screen with
-       | Some (`String "rgb8"), Some (`Int width), Some (`Int height), Some (`String encoded) ->
-           (match Base64.decode encoded with
-            | Error (`Msg detail) -> Error detail
-            | Ok rgb ->
-                Result.map (fun png ->
-                  let screen = `Assoc [ "format", `String "png"; "width", `Int width;
-                                        "height", `Int height;
-                                        "png_base64", `String (Base64.encode_string png) ] in
-                  List.map (fun (name, value) ->
-                    name, if String.equal name "screen" then screen else value) fields)
-                  (Rgb_png.encode ~width ~height ~rgb))
-       | _ -> Error "machine screen is not an rgb8 raster")
-  | Some _ | None -> Error "machine observation has no screen"
-
 let build_frame ~fields ~observation_seq ~refreshing =
   let identity, etag = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
     let identity = Yojson.Safe.to_string (`Assoc (observed_fields fields ~observation_seq ~refreshing)) in
@@ -415,10 +393,7 @@ let build_frame ~fields ~observation_seq ~refreshing =
   ; gzip = encode_lazily identity Http_response_payload.Prefer_gzip
   ; stream_event = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-        Result.map (fun fields ->
-          Sse_wire.format_event ~event_type:stream_event_type
-            (Yojson.Safe.to_string (`Assoc (observed_fields fields ~observation_seq ~refreshing))))
-          (png_screen_fields fields))) }
+        Sse_wire.format_event ~event_type:stream_event_type identity)) }
 
 let live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing =
   let wanted = (observation_seq, refreshing) in
@@ -461,9 +436,8 @@ let live_read ~config source ~since =
                  Ok (reference, cached.blob_bytes, cached.screen)
              | Some _ | None ->
                  let store = Lane_addon_store.of_config config in
-                 (* A DOS screen blob is about 1.2 MB. Its digest check and
-                    parse take about 10 ms on an idle machine, so both run on
-                    the system-thread host rather than on the domain serving
+                 (* The digest check and parse of a screen blob run on the
+                    system-thread host rather than on the domain serving
                     HTTP, as [Systhread_host] intends (#46410). *)
                  let* blob_bytes, screen = Systhread_host.run ~label:"machine-live-screen" (fun () ->
                    let* bytes = Lane_addon_store.read_blob ~max_bytes:snapshot.max_bytes store reference in
@@ -491,6 +465,12 @@ let live_read ~config source ~since =
             | Some (`String "changed") ->
                 (match List.assoc_opt "change_count" fields, List.assoc_opt "incarnation" fields,
                        List.assoc_opt "screen" fields with
+                 (* Workers retain the frame as a PNG (#49804), so the live
+                    route and the machine stream send the same screen bytes. *)
+                 | Some (`Int count), Some (`String incarnation), Some picture
+                   when count >= 0 && incarnation <> ""
+                        && not (Lane_addon_sources.is_png_screen picture) ->
+                     Error "machine screen is not a PNG frame"
                  | Some (`Int count), Some (`String incarnation), Some (`Assoc _)
                    when count >= 0 && incarnation <> "" ->
                      let publication = if refreshing then
@@ -538,7 +518,7 @@ let stream_sample ~config source ~since =
     | Live_full { blob; blob_bytes; screen; fields; mark; observation_seq; refreshing } ->
         let key = (Workspace.masc_dir config, source) in
         let frame = live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing in
-        Result.map (fun event -> Frame { mark; event }) (Eio.Lazy.force frame.stream_event))
+        Ok (Frame { mark; event = Eio.Lazy.force frame.stream_event }))
 
 (* An invited Player holds CanPlayMachine and no CanReadState: it watches
    the machine here and reads nothing else. Workers and Admins hold both. *)

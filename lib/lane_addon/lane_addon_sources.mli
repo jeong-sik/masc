@@ -29,6 +29,12 @@ val kind_of_machine : Machine_lane.t -> kind
 val machine_of_kind : kind -> Machine_lane.t option
 (** [Some] for the machine kinds, which have a current screen; [None] for all
     other kinds. A new source kind must choose here. *)
+val is_png_screen : Yojson.Safe.t -> bool
+(** Whether a machine observation's [screen] is the frame a worker retains:
+    [{"format": "png", "width": w, "height": h, "png_base64": ...}] with
+    positive [w] and [h] (#49804). A capture and the live route refuse any
+    other shape, including the raw [rgb8] pixels older workers kept, rather
+    than convert it. *)
 val offers : Lane_id.builtin -> kind list
 (** The source kinds a built-in lane offers a binding. [parse] accepts a
     [browser_document] source only from a Browser Lane backend listed here. *)

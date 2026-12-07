@@ -451,6 +451,14 @@ let snapshot_file ~access ~store ~max_bytes ~id path =
             :: List.remove_assoc "snapshot_evidence" (List.remove_assoc "observations" fields)))
       | _ -> Error "source must include cursor, complete, detail and observations"
   with Yojson.Json_error message -> Error message
+let is_png_screen = function
+  | `Assoc screen ->
+      (match List.assoc_opt "format" screen, List.assoc_opt "width" screen,
+             List.assoc_opt "height" screen, List.assoc_opt "png_base64" screen with
+       | Some (`String "png"), Some (`Int width), Some (`Int height), Some (`String _) ->
+           width > 0 && height > 0
+       | _ -> false)
+  | _ -> false
 let machine_capture ~store ~resolve_machine_output ~machine ~id =
   let* captured = resolve_machine_output machine in
   let* row = match List.filter (fun (row : Lane_addon_types.row) ->
@@ -460,9 +468,8 @@ let machine_capture ~store ~resolve_machine_output ~machine ~id =
     let* reference = Lane_addon_types.evidence_of_json value in
     if List.mem reference row.evidence then Ok reference else Error "machine reference is not declared row evidence" in
   let* live_ref = declared_reference (List.assoc "machine_live" row.fields) in
-  (* A machine screen blob is about 1.2 MB: its digest check, parse and the
-     re-encoded screen below run on the system-thread host, not on the
-     calling domain (#46410). *)
+  (* The screen blob's digest check, parse and the re-encoded screen below
+     run on the system-thread host, not on the calling domain (#46410). *)
   let* live = Systhread_host.run ~label:"machine-capture-screen-read" (fun () ->
     let* bytes = Lane_addon_store.read_blob ~max_bytes:captured.worker_max_bytes store live_ref in
     try match Yojson.Safe.from_string bytes with
@@ -474,7 +481,8 @@ let machine_capture ~store ~resolve_machine_output ~machine ~id =
   let* incarnation = text live "incarnation" in
   let* () = if incarnation = row.subject_id then Ok () else Error "machine screen and input capture identities differ" in
   let* image = match List.assoc_opt "screen" live with
-    | Some (`Assoc _ as image) -> Ok image | _ -> Error "machine screen artifact has no RGB frame" in
+    | Some image when is_png_screen image -> Ok image
+    | Some _ | None -> Error "machine screen artifact has no PNG frame" in
   let* ledger = match List.assoc_opt "input_ledger" row.fields with
     | Some (`Assoc fields) when List.assoc_opt "format" fields = Some (`String "machine-input-jsonl-sequence") -> Ok fields
     | _ -> Error "machine worker input history has not been retained" in

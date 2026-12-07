@@ -97,6 +97,16 @@ another Space or automatic takeover replay. Confirm login with a fresh read
 of the intended managed Page. Explicit input/navigation/activation can
 then use an adopted native Page without changing its origin.
 
+To work while the operator holds a Space, or in another browser Profile, open
+a Space of your own: BrowserAct `{"action":"open_space","name":"<name>",
+"profile":"<Profile id>"}` with no lane, `clientId` or `tabId`. The answer
+carries the new connection's `clientId`. One name is one Space: a name that is
+already open answers that connection with `alreadyOpen`. A Space stays in the
+Profile it was made in and shares that Profile's sign-ins, so another Profile
+id does not open it. A name an operator-made Space holds does not open. The
+connection does not survive a server restart; `open_space` with the same name
+reaches the Space again.
+
 Ego tab inventory uses native `task.tabs()` without waiting for Page info.
 `dialogObservation = "unobserved"` means the inventory does not establish whether
 an alert or prompt is open. To request dialog metadata explicitly, use

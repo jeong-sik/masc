@@ -131,7 +131,7 @@ let agent_ownership = space_owner_to_wire Agent_owner
    the body runs, so a step on a space the operator holds is refused before
    any effect. *)
 type holder = Agent_holds | Operator_holds | Either_holds
-let operator_holds_refused = "the operator holds this ego task space, so nothing was done; take it back with take_over only after the operator says they are done. ego ownership: "
+let operator_holds_refused = "the operator holds this ego task space, so nothing was done; take it back with take_over only after the operator says they are done, or open a task space of your own with open_space and continue there. ego ownership: "
 let agent_holds_refused = "the agent already holds this ego task space; there is nothing to take over"
 let held_by holder body = match holder with
   | Either_holds -> [body]

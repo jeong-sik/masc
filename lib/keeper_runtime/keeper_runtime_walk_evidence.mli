@@ -15,6 +15,13 @@ type failure =
         reconstruction of the original agent-core error. *)
   }
 
+(** A candidate the walk ended without calling, because it was inside the
+    time its provider stated (RFC-provider-path-rest 6.1, K5). *)
+type held =
+  { runtime_id : string
+  ; until : float  (** The time the provider stated, in Unix seconds. *)
+  }
+
 type terminal =
   | Terminal_not_observed
   | Candidate_terminal of
@@ -23,6 +30,12 @@ type terminal =
       ; failure : Keeper_request_failure.t
         (** The actual lane-terminal callback's error. Effect fencing may
             transform it, so it need not equal an attempt's earlier error. *)
+      ; held : held list
+        (** The candidates the walk ended without calling, each inside the
+            time its provider stated, in walk order. They follow the last
+            candidate the walk called, which is this one unless an earlier
+            context overflow outranked that candidate's error. Empty when the
+            walk ended for another reason. *)
       }
 
 type t = { failures : failure list; terminal : terminal }
@@ -31,7 +44,8 @@ val empty : t
 val observe_failure :
   runtime_id:string -> attempt:int -> dispatch:Runtime_attempt_dispatch.t ->
   Agent_core.Error.t -> failure
-val observe_terminal : runtime_id:string -> attempt:int -> Agent_core.Error.t -> terminal
+val observe_terminal :
+  runtime_id:string -> attempt:int -> held:held list -> Agent_core.Error.t -> terminal
 val to_yojson : t -> Yojson.Safe.t
 val to_observation_yojson : t -> Yojson.Safe.t
 (** Read-only presentation of the same facts, with summaries computed by

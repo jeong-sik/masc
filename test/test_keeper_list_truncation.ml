@@ -1030,7 +1030,7 @@ let test_runtime_walk_store_to_tui () =
     ; Evidence.observe_failure ~runtime_id:"repeated.runtime" ~attempt:2
         ~dispatch:Runtime_attempt_dispatch.Dispatched limited ] in
   let earlier = {Evidence.failures;terminal=Evidence.observe_terminal
-    ~runtime_id:"repeated.runtime" ~attempt:1 refused} in
+    ~runtime_id:"repeated.runtime" ~attempt:1 ~held:[] refused} in
   let recovered = {earlier with terminal=Evidence.Terminal_not_observed} in
   let decode json =
     match Yojson.Safe.Util.(json |> member "keepers" |> to_list) with

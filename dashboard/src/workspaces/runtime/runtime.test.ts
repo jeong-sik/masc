@@ -25,6 +25,7 @@ import {
 } from '../../core'
 import * as observer from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { currentRoute, navigate as goTo } from '../../routes/router'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
@@ -1558,10 +1559,65 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(button('Music Studio 열기')).toBeDefined())
     expect(button('액션 실행')).toBeUndefined()
     await act(() => button('Music Studio 열기')!.click())
-    expect(navigate).toHaveBeenCalledWith('/work/music')
+    // No declaration holds the worker, so its address is its own addon_id.
+    expect(navigate).toHaveBeenCalledWith('/runtime/addons/music-studio/studio')
     await act(() => button('Detach')!.click())
     await vi.waitFor(() => expect(button('Music Studio 열기')).toBeUndefined())
     expect(detached).toBe(true)
+  })
+
+  it('opens the Music Studio under the declaration that holds the live Music Lane', async () => {
+    const id = 'music-worker'
+    const navigate = vi.fn()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/music/capabilities') return jsonResponse({
+        protocol: 1, installed: true, revision: 'a'.repeat(64), lanes: [{ instance_id: id, incarnation: id }],
+      })
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: {
+          directory: '/cfg/lane-addons', complete: true, issues: [],
+          declarations: [{ id: 'studio-a', source_path: '/cfg/lane-addons/studio-a.toml', enabled: true, instance_id: id, source_revision: 'src', desired_revision: 'rev', application: { kind: 'applied', instance_id: id } }],
+        },
+        rows: [], coverage: [], instances: [{
+          instance_id: id, incarnation: id, addon_id: 'music-studio', run_id: 'music-studio',
+          title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1, action_schema: null,
+          runtime_presence: 'live', phase: { kind: 'attached' },
+        }],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" onNavigate=${navigate} onInspect=${vi.fn()} />`, container)
+    const open = () => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === 'Music Studio 열기')
+    await vi.waitFor(() => expect(open()).toBeDefined())
+    await act(() => open()!.click())
+    expect(navigate).toHaveBeenCalledWith('/runtime/addons/studio-a/studio')
+  })
+
+  it('shows the Music Studio at its Add-on address and leads back to that installation', async () => {
+    const requested: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requested.push(url)
+      if (url === '/api/v1/music/capabilities') return jsonResponse({
+        protocol: 1, installed: true, revision: 'b'.repeat(64), lanes: [],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    goTo('/runtime/addons/studio-a/studio')
+    try {
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      const back = () => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === 'Add-on 설치 보기')
+      await vi.waitFor(() => expect(back()).toBeDefined(), { timeout: 5000 })
+      expect(container.querySelector('.wk-music')).not.toBeNull()
+      expect(container.querySelector('[data-testid="runtime-addons-tab"]')).toBeNull()
+      // The studio fills the Add-on read the top bar's Add-on menu lists.
+      expect(requested).toContain('/api/v1/lane-addons')
+      await act(() => back()!.click())
+      expect(currentRoute.value.path).toBe('/runtime/addons/studio-a')
+    } finally {
+      goTo('/runtime/quotas')
+    }
   })
 
   it('explains companion revision mismatch on a live Music Studio Lane when Studio is inactive', async () => {

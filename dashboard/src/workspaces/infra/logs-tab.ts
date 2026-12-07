@@ -30,8 +30,8 @@ import {
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { isRecord } from '../../lib/type-guards'
-import { decodeLaneAddonsPayload } from '../runtime/addon-configuration'
-import { LANE_ADDONS_CACHE_KEY, LANE_ADDONS_CACHE_OPTIONS, LANE_ADDONS_PATH } from '../runtime/types'
+import { LANE_ADDONS_CACHE_KEY } from '../runtime/types'
+import { readLaneAddons } from '../runtime/addon-address'
 import type { LaneAddonsPayload } from '../runtime/types'
 import { installationIdsOf, installationLogsPath } from './logs-installation'
 import { formatTimeHms, formatTimestampKo } from '../../lib/format-time'
@@ -145,11 +145,7 @@ function InstallationRows({ epoch }: { epoch: number }) {
   // The id list is read when the box is first used, so opening the Logs tab
   // sends no request beyond its own; the Add-ons tab fills the same entry.
   const loadInstallationIds = () => {
-    void resourceCache.fetch<LaneAddonsPayload>(
-      LANE_ADDONS_CACHE_KEY,
-      (signal) => apiGet<LaneAddonsPayload>(LANE_ADDONS_PATH, { signal, decode: decodeLaneAddonsPayload }),
-      { ...LANE_ADDONS_CACHE_OPTIONS, reason: 'mount' },
-    )
+    void readLaneAddons('mount')
   }
 
   const read = (raw: string) => {

@@ -88,6 +88,24 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       path: '/runtime/addons/music%20studio',
       entityId: 'music studio',
     })
+    expect(resolveRoute('/runtime/addons/music-studio').entityTab).toBeUndefined()
+    // The Music Studio opens under its installation and asks for the admin role.
+    expect(resolveRoute('/runtime/addons/music%20studio/studio?project=p1')).toMatchObject({
+      path: '/runtime/addons/music%20studio/studio',
+      workspace: 'runtime',
+      subroute: 'addons',
+      entityId: 'music studio',
+      entityTab: 'studio',
+      query: { project: 'p1' },
+      access: 'admin',
+      supportsTimeWindow: false,
+    })
+    // Another segment after the installation keeps the installation's own view.
+    expect(resolveRoute('/runtime/addons/music-studio/rows')).toMatchObject({
+      path: '/runtime/addons/music-studio',
+      entityId: 'music-studio',
+      access: 'member',
+    })
     // Only the Add-ons tab owns an entity segment.
     expect(resolveRoute('/runtime/quotas/music-studio')).toMatchObject({
       path: '/runtime/quotas',

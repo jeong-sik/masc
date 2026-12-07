@@ -52,7 +52,6 @@ export function WorkWorkspace(props: WorkspaceViewProps) {
       <div class="wk-body">
         ${activeTab === 'goals' ? html`<${GoalsTab} key=${epoch} ...${props} />` : html`
           <${Suspense} fallback=${null}>
-            ${activeTab === 'music' && html`<${workTabs.music.Component} key=${epoch} ...${props} />`}
             ${activeTab === 'tasks' && html`<${workTabs.tasks.Component} ...${props} readsOwnedByWorkspace=${readsOwnedByWorkspace} />`}
             ${activeTab === 'inbox' && html`<${workTabs.inbox.Component} ...${props} />`}
             ${activeTab === 'candle' && html`<${workTabs.candle.Component} ...${props} />`}

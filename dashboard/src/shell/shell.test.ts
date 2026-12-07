@@ -2333,42 +2333,6 @@ describe('Proposal A+ Shell components', () => {
     })
   })
 
-  it('keeps the Work Music subtab visible when companion is installed but lane is inactive, and hides it when absent', async () => {
-    let installed = true
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url === '/api/v1/music/capabilities') {
-        return installed
-          ? hitlJson({ protocol: 1, installed: true, revision: 'b'.repeat(64), lanes: [] })
-          : hitlJson({ protocol: 1, installed: false, lanes: [] })
-      }
-      return hitlJson({ ok: true })
-    }))
-    try {
-      authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-      navigate('/work/board')
-      resourceCache.clearAll()
-      await act(async () => {
-        render(h(TopBar, {}), container)
-      })
-      await waitFor(() => {
-        expect(container.querySelector('[data-subtab="music"]')).not.toBeNull()
-      })
-
-      installed = false
-      await act(async () => {
-        bumpSessionEpoch()
-        resourceCache.clearAll()
-        render(h(TopBar, {}), container)
-      })
-      await waitFor(() => {
-        expect(container.querySelector('[data-subtab="music"]')).toBeNull()
-      })
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
-
   it('abbreviates opaque hex principal IDs in TopBar trigger, hides redundant single default workspace, and quiets healthy provenance', async () => {
     const opaqueHex = 'e800c7177c88f00d2a8cf1b7e63e6d53'
     authSession.value = makeSignedInSession({

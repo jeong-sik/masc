@@ -37,7 +37,6 @@ import {
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
-import { decodeLaneAddonsPayload } from './addon-configuration'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import {
   type DetachTarget,
@@ -74,8 +73,9 @@ import type {
   LaneAddonsPayload,
   WorkspaceViewProps,
 } from './types'
-import { LANE_ADDONS_CACHE_KEY, LANE_ADDONS_CACHE_OPTIONS, LANE_ADDONS_PATH } from './types'
-import { ROUTE } from '../../routes/paths'
+import { LANE_ADDONS_CACHE_KEY } from './types'
+import { installationAddressOf, readLaneAddons } from './addon-address'
+import { musicStudioPath } from '../../routes/paths'
 
 function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const ctx = 'GET /api/v1/lane-addons/asks'
@@ -291,14 +291,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const startEpoch = currentSessionEpoch()
     return Promise.all([
       refreshMusicInstallation(startEpoch, reason),
-      resourceCache.fetch<LaneAddonsPayload>(
-        LANE_ADDONS_CACHE_KEY,
-        (signal) => apiGet<LaneAddonsPayload>(LANE_ADDONS_PATH, {
-          signal,
-          decode: decodeLaneAddonsPayload,
-        }),
-        { ...LANE_ADDONS_CACHE_OPTIONS, reason },
-      ),
+      readLaneAddons(reason),
       resourceCache.fetch<LaneAddonAsksResponse>(
         'runtime:lane-addons-asks',
         (signal) => apiGet<LaneAddonAsksResponse>('/api/v1/lane-addons/asks', {
@@ -525,6 +518,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     && selectedInstance !== null
     && music === 'active'
     && isActiveMusicLane(selectedInstance)
+  const musicStudioAddress = selectedActiveMusicLane && selectedInstance !== null && addonsObs.kind === 'value'
+    ? installationAddressOf(addonsObs.data, selectedInstance.instance_id)
+    : undefined
   const musicDiagnostic = (() => {
     if (!selectedLiveMusicStudio || selectedActiveMusicLane || !selectedInstance || !musicCap) return null
     if (musicCap.state === 'absent') {
@@ -1010,8 +1006,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
             <h3>${selectedInstance.title} 제어</h3>
             <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
-              ${selectedActiveMusicLane && html`
-                <button type="button" class="btn-primary" onClick=${() => props.onNavigate(ROUTE.workMusic)}>Music Studio 열기</button>
+              ${musicStudioAddress !== undefined && html`
+                <button type="button" class="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
               `}
               ${selectedSource && html`
                 <button type="button" class="btn-ghost" onClick=${(event: MouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>

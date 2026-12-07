@@ -10,7 +10,6 @@ export const ROUTE = {
   workGoals: '/work/goals',
   workTasks: '/work/tasks',
   workInbox: '/work/inbox',
-  workMusic: '/work/music',
   workCandle: '/work/candle',
   knowledgeBoard: '/knowledge/board',
   knowledgeWiki: '/knowledge/wiki',
@@ -56,6 +55,15 @@ export type KeeperEntityTab = (typeof KEEPER_ENTITY_TABS)[number]
  *  Task, a Board post, a Wiki page, an attached Add-on. */
 export function entityPath(tabPath: string, entityId: string): string {
   return `${tabPath}/${encodeURIComponent(entityId)}`
+}
+
+/** The segment after an Add-on installation that opens its Music Studio. */
+export const MUSIC_STUDIO_SEGMENT = 'studio'
+
+/** The Music Studio of one Add-on installation: the installation's address
+ *  followed by {@link MUSIC_STUDIO_SEGMENT}. */
+export function musicStudioPath(installationId: string): string {
+  return `${entityPath(ROUTE.runtimeAddons, installationId)}/${MUSIC_STUDIO_SEGMENT}`
 }
 
 /** The path of one Keeper's tab. */

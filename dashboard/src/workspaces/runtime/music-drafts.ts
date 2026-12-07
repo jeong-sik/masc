@@ -2,7 +2,7 @@ import { sessionEpoch } from '../../core/auth'
 
 // Music Studio drafts kept across shell navigation within the authenticated workspace.
 // An unsaved draft lives only in this map, so leaving the page warns while one is held,
-// including when another project is open or the Music tab is not mounted.
+// including when another project is open or the Music Studio is not mounted.
 const recoverable = new Map<string, unknown>()
 const unsaved = new Set<string>()
 let lastProject: string | undefined

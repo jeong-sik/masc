@@ -1,0 +1,13 @@
+/* Runtime · Add-ons · Music Studio. The studio fills the workspace and scrolls
+   inside it; the companion's studio.css sizes the host node within. */
+
+.rt-music-studio {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--ws-pad, var(--sp-4));
+}

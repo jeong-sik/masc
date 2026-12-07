@@ -1,9 +1,12 @@
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { bindMusicCommands, musicBytesToBase64, useMusicInstallation } from '../../api/music'
+import { activeMusicCapability, bindMusicCommands, musicBytesToBase64, useMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { navigate } from '../../routes/router'
-import { ROUTE } from '../../routes/paths'
+import { musicStudioPath } from '../../routes/paths'
+import type { Observed } from '../../core/resource-cache'
+import { installationAddressOf, readLaneAddons } from '../../workspaces/runtime/addon-address'
+import type { LaneAddonsPayload } from '../../workspaces/runtime/types'
 
 interface Props {
   name: string
@@ -13,8 +16,28 @@ interface Props {
   label?: string
 }
 
+type StudioAddress = { readonly ok: true; readonly address: string } | { readonly ok: false; readonly reason: string }
+
+/** The Add-on address of the studio for one Music lane, or why there is none. */
+function studioAddressOf(addons: Observed<LaneAddonsPayload>, instanceId: string): StudioAddress {
+  switch (addons.kind) {
+    case 'value': {
+      const address = installationAddressOf(addons.data, instanceId)
+      return address === undefined
+        ? { ok: false, reason: 'Music Studio Lane 을 가진 Add-on 설치를 찾지 못해 가져오지 않았습니다. Runtime → Add-ons 에서 확인하세요.' }
+        : { ok: true, address }
+    }
+    case 'failed':
+      return { ok: false, reason: `Add-on 목록을 읽지 못해 가져오지 않았습니다: ${addons.error.message}` }
+    case 'loading':
+    case 'absent':
+    case 'unreported':
+      return { ok: false, reason: 'Add-on 목록을 아직 읽지 못해 가져오지 않았습니다. 다시 눌러 주세요.' }
+  }
+}
+
 export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label = 'Music에서 열기' }: Props) {
-  const available = useMusicInstallation()
+  const available = useMusicInstallation(true)
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState('')
   const flight = useRef<AbortController | null>(null)
@@ -33,6 +56,22 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
     setError('')
     try {
       const command = await bindMusicCommands(owner.signal)
+      // The studio opens under the Add-on installation that holds the active
+      // Music lane. The address comes first, so a click that cannot open the
+      // studio imports nothing: every import creates a new project. The click
+      // reads the Add-on list as it is now: a lane that restarted under a new
+      // worker is not in a list read before it, and not every restart sends
+      // the event that marks that read stale.
+      const lane = activeMusicCapability()?.lane
+      const studio: StudioAddress = lane === undefined
+        ? { ok: false, reason: '실행 중인 Music Studio Lane 이 없어 가져오지 않았습니다.' }
+        : studioAddressOf(await readLaneAddons('manual'), lane.instance_id)
+      if (owner.signal.aborted || currentSessionEpoch() !== epoch) return
+      if (!studio.ok) {
+        setError(studio.reason)
+        return
+      }
+      const address = studio.address
       const source = await bytes(owner.signal)
       const clean = name.replace(/[\\/\u0000-\u001f]/g, '_').trim() || 'Score'
       const file =
@@ -46,8 +85,8 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
         name: file,
         data: musicBytesToBase64(source),
       })
-      if (!owner.signal.aborted && currentSessionEpoch() === epoch)
-        navigate(`${ROUTE.workMusic}?project=` + encodeURIComponent(result.id))
+      if (owner.signal.aborted || currentSessionEpoch() !== epoch) return
+      navigate(`${musicStudioPath(address)}?project=` + encodeURIComponent(result.id))
     } catch (e) {
       if (!owner.signal.aborted) setError(e instanceof Error ? e.message : String(e))
     } finally {

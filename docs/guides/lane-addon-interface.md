@@ -60,6 +60,12 @@ grants nothing, and authority, attach/detach and live state remain on the
 Add-ons tab. The Runtime → Model Lanes subtab (model failover and Exact Output)
 is distinct from these Add-on entries.
 
+The installation that holds the active Music Studio Lane also opens the studio
+at `#/runtime/addons/<installation_id>/studio`. The Music API answers operators
+only, so this address needs the admin role. The Add-ons tab's
+`Music Studio 열기` button and the attachment `Music에서 열기` buttons build it
+from the installation that holds the lane.
+
 ## Input and reading contracts
 
 An optional `[interface]` table in `lane.toml` declares JSON text in

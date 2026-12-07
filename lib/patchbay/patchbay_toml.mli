@@ -36,11 +36,16 @@ type parse_error =
 
 val parse_error_to_string : parse_error -> string
 
+val has_addon_act_cable : patch_doc -> bool
+(** Return [true] when any cable in [doc.cables] targets
+    [Patchbay_signal.In_addon_act _]. *)
+
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:
     - only [[patch]], [[[utilities]]], [[[cables]]], and [[[inserts]]] top-level keys;
     - no unknown keys inside any table and no embedded [id] in [[patch]];
-    - [[[inserts]]] non-empty requires [operator_authority = true];
+    - [[[inserts]]] non-empty or any [in.act:<action_id>] cable requires
+      [operator_authority = true];
     - static graph validity via {!Patchbay_signal.validate_graph}. *)
 
 val to_toml_string : patch_doc -> string
@@ -64,18 +69,19 @@ val authorize_write :
   (unit, auth_error) result
 (** Enforce 2-tier authority:
     - [Keeper _] cannot modify a patch whose [existing] version has
-      [operator_authority = true] or non-empty [inserts];
-    - [Keeper _] cannot set [operator_authority = true] or include any
-      [[[inserts]]] bindings;
+      [operator_authority = true], non-empty [inserts], or any
+      [in.act:<action_id>] cable;
+    - [Keeper _] cannot set [operator_authority = true], include any
+      [[[inserts]]] bindings, or wire any [in.act:<action_id>] cable;
     - any caller (including [Operator]) must set [operator_authority = true]
-      when [candidate.inserts <> []]. *)
+      when [candidate.inserts <> []] or {!has_addon_act_cable} [candidate]. *)
 
 val authorize_delete :
   caller:caller ->
   existing:patch_doc ->
   (unit, auth_error) result
-(** Refuse [Keeper _] deletion when [existing.operator_authority] is [true] or
-    [existing.inserts <> []]. *)
+(** Refuse [Keeper _] deletion when [existing.operator_authority] is [true],
+    [existing.inserts <> []], or {!has_addon_act_cable} [existing]. *)
 
 val patches_dir : config_root:string -> string
 val patch_file_path : config_root:string -> id:string -> string

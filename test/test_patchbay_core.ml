@@ -1192,6 +1192,71 @@ let test_patchbay_two_tier_authority () =
   | Error e ->
       Alcotest.failf "keeper should delete unprotected patch: %s"
         (Patchbay_toml.auth_error_to_string e));
+  let act_cable =
+    make_cable ~id:"act-1"
+      ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_verifier)
+      ~from_port:Patchbay_signal.Out_verdict_approved
+      ~to_target:
+        (Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "pub" })
+      ~to_port:(Patchbay_signal.In_addon_act "publish_card") ()
+  in
+  let unauth_act_doc = { base_doc with cables = [ act_cable ] } in
+  let auth_act_doc =
+    { base_doc with operator_authority = true; cables = [ act_cable ] }
+  in
+  Alcotest.(check bool)
+    "base doc has no addon act cable" false
+    (Patchbay_toml.has_addon_act_cable base_doc);
+  Alcotest.(check bool)
+    "act doc has addon act cable" true
+    (Patchbay_toml.has_addon_act_cable auth_act_doc);
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper ~existing:None
+       ~candidate:unauth_act_doc
+   with
+  | Error (Patchbay_toml.Operator_authority_required _) -> ()
+  | _ -> Alcotest.fail "keeper must not wire in.act without operator_authority");
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper ~existing:None
+       ~candidate:auth_act_doc
+   with
+  | Error (Patchbay_toml.Operator_authority_required _) -> ()
+  | _ -> Alcotest.fail "keeper must not wire in.act with operator_authority");
+  (match
+     Patchbay_toml.authorize_write ~caller:op ~existing:None
+       ~candidate:unauth_act_doc
+   with
+  | Error (Patchbay_toml.Operator_authority_required _) -> ()
+  | _ ->
+      Alcotest.fail
+        "operator must set operator_authority = true when adding in.act");
+  (match
+     Patchbay_toml.authorize_write ~caller:op ~existing:None
+       ~candidate:auth_act_doc
+   with
+  | Ok () -> ()
+  | Error e ->
+      Alcotest.failf "operator should save in.act patch with authority: %s"
+        (Patchbay_toml.auth_error_to_string e));
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper ~existing:(Some auth_act_doc)
+       ~candidate:{ base_doc with enabled = false }
+   with
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | _ -> Alcotest.fail "keeper must not modify existing in.act patch");
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper
+       ~existing:(Some unauth_act_doc)
+       ~candidate:{ base_doc with enabled = false }
+   with
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | _ -> Alcotest.fail "is_protected must guard existing in.act even when flag false");
+  (match Patchbay_toml.authorize_delete ~caller:keeper ~existing:auth_act_doc with
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | _ -> Alcotest.fail "keeper must not delete existing in.act patch");
+  (match Patchbay_toml.authorize_delete ~caller:keeper ~existing:unauth_act_doc with
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | _ -> Alcotest.fail "keeper must not delete unflagged in.act patch");
   with_temp_dir (fun config_root ->
       (match
          Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None
@@ -1825,6 +1890,7 @@ let test_patchbay_toml_tool_and_addon_jacks () =
     {|
 [patch]
 name = "Tool and bidirectional addon wiring"
+operator_authority = true
 
 [[cables]]
 id = "tool-refresh"
@@ -1870,6 +1936,9 @@ exclude_actor = true
     "tool/addon canonical toml stable" rendered
     (Patchbay_toml.to_toml_string reparsed);
   Alcotest.(check int) "5 cables parsed" 5 (List.length reparsed.cables);
+  Alcotest.(check bool)
+    "has_addon_act_cable true" true
+    (Patchbay_toml.has_addon_act_cable reparsed);
   (* Reject tool: as to_jack.target (output-only module) *)
   (match
      Patchbay_toml.parse_toml ~id:"bad-tool-target"
@@ -1898,7 +1967,9 @@ exclude_actor = true
   expect_schema "blank addon action_completed"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"addon:run1/pub.out.action_completed: \"\nto = \"keeper:alice.in.inbox\"\n";
   expect_schema "blank addon act"
-    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.succeeded\"\nto = \"addon:run1/pub.in.act:\"\n"
+    "[patch]\nname = \"x\"\noperator_authority = true\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.succeeded\"\nto = \"addon:run1/pub.in.act:\"\n";
+  expect_schema "in.act requires operator_authority = true"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:artifacts.out.artifact_published\"\nto = \"addon:run1/pub.in.act:publish_card\"\n"
 
 let test_engine_tool_addon_actuation_and_json_round_trip () =
   let builders = must_id "builders" in
@@ -1909,6 +1980,7 @@ let test_engine_tool_addon_actuation_and_json_round_trip () =
       {|
 [patch]
 name = "Tools and bidirectional addon routing"
+operator_authority = true
 
 [[cables]]
 id = "tool-refresh"
@@ -2054,22 +2126,97 @@ exclude_actor = false
     Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject st3 art_env
   in
-  let has_act fx =
-    List.exists
+  let extract_acts fx =
+    List.filter_map
       (function
         | Patchbay_engine.Trigger_addon_act
             {
-              run_id = "run1";
-              installation_id = "pub";
-              action_id = "publish_card";
-              cable_id = "builder-act-pub";
-              _;
+              patch_id;
+              operator_authority;
+              run_id;
+              installation_id;
+              action_id;
+              subject_key;
+              revision_digest;
+              request_id;
+              cable_id;
+              envelope = _;
             } ->
-            true
-        | _ -> false)
+            Some
+              ( patch_id,
+                operator_authority,
+                run_id,
+                installation_id,
+                action_id,
+                subject_key,
+                revision_digest,
+                request_id,
+                cable_id )
+        | Patchbay_engine.Wake_keeper _
+        | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Emit_derived_trigger _
+        | Patchbay_engine.Quorum_understaffed _
+        | Patchbay_engine.Trigger_addon_refresh _ ->
+            None)
       fx
   in
-  Alcotest.(check bool) "emits Trigger_addon_act" true (has_act fx4);
+  let act4_req_id =
+    match extract_acts fx4 with
+    | [
+        ( patch_id,
+          operator_authority,
+          run_id,
+          installation_id,
+          action_id,
+          subject_key,
+          revision_digest,
+          request_id,
+          cable_id );
+      ] ->
+        Alcotest.(check string) "act patch_id" "tool-addon-e2e" patch_id;
+        Alcotest.(check bool) "act operator_authority" true operator_authority;
+        Alcotest.(check string) "act run_id" "run1" run_id;
+        Alcotest.(check string) "act installation_id" "pub" installation_id;
+        Alcotest.(check string) "act action_id" "publish_card" action_id;
+        Alcotest.(check string) "act cable_id" "builder-act-pub" cable_id;
+        Alcotest.(check string) "act subject_key" "card-7" subject_key;
+        Alcotest.(check string) "act revision_digest"
+          "artifact:6:card-7@5:sha-1" revision_digest;
+        Alcotest.(check bool) "act request_id has patchbay: prefix" true
+          (String.starts_with ~prefix:"patchbay:" request_id);
+        Alcotest.(check int) "act request_id sha256 hex length" (9 + 64)
+          (String.length request_id);
+        request_id
+    | other ->
+        Alcotest.failf "expected exactly 1 Trigger_addon_act, got %d"
+          (List.length other)
+  in
+  let _, fx4_fresh =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject Patchbay_engine.empty_state
+      { art_env with event_id = "ae-replay-after-restart" }
+  in
+  (match extract_acts fx4_fresh with
+  | [ (_, _, _, _, _, _, _, fresh_req_id, _) ] ->
+      Alcotest.(check string)
+        "deterministic request_id across fresh states" act4_req_id fresh_req_id
+  | other ->
+      Alcotest.failf "expected 1 fresh Trigger_addon_act, got %d"
+        (List.length other));
+  let _, fx4_next_rev =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject Patchbay_engine.empty_state
+      { art_env with event_id = "ae-rev2"; refs = [ artifact_ref "card-7" "sha-2" ] }
+  in
+  (match extract_acts fx4_next_rev with
+  | [ (_, _, _, _, _, _, _, rev2_req_id, _) ] ->
+      Alcotest.(check bool)
+        "distinct request_id for distinct revision" false
+        (String.equal act4_req_id rev2_req_id)
+  | other ->
+      Alcotest.failf "expected 1 rev2 Trigger_addon_act, got %d"
+        (List.length other));
+  let has_act fx = extract_acts fx <> [] in
   let st5, fx5 =
     Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject st4 { art_env with event_id = "ae-2" }
@@ -2078,6 +2225,71 @@ exclude_actor = false
   Alcotest.(check (list string))
     "addon act stall escalates via out.stalled to arch-1" [ "arch-1" ]
     (woke_keepers fx5);
+  (* 4b. Re-injected Patch_stalled cannot fire out.all -> in.act / in.refresh *)
+  let stall_guard_patch =
+    must_parse_patch ~id:"stall-reentry-guard"
+      {|
+[patch]
+name = "Stall re-entry guard"
+operator_authority = true
+
+[[cables]]
+id = "addon-all-to-act"
+from = "addon:run1/wkbl.out.all"
+to = "addon:run1/pub.in.act:publish_card"
+wake = "now"
+
+[[cables]]
+id = "group-all-to-refresh"
+from = "group:builders.out.all"
+to = "addon:run1/wkbl.in.refresh"
+wake = "now"
+
+[[cables]]
+id = "group-stalled-esc"
+from = "group:builders.out.stalled"
+to = "group:architects.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let _, fx_stall_addon =
+    Patchbay_engine.step_trigger ~patches:[ stall_guard_patch ] ~eval_gate
+      ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
+      {
+        event_id = "st-addon";
+        source =
+          Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "wkbl" };
+        subject_key = "card-7";
+        fact = Patchbay_signal.Patch_stalled;
+        refs = [ artifact_ref "card-7" "sha-1" ];
+        actor = None;
+      }
+  in
+  Alcotest.(check int)
+    "re-injected Patch_stalled does not fire addon out.all -> in.act" 0
+    (List.length fx_stall_addon);
+  let _, fx_stall_group =
+    Patchbay_engine.step_trigger ~patches:[ stall_guard_patch ] ~eval_gate
+      ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
+      {
+        event_id = "st-group";
+        source = Patchbay_signal.Mod_group builders;
+        subject_key = "card-7";
+        fact = Patchbay_signal.Patch_stalled;
+        refs = [ artifact_ref "card-7" "sha-1" ];
+        actor = None;
+      }
+  in
+  Alcotest.(check bool)
+    "re-injected Patch_stalled does not fire group out.all -> in.refresh" false
+    (List.exists
+       (function
+         | Patchbay_engine.Trigger_addon_refresh _ -> true
+         | _ -> false)
+       fx_stall_group);
+  Alcotest.(check (list string))
+    "re-injected Patch_stalled still routes to Out_stalled" [ "arch-1" ]
+    (woke_keepers fx_stall_group);
   (* 5. addon:run1/pub.out.action_completed:publish_card -> group:reviewers.in.dispatch_one *)
   let act_other_env : Patchbay_signal.trigger_envelope =
     {

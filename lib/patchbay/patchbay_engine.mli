@@ -49,9 +49,14 @@ type dispatched_effect =
       cable_id : string;
     }
   | Trigger_addon_act of {
+      patch_id : string;
+      operator_authority : bool;
       run_id : string;
       installation_id : string;
       action_id : string;
+      subject_key : string;
+      revision_digest : string;
+      request_id : string;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
     }
@@ -105,7 +110,10 @@ val step_trigger :
     the envelope's revision digest equals the Sample & Hold digest already
     delivered on [(patch.id, cable_id, subject_key)], suppresses duplicate
     delivery and emits a [Patch_stalled] trigger from [envelope.source],
-    routing it only to [Out_stalled] cables. *)
+    routing it only to [Out_stalled] cables. Incoming or re-injected
+    [Patch_stalled] envelopes are routed strictly with [stalled_only = true] and
+    [allow_stall_route = false], so they match only [Out_stalled] cables (never
+    [Out_trigger_all]) and cannot cascade further stalls. *)
 
 val drain_group_on_member_idle :
   group_id:Keeper_group_config.id ->

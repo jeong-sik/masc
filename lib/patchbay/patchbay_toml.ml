@@ -995,6 +995,23 @@ let check_unique_insert_ids inserts =
   in
   loop [] inserts
 
+let cable_targets_addon_act (cable : Patchbay_signal.cable) =
+  match cable.to_jack.port with
+  | Patchbay_signal.In_addon_act _ -> true
+  | Patchbay_signal.In_keeper_inbox
+  | Patchbay_signal.In_group_dispatch_one
+  | Patchbay_signal.In_group_route_owner
+  | Patchbay_signal.In_group_broadcast
+  | Patchbay_signal.In_group_quorum _
+  | Patchbay_signal.In_addon_refresh
+  | Patchbay_signal.In_utility_slot _
+  | Patchbay_signal.In_utility_trigger ->
+      false
+
+let has_addon_act cables = List.exists cable_targets_addon_act cables
+
+let has_addon_act_cable (doc : patch_doc) = has_addon_act doc.cables
+
 let parse_toml ~id content =
   match validate_patch_id id with
   | Error msg -> Error (Invalid_schema msg)
@@ -1015,6 +1032,10 @@ let parse_toml ~id content =
                       Error
                         (Invalid_schema
                            "patches declaring [[inserts]] must set [patch].operator_authority = true")
+                    else if has_addon_act cables && not operator_authority then
+                      Error
+                        (Invalid_schema
+                           "patches declaring in.act:<action_id> cables must set [patch].operator_authority = true")
                     else
                       match check_unique_insert_ids inserts with
                       | Error _ as err -> err
@@ -1228,13 +1249,17 @@ let auth_error_to_string = function
         id
 
 let is_protected (doc : patch_doc) =
-  doc.operator_authority || doc.inserts <> []
+  doc.operator_authority || doc.inserts <> [] || has_addon_act doc.cables
 
 let authorize_write ~caller ~existing ~(candidate : patch_doc) =
   if candidate.inserts <> [] && not candidate.operator_authority then
     Error
       (Operator_authority_required
          "patches declaring [[inserts]] must set operator_authority = true")
+  else if has_addon_act candidate.cables && not candidate.operator_authority then
+    Error
+      (Operator_authority_required
+         "patches declaring in.act:<action_id> cables must set operator_authority = true")
   else
     match caller with
     | Operator -> Ok ()
@@ -1251,6 +1276,10 @@ let authorize_write ~caller ~existing ~(candidate : patch_doc) =
               Error
                 (Operator_authority_required
                    "wiring [[inserts]] hooks requires Operator (CanAdmin)")
+            else if has_addon_act candidate.cables then
+              Error
+                (Operator_authority_required
+                   "wiring in.act:<action_id> cables requires Operator (CanAdmin)")
             else
               Ok ())
 

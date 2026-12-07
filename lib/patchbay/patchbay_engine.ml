@@ -38,9 +38,14 @@ type dispatched_effect =
       cable_id : string;
     }
   | Trigger_addon_act of {
+      patch_id : string;
+      operator_authority : bool;
       run_id : string;
       installation_id : string;
       action_id : string;
+      subject_key : string;
+      revision_digest : string;
+      request_id : string;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
     }
@@ -305,6 +310,17 @@ let upsert_slot ~slot ~env arrivals =
 let gate_allows ~eval_gate = function
   | None -> true
   | Some cond -> eval_gate cond
+
+let addon_act_request_id ~patch_id ~cable_id ~subject_key ~revision_digest =
+  let buf = Buffer.create 128 in
+  List.iter
+    (fun part ->
+      Buffer.add_string buf (string_of_int (String.length part));
+      Buffer.add_char buf ':';
+      Buffer.add_string buf part;
+      Buffer.add_char buf ';')
+    [ patch_id; cable_id; subject_key; revision_digest ];
+  "patchbay:" ^ Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
 
 let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject initial_state
     initial_env =
@@ -735,6 +751,15 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject initial_state
                 emit_stalled_for_cable ~allow_stall_route ~patch_id:patch.id st
                   ~cable ~env
             | `Deliver digest_opt ->
+                let revision_digest =
+                  match digest_opt with
+                  | Some d -> d
+                  | None -> Patchbay_signal.envelope_revision_digest env
+                in
+                let request_id =
+                  addon_act_request_id ~patch_id:patch.id ~cable_id:cable.id
+                    ~subject_key:env.subject_key ~revision_digest
+                in
                 let st' =
                   record_sample_hold st ~patch_id:patch.id ~cable_id:cable.id
                     ~subject_key:env.subject_key digest_opt
@@ -743,9 +768,14 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject initial_state
                   [
                     Trigger_addon_act
                       {
+                        patch_id = patch.id;
+                        operator_authority = patch.operator_authority;
                         run_id;
                         installation_id;
                         action_id;
+                        subject_key = env.subject_key;
+                        revision_digest;
+                        request_id;
                         envelope = env;
                         cable_id = cable.id;
                       };
@@ -760,8 +790,12 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject initial_state
             (st, []))
     | Patchbay_signal.Mod_tool _ | Patchbay_signal.Mod_domain _ -> (st, [])
   in
-  route_envelope ~allow_stall_route:true ~stalled_only:false initial_state
-    initial_env
+  if is_patch_stalled_fact initial_env.fact then
+    route_envelope ~allow_stall_route:false ~stalled_only:true initial_state
+      initial_env
+  else
+    route_envelope ~allow_stall_route:true ~stalled_only:false initial_state
+      initial_env
 
 let drain_group_on_member_idle ~group_id ~keeper_name st =
   let items = group_inbox st ~group_id in

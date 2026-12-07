@@ -14,5 +14,6 @@
   yojson
   otoml
   masc.otoml_strings
+  masc.agent_core.digest
   unix
   fs_compat))

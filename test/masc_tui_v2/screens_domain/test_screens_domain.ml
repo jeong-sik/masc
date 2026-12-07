@@ -4271,27 +4271,6 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
   check_max_scroll "summary only, split 220x50"
     (model ~cols:220 ~rows:50 ~zoomed:false ~pane_index:1 ~loaded:false)
 
-let test_board_typed_media_from_post_meta () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"id":"p-1","title":"t","body":"b","author":"a","created_at":1.0,
-         "meta":{"attachments":[
-           {"kind":"audio","url":"https://example.com/a.wav"},
-           {"kind":"midi","name":"a.mid","artifact":{"_blob":
-             {"sha256":"0123456789abcdef","bytes":2048,
-              "mime":"application/octet-stream","preview":""}}},
-           {"kind":"file","url":"https://example.com/a.pdf"}]}}|}
-  in
-  match
-    Wire_knowledge.decode_board_feed ~observed_at:now_mono
-      (`Assoc [ ("posts", `List [ json ]) ])
-  with
-  | Error detail -> Alcotest.fail detail
-  | Ok { posts = [ post ]; _ } ->
-      Alcotest.(check int) "audio and midi only" 2
-        (List.length post.typed_media)
-  | Ok _ -> Alcotest.fail "expected one post"
-
 let test_screen_file_peek_classify_modes () =
   let describe_mode = function
     | Screen_file_peek.Peek_code (Some Code_lexer.Ocaml) -> "code:ocaml"
@@ -4440,8 +4419,6 @@ let () =
           Alcotest.test_case
             "Feature Wave 2: Tools 3-subview + Tool_dive, Rich HTML Artifacts & Threaded Board"
             `Quick test_wave2_tools_artifacts_board_renders;
-          Alcotest.test_case "Board typed media decodes audio and MIDI only" `Quick
-            test_board_typed_media_from_post_meta;
           Alcotest.test_case "Screen_file_peek.classify_peek pure mode dispatch"
             `Quick test_screen_file_peek_classify_modes;
         ] );

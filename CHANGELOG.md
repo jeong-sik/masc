@@ -214,6 +214,7 @@
 - The warning a Keeper memory digest logs when it leaves out the empty-state line names the fragment, and carries the failure line with its reason when that is what was left out. The digest's interface describes what a bound smaller than the header and the overflow reserve gives. The empty-epoch test checks the line at the bound and one byte under it. (#57767)
 - `masc runtime-verify` and the model check of `masc setup` load the managed prompts from the binary before verifying, so an installed binary no longer reports `invalid_configuration` with "Prompt 'runtime_verification.challenge' is missing" (#57775).
 - The runtime agent streaming test reads generated media through the attachment store. It had resolved the media reference with the media directory lookup, which finds nothing for an attachment URL, so seven cases failed on main. (#57776)
+- A Board attention walk that met only spent account quotas and slots passed over because all their seats were held now waits for a binding to free instead of quarantining the candidate as `Exact_lane_exhausted`: `flow_execution_binding_standing` counts a full-seat pass-over as a resting binding, while other rejections before dispatch still do not (#57726).
 
 ### Upgrade notes
 

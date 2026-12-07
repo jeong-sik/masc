@@ -68,7 +68,7 @@ let workspace_status_json (config : Workspace.config) : Yojson.Safe.t =
     | Some workspace_state -> workspace_state.project
     | None -> "default"
   in
-  let tempo = Tempo.get_tempo config in
+  let tempo = Tempo.get_tempo () in
   `Assoc
     [ "workspace_root", `String (canonical_workspace_root config)
     ; "workspace_path", `String config.workspace_path

@@ -500,7 +500,7 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
         content = cap_task_rows ?max_rows ~pending_more task_row_list;
         empty_msg = "(no tasks)" }
   in
-  let tempo = Tempo.get_tempo config in
+  let tempo = Tempo.get_tempo () in
   let total_locks =
     List.fold_left (fun acc s -> acc + s.locks) 0 snapshots
   in

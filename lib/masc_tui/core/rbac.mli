@@ -108,8 +108,10 @@ type route_access =
           only; PAT and Service credentials denied with
           {!Session_credential_required}. *)
   | Machine_play
-      (** [GET /api/v1/machines/stream] ([CanPlayMachine]): Account Admin,
-          Worker, or Player ({!Session}, {!Pat}, or {!Service_credential}). *)
+      (** [GET /api/v1/machines/stream] and the screen it names,
+          [GET /api/v1/lane-addons/live/screen.png] ([CanPlayMachine]):
+          Account Admin, Worker, or Player ({!Session}, {!Pat}, or
+          {!Service_credential}). *)
 
 type deny_reason =
   | Probing_auth

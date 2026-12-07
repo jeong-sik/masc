@@ -20,26 +20,35 @@ type DisplayedFrame = 'empty' | 'live' | 'retained'
 
 type Frame =
   | { readonly kind: 'no_machine' }
-  | { readonly kind: 'changed'; readonly png: string }
+  | { readonly kind: 'changed' }
 
+// A frame event names the screen's PNG blob and size; it carries no pixels.
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
   if (isJsonRecord(value) && value.source_kind === source.captureKind) {
     if (value.state === 'no_machine') return { kind: value.state }
     const { state, change_count: count, incarnation, screen } = value
     if (state === 'changed' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
       && typeof incarnation === 'string' && incarnation.length > 0 && isJsonRecord(screen)
-      && screen.format === 'png' && typeof screen.png_base64 === 'string') {
-      return { kind: state, png: screen.png_base64 }
+      && screen.format === 'png' && isJsonRecord(screen.png)) {
+      return { kind: state }
     }
   }
   throw new Error('머신 화면 응답을 읽을 수 없습니다.')
 }
 
-async function decodePng(frame: Extract<Frame, { kind: 'changed' }>): Promise<ImageBitmap> {
-  const raw = atob(frame.png)
-  const bytes = new Uint8Array(raw.length)
-  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index)
-  return createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+const machineScreenPath = '/api/v1/lane-addons/live/screen.png?source_kind='
+
+// The screen route answers the machine's current screen as image/png (#49804).
+// It can be newer than the frame event that prompted the read; that picture
+// is drawn as it is, and its own event follows.
+async function readPicture(source: MachineStreamSource, signal: AbortSignal): Promise<ImageBitmap> {
+  const response = await fetch(resolveWorkspaceUrl(machineScreenPath + source.captureKind), {
+    signal, credentials: 'same-origin', cache: 'no-store',
+  })
+  if (!response.ok) throw new Error('머신 화면 그림을 받지 못했습니다.')
+  const picture = await response.blob()
+  if (picture.type !== 'image/png') throw new Error('머신 화면 그림이 PNG가 아닙니다.')
+  return createImageBitmap(picture)
 }
 
 function drawFrame(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
@@ -124,7 +133,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     const sharedInstance = getObserverSseInstanceId()
     let instance = isObserverInstance(sharedInstance) ? sharedInstance : null
     let retry: (() => void) | undefined
-    // PNG decoding is asynchronous: only the newest publication may draw.
+    // Reading and decoding the picture are asynchronous: only the newest
+    // publication may draw.
     let publication = 0
     const clearFrame = () => {
       publication += 1
@@ -197,7 +207,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           } else {
             const turn = ++publication
             const newest = () => current() && turn === publication
-            void decodePng(frame).then((bitmap) => {
+            void readPicture(source, signal).then((bitmap) => {
               try {
                 if (!newest() || !canvas.current) return
                 drawFrame(canvas.current, bitmap)

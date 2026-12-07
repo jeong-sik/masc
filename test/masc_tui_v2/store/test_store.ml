@@ -173,6 +173,7 @@ let has_get_health cmds =
               | Cmd.Get_gate_pending
               | Cmd.Get_shop_receipts _
               | Cmd.Get_memory_scene _ | Cmd.Get_memory_scene_image _
+              | Cmd.Get_machine_screen _
               | Cmd.Get_keeper_items _
               | Cmd.Get_candle_ledger _
               | Cmd.Get_board_feed _

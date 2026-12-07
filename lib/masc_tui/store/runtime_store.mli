@@ -128,10 +128,25 @@ type tool_domain_group = {
   total_calls : int;
 }
 
+(** The picture the screen route last answered for a machine view (#49804).
+    The stream announces frames; the picture is read after each announcement. *)
+type machine_screen =
+  | Screen_waiting
+  | Screen_shown of Masc_tui_term.Png_decode.rgba_image
+  | Screen_failed of string
+
+(** One screen read runs at a time. A frame announced while it runs asks for
+    one more read when it returns, so the last announcement is always read. *)
+type machine_screen_read =
+  | Screen_idle
+  | Screen_reading of { again : bool }
+
 type machine_view = {
   subscription : Wire_machine_stream.subscription;
   instance_id : string;
   publication : Wire_machine_stream.publication option;
+  screen : machine_screen;
+  screen_read : machine_screen_read;
 }
 
 (** A setup login the TUI started or polled, with whose login it is: its
@@ -606,7 +621,17 @@ val open_machine_view : instance_id:string -> Wire_machine_stream.source -> t ->
 val close_machine_view : ?restore_selection:bool -> t -> t
 val apply_machine_publication :
   subscription:Wire_machine_stream.subscription ->
-  Wire_machine_stream.publication -> t -> t
+  Wire_machine_stream.publication -> t -> t * Wire_machine_stream.subscription option
+(** Records what the stream published for the open view. [Some] names the
+    view whose screen read starts now. A publication for another view leaves
+    [t] physically unchanged. *)
+
+val apply_machine_screen :
+  subscription:Wire_machine_stream.subscription ->
+  (Masc_tui_term.Png_decode.rgba_image, string) result -> t ->
+  t * Wire_machine_stream.subscription option
+(** Records a screen read's answer. [Some] names the view whose next read
+    starts now, because a frame was announced during this one. *)
 val selected_browser_client : t -> Wire_runtime.browser_client_row option
 val selected_browser_tab : t -> Wire_runtime.browser_tab_row option
 val runtime_options : t -> Wire_runtime.runtime_option list

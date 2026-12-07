@@ -18,23 +18,26 @@ let decode ?store json =
     | `List values -> traverse (fun value ->
         let* fields = exact ["id"; "mime_type"; "data_base64"] value in
         let* id = text (List.assoc "id" fields) in
-        let* _mime = text (List.assoc "mime_type" fields) in
+        let* mime = text (List.assoc "mime_type" fields) in
         let* encoded = match List.assoc "data_base64" fields with
           | `String value -> Ok value | _ -> Error "artifact data_base64 must be a string" in
         let* bytes = Base64.decode encoded |> Result.map_error (fun (`Msg message) -> message) in
         if Base64.encode_string bytes <> encoded then Error "artifact bytes require canonical padded base64"
-        else let sha256 = Lane_addon_store.digest bytes in
-          Ok (id, bytes, {uri = "lane-evidence:" ^ sha256; sha256 = Some sha256})) values
+        (* An image/png artifact is retained as a PNG file; every other
+           artifact keeps the JSON blob it always had (#49804). *)
+        else if String.equal mime "image/png" then
+          Ok (id, bytes, Lane_addon_store.png_blob_reference bytes, Lane_addon_store.write_png_blob)
+        else Ok (id, bytes, Lane_addon_store.blob_reference bytes, Lane_addon_store.write_blob)) values
     | _ -> Error "artifacts must be an array" in
-  let ids = List.map (fun (id, _, _) -> id) artifacts in
+  let ids = List.map (fun (id, _, _, _) -> id) artifacts in
   let* () = if List.length ids = List.length (List.sort_uniq String.compare ids) then Ok ()
     else Error "duplicate artifact identity" in
   let resolve = function
     | `Assoc ["artifact_id", value] ->
         let* id = text value in
-        (match List.find_opt (fun (key, _, _) -> key = id) artifacts with
+        (match List.find_opt (fun (key, _, _, _) -> key = id) artifacts with
          | None -> Error ("unknown row artifact_id: " ^ id)
-         | Some (_, _, reference) -> Ok (`Assoc ["uri", `String reference.uri;
+         | Some (_, _, reference, _) -> Ok (`Assoc ["uri", `String reference.uri;
              "sha256", Option.fold ~none:`Null ~some:(fun value -> `String value) reference.sha256]))
     | `Assoc fields as reference when not (List.mem_assoc "artifact_id" fields) -> Ok reference
     | _ -> Error "evidence requires an artifact_id or URI and SHA-256 reference" in
@@ -56,5 +59,5 @@ let decode ?store json =
   let* () = match store, artifacts with
     | None, [] -> Ok ()
     | None, _ -> Error "artifact bytes require the host's owned artifact store"
-    | Some store, _ -> let* _ = traverse (fun (_, bytes, _) -> Lane_addon_store.write_blob store bytes) artifacts in Ok () in
+    | Some store, _ -> let* _ = traverse (fun (_, bytes, _, write) -> write store bytes) artifacts in Ok () in
   Ok output

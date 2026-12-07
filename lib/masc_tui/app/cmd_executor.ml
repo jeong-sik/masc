@@ -1253,6 +1253,8 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_shop_receipts { generation; _ } -> scoped (Printf.sprintf "#receipts=%d" generation)
   | Cmd.Get_memory_scene request | Cmd.Get_memory_scene_image (request, _) ->
       scoped (Printf.sprintf "#scene=%d" request.generation)
+  (* A reopened view of the same machine must not join the old view's read. *)
+  | Cmd.Get_machine_screen { id; _ } -> scoped (Printf.sprintf "#machine-screen=%d" id)
   | Cmd.Get_keeper_turn_flow { generation; _ } -> scoped (Printf.sprintf "#turn-flow=%d" generation)
   | Cmd.Get_keeper_items { generation; _ } -> scoped (Printf.sprintf "#wardrobe=%d" generation)
   | Cmd.Get_board_quarantines { generation; _ } ->
@@ -1722,6 +1724,15 @@ let rec execute_get t ~epoch req =
               Eio_unix.run_in_systhread (fun () -> Png_decode.decode_rgba ~max_pixels:(320 * 320) bytes)
               |> Result.map_error (fun reason -> Msg.Decode_error reason)) in
             Msg.Http_reply {epoch; reply = Msg.Reply_memory_scene_image (request, revision, result)}
+        | Cmd.Get_machine_screen subscription ->
+            let result =
+              Http_client.get_attachment_bytes ~io:t.io ~clock:t.clock (current_endpoint t) ~path
+              |> Result.map_error msg_error_of_http
+            in
+            let result = Result.bind result (fun bytes ->
+              Eio_unix.run_in_systhread (fun () -> Wire_machine_stream.decode_screen bytes)
+              |> Result.map_error (fun reason -> Msg.Decode_error reason)) in
+            Msg.Http_reply {epoch; reply = Msg.Reply_machine_screen (subscription, result)}
         | Cmd.Get_keeper_items { target; generation } ->
             let result = fetch_and_decode_get t ~path ~decode:(Wire_wardrobe.decode target) in
             Msg.Http_reply { epoch; reply = Msg.Reply_keeper_items { target; generation; result } }

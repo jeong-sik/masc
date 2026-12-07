@@ -26,14 +26,15 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  shownPictures.clear()
   setObserverSseInstanceId(null)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
-// jsdom has no image decoder. The stand-in keeps the PNG byte length so a test
-// can tell which publication was drawn.
+// jsdom has no image decoder. The stand-in keeps the picture's byte length so
+// a test can tell which publication was drawn.
 function capturePixels() {
   const drawImage = vi.fn()
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
@@ -43,8 +44,27 @@ function capturePixels() {
   return drawImage
 }
 
-const red = btoa('red')
-const green = btoa('green')
+const red = 'red'
+const green = 'green'
+
+// The screen route answers each machine's current picture as image/png
+// (#49804). Announcing a frame below makes its picture current.
+const screenPath = '/api/v1/lane-addons/live/screen.png?source_kind='
+const shownPictures = new Map<string, string>()
+const png = (body: string) => new Response(body, { headers: { 'Content-Type': 'image/png' } })
+
+// Stream and input requests go to [requests]; screen reads go to [screen],
+// so a test counts and orders the first kind on their own.
+function stubFetch(requests: typeof fetch,
+  screen: (kind: string) => Response = kind => png(shownPictures.get(kind) ?? '')) {
+  const screenFetch = vi.fn<typeof fetch>(async (input) => {
+    const url = String(input)
+    return screen(url.slice(url.indexOf(screenPath) + screenPath.length))
+  })
+  vi.stubGlobal('fetch', ((input, init) => String(input).includes(screenPath)
+    ? screenFetch(input, init) : requests(input, init)) satisfies typeof fetch)
+  return screenFetch
+}
 
 const encoder = new TextEncoder()
 const fixtureInstance = 'native.fixture'
@@ -72,10 +92,11 @@ function machineStream({ idleTimeoutMs, instance = fixtureInstance }: {
   }
 }
 
-function frame(source: MachineStreamSource, png: string, count: number) {
+function frame(source: MachineStreamSource, picture: string, count: number) {
+  shownPictures.set(source.captureKind, picture)
   return {
     source_kind: source.captureKind, state: 'changed', change_count: count, incarnation: 'worker-1',
-    screen: { format: 'png', width: 1, height: 1, png_base64: png },
+    screen: { format: 'png', width: 1, height: 1, png: { uri: 'lane-png:' + picture, sha256: picture } },
   }
 }
 
@@ -83,7 +104,7 @@ it.each(machineStreamSources)('draws successive $id frames from one request and 
   const stream = machineStream()
   setObserverSseInstanceId(fixtureInstance)
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(stream.response)
-  vi.stubGlobal('fetch', fetchMock)
+  const screenFetch = stubFetch(fetchMock)
   const drawImage = capturePixels()
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면') as HTMLCanvasElement
@@ -99,6 +120,9 @@ it.each(machineStreamSources)('draws successive $id frames from one request and 
   stream.push('machine_frame', frame(machine, red, 1))
   await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
   expect(canvas.hidden).toBe(false)
+  expect(screenFetch).toHaveBeenCalledWith(screenPath + machine.captureKind, expect.objectContaining({
+    signal: expect.any(AbortSignal), credentials: 'same-origin', cache: 'no-store',
+  }))
 
   stream.push('unavailable', {})
   await waitFor(() => expect(canvas.hidden).toBe(true))
@@ -121,7 +145,7 @@ it('closes the decoded bitmap when a frame cannot be drawn', async () => {
   const stream = machineStream()
   const close = vi.fn()
   setObserverSseInstanceId(fixtureInstance)
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(stream.response))
+  stubFetch(vi.fn<typeof fetch>().mockResolvedValue(stream.response))
   const drawImage = capturePixels()
   drawImage.mockImplementationOnce(() => { throw new Error('draw failed') })
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close }))
@@ -132,6 +156,23 @@ it('closes the decoded bitmap when a frame cannot be drawn', async () => {
   expect(close).toHaveBeenCalledTimes(1)
 })
 
+it.each([
+  ['a refused screen read', () => Response.json({ error: 'no worker' }, { status: 503 })],
+  ['a picture that is not image/png', () => new Response('red', { headers: { 'Content-Type': 'application/json' } })],
+])('does not draw %s', async (_name, answer) => {
+  const machine = machineStreamSources[0]
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  stubFetch(vi.fn<typeof fetch>().mockResolvedValue(stream.response), answer)
+  const drawImage = capturePixels()
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
+  stream.push('machine_frame', frame(machine, red, 1))
+
+  await waitFor(() => expect(view.getByRole('status').textContent).toBe('화면을 읽지 못했습니다.'))
+  expect(drawImage).not.toHaveBeenCalled()
+  expect((view.getByLabelText(machine.label + ' 실시간 화면') as HTMLCanvasElement).hidden).toBe(true)
+})
+
 it('closes a frame that finishes decoding after the stream disconnects', async () => {
   const machine = machineStreamSources[0]
   const stream = machineStream()
@@ -139,7 +180,7 @@ it('closes a frame that finishes decoding after the stream disconnects', async (
   const bitmap = { width: 1, height: 1, close }
   let finishDecode!: (value: typeof bitmap) => void
   setObserverSseInstanceId(fixtureInstance)
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(stream.response))
+  stubFetch(vi.fn<typeof fetch>().mockResolvedValue(stream.response))
   const drawImage = capturePixels()
   const decode = vi.fn(() => new Promise<typeof bitmap>(resolve => { finishDecode = resolve }))
   vi.stubGlobal('createImageBitmap', decode)
@@ -167,7 +208,7 @@ it('retains the last frame but only sends keys after the new stream publishes', 
     .mockResolvedValueOnce(Response.json({}))
     .mockResolvedValueOnce(next.response)
     .mockResolvedValueOnce(Response.json({}))
-  vi.stubGlobal('fetch', fetchMock)
+  stubFetch(fetchMock)
   const drawImage = capturePixels()
 
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
@@ -230,7 +271,7 @@ it('cancels a late response after switching sources and rejects a foreign frame'
   const fetchMock = vi.fn<typeof fetch>()
     .mockImplementationOnce(() => new Promise(resolve => { completeDos = resolve }))
     .mockResolvedValueOnce(active.response)
-  vi.stubGlobal('fetch', fetchMock)
+  stubFetch(fetchMock)
   const drawImage = capturePixels()
   const view = render(html`<${MachineSpectator} key=${dos.id} source=${dos} epoch=${currentSessionEpoch()} />`)
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
@@ -260,7 +301,7 @@ it.each(['replacement.workspace', null])('stops after EOF when the response auth
   first.push('machine_frame', frame(machine, red, 1))
   foreign.push('machine_frame', frame(machine, green, 2))
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(first.response).mockResolvedValueOnce(foreign.response)
-  vi.stubGlobal('fetch', fetchMock)
+  stubFetch(fetchMock)
   const drawImage = capturePixels()
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면') as HTMLCanvasElement
@@ -287,7 +328,7 @@ it('keeps the current stream through an observer gap but stops if the shared wor
   setObserverSseInstanceId(fixtureInstance)
   stream.push('machine_frame', frame(machine, red, 1))
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(stream.response)
-  vi.stubGlobal('fetch', fetchMock)
+  stubFetch(fetchMock)
   const drawImage = capturePixels()
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면') as HTMLCanvasElement
@@ -307,7 +348,7 @@ it('requires reopening if the server refuses the expected workspace', async () =
   vi.useFakeTimers()
   setObserverSseInstanceId(fixtureInstance)
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 409 }))
-  vi.stubGlobal('fetch', fetchMock)
+  stubFetch(fetchMock)
   const drawImage = capturePixels()
   const view = render(html`<${MachineSpectator} source=${machineStreamSources[0]} epoch=${currentSessionEpoch()} />`)
   await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
@@ -327,10 +368,11 @@ it.each(machineStreamSources)('sends $id input to the workspace showing the stre
     .mockResolvedValueOnce(Response.json({ ok: true }))
     .mockResolvedValueOnce(Response.json({ error: '다른 사람이 조작 중입니다' }, { status: 400 }))
     .mockResolvedValueOnce(Response.json({ ok: true }))
-  vi.stubGlobal('fetch', fetchMock)
+  const screenFetch = stubFetch(fetchMock)
   const drawImage = capturePixels()
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
+  expect(screenFetch).toHaveBeenCalledWith('/ws/alpha' + screenPath + machine.captureKind, expect.anything())
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면')
   const pressUrl = '/ws/alpha/api/v1/' + machine.id + '/press'
   expect(fetchMock).toHaveBeenNthCalledWith(1,
@@ -366,7 +408,7 @@ it('names the keys it did not send while an input is still pending', async () =>
     .mockResolvedValueOnce(stream.response)
     .mockReturnValueOnce(new Promise<Response>((resolve) => { answer = resolve }))
     .mockResolvedValueOnce(Response.json({ ok: true }))
-  vi.stubGlobal('fetch', fetchMock)
+  stubFetch(fetchMock)
   const drawImage = capturePixels()
   const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))

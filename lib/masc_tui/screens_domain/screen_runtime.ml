@@ -8055,7 +8055,12 @@ let render_machine_stream ~(model : Model.t) ~(view : Runtime_store.machine_view
     | (None | Some (Health.Connecting | Health.Live _)), Some Wire_machine_stream.No_machine ->
         (Say.make ~ko:"실행 중인 머신 없음" ~en:"No machine running", Theme.Status_historical)
     | (None | Some (Health.Connecting | Health.Live _)), Some (Wire_machine_stream.Frame _) ->
-        (Say.make ~ko:"실시간" ~en:"Live", Theme.Status_ok)
+        (match view.screen with
+         | Runtime_store.Screen_shown _ -> (Say.make ~ko:"실시간" ~en:"Live", Theme.Status_ok)
+         | Runtime_store.Screen_waiting ->
+             (Say.make ~ko:"화면 읽는 중" ~en:"Reading screen", Theme.Status_historical)
+         | Runtime_store.Screen_failed _ ->
+             (Say.make ~ko:"화면을 읽지 못함" ~en:"Screen read failed", Theme.Status_attention))
     | (None | Some (Health.Connecting | Health.Live _)), None ->
         (Say.make ~ko:"프레임 대기 중" ~en:"Waiting for frames", Theme.Status_historical)
   in
@@ -8069,10 +8074,14 @@ let render_machine_stream ~(model : Model.t) ~(view : Runtime_store.machine_view
          (Say.resolve lang (Say.make ~ko:"머신 스트림" ~en:"Machine Stream")))
   in
   let content = H.pad_content ~bp card in
-  match view.publication with
-  | Some (Wire_machine_stream.Frame { pixels; _ }) ->
+  match view.publication, view.screen with
+  | Some (Wire_machine_stream.Frame _), Runtime_store.Screen_shown pixels ->
       Halfblock.draw_rgba grid ~rect:content pixels
-  | Some (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable) | None ->
+  | Some (Wire_machine_stream.Frame _), Runtime_store.Screen_failed reason ->
+      H.draw_empty_notice ~grid ~rect:content ~theme (Say.resolve lang status ^ ": " ^ reason)
+  | Some (Wire_machine_stream.Frame _), Runtime_store.Screen_waiting
+  | ( Some (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable) | None ),
+    (Runtime_store.Screen_waiting | Runtime_store.Screen_shown _ | Runtime_store.Screen_failed _) ->
       H.draw_empty_notice ~grid ~rect:content ~theme (Say.resolve lang status)
 
 (* --- 8. Top-Level Runtime Workspace Entry & Tool Detail Dive --- *)

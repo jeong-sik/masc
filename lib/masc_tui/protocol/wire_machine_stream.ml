@@ -10,6 +10,8 @@ let source_of_addon_id = function
 let label = function Dos -> "DOS" | Msx -> "MSX"
 let wire_name = function Dos -> "dos" | Msx -> "msx"
 let path source = "/api/v1/machines/stream?machine=" ^ wire_name source
+let capture_kind source = wire_name source ^ "_capture"
+let screen_path source = "/api/v1/lane-addons/live/screen.png?source_kind=" ^ capture_kind source
 
 type subscription = { source : source; id : int }
 
@@ -18,7 +20,6 @@ let equal_subscription a b = a.source = b.source && Int.equal a.id b.id
 type frame = {
   change_count : int;
   incarnation : string;
-  pixels : Png_decode.rgba_image;
 }
 
 type publication =
@@ -26,27 +27,25 @@ type publication =
   | No_machine
   | Unavailable
 
-let decode_pixels screen =
-  let member name = Yojson.Safe.Util.member name screen in
-  match member "format", member "png_base64" with
-  | `String "png", `String encoded ->
-      (match Base64.decode encoded with
-      | Ok png -> Png_decode.decode_rgba png
-      | Error _ -> Error "machine raster is not base64")
-  | _ -> Error "machine raster is not a PNG image"
+let decode_screen png = Png_decode.decode_rgba png
+
+let names_png_screen screen =
+  match Yojson.Safe.Util.member "format" screen, Yojson.Safe.Util.member "png" screen with
+  | `String "png", `Assoc _ -> true
+  | _ -> false
 
 let decode_frame ~source = function
   | `Assoc _ as json ->
       let member name = Yojson.Safe.Util.member name json in
-      if member "source_kind" <> `String (wire_name source ^ "_capture") then
+      if member "source_kind" <> `String (capture_kind source) then
         Error "machine frame source does not match the subscription"
       else
         (match member "state", member "change_count", member "incarnation", member "screen" with
         | `String "no_machine", _, _, _ -> Ok No_machine
         | `String "changed", `Int change_count, `String incarnation, (`Assoc _ as screen)
           when change_count >= 0 && String.length incarnation > 0 ->
-            Result.map (fun pixels -> Frame { change_count; incarnation; pixels })
-              (decode_pixels screen)
+            if names_png_screen screen then Ok (Frame { change_count; incarnation })
+            else Error "machine frame does not name a PNG screen"
         | _ -> Error "machine stream published an invalid frame")
   | _ -> Error "machine stream event is not an object"
 

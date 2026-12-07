@@ -166,6 +166,7 @@ const STREAM_RETRY_MS = Number(document.getElementById('play-client').dataset.re
 const EVENTS_PATH = '/api/v1/play/events';
 const ACTIVITY_SHOWN = 8;
 const LIVE_PATH = '/api/v1/lane-addons/live?source_kind=';
+const SCREEN_PATH = '/api/v1/lane-addons/live/screen.png?source_kind=';
 const SEAT_PATH = '/api/v1/play/seat';
 const PARTICIPANTS_PATH = '/api/v1/play/participants';
 const SESSION_PATH = '/api/v1/play/session';
@@ -1010,33 +1011,37 @@ function pollGamepads() {
 }
 
 // Whether the frame was drawn; a frame that was not says why in the status.
-function draw(screen) {
-  if (!screen || screen.format !== 'rgb8') { setStatus('frame', '이 화면 형식은 아직 그릴 수 없어요'); return false; }
-  try {
-    const raw = atob(screen.rgb_base64);
-    const width = screen.width;
-    const height = screen.height;
-    // An rgb8 frame is width * height pixels of three bytes. A frame that says
-    // otherwise is not drawn, rather than drawn from missing bytes.
-    if (!(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0 && raw.length === width * height * 3)) {
-      setStatus('frame', '화면을 읽지 못했어요 (' + width + 'x' + height + ', ' + raw.length + ' bytes)');
-      return false;
-    }
-    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-    const image = ctx.createImageData(width, height);
-    for (let pixel = 0, source = 0; pixel < width * height; pixel += 1, source += 3) {
-      const target = pixel * 4;
-      image.data[target] = raw.charCodeAt(source);
-      image.data[target + 1] = raw.charCodeAt(source + 1);
-      image.data[target + 2] = raw.charCodeAt(source + 2);
-      image.data[target + 3] = 255;
-    }
-    ctx.putImageData(image, 0, 0);
-    return true;
-  } catch (_) {
-    setStatus('frame', '화면을 읽지 못했어요. 다시 읽고 있어요.');
+// The frame JSON names a PNG. The picture comes from the screen route and the
+// browser decodes it (#49804). The route answers the machine's current
+// screen, which can be a newer frame than this JSON; it is drawn as it is.
+// Both steps wait, so nothing is painted once current() says this read's view
+// has moved on.
+async function draw(screen, watched, signal, current) {
+  if (!screen || screen.format !== 'png') {
+    setStatus('frame', '이 화면 형식은 아직 그릴 수 없어요');
     return false;
   }
+  let picture;
+  try {
+    const response = await fetch(SCREEN_PATH + watched + '_capture', { signal,
+      headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', credentials: 'omit' });
+    if (!response.ok) throw new Error('screen ' + response.status);
+    const body = await response.blob();
+    if (body.type !== 'image/png') throw new Error('screen is not image/png');
+    picture = await createImageBitmap(body);
+  } catch (_) {
+    if (current()) setStatus('frame', '화면을 읽지 못했어요. 다시 읽고 있어요.');
+    return false;
+  }
+  try {
+    if (!current()) return false;
+    if (canvas.width !== picture.width || canvas.height !== picture.height) {
+      canvas.width = picture.width;
+      canvas.height = picture.height;
+    }
+    ctx.drawImage(picture, 0, 0);
+    return true;
+  } finally { picture.close(); }
 }
 
 function renderActivity(activity) {
@@ -1248,6 +1253,7 @@ async function readFrame(revision, signal) {
       return;
     }
     let seatAuthorityChanged = false;
+    let drawing = null;
     if (live.state === 'no_machine') {
       since = null;
       if (watched === 'dos') {
@@ -1281,10 +1287,10 @@ async function readFrame(revision, signal) {
           showPad(undefined, []);
         }
       }
-      if (draw(live.screen)) {
-        since = { count: live.change_count, incarnation: live.incarnation };
-        setStatus('frame', '');
-      } else observationReadFailed();
+      // Reading and decoding the picture wait; the seat and activity below
+      // do not wait for them.
+      drawing = draw(live.screen, watched, signal,
+        () => !ended && !signal.aborted && revision === viewRevision);
     }
     const activity = live.activity || [];
     renderActivity(activity);
@@ -1299,6 +1305,13 @@ async function readFrame(revision, signal) {
     if (activityChanged || seatAuthorityChanged)
       refreshFrameSeat(revision, signal, activityChanged || seatAuthorityChanged, seatAuthorityChanged);
     if (watched === 'dos') refreshFramePad(revision, signal);
+    if (drawing === null) return;
+    const drawn = await drawing;
+    if (ended || signal.aborted || revision !== viewRevision) return;
+    if (drawn) {
+      since = { count: live.change_count, incarnation: live.incarnation };
+      setStatus('frame', '');
+    } else observationReadFailed();
   }
 }
 

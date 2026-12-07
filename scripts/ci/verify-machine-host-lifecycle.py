@@ -173,6 +173,20 @@ class Host:
     def live(self, machine):
         return self.http('/api/v1/lane-addons/live?source_kind=' + machine + '_capture')
 
+    def screen_png(self, machine):
+        path = '/api/v1/lane-addons/live/screen.png?source_kind=' + machine + '_capture'
+        headers = {**self.session_headers, 'Connection': 'close'}
+        with closing(HTTPConnection('127.0.0.1', self.port, timeout=30)) as connection:
+            connection.request('GET', path, headers=headers)
+            with connection.getresponse() as response:
+                status = response.status
+                content_type = response.headers.get('Content-Type')
+                body = response.read()
+        self.journal.write(json.dumps({'path': path, 'status': status,
+                                      'content_type': content_type, 'bytes': len(body)}) + '\n')
+        self.journal.flush()
+        return status, content_type, body
+
 
 def png(host, machine, suffix):
     result = host.call(machine, 'screen')
@@ -259,6 +273,10 @@ def main():
             wait_for('host readiness', ready, bool, server)
             session = operator_session(binary, base, port, env)
             host = Host(port, session, artifact)
+            whoami_status, whoami = host.http('/api/v1/auth/whoami')
+            assert whoami_status == 200, (whoami_status, whoami)
+            operator_id = whoami['principal']['id']
+            assert isinstance(operator_id, str) and operator_id, whoami
             initialized = host.rpc('initialize', {'protocolVersion': '2025-11-25',
                 'clientInfo': {'name': 'machine-host-proof', 'version': '1'}, 'capabilities': {}})
             host.version = initialized['protocolVersion']
@@ -317,7 +335,7 @@ def main():
                     host.call(machine, 'step', {'frames': 1})
                 else:
                     assert 'HI' in before['screen_text']
-                    assert before['controller'] == 'host-proof-admin'
+                    assert before['controller'] == operator_id
                     host.call(machine, 'press', {'keys': ['space']})
                 after = png(host, machine, 'after')
                 clock = 'frame' if machine == 'msx' else 'steps'
@@ -339,9 +357,21 @@ def main():
                 row, = snapshot['rows']
                 assert row['lane_id'] == ident + '/' + machine + '/screen'
                 assert live['incarnation'] == row['subject_id']
+                # The frame JSON names the PNG blob; the screen route sends the PNG file.
                 screen = live['screen']
-                pixels = base64.b64decode(screen['rgb_base64'], validate=True)
-                assert len(pixels) == screen['width'] * screen['height'] * 3
+                assert screen['format'] == 'png' and set(screen) == {'format', 'width', 'height', 'png'}
+                status, content_type, picture = host.screen_png(machine)
+                assert status == 200 and content_type == 'image/png', (status, content_type)
+                assert picture.startswith(b'\x89PNG\r\n\x1a\n') and picture[12:16] == b'IHDR'
+                assert (int.from_bytes(picture[16:20], 'big'), int.from_bytes(picture[20:24], 'big')) \
+                    == (screen['width'], screen['height'])
+                assert hashlib.sha256(picture).hexdigest() == screen['png']['sha256']
+                # The blob is the PNG file itself, stored under a .png name.
+                sha = screen['png']['sha256']
+                assert screen['png']['uri'] == 'lane-png:' + sha, screen['png']
+                evidence = base / '.masc/lane-addons/evidence'
+                assert (evidence / (sha + '.png')).read_bytes() == picture
+                assert not (evidence / (sha + '.json')).exists()
                 receipt['instances'][machine]['live'] = {k: v for k, v in live.items() if k != 'screen'}
                 rows = host.api('/slice?' + urllib.parse.urlencode({'run_id': 'host-proof-' + machine}))['rows']
                 assert rows and any(r['lane_id'] == ident + '/' + machine + '/screen' for r in rows)

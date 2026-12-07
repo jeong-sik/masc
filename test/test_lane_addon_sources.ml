@@ -294,9 +294,14 @@ let test_named_port_uses_exact_instance_and_keeps_coverage () = with_store (fun 
 
 (* Source fixtures provide already retained worker rows. Emulator setup below
    produces test data only; the source adapter cannot call an emulator. *)
-let retained_machine_output ~store ~machine ~incarnation ~count ~entries ~fields ~width ~height ~rgb =
-  let image = `Assoc ["format",`String "rgb8";"width",`Int width;"height",`Int height;
-    "rgb_base64",`String (Base64.encode_string rgb)] in
+(* A worker's PNG is its own retained PNG blob, declared as row evidence;
+   machine_live.screen keeps its format, size and reference (#49804). *)
+let png_screen ~store ~width ~height ~rgb =
+  let reference = require (Store.write_png_blob store (require (Rgb_png.encode ~width ~height ~rgb))) in
+  `Assoc ["format",`String "png";"width",`Int width;"height",`Int height;
+    "png",Types.evidence_to_json reference], [reference]
+
+let retained_machine_output ~store ~machine ~incarnation ~count ~entries ~fields ~image:(image, pictures) =
   let live = `Assoc ["source_kind",`String (Sources.kind_to_string (Sources.kind_of_machine machine));
     "state",`String "changed";"incarnation",`String incarnation;"screen",image] in
   let live_ref = require (Store.write_blob store (Yojson.Safe.to_string live)) in
@@ -305,7 +310,7 @@ let retained_machine_output ~store ~machine ~incarnation ~count ~entries ~fields
   let evidence = Types.evidence_to_json in
   let row : Types.row = {id="fixture/screen";lane_id="fixture/screen";kind=Value;
     title="Worker capture";observed_at=1.;subject_id=incarnation;clock=None;actor=None;
-    related_ids=[];evidence=[live_ref;ledger.reference];
+    related_ids=[];evidence=[live_ref;ledger.reference] @ pictures;
     fields=("machine_live",evidence live_ref)::("input_ledger",`Assoc [
       "format",`String "machine-input-jsonl-sequence";"entry_count",`Int count;
       "evidence",evidence ledger.reference])::fields} in
@@ -315,7 +320,7 @@ let retained_machine_output ~store ~machine ~incarnation ~count ~entries ~fields
 let test_machine_source_requires_current_worker () = with_store (fun dir store ->
   let snapshot = retained_machine_output ~store ~machine:Masc.Machine_lane.Msx
     ~incarnation:"load-1" ~count:0 ~entries:[] ~fields:["frame",`Int 7]
-    ~width:1 ~height:1 ~rgb:"\000\001\002" in
+    ~image:(png_screen ~store ~width:1 ~height:1 ~rgb:"\000\001\002") in
   let acquire resolve_machine_output = require (Sources.acquire ~read_browser_document:no_browser ~access:Sources.Operator_configuration
     ~resolve_machine_output ~resolve_lane_output:(fun ~installation_id:_ -> Error "unused")
     ~store ~package:(package dir 16384)
@@ -326,6 +331,42 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
   assert_unavailable "no worker means no machine context" (acquire (fun _ -> Error "not attached"));
   let source = acquire (fun _ -> Ok snapshot) in
   check bool "completed worker capture supplies context" true (member "complete" source = `Bool true);
+  let capture = member "observations" source |> list |> List.hd in
+  let screen_ref = member "screen" capture |> own_reference in
+  let sha256 = Option.get screen_ref.sha256 in
+  check string "the capture names the screen as a PNG blob" ("lane-png:" ^ sha256) screen_ref.uri;
+  let stored = Filename.concat (Filename.concat (Store.root store) "evidence") (sha256 ^ ".png") in
+  check bool "the stored screen blob is a .png file that starts with the PNG signature" true
+    (String.starts_with ~prefix:Rgb_png.signature (In_channel.with_open_bin stored In_channel.input_all));
+  check bool "the screen's format and size stay in the observation JSON" true
+    (member "screen_image" capture = `Assoc ["format",`String "png";"width",`Int 1;"height",`Int 1]);
+  let refuse message image detail =
+    let refused = acquire (fun _ -> Ok (retained_machine_output ~store ~machine:Masc.Machine_lane.Msx
+      ~incarnation:"load-1" ~count:0 ~entries:[] ~fields:["frame",`Int 7] ~image)) in
+    assert_unavailable message refused;
+    check string (message ^ ": refusal") detail (member "detail" refused |> text) in
+  let shape = "machine screen must name exactly format, width, height and png" in
+  refuse "raw rgb8 pixels are not a screen to retain"
+    (`Assoc ["format",`String "rgb8";"width",`Int 1;"height",`Int 1;
+      "rgb_base64",`String (Base64.encode_string "\000\001\002")], []) shape;
+  refuse "a PNG kept inside the JSON is not a screen to retain"
+    (`Assoc ["format",`String "png";"width",`Int 1;"height",`Int 1;
+      "png_base64",`String (Base64.encode_string (require (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\001\002")))], [])
+    shape;
+  let screen, _ = png_screen ~store ~width:1 ~height:1 ~rgb:"\000\001\002" in
+  refuse "a screen PNG the row does not declare is not retained" (screen, [])
+    "machine screen PNG is not declared row evidence";
+  let png_as_json = require (Store.write_blob store (require (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\001\002"))) in
+  refuse "a PNG kept under the JSON blob name is refused"
+    (`Assoc ["format",`String "png";"width",`Int 1;"height",`Int 1;
+      "png",Types.evidence_to_json png_as_json], [png_as_json])
+    "evidence is not a retained PNG blob";
+  let other_size, other_refs = png_screen ~store ~width:1 ~height:1 ~rgb:"\000\001\002" in
+  refuse "a PNG of another size than the observation names is refused"
+    ((match other_size with
+      | `Assoc fields -> `Assoc (List.map (fun (key, value) -> key, if key = "width" then `Int 2 else value) fields)
+      | json -> json), other_refs)
+    "machine screen blob is not the PNG its observation names";
   List.iter (fun replacement ->
     let reads = ref 0 in
     assert_unavailable "detach or replacement during artifact read cannot publish old context"
@@ -334,6 +375,30 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
   let wrong = {snapshot with worker_output={snapshot.worker_output with
     rows=List.map (fun (row : Types.row) -> {row with subject_id="different-load"}) snapshot.worker_output.rows}} in
   assert_unavailable "screen and input history must share an incarnation" (acquire (fun _ -> Ok wrong)))
+
+(* A PNG blob is the PNG file evidence/<sha256>.png, named lane-png:<sha256>.
+   The .json name and lane-evidence: stay with JSON blobs (#49804). *)
+let test_png_blob_is_a_png_file () = with_store (fun _dir store ->
+  let png = require (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\001\002") in
+  let sha256 = Store.digest png in
+  let reference = require (Store.write_png_blob store png) in
+  check string "a PNG blob is named lane-png" ("lane-png:" ^ sha256) reference.Types.uri;
+  check bool "the name is the one computed without writing" true (Store.png_blob_reference png = reference);
+  let evidence = Filename.concat (Store.root store) "evidence" in
+  let stored = Sys.readdir evidence |> Array.to_list
+    |> List.filter (String.starts_with ~prefix:sha256) in
+  check Alcotest.(list string) "the stored PNG blob path ends with .png" [sha256 ^ ".png"] stored;
+  check bool "the stored file starts with the PNG signature" true
+    (String.starts_with ~prefix:Rgb_png.signature
+       (In_channel.with_open_bin (Filename.concat evidence (sha256 ^ ".png")) In_channel.input_all));
+  check bool "the PNG reads back by its name" true (Store.read_png_blob store reference = Ok png);
+  check bool "bytes that are not a complete PNG are not a PNG blob" true
+    (Result.is_error (Store.write_png_blob store "not a picture"));
+  let json = require (Store.write_blob store "{}") in
+  check string "a JSON blob keeps lane-evidence" ("lane-evidence:" ^ Store.digest "{}") json.Types.uri;
+  check bool "a JSON blob keeps the .json name" true
+    (Sys.file_exists (Filename.concat evidence (Store.digest "{}" ^ ".json")));
+  check bool "a JSON blob is not read as a PNG" true (Result.is_error (Store.read_png_blob store json)))
 
 let test_native_input_history_is_frozen_with_capture () = with_store (fun dir store ->
   let msx = function Ok value -> value | Error error -> fail (Msx_lane.error_to_string error) in
@@ -347,7 +412,8 @@ let test_native_input_history_is_frozen_with_capture () = with_store (fun dir st
       let c = msx (Msx_lane.capture_with_identity ()) in
       let snapshot = retained_machine_output ~store ~machine:Masc.Machine_lane.Msx
         ~incarnation:c.incarnation ~count:c.input_count ~entries:(List.map Msx_lane.entry_json c.input_ledger)
-        ~fields:["frame",`Int c.frame.number] ~width:c.frame.width ~height:c.frame.height ~rgb:c.frame.rgb in
+        ~fields:["frame",`Int c.frame.number]
+        ~image:(png_screen ~store ~width:c.frame.width ~height:c.frame.height ~rgb:c.frame.rgb) in
       require (Sources.acquire ~read_browser_document:no_browser ~access:Sources.Operator_configuration ~resolve_machine_output:(fun _ -> Ok snapshot) ~resolve_lane_output:(fun ~installation_id:_ -> Error "no upstream")
         ~store ~package:(package dir 16384)
         ~binding:(binding [`Assoc ["kind",`String "msx_capture";"source_id",`String "native"]]))
@@ -414,7 +480,7 @@ let test_dos_capture_retains_the_machines_history () = with_store (fun dir store
         ~fields:["steps",`Int c.observation.steps;
           "controller",Option.fold ~none:`Null ~some:(fun name -> `String name) c.observation.controller;
           "program",Option.fold ~none:`Null ~some:(fun name -> `String name) c.observation.program]
-        ~width:c.frame.width ~height:c.frame.height ~rgb:c.frame.rgb in
+        ~image:(png_screen ~store ~width:c.frame.width ~height:c.frame.height ~rgb:c.frame.rgb) in
       require (Sources.acquire ~read_browser_document:no_browser ~access:Sources.Operator_configuration ~resolve_machine_output:(fun _ -> Ok snapshot) ~resolve_lane_output:(fun ~installation_id:_ -> Error "no upstream")
         ~store ~package:(package dir 2_000_000)
         ~binding:(binding [`Assoc ["kind",`String "dos_capture";"source_id",`String "dos"]]))
@@ -779,6 +845,7 @@ let test_fusion_envelope_overflow_does_not_retain_or_remove_blobs () =
 
 let () = run "Lane source provenance" ["acquisition", [
   test_case "machine sources require a current attached worker" `Quick test_machine_source_requires_current_worker;
+  test_case "a PNG blob is a .png file named lane-png" `Quick test_png_blob_is_a_png_file;
   test_case "completed input identity preserves output, mapping and failure" `Quick
     test_completed_port_refresh_identity_preserves_status_and_output;
   test_case "Fusion envelope overflow creates no orphan and preserves existing evidence" `Quick

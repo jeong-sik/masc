@@ -2126,6 +2126,21 @@ let check_quota_observation ~tool_effect_attempted ~response_emitted = function
   | Ok _ -> fail "quota rejection completed the turn"
 ;;
 
+(* [rate_limit_rejected] carries [overageStatus = "rejected"], so the client
+   reads it as one usage report that retracts the held overage row
+   ([Runtime_provider_usage_window.decode_claude_rate_limit_event], #56386).
+   The Keeper books that report as quota and never as reply text, so the
+   cases below expect it exactly once, where the frame arrives, after the
+   response events they pin. *)
+let is_overage_retraction (report : Runtime_provider_usage_window.report) =
+  match report with
+  | { Runtime_provider_usage_window.source = Claude_code_rate_limit_event
+    ; windows =
+        [ { kind = Provider_label "overage credits"; utilization = Credit_retracted; _ } ]
+    } -> true
+  | _ -> false
+;;
+
 let test_api_diagnostic_quota_keeps_failover_safe () =
   let events = ref [] in
   with_fixture
@@ -2133,7 +2148,9 @@ let test_api_diagnostic_quota_keeps_failover_safe () =
     (fun path ->
        run_fixture ~on_stream_event:(fun event -> events := event :: !events) path
        |> check_quota_observation ~tool_effect_attempted:false ~response_emitted:false;
-       check int "diagnostic starts no response stream" 0 (List.length !events))
+       match List.rev !events with
+       | [ Usage_windows_reported report ] when is_overage_retraction report -> ()
+       | _ -> fail "diagnostic starts no response stream")
 ;;
 
 let test_child_body_is_not_root_response_evidence () =
@@ -2271,7 +2288,8 @@ let test_api_diagnostic_preserves_prior_text () =
        | [ Turn_started { model = "claude-fixture"; _ }
          ; Text_delta { message_id = None; text = "MASC_CLAUDE_OK"; _ }
          ; Content_block_stopped {channel=Text_content; _}
-         ] ->
+         ; Usage_windows_reported report
+         ] when is_overage_retraction report ->
          ()
        | _ -> fail "diagnostic changed the real response stream")
 ;;
@@ -2343,12 +2361,15 @@ let test_api_diagnostic_preserves_mcp_effects () =
             |> check_quota_observation ~tool_effect_attempted:true ~response_emitted:false;
             check int "MCP effect ran exactly once" 1 !calls;
             match List.rev !events with
-            | [ Dynamic_tool_started _; Dynamic_tool_finished _ ] ->
+            | [ Dynamic_tool_started _; Dynamic_tool_finished _; Usage_windows_reported report ]
+              when is_overage_retraction report ->
               check bool "no wrapper observation expected" false expected_wrapper
             | [ Dynamic_tool_started _
               ; Dynamic_tool_finished _
               ; Native_tool_started { origin = Runtime_native_tools.Mcp_wrapper; _ }
-              ] -> check bool "wrapper observation retained" true expected_wrapper
+              ; Usage_windows_reported report
+              ] when is_overage_retraction report ->
+              check bool "wrapper observation retained" true expected_wrapper
             | _ -> fail "diagnostic changed MCP observation or emitted text"))
     [ api_error_assistant, false; api_error_with_mcp_tool, true ]
 ;;
@@ -2447,7 +2468,8 @@ let test_real_identical_prose_is_still_response () =
             | [ Turn_started _
               ; Text_delta { message_id = None; text = "You've hit your limit"; _ }
               ; Content_block_stopped {channel=Text_content; _}
-              ] -> ()
+              ; Usage_windows_reported report
+              ] when is_overage_retraction report -> ()
             | _ -> fail "ordinary assistant prose was hidden"))
     [ None; Some (`Bool false) ]
 ;;

@@ -9774,7 +9774,7 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
   let pulls_json =
     parse_json
       {|{
-        "reader": { "state": "ready", "keeper": "pr-reader" },
+        "reader": { "state": "ready" },
         "repositories_error": null,
         "keepers": { "state": "listed" },
         "repositories": [
@@ -9811,6 +9811,18 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
       (Wire_infra.decode_repository_pulls pulls_json)
   in
   Alcotest.(check string) "reader_state = ready" "ready" snap.reader_state;
+  Alcotest.(check (option string)) "a ready reader has no detail" None snap.reader_detail;
+  (* A token file that fails its check names the check, and the screen shows it. *)
+  let unreadable =
+    expect_ok "decode_repository_pulls token_unreadable"
+      (Wire_infra.decode_repository_pulls
+         (parse_json
+            {|{"reader":{"state":"token_unreadable","error":"not_private"},
+               "repositories_error":null,"keepers":{"state":"listed"},"repositories":[]}|}))
+  in
+  Alcotest.(check string) "token_unreadable state" "token_unreadable" unreadable.reader_state;
+  Alcotest.(check (option string)) "the failed check is the detail" (Some "not_private")
+    unreadable.reader_detail;
   Alcotest.(check int) "1 repo entry" 1 (List.length snap.entries);
   let e0 = List.hd snap.entries in
   Alcotest.(check int) "1 open PR" 1 (List.length e0.pulls);

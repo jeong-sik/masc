@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   decodePullsSnapshot,
   filterPulls,
+  pullReaderSentence,
   summarizePulls,
   type PullFilter,
   type RepoPull,
@@ -26,7 +27,7 @@ describe('workspaces/infra repos-pulls-model', () => {
 
   it('reads every repository state the server can report', () => {
     const snapshot = decodePullsSnapshot({
-      reader: { state: 'ready', keeper: 'pr-updater' },
+      reader: { state: 'ready' },
       repositories_error: null,
       keepers: { state: 'listed' },
       repositories: [
@@ -36,7 +37,7 @@ describe('workspaces/infra repos-pulls-model', () => {
         { repository_id: 'limited', url: 'u', slug: 'a/c', pulls: { state: 'failed', observed_at: 90, failure: { kind: 'rate_limited', reset_at: 200 } } },
       ],
     })
-    expect(snapshot.reader).toEqual({ kind: 'ready', keeper: 'pr-updater' })
+    expect(snapshot.reader).toEqual({ kind: 'ready' })
     const masc = snapshot.byRepo.get('masc')!
     expect(masc.slug).toBe('jeong-sik/masc')
     expect(masc.pulls.kind === 'read' && masc.pulls.pulls.map((p) => p.number)).toEqual([1, 2])
@@ -52,7 +53,7 @@ describe('workspaces/infra repos-pulls-model', () => {
 
   it('counts a pull request with an unknown word as unreadable instead of guessing', () => {
     const snapshot = decodePullsSnapshot({
-      reader: { state: 'ready', keeper: 'pr-updater' },
+      reader: { state: 'ready' },
       repositories_error: null,
       keepers: { state: 'list_failed', reason: 'keeper store unreadable' },
       repositories: [{
@@ -70,7 +71,7 @@ describe('workspaces/infra repos-pulls-model', () => {
 
   it('refuses a read state that does not say how many pull requests it could not decode', () => {
     const snapshot = (pulls: Record<string, unknown>) => ({
-      reader: { state: 'ready', keeper: 'pr-updater' },
+      reader: { state: 'ready' },
       repositories_error: null,
       keepers: { state: 'listed' },
       repositories: [{ repository_id: 'masc', url: 'u', slug: 'a/b', pulls }],
@@ -81,8 +82,25 @@ describe('workspaces/infra repos-pulls-model', () => {
     }))).toThrow('failure.message')
   })
 
+  it('names the token file check the server failed, and the fix for each', () => {
+    const reader = (raw: Record<string, unknown>) => decodePullsSnapshot({
+      reader: raw,
+      repositories_error: null,
+      keepers: { state: 'listed' },
+      repositories: [],
+    }).reader
+    expect(reader({ state: 'token_unreadable', error: 'not_private' })).toEqual({ kind: 'token_unreadable', error: 'not_private' })
+    expect(pullReaderSentence({ kind: 'token_unreadable', error: 'not_private' })).toContain('600')
+    expect(pullReaderSentence({ kind: 'token_unreadable', error: 'missing' })).toBe('GitHub 토큰 파일을 읽지 못했습니다: 파일이 없습니다.')
+    expect(pullReaderSentence({ kind: 'not_declared' })).toContain('github_token_file')
+    expect(pullReaderSentence({ kind: 'ready' })).toBeNull()
+    expect(() => reader({ state: 'token_unreadable', error: 'too_old' })).toThrow('reader.error')
+    expect(() => reader({ state: 'token_unreadable' })).toThrow('reader.error')
+  })
+
   it('refuses a snapshot whose reader or repository state it does not know', () => {
     expect(() => decodePullsSnapshot({ reader: { state: 'asleep' }, repositories: [] })).toThrow()
+    expect(() => decodePullsSnapshot({ reader: { state: 'keeper_missing', keeper: 'k' }, repositories: [] })).toThrow()
     expect(() => decodePullsSnapshot({
       reader: { state: 'not_declared' },
       repositories: [{ repository_id: 'masc', slug: null, pulls: { state: 'half_read' } }],

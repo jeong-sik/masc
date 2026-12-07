@@ -274,7 +274,7 @@ presentation = '''{ … 세 lane 의 readings. 첫 값은 lesson/scenes 의 본�
 - `failure_keeps_evidence`: 거절된 항목과 장면은 사건으로 남고 행에 보인다.
 - `no_wall_clock_death`, `budget_gate`, `magic_number`: 기한, 재시도 횟수, 장면 수 상한이 없다. 장면 수는 운영자가 action 에 적는다.
 - `string_matching`: 인용문 검사는 "이 글이 host 가 준 그 기록의 제목이나 본문에 그대로 있는가" 하나만 묻는다. host 는 그 기록을 담은 페이지를 보존하고, 출처에 그 페이지의 SHA-256 을 적는다. 기록의 낱말로 다음 행동을 고르지 않는다.
-- Keeper 의 턴은 흐름 어디에도 없다. 수업은 Keeper 활동의 선행 조건이 아니다. `github_pulls` 권한은 `pr_reader` Keeper 의 token 으로 GitHub 을 읽는다(`docs/guides/lane-addon-toml.md:509`).
+- Keeper 의 턴은 흐름 어디에도 없다. 수업은 Keeper 활동의 선행 조건이 아니다. `github_pulls` 권한은 서버 토큰(`[repositories] github_token_file`)으로 GitHub 을 읽는다(`docs/guides/lane-addon-toml.md:509`).
 - 기록은 `outline` 과 `scene` 에 묶인 slot 의 provider 에게 간다. Board 의 `internal` 을 넣기 전에 확인할 것은 퀴즈와 같고, binding schema 의 설명에 같은 문장을 넣는다.
 
 ## 7. 구현 계획

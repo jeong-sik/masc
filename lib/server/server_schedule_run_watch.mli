@@ -7,8 +7,8 @@
     completed becomes due at the current second. Then it runs one
     {!Schedule_checks_watch.tick} the same way, reading the runs of each
     distinct commit with {!Server_github_run_reader.read_checks}. Both reads use
-    the account of [\[repositories\] pr_reader], so after a rate-limited answer
-    of the first tick the second is skipped. The schedule runner wakes the
+    the account whose token is in [\[repositories\] github_token_file], so after
+    a rate-limited answer of the first tick the second is skipped. The schedule runner wakes the
     Keeper from there, as for any due schedule. Nothing is kept between passes:
     the schedule row is the only record of a watch, so a restart loses nothing. *)
 

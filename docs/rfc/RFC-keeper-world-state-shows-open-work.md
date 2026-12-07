@@ -87,7 +87,7 @@ Keeper 가 턴 끝에 남긴 말에도 같은 모양이 보인다.
 
 - [사실] `Server_repository_pulls` 가 등록 저장소의 열린 PR 을 60초마다 GraphQL 로 읽는다
   (`lib/server/server_repository_pulls.ml:777-800`, 시작은 `lib/server/server_bootstrap_maintenance.ml:544`).
-- [사실] 자격은 runtime.toml `[repositories] pr_reader` 가 가리키는 Keeper 의 토큰이다. 라이브는 `pr-updater` 다.
+- [사실] 자격은 runtime.toml `[repositories] github_token_file` 에 적힌 서버 토큰이다(RFC the-server-names-no-keeper-for-its-own-work).
 - [사실] 결과는 메모리(`Atomic`)에만 있다. 재시작하면 `Pulls_not_read` 부터 다시 읽는다.
   reader 가 준비되지 않았을 때도 모든 저장소가 `Pulls_not_read` 다(`lib/server/server_repository_pulls.mli:196-201`).
 - [사실] 실패는 닫힌 타입이다. `Rate_limited { reset_at }`, `Token_rejected`, `Repository_not_visible` 등이 있고,
@@ -227,11 +227,11 @@ figma-mcp·wkbl 의 실제 cost 는 재지 않았다.
 
 ### 3.4 인증과 rate limit
 
-- [사실] 읽는 자격은 지금 그대로다. `pr_reader` Keeper 의 `hosts.yml` 토큰을 읽을 때마다 새로 읽는다.
+- [사실] 읽는 자격은 서버 토큰 파일(`[repositories] github_token_file`)이다. 읽을 때마다 새로 읽는다.
   읽는 계정이 쓸 수 없으면 다른 자격으로 대신 읽지 않는다(`server_repository_pulls.mli:1-14`).
 - [사실] 403·429 의 `retry-after`, `x-ratelimit-reset` 을 따르고, 기다리는 동안 요청하지 않는다
   (`Rate_limited`, `server_repository_pulls.mli:65-74`). 공유 계정이 secondary limit 에 걸려도 이 경로가 받는다.
-- [사실] 라이브 `pr_reader` 는 pr-updater, 곧 anyang-keepers 계정이다. 같은 계정을 Keeper 12명이 `gh` 로 같이 쓴다.
+- [사실] 토큰의 계정은 운영자가 고른다. Keeper 들이 `gh` 로 같이 쓰는 계정의 토큰이면 그 Keeper 들과 요청 한도를 나눠 쓴다.
 - [제안] World State 와 새 도구는 GitHub 을 부르지 않고 스냅숏만 읽는다.
   Keeper 가 매 턴 `gh pr view`·`gh pr list` 로 확인하던 일 일부를 스냅숏 읽기로 바꿀 수 있다.
   줄어드는지는 §9 에서 잰다. 줄어든다고 미리 단정하지 않는다.

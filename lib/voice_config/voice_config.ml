@@ -59,7 +59,6 @@ type local_playback_config = {
 
 type gate_config = {
   always_allow : bool;
-  exempt_agents : string list;
 }
 
 (* [tts] and [stt] are [None] when their section is absent: a typed absence
@@ -161,32 +160,6 @@ let optional_boolean ~ctx ~field ~default json =
   | Some other ->
       Error
         (Printf.sprintf "%s.%s must be a boolean, got %s: %s" ctx field
-           (Json_util.kind_name other) (Json_util.excerpt other))
-
-(* A field that takes a list of names. Absent is the empty list; present, it
-   is an array or a refusal naming the key. Every element is a string with
-   something in it once trimmed, or a refusal naming its index the way
-   [tts.endpoints[0]] is named: a number in the list, or a blank, is not
-   silently one fewer name. *)
-let optional_string_list ~ctx ~field json =
-  match Json_util.assoc_member_opt field json with
-  | None -> Ok []
-  | Some (`List items) ->
-      let rec loop index acc = function
-        | [] -> Ok (List.rev acc)
-        | item :: rest -> (
-            match trim_nonempty_json item with
-            | Some value -> loop (index + 1) (value :: acc) rest
-            | None ->
-                Error
-                  (Printf.sprintf "%s.%s[%d] must be a non-empty string, got %s: %s"
-                     ctx field index (Json_util.kind_name item)
-                     (Json_util.excerpt item)))
-      in
-      loop 0 [] items
-  | Some other ->
-      Error
-        (Printf.sprintf "%s.%s must be an array, got %s: %s" ctx field
            (Json_util.kind_name other) (Json_util.excerpt other))
 
 let reject_unknown_fields ~ctx ~allowed = function
@@ -659,21 +632,19 @@ let parse_local_playback json =
         (Printf.sprintf "root.local_playback must be an object, got %s: %s"
            (Json_util.kind_name other) (Json_util.excerpt other))
 
-(* Absent, the Gate reviews every speak: nobody is exempt and no agent is
-   named. *)
-let default_gate = { always_allow = false; exempt_agents = [] }
+(* Absent, the Gate reviews every speak: nobody is exempt. *)
+let default_gate = { always_allow = false }
 
 (* The keys [\[voice.gate\]] accepts, refused by name the way [capture_fields]
    are. *)
-let gate_fields = [ "always_allow"; "exempt_agents" ]
+let gate_fields = [ "always_allow" ]
 
 let parse_gate json =
   (* Read the way [parse_capture] reads: a key this does not know, or a value
-     of another type, fails the load naming [gate.<key>]. A mistyped
-     [exempt_agents] read as "no exemptions", or a non-boolean [always_allow]
-     read as [false], would leave an operator whose speak is still being
-     reviewed with a gate behaving as if the section were absent, and no
-     sentence saying why. *)
+     of another type, fails the load naming [gate.<key>]. A non-boolean
+     [always_allow] read as [false] would leave an operator whose speak is
+     still being reviewed with a gate behaving as if the section were absent,
+     and no sentence saying why. *)
   let ctx = "gate" in
   match Json_util.assoc_member_opt "gate" json with
   | Some (`Assoc _ as gate_json) ->
@@ -683,10 +654,7 @@ let parse_gate json =
         optional_boolean ~ctx ~field:"always_allow"
           ~default:default_gate.always_allow gate_json
       in
-      let* exempt_agents =
-        optional_string_list ~ctx ~field:"exempt_agents" gate_json
-      in
-      Ok { always_allow; exempt_agents }
+      Ok { always_allow }
   | None | Some `Null -> Ok default_gate
   | Some other ->
       Error
@@ -922,10 +890,6 @@ let local_playback_enabled_for_agent config agent_id =
   | [] -> true
   | agents -> List.mem agent_id agents
 
-let voice_gate_always_allow_for_agent config agent_id =
-  config.gate.always_allow
-  || List.mem agent_id config.gate.exempt_agents
-
 let unique_strings = Json_util.dedupe_keep_order
 
 let available_voices (tts : tts_config) =
@@ -1020,8 +984,5 @@ let public_json config =
         `Assoc
           [
             ("always_allow", `Bool config.gate.always_allow);
-            ( "exempt_agents",
-              `List
-                (List.map (fun agent_id -> `String agent_id) config.gate.exempt_agents) );
           ] );
     ]

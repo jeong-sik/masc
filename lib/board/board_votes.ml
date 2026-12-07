@@ -115,8 +115,7 @@ let summary_is_blank summary =
     pure check against the current row. Re-closing an already-closed post
     overwrites the previous [closed] value.
 
-    Both checks live here so every surface (the author tool and the
-    operator dashboard route) shares one boundary:
+    Both checks live here so every caller shares one boundary:
 
     - [summary] must be non-empty after trimming. A whitespace-only value is
       refused as [Validation_error]; a close with no reason is not recorded.

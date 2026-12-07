@@ -175,15 +175,10 @@ type gate_config = {
   always_allow : bool;
       (** Every agent bypasses Gate approval for voice speak. Absent from the
           section, [false]: the Gate reviews each speak. Present, it must be a
-          boolean; the load refuses anything else naming [gate.always_allow]. *)
-  exempt_agents : string list;
-      (** Allow-list of agent ids permitted to bypass Gate approval for voice speak.
-          When [always_allow = true], all agents bypass Gate approval.
-
-          Absent, empty. Present, every element must be a non-blank string;
-          the load refuses any other element naming its index, as
-          [gate.exempt_agents\[1\]]. A key the section does not know is refused
-          by name, the way [capture] refuses one. *)
+          boolean; the load refuses anything else naming [gate.always_allow].
+          A key the section does not know is refused by name, the way
+          [capture] refuses one. The section names no agent: one Keeper skips
+          the Gate through its own [voice_always_allow]. *)
 }
 
 (** {1 Composite config} *)
@@ -344,12 +339,6 @@ val local_playback_enabled_for_agent : t -> string -> bool
     + [config.local_playback.enabled] is [true], AND
     + [config.local_playback.agents] is empty (allow-all) OR
       contains [agent_id]. *)
-
-val voice_gate_always_allow_for_agent : t -> string -> bool
-(** [voice_gate_always_allow_for_agent config agent_id] is true iff:
-
-    + [config.gate.always_allow] is [true], OR
-    + [config.gate.exempt_agents] contains [agent_id]. *)
 
 val available_voices : tts_config -> string list
 (** [available_voices tts] returns the section and endpoint defaults and

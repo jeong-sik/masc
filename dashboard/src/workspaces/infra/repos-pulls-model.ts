@@ -38,12 +38,31 @@ export type RepoPullsState =
   | { readonly kind: 'read'; readonly observedAt: number; readonly pulls: readonly RepoPull[]; readonly unreadable: number }
   | { readonly kind: 'failed'; readonly observedAt: number; readonly failure: PullFailure }
 
+/** The credential-file check the server's GitHub token file failed. */
+export type TokenFileError =
+  | 'relative_path'
+  | 'not_an_owned_regular_file'
+  | 'missing'
+  | 'not_private'
+  | 'empty'
+  | 'control_character'
+  | 'json_document'
+
+const TOKEN_FILE_ERRORS: readonly TokenFileError[] = [
+  'relative_path',
+  'not_an_owned_regular_file',
+  'missing',
+  'not_private',
+  'empty',
+  'control_character',
+  'json_document',
+]
+
 export type PullReader =
   | { readonly kind: 'not_declared' }
   | { readonly kind: 'declaration_invalid'; readonly reason: string }
-  | { readonly kind: 'keeper_missing'; readonly keeper: string }
-  | { readonly kind: 'token_unavailable'; readonly keeper: string; readonly reason: string }
-  | { readonly kind: 'ready'; readonly keeper: string }
+  | { readonly kind: 'token_unreadable'; readonly error: TokenFileError }
+  | { readonly kind: 'ready' }
 
 export interface RepoPullsEntry {
   readonly slug: string | null
@@ -169,9 +188,12 @@ function parseReader(raw: unknown): PullReader {
   switch (raw.state) {
     case 'not_declared': return { kind: 'not_declared' }
     case 'declaration_invalid': return { kind: 'declaration_invalid', reason: text('reason') }
-    case 'keeper_missing': return { kind: 'keeper_missing', keeper: text('keeper') }
-    case 'token_unavailable': return { kind: 'token_unavailable', keeper: text('keeper'), reason: text('reason') }
-    case 'ready': return { kind: 'ready', keeper: text('keeper') }
+    case 'token_unreadable': {
+      const error = TOKEN_FILE_ERRORS.find((known) => known === raw.error)
+      if (error === undefined) throw new Error('pulls: unknown reader.error')
+      return { kind: 'token_unreadable', error }
+    }
+    case 'ready': return { kind: 'ready' }
     default: throw new Error('pulls: unknown reader state')
   }
 }
@@ -206,10 +228,21 @@ export function decodePullsSnapshot(raw: unknown): PullsSnapshot {
 export function pullReaderSentence(reader: PullReader): string | null {
   switch (reader.kind) {
     case 'ready': return null
-    case 'not_declared': return 'PR을 읽을 Keeper가 정해져 있지 않습니다.'
-    case 'declaration_invalid': return `PR을 읽을 Keeper 설정을 읽지 못했습니다: ${reader.reason}`
-    case 'keeper_missing': return `PR을 읽기로 한 Keeper(${reader.keeper})가 없습니다.`
-    case 'token_unavailable': return `Keeper(${reader.keeper})의 GitHub 토큰을 쓸 수 없습니다: ${reader.reason}`
+    case 'not_declared': return 'PR을 읽을 GitHub 토큰 파일이 정해져 있지 않습니다. runtime.toml의 [repositories] github_token_file에 파일 경로를 적으세요.'
+    case 'declaration_invalid': return `runtime.toml의 [repositories] 설정을 읽지 못했습니다: ${reader.reason}`
+    case 'token_unreadable': return `GitHub 토큰 파일을 읽지 못했습니다: ${tokenFileErrorSentence(reader.error)}`
+  }
+}
+
+function tokenFileErrorSentence(error: TokenFileError): string {
+  switch (error) {
+    case 'relative_path': return '경로가 절대 경로가 아닙니다.'
+    case 'not_an_owned_regular_file': return '서버 사용자가 열 수 있는 일반 파일이 아닙니다. 링크나 폴더이거나, 읽는 동안 바뀌었습니다.'
+    case 'missing': return '파일이 없습니다.'
+    case 'not_private': return '서버 사용자의 파일이 아니거나, 그룹이나 다른 사용자에게 권한이 있습니다. 권한을 600으로 두세요.'
+    case 'empty': return '파일이 비어 있습니다.'
+    case 'control_character': return '토큰 안에 줄바꿈이나 다른 제어 문자가 있습니다.'
+    case 'json_document': return '토큰 하나가 아니라 JSON 문서가 들어 있습니다.'
   }
 }
 

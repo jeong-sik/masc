@@ -10,7 +10,6 @@ type t =
   | Typesafeai
   | Skills
   | Fusion
-  | Board
   | Keeper_readers
   | Voice
   | Tui
@@ -57,7 +56,6 @@ let key = function
   | Typesafeai -> "typesafeai"
   | Skills -> "skills"
   | Fusion -> "fusion"
-  | Board -> "board"
   | Keeper_readers -> "keeper_readers"
   | Voice -> "voice"
   | Tui -> "tui"

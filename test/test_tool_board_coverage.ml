@@ -1612,8 +1612,7 @@ let test_model_visible_board_maintenance_dispatches_in_process () =
   | Ok _ -> Alcotest.fail "model-visible in-process delete left the post behind"
   | Error _ -> ()
 
-(* task-1758/#39356: close/reopen admit the post author and configured
-   Board moderators. Exercised through direct [Board_tool.handle_tool ~reader:Masc_board_handlers.Board_access.Operator]
+(* task-1758/#39356: close/reopen admit the post author only. Exercised through direct [Board_tool.handle_tool ~reader:Masc_board_handlers.Board_access.Operator]
    (no identity rewriting), so a mismatched actor tests the handler gate
    independently of the MCP/Keeper identity binding. *)
 let test_masc_board_close_requires_the_post_author () =
@@ -1663,13 +1662,16 @@ let test_masc_board_close_requires_the_post_author () =
       (Option.is_some post.closed)
   | Error e -> Alcotest.fail (Board.show_board_error e)
 
-let test_masc_board_configured_moderator_can_close_and_reopen () =
+(* The author alone closes and reopens. The agent the shipped config once
+   named as moderator, and an agent a workspace config still names under the
+   removed [board] moderators, are refused like any other non-author. *)
+let test_masc_board_a_former_moderator_cannot_close_or_reopen () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
   let post =
     match Board_dispatch.create_post ~author:"post-author"
-            ~content:"moderated thread" ~post_kind:Board.Human_post () with
+            ~content:"thread only its author closes" ~post_kind:Board.Human_post () with
     | Ok post -> post
     | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error)
   in
@@ -1696,44 +1698,25 @@ let test_masc_board_configured_moderator_can_close_and_reopen () =
     Fun.protect ~finally:(fun () -> close_out channel)
       (fun () -> output_string channel contents)
   in
-  Alcotest.(check bool) "default moderator can close" true
+  Alcotest.(check bool) "the former shipped moderator cannot close" false
     (Tool_result.is_success (close "e-masc-the-leader"));
-  Alcotest.(check bool) "default moderator can reopen" true
-    (Tool_result.is_success (reopen "e-masc-the-leader"));
-  write_config "[board]\nmoderators = [\" chosen-mod \"]\n";
-  let former_default = close "e-masc-the-leader" in
-  Alcotest.(check bool) "explicit config replaces default" false
-    (Tool_result.is_success former_default);
-  Alcotest.(check bool) "configured moderator can close" true
+  write_config "[board]\nmoderators = [\"chosen-mod\"]\n";
+  Alcotest.(check bool) "a leftover moderator list grants nothing" false
     (Tool_result.is_success (close "chosen-mod"));
-  Alcotest.(check bool) "configured moderator can reopen" true
+  Alcotest.(check bool) "the author closes" true
+    (Tool_result.is_success (close "post-author"));
+  Alcotest.(check bool) "the former moderator cannot reopen" false
     (Tool_result.is_success (reopen "chosen-mod"));
-  let stranger = close "stranger" in
-  Alcotest.(check bool) "unconfigured keeper is refused" false
-    (Tool_result.is_success stranger);
-  write_config "[board]\nmoderators = []\n";
-  Alcotest.(check bool) "empty list disables moderator tier" false
-    (Tool_result.is_success (close "e-masc-the-leader"));
-  write_config "[board]\nmoderators = \"chosen-mod\"\n";
-  let invalid = close "chosen-mod" in
-  Alcotest.(check bool) "invalid config cannot grant moderator access" false
-    (Tool_result.is_success invalid);
-  Alcotest.(check bool) "invalid config is named" true
-    (String_util.contains_substring (Tool_result.message invalid)
-       "board.moderators configuration");
-  Alcotest.(check bool) "invalid config is a runtime failure" true
-    (match invalid with
-     | Tool_result.Failed { Tool_result.class_ = Tool_result.Runtime_failure; _ }
-       -> true
-     | _ -> false);
+  Alcotest.(check bool) "the author reopens" true
+    (Tool_result.is_success (reopen "post-author"));
   match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
-  | Ok post -> Alcotest.(check bool) "refused closes leave post open" true
+  | Ok post -> Alcotest.(check bool) "the post is open after the author reopened" true
       (Option.is_none post.closed)
   | Error error -> Alcotest.fail (Board.show_board_error error)
 
 (* task-1758/#39356: a close must carry a non-empty summary. The tool
    boundary refuses a blank summary, and the storage boundary refuses it on
-   its own, so the dashboard route shares the rule. A close without
+   its own. A close without
    successor_id records that no post continues the thread. *)
 let test_masc_board_close_requires_summary () =
   with_eio @@ fun env ->
@@ -4845,8 +4828,8 @@ let () =
             test_body_text_reaches_notification_activity_and_mention;
           Alcotest.test_case "masc_board_close checks author permission" `Quick
             test_masc_board_close_requires_the_post_author;
-          Alcotest.test_case "configured moderator can close and reopen" `Quick
-            test_masc_board_configured_moderator_can_close_and_reopen;
+          Alcotest.test_case "a former moderator cannot close or reopen" `Quick
+            test_masc_board_a_former_moderator_cannot_close_or_reopen;
           Alcotest.test_case
             "masc_board_close requires a summary and validates a supplied successor"
             `Quick

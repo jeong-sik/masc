@@ -120,8 +120,16 @@ let test_profiles_are_sorted_without_probing_or_preparing_ssh () =
           (match rows with
            | [ docker; guest; ssh ] ->
              check bool "docker has no shim" true (field "probe" docker = `Null);
-             check string "guest lane" "microvm_remote" (string_field "lane" guest);
-             check string "guest not asked" "not_asked" (string_field "state" (field "probe" guest));
+             (* An Apple guest's lane is named only after its host credential
+                snapshot is loaded and the running guest is observed. This
+                fixture has neither, so the row says the guest is unattached.
+                The note or operator action that follows depends on whether
+                the host's container runtime can list guests, so it is
+                checked in test_keeper_sandbox_remote with a stub runtime. *)
+             check bool "unattached guest names no lane" true (field "lane" guest = `Null);
+             check bool "unattached guest is not probed" true (field "probe" guest = `Null);
+             check bool "unattached guest says why" true
+               (Option.is_some (Yojson.Safe.Util.to_string_option (field "unreachable" guest)));
              check string "SSH lane" "remote_ssh" (string_field "lane" ssh);
              check string "SSH not asked" "not_asked" (string_field "state" (field "probe" ssh));
              check string "SSH endpoint" endpoint.name (string_field "endpoint" ssh)

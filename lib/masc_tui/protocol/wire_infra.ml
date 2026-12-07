@@ -2134,8 +2134,8 @@ let decode_repository_pulls json =
           match optional_nonblank_string reader_obj "reason" with
           | Ok (Some r) -> Some r
           | Ok None | Error _ -> (
-              match optional_nonblank_string reader_obj "keeper" with
-              | Ok (Some k) -> Some ("@" ^ k)
+              match optional_nonblank_string reader_obj "error" with
+              | Ok (Some e) -> Some e
               | Ok None | Error _ -> None)
         in
         (st, detail)

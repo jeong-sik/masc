@@ -9,7 +9,7 @@
  */
 
 import { html } from '../../lib/html'
-import { Fragment, type ReactNode, type ReactElement, useMemo } from 'react'
+import { Fragment, type ReactNode, type ReactElement, useMemo, type SyntheticEvent } from 'react'
 import { tCommon } from '../../lib/copy'
 import { EmptyState } from '../common/feedback-state'
 import { createCommandSearcher, type CommandSearchItem, type CommandSearchMatch } from './command-search'
@@ -121,7 +121,7 @@ export function SlashCommandMenu(props: SlashCommandMenuProps): ReactElement | n
                   data-active=${isActive ? 'true' : undefined}
                   disabled=${item.disabled}
                   onMouseEnter=${() => onActiveIndexChange?.(idx)}
-                  onMouseDown=${(e: Event) => {
+                  onMouseDown=${(e: SyntheticEvent) => {
                     // Prevent input blur before selection commits.
                     e.preventDefault()
                   }}

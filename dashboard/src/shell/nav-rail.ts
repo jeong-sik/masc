@@ -11,7 +11,11 @@
  */
 
 import { html } from '../lib/html'
-import type { ReactElement } from 'react'
+import type {
+  ReactElement,
+  MouseEvent as ReactMouseEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
@@ -74,7 +78,7 @@ function renderNavItem(
       onFocus=${() => {
         if (!locked && canAccessMemberWorkspace(authSession.peek())) preloadWorkspace(item.id)
       }}
-      onClick=${(event: MouseEvent) => {
+      onClick=${(event: ReactMouseEvent) => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
         navigate(item.defaultPath)
@@ -127,7 +131,7 @@ export function NavRail(): ReactElement {
           href="#/pulse"
           className="ap-brand-link"
           aria-label="MASC 홈 (Pulse)"
-          onClick=${(event: MouseEvent) => {
+          onClick=${(event: ReactMouseEvent) => {
             if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
             event.preventDefault()
             navigate(ROUTE.pulse)
@@ -153,7 +157,7 @@ export function NavRail(): ReactElement {
         role="group"
         aria-label="워크스페이스"
         aria-keyshortcuts="ArrowUp ArrowDown Home End"
-        onKeyDown=${(event: KeyboardEvent) => focusNavigationControl(event, 'a[data-nav-id]', 'vertical')}
+        onKeyDown=${(event: ReactKeyboardEvent) => focusNavigationControl(event, 'a[data-nav-id]', 'vertical')}
       >
         ${TRUNK_NAV.map((item) =>
           renderNavItem(

@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useRef } from 'react'
+import { type RefObject, useLayoutEffect, useRef, type FocusEvent as ReactFocusEvent } from 'react'
 import { sameChronicleRecord, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
 import type { WorldDiffViewModel } from './types'
 
@@ -15,8 +15,8 @@ interface FocusedAction {
 
 export type ChronicleActionFocus = (event: WorldMemoryChronicleEvent) => {
   readonly ref: (button: HTMLButtonElement | null) => void
-  readonly onFocus: (event: FocusEvent) => void
-  readonly onBlur: (event: FocusEvent) => void
+  readonly onFocus: (event: ReactFocusEvent) => void
+  readonly onBlur: (event: ReactFocusEvent) => void
 }
 
 export function useChronicleActionFocus(

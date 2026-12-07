@@ -9,7 +9,16 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type DragEvent as ReactDragEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   uploadAttachment,
   type AttachmentKind,
@@ -290,14 +299,14 @@ export function AttachmentComposer({
     startUpload(item)
   }, [disabled, onChange, startUpload])
 
-  const handleFileInputChange = (e: Event) => {
+  const handleFileInputChange = (e: SyntheticEvent) => {
     const input = e.currentTarget as HTMLInputElement
     const files = input.files ? Array.from(input.files) : []
     input.value = ''
     enqueueFiles(files)
   }
 
-  const handlePaste = (e: ClipboardEvent) => {
+  const handlePaste = (e: ReactClipboardEvent) => {
     if (disabled) return
     const files = extractTransferFiles(e.clipboardData)
     if (files.length === 0) return
@@ -311,7 +320,7 @@ export function AttachmentComposer({
     return types.length === 0 || types.includes('Files')
   }
 
-  const handleDragEnter = (e: DragEvent) => {
+  const handleDragEnter = (e: ReactDragEvent) => {
     if (!isFileDrag(e)) return
     e.preventDefault()
     if (disabled) {
@@ -322,7 +331,7 @@ export function AttachmentComposer({
     setDragOver(true)
   }
 
-  const handleDragOver = (e: DragEvent) => {
+  const handleDragOver = (e: ReactDragEvent) => {
     if (!isFileDrag(e)) return
     e.preventDefault()
     if (disabled) {
@@ -334,14 +343,14 @@ export function AttachmentComposer({
     if (!dragOver) setDragOver(true)
   }
 
-  const handleDragLeave = (e: DragEvent) => {
+  const handleDragLeave = (e: ReactDragEvent) => {
     if (!isFileDrag(e)) return
     e.preventDefault()
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
     if (dragDepthRef.current === 0) setDragOver(false)
   }
 
-  const handleDrop = (e: DragEvent) => {
+  const handleDrop = (e: ReactDragEvent) => {
     if (!isFileDrag(e)) return
     e.preventDefault()
     dragDepthRef.current = 0

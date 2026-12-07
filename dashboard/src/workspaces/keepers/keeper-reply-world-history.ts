@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { decodeCapturedWorldFactVersion, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
@@ -88,7 +88,7 @@ function WorldWordingChange({ previous, next, captured }: {
 }) {
   const [open, setOpen] = useState(false)
   return html`
-    <details className="kpt-world-wording-change" onToggle=${(event: Event) => {
+    <details className="kpt-world-wording-change" onToggle=${(event: SyntheticEvent) => {
       setOpen((event.currentTarget as HTMLDetailsElement).open)
     }}>
       <summary>문구 비교 <span className="tnum">${previous.revision} → ${next.revision}</span></summary>

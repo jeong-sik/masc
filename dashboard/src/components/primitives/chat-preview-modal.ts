@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { type ReactNode, useEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useRef, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 import { isDismissEscape } from '../../lib/keyboard'
@@ -50,7 +50,7 @@ export function ChatPreviewModal({
     >
       <div
         className="relative flex max-h-[92vh] max-w-[92vw] flex-col overflow-hidden rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-raised)]"
-        onClick=${(e: Event) => e.stopPropagation()}
+        onClick=${(e: SyntheticEvent) => e.stopPropagation()}
       >
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">

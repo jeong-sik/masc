@@ -11,7 +11,7 @@
  */
 
 import { html } from '../../lib/html'
-import type { ReactElement } from 'react'
+import type { ReactElement, SyntheticEvent } from 'react'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import {
   CHAT_MEASURE_MAP,
@@ -252,7 +252,7 @@ export function AppearancePanel(): ReactElement {
               max=${USER_PREFS_LIMITS.uiScale.max}
               step=${USER_PREFS_LIMITS.uiScale.step}
               value=${prefs.uiScale}
-              onInput=${(e: Event) => {
+              onInput=${(e: SyntheticEvent) => {
                 updateUserPrefs({ uiScale: Number((e.currentTarget as HTMLInputElement).value) })
               }}
             />
@@ -271,7 +271,7 @@ export function AppearancePanel(): ReactElement {
               max=${USER_PREFS_LIMITS.chatFontSize.max}
               step=${USER_PREFS_LIMITS.chatFontSize.step}
               value=${prefs.chatFontSize}
-              onInput=${(e: Event) => {
+              onInput=${(e: SyntheticEvent) => {
                 updateUserPrefs({ chatFontSize: Number((e.currentTarget as HTMLInputElement).value) })
               }}
             />
@@ -290,7 +290,7 @@ export function AppearancePanel(): ReactElement {
               max=${USER_PREFS_LIMITS.codeFontSize.max}
               step=${USER_PREFS_LIMITS.codeFontSize.step}
               value=${prefs.codeFontSize}
-              onInput=${(e: Event) => {
+              onInput=${(e: SyntheticEvent) => {
                 updateUserPrefs({ codeFontSize: Number((e.currentTarget as HTMLInputElement).value) })
               }}
             />

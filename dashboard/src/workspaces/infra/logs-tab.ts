@@ -12,7 +12,15 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { fetchWithTimeout } from '../../api/core'
 import {
   acquireViewStream,
@@ -178,7 +186,7 @@ function InstallationRows({ epoch }: { epoch: number }) {
     <section className="v2-logs-installation" aria-label="installation 로그" style=${{ display: 'grid', gap: 'var(--sp-2)', marginBottom: 'var(--sp-3)' }}>
       <form
         style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}
-        onSubmit=${(e: Event) => { e.preventDefault(); read(draft) }}
+        onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); read(draft) }}
       >
         <input
           type="search"
@@ -187,7 +195,7 @@ function InstallationRows({ epoch }: { epoch: number }) {
           list="logs-installation-ids"
           onFocus=${loadInstallationIds}
           value=${draft}
-          onInput=${(e: Event) => setDraft((e.target as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setDraft((e.target as HTMLInputElement).value)}
           style=${{ flex: '1 1 220px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)' }}
         />
         <datalist id="logs-installation-ids">
@@ -617,7 +625,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             aria-label="로그 검색"
             placeholder="모듈 / Keeper / 메시지 검색…"
             value=${query}
-            onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
             style=${{ flex: '1 1 180px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
           />
 
@@ -710,7 +718,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                     }
                     openInspector(item)
                   }}
-                  onKeyDown=${(e: KeyboardEvent) => {
+                  onKeyDown=${(e: ReactKeyboardEvent) => {
                     if (e.isComposing || e.keyCode === 229) return
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()

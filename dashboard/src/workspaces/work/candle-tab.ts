@@ -11,7 +11,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type uPlot from 'uplot'
 import {
   activeWorkspaceId,
@@ -422,7 +422,7 @@ export function CandleTab(props: WorkspaceViewProps) {
                       placeholder="Goal ID로 지급 상태 조회…"
                       value=${inspectGoalId}
                       disabled=${releaseBusy !== null}
-                      onInput=${(e: Event) => {
+                      onInput=${(e: SyntheticEvent) => {
                         inspectAbortRef.current?.abort()
                         setInspectGoalId((e.target as HTMLInputElement).value)
                         setObservation(null)

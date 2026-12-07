@@ -9,7 +9,14 @@
  */
 
 import { html } from '../lib/html'
-import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { isEditableTarget } from '../lib/keyboard'
 import {
   activeWorkspaceId,
@@ -61,7 +68,7 @@ export function FastApprovalStrip(): ReactElement | null {
   const displayed = visibleInboxAsk.value
   const headAsk = asks.find(ask => displayed?.epoch !== inboxEpoch || displayed.askId !== ask.askId) ?? null
   const inboxPath = !headApproval && headAsk ? entityPath(ROUTE.workInbox, headAsk.askId) : ROUTE.workInbox
-  const openInbox = useCallback((event: Event) => {
+  const openInbox = useCallback((event: SyntheticEvent) => {
     if (sessionEpoch.peek() !== inboxEpoch) return
     event.preventDefault()
     navigate(inboxPath)

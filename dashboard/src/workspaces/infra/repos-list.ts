@@ -3,7 +3,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { apiMutate, authSession, currentSessionEpoch, isEpochCurrent, type Observed } from '../../core'
 import { formatTimestampKo } from '../../lib/format-time'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
@@ -112,7 +112,7 @@ export function RepoTable(props: {
           type="button"
           className="rp-repo-btn"
           aria-pressed=${repo.id === selectedId}
-          onClick=${(event: Event) => {
+          onClick=${(event: SyntheticEvent) => {
             event.stopPropagation()
             onSelect(repo.id)
           }}
@@ -195,7 +195,7 @@ export function RepoAddForm(props: { readonly onAdded: (name: string) => void })
 
   const busyRef = useRef(false)
 
-  const submit = async (ev: Event) => {
+  const submit = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (busyRef.current || !canAdminRepos(authSession.peek())) return
     const repoName = name.trim()
@@ -238,7 +238,7 @@ export function RepoAddForm(props: { readonly onAdded: (name: string) => void })
         value=${value}
         required=${required}
         disabled=${busy}
-        onInput=${(e: Event) => set((e.target as HTMLInputElement).value)}
+        onInput=${(e: SyntheticEvent) => set((e.target as HTMLInputElement).value)}
       />
     </label>
   `

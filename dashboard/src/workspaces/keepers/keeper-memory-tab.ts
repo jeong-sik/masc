@@ -12,7 +12,7 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 
 import { signal } from '@preact/signals-react'
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
@@ -513,7 +513,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
             placeholder="Claim / Category / Path 필터…"
             aria-label="메모리 검색"
             value=${diveOpen ? search : readingSearch}
-            onInput=${(e: Event) => (diveOpen ? setSearch : setReadingSearch)((e.currentTarget as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => (diveOpen ? setSearch : setReadingSearch)((e.currentTarget as HTMLInputElement).value)}
           />
           <${RefreshButton} onRefresh=${loadAll} />
         </div>
@@ -828,7 +828,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
         className="ap-disclosure"
         data-testid="memory-tools-disclosure"
         open=${toolsOpen}
-        onToggle=${(e: Event) => setToolsOpen((e.currentTarget as HTMLDetailsElement).open)}
+        onToggle=${(e: SyntheticEvent) => setToolsOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
         <summary className="ap-disclosure-trigger">
           <span>메모리 복구 · 철회 도구</span>
@@ -844,7 +844,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                 className="kp-input"
                 aria-label="메모리 복구 작업 선택"
                 value=${actKind}
-                onChange=${(e: Event) => setActKind((e.currentTarget as HTMLSelectElement).value as typeof actKind)}
+                onChange=${(e: SyntheticEvent) => setActKind((e.currentTarget as HTMLSelectElement).value as typeof actKind)}
               >
                 <option value="resume">resume</option>
                 <option value="adopt">adopt</option>
@@ -858,7 +858,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                   className="kp-input"
                   placeholder=${actKind === 'adopt' ? 'observed digest sha256' : 'turn_log id'}
                   value=${actObserved}
-                  onInput=${(e: Event) => setActObserved((e.currentTarget as HTMLInputElement).value)}
+                  onInput=${(e: SyntheticEvent) => setActObserved((e.currentTarget as HTMLInputElement).value)}
                 />
               `}
               ${(actKind === 'skip_line' || actKind === 'skip_item') && html`
@@ -867,12 +867,12 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                   className="kp-input"
                   placeholder="offset / line"
                   value=${actOffset}
-                  onInput=${(e: Event) => setActOffset((e.currentTarget as HTMLInputElement).value)}
+                  onInput=${(e: SyntheticEvent) => setActOffset((e.currentTarget as HTMLInputElement).value)}
                 />
               `}
               ${actKind === 'skip_item' && html`
-                <input type="text" className="kp-input" placeholder="store (head_item일 때)" aria-label="store" value=${actStore} onInput=${(e: Event) => setActStore((e.currentTarget as HTMLInputElement).value)} />
-                ${(actStore.trim() || actAt.trim()) && html`<input type="number" min="0" className="kp-input" placeholder="항목 인덱스" aria-label="항목 인덱스" value=${actAt} onInput=${(e: Event) => setActAt((e.currentTarget as HTMLInputElement).value)} />`}
+                <input type="text" className="kp-input" placeholder="store (head_item일 때)" aria-label="store" value=${actStore} onInput=${(e: SyntheticEvent) => setActStore((e.currentTarget as HTMLInputElement).value)} />
+                ${(actStore.trim() || actAt.trim()) && html`<input type="number" min="0" className="kp-input" placeholder="항목 인덱스" aria-label="항목 인덱스" value=${actAt} onInput=${(e: SyntheticEvent) => setActAt((e.currentTarget as HTMLInputElement).value)} />`}
               `}
               <button
                 type="button"
@@ -903,7 +903,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                   placeholder="memory_id"
                   aria-label="철회할 memory_id"
                   value=${retractId}
-                  onInput=${(e: Event) => setRetractId((e.currentTarget as HTMLInputElement).value)}
+                  onInput=${(e: SyntheticEvent) => setRetractId((e.currentTarget as HTMLInputElement).value)}
                 />
                 <input
                   type="text"
@@ -911,7 +911,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                   placeholder="철회 사유 (필수)"
                   aria-label="철회 사유"
                   value=${retractReason}
-                  onInput=${(e: Event) => setRetractReason((e.currentTarget as HTMLInputElement).value)}
+                  onInput=${(e: SyntheticEvent) => setRetractReason((e.currentTarget as HTMLInputElement).value)}
                 />
                 <button
                   type="button"

@@ -1,5 +1,12 @@
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { authSession, sessionEpoch } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { PORTRAIT_ITEM_LABELS } from '../../lib/keeper-portrait'
@@ -60,7 +67,7 @@ function GiftShelf({ keeper, linked }: Props) {
   return html`<section className="kp-card" aria-label="이어지는 창문" tabIndex="-1" ref=${gallery}>
     <div className="kp-card-head"><h3>이어지는 창문</h3>
       ${gifts && gifts.length > 1 && html`<label>선물 기록
-        <select className="kp-select" value=${String(gift?.seq ?? '')} onChange=${(e: Event) =>
+        <select className="kp-select" value=${String(gift?.seq ?? '')} onChange=${(e: SyntheticEvent) =>
           setSelection(Number((e.currentTarget as HTMLSelectElement).value))}>
           ${gifts.map(row => html`<option key=${row.seq} value=${String(row.seq)}>
             ${row.from_keeper} → ${row.to_keeper} · ${PORTRAIT_ITEM_LABELS[row.item]} · #${row.seq}

@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type SyntheticEvent } from 'react'
 import type { GraphClusterBox } from './memory-graph-model'
 
 interface AtlasIndexProps {
@@ -34,7 +34,7 @@ export function AtlasIndex({ clusters, onEnter, onShowMap }: AtlasIndexProps) {
             aria-label="기억 묶음 검색"
             placeholder="기억 묶음 검색"
             value=${query}
-            onInput=${(event: Event) => {
+            onInput=${(event: SyntheticEvent) => {
               setQuery((event.currentTarget as HTMLInputElement).value)
               setPage(0)
             }}

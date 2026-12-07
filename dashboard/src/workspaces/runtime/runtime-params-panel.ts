@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals-react'
 import { html } from '../../lib/html'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { clearRuntimeParam, fetchRuntimeParams, setRuntimeParam, type RuntimeParam } from '../../api/dashboard-runtime'
 import { authSession, canAccessAdmin, isEpochCurrent } from '../../core'
 
@@ -145,7 +145,7 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
         <div className="flex flex-col gap-2">
           <label htmlFor=${`${id}-key`}>파라미터</label>
           <select id=${`${id}-key`} className="ap-select mono" disabled=${busy} value=${selected.key}
-            onChange=${(event: Event) => {
+            onChange=${(event: SyntheticEvent) => {
               setKey((event.currentTarget as HTMLSelectElement).value)
               setDraft(null)
               setFeedback(null)
@@ -159,7 +159,7 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
             ${selected.has_override && html`<div><dt>적용 중</dt><dd>실시간 변경값</dd></div>`}
           </dl>
         </div>
-        <form className="flex flex-col gap-2" onSubmit=${(event: Event) => {
+        <form className="flex flex-col gap-2" onSubmit=${(event: SyntheticEvent) => {
           event.preventDefault()
           if (!busy && changed && draftedValue !== undefined) {
             void writeParam(epoch, { kind: 'set', key: selected.key, value: draftedValue })
@@ -169,7 +169,7 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
             <label htmlFor=${`${id}-value`}>새 값</label>
             ${isBool ? html`
               <select id=${`${id}-value`} className="ap-select" disabled=${busy} value=${draftText}
-                onChange=${(event: Event) => setDraft((event.currentTarget as HTMLSelectElement).value)}>
+                onChange=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLSelectElement).value)}>
                 <option value="true">true</option>
                 <option value="false">false</option>
               </select>
@@ -181,7 +181,7 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
                 min=${selected.meta?.min_value} max=${selected.meta?.max_value}
                 step=${isNumber ? (type === 'int' ? 1 : 'any') : undefined}
                 list=${choices?.length ? `${id}-choices` : undefined}
-                onInput=${(event: Event) => setDraft((event.currentTarget as HTMLInputElement).value)} />
+                onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLInputElement).value)} />
               ${invalid && html`<p id=${`${id}-invalid`} className="ap-field-error">허용 범위의 ${type === 'int' ? '정수' : '숫자'}를 입력하세요.</p>`}
               ${choices && choices.length > 0 && html`
                 <datalist id=${`${id}-choices`}>

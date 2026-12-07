@@ -14,7 +14,16 @@
  */
 
 import { html } from '../lib/html'
-import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type ReactElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import { useFocusScope } from '../../design-system/headless-preact/use-focus-scope'
 import {
   authSession,
@@ -637,7 +646,7 @@ export function CommandPalette(): ReactElement | null {
     void cmd.run()
   }
 
-  const onKeyDown = (event: KeyboardEvent) => {
+  const onKeyDown = (event: ReactKeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -666,7 +675,7 @@ export function CommandPalette(): ReactElement | null {
       className="cmdk-backdrop"
       role="presentation"
       data-testid="command-palette-backdrop"
-      onClick=${(event: MouseEvent) => {
+      onClick=${(event: ReactMouseEvent) => {
         if (event.target === event.currentTarget) closeCommandPalette()
       }}
     >
@@ -691,7 +700,7 @@ export function CommandPalette(): ReactElement | null {
             aria-autocomplete="list"
             placeholder="Search routes, Account:, Provider:, Setting:, theme, or actions…"
             value=${query}
-            onInput=${(event: Event) => setQuery((event.currentTarget as HTMLInputElement).value)}
+            onInput=${(event: SyntheticEvent) => setQuery((event.currentTarget as HTMLInputElement).value)}
           />
           <kbd className="ap-kbd">ESC</kbd>
         </div>

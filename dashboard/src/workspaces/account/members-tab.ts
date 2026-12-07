@@ -12,7 +12,14 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { MemberAccessPanel } from './member-access'
@@ -274,7 +281,7 @@ export function MembersTab(): ReactElement {
                               data-action="select-permission-set"
                               disabled=${busy}
                               value=${chosenSetId}
-                              onChange=${(e: Event) => {
+                              onChange=${(e: SyntheticEvent) => {
                                 const value = (e.currentTarget as HTMLSelectElement).value
                                 setSelectedSetByUser((prev) => ({ ...prev, [member.userId]: value }))
                               }}
@@ -387,7 +394,7 @@ export function MembersTab(): ReactElement {
                         <form
                           className="ap-inline-panel"
                           data-testid="revoke-admin-form"
-                          onSubmit=${(e: Event) => {
+                          onSubmit=${(e: SyntheticEvent) => {
                             e.preventDefault()
                             if (revokeCause !== 'security_incident' && revokeCause !== 'operational') return
                             void runAction(member.userId, `관리자 내리기 (${CAUSE_LABELS[revokeCause]})`, () => revokeAdminMember(member.userId, revokeCause))
@@ -400,7 +407,7 @@ export function MembersTab(): ReactElement {
                               required
                               aria-label="관리자를 내리는 이유"
                               value=${revokeCause}
-                              onChange=${(e: Event) => setRevokeCause((e.currentTarget as HTMLSelectElement).value as RevokeAdminCause | '')}
+                              onChange=${(e: SyntheticEvent) => setRevokeCause((e.currentTarget as HTMLSelectElement).value as RevokeAdminCause | '')}
                             >
                               <option value="">이유를 고르세요…</option>
                               ${REVOKE_ADMIN_CAUSES.map((c) => html`

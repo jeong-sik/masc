@@ -11,7 +11,7 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 
 import type { WorkspaceInspectPayload } from '../types'
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type uPlot from 'uplot'
 import {
   activeWorkspaceId,
@@ -1099,7 +1099,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                       data-testid="companion-turn-select"
                       aria-label="검사할 턴 선택"
                       value=${effectiveTurnRef ?? ''}
-                      onChange=${(e: Event) => handleSelectTurn((e.currentTarget as HTMLSelectElement).value)}
+                      onChange=${(e: SyntheticEvent) => handleSelectTurn((e.currentTarget as HTMLSelectElement).value)}
                     >
                       ${showSelectedTurnPlaceholder && html`<option value=${selectedTurnRef}>${selectedTurnRef}</option>`}
                       ${selectableTurns.map((item) => html`
@@ -1254,7 +1254,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
               className="kp-input"
               aria-label="memory/act 액션"
               value=${memActKind}
-              onChange=${(e: Event) => setMemActKind((e.currentTarget as HTMLSelectElement).value as typeof memActKind)}
+              onChange=${(e: SyntheticEvent) => setMemActKind((e.currentTarget as HTMLSelectElement).value as typeof memActKind)}
             >
               <option value="resume">resume</option>
               <option value="adopt">adopt (sha256)</option>
@@ -1268,7 +1268,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                 className="kp-input"
                 placeholder=${memActKind === 'adopt' ? 'observed sha256 hex' : 'turn_log id'}
                 value=${memActObserved}
-                onInput=${(e: Event) => setMemActObserved((e.currentTarget as HTMLInputElement).value)}
+                onInput=${(e: SyntheticEvent) => setMemActObserved((e.currentTarget as HTMLInputElement).value)}
               />
             `}
             ${(memActKind === 'skip_line' || memActKind === 'skip_item') && html`
@@ -1277,7 +1277,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                 className="kp-input"
                 placeholder="line offset"
                 value=${memActOffset}
-                onInput=${(e: Event) => setMemActOffset((e.currentTarget as HTMLInputElement).value)}
+                onInput=${(e: SyntheticEvent) => setMemActOffset((e.currentTarget as HTMLInputElement).value)}
               />
             `}
             <button type="button" className="btn-primary" onClick=${() => void handleMemoryAct()}>
@@ -1302,7 +1302,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                       className="kp-input"
                       aria-label="설정 필드 선택"
                       value=${cfgFieldKey}
-                      onChange=${(e: Event) => {
+                      onChange=${(e: SyntheticEvent) => {
                         const nextKey = (e.currentTarget as HTMLSelectElement).value
                         setCfgFieldKey(nextKey)
                         setCfgDiff(null)
@@ -1327,7 +1327,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                               rows="6"
                               aria-label="새 값"
                               value=${cfgFieldValue}
-                              onInput=${(e: Event) => setCfgFieldValue((e.currentTarget as HTMLTextAreaElement).value)}
+                              onInput=${(e: SyntheticEvent) => setCfgFieldValue((e.currentTarget as HTMLTextAreaElement).value)}
                             />
                           `
                         : html`
@@ -1336,7 +1336,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                               className="kp-input"
                               aria-label="새 값"
                               value=${cfgFieldValue}
-                              onInput=${(e: Event) => setCfgFieldValue((e.currentTarget as HTMLInputElement).value)}
+                              onInput=${(e: SyntheticEvent) => setCfgFieldValue((e.currentTarget as HTMLInputElement).value)}
                             />
                           `
                     })()}

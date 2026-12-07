@@ -9,7 +9,15 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 
 export interface DocumentTabItem {
@@ -164,14 +172,14 @@ export function DocumentTabs({
               key=${tab.id}
               className=${`kn-doc-tab-wrap${isActive ? ' kn-doc-tab-wrap--active' : ''}${isDragOver ? ' kn-doc-tab-wrap--drop' : ''}`}
               draggable=${Boolean(onReorder)}
-              onDragStart=${(e: DragEvent) => {
+              onDragStart=${(e: ReactDragEvent) => {
                 setDraggingId(tab.id)
                 if (e.dataTransfer) {
                   e.dataTransfer.effectAllowed = 'move'
                   e.dataTransfer.setData('text/plain', tab.id)
                 }
               }}
-              onDragOver=${(e: DragEvent) => {
+              onDragOver=${(e: ReactDragEvent) => {
                 if (!onReorder || !draggingId || draggingId === tab.id) return
                 e.preventDefault()
                 if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
@@ -180,7 +188,7 @@ export function DocumentTabs({
               onDragLeave=${() => {
                 setDragOverId((prev) => (prev === tab.id ? null : prev))
               }}
-              onDrop=${(e: DragEvent) => {
+              onDrop=${(e: ReactDragEvent) => {
                 e.preventDefault()
                 const sourceId = draggingId ?? e.dataTransfer?.getData('text/plain') ?? null
                 setDraggingId(null)
@@ -207,7 +215,7 @@ export function DocumentTabs({
                 tabIndex=${isActive ? 0 : -1}
                 data-testid=${`doc-tab-${tab.id}`}
                 onClick=${() => onSelect(tab.id)}
-                onKeyDown=${(e: KeyboardEvent) => handleKeyDown(e, tab, idx)}
+                onKeyDown=${(e: ReactKeyboardEvent) => handleKeyDown(e, tab, idx)}
                 title=${tab.title}
               >
                 ${tab.dirty && html`
@@ -226,7 +234,7 @@ export function DocumentTabs({
                 className="kn-doc-tab-close"
                 aria-label=${`${tab.title} 탭 닫기`}
                 data-testid=${`doc-tab-close-${tab.id}`}
-                onClick=${(e: Event) => {
+                onClick=${(e: SyntheticEvent) => {
                   e.stopPropagation()
                   requestClose(tab)
                 }}

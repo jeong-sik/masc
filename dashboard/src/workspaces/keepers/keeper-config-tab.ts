@@ -8,7 +8,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -104,7 +104,7 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
           className="kp-input"
           aria-label=${field.full_key}
           value=${currentText || 'false'}
-          onChange=${(e: Event) => setDraft((e.currentTarget as HTMLSelectElement).value)}
+          onChange=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLSelectElement).value)}
         >
           <option value="true">true</option>
           <option value="false">false</option>
@@ -116,7 +116,7 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
           className="kp-input"
           aria-label=${field.full_key}
           value=${currentText}
-          onChange=${(e: Event) => setDraft((e.currentTarget as HTMLSelectElement).value)}
+          onChange=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLSelectElement).value)}
         >
           ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
         </select>
@@ -128,7 +128,7 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
           rows=${TEXT_FIELD_ROWS}
           aria-label=${field.full_key}
           value=${currentText}
-          onInput=${(e: Event) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
+          onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
         />
       `
     case 'integer':
@@ -143,7 +143,7 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
           className="kp-input"
           aria-label=${field.full_key}
           value=${currentText}
-          onInput=${(e: Event) => setDraft((e.currentTarget as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLInputElement).value)}
         />
       `
     default: {
@@ -615,7 +615,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                   className="kp-input"
                   aria-label="시크릿 범위"
                   value=${secretScope}
-                  onChange=${(e: Event) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
+                  onChange=${(e: SyntheticEvent) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
                 >
                   <option value="keeper">keeper (${keeperName})</option>
                   <option value="shared">shared (workspace)</option>
@@ -626,7 +626,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                   placeholder="ENV_VAR_NAME"
                   aria-label="시크릿 이름"
                   value=${secretName}
-                  onInput=${(e: Event) => setSecretName((e.currentTarget as HTMLInputElement).value)}
+                  onInput=${(e: SyntheticEvent) => setSecretName((e.currentTarget as HTMLInputElement).value)}
                 />
                 <input
                   type="password"
@@ -634,7 +634,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                   placeholder="시크릿 값 (저장 후 재표시되지 않음)"
                   aria-label="시크릿 값"
                   value=${secretValue}
-                  onInput=${(e: Event) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
+                  onInput=${(e: SyntheticEvent) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
                 />
                 <div className="kp-lifecycle-bar">
                   <button type="button" className="btn-primary" onClick=${() => void handleSaveSecret()}>
@@ -702,7 +702,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             <form
               className="kp-block-card kp-block-card--memory"
               data-testid="keeper-config-oauth-client-form"
-              onSubmit=${async (ev: Event) => {
+              onSubmit=${async (ev: SyntheticEvent) => {
                 ev.preventDefault()
                 const cur = authSession.peek()
                 if (!canAdminOperatorKeeper(ownership, cur) || !clientDrawer.clientId.trim()) return
@@ -769,7 +769,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 placeholder="Client ID (필수)"
                 required
                 value=${clientDrawer.clientId}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const clientId = (e.currentTarget as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, clientId } : null))
                 }}
@@ -780,7 +780,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 aria-label="Keeper OAuth Client Secret"
                 placeholder="Client Secret (공개 PKCE 앱은 비워두세요)"
                 value=${clientDrawer.clientSecret}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const clientSecret = (e.currentTarget as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, clientSecret } : null))
                 }}
@@ -791,7 +791,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 aria-label="Keeper OAuth Scopes"
                 placeholder="Scopes (선택)"
                 value=${clientDrawer.scopes}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const scopes = (e.currentTarget as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, scopes } : null))
                 }}

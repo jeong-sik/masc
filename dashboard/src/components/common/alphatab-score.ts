@@ -12,7 +12,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type * as AlphaTabNs from '@coderline/alphatab'
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { MusicOpenButton } from './music-open'
@@ -1158,7 +1158,7 @@ function SynthTransportBar({
         value=${Math.min(player.currentTimeMs, Math.max(player.endTimeMs, 1))}
         disabled=${!hasSeek}
         aria-label="재생 위치"
-        onInput=${(e: Event) => {
+        onInput=${(e: SyntheticEvent) => {
           const val = Number((e.currentTarget as HTMLInputElement).value)
           if (Number.isFinite(val)) player.seekToMs(val)
         }}

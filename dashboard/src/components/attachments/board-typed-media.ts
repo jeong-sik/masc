@@ -28,7 +28,13 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import type { BoardTypedMedia } from '../../api/board'
 import { buildAttachmentAuthHeaders } from '../../api/attachments'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
@@ -219,12 +225,12 @@ function BoardTypedMediaCard({
     audio.currentTime = Math.min(1, Math.max(0, ratio)) * duration
   }
 
-  function onWaveClick(event: MouseEvent) {
+  function onWaveClick(event: ReactMouseEvent) {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     seekToRatio(rect.width > 0 ? (event.clientX - rect.left) / rect.width : Number.NaN)
   }
 
-  function onWaveKeyDown(event: KeyboardEvent) {
+  function onWaveKeyDown(event: ReactKeyboardEvent) {
     const audio = audioRef.current
     const duration = playback?.duration ?? 0
     if (!audio || !(duration > 0)) return

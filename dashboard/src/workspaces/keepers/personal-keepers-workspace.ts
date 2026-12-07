@@ -21,6 +21,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
+  type SyntheticEvent,
 } from 'react'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 import { InlineSpinner } from '../../components/common/inline-spinner'
@@ -423,7 +425,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       ? assignErrorState.message
       : null
 
-  const retryRoster = (event: MouseEvent) => {
+  const retryRoster = (event: ReactMouseEvent) => {
     const button = event.currentTarget
     if (button instanceof HTMLElement && document.activeElement === button) {
       button.closest<HTMLElement>('.kp-stage')?.focus({ preventScroll: true })
@@ -440,7 +442,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
           <a
             className="btn-ghost"
             href="#/keepers?scope=personal"
-            onClick=${(ev: MouseEvent) => {
+            onClick=${(ev: ReactMouseEvent) => {
               ev.preventDefault()
               props.onNavigate(`${ROUTE.keepers}?scope=personal`)
             }}
@@ -482,7 +484,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
         data-testid=${`${testIdPrefix}-runtime-select`}
         disabled=${assignBusy || runtimes.length === 0}
         value=${selectedRuntimeDraft}
-        onChange=${(e: Event) => {
+        onChange=${(e: SyntheticEvent) => {
           setSelectedRuntimeDraft((e.currentTarget as HTMLSelectElement).value)
           if (assignErrorState) setAssignErrorState(null)
         }}
@@ -558,7 +560,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
             placeholder="개인 Keeper, 런타임 검색…"
             aria-label="개인 Keeper 검색"
             value=${query}
-            onInput=${(e: Event) => setQuery((e.currentTarget as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
           />
         </div>
 
@@ -1060,11 +1062,11 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
       aria-modal="true"
       aria-label="새 개인 Keeper 생성"
       data-testid="ma-create-keeper-modal"
-      onClick=${(e: MouseEvent) => {
+      onClick=${(e: ReactMouseEvent) => {
         if (e.target === e.currentTarget) props.onClose()
       }}
     >
-      <form className="kp-modal" onSubmit=${(e: Event) => void handleSubmit(e)}>
+      <form className="kp-modal" onSubmit=${(e: SyntheticEvent) => void handleSubmit(e)}>
         <div className="kp-card-head">
           <h3>+ Create Personal Keeper</h3>
           <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
@@ -1086,7 +1088,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
             placeholder="e.g. my-code-reviewer"
             disabled=${busy}
             value=${keeperName}
-            onInput=${(e: Event) => {
+            onInput=${(e: SyntheticEvent) => {
               setKeeperName((e.currentTarget as HTMLInputElement).value)
               if (error) setError(null)
             }}
@@ -1100,7 +1102,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
             aria-label="초기 연결 런타임"
             disabled=${busy || props.runtimes.length === 0}
             value=${runtimeId}
-            onChange=${(e: Event) => setRuntimeId((e.currentTarget as HTMLSelectElement).value)}
+            onChange=${(e: SyntheticEvent) => setRuntimeId((e.currentTarget as HTMLSelectElement).value)}
           >
             <option value="">지정 안 함 (생성 후 연결)</option>
             ${props.runtimes.map((rt) => html`

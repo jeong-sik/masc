@@ -16,6 +16,7 @@ import {
   useId,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { isImeComposing } from '../../lib/keyboard'
 
@@ -138,7 +139,7 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
     }
   }, [isOpen])
 
-  const onTriggerKeyDown = (event: KeyboardEvent) => {
+  const onTriggerKeyDown = (event: ReactKeyboardEvent) => {
     if (event.defaultPrevented || isImeComposing(event)) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
@@ -163,7 +164,7 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
     }
   }
 
-  const onPopoverKeyDown = (event: KeyboardEvent) => {
+  const onPopoverKeyDown = (event: ReactKeyboardEvent) => {
     if (event.defaultPrevented || isImeComposing(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()

@@ -10,7 +10,15 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { WORK_PLANNING_PATH } from '../../config/constants'
@@ -1497,7 +1505,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                       type="text"
                       className="wk-input"
                       value=${wroteText}
-                      onInput=${(e: Event) => {
+                      onInput=${(e: SyntheticEvent) => {
                         const val = (e.target as HTMLInputElement).value
                         setQuestionDraft(
                           selectedEntry.item.askId,
@@ -1596,14 +1604,14 @@ export function InboxTab(props: WorkspaceViewProps) {
                 type="text"
                 className="wk-input"
                 value=${gateRejectReason}
-                onInput=${(e: Event) => setGateRejectReason((e.target as HTMLInputElement).value)}
+                onInput=${(e: SyntheticEvent) => setGateRejectReason((e.target as HTMLInputElement).value)}
               />
             </div>
             <label className="wk-check-label">
               <input
                 type="checkbox"
                 checked=${gateRememberRule}
-                onChange=${(e: Event) => setGateRememberRule((e.target as HTMLInputElement).checked)}
+                onChange=${(e: SyntheticEvent) => setGateRememberRule((e.target as HTMLInputElement).checked)}
               />
               동일 요청 규칙 기억하기
             </label>
@@ -1749,7 +1757,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   className="wk-select"
                   value=${gate.gateMode}
                   disabled=${busy}
-                  onChange=${(e: Event) => {
+                  onChange=${(e: SyntheticEvent) => {
                     const sel = e.target as HTMLSelectElement
                     const prev = gate.gateMode
                     const next = parseGateModeValue(sel.value)
@@ -1803,7 +1811,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   className="wk-select"
                   value=${gate.externalGateMode}
                   disabled=${busy}
-                  onChange=${(e: Event) => {
+                  onChange=${(e: SyntheticEvent) => {
                     const sel = e.target as HTMLSelectElement
                     const prev = gate.externalGateMode
                     const next = parseGateModeValue(sel.value)

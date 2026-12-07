@@ -17,7 +17,15 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import {
   apiGet,
   authSession,
@@ -499,7 +507,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         aria-label=${field.full_key}
         disabled=${disabled}
         value=${currentDisplay}
-        onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLTextAreaElement).value)}
+        onInput=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLTextAreaElement).value)}
         className="mono ap-textarea set-field-textarea"
       />
     `
@@ -513,7 +521,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         step=${numberStep ?? undefined}
         placeholder=${field.secret ? '•••••••• (새 시크릿 입력 시 덮어씀)' : String(field.default_value ?? tCommon('empty'))}
         value=${field.secret && !isModified ? '' : currentDisplay}
-        onInput=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).value)}
+        onInput=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLInputElement).value)}
         className="mono tnum ap-input set-field-input"
       />
     `
@@ -529,7 +537,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                 aria-label=${field.full_key}
                 disabled=${disabled}
                 checked=${isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)}
-                onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLInputElement).checked)}
+                onChange=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLInputElement).checked)}
               />
               <span className="mono">${(isModified ? Boolean(stagedOp.value) : Boolean(field.current_value)) ? 'true' : 'false'}</span>
             </label>
@@ -541,7 +549,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               aria-label=${field.full_key}
               disabled=${disabled}
               value=${currentDisplay}
-              onChange=${(e: Event) => stageFieldChange(field, (e.target as HTMLSelectElement).value)}
+              onChange=${(e: SyntheticEvent) => stageFieldChange(field, (e.target as HTMLSelectElement).value)}
             >
               ${kind.values.map((opt) => html`<option key=${opt} value=${opt}>${opt}</option>`)}
             </select>
@@ -693,7 +701,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     </div>
   `
 
-  const onSearchKeyDown = (event: KeyboardEvent) => {
+  const onSearchKeyDown = (event: ReactKeyboardEvent) => {
     if (!slashOpen || isImeComposing(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -757,7 +765,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               aria-expanded=${slashOpen ? 'true' : 'false'}
               placeholder="설정 키 검색 또는 /명령…"
               value=${searchQuery}
-              onInput=${(e: Event) => {
+              onInput=${(e: SyntheticEvent) => {
                 setSearchQuery((e.target as HTMLInputElement).value)
                 setSlashIndex(0)
                 setSlashDismissed(false)

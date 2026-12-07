@@ -19,6 +19,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import './document-page-viewer.css'
 import type { DraftImportResult, PublishedArtifactSummary } from '../../api/artifact-drafts'
@@ -1192,7 +1193,7 @@ export function DocumentPageViewerModal({
     <div
       className="dpv-overlay"
       data-testid="document-page-viewer-overlay"
-      onClick=${(event: MouseEvent) => {
+      onClick=${(event: ReactMouseEvent) => {
         if (event.target === event.currentTarget) onClose()
       }}
     >

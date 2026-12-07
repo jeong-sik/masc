@@ -6,7 +6,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useState } from 'react'
+import { useState, type SyntheticEvent } from 'react'
 import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
 
 const ROWS_PER_LANE = 5
@@ -241,7 +241,7 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
     const property = isRecord(raw) ? raw : {}
     const choices = choicesOf(property)
     const value = draft[name] ?? ''
-    const onInput = (e: Event) => {
+    const onInput = (e: SyntheticEvent) => {
       const next = (e.target as HTMLInputElement).value
       setDraft((prev) => ({ ...prev, [name]: next }))
     }
@@ -273,7 +273,7 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
         <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
           <span>액션 형식</span>
           <select data-testid="addon-action-variant" value=${String(variantIndex)} style=${inputStyle}
-            onChange=${(e: Event) => { setVariantIndex(Number((e.target as HTMLSelectElement).value)); setDraft({}) }}>
+            onChange=${(e: SyntheticEvent) => { setVariantIndex(Number((e.target as HTMLSelectElement).value)); setDraft({}) }}>
             ${variants!.map((v, i) => html`<option key=${i} value=${String(i)}>${variantLabel(v, i)}</option>`)}
           </select>
         </label>
@@ -283,7 +283,7 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
             <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
               <span>액션 호출 (JSON)</span>
               <textarea rows=${3} className="mono" value=${rawJson} style=${inputStyle}
-                onInput=${(e: Event) => setRawJson((e.target as HTMLTextAreaElement).value)} />
+                onInput=${(e: SyntheticEvent) => setRawJson((e.target as HTMLTextAreaElement).value)} />
             </label>
           `
         : Object.entries(variant!.properties as Json).map(([name, property]) => field(name, property))}

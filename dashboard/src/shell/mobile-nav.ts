@@ -7,7 +7,13 @@
  */
 
 import { html } from '../lib/html'
-import { type ReactElement, useEffect, useRef } from 'react'
+import {
+  type ReactElement,
+  useEffect,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import { useFocusScope } from '../../design-system/headless-preact/use-focus-scope'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { focusNavigationControl } from '../lib/keyboard'
@@ -165,7 +171,7 @@ export function MobileNav(): ReactElement {
       aria-label="모바일 탐색"
       aria-keyshortcuts="ArrowLeft ArrowRight Home End"
       data-testid="mobile-nav-bar"
-      onKeyDown=${(event: KeyboardEvent) => focusNavigationControl(event, '.ap-mobile-tab', 'horizontal')}
+      onKeyDown=${(event: ReactKeyboardEvent) => focusNavigationControl(event, '.ap-mobile-tab', 'horizontal')}
     >
       ${MOBILE_PRIMARY_TABS.map((id) => {
         const def = WORKSPACE_NAV_BY_ID[id]
@@ -179,7 +185,7 @@ export function MobileNav(): ReactElement {
             aria-current=${active ? 'page' : undefined}
             aria-label=${badge !== null ? `${def.label} (${workBadgeLabel})` : undefined}
             data-mobile-nav-id=${id}
-            onClick=${(event: MouseEvent) => {
+            onClick=${(event: ReactMouseEvent) => {
               if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
               event.preventDefault()
               mobileMoreOpen.value = false

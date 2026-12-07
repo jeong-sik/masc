@@ -4,7 +4,14 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -137,13 +144,13 @@ export function AllowlistTab(): ReactElement {
           </div>
         </header>
 
-        <form className="ap-form-row" onSubmit=${(e: Event) => { void handleRegister(e) }}>
+        <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleRegister(e) }}>
           <label className="ap-field">
             <span>Identity Provider</span>
             <select
               className="ap-input"
               value=${provider}
-              onChange=${(e: Event) => {
+              onChange=${(e: SyntheticEvent) => {
                 setProvider((e.currentTarget as HTMLSelectElement).value as 'google' | 'github')
                 setRawIdentifier('')
                 setError(null)
@@ -162,7 +169,7 @@ export function AllowlistTab(): ReactElement {
               required
               placeholder=${provider === 'google' ? '109876543210987654321' : '1234567'}
               value=${rawIdentifier}
-              onInput=${(e: Event) => setRawIdentifier((e.currentTarget as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setRawIdentifier((e.currentTarget as HTMLInputElement).value)}
             />
           </label>
 

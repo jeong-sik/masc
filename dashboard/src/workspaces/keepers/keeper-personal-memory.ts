@@ -11,7 +11,7 @@
 
 import { signal, type Signal } from '@preact/signals-react'
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -141,7 +141,7 @@ export function KeeperPersonalMemory({ keeperName, ownership, initialPostcardId,
       className="ap-disclosure"
       data-testid="personal-memory-disclosure"
       open=${open}
-      onToggle=${(e: Event) => {
+      onToggle=${(e: SyntheticEvent) => {
         const next = (e.currentTarget as HTMLDetailsElement).open
         if (!next) {
           link.current = undefined
@@ -415,7 +415,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
               placeholder="철회 사유 (필수)"
               aria-label="개인 기억 철회 사유"
               value=${reason}
-              onInput=${(e: Event) => setReason((e.currentTarget as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setReason((e.currentTarget as HTMLInputElement).value)}
             />
             <button
               type="button"

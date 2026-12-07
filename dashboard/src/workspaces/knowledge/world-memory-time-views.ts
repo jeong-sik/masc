@@ -1,6 +1,15 @@
 import './world-memory-time-views.css'
 import { html } from '../../lib/html'
-import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type SyntheticEvent,
+} from 'react'
 import type { TimeWindow } from '../../core/time-window'
 import { currentUiLang, type UiLang } from '../../lib/copy'
 import type { ChronicleActionFocus } from './world-memory-chronology-focus'
@@ -357,7 +366,7 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
                       <button className="wt-mark" type="button" key=${first.key} data-kind=${count === null ? first.kind : undefined}
                         style=${{ '--position': `${position * 100}%` }} aria-label=${label} title=${label}
                         aria-pressed=${mark === currentBucket}
-                        onFocus=${(event: FocusEvent) => {
+                        onFocus=${(event: ReactFocusEvent) => {
                           if (event.currentTarget instanceof HTMLButtonElement) {
                             focusedMark.current = { button: event.currentTarget, mark }
                           }
@@ -580,7 +589,7 @@ function TimeSlicePlot({ slices, active, focus, daily, initialAngle, onAngleChan
     </svg>
     <div className="wt-slice-controls">
       <label>좌우 회전 <input type="range" min="-60" max="60" value=${angle}
-        onInput=${(event: Event) => changeAngle((event.currentTarget as HTMLInputElement).valueAsNumber)} /></label>
+        onInput=${(event: SyntheticEvent) => changeAngle((event.currentTarget as HTMLInputElement).valueAsNumber)} /></label>
       <button type="button" onClick=${() => changeAngle(DEFAULT_ANGLE)}>기본 각도</button>
       <span className="wt-stamp">${LOCAL_TIME_ZONE}</span>
     </div>

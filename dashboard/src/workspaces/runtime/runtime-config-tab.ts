@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
   fetchRuntimeTomlConfig,
   previewRuntimeTomlConfig,
@@ -234,7 +234,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       ${base && html`
         <label htmlFor="runtime-config-source">runtime.toml 원문</label>
         <textarea id="runtime-config-source" className="ap-textarea mono w-full" rows="18" wrap="off" spellCheck=${false}
-          value=${draft} readOnly=${busy !== null} onInput=${(event: Event) => {
+          value=${draft} readOnly=${busy !== null} onInput=${(event: SyntheticEvent) => {
             setDraft((event.currentTarget as HTMLTextAreaElement).value)
             setPreview(null)
           }} />

@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { fetchConfigSchemaApi, patchOpForField, postConfigPatchApi } from '../../api/config-schema'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
@@ -203,7 +203,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
   }, [])
 
   const handleAssignSubmit = useCallback(
-    async (ev: Event) => {
+    async (ev: SyntheticEvent) => {
       ev.preventDefault()
       if (!activeKeeper || assignBusy || !canAdminOperatorKeeper(activeKeeper.ownership, authSession.peek())) return
       setAssignBusy(true)
@@ -306,7 +306,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
             className="kp-input kgb-assign-input"
             placeholder="그룹명 입력 (비우면 그룹 해제)…"
             value=${assignDraft}
-            onInput=${(e: Event) => setAssignDraft((e.currentTarget as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setAssignDraft((e.currentTarget as HTMLInputElement).value)}
           />
           <datalist id="kgb-group-datalist">
             ${autocompleteGroups.map((g) => html`<option key=${g} value=${g} />`)}

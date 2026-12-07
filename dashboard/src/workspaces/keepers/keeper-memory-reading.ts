@@ -1,5 +1,13 @@
 import { html } from '../../lib/html'
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { apiGet, type ApiError } from '../../core/transport'
 import { currentUiLang } from '../../lib/copy'
 import type { Result } from '../../lib/result'
@@ -123,7 +131,7 @@ function FallbackTurnBrowser({ keeper, turns, canReadChat }: {
   if (!turn) return null
   return html`<label className="km-turn">캡처 원문
       <select aria-label="기억별 연결 없이 볼 턴" value=${turn.turn_ref}
-        onChange=${(e: Event) => setRef((e.currentTarget as HTMLSelectElement).value)}>
+        onChange=${(e: SyntheticEvent) => setRef((e.currentTarget as HTMLSelectElement).value)}>
         ${turns.map(t => html`<option key=${t.turn_ref} value=${t.turn_ref}>
           ${t.absolute_turn}턴 · ${new Date(t.captured_at * 1000).toLocaleString(currentUiLang())}
         </option>`)}
@@ -178,7 +186,7 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
             </details>`}` : recent && html`
             <label className="km-turn">대화
               <select aria-label="기억이 등장한 턴" value=${recent.turn_ref}
-                onChange=${(event: Event) => {
+                onChange=${(event: SyntheticEvent) => {
                   const ref = (event.currentTarget as HTMLSelectElement).value
                   select(row.id)
                   selectTurn(ref)

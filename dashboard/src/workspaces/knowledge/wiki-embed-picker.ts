@@ -14,7 +14,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -343,7 +343,7 @@ export function WikiEmbedPicker({
           className="kn-input"
           placeholder=${tab === 'wiki' ? '위키 제목, slug, 태그 검색…' : '아티팩트 제목, ID 검색…'}
           value=${query}
-          onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
           aria-label=${tab === 'wiki' ? '위키 임베드 검색' : '아티팩트 임베드 검색'}
           data-testid="wiki-embed-picker-search"
         />

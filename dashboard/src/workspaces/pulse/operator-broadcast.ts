@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { confirmOperatorBroadcast, previewOperatorBroadcast } from '../../api/operator-broadcast'
 import type { BroadcastMentionRejectionReason } from '../../api/schemas/operator-action'
 import { DialogOverlay } from '../../components/common/dialog'
@@ -155,7 +155,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
             rows=${4}
             value=${draft}
             disabled=${busy}
-            onInput=${(event: Event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}
+            onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}
           ></textarea>
         `}
         ${error && html`<p className="ap-error" role="alert">${error}</p>`}

@@ -3,7 +3,14 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 import {
   activeWorkspaceId,
@@ -650,7 +657,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           role="dialog"
           aria-modal="true"
           aria-label="Keeper 영구 삭제 확인"
-          onClick=${(e: MouseEvent) => {
+          onClick=${(e: ReactMouseEvent) => {
             if (e.target === e.currentTarget) closeDeleteModal()
           }}
         >
@@ -681,8 +688,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 placeholder=${`확인하려면 "${keeper.name}" 입력`}
                 aria-label="삭제 확인 Keeper 이름"
                 value=${deleteConfirmName}
-                onInput=${(e: Event) => setDeleteConfirmName((e.currentTarget as HTMLInputElement).value)}
-                onKeyDown=${(e: KeyboardEvent) => {
+                onInput=${(e: SyntheticEvent) => setDeleteConfirmName((e.currentTarget as HTMLInputElement).value)}
+                onKeyDown=${(e: ReactKeyboardEvent) => {
                   if (e.isComposing || e.keyCode === 229) return
                   if (e.key === 'Enter' && deleteConfirmName.trim() === keeper.name && busyAction === null) {
                     e.preventDefault()

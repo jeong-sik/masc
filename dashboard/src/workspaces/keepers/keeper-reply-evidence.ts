@@ -1,6 +1,14 @@
 import './keeper-prompt-tab.css'
 import { html } from '../../lib/html'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import {
   KeeperProviderInputParts, recordedWireMessages, RUNTIME_CONTEXT_LABELS, type WireMessageRow,
@@ -136,7 +144,7 @@ function RecordedInputOverview({ snapshot, selectedIndex, wireRows, onOpenInput,
         })}
       </ul>
       ${toolResultIndices.length > 1 && html`
-        <details className="kp-reply-input-positions" onToggle=${(event: Event) => {
+        <details className="kp-reply-input-positions" onToggle=${(event: SyntheticEvent) => {
           setShowToolResults((event.currentTarget as HTMLDetailsElement).open)
         }}>
           <summary>개별 도구 결과</summary>
@@ -151,7 +159,7 @@ function RecordedInputOverview({ snapshot, selectedIndex, wireRows, onOpenInput,
         </details>
       `}
       ${runtimeInputs.length > 1 && html`
-        <details className="kp-reply-input-positions" onToggle=${(event: Event) => {
+        <details className="kp-reply-input-positions" onToggle=${(event: SyntheticEvent) => {
           setShowRuntimeInputs((event.currentTarget as HTMLDetailsElement).open)
         }}>
           <summary>개별 런타임 입력</summary>
@@ -267,7 +275,7 @@ function RecordedModelInputs({
   }, [jump, open])
 
   return html`
-    <details ref=${container} className="kp-reply-evidence-inputs" onToggle=${(event: Event) => {
+    <details ref=${container} className="kp-reply-evidence-inputs" onToggle=${(event: SyntheticEvent) => {
       setOpen((event.currentTarget as HTMLDetailsElement).open)
     }}>
       <summary>보관 입력 원문</summary>
@@ -453,7 +461,7 @@ export function KeeperReplyEvidence({
       className="kp-companion kp-reply-evidence"
       aria-labelledby=${`${id}-heading`}
       data-testid="keeper-reply-evidence"
-      onKeyDown=${(event: KeyboardEvent) => {
+      onKeyDown=${(event: ReactKeyboardEvent) => {
         if (event.key === 'Escape' && !event.defaultPrevented) {
           event.preventDefault()
           onClose()

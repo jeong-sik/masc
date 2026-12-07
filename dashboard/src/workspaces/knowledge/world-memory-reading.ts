@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { TimeWindow } from '../../core/time-window'
 import { currentUiLang } from '../../lib/copy'
 import { labelForWorldEdgeKind } from './memory-graph-model'
@@ -128,7 +128,7 @@ export function WorldMemoryReading(props: {
   return html`<section className="kn-section wc-chronology wm-reading" aria-label="세계 기억 읽기">
     <div className="wc-header">
       <h3 className="wc-title">세계 기억</h3>
-      <button type="button" className="btn-ghost" onClick=${(e: MouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement)}>Dive · 관계와 상세</button>
+      <button type="button" className="btn-ghost" onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement)}>Dive · 관계와 상세</button>
     </div>
     <div className="wc-controls">
       <div className="kn-chips" role="group" aria-label="기억 정렬">
@@ -159,17 +159,17 @@ export function WorldMemoryReading(props: {
             ${ranking === 'changed' && html`<p className="wm-reading-meta">이 기간에 기록된 변화 ${row.revisions}건</p>`}
             <div className="wm-reading-actions">
               ${event && ranking !== 'participants' && html`<button type="button" className="wc-link"
-                onClick=${(e: MouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement, undefined, event)}>변경 원문</button>`}
+                onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement, undefined, event)}>변경 원문</button>`}
               ${row.changes.length > 0 && (ranking === 'participants' || row.changes.length > 1) && html`<button type="button" className="wc-link"
                 aria-expanded=${expanded === row.key} onClick=${() => setExpanded(expanded === row.key ? null : row.key)}>
                 ${props.window} 기록 ${row.changes.length}건</button>`}
               ${row.claim && html`<button type="button" className="wc-link"
-                onClick=${(e: MouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement, row.claim, ranking === 'participants' ? undefined : event)}>이 기억의 관계</button>`}
+                onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement, row.claim, ranking === 'participants' ? undefined : event)}>이 기억의 관계</button>`}
             </div>
             ${expanded === row.key && html`<ol className="wm-reading-history">
               ${row.changes.filter(change => ranking === 'participants' || change !== event).map(change => html`<li key=${change.key}>
                 <${RecordText} event=${change} heading="" />
-                <button type="button" className="wc-link" onClick=${(e: MouseEvent) =>
+                <button type="button" className="wc-link" onClick=${(e: ReactMouseEvent) =>
                   props.onDive(e.currentTarget as HTMLButtonElement, undefined, change)}>변경 원문</button></li>`)}
             </ol>`}
           </li>`

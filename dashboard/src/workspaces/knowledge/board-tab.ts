@@ -13,7 +13,15 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import {
   AttachmentComposer,
   AttachmentGallery,
@@ -871,7 +879,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     }
   }
 
-  const handleCreatePost = async (e: Event) => {
+  const handleCreatePost = async (e: SyntheticEvent) => {
     e.preventDefault()
     const cur = authSession.peek()
     if (!canWriteWorkspaceContent(cur)) return
@@ -918,7 +926,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     await loadBoard('manual')
   }
 
-  const handleReply = async (e: Event) => {
+  const handleReply = async (e: SyntheticEvent) => {
     e.preventDefault()
     const cur = authSession.peek()
     if (!canWriteWorkspaceContent(cur)) return
@@ -1169,7 +1177,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           <select
             className="kn-select"
             value=${sortBy}
-            onChange=${(e: Event) => setSortBy((e.target as HTMLSelectElement).value as 'recent' | 'hot' | 'trending' | 'discussed')}
+            onChange=${(e: SyntheticEvent) => setSortBy((e.target as HTMLSelectElement).value as 'recent' | 'hot' | 'trending' | 'discussed')}
             aria-label="정렬 기준"
           >
             <option value="recent">최신순</option>
@@ -1184,7 +1192,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           className="kn-input"
           placeholder="제목, 본문, 작성자 검색…"
           value=${query}
-          onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
           aria-label="게시판 검색"
         />
 
@@ -1217,7 +1225,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                 className="kn-select kn-hearth-select"
                 aria-label="전체 Hearth 선택"
                 value=${selectedHearth}
-                onChange=${(e: Event) => setSelectedHearth((e.target as HTMLSelectElement).value)}
+                onChange=${(e: SyntheticEvent) => setSelectedHearth((e.target as HTMLSelectElement).value)}
               >
                 <option value="">더보기 (+${overflowHearthCount})</option>
                 ${allHearthOptions.map((item) => html`
@@ -1240,14 +1248,14 @@ export function BoardTab(props: WorkspaceViewProps) {
             required
             placeholder="제목"
             value=${newTitle}
-            onInput=${(e: Event) => setNewTitle((e.target as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setNewTitle((e.target as HTMLInputElement).value)}
           />
           <input
             type="text"
             className="kn-input"
             placeholder="Hearth / Sub-board (선택, 예: engineering)"
             value=${newHearth}
-            onInput=${(e: Event) => setNewHearth((e.target as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setNewHearth((e.target as HTMLInputElement).value)}
           />
           <${AttachmentComposer}
             items=${postAttachments}
@@ -1261,8 +1269,8 @@ export function BoardTab(props: WorkspaceViewProps) {
               required
               placeholder="Markdown 본문 (필수 · 이미지 붙여넣기/드롭 지원 · ⌘↵ 게시)"
               value=${newBody}
-              onInput=${(e: Event) => setNewBody((e.target as HTMLTextAreaElement).value)}
-              onKeyDown=${(e: KeyboardEvent) => {
+              onInput=${(e: SyntheticEvent) => setNewBody((e.target as HTMLTextAreaElement).value)}
+              onKeyDown=${(e: ReactKeyboardEvent) => {
                 if (e.isComposing || e.keyCode === 229) return
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy) {
                   e.preventDefault()
@@ -1597,8 +1605,8 @@ export function BoardTab(props: WorkspaceViewProps) {
                   required
                   placeholder="댓글 내용을 입력하세요 (필수 · Markdown · 이미지 붙여넣기/드롭 · ⌘↵ 등록)…"
                   value=${replyText}
-                  onInput=${(e: Event) => setReplyText((e.target as HTMLTextAreaElement).value)}
-                  onKeyDown=${(e: KeyboardEvent) => {
+                  onInput=${(e: SyntheticEvent) => setReplyText((e.target as HTMLTextAreaElement).value)}
+                  onKeyDown=${(e: ReactKeyboardEvent) => {
                     if (e.isComposing || e.keyCode === 229) return
                     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy && replyText.trim()) {
                       e.preventDefault()

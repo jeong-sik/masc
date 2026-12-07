@@ -14,7 +14,15 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import type uPlot from 'uplot'
 import {
@@ -1341,7 +1349,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             ${canAdminRecovery && actKeeper && html`
               <form
                 className="kn-section kn-recovery-box"
-                onSubmit=${(e: Event) => {
+                onSubmit=${(e: SyntheticEvent) => {
                   e.preventDefault()
                   void executeRecoveryAct(actKeeper, actKind)
                 }}
@@ -1354,7 +1362,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                   <select
                     className="kn-select"
                     value=${actKind}
-                    onChange=${(e: Event) => setActKind((e.target as HTMLSelectElement).value as RecoveryActKind)}
+                    onChange=${(e: SyntheticEvent) => setActKind((e.target as HTMLSelectElement).value as RecoveryActKind)}
                     aria-label="메모리 복구 작업 선택"
                   >
                     <option value="resume">resume</option>
@@ -1370,7 +1378,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                       className="kn-input mono"
                       placeholder=${actKind === 'adopt' ? 'snapshot SHA-256' : 'turn_log Log_started ID'}
                       value=${actObserved}
-                      onInput=${(e: Event) => setActObserved((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActObserved((e.target as HTMLInputElement).value)}
                       aria-label="observed 값"
                     />
                   `}
@@ -1381,7 +1389,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                       className="kn-input mono"
                       placeholder="turn_log ID"
                       value=${actTurnLog}
-                      onInput=${(e: Event) => setActTurnLog((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActTurnLog((e.target as HTMLInputElement).value)}
                       aria-label="turn_log ID"
                     />
                     <input
@@ -1390,7 +1398,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                       className="kn-input tnum"
                       placeholder="line offset"
                       value=${actLine}
-                      onInput=${(e: Event) => setActLine((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActLine((e.target as HTMLInputElement).value)}
                       aria-label="line offset"
                     />
                     <input
@@ -1398,7 +1406,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                       className="kn-input mono"
                       placeholder="store (head_item일 때만)"
                       value=${actStore}
-                      onInput=${(e: Event) => setActStore((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActStore((e.target as HTMLInputElement).value)}
                       aria-label="store"
                     />
                     <input
@@ -1407,7 +1415,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                       className="kn-input tnum"
                       placeholder="at index (head_item일 때만)"
                       value=${actAt}
-                      onInput=${(e: Event) => setActAt((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActAt((e.target as HTMLInputElement).value)}
                       aria-label="at index"
                     />
                   `}
@@ -1419,7 +1427,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                       className="kn-input tnum"
                       placeholder="byte offset"
                       value=${actOffset}
-                      onInput=${(e: Event) => setActOffset((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setActOffset((e.target as HTMLInputElement).value)}
                       aria-label="byte offset"
                     />
                   `}

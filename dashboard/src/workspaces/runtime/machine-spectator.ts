@@ -1,6 +1,6 @@
 import { useSignal } from '@preact/signals-react'
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { getObserverSseInstanceId, observerSseInstanceId } from '../../core/observer'
@@ -243,7 +243,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       </div>
       <canvas ref=${canvas} hidden=${!hasFrame} tabIndex=${0}
         aria-label=${source.label + ' 실시간 화면'}
-        onKeyDown=${(event: KeyboardEvent) => {
+        onKeyDown=${(event: ReactKeyboardEvent) => {
           if (displayedFrame.peek() !== 'live') return
           const key = machineKey(event)
           if (key === null) return

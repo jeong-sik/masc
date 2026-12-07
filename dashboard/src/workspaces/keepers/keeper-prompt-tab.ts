@@ -19,7 +19,14 @@
 
 import './keeper-prompt-tab.css'
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   authSession,
   currentSessionEpoch,
@@ -303,7 +310,7 @@ function TurnTimeline({
   readonly onSelectTurn: (turnRef: string) => void
   readonly onChangeCompareBase: (mode: 'auto' | string) => void
 }) {
-  const handleKeyDown = (e: KeyboardEvent) => {
+  const handleKeyDown = (e: ReactKeyboardEvent) => {
     if (turns.length === 0) return
     const idx = Math.max(0, turns.findIndex((t) => t.turnRef === selectedTurnRef))
     let nextIdx: number | null = null
@@ -344,7 +351,7 @@ function TurnTimeline({
                 data-testid="keeper-prompt-compare-select"
                 aria-label="비교 기준 턴"
                 value=${compareBaseMode}
-                onChange=${(e: Event) => onChangeCompareBase((e.currentTarget as HTMLSelectElement).value)}
+                onChange=${(e: SyntheticEvent) => onChangeCompareBase((e.currentTarget as HTMLSelectElement).value)}
               >
                 <option value="auto">자동 (직전 캡처 턴)</option>
                 ${capturedTurns

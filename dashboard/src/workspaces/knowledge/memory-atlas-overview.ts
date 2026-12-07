@@ -8,6 +8,7 @@ import {
   type GraphTone,
   type MemoryGraphLayout,
 } from './memory-graph-model'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 const CELL_MIN_PX = 24
 const READABLE_TERRITORY_PX = 144
@@ -217,7 +218,7 @@ export function AtlasTerritory({ cluster, shape, selected, overview, overviewWid
       tabIndex=${overview ? tabIndex : undefined}
       aria-label=${overview ? `${label}, ${subtitle}` : undefined}
       onClick=${overview ? () => onEnter(cluster) : undefined}
-      onKeyDown=${overview ? (event: KeyboardEvent) => {
+      onKeyDown=${overview ? (event: ReactKeyboardEvent) => {
         if (event.key !== 'Enter' && event.key !== ' ') return
         event.preventDefault()
         event.stopPropagation()

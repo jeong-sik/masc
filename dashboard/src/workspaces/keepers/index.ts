@@ -11,7 +11,16 @@
  */
 
 import { html } from '../../lib/html'
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import { computed, useSignal, type ReadonlySignal } from '@preact/signals-react'
 import {
   authSession,
@@ -400,7 +409,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       ? roster.reason ?? 'Keeper 목록을 조회할 수 없습니다.'
       : roster.kind === 'value' ? roster.refreshError?.message : undefined
 
-  const retryDetailRoster = (event: MouseEvent) => {
+  const retryDetailRoster = (event: ReactMouseEvent) => {
     const button = event.currentTarget
     if (button instanceof HTMLElement && document.activeElement === button) {
       button.closest<HTMLElement>('.kp-stage')?.focus({ preventScroll: true })

@@ -9,6 +9,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent as ReactFocusEvent,
+  type WheelEvent as ReactWheelEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import type { GraphEdgePath, GraphNodeBox } from './memory-graph-model'
 
@@ -44,7 +47,7 @@ export function GraphPageControls({ label, count, page, pageSize, onPage }: {
   return html`
     <nav className="mg-tree-pages" aria-label=${label}
       onFocus=${() => setHasFocus(true)}
-      onBlur=${(event: FocusEvent) => {
+      onBlur=${(event: ReactFocusEvent) => {
         const next = event.relatedTarget
         setHasFocus(next instanceof Node && (event.currentTarget as HTMLElement).contains(next))
       }}>
@@ -132,17 +135,17 @@ export function OffscreenMemoryRelations({ currentId, edges, visibleEdges, nodes
   }, [open])
   return html`
     <div className="mg-atlas-offscreen" ref=${layerRef}
-      onWheel=${(event: WheelEvent) => event.stopPropagation()}
-      onFocus=${(event: FocusEvent) => {
+      onWheel=${(event: ReactWheelEvent) => event.stopPropagation()}
+      onFocus=${(event: ReactFocusEvent) => {
         if (event.target instanceof HTMLElement) focusedControl.current = event.target
       }}
-      onBlur=${(event: FocusEvent) => {
+      onBlur=${(event: ReactFocusEvent) => {
         if (event.relatedTarget instanceof Node && !layerRef.current?.contains(event.relatedTarget)) {
           focusedControl.current = null
           setOpen(false)
         }
       }}
-      onKeyDown=${(event: KeyboardEvent) => {
+      onKeyDown=${(event: ReactKeyboardEvent) => {
         if (!open || event.key !== 'Escape') return
         event.preventDefault()
         event.stopPropagation()

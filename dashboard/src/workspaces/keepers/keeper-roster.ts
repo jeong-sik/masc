@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type SyntheticEvent,
 } from 'react'
 import { isWaitingUnavailable } from './turn-context'
 import { KeeperTurnElapsed } from './turn-elapsed'
@@ -185,7 +186,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
           placeholder="Keeper, 회사, 런타임 검색…"
           aria-label="Keeper 검색"
           value=${query}
-          onInput=${(e: Event) => setQuery((e.currentTarget as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
         />
 
         <div className="kp-modes" role="group" aria-label="로스터 정렬 모드">

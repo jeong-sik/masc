@@ -30,7 +30,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
 import { apiGet, apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type Observed } from '../../core'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
@@ -179,10 +179,10 @@ export function PromptsTab(_props: WorkspaceViewProps) {
           aria-label="프롬프트 검색"
           placeholder="키 / 설명 검색…"
           value=${search}
-          onInput=${(e: Event) => setSearch((e.currentTarget as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setSearch((e.currentTarget as HTMLInputElement).value)}
           style=${{ ...fieldStyle, flex: '1 1 12rem', minWidth: 0 }}
         />
-        <select aria-label="카테고리" value=${category} onChange=${(e: Event) => setCategory((e.currentTarget as HTMLSelectElement).value)} style=${fieldStyle}>
+        <select aria-label="카테고리" value=${category} onChange=${(e: SyntheticEvent) => setCategory((e.currentTarget as HTMLSelectElement).value)} style=${fieldStyle}>
           <option value="">모든 카테고리</option>
           ${categories.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
         </select>

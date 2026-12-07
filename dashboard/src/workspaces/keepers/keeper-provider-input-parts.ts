@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import type { ProviderInputMessageOrigin, ProviderInputPart, ProviderInputSnapshot, ReplyProviderInputPart } from '../../api/dashboard-provider-input'
 import { fetchKeeperProviderInputPartApi, fetchKeeperReplyEvidencePartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
@@ -33,7 +33,7 @@ function RawSystemContext({ state, onRead }: { readonly state: PartText | undefi
   const [open, setOpen] = useState(false)
   return html`
     <div className="kpt-input-readable">
-      <details className="kpt-input-original" onToggle=${(event: Event) => {
+      <details className="kpt-input-original" onToggle=${(event: SyntheticEvent) => {
         const isOpen = (event.currentTarget as HTMLDetailsElement).open
         setOpen(isOpen)
         if (isOpen) onRead()
@@ -187,7 +187,7 @@ export function KeeperProviderInputParts({
             <details
               data-testid="keeper-prompt-part"
               data-provider-part-index=${showReplyEvidence ? part.index : undefined}
-              onToggle=${(event: Event) => {
+              onToggle=${(event: SyntheticEvent) => {
                 const open = (event.currentTarget as HTMLDetailsElement).open
                 if (capturedReply) {
                   setOpenPartIndices((current) => {

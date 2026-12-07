@@ -12,7 +12,18 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import './wiki-editor.css'
 import { MarkdownContent, type LinkRewrite } from '../../components/common/markdown-renderer'
 import {
@@ -463,13 +474,13 @@ export function WikiTab(props: WorkspaceViewProps) {
 
   const dropUploadAvailable = canUploadAttachments && editorViewMode !== 'preview' && !saving
 
-  const handleBlockedDragOver = useCallback((e: DragEvent) => {
+  const handleBlockedDragOver = useCallback((e: ReactDragEvent) => {
     if (!dataTransferHasFiles(e.dataTransfer)) return
     e.preventDefault()
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
   }, [])
 
-  const handleBlockedDrop = useCallback((e: DragEvent) => {
+  const handleBlockedDrop = useCallback((e: ReactDragEvent) => {
     if (!dataTransferHasFiles(e.dataTransfer)) return
     e.preventDefault()
     e.stopPropagation()
@@ -989,7 +1000,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     <div className="kn-pane-col">
       <div className="kn-pane-head kn-wiki-head">
         <select className="ap-select" aria-label="Wiki 보기" value=${leftView}
-          onChange=${(event: Event) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
+          onChange=${(event: SyntheticEvent) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
           <option value="pages">Pages (${pageCount})</option>
           ${canReadDiagnostics && html`<option value="lint">Lint (${wikiIndex?.lint.total_findings ?? (loading ? '…' : '—')})</option>`}
           ${canReadDiagnostics && html`<option value="log">Log</option>`}
@@ -1004,7 +1015,7 @@ export function WikiTab(props: WorkspaceViewProps) {
         <div className="kn-filter-bar kn-wiki-filter-bar">
           <form
             className="kn-search-row"
-            onSubmit=${(e: Event) => {
+            onSubmit=${(e: SyntheticEvent) => {
               e.preventDefault()
               void runSearch(searchQuery)
             }}
@@ -1014,7 +1025,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               className="kn-input kn-search-input"
               placeholder="Wiki 전문 검색…"
               value=${searchQuery}
-              onInput=${(e: Event) => {
+              onInput=${(e: SyntheticEvent) => {
                 const val = (e.target as HTMLInputElement).value
                 setSearchQuery(val)
                 if (!val.trim()) setSearchResult(null)
@@ -1032,7 +1043,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               <select
                 className="ap-select"
                 value=${sourceFilter}
-                onChange=${(e: Event) => setSourceFilter((e.target as HTMLSelectElement).value)}
+                onChange=${(e: SyntheticEvent) => setSourceFilter((e.target as HTMLSelectElement).value)}
                 aria-label="출처 필터"
               >
                 <option value="">전체 출처</option>
@@ -1041,7 +1052,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               <select
                 className="ap-select"
                 value=${sort}
-                onChange=${(e: Event) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
+                onChange=${(e: SyntheticEvent) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
                 aria-label="페이지 정렬"
               >
                 <option value="updated">최근 수정순</option>
@@ -1050,7 +1061,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               </select>
               ${(tags.length > 0 || tagFilter) && html`
                 <select className="ap-select" aria-label="태그 필터" data-testid="wiki-tag-filter" value=${tagFilter}
-                  onChange=${(event: Event) => setTagFilter((event.currentTarget as HTMLSelectElement).value)}>
+                  onChange=${(event: SyntheticEvent) => setTagFilter((event.currentTarget as HTMLSelectElement).value)}>
                   <option value="">전체 태그 (${tags.length})</option>
                   ${tagFilter && !tags.some(t => t.tag === tagFilter) && html`<option value=${tagFilter}>#${tagFilter}</option>`}
                   ${tags.map(t => html`<option key=${t.tag} value=${t.tag}>#${t.tag} (${t.count})</option>`)}
@@ -1241,7 +1252,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   // entry being left may name no page or another page. A plain click first
   // makes that entry name the page on screen, then pushes the linked page, so
   // Back returns to the page the link was followed from.
-  const openBodyPageLink = (event: MouseEvent) => {
+  const openBodyPageLink = (event: ReactMouseEvent) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null
     const slug = anchor ? bodyPageLinks.slugByHref.get(anchor.getAttribute('href') ?? '') : undefined
@@ -1354,7 +1365,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 className="kn-input mono"
                 disabled=${!creatingNew}
                 value=${editSlug}
-                onInput=${(e: Event) => updateActiveDraft({ slug: (e.target as HTMLInputElement).value })}
+                onInput=${(e: SyntheticEvent) => updateActiveDraft({ slug: (e.target as HTMLInputElement).value })}
                 placeholder="예: architecture-notes"
               />
             </div>
@@ -1364,7 +1375,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 id="wiki-title"
                 className="kn-input"
                 value=${editTitle}
-                onInput=${(e: Event) => updateActiveDraft({ title: (e.target as HTMLInputElement).value })}
+                onInput=${(e: SyntheticEvent) => updateActiveDraft({ title: (e.target as HTMLInputElement).value })}
               />
             </div>
             <div className="kn-field">
@@ -1373,7 +1384,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 id="wiki-source"
                 className="kn-select"
                 value=${editSource}
-                onChange=${(e: Event) => updateActiveDraft({ source: (e.target as HTMLSelectElement).value as WikiSource })}
+                onChange=${(e: SyntheticEvent) => updateActiveDraft({ source: (e.target as HTMLSelectElement).value as WikiSource })}
               >
                 ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
               </select>
@@ -1385,7 +1396,7 @@ export function WikiTab(props: WorkspaceViewProps) {
             className="kn-input"
             placeholder="요약 (summary)"
             value=${editSummary}
-            onInput=${(e: Event) => updateActiveDraft({ summary: (e.target as HTMLInputElement).value })}
+            onInput=${(e: SyntheticEvent) => updateActiveDraft({ summary: (e.target as HTMLInputElement).value })}
             aria-label="페이지 요약"
           />
           <div className="kn-grid-2">
@@ -1394,7 +1405,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               className="kn-input"
               placeholder="태그 (쉼표 구분)"
               value=${editTags}
-              onInput=${(e: Event) => updateActiveDraft({ tags: (e.target as HTMLInputElement).value })}
+              onInput=${(e: SyntheticEvent) => updateActiveDraft({ tags: (e.target as HTMLInputElement).value })}
               aria-label="태그"
             />
             <input
@@ -1402,7 +1413,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               className="kn-input"
               placeholder="변경 메모 (commit note)"
               value=${editNote}
-              onInput=${(e: Event) => updateActiveDraft({ note: (e.target as HTMLInputElement).value })}
+              onInput=${(e: SyntheticEvent) => updateActiveDraft({ note: (e.target as HTMLInputElement).value })}
               aria-label="변경 메모"
             />
           </div>
@@ -1546,7 +1557,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                   ref=${mediaComposer.textareaRef}
                   className="kn-textarea kn-textarea--editor"
                   value=${editBody}
-                  onInput=${(e: Event) => {
+                  onInput=${(e: SyntheticEvent) => {
                     const target = e.target as HTMLTextAreaElement
                     mediaComposer.syncSelection()
                     updateActiveDraft({ body: target.value })
@@ -1569,7 +1580,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                   onSelect=${mediaComposer.syncSelection}
                   onKeyUp=${mediaComposer.syncSelection}
                   onClick=${mediaComposer.syncSelection}
-                  onKeyDown=${(e: KeyboardEvent) => {
+                  onKeyDown=${(e: ReactKeyboardEvent) => {
                     if (e.isComposing || e.keyCode === 229) return
                     if (slashMenuOpen) {
                       const matches = filterSlashCommands(slashQuery)

@@ -18,7 +18,16 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import '../knowledge/wiki-editor.css'
 import './schedule.css'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -709,7 +718,7 @@ export function TasksTab(props: TasksTabProps) {
     void loadTaskSources('manual')
   }
 
-  const handleCreateTask = async (e: Event) => {
+  const handleCreateTask = async (e: SyntheticEvent) => {
     e.preventDefault()
     if (!canWriteWorkspaceContent(authSession.peek())) return
     if (taskDescMedia.uploading) {
@@ -995,7 +1004,7 @@ export function TasksTab(props: TasksTabProps) {
             data-testid="tasks-status-filter"
             aria-label="태스크 상태 필터"
             value=${chip}
-            onChange=${(event: Event) => setChip((event.currentTarget as HTMLSelectElement).value as TaskFilterChip)}
+            onChange=${(event: SyntheticEvent) => setChip((event.currentTarget as HTMLSelectElement).value as TaskFilterChip)}
           >
             ${chipItems.map(item => html`
               <option key=${item.id} value=${item.id}>${item.label} (${item.count})</option>
@@ -1025,7 +1034,7 @@ export function TasksTab(props: TasksTabProps) {
                   className="wk-select wk-schedule-keeper"
                   aria-label="예약 대상 Keeper"
                   value=${scheduleKeeper}
-                  onChange=${(e: Event) => setScheduleScope({
+                  onChange=${(e: SyntheticEvent) => setScheduleScope({
                     ...scope, keeper: (e.currentTarget as HTMLSelectElement).value, cursors: [null],
                   })}
                 >
@@ -1039,7 +1048,7 @@ export function TasksTab(props: TasksTabProps) {
                   className="wk-input wk-filter-search"
                   placeholder="태스크 제목, ID, 담당 Keeper, Goal ID 검색…"
                   value=${query}
-                  onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
+                  onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
                   aria-label="태스크 검색"
                 />
               `}
@@ -1051,7 +1060,7 @@ export function TasksTab(props: TasksTabProps) {
           <div className="wk-section-title">새 태스크 추가</div>
           <div className="wk-field">
             <label htmlFor="new-task-title">제목</label>
-            <input id="new-task-title" className="wk-input" required value=${newTaskTitle} onInput=${(e: Event) => setNewTaskTitle((e.target as HTMLInputElement).value)} />
+            <input id="new-task-title" className="wk-input" required value=${newTaskTitle} onInput=${(e: SyntheticEvent) => setNewTaskTitle((e.target as HTMLInputElement).value)} />
           </div>
           <div className="wk-field">
             <label htmlFor="new-task-desc">설명</label>
@@ -1069,7 +1078,7 @@ export function TasksTab(props: TasksTabProps) {
                 ref=${taskDescMedia.textareaRef}
                 className="wk-textarea"
                 value=${newTaskDesc}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   taskDescMedia.syncSelection()
                   setNewTaskDesc((e.target as HTMLTextAreaElement).value)
                 }}
@@ -1077,7 +1086,7 @@ export function TasksTab(props: TasksTabProps) {
                 onSelect=${taskDescMedia.syncSelection}
                 onKeyUp=${taskDescMedia.syncSelection}
                 onClick=${taskDescMedia.syncSelection}
-                onKeyDown=${(e: KeyboardEvent) => {
+                onKeyDown=${(e: ReactKeyboardEvent) => {
                   if (e.isComposing || e.keyCode === 229) return
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && busyAction === null && !taskDescMedia.uploading) {
                     e.preventDefault()
@@ -1102,11 +1111,11 @@ export function TasksTab(props: TasksTabProps) {
           <div className="wk-form-grid">
             <div className="wk-field">
               <label htmlFor="new-task-pri">우선순위</label>
-              <input id="new-task-pri" type="number" min="1" max="5" className="wk-input tnum" value=${newTaskPriority} onInput=${(e: Event) => setNewTaskPriority(Number((e.target as HTMLInputElement).value))} />
+              <input id="new-task-pri" type="number" min="1" max="5" className="wk-input tnum" value=${newTaskPriority} onInput=${(e: SyntheticEvent) => setNewTaskPriority(Number((e.target as HTMLInputElement).value))} />
             </div>
             <div className="wk-field">
               <label htmlFor="new-task-goal">연결 Goal (선택 — 미지정 시 독립 태스크)</label>
-              <select id="new-task-goal" className="wk-select" value=${newTaskGoalId} onChange=${(e: Event) => setNewTaskGoalId((e.target as HTMLSelectElement).value)}>
+              <select id="new-task-goal" className="wk-select" value=${newTaskGoalId} onChange=${(e: SyntheticEvent) => setNewTaskGoalId((e.target as HTMLSelectElement).value)}>
                 <option value="">(없음 — 독립 태스크)</option>
                 ${planning?.goals.map((g) => html`<option key=${g.id} value=${g.id}>${g.title} (${g.phase})</option>`)}
               </select>
@@ -1475,7 +1484,7 @@ export function TasksTab(props: TasksTabProps) {
                       className="wk-input wk-flex-input"
                       placeholder="취소 사유 (선택)"
                       value=${cancelReason}
-                      onInput=${(e: Event) => setCancelReason((e.target as HTMLInputElement).value)}
+                      onInput=${(e: SyntheticEvent) => setCancelReason((e.target as HTMLInputElement).value)}
                       aria-label="태스크 취소 사유"
                     />
                     <button type="button" className="wk-btn-warn" disabled=${busyAction !== null} onClick=${() => void handleCancelTask(selectedTask)}>
@@ -1576,7 +1585,7 @@ export function TasksTab(props: TasksTabProps) {
                               placeholder="반려 사유 (반려 시 필수)"
                               aria-label=${`${vr.requestId} 반려 사유`}
                               value=${verdictReasonByReq[vr.requestId] ?? ''}
-                              onInput=${(e: Event) => {
+                              onInput=${(e: SyntheticEvent) => {
                                 const val = (e.target as HTMLInputElement).value
                                 setVerdictReasonByReq((prev) => ({ ...prev, [vr.requestId]: val }))
                               }}
@@ -1659,7 +1668,7 @@ export function TasksTab(props: TasksTabProps) {
                         <select
                           className="wk-select wk-flex-input"
                           value=${linkGoalId}
-                          onChange=${(e: Event) => setLinkGoalId((e.target as HTMLSelectElement).value)}
+                          onChange=${(e: SyntheticEvent) => setLinkGoalId((e.target as HTMLSelectElement).value)}
                           aria-label="연결할 Goal 선택"
                         >
                           <option value="">Goal 선택…</option>

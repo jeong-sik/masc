@@ -1,5 +1,13 @@
 import { html } from '../../lib/html'
-import { useEffect, useId, useRef, useState } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type SubmitEvent as ReactSubmitEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   AttachmentComposer,
   hasFailedAttachments,
@@ -61,7 +69,7 @@ function MaterialPreview({ artifact, onNavigate }: {
           : html`<div className="wk-notice wk-notice--warn">자료를 불러오지 못했습니다.
               <button type="button" className="btn-ghost" onClick=${() => setAttempt(attempt + 1)}>다시 읽기</button>
             </div>`)}
-      <a href=${`#${route}`} onClick=${(event: MouseEvent) => {
+      <a href=${`#${route}`} onClick=${(event: ReactMouseEvent) => {
         if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
           event.preventDefault()
           onNavigate(route)
@@ -129,7 +137,7 @@ export function WorkMaterials({ target, onNavigate }: {
     refreshCatalog()
   }
 
-  async function save(event: SubmitEvent) {
+  async function save(event: ReactSubmitEvent) {
     event.preventDefault()
     if (!canPublish || submitting.current || !isEpochCurrent(epoch)) return
     const refs = readyAttachmentsOf(attachments)
@@ -214,10 +222,10 @@ export function WorkMaterials({ target, onNavigate }: {
       ${composing && writable && html`
         <form className="work-material-form" onSubmit=${save}>
           <label htmlFor=${titleId}>제목</label>
-          <input id=${titleId} value=${title} onInput=${(e: Event) => setTitle((e.target as HTMLInputElement).value)} disabled=${publication !== 'idle'} />
+          <input id=${titleId} value=${title} onInput=${(e: SyntheticEvent) => setTitle((e.target as HTMLInputElement).value)} disabled=${publication !== 'idle'} />
           <label htmlFor=${bodyId}>내용</label>
           <textarea id=${bodyId} value=${body} rows="3" placeholder="설명이나 링크를 넣을 수 있어요"
-            onInput=${(e: Event) => setBody((e.target as HTMLTextAreaElement).value)} disabled=${publication !== 'idle'} />
+            onInput=${(e: SyntheticEvent) => setBody((e.target as HTMLTextAreaElement).value)} disabled=${publication !== 'idle'} />
           <${AttachmentComposer} items=${attachments} onChange=${setAttachments} disabled=${publication !== 'idle'}
             triggerLabel="이미지·파일 첨부" onError=${setProblem} />
           ${problem && html`<div className="wk-notice wk-notice--warn" role="alert">${problem}</div>`}

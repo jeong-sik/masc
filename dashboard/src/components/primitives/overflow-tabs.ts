@@ -9,7 +9,15 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactNode, type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { tCommon } from '../../lib/copy'
 import { isImeComposing } from '../../lib/keyboard'
 
@@ -166,7 +174,7 @@ export function OverflowTabs<T extends string = string>(props: OverflowTabsProps
                 onClick=${() => {
                   if (!tab.disabled) onSelect(tab.id)
                 }}
-                onKeyDown=${(e: KeyboardEvent) => onTabKeyDown(e, idx)}
+                onKeyDown=${(e: ReactKeyboardEvent) => onTabKeyDown(e, idx)}
               >
                 ${tab.dirty && html`<span className="ap-otab-dirty" aria-hidden="true" />`}
                 <span>${tab.label}</span>

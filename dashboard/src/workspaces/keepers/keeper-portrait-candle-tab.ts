@@ -1,6 +1,14 @@
 /** Keeper-owned wardrobe. All try-ons are read-only portrait requests. */
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -288,7 +296,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
             <details>
               <summary>Keeper 채팅 요청 문구</summary>
               <textarea className="kp-input" aria-label="Keeper에게 보낼 문구" readOnly value=${requestText}
-                onFocus=${(e: FocusEvent) => (e.currentTarget as HTMLTextAreaElement).select()} />
+                onFocus=${(e: ReactFocusEvent) => (e.currentTarget as HTMLTextAreaElement).select()} />
             </details>
           `}
 
@@ -305,7 +313,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
           </div>
           ${!wallet && canReadItems && html`
             <label className="kp-field-row">장신구 미리보기
-              <select className="kp-input" value=${previewItemId ?? ''} onInput=${(e: Event) => {
+              <select className="kp-input" value=${previewItemId ?? ''} onInput=${(e: SyntheticEvent) => {
                 const id = (e.currentTarget as HTMLSelectElement).value
                 setPreviewItemId(PORTRAIT_SLOTS.flatMap(slot => EQUIPMENT_IDS[slot].slice(1)).find(item => item === id) ?? null)
               }}>
@@ -363,7 +371,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                 <div className="kp-card-head">
                   <h3>장신구 ${displayedCatalog.length}개</h3>
                   <select className="kp-input" aria-label="카탈로그 필터" value=${catalogFilter}
-                    onInput=${(e: Event) => {
+                    onInput=${(e: SyntheticEvent) => {
                       const slot = (e.currentTarget as HTMLSelectElement).value
                       setCatalogFilter(isPortraitSlot(slot) || slot === 'owned' || slot === 'affordable' ? slot : '')
                     }}>

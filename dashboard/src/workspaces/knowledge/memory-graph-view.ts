@@ -20,6 +20,11 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type FocusEvent as ReactFocusEvent,
+  type SyntheticEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { injectPeleThemeIntoSvg, isValidSvgDocument, resolvePeleThemeVars } from '../../components/common/rich-code-preview'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -475,13 +480,13 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
     }
   }
 
-  const endMermaidDrag = (e: PointerEvent) => {
+  const endMermaidDrag = (e: ReactPointerEvent) => {
     dragRef.current = null
     setDragging(false)
     try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId) } catch { /* ignore */ }
   }
 
-  const handlePanKeyDown = (event: KeyboardEvent) => {
+  const handlePanKeyDown = (event: ReactKeyboardEvent) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const { x, y } = panRef.current
     let next: { x: number; y: number }
@@ -550,14 +555,14 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
           aria-label="Mermaid 다이어그램"
           aria-description="방향키로 이동"
           onKeyDown=${handlePanKeyDown}
-          onPointerDown=${(e: PointerEvent) => {
+          onPointerDown=${(e: ReactPointerEvent) => {
             if (e.button !== 0) return
             cancelWheelRaf()
             setDragging(true)
             dragRef.current = { x: e.clientX, y: e.clientY, panX: panRef.current.x, panY: panRef.current.y }
             try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* ignore */ }
           }}
-          onPointerMove=${(e: PointerEvent) => {
+          onPointerMove=${(e: ReactPointerEvent) => {
             if (!dragRef.current) return
             const next = clampMermaidPan(
               {
@@ -1727,7 +1732,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     })
   }
 
-  const handlePointerDown = (e: PointerEvent) => {
+  const handlePointerDown = (e: ReactPointerEvent) => {
     if (e.button !== 0) return
     const point = { x: e.clientX, y: e.clientY }
     const touches = atlasTouchPoints
@@ -1754,7 +1759,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     startDrag(e.pointerId, point)
   }
 
-  const handlePointerMove = (e: PointerEvent) => {
+  const handlePointerMove = (e: ReactPointerEvent) => {
     if (atlasTouchPoints.has(e.pointerId)) {
       atlasTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY })
       const pinch = atlasPinch.current
@@ -1793,7 +1798,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     queueDragCamera({ zoom, pan: isAtlas ? nextPan : clampPanToLayout(nextPan, zoom, activeGraphLayout) })
   }
 
-  const handlePointerEnd = (e: PointerEvent) => {
+  const handlePointerEnd = (e: ReactPointerEvent) => {
     // Taking capture from the touched territory sends it a bubbling loss event.
     if (e.type === 'lostpointercapture' && e.target !== e.currentTarget) return
     const touches = atlasTouchPoints
@@ -1833,7 +1838,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current)
   }, [])
 
-  const handleCanvasKey = (event: KeyboardEvent) => {
+  const handleCanvasKey = (event: ReactKeyboardEvent) => {
     if (event.key === 'Escape' && selectedNodeId !== null) {
       event.preventDefault()
       selectNode(null)
@@ -1889,7 +1894,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     })
   }
 
-  const handleMinimapClick = (e: MouseEvent) => {
+  const handleMinimapClick = (e: ReactMouseEvent) => {
     if (minimapDraggedRef.current) {
       minimapDraggedRef.current = false
       return
@@ -1897,7 +1902,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     scrubMinimap(e.currentTarget as SVGSVGElement, e.clientX, e.clientY)
   }
 
-  const endMinimapDrag = (e: PointerEvent) => {
+  const endMinimapDrag = (e: ReactPointerEvent) => {
     minimapDraggingRef.current = false
     try { (e.currentTarget as SVGSVGElement).releasePointerCapture(e.pointerId) } catch { /* ignore */ }
   }
@@ -2088,10 +2093,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
       ${replacementRoute && html`
         <div
-          onFocus=${(event: FocusEvent) => {
+          onFocus=${(event: ReactFocusEvent) => {
             if (event.target instanceof HTMLElement) lastReplacementFocus.current = event.target
           }}
-          onBlur=${(event: FocusEvent) => {
+          onBlur=${(event: ReactFocusEvent) => {
             const target = lastReplacementFocus.current
             if (target !== event.target) return
             if (event.relatedTarget !== null) lastReplacementFocus.current = null
@@ -2156,12 +2161,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 placeholder="노드 찾기…"
                 aria-label="그래프 노드 찾기"
                 value=${nodeQuery}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const val = (e.currentTarget as HTMLInputElement).value
                   setNodeQuery(val)
                   setMatchCursor(null)
                 }}
-                onKeyDown=${(e: KeyboardEvent) => {
+                onKeyDown=${(e: ReactKeyboardEvent) => {
                   if (e.isComposing || e.keyCode === 229) return
                   if (e.key === 'Enter' && searchMatches.length > 0) {
                     e.preventDefault()
@@ -2206,7 +2211,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               <div className=${showAtlasIndex ? 'mg-stage-wrap mg-stage-wrap--index' : 'mg-stage-wrap'} ref=${attachStage}
                 onFocus=${keepFocusedAtlasSurface}>
                 ${showAtlasIndex ? html`
-                  <div className="mg-atlas-index-wrap" onKeyDown=${(event: KeyboardEvent) => {
+                  <div className="mg-atlas-index-wrap" onKeyDown=${(event: ReactKeyboardEvent) => {
                     if (atlasSurface !== 'index' || event.key !== 'Escape') return
                     event.preventDefault()
                     pendingAtlasFocus.current = 'toggle'
@@ -2234,10 +2239,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   onPointerUp=${handlePointerEnd}
                   onPointerCancel=${handlePointerEnd}
                   onLostPointerCapture=${handlePointerEnd}
-                  onPointerLeave=${(event: PointerEvent) => {
+                  onPointerLeave=${(event: ReactPointerEvent) => {
                     if (!atlasPinch.current && !dragOrigin.current?.moving) handlePointerEnd(event)
                   }}
-                  onClickCapture=${(event: MouseEvent) => {
+                  onClickCapture=${(event: ReactMouseEvent) => {
                     // Pointer capture can still produce a click when a gesture ends.
                     if (event.detail > 0 && draggedAtlasPointer.current) event.stopPropagation()
                   }}
@@ -2380,7 +2385,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           className=${`mg-node ${isSelected ? 'is-selected' : ''} ${isSearchMatch ? 'is-matched' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                           transform=${`translate(${node.x}, ${node.y})`}
                           onClick=${() => toggleNode(node)}
-                          onKeyDown=${(ev: KeyboardEvent) => {
+                          onKeyDown=${(ev: ReactKeyboardEvent) => {
                             if (ev.key === 'Enter' || ev.key === ' ') {
                               ev.preventDefault()
                               toggleNode(node)
@@ -2430,7 +2435,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   data-testid="mg-minimap"
                   aria-label="그래프 미니맵"
                   onClick=${handleMinimapClick}
-                  onPointerDown=${(e: PointerEvent) => {
+                  onPointerDown=${(e: ReactPointerEvent) => {
                     if (e.button !== 0) return
                     minimapDraggingRef.current = true
                     minimapDraggedRef.current = true
@@ -2438,7 +2443,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     try { svg.setPointerCapture(e.pointerId) } catch { /* ignore */ }
                     scrubMinimap(svg, e.clientX, e.clientY)
                   }}
-                  onPointerMove=${(e: PointerEvent) => {
+                  onPointerMove=${(e: ReactPointerEvent) => {
                     if (!minimapDraggingRef.current) return
                     scrubMinimap(e.currentTarget as SVGSVGElement, e.clientX, e.clientY)
                   }}

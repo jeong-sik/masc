@@ -22,6 +22,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -2940,7 +2943,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     props.onMutated()
   }
 
-  const handleComposerKeyDown = (e: KeyboardEvent) => {
+  const handleComposerKeyDown = (e: ReactKeyboardEvent) => {
     // Guard Korean/CJK IME composition & brief follow-up enqueue handshake
     if (e.isComposing || e.keyCode === 229) return
     if (e.key !== 'Enter') return
@@ -3461,7 +3464,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       result: displayResult ?? tb.result,
     })
 
-    const handleToggle = (e: Event) => {
+    const handleToggle = (e: SyntheticEvent) => {
       const el = e.currentTarget as HTMLDetailsElement
       // Ignore programmatic `open` attribute sync events (sync in happy-dom / async in browsers)
       // so switching `Tools: summary -> full` never triggers an unbounded fetch storm.
@@ -3552,7 +3555,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                   key=${rawKey}
                   className="kp-sub-details"
                   open=${isRawExpanded}
-                  onToggle=${(e: Event) => {
+                  onToggle=${(e: SyntheticEvent) => {
                     const nextOpen = (e.currentTarget as HTMLDetailsElement).open
                     if (nextOpen === renderedOpenRef.current.get(rawKey)) return
                     renderedOpenRef.current.set(rawKey, nextOpen)
@@ -3804,7 +3807,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                           <details
                             className="kp-collapsible-details"
                             open=${isGroupExpanded}
-                            onToggle=${(e: Event) => {
+                            onToggle=${(e: SyntheticEvent) => {
                               const nextOpen = (e.currentTarget as HTMLDetailsElement).open
                               if (nextOpen === renderedOpenRef.current.get(item.id)) return
                               renderedOpenRef.current.set(item.id, nextOpen)
@@ -3948,7 +3951,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                             ${discordOperator && msg.discordReplyOrigin && html`
                               <button type="button" className="btn-ghost"
                                 aria-expanded=${discordReplyId === msg.id ? 'true' : 'false'}
-                                onClick=${(event: MouseEvent) => {
+                                onClick=${(event: ReactMouseEvent) => {
                                   discordReplyTrigger.current = event.currentTarget as HTMLButtonElement
                                   setDiscordReplyId(id => id === msg.id ? null : msg.id)
                                 }}>
@@ -3975,7 +3978,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                                 className="kp-block-card kp-msg-thinking"
                                 data-testid="chat-thinking-card"
                                 open=${isThinkingOpen}
-                                onToggle=${(e: Event) => {
+                                onToggle=${(e: SyntheticEvent) => {
                                   const nextOpen = (e.currentTarget as HTMLDetailsElement).open
                                   if (nextOpen === renderedOpenRef.current.get(thinkingKey)) return
                                   renderedOpenRef.current.set(thinkingKey, nextOpen)
@@ -4004,7 +4007,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                                     className="kp-tool-subgroup"
                                     data-testid="chat-turn-tool-group"
                                     open=${isTurnGroupOpen}
-                                    onToggle=${(e: Event) => {
+                                    onToggle=${(e: SyntheticEvent) => {
                                       const nextOpen = (e.currentTarget as HTMLDetailsElement).open
                                       if (nextOpen === renderedOpenRef.current.get(turnGroupKey)) return
                                       renderedOpenRef.current.set(turnGroupKey, nextOpen)
@@ -4184,8 +4187,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 className="kp-input"
                 placeholder="임시 사이드 질문을 입력하세요…"
                 value=${btwInput}
-                onInput=${(e: Event) => setBtwInput((e.currentTarget as HTMLInputElement).value)}
-                onKeyDown=${(e: KeyboardEvent) => {
+                onInput=${(e: SyntheticEvent) => setBtwInput((e.currentTarget as HTMLInputElement).value)}
+                onKeyDown=${(e: ReactKeyboardEvent) => {
                   if (e.isComposing || e.keyCode === 229) return
                   if (e.key === 'Escape') {
                     e.preventDefault()
@@ -4266,7 +4269,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             placeholder=${`${keeper.name}에게 메시지 입력…`}
             aria-label="Keeper 채팅 입력"
             value=${draft}
-            onInput=${(e: Event) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
+            onInput=${(e: SyntheticEvent) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
             onKeyDown=${handleComposerKeyDown}
           />
 
@@ -4275,7 +4278,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             type="file"
             accept="audio/*"
             className="kp-hidden-input"
-            onChange=${(e: Event) => void handleVoiceFile(e)}
+            onChange=${(e: SyntheticEvent) => void handleVoiceFile(e)}
           />
 
           <div className="kp-composer-footer">

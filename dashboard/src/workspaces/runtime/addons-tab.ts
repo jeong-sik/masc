@@ -10,7 +10,14 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useId, useRef, useState } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import {
   apiGet,
   apiMutate,
@@ -923,7 +930,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         className="mono"
                         data-testid="addon-attach-binding"
                         value=${bindingText}
-                        onInput=${(e: Event) => setBindingText((e.target as HTMLTextAreaElement).value)}
+                        onInput=${(e: SyntheticEvent) => setBindingText((e.target as HTMLTextAreaElement).value)}
                         style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
                       />
                     </label>
@@ -937,7 +944,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       <input
                         type="text"
                         value=${attachRunId}
-                        onInput=${(e: Event) => setAttachRunId((e.target as HTMLInputElement).value)}
+                        onInput=${(e: SyntheticEvent) => setAttachRunId((e.target as HTMLInputElement).value)}
                         placeholder="run_id"
                         style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
@@ -1010,7 +1017,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 <button type="button" className="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
               `}
               ${selectedSource && html`
-                <button type="button" className="btn-ghost" onClick=${(event: MouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
+                <button type="button" className="btn-ghost" onClick=${(event: ReactMouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
               ${selectedAttached && html`<button type="button" className="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>`}
               ${selectedAttached && canAdminAddons && html`
@@ -1088,7 +1095,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         aria-labelledby=${promptId}
                         placeholder="응답 입력 (비우면 skipped)"
                         value=${askAnswersByKey[key] ?? ''}
-                        onInput=${(e: Event) => setAskAnswersByKey((prev) => ({ ...prev, [key]: (e.target as HTMLInputElement).value }))}
+                        onInput=${(e: SyntheticEvent) => setAskAnswersByKey((prev) => ({ ...prev, [key]: (e.target as HTMLInputElement).value }))}
                         style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
                     `}
@@ -1123,7 +1130,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             <div role="group" aria-label="출력 소스" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
               ${machineStreamSources.map((source) => html`
                 <button key=${source.id} type="button" className="btn-ghost" aria-pressed=${spectator === source}
-                  onClick=${(event: MouseEvent) => {
+                  onClick=${(event: ReactMouseEvent) => {
                     if (spectator === null) spectatorOpener.current = event.currentTarget as HTMLButtonElement
                     setSpectator(source)
                   }}>${source.label}</button>

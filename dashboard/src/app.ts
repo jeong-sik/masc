@@ -19,6 +19,8 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
+  type FocusEvent as ReactFocusEvent,
 } from 'react'
 import {
   authSession,
@@ -183,7 +185,7 @@ function SkipLink(): ReactElement {
     <a
       href="#main-content"
       className="sr-only"
-      onClick=${(event: MouseEvent) => {
+      onClick=${(event: ReactMouseEvent) => {
         const main = document.getElementById('main-content')
         if (!main) return
         event.preventDefault()
@@ -209,7 +211,7 @@ export function ShellToastHost(): ReactElement | null {
           onMouseEnter=${() => pauseShellToastTimer(toast.id, 'hover')}
           onMouseLeave=${() => resumeShellToastTimer(toast.id, 'hover')}
           onFocus=${() => pauseShellToastTimer(toast.id, 'focus')}
-          onBlur=${(event: FocusEvent) => {
+          onBlur=${(event: ReactFocusEvent) => {
             const host = event.currentTarget as HTMLElement | null
             const nextTarget = event.relatedTarget as Node | null
             if (host && nextTarget && host.contains(nextTarget)) return

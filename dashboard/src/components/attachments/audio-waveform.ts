@@ -6,7 +6,11 @@
  */
 
 import { html } from '../../lib/html'
-import type { RefObject } from 'react'
+import type {
+  RefObject,
+  MouseEvent as ReactMouseEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 
 // Cap PCM decode memory by both compressed file size and decoded duration.
 export const WAVEFORM_MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -121,12 +125,12 @@ export function AudioWaveform({
     audio.currentTime = Math.min(1, Math.max(0, ratio)) * safeDuration
   }
 
-  const onClick = (event: MouseEvent) => {
+  const onClick = (event: ReactMouseEvent) => {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     seekToRatio(rect.width > 0 ? (event.clientX - rect.left) / rect.width : Number.NaN)
   }
 
-  const onKeyDown = (event: KeyboardEvent) => {
+  const onKeyDown = (event: ReactKeyboardEvent) => {
     const audio = audioRef.current
     if (!audio || !seekable) return
     const jump = event.key === 'Home' ? 0 : event.key === 'End' ? safeDuration : null

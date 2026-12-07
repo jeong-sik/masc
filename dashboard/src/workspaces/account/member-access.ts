@@ -8,7 +8,7 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, useEffect, useRef, useState } from 'react'
+import { type ReactElement, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { apiGet, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import {
@@ -352,7 +352,7 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): Reac
       <form
         className="ap-form-row"
         data-testid="member-access-tool-form"
-        onSubmit=${(e: Event) => { e.preventDefault(); void askTool() }}
+        onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); void askTool() }}
       >
         <label className="ap-field ap-field--grow">
           <span>이 도구를 쓸 수 있나요?</span>
@@ -362,7 +362,7 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): Reac
             placeholder="masc_status"
             autoComplete="off"
             value=${toolName}
-            onInput=${(e: Event) => setToolName((e.currentTarget as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setToolName((e.currentTarget as HTMLInputElement).value)}
           />
         </label>
         <button type="submit" className="btn-ghost" disabled=${checking || toolName.trim() === ''}>확인</button>

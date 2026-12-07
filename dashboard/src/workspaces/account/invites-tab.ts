@@ -4,7 +4,14 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
@@ -127,13 +134,13 @@ export function InvitesTab(): ReactElement {
           </div>
         </header>
 
-        <form className="ap-form-row" onSubmit=${(e: Event) => { void handleIssue(e) }}>
+        <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleIssue(e) }}>
           <label className="ap-field">
             <span>Role</span>
             <select
               className="ap-input"
               value=${role}
-              onChange=${(e: Event) => setRole((e.currentTarget as HTMLSelectElement).value as InviteRole)}
+              onChange=${(e: SyntheticEvent) => setRole((e.currentTarget as HTMLSelectElement).value as InviteRole)}
             >
               <option value="member">Member (Worker)</option>
               <option value="admin">Admin</option>

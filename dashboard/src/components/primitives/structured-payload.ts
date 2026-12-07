@@ -11,7 +11,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { CodeToken } from '../common/code-highlighter'
 import { copyToClipboard } from '../common/copyable-code'
 import '../common/rich-code-preview.css'
@@ -406,7 +406,7 @@ function NodeCopyActions({
         data-testid="spv-copy-path"
         data-json-path=${path}
         title=${`경로 복사: ${path}`}
-        onClick=${(e: Event) => {
+        onClick=${(e: SyntheticEvent) => {
           e.stopPropagation()
           onCopyNode('path', path, path)
         }}
@@ -419,7 +419,7 @@ function NodeCopyActions({
         data-testid="spv-copy-value"
         data-json-path=${path}
         title="값 복사"
-        onClick=${(e: Event) => {
+        onClick=${(e: SyntheticEvent) => {
           e.stopPropagation()
           onCopyNode('value', serializeCopyValue(value, redacted, redactSecrets), path)
         }}
@@ -922,7 +922,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
             value=${searchQuery}
             placeholder="키 또는 값 필터링…"
             aria-label="JSON 키 또는 값 검색"
-            onInput=${(e: Event) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
           />
           ${searchQuery && html`
             <button

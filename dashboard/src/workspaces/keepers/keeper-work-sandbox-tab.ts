@@ -10,7 +10,16 @@
 import type { WorkspaceInspectPayload } from '../types'
 import { parseTaskStatus } from '../work/types'
 import { html } from '../../lib/html'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
@@ -251,7 +260,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
           className="ap-disclosure"
           data-testid="keeper-sandbox-terminal-disclosure"
           open=${isTerminalOpen}
-          onToggle=${(e: Event) => {
+          onToggle=${(e: SyntheticEvent) => {
             setTerminalOpen((e.currentTarget as HTMLDetailsElement).open)
           }}
         >
@@ -366,10 +375,10 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
           placeholder="다음 턴 시작 시 Keeper에게 전달할 운영자 지시를 작성하세요… (⌘↵ 저장)"
           readOnly=${adminLocked}
           value=${noteDraft}
-          onInput=${(e: Event) => {
+          onInput=${(e: SyntheticEvent) => {
             if (!adminLocked) setEditedNote((e.currentTarget as HTMLTextAreaElement).value)
           }}
-          onKeyDown=${(e: KeyboardEvent) => {
+          onKeyDown=${(e: ReactKeyboardEvent) => {
             if (adminLocked || e.isComposing || e.keyCode === 229) return
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !noteSaving) {
               e.preventDefault()
@@ -430,7 +439,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
               className="ap-disclosure"
               data-testid="keeper-tool-calls-disclosure"
               open=${isToolCallsOpen}
-              onToggle=${(e: Event) => {
+              onToggle=${(e: SyntheticEvent) => {
                 setToolCallsOpen((e.currentTarget as HTMLDetailsElement).open)
               }}
             >

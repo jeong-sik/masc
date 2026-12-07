@@ -10,7 +10,15 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import {
   createColumnHelper,
   createSortedRowModel,
@@ -328,12 +336,12 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                         data-index=${vi ? vi.index : undefined}
                         data-selected=${isSelected ? 'true' : undefined}
                         tabIndex=${props.onRowClick ? 0 : undefined}
-                        onClick=${props.onRowClick ? (event: MouseEvent) => {
+                        onClick=${props.onRowClick ? (event: ReactMouseEvent) => {
                           if (event.defaultPrevented) return
                           if (isInteractiveDescendant(event.target, event.currentTarget)) return
                           props.onRowClick!(row.original)
                         } : undefined}
-                        onKeyDown=${props.onRowClick ? (event: KeyboardEvent) => {
+                        onKeyDown=${props.onRowClick ? (event: ReactKeyboardEvent) => {
                           if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
                           if (event.key !== 'Enter' && event.key !== ' ') return
                           if (isInteractiveDescendant(event.target, event.currentTarget)) return

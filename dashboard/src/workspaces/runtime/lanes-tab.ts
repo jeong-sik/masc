@@ -14,7 +14,14 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import {
   apiGet,
   apiMutate,
@@ -845,7 +852,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     })
   }
 
-  const handlePreviewLaneEditor = async (ev: Event) => {
+  const handlePreviewLaneEditor = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!laneEditor || !rawConfig) return
     const updateMaxTokens = laneEditor.kind === 'exact_output'
@@ -886,7 +893,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     await previewProposedLaneToml(deleted.value, `삭제: ${id} (${kind})`)
   }
 
-  const handlePreviewMediaOverrides = async (ev: Event) => {
+  const handlePreviewMediaOverrides = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!rawConfig) return
     const updated = upsertRuntimeMediaOverridesInToml(rawConfig.sourceText, {
@@ -988,7 +995,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     })
   }
 
-  const handleSaveDefaultRoute = async (ev: Event) => {
+  const handleSaveDefaultRoute = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     const targetRoute = defaultRouteInput.trim()
     if (!targetRoute) return
@@ -996,7 +1003,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       `기본 라우트 ${targetRoute}를 runtime.toml에 저장했어요.`)
   }
 
-  const handleSaveApiConcurrency = async (event: Event) => {
+  const handleSaveApiConcurrency = async (event: SyntheticEvent) => {
     event.preventDefault()
     const draft = concurrencyDraft
     if (!draft || !isCurrentLaneSource(draft.source)) return
@@ -1015,7 +1022,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     })
   }
 
-  const handleSaveAssignment = async (ev: Event) => {
+  const handleSaveAssignment = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     const targetKeeper = assignKeeper.trim()
     if (!targetKeeper) return
@@ -1137,7 +1144,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     })
   }
 
-  const handleLaunchFusion = async (ev: Event) => {
+  const handleLaunchFusion = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!canAccessMemberWorkspace(authSession.peek())) return
     if (!fusionKeeper.trim() || !fusionPrompt.trim()) return
@@ -1421,7 +1428,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         list="lane-routing-target-candidates"
                         aria-label="기본 라우트 ID"
                         value=${defaultRouteInput}
-                        onInput=${(e: Event) => setDefaultRouteInput((e.target as HTMLInputElement).value)}
+                        onInput=${(e: SyntheticEvent) => setDefaultRouteInput((e.target as HTMLInputElement).value)}
                         placeholder="lane 또는 runtime ID"
                         style=${{ flex: 1, minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
@@ -1437,7 +1444,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         <select aria-label="동시 실행 한도를 변경할 API 런타임"
                           value=${concurrencyDraft?.runtimeId ?? ''}
                           disabled=${!rawConfig || busy !== null}
-                          onInput=${(event: Event) => {
+                          onInput=${(event: SyntheticEvent) => {
                             const runtimeId = (event.target as HTMLSelectElement).value
                             const limit = runtimeById.get(runtimeId)?.api_max_concurrent
                             setConcurrencyDraft(rawConfig && limit != null
@@ -1457,7 +1464,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         <input type="number" min="1" step="1" required aria-label="동시 실행 한도"
                           disabled=${!concurrencyDraft || busy !== null}
                           value=${concurrencyDraft?.value ?? ''}
-                          onInput=${(event: Event) => {
+                          onInput=${(event: SyntheticEvent) => {
                             const value = (event.target as HTMLInputElement).value
                             setConcurrencyDraft(draft => draft ? { ...draft, value } : null)
                           }} />
@@ -1478,7 +1485,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         type="text"
                         aria-label="Keeper 이름"
                         value=${assignKeeper}
-                        onInput=${(e: Event) => setAssignKeeper((e.target as HTMLInputElement).value)}
+                        onInput=${(e: SyntheticEvent) => setAssignKeeper((e.target as HTMLInputElement).value)}
                         placeholder="keeper"
                         style=${{ flex: '1 1 120px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
@@ -1487,7 +1494,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         list="lane-routing-target-candidates"
                         aria-label="할당할 Runtime 또는 Lane ID"
                         value=${assignRuntime}
-                        onInput=${(e: Event) => setAssignRuntime((e.target as HTMLInputElement).value)}
+                        onInput=${(e: SyntheticEvent) => setAssignRuntime((e.target as HTMLInputElement).value)}
                         placeholder="runtime 또는 lane ID (비우면 기본값)"
                         style=${{ flex: '1 1 140px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
@@ -1513,7 +1520,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         list="lane-runtime-candidates"
                         aria-label="Vision Reader 오버라이드"
                         value=${mediaVisionReaderInput}
-                        onInput=${(e: Event) => {
+                        onInput=${(e: SyntheticEvent) => {
                           mediaInputsDirty.current = true
                           setMediaVisionReaderInput((e.target as HTMLInputElement).value)
                         }}
@@ -1526,7 +1533,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         list="lane-runtime-candidates"
                         aria-label="Image Generator 오버라이드"
                         value=${mediaImageGenInput}
-                        onInput=${(e: Event) => {
+                        onInput=${(e: SyntheticEvent) => {
                           mediaInputsDirty.current = true
                           setMediaImageGenInput((e.target as HTMLInputElement).value)
                         }}
@@ -1703,7 +1710,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                             aria-label="레인 종류"
                             disabled=${laneEditor.mode === 'edit'}
                             value=${laneEditor.kind}
-                            onChange=${(e: Event) => {
+                            onChange=${(e: SyntheticEvent) => {
                               const kind = (e.target as HTMLSelectElement).value as EditableLaneKind
                               setLaneEditor((cur) => (cur ? { ...cur, kind } : null))
                               discardLanePreview()
@@ -1724,7 +1731,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                             disabled=${laneEditor.mode === 'edit'}
                             placeholder="예: coding-fast"
                             value=${laneEditor.id}
-                            onInput=${(e: Event) => {
+                            onInput=${(e: SyntheticEvent) => {
                               const id = (e.target as HTMLInputElement).value
                               setLaneEditor((cur) => (cur ? { ...cur, id } : null))
                               discardLanePreview()
@@ -1741,7 +1748,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                               type="number"
                               aria-label="max_output_tokens"
                               value=${laneEditor.maxOutputTokens}
-                              onInput=${(e: Event) => {
+                              onInput=${(e: SyntheticEvent) => {
                                 const maxOutputTokens = (e.target as HTMLInputElement).value
                                 setLaneEditor((cur) => (cur ? { ...cur, maxOutputTokens, maxOutputTokensEdited: true } : null))
                                 discardLanePreview()
@@ -1811,11 +1818,11 @@ export function LanesTab(props: WorkspaceViewProps) {
                             aria-label="추가할 후보 Runtime ID"
                             placeholder="provider.model-id"
                             value=${laneEditor.newCandidate}
-                            onInput=${(e: Event) => {
+                            onInput=${(e: SyntheticEvent) => {
                               const newCandidate = (e.target as HTMLInputElement).value
                               setLaneEditor((cur) => (cur ? { ...cur, newCandidate } : null))
                             }}
-                            onKeyDown=${(e: KeyboardEvent) => {
+                            onKeyDown=${(e: ReactKeyboardEvent) => {
                               if (e.isComposing || e.keyCode === 229) return
                               if (e.key === 'Enter') {
                                 e.preventDefault()
@@ -2218,7 +2225,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                     type="text"
                     required
                     value=${fusionKeeper}
-                    onInput=${(e: Event) => setFusionKeeper((e.target as HTMLInputElement).value)}
+                    onInput=${(e: SyntheticEvent) => setFusionKeeper((e.target as HTMLInputElement).value)}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   />
                 </label>
@@ -2226,7 +2233,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   <span>토폴로지 (닫힌 합타입)</span>
                   <select
                     value=${fusionTopology}
-                    onChange=${(e: Event) => setFusionTopology((e.target as HTMLSelectElement).value as FusionTopology)}
+                    onChange=${(e: SyntheticEvent) => setFusionTopology((e.target as HTMLSelectElement).value as FusionTopology)}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   >
                     ${FUSION_TOPOLOGIES.map((t) => html`<option key=${t.value} value=${t.value}>${t.label}</option>`)}
@@ -2238,7 +2245,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                     type="text"
                     placeholder="기본 프리셋"
                     value=${fusionPreset}
-                    onInput=${(e: Event) => setFusionPreset((e.target as HTMLInputElement).value)}
+                    onInput=${(e: SyntheticEvent) => setFusionPreset((e.target as HTMLInputElement).value)}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   />
                 </label>
@@ -2249,7 +2256,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   rows=${3}
                   required
                   value=${fusionPrompt}
-                  onInput=${(e: Event) => setFusionPrompt((e.target as HTMLTextAreaElement).value)}
+                  onInput=${(e: SyntheticEvent) => setFusionPrompt((e.target as HTMLTextAreaElement).value)}
                   style=${{ padding: 'var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', resize: 'vertical' }}
                 />
               </label>
@@ -2258,7 +2265,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   <input
                     type="checkbox"
                     checked=${fusionWebTools}
-                    onChange=${(e: Event) => setFusionWebTools((e.target as HTMLInputElement).checked)}
+                    onChange=${(e: SyntheticEvent) => setFusionWebTools((e.target as HTMLInputElement).checked)}
                   />
                   <span>web_tools 허용</span>
                 </label>

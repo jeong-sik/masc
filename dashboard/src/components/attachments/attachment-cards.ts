@@ -19,7 +19,15 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import {
   downloadAttachment,
   fetchAttachmentBlob,
@@ -400,9 +408,9 @@ export function AudioAttachmentCard({
           controls
           src=${srcUrl}
           preload="metadata"
-          onLoadedMetadata=${(e: Event) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
-          onDurationChange=${(e: Event) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
-          onTimeUpdate=${(e: Event) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
+          onLoadedMetadata=${(e: SyntheticEvent) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
+          onDurationChange=${(e: SyntheticEvent) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
+          onTimeUpdate=${(e: SyntheticEvent) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
           onError=${() => {
             setSrcUrl((prev) => {
               revokeUrlSafe(prev)
@@ -554,7 +562,7 @@ export function VideoAttachmentCard({
                   preload="metadata"
                   src=${videoUrl}
                   poster=${posterUrl ?? undefined}
-                  onLoadedMetadata=${(e: Event) => {
+                  onLoadedMetadata=${(e: SyntheticEvent) => {
                     const el = e.currentTarget as HTMLVideoElement
                     if (el.videoWidth > 0 && el.videoHeight > 0) {
                       setNaturalDims({ w: el.videoWidth, h: el.videoHeight })

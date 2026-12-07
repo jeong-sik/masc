@@ -20,7 +20,15 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   DRAFT_EXPORT_FORMATS,
   applyDraftDelta,
@@ -222,7 +230,7 @@ export function SlashCommandMenu({ query, activeIndex, onSelect, onClose }: Slas
               aria-selected=${idx === activeIndex ? 'true' : 'false'}
               className=${`kn-slash-item${idx === activeIndex ? ' kn-slash-item--active' : ''}`}
               data-testid=${`slash-cmd-${cmd.id}`}
-              onMouseDown=${(e: MouseEvent) => {
+              onMouseDown=${(e: ReactMouseEvent) => {
                 e.preventDefault()
                 onSelect(cmd)
               }}
@@ -1817,7 +1825,7 @@ export function ArtifactDraftEditor({
                             value=${value}
                             data-testid=${`draft-block-input-${block.id}`}
                             aria-label=${`${blockKindLabel(block.body)} 블록 편집`}
-                            onInput=${(e: Event) => {
+                            onInput=${(e: SyntheticEvent) => {
                               const next = (e.target as HTMLTextAreaElement).value
                               setDirtyTextByBlock((prev) => {
                                 const updated = {
@@ -1906,14 +1914,14 @@ export function ArtifactDraftEditor({
                 placeholder="인용할 원문 (quote)"
                 value=${commentQuote}
                 data-testid="new-comment-quote"
-                onInput=${(e: Event) => setCommentQuote((e.target as HTMLInputElement).value)}
+                onInput=${(e: SyntheticEvent) => setCommentQuote((e.target as HTMLInputElement).value)}
               />
               <textarea
                 className="kn-textarea"
                 placeholder="댓글 내용 (@keeper 이름으로 호출 가능)"
                 value=${commentBody}
                 data-testid="new-comment-body"
-                onInput=${(e: Event) => setCommentBody((e.target as HTMLTextAreaElement).value)}
+                onInput=${(e: SyntheticEvent) => setCommentBody((e.target as HTMLTextAreaElement).value)}
               />
               <input
                 type="text"
@@ -1921,7 +1929,7 @@ export function ArtifactDraftEditor({
                 placeholder="선택: 대체 텍스트 제안 (proposal)"
                 value=${commentProposal}
                 data-testid="new-comment-proposal"
-                onInput=${(e: Event) => setCommentProposal((e.target as HTMLInputElement).value)}
+                onInput=${(e: SyntheticEvent) => setCommentProposal((e.target as HTMLInputElement).value)}
               />
               <div className="kn-actions">
                 <button
@@ -2016,7 +2024,7 @@ export function ArtifactDraftEditor({
                           placeholder="답글 입력 (@keeper 가능)…"
                           data-testid=${`thread-reply-input-${thread.id}`}
                           value=${replyText}
-                          onInput=${(e: Event) => {
+                          onInput=${(e: SyntheticEvent) => {
                             const next = (e.target as HTMLInputElement).value
                             setReplyDraftByThread((prev) => ({ ...prev, [thread.id]: next }))
                           }}

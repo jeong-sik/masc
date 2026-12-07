@@ -11,7 +11,16 @@
  */
 
 import { html } from '../lib/html'
-import { Fragment, type ReactElement, useEffect, useRef, useState } from 'react'
+import {
+  Fragment,
+  type ReactElement,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   activeWorkspaceId,
   authSession,
@@ -527,7 +536,7 @@ export function TopBar(): ReactElement {
         onFocus=${() => {
           if (!tab.locked && canAccessMemberWorkspace(authSession.peek())) preloadWorkspaceSubroute(route.workspace, tab.id)
         }}
-        onClick=${(event: MouseEvent) => {
+        onClick=${(event: ReactMouseEvent) => {
           if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
           event.preventDefault()
           navigate(tab.path)
@@ -546,7 +555,7 @@ export function TopBar(): ReactElement {
       </a>
     `
   }
-  const onSubtabKeyDown = (event: KeyboardEvent) => focusNavigationControl(event, 'a[data-subtab]', 'horizontal')
+  const onSubtabKeyDown = (event: ReactKeyboardEvent) => focusNavigationControl(event, 'a[data-subtab]', 'horizontal')
 
   // Attached Lane Add-ons grouped by `ui_category` (#56660). Each entry is an
   // instance address, so the menu opens the Add-on directly instead of only
@@ -699,7 +708,7 @@ export function TopBar(): ReactElement {
                     data-subtab=${`addon:${entry.installationId}`}
                     data-addon-instance=${entry.instanceId ?? undefined}
                     title=${`${entry.title} — ${entry.instanceId ?? '미부착'}`}
-                    onClick=${(event: MouseEvent) => {
+                    onClick=${(event: ReactMouseEvent) => {
                       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
                       event.preventDefault()
                       navigate(path)
@@ -732,7 +741,7 @@ export function TopBar(): ReactElement {
                   className="ap-select"
                   aria-label="Keeper 상세 탭"
                   value=${subtabs.find(tab => tab.active)?.path ?? ''}
-                  onChange=${(event: Event) => navigate((event.currentTarget as HTMLSelectElement).value)}
+                  onChange=${(event: SyntheticEvent) => navigate((event.currentTarget as HTMLSelectElement).value)}
                 >
                   ${!subtabs.some(tab => tab.active) && html`<option value="" disabled>탭 선택</option>`}
                   ${subtabs.map(tab => html`<option key=${tab.id} value=${tab.path}>${tab.label}</option>`)}

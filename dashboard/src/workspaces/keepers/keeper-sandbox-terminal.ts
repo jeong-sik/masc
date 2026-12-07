@@ -10,7 +10,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import {
   authSession,
   currentSessionEpoch,
@@ -669,7 +669,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
     hostLogsAbortRef.current = null
   }, [])
 
-  const handleToggleHostLogs = useCallback((e: Event) => {
+  const handleToggleHostLogs = useCallback((e: SyntheticEvent) => {
     if (!canStreamSandbox) return
     const details = e.currentTarget as HTMLDetailsElement
     const open = details.open
@@ -795,7 +795,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
           placeholder="출력 필터…"
           value=${textFilter}
           data-testid="kst-text-filter"
-          onInput=${(e: Event) => setTextFilter((e.currentTarget as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setTextFilter((e.currentTarget as HTMLInputElement).value)}
         />
 
         <div className="kst-seg" role="group" aria-label="터미널 높이 프리셋">

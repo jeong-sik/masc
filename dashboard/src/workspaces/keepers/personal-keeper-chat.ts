@@ -13,7 +13,14 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
@@ -717,11 +724,11 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                 : '개인 Keeper에게 보낼 메시지를 입력하세요… (⌘↵ / Ctrl+Enter 전송)'}
             disabled=${busy || keeper.runtime_id === null || isViewingHistorical}
             value=${draft}
-            onInput=${(e: Event) => {
+            onInput=${(e: SyntheticEvent) => {
               setDraft((e.currentTarget as HTMLTextAreaElement).value)
               if (actionError) setActionError(null)
             }}
-            onKeyDown=${(e: KeyboardEvent) => {
+            onKeyDown=${(e: ReactKeyboardEvent) => {
               if (e.isComposing || e.keyCode === 229) return
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy && !isViewingHistorical) {
                 e.preventDefault()

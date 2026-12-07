@@ -1,5 +1,12 @@
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   downloadAttachment,
   type AttachmentRef,
@@ -249,7 +256,7 @@ export function WorkspaceChatImage({
             setDownloadError(null)
             setZoomed(true)
           }}
-          onKeyDown=${(e: KeyboardEvent) => {
+          onKeyDown=${(e: ReactKeyboardEvent) => {
             if (e.isComposing || e.keyCode === 229) return
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault()
@@ -262,7 +269,7 @@ export function WorkspaceChatImage({
             src=${current.src}
             alt=${displayName}
             className=${compact ? 'max-h-48 w-full rounded-[var(--r-1)] object-contain' : 'max-h-96 w-full rounded-[var(--r-1)] object-contain'}
-            onLoad=${(e: Event) => {
+            onLoad=${(e: SyntheticEvent) => {
               const img = e.currentTarget as HTMLImageElement
               if (img.naturalWidth > 0 && img.naturalHeight > 0) {
                 setNaturalDims({ width: img.naturalWidth, height: img.naturalHeight })

@@ -12,7 +12,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import type uPlot from 'uplot'
@@ -842,7 +842,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   }
 
   // Gate connector bind / unbind (D4: Admin-only host-affecting mutations)
-  const handleConnectorBind = async (ev: Event) => {
+  const handleConnectorBind = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (bindingRequest.current || !hasAdminToolsAccess() || !bindTarget || !canSubmitBind(bindTarget)) return
     const startEpoch = currentSessionEpoch()
@@ -932,7 +932,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       : startKeeperOAuthPopupFlow({ ...options, provider: providerRow.provider })
   }
 
-  const handleSaveOAuthClient = async (ev: Event) => {
+  const handleSaveOAuthClient = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!hasAdminToolsAccess() || !clientDrawer || !clientDrawer.clientId.trim()) return
     const target = selectedOAuthTarget.current
@@ -1071,7 +1071,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             aria-label="도구 검색"
             placeholder="도구 이름 / 설명 검색…"
             value=${search}
-            onInput=${(e: Event) => setSearch((e.target as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setSearch((e.target as HTMLInputElement).value)}
             style=${{ maxWidth: '320px', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
           />
           ${catalogFamilies.length > 0 && html`
@@ -1193,7 +1193,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                           rows=${14}
                           readOnly=${skillAccess !== 'read_write'}
                           value=${skillSource}
-                          onInput=${(e: Event) => setSkillSource((e.target as HTMLTextAreaElement).value)}
+                          onInput=${(e: SyntheticEvent) => setSkillSource((e.target as HTMLTextAreaElement).value)}
                           className="mono"
                           style=${{ width: '100%', padding: 'var(--sp-2)', fontSize: 'var(--fs-12)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
                         />
@@ -1265,7 +1265,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             </div>
           `}
           <form
-            onSubmit=${(e: Event) => {
+            onSubmit=${(e: SyntheticEvent) => {
               e.preventDefault()
               void loadKeeperOAuth(oauthKeeper)
             }}
@@ -1277,7 +1277,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                   <select
                     aria-label="OAuth 대상 Keeper"
                     value=${oauthKeeper}
-                    onChange=${(e: Event) => {
+                    onChange=${(e: SyntheticEvent) => {
                       const next = (e.target as HTMLSelectElement).value
                       selectOAuthKeeper(next)
                       void loadKeeperOAuth(next)
@@ -1293,7 +1293,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                     aria-label="OAuth 대상 Keeper"
                     placeholder="Keeper 이름 입력…"
                     value=${oauthKeeper}
-                    onInput=${(e: Event) => selectOAuthKeeper((e.target as HTMLInputElement).value)}
+                    onInput=${(e: SyntheticEvent) => selectOAuthKeeper((e.target as HTMLInputElement).value)}
                     style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                   />
                 `}
@@ -1377,7 +1377,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 placeholder="Client ID (필수)"
                 required
                 value=${clientDrawer.clientId}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const clientId = (e.target as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, clientId } : null))
                 }}
@@ -1389,7 +1389,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 aria-label="OAuth Client Secret"
                 placeholder="Client Secret (공개 PKCE 앱이면 비워두세요)"
                 value=${clientDrawer.clientSecret}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const clientSecret = (e.target as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, clientSecret } : null))
                 }}
@@ -1401,7 +1401,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 aria-label="OAuth Scopes"
                 placeholder="Scopes (선택, 공백 구분)"
                 value=${clientDrawer.scopes}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const scopes = (e.target as HTMLInputElement).value
                   setClientDrawer((cur) => (cur ? { ...cur, scopes } : null))
                 }}

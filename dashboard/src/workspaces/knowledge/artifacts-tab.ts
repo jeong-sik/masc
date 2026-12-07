@@ -10,7 +10,15 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import './wiki-editor.css'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -704,7 +712,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               placeholder="선택: 새 아티팩트 제목"
               value=${importTitle}
               data-testid="artifacts-import-title-input"
-              onInput=${(e: Event) => setImportTitle((e.target as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setImportTitle((e.target as HTMLInputElement).value)}
               aria-label="가져올 초안 제목"
             />
           </div>
@@ -715,7 +723,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               placeholder="첨부 ID (att_...)"
               value=${importAttachmentId}
               data-testid="artifacts-import-attachment-input"
-              onInput=${(e: Event) => setImportAttachmentId((e.target as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setImportAttachmentId((e.target as HTMLInputElement).value)}
               aria-label="가져올 첨부 ID"
             />
             <button
@@ -735,7 +743,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               tabIndex=${-1}
               aria-hidden="true"
               data-testid="artifacts-import-file-input"
-              onChange=${(e: Event) => void handleImportFileChange(e)}
+              onChange=${(e: SyntheticEvent) => void handleImportFileChange(e)}
             />
             <button
               type="button"
@@ -790,7 +798,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
           className="kn-input"
           placeholder="아티팩트 제목, 요약, ID 검색…"
           value=${query}
-          onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
           aria-label="아티팩트 검색"
         />
       </div>
@@ -1058,7 +1066,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 <select
                   className="kn-select"
                   value=${String(doc.artifact.revision)}
-                  onChange=${(e: Event) => setSelectedRevision((e.target as HTMLSelectElement).value)}
+                  onChange=${(e: SyntheticEvent) => setSelectedRevision((e.target as HTMLSelectElement).value)}
                   aria-label="리비전 선택"
                 >
                   ${doc.revisions.map((r) => html`

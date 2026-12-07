@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from './html'
 import { render } from '@testing-library/react'
-import { useState } from 'react'
+import { useState, type SyntheticEvent } from 'react'
 import { authSession, resetAuthStateForTests, wipeTransientSecrets } from '../core/auth'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { resourceCache } from '../core/resource-cache'
@@ -62,7 +62,7 @@ function TestComposer({
         ref=${media.textareaRef}
         data-testid="ta"
         value=${value}
-        onInput=${(e: Event) => {
+        onInput=${(e: SyntheticEvent) => {
           media.syncSelection()
           setValue((e.target as HTMLTextAreaElement).value)
         }}

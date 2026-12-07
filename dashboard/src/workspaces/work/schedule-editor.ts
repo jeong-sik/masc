@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useRef, useState } from 'react'
+import { useRef, useState, type SubmitEvent as ReactSubmitEvent, type SyntheticEvent } from 'react'
 import { DialogOverlay } from '../../components/common/dialog'
 import type { ScheduleRepeat, ScheduleRow } from './schedule-observation'
 import { isRecord } from './types'
@@ -131,7 +131,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
       ? '이 예약과 보존된 실행 기록을 삭제합니다.'
       : '현재 워크스페이스의 종료된 예약과 보존된 실행 기록을 정리합니다.'
 
-  const submit = (event: SubmitEvent) => {
+  const submit = (event: ReactSubmitEvent) => {
     event.preventDefault()
     if (busy || !(event.currentTarget instanceof HTMLFormElement)) return
     setValidation(null)
@@ -186,7 +186,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
           ${dialog.kind === 'edit' && html`
             <label className="wk-schedule-timing-toggle">
               <input type="checkbox" checked=${changeTiming} disabled=${initialRepeat === null}
-                onChange=${(e: Event) => setChangeTiming((e.currentTarget as HTMLInputElement).checked)} />
+                onChange=${(e: SyntheticEvent) => setChangeTiming((e.currentTarget as HTMLInputElement).checked)} />
               ${initialRepeat === null ? '저장된 반복 규칙을 읽지 못했습니다' : '시각과 반복 규칙 수정'}
             </label>
           `}
@@ -195,7 +195,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
               <div className="wk-field">
                 <label htmlFor="schedule-repeat">반복</label>
                 <select id="schedule-repeat" className="wk-select" value=${repeat}
-                  onChange=${(e: Event) => setRepeat((e.currentTarget as HTMLSelectElement).value as ScheduleRepeat['kind'])}>
+                  onChange=${(e: SyntheticEvent) => setRepeat((e.currentTarget as HTMLSelectElement).value as ScheduleRepeat['kind'])}>
                   <option value="one_shot">한 번</option>
                   ${!oneShotOnly && html`
                     <option value="daily">매일</option>

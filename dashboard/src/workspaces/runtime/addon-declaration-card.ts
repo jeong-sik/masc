@@ -14,7 +14,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -316,7 +316,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         `}
         <span className="rack-declaration-run-move">
           <input type="text" list=${runListId} value=${runTarget} placeholder="옮길 묶음 이름" aria-label="옮길 묶음" disabled=${busy}
-            onInput=${(event: Event) => setRunTarget((event.currentTarget as HTMLInputElement).value)} />
+            onInput=${(event: SyntheticEvent) => setRunTarget((event.currentTarget as HTMLInputElement).value)} />
           <datalist id=${runListId}>${props.run.known.map((run) => html`<option key=${run} value=${run}></option>`)}</datalist>
           <button type="button" className="btn-ghost" data-testid="addon-declaration-move" disabled=${busy || dirty || move === null}
             title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
@@ -348,7 +348,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       `}
       ${open && read !== null && html`
         <textarea className="rack-declaration-text mono" aria-label="선언 TOML" spellCheck=${false} rows=${rows} readOnly=${busy}
-          value=${draft} onInput=${(event: Event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
+          value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
         ${read.messages.map((message, idx) => html`<div key=${idx} className="rack-reason">${message}</div>`)}
         <div className="rack-declaration-foot">
           <span className="mono">${read.fileName} · ${read.sourceRevision.slice(0, REVISION_SHOWN)}</span>

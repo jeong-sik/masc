@@ -3,7 +3,15 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type FocusEvent as ReactFocusEvent,
+} from 'react'
 import {
   Virtualizer,
   defaultRangeExtractor,
@@ -293,7 +301,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     setFocusMove(null)
   })
 
-  const onRowKeyDown = (event: KeyboardEvent) => {
+  const onRowKeyDown = (event: ReactKeyboardEvent) => {
     const from = listRowButton(event.target, scrollRef.current)
     if (from === null) return
     const index = Number(from.parentElement?.dataset.index)
@@ -303,7 +311,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     if (next !== index) setFocusMove({ from, index: next, key: getItemKey(next) })
   }
 
-  const onRowFocusIn = (event: FocusEvent) => {
+  const onRowFocusIn = (event: ReactFocusEvent) => {
     const button = listRowButton(event.target, scrollRef.current)
     if (button === null) return
     const index = Number(button.parentElement?.dataset.index)

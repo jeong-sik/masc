@@ -1,5 +1,11 @@
 import { html } from '../../lib/html'
-import { useLayoutEffect, useRef, useState } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type SubmitEvent as ReactSubmitEvent,
+} from 'react'
 import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { providerInputPartLabel, type WireMessageRow } from './keeper-provider-input-parts'
 
@@ -80,7 +86,7 @@ export function KeeperReplyWireOrder({ rows, snapshot, omitted, target, selected
   }, [target, open, page])
   return html`
     <details className="kp-wire-order" ref=${details}
-      onToggle=${(event: Event) => {
+      onToggle=${(event: SyntheticEvent) => {
         const expanded = (event.currentTarget as HTMLDetailsElement).open
         setOpen(expanded)
         if (expanded && !target) summary.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
@@ -94,7 +100,7 @@ export function KeeperReplyWireOrder({ rows, snapshot, omitted, target, selected
           ${omitted > 0 && html`<p className="kp-wire-order-note">보관 메시지 ${omitted.toLocaleString('ko-KR')}개는 요청 메시지에서 생략됐습니다.</p>`}
           ${rows.length === 0 && html`<p className="kp-wire-order-note">요청 메시지가 0개로 기록됐습니다.</p>`}
           ${pages > 1 && html`
-            <form className="kp-wire-jump" onSubmit=${(event: SubmitEvent) => {
+            <form className="kp-wire-jump" onSubmit=${(event: ReactSubmitEvent) => {
               event.preventDefault()
               const number = rowField.current?.valueAsNumber
               if (number !== undefined && Number.isInteger(number) && number >= 1 && number <= rows.length) onOpenRow(number)

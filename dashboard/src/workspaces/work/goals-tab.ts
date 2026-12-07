@@ -10,7 +10,16 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { WorkMaterials } from './work-materials'
 import { copyToClipboard } from '../../components/common/copyable-code'
@@ -609,7 +618,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
     return () => confirmAbortRef.current?.abort()
   }, [selectedGoal?.id, selectedGoal?.phase, goalObservation, loadConfirmation, canAdminGoal])
 
-  const handleCreateGoal = async (e: Event) => {
+  const handleCreateGoal = async (e: SyntheticEvent) => {
     e.preventDefault()
     if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || creating) return
     setCreateError(null)
@@ -849,7 +858,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
             className="wk-input wk-filter-search"
             placeholder="목표 제목, ID, 측정 조건 검색…"
             value=${query}
-            onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
+            onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
             aria-label="목표 검색"
           />
         </div>
@@ -870,7 +879,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
               className="wk-input"
               required
               value=${title}
-              onInput=${(e: Event) => setTitle((e.target as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setTitle((e.target as HTMLInputElement).value)}
               placeholder="예: 대시보드 DOM 1,200 이하 달성"
             />
           </div>
@@ -881,7 +890,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                 id="goal-measure-kind"
                 className="wk-select"
                 value=${measureKind}
-                onChange=${(e: Event) => setMeasureKind((e.target as HTMLSelectElement).value as 'done_when' | 'count' | 'quantity')}
+                onChange=${(e: SyntheticEvent) => setMeasureKind((e.target as HTMLSelectElement).value as 'done_when' | 'count' | 'quantity')}
               >
                 <option value="done_when">완료 조건</option>
                 <option value="count">개수 달성</option>
@@ -897,7 +906,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                 max="5"
                 className="wk-input tnum"
                 value=${priority}
-                onInput=${(e: Event) => setPriority(Number((e.target as HTMLInputElement).value))}
+                onInput=${(e: SyntheticEvent) => setPriority(Number((e.target as HTMLInputElement).value))}
               />
             </div>
           </div>
@@ -909,7 +918,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                 id="goal-measure-cond"
                 className="wk-input"
                 value=${condition}
-                onInput=${(e: Event) => setCondition((e.target as HTMLInputElement).value)}
+                onInput=${(e: SyntheticEvent) => setCondition((e.target as HTMLInputElement).value)}
                 placeholder="참/거짓으로 판정 가능한 한 줄 조건"
               />
             </div>
@@ -918,11 +927,11 @@ export function GoalsTab(props: WorkspaceViewProps) {
             <div className="wk-form-grid">
               <div className="wk-field">
                 <label htmlFor="goal-measure-noun">단위 명사</label>
-                <input id="goal-measure-noun" className="wk-input" value=${noun} onInput=${(e: Event) => setNoun((e.target as HTMLInputElement).value)} placeholder="예: PR" />
+                <input id="goal-measure-noun" className="wk-input" value=${noun} onInput=${(e: SyntheticEvent) => setNoun((e.target as HTMLInputElement).value)} placeholder="예: PR" />
               </div>
               <div className="wk-field">
                 <label htmlFor="goal-measure-total">목표 개수</label>
-                <input id="goal-measure-total" type="number" min="1" className="wk-input tnum" value=${total} onInput=${(e: Event) => setTotal((e.target as HTMLInputElement).value)} />
+                <input id="goal-measure-total" type="number" min="1" className="wk-input tnum" value=${total} onInput=${(e: SyntheticEvent) => setTotal((e.target as HTMLInputElement).value)} />
               </div>
             </div>
           `}
@@ -930,18 +939,18 @@ export function GoalsTab(props: WorkspaceViewProps) {
             <div className="wk-form-grid">
               <div className="wk-field">
                 <label htmlFor="goal-measure-dir">방향</label>
-                <select id="goal-measure-dir" className="wk-select" value=${direction} onChange=${(e: Event) => setDirection((e.target as HTMLSelectElement).value as 'at_least' | 'at_most')}>
+                <select id="goal-measure-dir" className="wk-select" value=${direction} onChange=${(e: SyntheticEvent) => setDirection((e.target as HTMLSelectElement).value as 'at_least' | 'at_most')}>
                   <option value="at_least">이상 (≥)</option>
                   <option value="at_most">이하 (≤)</option>
                 </select>
               </div>
               <div className="wk-field">
                 <label htmlFor="goal-measure-target">목표 수치</label>
-                <input id="goal-measure-target" type="number" step="any" className="wk-input tnum" value=${target} onInput=${(e: Event) => setTarget((e.target as HTMLInputElement).value)} />
+                <input id="goal-measure-target" type="number" step="any" className="wk-input tnum" value=${target} onInput=${(e: SyntheticEvent) => setTarget((e.target as HTMLInputElement).value)} />
               </div>
               <div className="wk-field">
                 <label htmlFor="goal-measure-unit">단위</label>
-                <input id="goal-measure-unit" className="wk-input" value=${unit} onInput=${(e: Event) => setUnit((e.target as HTMLInputElement).value)} placeholder="예: ms, KB" />
+                <input id="goal-measure-unit" className="wk-input" value=${unit} onInput=${(e: SyntheticEvent) => setUnit((e.target as HTMLInputElement).value)} placeholder="예: ms, KB" />
               </div>
             </div>
           `}
@@ -952,8 +961,8 @@ export function GoalsTab(props: WorkspaceViewProps) {
               id="goal-procedure"
               className="wk-textarea"
               value=${procedure}
-              onInput=${(e: Event) => setProcedure((e.target as HTMLTextAreaElement).value)}
-              onKeyDown=${(e: KeyboardEvent) => {
+              onInput=${(e: SyntheticEvent) => setProcedure((e.target as HTMLTextAreaElement).value)}
+              onKeyDown=${(e: ReactKeyboardEvent) => {
                 if (e.isComposing || e.keyCode === 229) return
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !creating) {
                   e.preventDefault()
@@ -1157,7 +1166,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
               className="wk-input"
               placeholder="전환 사유/메모 (선택)"
               value=${transitionNote}
-              onInput=${(e: Event) => setTransitionNote((e.target as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setTransitionNote((e.target as HTMLInputElement).value)}
               aria-label="단계 전환 메모"
             />
             <div className="wk-actions">
@@ -1369,7 +1378,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                               className="wk-input"
                               placeholder="반려 사유 (reject 시 필수)"
                               value=${verdictReasonByReq[req.requestId] ?? ''}
-                              onInput=${(e: Event) => setVerdictReasonByReq((prev) => ({
+                              onInput=${(e: SyntheticEvent) => setVerdictReasonByReq((prev) => ({
                                 ...prev,
                                 [req.requestId]: (e.target as HTMLInputElement).value,
                               }))}

@@ -9,7 +9,17 @@
  * pre-validation, and synchronous `draftKey`/`disabled` abort fences.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+  type DragEvent as ReactDragEvent,
+  type ClipboardEvent as ReactClipboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import { uploadAttachment, type AttachmentRef } from '../api/attachments'
 import {
   DEFAULT_MAX_ATTACHMENT_BYTES,
@@ -92,12 +102,12 @@ export interface WorkspaceMediaComposerController {
   readonly insertSnippet: (snippet: string) => void
   readonly replaceRange: (start: number, end: number, replacement: string) => void
   readonly handleUploadFiles: (files: readonly File[]) => Promise<void>
-  readonly handlePaste: (event: ClipboardEvent) => void
-  readonly handleDragEnter: (event: DragEvent) => void
-  readonly handleDragOver: (event: DragEvent) => void
+  readonly handlePaste: (event: ReactClipboardEvent) => void
+  readonly handleDragEnter: (event: ReactDragEvent) => void
+  readonly handleDragOver: (event: ReactDragEvent) => void
   readonly handleDragLeave: () => void
-  readonly handleDrop: (event: DragEvent) => void
-  readonly handleFileInputChange: (event: Event) => void
+  readonly handleDrop: (event: ReactDragEvent) => void
+  readonly handleFileInputChange: (event: SyntheticEvent) => void
   readonly openFilePicker: () => void
   readonly cancelUpload: () => void
   readonly retryFailedUploads: () => Promise<void>

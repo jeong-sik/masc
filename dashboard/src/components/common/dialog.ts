@@ -1,6 +1,6 @@
 import { isDismissEscape } from '../../lib/keyboard'
 import { html } from '../../lib/html'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 
 interface DialogOverlayProps {
@@ -115,7 +115,7 @@ export function DialogOverlay({
       className=${overlayCls}
       data-dialog-overlay=""
       data-state=${state}
-      onClick=${(event: Event) => {
+      onClick=${(event: SyntheticEvent) => {
         if (event.target === event.currentTarget) {
           onClose()
         }

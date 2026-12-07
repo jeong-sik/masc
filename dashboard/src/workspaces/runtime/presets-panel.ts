@@ -28,7 +28,7 @@
 
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
 import { html } from '../../lib/html'
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState, type SyntheticEvent } from 'react'
 import { apiGet, apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
 import type { Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
@@ -223,14 +223,14 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
         <form
           data-testid="preset-save-form"
           style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}
-          onSubmit=${(e: Event) => { e.preventDefault(); if (nameOk) void save({ name: trimmed, description }, false) }}
+          onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); if (nameOk) void save({ name: trimmed, description }, false) }}
         >
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
             <input aria-label="새 프리셋 이름" placeholder="이름 (A-Z a-z 0-9 . _ -)" value=${name} disabled=${busy}
-              onInput=${(e: Event) => { setName((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
+              onInput=${(e: SyntheticEvent) => { setName((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
               style=${{ ...fieldStyle, minWidth: 0, flex: '1 1 8rem' }} />
             <input aria-label="새 프리셋 설명" placeholder="설명 (선택)" value=${description} disabled=${busy}
-              onInput=${(e: Event) => { setDescription((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
+              onInput=${(e: SyntheticEvent) => { setDescription((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
               style=${{ ...fieldStyle, minWidth: 0, flex: '2 1 12rem' }} />
             <button type="submit" className="btn-primary" data-testid="preset-save" disabled=${busy || !nameOk}>지금 상태 저장</button>
           </div>

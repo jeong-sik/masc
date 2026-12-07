@@ -9,7 +9,12 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactNode, type ReactElement, useRef } from 'react'
+import {
+  type ReactNode,
+  type ReactElement,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { isImeComposing } from '../../lib/keyboard'
 
 export interface SegmentedOption<T extends string> {
@@ -114,7 +119,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
             onClick=${() => {
               if (!opt.disabled && opt.value !== value) onChange(opt.value)
             }}
-            onKeyDown=${(e: KeyboardEvent) => onKeyDown(e, idx)}
+            onKeyDown=${(e: ReactKeyboardEvent) => onKeyDown(e, idx)}
           >
             ${opt.icon}
             <span>${opt.label}</span>

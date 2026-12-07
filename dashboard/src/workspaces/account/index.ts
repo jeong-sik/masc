@@ -10,7 +10,7 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, useEffect, useRef, useState } from 'react'
+import { type ReactElement, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
   authSession,
   bootstrapAuthSession,
@@ -153,7 +153,7 @@ function SignInGate({
           <form
             className="ap-form-row"
             data-testid="local-operator-login-form"
-            onSubmit=${(e: Event) => { void handleLocalLogin(e) }}
+            onSubmit=${(e: SyntheticEvent) => { void handleLocalLogin(e) }}
           >
             <label className="ap-field ap-field--grow">
               <span>Local operator key</span>
@@ -164,7 +164,7 @@ function SignInGate({
                 placeholder="Contents of .masc/auth/local-operator.key"
                 value=${operatorKey}
                 disabled=${submitting}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   setOperatorKey((e.currentTarget as HTMLInputElement).value)
                   if (loginError) setLoginError(null)
                 }}

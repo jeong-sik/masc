@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiGet, type ApiError } from '../../core/transport'
@@ -241,7 +241,7 @@ function DirectRequestPeerPicker({ pair, onChange, refreshVersion }: {
       ${([first, second] as const).map((value, index) => html`
         <label key=${index}>
           <span>${index === 0 ? '첫 번째 Keeper' : '두 번째 Keeper'}</span>
-          <select value=${value} onChange=${(event: Event) => {
+          <select value=${value} onChange=${(event: SyntheticEvent) => {
             const next = (event.currentTarget as HTMLSelectElement).value
             onChange(index === 0 ? [next, second] : [first, next])
           }}>

@@ -25,7 +25,15 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { tCommon } from '../../lib/copy'
 import { isEditableTarget, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { EmptyState } from '../common/feedback-state'
@@ -193,7 +201,7 @@ export function MasterDetail(props: MasterDetailProps) {
     if (shownPane === 'detail' && !awaitedIsThere) props.onReturnToList?.()
   }
 
-  const onMasterClick = (event: MouseEvent) => {
+  const onMasterClick = (event: ReactMouseEvent) => {
     if (!followsSelection) return
     if (!eventIn(event, OPENER_SELECTOR)) {
       useMasterWhileLinked()
@@ -213,7 +221,7 @@ export function MasterDetail(props: MasterDetailProps) {
     }
   }
 
-  const onMasterKeyDown = (event: KeyboardEvent) => {
+  const onMasterKeyDown = (event: ReactKeyboardEvent) => {
     // Let the row's native activation pick its target before releasing a link.
     if ((event.key === 'Enter' || event.key === ' ') && eventIn(event, OPENER_SELECTOR)) return
     useMasterWhileLinked()
@@ -226,7 +234,7 @@ export function MasterDetail(props: MasterDetailProps) {
     if (!master?.contains(document.activeElement)) master?.focus({ preventScroll: true })
   }
 
-  const onDetailKeyDown = (event: KeyboardEvent) => {
+  const onDetailKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key !== 'Escape' && followsSelection && awaited !== null) take('detail')
   }
 
@@ -253,7 +261,7 @@ export function MasterDetail(props: MasterDetailProps) {
   // Heard on the way down, before the control's own handler: a control of the
   // detail that selects another item finds the detail already the reader's,
   // and the list is not shown for the render in between.
-  const onDetailClick = (event: MouseEvent) => {
+  const onDetailClick = (event: ReactMouseEvent) => {
     if (!followsSelection) return
     if (eventIn(event, CLOSER_SELECTOR)) take('master')
     else if (awaited !== null) take('detail')

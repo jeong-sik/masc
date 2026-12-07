@@ -1,6 +1,6 @@
 import './world-memory-keeper-comparison.css'
 import { html } from '../../lib/html'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type SyntheticEvent } from 'react'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { labelForWorldEdgeKind, type WorldMemoryEdge } from './memory-graph-model'
 import { asNonEmptyString, type WorldClaimRow } from './types'
@@ -142,7 +142,7 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
           ${[firstAvailable, secondAvailable].map((value, index) => html`
             <label key=${index}>
               <span>${index === 0 ? '첫 번째 Keeper' : '두 번째 Keeper'}</span>
-              <select value=${value} onChange=${(event: Event) => chooseKeeper(index, (event.currentTarget as HTMLSelectElement).value)}>
+              <select value=${value} onChange=${(event: SyntheticEvent) => chooseKeeper(index, (event.currentTarget as HTMLSelectElement).value)}>
                 <option value="">Keeper 선택</option>
                 ${participation.keepers.map(({ id, claimCount }) => html`
                   <option key=${id} value=${id} disabled=${id === (index === 0 ? secondAvailable : firstAvailable)}>

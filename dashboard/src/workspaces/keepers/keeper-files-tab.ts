@@ -18,7 +18,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { authSession, canAccessAdmin, resourceCache, sessionEpoch, type Observed } from '../../core'
@@ -243,7 +243,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
 
   // A click on a row of the code block picks its line; the block numbers
   // rows from 1 and marks the picked one.
-  const onCodeClick = (event: MouseEvent) => {
+  const onCodeClick = (event: ReactMouseEvent) => {
     const target = event.target
     if (!(target instanceof Element)) return
     const row = target.closest('[data-row]')

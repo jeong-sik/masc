@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { randomUuid } from '../../lib/uuid'
 import { memoryPostcardsPath, readMemoryPostcards, writeMemoryPostcard, type PostcardAction } from './keeper-memory-postcards-api'
@@ -142,7 +142,7 @@ export function KeeperMemoryPostcards({ keeper, fact, onClose, onAccessLost }: {
             <figcaption className="kp-lifecycle-bar">
               <label>판본
                 <select className="kp-input" disabled=${busy !== null} value=${shown}
-                  onInput=${(event: Event) => {
+                  onInput=${(event: SyntheticEvent) => {
                     setPreviewId((event.currentTarget as HTMLSelectElement).value)
                     setError(null)
                   }}>

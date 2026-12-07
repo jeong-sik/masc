@@ -12,7 +12,13 @@
 
 import { html } from '../../lib/html'
 import type { Signal } from '@preact/signals-react'
-import { useCallback, useEffect, useRef } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { tCommon } from '../../lib/copy'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
 
@@ -144,7 +150,7 @@ export function SplitHandle(props: SplitHandleProps) {
     [min, max, defaultSize, targetRef, cssVar, onChange],
   )
 
-  const handlePointerDown = useCallback((event: PointerEvent) => {
+  const handlePointerDown = useCallback((event: ReactPointerEvent) => {
     if (event.button !== 0) return
     event.preventDefault()
 
@@ -208,7 +214,7 @@ export function SplitHandle(props: SplitHandleProps) {
   }, [])
 
   const handleKeyDown = useCallback(
-    (event: KeyboardEvent) => {
+    (event: ReactKeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       const step = event.shiftKey ? KEYBOARD_SHIFT_STEP_PX : KEYBOARD_STEP_PX
       const dir = reverse ? -1 : 1

@@ -12,7 +12,14 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import type { RhwpEditor } from '@rhwp/editor'
 import './hwp-editor-modal.css'
 import {
@@ -466,7 +473,7 @@ export function HwpEditorModal({
     <div
       className="hem-overlay"
       data-testid="hwp-editor-overlay"
-      onClick=${(event: MouseEvent) => {
+      onClick=${(event: ReactMouseEvent) => {
         if (event.target === event.currentTarget && !saving && !savingRef.current) onClose()
       }}
     >

@@ -11,7 +11,14 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react'
 import { createIsland, type Island } from '../../lib/island'
 import { isMobileViewport } from '../../shell/shell-state'
 import { DialogOverlay } from './dialog'
@@ -197,7 +204,7 @@ function LightboxBody({
                   alt=${content.alt}
                   decoding="async"
                   className=${zoom.kind === 'fit' ? 'media-lightbox-img is-fit' : 'media-lightbox-img is-zoomed'}
-                  onLoad=${(event: Event) => {
+                  onLoad=${(event: SyntheticEvent) => {
                     const el = event.currentTarget as HTMLImageElement
                     if (el.naturalWidth > 0 && el.naturalHeight > 0) {
                       setNaturalSize({ width: el.naturalWidth, height: el.naturalHeight })
@@ -215,7 +222,7 @@ function LightboxBody({
                       aria-label=${spot.label}
                       aria-pressed=${selected ? 'true' : 'false'}
                       data-testid=${`lightbox-hotspot-${spot.id}`}
-                      onClick=${(event: Event) => {
+                      onClick=${(event: SyntheticEvent) => {
                         event.stopPropagation()
                         setActiveHotspotId((cur) => (cur === spot.id ? null : spot.id))
                       }}

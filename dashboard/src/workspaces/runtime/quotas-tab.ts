@@ -17,7 +17,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type uPlot from 'uplot'
 import {
   apiGet,
@@ -753,7 +753,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const canManageScopeSession = (cur: typeof session, scope: SetupLoginScope): boolean =>
     scope === 'host' ? canAccessAdmin(cur) : canAccessMemberWorkspace(cur)
 
-  const handleSaveCredential = async (ev: Event) => {
+  const handleSaveCredential = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     const curSession = authSession.peek()
     if (!credForm || !credForm.providerId.trim() || !credForm.secret.trim()) return
@@ -1021,7 +1021,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     }
   }
 
-  const handleSubmitLoginInput = async (ev: Event) => {
+  const handleSubmitLoginInput = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!loginReceipt?.loginId || !loginInputText.trim()) return
     if (!canManageScopeSession(authSession.peek(), loginReceipt.scope)) return
@@ -1645,7 +1645,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                     <select
                       aria-label="API 키로 연결할 제공자"
                       value=${credForm.providerId}
-                      onChange=${(e: Event) => {
+                      onChange=${(e: SyntheticEvent) => {
                         const val = (e.target as HTMLSelectElement).value
                         setCredForm((prev) => (prev ? { ...prev, providerId: val } : prev))
                       }}
@@ -1660,7 +1660,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                     <input
                       type="text"
                       value=${credForm.providerId}
-                      onInput=${(e: Event) => {
+                      onInput=${(e: SyntheticEvent) => {
                         const val = (e.target as HTMLInputElement).value
                         setCredForm((prev) => (prev ? { ...prev, providerId: val } : prev))
                       }}
@@ -1676,7 +1676,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 autoComplete="off"
                 placeholder="sk-..."
                 value=${credForm.secret}
-                onInput=${(e: Event) => {
+                onInput=${(e: SyntheticEvent) => {
                   const val = (e.target as HTMLInputElement).value
                   setCredForm((prev) => (prev ? { ...prev, secret: val } : prev))
                 }}
@@ -1789,7 +1789,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 aria-label="CLI 로그인 응답 입력"
                 placeholder="인증 코드 또는 응답을 입력하세요…"
                 value=${loginInputText}
-                onInput=${(e: Event) => setLoginInputText((e.target as HTMLInputElement).value)}
+                onInput=${(e: SyntheticEvent) => setLoginInputText((e.target as HTMLInputElement).value)}
                 className="mono"
                 style=${{ flex: '1 1 220px', minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
               />
@@ -2157,7 +2157,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                         aria-label="검증할 모델 ID"
                         placeholder="예: gpt-5-codex (비우면 통합 기본 모델)"
                         value=${verifyModelInput}
-                        onInput=${(e: Event) => setVerifyModelInput((e.target as HTMLInputElement).value)}
+                        onInput=${(e: SyntheticEvent) => setVerifyModelInput((e.target as HTMLInputElement).value)}
                         className="mono"
                         style=${{ flex: '1 1 200px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
                       />

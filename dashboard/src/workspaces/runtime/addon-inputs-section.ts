@@ -5,7 +5,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useId, useState } from 'react'
+import { useId, useState, type SyntheticEvent } from 'react'
 import type { Result } from '../../lib/result'
 import {
   candidateKey, candidateLabel, suggestedSourceId, type InputCandidate, type InputChange, type InputRow, type InputStanding,
@@ -105,7 +105,7 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
         : html`
           <span className="rack-inputs-join">
             <select aria-label="이을 출력" value=${chosen} disabled=${locked !== null}
-              onChange=${(event: Event) => {
+              onChange=${(event: SyntheticEvent) => {
                 setChosen((event.currentTarget as HTMLSelectElement).value)
                 // Another choice fills the id in again where the field was left empty. Nothing else does: a button
                 // that is off does not turn on by itself.
@@ -116,7 +116,7 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
             </select>
             <input type="text" list=${idListId} value=${shownId} placeholder="입력 id" aria-label="입력 id"
               disabled=${locked !== null}
-              onInput=${(event: Event) => setTypedId((event.currentTarget as HTMLInputElement).value)} />
+              onInput=${(event: SyntheticEvent) => setTypedId((event.currentTarget as HTMLInputElement).value)} />
             <datalist id=${idListId}>
               ${inFile.filter((row) => row.input.kind === 'lane_output').map((row) => html`<option key=${row.input.sourceId} value=${row.input.sourceId}></option>`)}
             </datalist>

@@ -14,7 +14,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useState } from 'react'
+import { useState, type SyntheticEvent } from 'react'
 import { createTwoFilesPatch } from 'diff'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { Chip, SourceChip } from './prompt-chip'
@@ -142,7 +142,7 @@ export function PromptDetail({ entry, canEdit, draft, onDraft, write, onSend }: 
           value=${text}
           readOnly=${busy}
           spellCheck=${false}
-          onInput=${(e: Event) => onDraft(entry.key, (e.currentTarget as HTMLTextAreaElement).value)}
+          onInput=${(e: SyntheticEvent) => onDraft(entry.key, (e.currentTarget as HTMLTextAreaElement).value)}
           style=${{ ...preStyle, width: '100%', resize: 'vertical', maxHeight: undefined, minHeight: '16rem' }}
         />
         ${note !== null && html`<div role="alert" className="ap-error" data-testid="prompt-refusal">${note}</div>`}

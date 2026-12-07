@@ -5,7 +5,14 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
@@ -135,13 +142,13 @@ export function PatsTab(): ReactElement {
           </div>
         </header>
 
-        <form className="ap-form-row" onSubmit=${(e: Event) => { void handleIssue(e) }}>
+        <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleIssue(e) }}>
           <label className="ap-field">
             <span>Scope Preset</span>
             <select
               className="ap-input"
               value=${preset}
-              onChange=${(e: Event) => setPreset((e.currentTarget as HTMLSelectElement).value as PatUsePreset)}
+              onChange=${(e: SyntheticEvent) => setPreset((e.currentTarget as HTMLSelectElement).value as PatUsePreset)}
             >
               <option value="read_only">Read-Only (whoami & state)</option>
               <option value="mcp">MCP Full (Keeper turns, tools & own providers)</option>
@@ -153,7 +160,7 @@ export function PatsTab(): ReactElement {
             <select
               className="ap-input"
               value=${expiry}
-              onChange=${(e: Event) => setExpiry((e.currentTarget as HTMLSelectElement).value as ExpiryChoice)}
+              onChange=${(e: SyntheticEvent) => setExpiry((e.currentTarget as HTMLSelectElement).value as ExpiryChoice)}
             >
               <option value="7d">7 days</option>
               <option value="30d">30 days</option>

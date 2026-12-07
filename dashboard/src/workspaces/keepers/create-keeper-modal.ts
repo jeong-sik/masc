@@ -1,5 +1,12 @@
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import {
@@ -35,7 +42,7 @@ function renderCreateFieldEditor(
           aria-label=${field.label ?? field.full_key}
           disabled=${disabled}
           value=${value}
-          onChange=${(e: Event) => update((e.currentTarget as HTMLSelectElement).value)}
+          onChange=${(e: SyntheticEvent) => update((e.currentTarget as HTMLSelectElement).value)}
         >
           <option value="">(기본값: ${String(field.default_value ?? '없음')})</option>
           ${kind.values.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
@@ -50,7 +57,7 @@ function renderCreateFieldEditor(
           placeholder=${String(field.default_value ?? '')}
           disabled=${disabled}
           value=${value}
-          onInput=${(e: Event) => update((e.currentTarget as HTMLTextAreaElement).value)}
+          onInput=${(e: SyntheticEvent) => update((e.currentTarget as HTMLTextAreaElement).value)}
         />
       `
     case 'boolean':
@@ -68,7 +75,7 @@ function renderCreateFieldEditor(
           placeholder=${String(field.default_value ?? '')}
           disabled=${disabled}
           value=${value}
-          onInput=${(e: Event) => update((e.currentTarget as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => update((e.currentTarget as HTMLInputElement).value)}
         />
       `
     default: {
@@ -218,7 +225,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="새 Keeper 생성"
-      onClick=${(e: MouseEvent) => {
+      onClick=${(e: ReactMouseEvent) => {
         if (e.target === e.currentTarget) props.onClose()
       }}
     >
@@ -239,7 +246,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
             placeholder="e.g. code-reviewer-alpha"
             value=${keeperName}
             disabled=${busy}
-            onInput=${(e: Event) => {
+            onInput=${(e: SyntheticEvent) => {
               setKeeperName((e.currentTarget as HTMLInputElement).value)
               setPreview(null)
               if (schema) setError(null)

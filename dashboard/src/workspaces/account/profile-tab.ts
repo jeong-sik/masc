@@ -5,7 +5,7 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, useEffect, useState } from 'react'
+import { type ReactElement, useEffect, useState, type SyntheticEvent } from 'react'
 import {
   activeWorkspaceId,
   bootstrapAuthSession,
@@ -87,7 +87,7 @@ export function ProfileSessionsTab({
     }
   }
 
-  const handleAddWorkspace = (event: Event) => {
+  const handleAddWorkspace = (event: SyntheticEvent) => {
     event.preventDefault()
     setWsError(null)
     const label = wsLabel.trim()
@@ -237,7 +237,7 @@ export function ProfileSessionsTab({
               className="ap-input"
               placeholder="e.g. Staging MASC"
               value=${wsLabel}
-              onInput=${(e: Event) => setWsLabel((e.currentTarget as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setWsLabel((e.currentTarget as HTMLInputElement).value)}
             />
           </label>
           <label className="ap-field ap-field--grow">
@@ -247,7 +247,7 @@ export function ProfileSessionsTab({
               className="ap-input mono"
               placeholder="/workspace-b"
               value=${wsBaseUrl}
-              onInput=${(e: Event) => setWsBaseUrl((e.currentTarget as HTMLInputElement).value)}
+              onInput=${(e: SyntheticEvent) => setWsBaseUrl((e.currentTarget as HTMLInputElement).value)}
             />
           </label>
           <button type="submit" className="btn-ghost">Add Workspace</button>

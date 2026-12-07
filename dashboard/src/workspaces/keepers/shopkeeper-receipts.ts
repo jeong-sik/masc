@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { authSession, sessionEpoch } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
@@ -110,7 +110,7 @@ function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
     ${read.received && entries?.length === 0 && html`<p className="kp-empty">${before === null
       ? '아직 이 Keeper의 구매 영수증이 없습니다.' : '이보다 오래된 영수증이 없습니다.'}</p>`}
     ${entries && entries.length > 1 && html`<label className="kp-shop-receipt-picker">지난 영수증
-      <select className="kp-input" value=${String(receipt?.seq)} onChange=${(e: Event) =>
+      <select className="kp-input" value=${String(receipt?.seq)} onChange=${(e: SyntheticEvent) =>
         setSelected(Number((e.currentTarget as HTMLSelectElement).value))}>
         ${entries.map(row => html`<option key=${row.seq} value=${String(row.seq)}>
           № ${row.seq} · ${PORTRAIT_ITEM_LABELS[row.item]}

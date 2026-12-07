@@ -1,5 +1,13 @@
 import { html } from '../../lib/html'
-import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import { KeeperBadge } from '../../components/keeper-badge'
 import type { WorldMemoryTopology } from './memory-graph-model'
 import { GraphPageControls } from './memory-graph-relations'
@@ -163,7 +171,7 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
   const showSelected = selectedOnly || (searchNeeded && selection.size > 0)
 
   return html`
-    <div id=${id} className="mg-world-scope-picker" onKeyDown=${(event: KeyboardEvent) => {
+    <div id=${id} className="mg-world-scope-picker" onKeyDown=${(event: ReactKeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
       event.preventDefault()
       event.stopPropagation()
@@ -174,7 +182,7 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
           ${showSearch && html`
             <input ref=${searchInput} className="mg-search-input" type="search" aria-label=${`${label} 검색`}
               onFocus=${() => setSearchFocused(true)} onBlur=${() => setSearchFocused(false)}
-              placeholder=${`${label} 검색`} value=${query} onInput=${(event: Event) => {
+              placeholder=${`${label} 검색`} value=${query} onInput=${(event: SyntheticEvent) => {
                 setQuery((event.currentTarget as HTMLInputElement).value)
                 setPage(0)
               }} />

@@ -12,7 +12,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { isEpochCurrent, sessionEpoch } from '../../core/auth'
 import {
   fetchDashboardExecutionPublication,
@@ -142,7 +142,7 @@ export function PulseObservabilityPanel(props: PulseObservabilityPanelProps) {
       data-testid="pulse-observability-disclosure"
       aria-label="서버 관측 진단 (Bootstrap · Trust · Telemetry)"
       open=${open || undefined}
-      onToggle=${(e: Event) => {
+      onToggle=${(e: SyntheticEvent) => {
         const nextOpen = (e.currentTarget as HTMLDetailsElement).open
         setOpen(nextOpen)
       }}

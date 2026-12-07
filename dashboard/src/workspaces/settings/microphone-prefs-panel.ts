@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { type ReactElement, useEffect, useRef, useState } from 'react'
+import { type ReactElement, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { enumerateMicrophones, startMicLevelProbe } from '../../lib/microphone'
 import { resetMicrophonePrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 
@@ -102,7 +102,7 @@ export function MicrophonePrefsPanel(): ReactElement {
             className="up-select"
             aria-label="마이크 입력 장치"
             value=${prefs.inputDeviceId}
-            onChange=${(e: Event) => {
+            onChange=${(e: SyntheticEvent) => {
               updateUserPrefs({ inputDeviceId: (e.currentTarget as HTMLSelectElement).value })
             }}
           >
@@ -164,7 +164,7 @@ export function MicrophonePrefsPanel(): ReactElement {
               type="checkbox"
               aria-label="소음 억제"
               checked=${prefs.noiseSuppression}
-              onChange=${(e: Event) => {
+              onChange=${(e: SyntheticEvent) => {
                 updateUserPrefs({ noiseSuppression: (e.currentTarget as HTMLInputElement).checked })
               }}
             />
@@ -179,7 +179,7 @@ export function MicrophonePrefsPanel(): ReactElement {
               type="checkbox"
               aria-label="에코 제거"
               checked=${prefs.echoCancellation}
-              onChange=${(e: Event) => {
+              onChange=${(e: SyntheticEvent) => {
                 updateUserPrefs({ echoCancellation: (e.currentTarget as HTMLInputElement).checked })
               }}
             />
@@ -194,7 +194,7 @@ export function MicrophonePrefsPanel(): ReactElement {
               type="checkbox"
               aria-label="자동 게인 제어"
               checked=${prefs.autoGainControl}
-              onChange=${(e: Event) => {
+              onChange=${(e: SyntheticEvent) => {
                 updateUserPrefs({ autoGainControl: (e.currentTarget as HTMLInputElement).checked })
               }}
             />

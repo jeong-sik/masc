@@ -3,7 +3,7 @@
 // each row has a stance; every other connector binds one channel id.
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { parseGateConnectorNamesResponse, type GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
 import type { GateConnectorBinding, GateConnectorRow, GateConnectorTarget } from '../../api/schemas/gate-connectors'
 import { authSession, canAccessAdmin, isEpochCurrent } from '../../core/auth'
@@ -192,7 +192,7 @@ function ConnectorTargetPicker({ connectorId, targetKind, targetId, epoch, label
   return html`
     ${mappings.length > 0 && html`
       <select aria-label=${`${label} 선택`} value=${mappings.some((target) => target.id === targetId.trim()) ? targetId.trim() : ''}
-        onChange=${(event: Event) => {
+        onChange=${(event: SyntheticEvent) => {
           const id = (event.currentTarget as HTMLSelectElement).value
           if (id !== '') onSelect(id)
         }} style=${INPUT_STYLE}>
@@ -220,7 +220,7 @@ export function ConnectorBindForm(
     readonly epoch: number
     readonly submitting: boolean
     readonly onChange: (next: BindForm) => void
-    readonly onSubmit: (ev: Event) => void
+    readonly onSubmit: (ev: SyntheticEvent) => void
     readonly onCancel: () => void
   },
 ) {
@@ -231,7 +231,7 @@ export function ConnectorBindForm(
       aria-label=${label}
       placeholder=${placeholder}
       value=${value}
-      onInput=${(e: Event) => onChange(set((e.target as HTMLInputElement).value))}
+      onInput=${(e: SyntheticEvent) => onChange(set((e.target as HTMLInputElement).value))}
       style=${INPUT_STYLE}
       required
     />
@@ -243,7 +243,7 @@ export function ConnectorBindForm(
         <select
           aria-label="바인딩 대상 종류"
           value=${form.targetKind}
-          onChange=${(e: Event) => {
+          onChange=${(e: SyntheticEvent) => {
             const targetKind = (e.currentTarget as HTMLSelectElement).value
             if ((targetKind === 'channel' || targetKind === 'server') && targetKind !== form.targetKind) {
               onChange({ ...form, targetKind, targetId: '' })
@@ -266,7 +266,7 @@ export function ConnectorBindForm(
         <select
           aria-label="트리거"
           value=${form.trigger}
-          onChange=${(e: Event) => {
+          onChange=${(e: SyntheticEvent) => {
             const trigger = triggerChoiceOf((e.target as HTMLSelectElement).value)
             if (trigger !== null) onChange({ ...form, trigger })
           }}
@@ -278,7 +278,7 @@ export function ConnectorBindForm(
         <select
           aria-label="멘션 없는 글"
           value=${form.unmentioned}
-          onChange=${(e: Event) => onChange({ ...form, unmentioned: (e.target as HTMLSelectElement).value as Unmentioned })}
+          onChange=${(e: SyntheticEvent) => onChange({ ...form, unmentioned: (e.target as HTMLSelectElement).value as Unmentioned })}
           style=${INPUT_STYLE}
         >
           ${(Object.keys(UNMENTIONED_TEXT) as Unmentioned[]).map((value) => html`<option key=${value} value=${value}>${UNMENTIONED_TEXT[value].choice}</option>`)}

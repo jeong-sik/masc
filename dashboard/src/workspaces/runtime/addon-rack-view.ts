@@ -4,7 +4,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { formatTimeHms } from '../../lib/format-time'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
 import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackWiring } from './addon-rack'
@@ -275,7 +275,7 @@ function SubscribeForm(props: {
   const keeperName = name.trim()
   return html`
     <form className="rack-subscribe" data-subscribe-output=${props.output}
-      onSubmit=${(event: Event) => {
+      onSubmit=${(event: SyntheticEvent) => {
         event.preventDefault()
         if (keeperName === '') return
         props.onSubscribe(keeperName)
@@ -283,7 +283,7 @@ function SubscribeForm(props: {
       }}>
       <input type="text" list=${listId} value=${name} placeholder="Keeper 이름" disabled=${props.busy}
         aria-label=${`${props.output} 를 구독할 Keeper`}
-        onInput=${(event: Event) => setName((event.currentTarget as HTMLInputElement).value)} />
+        onInput=${(event: SyntheticEvent) => setName((event.currentTarget as HTMLInputElement).value)} />
       <datalist id=${listId}>${props.knownKeepers.map((keeper) => html`<option key=${keeper} value=${keeper}></option>`)}</datalist>
       <button type="submit" className="btn-ghost" disabled=${props.busy || keeperName === ''}>구독 추가</button>
     </form>

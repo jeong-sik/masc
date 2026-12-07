@@ -1,6 +1,14 @@
 import './world-memory-chronology.css'
 import { html } from '../../lib/html'
-import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type RefObject,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type SyntheticEvent,
+} from 'react'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import { currentUiLang, type UiLang } from '../../lib/copy'
 import { labelForWorldEdgeKind } from './memory-graph-model'
@@ -157,8 +165,8 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
             <li key=${JSON.stringify([event.key, event.factId, event.timestampSec, event.seq === null ? snapshotKey : null])}>
               <button type="button" className="wc-claim-date" aria-current=${selectedEvent && sameChronicleRecord(event, selectedEvent) ? 'date' : undefined}
                 aria-label=${`${formats.fullDate.format(date)} ${formats.recordTime.format(date)} ${KIND_LABELS[event.kind]}${event.seq === null ? '' : ` 리비전 ${formats.number.format(event.seq)}`} 연대기에서 보기`}
-                onFocus=${(e: FocusEvent) => { focusedDate.current = e.currentTarget as HTMLButtonElement }}
-                onBlur=${(e: FocusEvent) => {
+                onFocus=${(e: ReactFocusEvent) => { focusedDate.current = e.currentTarget as HTMLButtonElement }}
+                onBlur=${(e: ReactFocusEvent) => {
                   const button = e.currentTarget as HTMLButtonElement
                   if (e.relatedTarget) {
                     focusedDate.current = null
@@ -577,7 +585,7 @@ export function WorldMemoryChronology({
             <div className="wc-filters">
               <span className=${kind || category ? "wc-filter-count" : "sr-only"} role="status">${formats.number.format(matches.length)}건</span>
               <label className="sr-only" htmlFor="wc-chronology-kind">변경 유형</label>
-              <select id="wc-chronology-kind" value=${kind} onChange=${(event: Event) => {
+              <select id="wc-chronology-kind" value=${kind} onChange=${(event: SyntheticEvent) => {
                 const selected = (event.currentTarget as HTMLSelectElement).value
                 const next = KINDS.find((option) => option === selected) ?? ''
                 setFilter({ kind: next, category, page: 0 })
@@ -589,7 +597,7 @@ export function WorldMemoryChronology({
               </select>
               ${choices.categories.length > 0 && html`
                 <label className="sr-only" htmlFor="wc-chronology-category">현재 기억의 카테고리</label>
-                <select id="wc-chronology-category" value=${category} onChange=${(event: Event) => {
+                <select id="wc-chronology-category" value=${category} onChange=${(event: SyntheticEvent) => {
                   setFilter({ category: (event.currentTarget as HTMLSelectElement).value, kind, page: 0 })
                 }}>
                   <option value="">모든 카테고리</option>

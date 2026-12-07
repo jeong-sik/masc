@@ -13,7 +13,14 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { permissionWords } from './member-access'
@@ -295,7 +302,7 @@ export function PermissionSetsTab(): ReactElement {
         className="ap-inline-panel"
         data-testid="permission-set-form"
         style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', marginBottom: 'var(--sp-4)' }}
-        onSubmit=${(e: Event) => { void handleSubmit(e) }}
+        onSubmit=${(e: SyntheticEvent) => { void handleSubmit(e) }}
       >
         <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
           <strong>
@@ -324,7 +331,7 @@ export function PermissionSetsTab(): ReactElement {
             required
             placeholder="예: 읽기만, Claude 계정만"
             value=${editor.name}
-            onInput=${(e: Event) => setEditor((prev) => ({ ...prev, name: (e.currentTarget as HTMLInputElement).value }))}
+            onInput=${(e: SyntheticEvent) => setEditor((prev) => ({ ...prev, name: (e.currentTarget as HTMLInputElement).value }))}
           />
         </label>
 
@@ -396,7 +403,7 @@ export function PermissionSetsTab(): ReactElement {
               data-field="permission-set-runtimes"
               placeholder="쉼표 또는 공백으로 구분 (예: rt-claude-1, rt-codex-2)"
               value=${editor.runtimeIdsText}
-              onInput=${(e: Event) => setEditor((prev) => ({ ...prev, runtimeIdsText: (e.currentTarget as HTMLInputElement).value }))}
+              onInput=${(e: SyntheticEvent) => setEditor((prev) => ({ ...prev, runtimeIdsText: (e.currentTarget as HTMLInputElement).value }))}
             />
           `}
         </fieldset>

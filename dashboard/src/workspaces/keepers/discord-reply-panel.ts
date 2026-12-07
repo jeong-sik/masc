@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import {
   AttachmentComposer,
   readyAttachmentsOf,
@@ -236,7 +236,7 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
 
   return html`
     <form className="kp-discord-reply" aria-label="Discord 답장"
-      onSubmit=${(event: Event) => {
+      onSubmit=${(event: SyntheticEvent) => {
         event.preventDefault()
         if (!canSend || body === null) return
         if (resumeDraft && attempt) void run(scope, { ...attempt, body }, 'send')
@@ -253,11 +253,11 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
         <${AttachmentComposer} items=${files} onChange=${setFiles} maxItems=${DISCORD_REPLY_FILE_LIMIT}
           triggerLabel="파일 첨부" disabled=${pending} onError=${setError}>
           <textarea className="kp-textarea" aria-label="Discord 답장 내용" rows="3" ref=${inputRef}
-            value=${draft} onInput=${(event: Event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)} />
+            value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)} />
         <//>
         ${voiceOffered && html`
           <label><input type="checkbox" checked=${asVoice}
-            onChange=${(event: Event) => setAsVoice((event.currentTarget as HTMLInputElement).checked)} />
+            onChange=${(event: SyntheticEvent) => setAsVoice((event.currentTarget as HTMLInputElement).checked)} />
             음성 메시지로 보내기</label>
         `}
         ${voice && draft.trim() !== '' && html`<p role="alert">음성 메시지에는 글을 함께 보낼 수 없습니다.</p>`}

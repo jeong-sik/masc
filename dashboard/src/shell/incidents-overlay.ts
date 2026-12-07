@@ -6,7 +6,7 @@
  */
 
 import { html } from '../lib/html'
-import { type ReactElement, useState } from 'react'
+import { type ReactElement, useState, type SyntheticEvent } from 'react'
 import {
   clearDismissedIncidents,
   dismissIncident,
@@ -47,13 +47,13 @@ export function IncidentsOverlayBody(): ReactElement {
           placeholder="Filter incidents by source or message…"
           aria-label="장애 이력 필터"
           value=${filter}
-          onInput=${(e: Event) => setFilter((e.currentTarget as HTMLInputElement).value)}
+          onInput=${(e: SyntheticEvent) => setFilter((e.currentTarget as HTMLInputElement).value)}
         />
         <label className="ap-inc-toggle">
           <input
             type="checkbox"
             checked=${showDismissed}
-            onChange=${(e: Event) => setShowDismissed((e.currentTarget as HTMLInputElement).checked)}
+            onChange=${(e: SyntheticEvent) => setShowDismissed((e.currentTarget as HTMLInputElement).checked)}
           />
           <span>숨김 포함 (${dismissedCount})</span>
         </label>

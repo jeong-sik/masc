@@ -3,6 +3,7 @@ import { html } from '../../lib/html'
 import { render, act, fireEvent } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PopoverMenu, QuickPeekDrawer } from './index'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 describe('PopoverMenu primitive', () => {
   let container: HTMLDivElement
@@ -299,7 +300,7 @@ describe('PopoverMenu primitive', () => {
               ariaLabel="배경 메뉴"
               items=${[{ id: 'a', label: 'A', onSelect: vi.fn() }]}
             />
-            <div role="dialog" aria-modal="true" data-testid="top-modal" onKeyDown=${(e: KeyboardEvent) => {
+            <div role="dialog" aria-modal="true" data-testid="top-modal" onKeyDown=${(e: ReactKeyboardEvent) => {
               if (e.key === 'Escape') onModalEscape()
             }}>
               <button type="button" data-testid="modal-btn">Modal</button>

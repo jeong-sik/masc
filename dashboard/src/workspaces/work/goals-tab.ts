@@ -983,8 +983,11 @@ export function GoalsTab(props: WorkspaceViewProps) {
               ariaLabel="목표 목록"
               keyboardNavigation=${true}
               getItemKey=${(g: GoalItem) => g.id}
-              empty=${goalsCurrent && html`<div class="wk-detail-pad"><span class="dtable-absent">${goalRead.rejectedCount > 0
-                ? '읽은 범위에 표시할 목표가 없습니다.' : '표시할 목표가 없습니다.'}</span></div>`}
+              empty=${goalsCurrent && html`<div class="wk-detail-pad"><span class="dtable-absent">${goals.length > 0
+                // Goals were read and the filter or search left none: say so,
+                // so an empty list is not read as no Goals at all.
+                ? `읽은 목표 ${goals.length}건 중 조건에 맞는 것이 없습니다.`
+                : goalRead.rejectedCount > 0 ? '읽은 범위에 표시할 목표가 없습니다.' : '표시할 목표가 없습니다.'}</span></div>`}
               renderItem=${(g: GoalItem) => html`
                 <button
                   type="button"

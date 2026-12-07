@@ -1165,7 +1165,8 @@ let structured_provider_refusal (refusal : Http_client.http_error) =
        Http_client.ProviderFailure
          { kind = Http_client.Hard_quota { retry_after }; message }
      | Some (Retry.Structured_account_quota _) | None -> refusal)
-  | Http_client.HttpError { body = Http_client.Not_received_in_window; _ }
+  | Http_client.HttpError
+      { body = Http_client.Received_not_json _ | Http_client.Not_received_in_window; _ }
   | Http_client.NetworkError _ | Http_client.Connect_failed _
   | Http_client.TimeoutError _
   | Http_client.AcceptRejected _
@@ -1191,10 +1192,11 @@ let provider_refusal ~(http_codec : Provider_http_codec.t) (refusal : Http_clien
        (match Option.bind envelope (Backend_glm.provider_failure_of_glm_error ~retry_after) with
         | Some failure -> failure
         | None -> structured_provider_refusal refusal)
-     (* Only a body that arrived carries the envelope's code; a refusal whose
-        body the caller's window cut has none to read and keeps the class the
-        status alone supports. *)
-     | Http_client.HttpError { body = Http_client.Not_received_in_window; _ }
+     (* Only a body that arrived and was kept carries the envelope's code; a
+        refusal whose body was not JSON, or whose body the caller's window
+        cut, has none to read and keeps the class the status alone supports. *)
+     | Http_client.HttpError
+         { body = Http_client.Received_not_json _ | Http_client.Not_received_in_window; _ }
      | Http_client.NetworkError _ | Http_client.Connect_failed _
      | Http_client.TimeoutError _
      | Http_client.AcceptRejected _
@@ -1276,7 +1278,8 @@ let%test "glm provider_refusal preserves HTTP status on unknown or 5xx/429 codes
     | Http_client.HttpError
         { code; body = Http_client.Received body; retry_after_header = None } ->
       code = expected_code && String.equal body expected_body
-    | Http_client.HttpError { body = Http_client.Not_received_in_window; _ }
+    | Http_client.HttpError
+        { body = Http_client.Received_not_json _ | Http_client.Not_received_in_window; _ }
     | Http_client.HttpError { retry_after_header = Some _; body = Http_client.Received _; _ }
     | Http_client.NetworkError _
     | Http_client.Connect_failed _

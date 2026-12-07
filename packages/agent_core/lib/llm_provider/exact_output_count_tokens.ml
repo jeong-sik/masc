@@ -156,7 +156,10 @@ let measure_exact_completion_request
         Error
           (Http_client.HttpError
              { code = response.status
-             ; body = Http_client.Received response.body
+             ; body =
+                 Http_client.refusal_body_of_response
+                   ~content_type:response.content_type
+                   (Http_client.Received response.body)
              ; retry_after_header = response.retry_after_header
              })
     in

@@ -233,20 +233,58 @@ type provider_failure_kind =
       envelope carries one. *)
   | Unknown_provider_failure of { reason : string option }
 
+(** What a response's [Content-Type] header declares about its body, read only
+    as far as a refusal body needs it: JSON or not. *)
+type declared_media =
+  | Json_media
+      (** [application/json], or a media type with the [+json] structured
+          syntax suffix (RFC 6839 §3.1), such as [application/problem+json]. *)
+  | Other_media of string
+      (** Any other declared media type, such as [text/html] or
+          [text/plain]: [type/subtype] in lower case, parameters dropped. *)
+  | Undeclared_media
+      (** No [Content-Type] header, or one with no media type before its
+          parameters. Nothing says the body is not JSON. *)
+
+(** Read a raw [Content-Type] value, as {!raw_sync_response} keeps it. *)
+val declared_media_of_content_type : string option -> declared_media
+
 (** The body of a refusing response. [Received] is what the provider sent,
-    empty when it sent nothing. [Not_received_in_window] is a body the
-    caller's own window closed on before it arrived: the status line and its
-    headers are the answer, and the reason they carried is unread. The two
-    are not the same fact -- a provider code that names a recoverable cause
-    is absent from one and unknown in the other -- so they are not the same
-    value. *)
+    empty when it sent nothing. [Received_not_json] is a body that arrived
+    under a [Content-Type] naming {!Other_media}, such as the HTML error page
+    of a proxy or CDN in front of the provider. Only its media type and length
+    are kept, not its text: such a page is mostly markup, can show the
+    caller's own address, and has no field a classifier reads.
+    [Not_received_in_window] is a body the caller's own window closed on
+    before it arrived: the status line and its headers are the answer, and
+    the reason they carried is unread. [Received] and
+    [Not_received_in_window] are not the same fact -- a provider code that
+    names a recoverable cause is absent from one and unknown in the other --
+    so they are not the same value. *)
 type refusal_body =
   | Received of string
+  | Received_not_json of
+      { media_type : string  (** As {!Other_media} holds it. *)
+      ; bytes : int  (** Length of the body that arrived. *)
+      }
   | Not_received_in_window
 
-(** The text a refusal carried, empty when none arrived. For rendering; a
+(** The text to show for a refusal body: the body as received; for
+    [Received_not_json], a note naming the declared media type and the length
+    of the body that was not kept; empty when none arrived. For rendering; a
     decision reads the variant. *)
 val refusal_body_text : refusal_body -> string
+
+(** The refusal body to carry for a body a transport received, decided by the
+    response's raw [Content-Type]. A non-empty [Received] body declared as
+    {!Other_media} becomes [Received_not_json]. A body declared JSON, a body
+    with {!Undeclared_media}, an empty body and [Not_received_in_window] come
+    back unchanged. Every place that turns an HTTP response into {!HttpError}
+    passes the response body through here. *)
+val refusal_body_of_response
+  :  content_type:string option
+  -> refusal_body
+  -> refusal_body
 
 (** Transport-level error. *)
 type http_error =

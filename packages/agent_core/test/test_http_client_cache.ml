@@ -1543,7 +1543,7 @@ let test_one_dispatch_refusal_whose_body_never_arrives_is_still_the_refusal () =
      Alcotest.(check string) "no body arrived, none is reported" "" response.body;
      (match receipt.body_receipt with
       | Http_client.Not_received_in_window -> ()
-      | Http_client.Received _ ->
+      | Http_client.Received _ | Http_client.Received_not_json _ ->
         Alcotest.fail "a body outside the caller window was reported as received");
      Alcotest.(check (option (float 0.001)))
        "the Retry-After the peer sent is kept"

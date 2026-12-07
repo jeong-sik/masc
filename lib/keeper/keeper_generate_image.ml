@@ -329,6 +329,8 @@ let format_http_error (err : Llm_provider.Http_client.http_error) =
     (match body with
      | Llm_provider.Http_client.Not_received_in_window ->
        Printf.sprintf "HTTP %d (response body not received)" code
+     | Llm_provider.Http_client.Received_not_json _ ->
+       Printf.sprintf "HTTP %d: %s" code (Llm_provider.Http_client.refusal_body_text body)
      | Llm_provider.Http_client.Received raw ->
        let snippet = sanitize_error_snippet raw in
        if String.equal snippet ""

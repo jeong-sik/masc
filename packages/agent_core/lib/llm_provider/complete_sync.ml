@@ -477,7 +477,9 @@ let%test "sync: a top-level 502 is that refusal with the error object as its bod
   | Ok _ | Error
     (Http_client.HttpError
        { code = _
-       ; body = (Http_client.Received _ | Http_client.Not_received_in_window)
+       ; body =
+           ( Http_client.Received _ | Http_client.Received_not_json _
+           | Http_client.Not_received_in_window )
        ; retry_after_header = _
        }) | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
   | Error (Http_client.TimeoutError _) | Error (Http_client.AcceptRejected _)
@@ -932,7 +934,10 @@ let complete_http
                         ~http_codec
                         (Http_client.HttpError
                            { code
-                           ; body = Http_client.Received body
+                           ; body =
+                               Http_client.refusal_body_of_response
+                                 ~content_type:response.content_type
+                                 (Http_client.Received body)
                            ; retry_after_header = response.retry_after_header
                            })
                     in
@@ -1019,7 +1024,11 @@ let complete_http
                              ; retry_after_header
                              })
                       | ( Http_client.HttpError
-                            { body = Http_client.Not_received_in_window; _ }
+                            { body =
+                                ( Http_client.Received_not_json _
+                                | Http_client.Not_received_in_window )
+                            ; _
+                            }
                         | Http_client.NetworkError _ | Http_client.Connect_failed _
                         | Http_client.TimeoutError _
                         | Http_client.AcceptRejected _

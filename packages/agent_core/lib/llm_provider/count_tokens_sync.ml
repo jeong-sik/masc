@@ -78,7 +78,10 @@ let post_count_request
         Error
           (Http_client.HttpError
              { code = response.status
-             ; body = receipt.body_receipt
+             ; body =
+                 Http_client.refusal_body_of_response
+                   ~content_type:response.content_type
+                   receipt.body_receipt
              ; retry_after_header = response.retry_after_header
              })
     in

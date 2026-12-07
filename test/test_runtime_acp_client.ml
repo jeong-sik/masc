@@ -1095,7 +1095,7 @@ let test_muse_argv_switches_operator_skills_off () =
        });
   check (list string) "a path with quotes and spaces stays one JSON key"
     (trusted
-     @ [ "-c"; {|skills.activation.user={"$HOME/my skills/"q"/SKILL.md":"off"}|} ]
+     @ [ "-c"; {|skills.activation.user={"$HOME/my skills/\"q\"/SKILL.md":"off"}|} ]
      @ muse_contributor_flags "off")
     (argv
        { Runtime_muse_operator_extensions.empty with

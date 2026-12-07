@@ -1,12 +1,11 @@
 let () =
   let socket = ref None and incarnation = ref None and bound = ref None and backend = ref None
-    and live_ego_command = ref None and live_ego_space = ref None and live_ego_space_id = ref None in
+    and live_ego_command = ref None and live_ego_space = ref None in
   Arg.parse [
     "--backend",Arg.String (fun value -> backend:=Some value),
       "The one browser source this worker serves: " ^ Browser_lane.Backend.expected;
     "--live-ego-command",Arg.String (fun value -> live_ego_command:=Some value),"Serve an ego lite task space with this ego-browser";
-    "--live-ego-space",Arg.String (fun value -> live_ego_space:=Some value),"The ego lite task space to serve";
-    "--live-ego-space-id",Arg.Int (fun value -> live_ego_space_id:=Some value),"An existing ego lite Space ID to resume exactly";
+    "--live-ego-space",Arg.String (fun value -> live_ego_space:=Some value),"The ego lite Space declaration to serve, a JSON object";
     "--socket",Arg.String (fun value -> socket:=Some value),"Host-selected private Unix socket";
     "--incarnation",Arg.String (fun value -> incarnation:=Some value),"Host-selected worker UUID";
     "--max-message-bytes",Arg.Int (fun value -> bound:=Some value),"Native installation reply bound"]
@@ -17,14 +16,18 @@ let () =
   let backend = match Option.map Browser_lane.Backend.of_wire !backend with
     | Some (Some backend) -> backend
     | Some None | None -> raise (Arg.Bad ("--backend is required, one of " ^ Browser_lane.Backend.expected)) in
-  let ego_reference=match !live_ego_space,!live_ego_space_id with
-    | Some name,None -> Some (Browser_configuration.Named_space name)
-    | None,Some id -> Some (Browser_configuration.Existing_space id)
-    | None,None -> None
-    | Some _,Some _ -> raise (Arg.Bad "--live-ego-space and --live-ego-space-id are mutually exclusive") in
-  let live_ego = match backend,!live_ego_command,ego_reference with
-    | Browser_lane.Backend.Ego,Some command,Some space -> Some {Browser_configuration.command;space}
-    | Browser_lane.Backend.Ego,_,_ -> raise (Arg.Bad "the ego source needs --live-ego-command and one Space reference") in
+  let ego_space = match !live_ego_space with
+    | None -> None
+    | Some text ->
+      (match Yojson.Safe.from_string text with
+       | exception Yojson.Json_error detail -> raise (Arg.Bad ("--live-ego-space is not JSON: " ^ detail))
+       | json ->
+         (match Browser_configuration.admission_of_json json with
+          | Ok admission -> Some admission
+          | Error detail -> raise (Arg.Bad ("--live-ego-space " ^ detail)))) in
+  let served_ego = match backend,!live_ego_command,ego_space with
+    | Browser_lane.Backend.Ego,Some executable,Some admission -> {Browser_configuration.executable;admission}
+    | Browser_lane.Backend.Ego,_,_ -> raise (Arg.Bad "the ego source needs --live-ego-command and --live-ego-space") in
   (* The browser that reads upload copies and writes downloads is ego lite. *)
   let transfers = match backend with
     | Browser_lane.Backend.Ego -> true in
@@ -74,10 +77,9 @@ let () =
         ~socket_path ~max_message_bytes)
       until_stop in
     let directory=Filename.dirname socket_path in
-    match backend,live_ego with
-    | Browser_lane.Backend.Ego,Some configuration ->
+    match backend with
+    | Browser_lane.Backend.Ego ->
       Masc.Browser_addon_live_ego.run ~on_lane_ended:(fun () ->
         Atomic.set stopping true; Eio.Condition.broadcast wake)
         ~env ~owner
-        ~downloads:(Masc.Browser_addon_downloads.downloads_directory ~directory) configuration serve
-    | Browser_lane.Backend.Ego,None -> raise (Arg.Bad "the ego source needs its task space")))
+        ~downloads:(Masc.Browser_addon_downloads.downloads_directory ~directory) served_ego serve))

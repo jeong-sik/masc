@@ -45,6 +45,37 @@ val connection_inventory : config:Workspace.config -> access:Lane_addon_sources.
     says in that state. With only installations that cannot serve, this
     returns the inventory with their issues and names no declaration, where
     {!connect} refuses and names them. *)
+type space_failure =
+  | Space_refused of string  (** The request is refused; nothing changed. *)
+  | Space_unavailable of string  (** The runtime could not attach; nothing changed. *)
+  | Space_failed of string
+      (** An installation declares the Space, started by this call or already
+          there, and no connection of it can be answered. What this call
+          started is detached and its cleanup awaited before this returns,
+          and so is an installation a caller opened that turns out to be a
+          second controller of its Space; the text says when one was removed
+          or could not be. ego may hold the Space. *)
+type opened_space = { client : Browser_lane.client_info; already_open : bool }
+val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
+  principal:Lane_addon_call_context.principal -> reserved:string list ->
+  name:string -> profile:string -> (opened_space, space_failure) result
+(** Opens the ego Space [name] in the browser Profile [profile] as one more
+    ego installation ({!Lane_addon_runtime.open_ego_space}) and answers the
+    connection that installation lists. [already_open] says an installation
+    that declares the Space was already there. The connection is answered
+    only when no other installation lists the same Space and every ego
+    installation was observed. The reading waits for installations that come
+    up or leave, and is taken again each time they are found changed after a
+    reading that could not be answered. An
+    installation that declares the Space and lists no connection, as one
+    whose Space was finished does, is replaced by a new one when a caller
+    opened it. An anonymous [principal] is refused before anything starts.
+    A Space another installation declares by its number is refused as that
+    installation's, whether or not this caller reads it. The call is
+    answered within the reply window of a take_over; past it, and when the
+    caller is cancelled, the server detaches what the call attached. Where
+    no clock bounds that wait, outside the running server, nothing is
+    started and the Space is unavailable. *)
 val act_route : Browser_selection.preference -> Browser_lane.Action.t -> (unit, string) result
 (** Whether a Page action may run on [preference]. Control actions name their
     observed client, and so does open_tab on lane=live; open_tab without a

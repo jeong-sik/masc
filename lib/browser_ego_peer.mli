@@ -37,15 +37,22 @@ val run_failure_message : run_failure -> string
     waits first and still answer. *)
 type runner = window_s:float -> string -> (string, run_failure) result
 
-(** A read-only check of an exact configured name. Explicit current user
-    ownership establishes a conflict; an unreadable listing
-    does not establish either presence or absence. *)
-type space_name_observation =
+(** Which declared Space a read looks for: a name, compared exactly, or a
+    number. *)
+type space_target = By_name of string | By_id of int
+
+(** A read-only check of a declared Space. Explicit current user ownership
+    establishes a conflict; an unreadable listing does not establish either
+    presence or absence. *)
+type ownership_observation =
   | No_user_owned_match
   | User_owned_matches of int list
-  | Space_names_unavailable of string
+  | Listing_unavailable of string
 
-val observe_space_name : run:runner -> space:string -> space_name_observation
+(** Lists ego's task spaces without opening one, because opening a Space the
+    operator owns by its number ends the whole [nodejs] process
+    (measured 2026-12-07, ego 0.6.4.31), and opening by name can create it. *)
+val observe_space : run:runner -> by:space_target -> ownership_observation
 
 (** Reclaims a Space whose task ended while the operator held it. Only
     claimTaskSpace does this; takeOverTaskSpace on such a Space ends the
@@ -59,28 +66,6 @@ val result_marker : string
 (** How long a run that reads waits, opening and ending the space included. *)
 val read_window_s : float
 
-(** Who holds an ego task space, as ego names it. [Handed_to_operator] is the
-    agent's space that the operator holds until the agent takes it back; a
-    connection opens on it. A space the operator made is
-    [Operator_owner]'s, and a connection never takes it over. *)
-type space_owner = Agent_owner | Handed_to_operator | Operator_owner
-
-(** The script that lists ego's task spaces, each with its number, name and
-    owner, without opening a space: opening one by name makes it when it is
-    not there. *)
-val task_spaces_script : string
-
-(** Why the spaces were not read. [Spaces_failed]: ego did not list them,
-    as when it cannot reach ego lite. [Spaces_malformed]: it answered in a
-    form masc does not read, such as an owner that is not a {!space_owner}. *)
-type spaces_failure = Spaces_failed of string | Spaces_malformed of string
-
-(** The spaces called [space] in what {!task_spaces_script} wrote, compared
-    exactly. A row without its number, name or owner, and an owner of a space
-    of that name that is not a {!space_owner}, are errors, not guesses. *)
-val matching_spaces : space:Browser_configuration.ego_space -> string ->
-  ((int * space_owner) list, spaces_failure) result
-
 type t
 
 (** Where an agent page's downloads are saved: [root], a folder under the
@@ -89,15 +74,18 @@ type t
     marker its row carries as [artifact]. *)
 type downloads = { root : string; publish : string -> (Yojson.Safe.t, string) result }
 
-(** Opens the agent task space called [space], or resumes it when this
-    space already exists, or resumes the exact configured numeric Space ID.
-    A missing ID is never retried by name or replaced with another Space.
-    A named reference requires the SDK response's exact name before a Peer is
-    constructed; an SDK taskId alias or numeric-string fallback is not name
-    authority. Existing IDs retain the SDK's observed name. This check follows
-    the SDK factory and does not undo work that factory already performed.
-    Holds it from then on by the number ego gave
-    it. A space of the same name that the operator owns is refused by ego.
+(** Opens the Space [admission] declares: [Profiled_space] by its name in its
+    Profile, creating it there when ego has none, and [Agent_space] and
+    [Claim_operator_space] by their number (the latter after the claim, when
+    the agent owns it). A missing ID is never retried by name or replaced with
+    another Space. A name requires the SDK response's exact name before a Peer
+    is constructed, and a Space that already lives in another Profile than the
+    declared one is refused; an SDK taskId alias or numeric-string fallback is
+    not name authority. Existing IDs retain the SDK's observed name. This
+    check follows the SDK factory and does not undo work that factory already
+    performed. Holds the Space from then on by the number ego gave it. A Space
+    the operator owns is refused here; the caller reads {!observe_space}
+    first, because opening one by its number ends the [nodejs] process.
     [version] is ego lite's version. Screenshots are written under
     [capture_directory], which this process owns, and removed once read.
     Reads are bounded by the existing Keeper Vision image limit. Captures use
@@ -112,7 +100,7 @@ val open_space
   :  run:runner
   -> run_native:(string -> (string, run_failure) result)
   -> now:(unit -> float)
-  -> space:Browser_configuration.ego_space
+  -> admission:Browser_configuration.admission
   -> version:string
   -> capture_directory:string
   -> downloads:downloads

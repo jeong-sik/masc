@@ -1855,7 +1855,7 @@ let browser_lane_setup_cmd =
              browser source the workspace runs to .masc/packages/browser-<source> and \
              declares it when no declaration of that source exists, which every other \
              mode also does; ego writes the [browser.live.ego] table so the browser \
-             Add-on serves an ego lite task space. Give it more than once for more than \
+             Add-on serves ego lite task spaces. Give it more than once for more than \
              one. Without a mode nothing is written and the current state is printed.")
   in
   let ego_command =
@@ -1870,19 +1870,6 @@ let browser_lane_setup_cmd =
              the first ego-browser that answers --version, on PATH or in ~/.local/bin. It \
              must answer with ego lite's and Chromium's versions. A table that is already \
              there keeps its value unless this is given.")
-  in
-  let ego_space =
-    Arg.(
-      value
-      & opt (some string) None
-      & info
-          [ "ego-space" ]
-          ~docv:"NAME"
-          ~doc:
-            "With --mode ego, the ego lite task space the Add-on serves. By default \
-             masc-keepers. A table that is already there keeps its value unless this is \
-             given. The space the table holds, new or kept, is refused when a task space \
-             you made in ego lite already has that name.")
   in
   let no_addon =
     Arg.(
@@ -1915,12 +1902,11 @@ let browser_lane_setup_cmd =
               Outside --mode addon a refusal of that step is reported and the mode goes on; \
               --no-addon skips it."
          ; `P
-             "--mode ego writes [browser.live.ego]: the ego-browser the browser Add-on runs \
-              and the ego lite task space it serves, after checking that ego-browser \
-              answers --version and that no task space you made in ego lite has that \
-              name. When ego lite does not list its spaces, nothing is written. An \
-              existing table keeps its values unless they are named. \
-              The server reads the table when it starts."
+             "--mode ego writes [browser.live.ego]: the ego-browser the browser Add-on runs, \
+              after checking that it answers --version. It writes no Space. Declare the Space \
+              the Add-on serves as the [browser.live.ego.space] table in runtime.toml, with \
+              the Profile it lives in. An existing table keeps its values unless they are \
+              named. The server reads the table when it starts."
          ; `P
              "While a server holds this workspace and announces its port, the ego table \
               is planned against the runtime.toml the server holds and saved through it; \
@@ -1932,7 +1918,7 @@ let browser_lane_setup_cmd =
          ])
     Term.(
       const (fun base_path requested_base_path modes no_addon
-                  ego_command ego_space ->
+                  ego_command ->
         let base_path = Env_config.normalize_masc_base_path_input base_path in
         Masc_cli_browser_lane_setup.run
           ~base_path
@@ -1945,13 +1931,12 @@ let browser_lane_setup_cmd =
             (resolve_connection_port requested_base_path None
              |> Result.map Workspace_connection.to_int
              |> Result.map_error Workspace_connection.error_message)
-          ~modes ~no_addon ~ego_command ~ego_space)
+          ~modes ~no_addon ~ego_command)
       $ base_path
       $ run_base_path
       $ modes
       $ no_addon
-      $ ego_command
-      $ ego_space)
+      $ ego_command)
 
 let document_renderer_setup_cmd =
   Cmd.v

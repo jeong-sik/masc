@@ -25,24 +25,17 @@ max_reply_bytes = 4194304
 [interface]
 binding_schema = '''{
   "type": "object",
-  "oneOf": [
-    {
+  "properties": {
+    "sources": {"type": "array", "items": {"type": "object", "properties": {}, "additionalProperties": false}, "maxItems": 0},
+    "space": {
       "type": "object",
-      "properties": {"sources": {"type": "array", "items": {"type": "object", "properties": {}, "additionalProperties": false}, "maxItems": 0}},
-      "required": ["sources"],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {"sources": {"type": "array", "items": {"type": "object", "properties": {}, "additionalProperties": false}, "maxItems": 0}, "space": {"type": "string"}},
-      "required": ["sources", "space"],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {"sources": {"type": "array", "items": {"type": "object", "properties": {}, "additionalProperties": false}, "maxItems": 0}, "space": {"type": "integer"}},
-      "required": ["sources", "space"],
-      "additionalProperties": false
+      "oneOf": [
+        {"type": "object", "properties": {"name": {"type": "string"}, "profile": {"type": "string"}}, "required": ["name", "profile"], "additionalProperties": false},
+        {"type": "object", "properties": {"agent_space_id": {"type": "integer"}}, "required": ["agent_space_id"], "additionalProperties": false},
+        {"type": "object", "properties": {"operator_space_id": {"type": "integer"}}, "required": ["operator_space_id"], "additionalProperties": false}
+      ]
     }
-  ]
+  },
+  "required": ["sources"],
+  "additionalProperties": false
 }'''

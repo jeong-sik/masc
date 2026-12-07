@@ -1484,13 +1484,18 @@ max_reply_bytes=4096
 |};
   let path=Filename.concat directory "ego.toml" in
   let load space=Config.load_source ~packages:(packages_beside (Filename.dirname path)) ~manifest_scope:(Config.Declared_authority (Filename.dirname directory)) ~source_path:path ~source_text:(declaration ("[binding]\nsources=[]\n" ^ space)) in
-  let workspace=unwrap (load "") and first=unwrap (load "space=\"first Goal\"\n")
-  and second=unwrap (load "space=52\n") in
-  check bool "Space is retained in declaration binding" true (Yojson.Safe.Util.member "space" second.binding=`Int 52);
+  let workspace=unwrap (load "") and first=unwrap (load "space={name=\"first Goal\",profile=\"p1\"}\n")
+  and second=unwrap (load "space={agent_space_id=52}\n") in
+  check bool "Space is retained in declaration binding" true
+    (Yojson.Safe.Util.member "space" second.binding=`Assoc ["agent_space_id",`Int 52]);
   check bool "two targets and default have distinct semantic revisions" true
     (workspace.revision<>first.revision && first.revision<>second.revision && workspace.revision<>second.revision);
   List.iter (fun space -> check bool "invalid Space fails declaration validation before publication" true
-    (Result.is_error (load ("space=" ^ space ^ "\n")))) ["\" \"";"-1";"9007199254740992";"52.0";"true"];
+    (Result.is_error (load (space ^ "\n"))))
+    ["space=\"first Goal\"";"space=52";"space={}";"space=true";"space={name=\"first Goal\"}";
+     "space={name=\"first Goal\",profile=\" \"}";"space={agent_space_id=-1}";
+     "space={agent_space_id=9007199254740992}";"space={agent_space_id=52.0}";
+     "space=[{agent_space_id=1},{agent_space_id=2}]"];
   check bool "source validation wrote no declaration" false (Sys.file_exists path))
 
 let () = run "Lane Add-on declarative composition"

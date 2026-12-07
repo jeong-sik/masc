@@ -45,10 +45,45 @@ type attached = {
   polled : unit -> string list;
   commands : unit -> (Browser_lane.route * Browser_lane.verb) list;
   set_snapshot : snapshot_state -> unit;
+  close_space : string -> unit;
+      (** The Space of this name, opened through this worker's package
+          ({!opened_space}), is gone from the scripted ego: the worker that
+          serves it lists no connection. A worker started for the name
+          afterwards makes it again and lists its connection. *)
+  end_space : string -> unit;
+      (** The worker that serves the Space of this name ends on its own, as
+          one whose process died does. A worker started for the name
+          afterwards serves it again. *)
+  hold_space : string -> unit;
+      (** A worker started for the Space of this name does not answer its
+          start until {!release_space}: its installation stays coming up. *)
+  release_space : string -> unit;
+  fail_observation : string -> unit;
+      (** The worker that serves the Space of this name answers no snapshot
+          and keeps running. The runtime observes a browser worker by its
+          snapshot, so each observation of it fails, and so does every other
+          reading of its connections. A worker started for the name
+          afterwards observes again. *)
+  lose_reply : string -> unit;
+      (** The reply to the next command the worker that serves the Space of
+          this name receives is lost: its transport fails, the command is not
+          recorded, and the worker keeps serving. *)
+  declare_space : name:string -> profile:string -> string;
+      (** The operator attaches one more installation of this worker's
+          package, told to serve the Space of this name ({!opened_space}),
+          and this answers its instance without waiting for its start. It is
+          the caller's to detach. *)
 }
+
+(** A Space the scripted ego opens for a worker whose declaration names it:
+    that worker lists [client] and nothing else. A worker told to serve a name
+    that is not listed here, or one listed under another [profile], ends
+    before it answers its start. *)
+type opened_space = { name : string; profile : string; client : Browser_lane.client_info }
 
 val with_workers :
   ?received:(serves:Browser_lane.Backend.t -> route:Browser_lane.route -> unit) ->
+  ?opened:opened_space list ->
   env:Eio_unix.Stdenv.base -> config:Masc.Workspace.config -> workers:worker list ->
   respond:(serves:Browser_lane.Backend.t -> route:Browser_lane.route -> Browser_lane.verb ->
     Browser_lane.answer) ->
@@ -59,4 +94,9 @@ val with_workers :
     client it lists. Every worker that attached is detached and settled when
     [run] returns or a later attach fails. Readiness waits only while startup
     is pending; an observed failed or stopping worker fails the fixture before
-    invoking [run], retaining its native failure detail. *)
+    invoking [run], retaining its native failure detail. [opened] is what an
+    installation attached during [run] with a [space = { name, profile }]
+    binding serves; such an installation is the caller's to detach. A command
+    to the connection of such a Space is answered by [respond], and recorded
+    with the commands of the worker whose package it was opened with, only
+    when the worker that serves that Space received it. *)

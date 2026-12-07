@@ -9,7 +9,8 @@ let str value = `String value
 type run_failure = Exited of { code : int; output : string } | Signaled of int | Timed_out | Output_exceeded
   | Unobserved of string | Unstarted of string
 type runner = window_s:float -> string -> (string, run_failure) result
-type space_name_observation = No_user_owned_match | User_owned_matches of int list | Space_names_unavailable of string
+type space_target = By_name of string | By_id of int
+type ownership_observation = No_user_owned_match | User_owned_matches of int list | Listing_unavailable of string
 
 (* The server waits Browser_lane.reply_timeout_sec for a command's answer,
    counted from when it was issued. A runner gets that less this margin for
@@ -130,7 +131,7 @@ let agent_ownership = space_owner_to_wire Agent_owner
    the body runs, so a step on a space the operator holds is refused before
    any effect. *)
 type holder = Agent_holds | Operator_holds | Either_holds
-let operator_holds_refused = "the operator holds this ego task space, so nothing was done; take it back with take_over only after the operator says they are done. ego ownership: "
+let operator_holds_refused = "the operator holds this ego task space, so nothing was done; take it back with take_over only after the operator says they are done, or open another task space with open_space and continue there. ego ownership: "
 let agent_holds_refused = "the agent already holds this ego task space; there is nothing to take over"
 let held_by holder body = match holder with
   | Either_holds -> [body]
@@ -159,27 +160,20 @@ let frame ~step ~args lines = String.concat "\n" ([
 (* taskSpace is opened apart from the body. When it throws, the answer says
    so and the body does not run: where the script failed, not ego's words,
    tells the peer that nothing was done (ego gives this error no code). *)
-let script ~step ~space ~holder ~args body =
+let script ?profile_id ~step ~space ~holder ~args body =
+  (* ego applies profileId only to a Space it creates; a Space that exists keeps its Profile. *)
+  let options = match profile_id with
+    | None -> ""
+    | Some profile -> ", {profileId: " ^ Yojson.Safe.to_string (str profile) ^ "}" in
   frame ~step ~args ([
     "  let task, opened = false;";
     "  try {";
-    "    task = await taskSpace(" ^ Yojson.Safe.to_string space ^ ");";
+    "    task = await taskSpace(" ^ Yojson.Safe.to_string space ^ options ^ ");";
     "    opened = true;";
     "  } catch (error) {";
     "    emit({ok: false, spaceOpen: \"failed\", error: String(error && error.message || error)});";
     "  }";
     "  if (opened) {" ] @ held_by holder body @ [ "  }" ])
-
-(* taskSpace makes the space it does not find, so the spaces are read from
-   the list without opening one. Every row is passed on and the name is
-   compared here, so a row ego lists without a name is refused, not skipped;
-   an ego without the list answers no list. *)
-let task_spaces_script = frame ~step:"spaces.list" ~args:(obj []) [
-  "  const spaces = typeof listTaskSpaces === \"function\" ? await listTaskSpaces() : null;";
-  "  emit({ok: true, value: Array.isArray(spaces)";
-  "    ? spaces.map(space => space !== null && typeof space === \"object\"";
-  "        ? {spaceId: space.id, name: space.name, ownership: space.ownership} : space)";
-  "    : spaces});" ]
 
 let answer output =
   let marked = List.filter_map (fun line ->
@@ -199,47 +193,17 @@ let answer output =
       | Some (`Bool false), None, Some (`String error), None, Some (`String "failed") -> Error (Space_unopened (head error))
       | _ -> Error (Unreadable "ego-browser nodejs answered outside its answer frame")
 
-type spaces_failure = Spaces_failed of string | Spaces_malformed of string
-let matching_spaces ~space output =
-  let* value = match answer output with
-    | Ok value -> Ok value
-    (* ego threw inside the frame, for one that could not reach ego lite. *)
-    | Error (Failed detail) -> Error (Spaces_failed detail)
-    | Error (Unanswered failure) -> Error (Spaces_failed (run_failure_message failure))
-    | Error (Unreadable detail | Refused detail | Space_unopened detail) -> Error (Spaces_malformed detail) in
-  let row = function
-    | `Assoc _ as listed ->
-      (match field "spaceId" listed, field "name" listed, field "ownership" listed with
-       | Some (`Int space_id), Some (`String name), Some (`String wire) ->
-         let matches=match space with
-           | Browser_configuration.Named_space wanted -> String.equal name wanted
-           | Existing_space id -> space_id=id in
-         if not matches then Ok None
-         else (match space_owner_of_wire wire with
-          | Some owner -> Ok (Some (space_id, owner))
-          | None -> Error (Spaces_malformed (Printf.sprintf "ego named the owner of task space %d %S, which masc does not know" space_id wire)))
-       | _ -> Error (Spaces_malformed "ego listed a task space without its number, name and owner"))
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      Error (Spaces_malformed "ego listed a task space that is not an object") in
-  match value with
-  | `List spaces ->
-    let rec loop acc = function
-      | [] -> Ok (List.rev acc)
-      | listed :: rest ->
-        let* named = row listed in
-        loop (match named with Some named -> named :: acc | None -> acc) rest
-    in
-    loop [] spaces
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
-    Error (Spaces_malformed "ego answered the task spaces without a list")
-
 (* Do not call taskSpace here: opening by name can create a space or refuse a
-   user-owned name. This listing is only evidence for leaving that space alone. *)
-let observe_space_name ~run ~space =
-  let script = frame ~step:"space.inspect" ~args:(obj ["name", str space]) [
+   user-owned name, and opening a user-owned Space by its number ends the whole
+   nodejs process (measured 2026-12-07, ego 0.6.4.31). This listing is only
+   evidence for leaving that space alone. *)
+let observe_space ~run ~by =
+  let args = match by with By_name name -> obj ["name", str name] | By_id id -> obj ["id", `Int id] in
+  let script = frame ~step:"space.inspect" ~args [
     "  const spaces = await listTaskSpaces();";
     "  if (!Array.isArray(spaces)) throw new Error('task space listing is not an array');";
-    "  const matches = spaces.filter(row => row && row.name === args.name).map(row => ({id: row.id, createdBy: row.createdBy, ownership: row.ownership}));";
+    "  const wanted = row => args.id === undefined ? row.name === args.name : row.id === args.id;";
+    "  const matches = spaces.filter(row => row && wanted(row)).map(row => ({id: row.id, createdBy: row.createdBy, ownership: row.ownership}));";
     "  emit({ok: true, value: matches});" ] in
   let inspected = match run ~window_s:read_window_s script with
     | Error failure -> Error (run_failure_message failure)
@@ -248,18 +212,39 @@ let observe_space_name ~run ~space =
     | [] ->
       (match List.rev ids, unreadable with
        | _ :: _ as ids, _ -> User_owned_matches ids
-       | [], true -> Space_names_unavailable "ego listed a matching task space without a recognized id and owner"
+       | [], true -> Listing_unavailable "ego listed a matching task space without a recognized id and owner"
        | [], false -> No_user_owned_match)
     | row :: rest ->
       (match field "id" row, field "createdBy" row, field "ownership" row with
-       | Some (`Int id), _, Some (`String "user") when id > 0 -> matches (id :: ids) unreadable rest
+       | Some (`Int id), _, Some (`String "user") when Result.is_ok (Browser_configuration.validate_space_id id) ->
+           matches (id :: ids) unreadable rest
        | Some (`Int id), Some (`String ("agent" | "user")),
-         Some (`String ("agent" | "user" | "agentDelegatedToUser")) when id > 0 -> matches ids unreadable rest
+         Some (`String ("agent" | "user" | "agentDelegatedToUser")) when Result.is_ok (Browser_configuration.validate_space_id id) ->
+           matches ids unreadable rest
        | _ -> matches ids true rest) in
   match inspected with
-  | Error detail -> Space_names_unavailable detail
+  | Error detail -> Listing_unavailable detail
   | Ok (`List rows) -> matches [] false rows
-  | Ok _ -> Space_names_unavailable "ego did not list task spaces as an array"
+  | Ok _ -> Listing_unavailable "ego did not list task spaces as an array"
+
+(* The Profile ego lists for a Space that is open. [taskSpace] applies a
+   declared Profile only to a Space it creates, so a Space that was already
+   there answers with the Profile it has. *)
+let space_profile ~run ~space_id =
+  let script = frame ~step:"space.profile" ~args:(obj ["spaceId", `Int space_id]) [
+    "  const spaces = await listTaskSpaces();";
+    "  if (!Array.isArray(spaces)) throw new Error('task space listing is not an array');";
+    "  emit({ok: true, value: spaces.filter(row => row && row.id === args.spaceId).map(row => row.profileId === undefined ? null : row.profileId)});" ] in
+  match run ~window_s:read_window_s script with
+  | Error failure -> Error (run_failure_message failure)
+  | Ok output ->
+    let* listed = Result.map_error step_failure_message (answer output) in
+    (match listed with
+     | `List [`String profile_id] -> Ok profile_id
+     | `List [] -> Error "ego did not list the opened task space"
+     | `List [_] -> Error "ego listed the opened task space without its Profile"
+     | `List (_ :: _ :: _) -> Error "ego listed the opened task space more than once"
+     | _ -> Error "ego did not list task spaces as an array")
 
 (* SDK contract: only claimTaskSpace reclaims a Space whose task ended while
    the operator held it; takeOverTaskSpace on that Space ends the whole
@@ -285,7 +270,7 @@ let claim_space ~run ~space_id =
        | _ -> Error "ego answered a claimed Space without its identity")
     | _ -> Error "ego answered a claimed Space outside the answer frame"
 
-let asked run ~window_s ~step ~space ~holder ~args body = match run ~window_s (script ~step ~space ~holder ~args body) with
+let asked ?profile_id run ~window_s ~step ~space ~holder ~args body = match run ~window_s (script ?profile_id ~step ~space ~holder ~args body) with
   | Error failure -> Error (Unanswered failure)
   | Ok output -> answer output
 (* Every step carries the folder an agent page's downloads are saved in, so
@@ -344,10 +329,12 @@ let run_native_step t ~step ~args body =
 let ask t ~step ~args body =
   run_step t ~window_s:read_window_s ~step ~args body |> Result.map_error step_failure_message
 
-let open_space ~run ~run_native ~now ~space ~version ~capture_directory ~downloads =
-  let* () = Browser_configuration.validate_ego_space space in
-  let reference=match space with Browser_configuration.Named_space name -> str name | Existing_space id -> `Int id in
-  let* opened = asked run ~window_s:read_window_s ~step:"space.open" ~space:reference ~holder:Either_holds ~args:`Null
+let open_space ~run ~run_native ~now ~admission ~version ~capture_directory ~downloads =
+  let* () = Browser_configuration.validate_admission admission in
+  let reference,profile_id=match admission with
+    | Browser_configuration.Profiled_space {name; profile_id} -> str name, Some profile_id
+    | Agent_space id | Claim_operator_space id -> `Int id, None in
+  let* opened = asked ?profile_id run ~window_s:read_window_s ~step:"space.open" ~space:reference ~holder:Either_holds ~args:`Null
       "  emit({ok: true, value: {spaceId: task.spaceId, name: task.name, ownership: task.ownership}});"
     |> Result.map_error step_failure_message in
   (* A space the agent handed to the operator is still the agent's: a
@@ -359,11 +346,18 @@ let open_space ~run ~run_native ~now ~space ~version ~capture_directory ~downloa
   let* id=Option.to_result ~none:"ego answered a Space without its ID" (List.assoc_opt "spaceId" fields) in
   let* name=Option.to_result ~none:"ego answered a Space without its name" (List.assoc_opt "name" fields) in
   let* bound_space=Browser_lane.ego_space_of_json (obj ["id",id;"name",name]) in
-  let* ()=match space with
-    | Browser_configuration.Existing_space id when id<>bound_space.id -> Error "ego answered a different Space ID; no replacement or fallback is permitted"
-    | Named_space name when not (String.equal name bound_space.name) ->
+  let* ()=match admission with
+    | Browser_configuration.Agent_space id | Claim_operator_space id when id<>bound_space.id ->
+        Error "ego answered a different Space ID; no replacement or fallback is permitted"
+    | Profiled_space {name; _} when not (String.equal name bound_space.name) ->
         Error "ego answered a different Space name; no replacement or fallback is permitted"
-    | Existing_space _|Named_space _ -> Ok () in
+    | Agent_space _ | Claim_operator_space _ | Profiled_space _ -> Ok () in
+  let* () = match admission with
+    | Profiled_space {name; profile_id} ->
+        let* actual = space_profile ~run ~space_id:bound_space.id in
+        if String.equal actual profile_id then Ok ()
+        else Error (Printf.sprintf "ego task space %S is in Profile %S, not the declared Profile %S; no replacement or fallback is permitted" name actual profile_id)
+    | Agent_space _ | Claim_operator_space _ -> Ok () in
   let* observation=Browser_ego_space_observation.of_sdk ~expected_id:bound_space.id ~observed_at:(now ()) opened in
   match List.assoc_opt "ownership" fields with
   | Some (`String ownership) ->

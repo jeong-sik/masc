@@ -201,8 +201,9 @@ diff와 증거가 준비되면 ready for review로 바꿉니다. PR을 열거나
 필수 검사 `changes`와 `type-check`가 돕니다
 ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)). `type-check`는
 `docs/`, `changelog.d/`, `dashboard/` 밖 파일이 바뀌었을 때 `dune build @check`를 실행합니다.
-`dashboard/` 안 파일이 바뀌면 `dashboard` 작업이 대시보드 type-check 와 바뀐 파일을
-가져다 쓰는 vitest 를 돌립니다. 이 작업은 필수 검사가 아닙니다.
+`dashboard/` 안 파일이나 `schema.graphql`이 바뀌면 `dashboard` 작업이 Relay 검증(`relay:check`),
+대시보드 type-check, 미도달 모듈 검사(`check:unreached`), 바뀐 `dashboard/` 파일을 가져다 쓰는
+vitest(`vitest related`)를 돌립니다. 이 작업은 필수 검사가 아닙니다.
 
 [pr-check.yml](../../.github/workflows/pr-check.yml)은 소스·설정 문법과 credential 검사를
 명시적 요청으로 실행합니다. 선택한 정확한 소스의 native TUI 검사에는 같은 소스의
@@ -217,7 +218,7 @@ diff와 증거가 준비되면 ready for review로 바꿉니다. PR을 열거나
 main이 아닌 가지에 push하면 CI가 돌지 않습니다. 운영자가 요청한
 `main-minimal-build.yml`은 main에 push될 때와 30분마다 main을 확인합니다.
 문서·changelog 외 입력에 성공한 빌드 기록이 없을 때만 운영 실행 파일 3개를 빌드하고
-전체 type-check를 실행합니다. opam/Dune 캐시를
+전체 type-check와 대시보드 검증·번들 빌드(`relay:check`, `typecheck`, `check:unreached`, `vite build`)를 실행합니다. opam/Dune 캐시를
 재사용하고 실제 빌드 SHA와 생략을 구분합니다. 일반 리뷰와 Release/Tag 요구사항은 같습니다.
 `release/vX.Y.Z`에서는 먼저 [릴리즈 freeze](RELEASE-FREEZE.md)에 따라 포함 범위와
 후보 SHA를 고정합니다. 이후에는 검토된 출시 차단 수리만 반영하며, main의 새 변경은

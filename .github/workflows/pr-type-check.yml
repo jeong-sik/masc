@@ -33,8 +33,10 @@ name: PR type-check (dune build @check)
 # 2026-11-27: the `dashboard` job (operator request in the #55067 session).
 # `type-check` skips a pull request that changes only `dashboard/`, so such a
 # pull request had no automated check. When the pull request changes a file
-# under `dashboard/`, this job runs the dashboard type-check and the tests
-# that import a changed file (`vitest related`), not the whole suite: the
+# under `dashboard/` or `schema.graphql`, this job validates Relay compiler
+# artifacts against `schema.graphql`, runs the dashboard type-check and
+# unreached-module check, and runs the tests that import a changed dashboard
+# file (`vitest related`), not the whole suite: the
 # 733 test files run serially and the constitution asks per-PR checks to stay
 # short. A native stack is checked at its top, like `type-check`. The job is
 # not required yet; requiring it, and making auto-merge wait for it, is the
@@ -349,6 +351,10 @@ jobs:
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
 
+      - name: Validate Relay compiler artifacts against schema.graphql
+        working-directory: dashboard
+        run: pnpm relay:check
+
       - name: Type-check the dashboard
         working-directory: dashboard
         run: pnpm typecheck
@@ -374,7 +380,7 @@ jobs:
           mapfile -d '' -t changed < "$list"
           printf 'changed under dashboard/ since %s: %d files\n' "${SINCE:0:12}" "${#changed[@]}"
           if [ "${#changed[@]}" -eq 0 ]; then
-            echo "only deletions under dashboard/; the type-check above covers them"
+            echo "no added or modified files under dashboard/; relay:check, type-check, and check:unreached above cover this change"
             exit 0
           fi
           pnpm exec vitest related --run --config vitest.config.ts \

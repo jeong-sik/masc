@@ -224,9 +224,11 @@ an issue link. Mark the PR ready when its diff and evidence are ready for review
 Opening a PR and pushing to it start the required `changes` and `type-check`
 checks ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)).
 `type-check` runs `dune build @check` when a file outside `docs/`,
-`changelog.d/` and `dashboard/` changed. When a file under `dashboard/`
-changed, the `dashboard` job type-checks the dashboard and runs the tests that
-import a changed file; it is not required.
+`changelog.d/` and `dashboard/` changed. When a file under `dashboard/` or
+`schema.graphql` changed, the `dashboard` job validates Relay compiler artifacts
+(`relay:check`), type-checks the dashboard, checks module reachability
+(`check:unreached`), and runs the tests that import a changed `dashboard/` file;
+it is not required.
 
 [pr-check.yml](../../.github/workflows/pr-check.yml) provides explicit source,
 configuration and credential checks.
@@ -242,8 +244,9 @@ completion is build evidence.
 
 A push to a branch other than main starts no CI. The operator-authorized
 `main-minimal-build.yml` checks main on each push and every 30 minutes. It
-builds three operator executables and type-checks the tree only when
-non-documentation inputs lack a successful build receipt.
+builds three operator executables, type-checks the tree, and verifies and builds
+the dashboard (`relay:check`, `typecheck`, `check:unreached`, and `vite build`)
+only when non-documentation inputs lack a successful build receipt.
 It reuses opam/Dune caches and records actual build SHA versus skipped scope;
 it does not change ordinary review or Release/Tag requirements.
 At `release/vX.Y.Z`, explicitly

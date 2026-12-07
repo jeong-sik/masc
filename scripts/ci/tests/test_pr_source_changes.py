@@ -71,6 +71,13 @@ class PrSourceChangesTest(unittest.TestCase):
         self.assertTrue(changes.needs_type_check(found.paths))
         self.assertIsNone(changes.dashboard_since(found))
 
+    def test_graphql_schema_change_needs_both_type_check_and_dashboard_check(self) -> None:
+        merge = self._commit({"schema.graphql": "type Query {\n  ok: Boolean!\n}\n"})
+        found = self._scope(merge, changes.Alone("no stack"))
+        self.assertEqual(found.paths, ("schema.graphql",))
+        self.assertTrue(changes.needs_type_check(found.paths))
+        self.assertEqual(changes.dashboard_since(found), self.base)
+
     def test_lower_stack_layer_leaves_the_dashboard_to_the_top(self) -> None:
         merge = self._commit({"dashboard/src/a.ts": "2\n"})
         found = self._scope(merge, changes.Lower(7))

@@ -950,7 +950,7 @@ let handle_lint ~tool_name ~start_time ctx args : Tool_result.result =
        the page read afterwards has not reached. The other order would report
        a revision_log_gap for a write that completed in between. *)
     (match lint_log ~base_path:ctx.base_path with
-     | Error message -> workflow_err ~tool_name ~start_time message
+     | Error message -> runtime_err ~tool_name ~start_time message
      | Ok log ->
        let nodes = lint_nodes ~base_path:ctx.base_path in
        let pages_unreadable =

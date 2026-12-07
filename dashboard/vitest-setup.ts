@@ -80,7 +80,7 @@ function createMemoryStorage(): Storage {
 }
 
 function installStorageShim(name: 'localStorage' | 'sessionStorage'): void {
-  let activeStorage = hasStorageApi(globalThis[name]) ? globalThis[name] : createMemoryStorage()
+  let activeStorage: Storage | undefined = hasStorageApi(globalThis[name]) ? globalThis[name] : createMemoryStorage()
   const host = typeof window !== 'undefined' ? window : globalThis
   Object.defineProperty(host, name, {
     configurable: true,

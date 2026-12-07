@@ -9,7 +9,6 @@ let strike = 1 lsl 4
 
 let ( lor ) a b = Stdlib.( lor ) a b
 let union a b = Stdlib.( lor ) a b
-let remove base flag = base land lnot flag
 let has base flag = base land flag = flag
 let equal = Int.equal
 let to_bits t = t

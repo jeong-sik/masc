@@ -73,61 +73,6 @@ let counts rows =
       | Context _ -> (rem, add))
     (0, 0) rows
 
-let rec take count xs =
-  if count <= 0 then []
-  else
-    match xs with
-    | [] -> []
-    | x :: rest -> x :: take (count - 1) rest
-
-let take_last count xs = xs |> List.rev |> take count |> List.rev
-
-let is_context = function
-  | Context _ -> true
-  | Removed _ | Added _ -> false
-
-let leading_context ~is_context xs =
-  let rec walk acc = function
-    | x :: rest when is_context x -> walk (x :: acc) rest
-    | rest -> (List.rev acc, rest)
-  in
-  walk [] xs
-
-let split_around_change ~is_context xs =
-  let before, after_before = leading_context ~is_context xs in
-  let after_rev, changed_rev =
-    leading_context ~is_context (List.rev after_before)
-  in
-  (before, List.rev changed_rev, List.rev after_rev)
-
-let window ~context ~max_rows ~before ~changed ~after =
-  let total = List.length before + List.length changed + List.length after in
-  if context < 0 || max_rows <= 0 then ([], total)
-  else
-    let changed_count = List.length changed in
-    let shown =
-      if changed_count >= max_rows then take max_rows changed
-      else
-        let remaining = max_rows - changed_count in
-        let before_cap = take_last context before in
-        let after_cap = take context after in
-        let before_first = Int.min (List.length before_cap) ((remaining + 1) / 2) in
-        let after_first = Int.min (List.length after_cap) (remaining - before_first) in
-        let unused = remaining - before_first - after_first in
-        let before_extra = Int.min (List.length before_cap - before_first) unused in
-        let after_extra =
-          Int.min (List.length after_cap - after_first) (unused - before_extra)
-        in
-        let before_count = before_first + before_extra in
-        let after_count = after_first + after_extra in
-        take_last before_count before_cap @ changed @ take after_count after_cap
-    in
-    (shown, Int.max 0 (total - List.length shown))
-
-let preview ~context ~max_rows xs =
-  let before, changed, after = split_around_change ~is_context xs in
-  window ~context ~max_rows ~before ~changed ~after
-
 let number ~old_start ~new_start xs =
   let old_cursor = ref old_start and new_cursor = ref new_start in
   List.map

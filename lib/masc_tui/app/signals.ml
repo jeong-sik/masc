@@ -169,10 +169,6 @@ let resize_generation t = Atomic.get t.resize_gen
 let resume_generation t = Atomic.get t.resume_gen
 let terminate_signal t = Atomic.get t.terminate_sig
 
-let pending_signal t =
-  Option.is_some (Atomic.get t.terminate_sig)
-  || Atomic.get t.interrupt_pending
-
 let exit_reason_of_verdict = function
   | Continue | Interrupt_armed -> None
   | Interrupt_confirmed -> Some Exit_reason.Interrupt

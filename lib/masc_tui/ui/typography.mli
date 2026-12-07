@@ -1,4 +1,4 @@
-(** v2.5 4-tier typography & surface style builders.
+(** v2.5 4-tier typography style builders.
 
     Encodes the strict MASC TUI v2.5 visual hierarchy without SGR dim:
     - Tier 1 ({!anchor}): [text_bright] + [Attr.bold] (hero KPIs, focused titles,

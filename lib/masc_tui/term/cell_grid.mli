@@ -54,8 +54,6 @@ val clear : ?style:Style.t -> t -> unit
 (** Reset all cells to [Empty] with [style] (default {!Style.default}) and clear
     the frame-local OSC 8 link table. *)
 
-val resize : cols:int -> rows:int -> t -> t
-
 type pele_format =
   | Pele_mermaid
   | Pele_chart

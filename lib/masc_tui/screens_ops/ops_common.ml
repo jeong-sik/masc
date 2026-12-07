@@ -13,8 +13,6 @@ let layout_bp = Model.layout_breakpoint
 let pad_x_for ~(model : Model.t) (rect : Rect.t) =
   Model.card_pad_x model ~width:rect.w
 
-let contains_ci = Text_util.contains_ci
-
 let put_line ?clip grid ~x ~y ~max_w ~style text =
   if max_w <= 0 then 0
   else
@@ -687,15 +685,6 @@ let task_is_done = function
   | Wire_work.Claimed _
   | Wire_work.InProgress _
   | Wire_work.AwaitingVerification _
-  | Wire_work.Cancelled _ ->
-      false
-
-let task_is_awaiting_verification = function
-  | Wire_work.AwaitingVerification _ -> true
-  | Wire_work.Todo
-  | Wire_work.Claimed _
-  | Wire_work.InProgress _
-  | Wire_work.Done _
   | Wire_work.Cancelled _ ->
       false
 

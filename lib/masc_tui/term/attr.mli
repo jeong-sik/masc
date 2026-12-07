@@ -14,7 +14,6 @@ val strike : t
 
 val ( lor ) : t -> t -> t
 val union : t -> t -> t
-val remove : t -> t -> t
 val has : t -> t -> bool
 val equal : t -> t -> bool
 val to_bits : t -> int

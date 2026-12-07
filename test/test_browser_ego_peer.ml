@@ -297,24 +297,45 @@ let test_exact_numeric_space_resume () =
       "a listing that is not an array", answered `Null;
       "a failed listing", failed "listing unavailable" ];
   (* ego refuses a profileId for a Space that exists, so a Space of the
-     declared name that ego lists is opened by its name alone. *)
-  let there profiles = fun () -> answered (`List profiles) in
-  (match open_reference ~named:(there [str "p0"]) (profiled "work" "p0") (attachment ~name:"work" 74 "agent") with
+     declared name that ego lists is opened without one, by the number it is
+     listed with: a name alone would make the Space again, in ego's default
+     Profile, had it been closed since the listing was read. *)
+  let listed ?(profile=str "p0") ?(owner=str "agent") id = obj ["id",id;"profileId",profile;"ownership",owner] in
+  let there rows = fun () -> answered (`List rows) in
+  (match open_reference ~named:(there [listed (`Int 74)]) (profiled "work" "p0") (attachment ~name:"work" 74 "agent") with
    | Ok peer -> check int "a Space that is already there, in the declared Profile, is attached" 74 (Peer.space_id peer)
    | Error detail -> fail detail);
-  check bool "it is opened by its name alone, and its Profile is still read back" true
-    ((List.hd !calls).space=str "work" && (List.hd !calls).profile=None && !profile_reads=1);
-  (match open_reference ~named:(there [str "p1"]) (profiled "work" "p0") (attachment ~name:"work" 74 "agent") with
+  check bool "it is opened by its number with no Profile, and its Profile is still read back" true
+    ((List.hd !calls).space=`Int 74 && (List.hd !calls).profile=None && !profile_reads=1);
+  (match open_reference ~named:(there [listed (`Int 74) ~owner:(str "agentDelegatedToUser")])
+           (profiled "work" "p0") (attachment ~name:"work" 74 "agentDelegatedToUser") with
+   | Ok peer -> check int "a Space the agent handed to the operator is attached too" 74 (Peer.space_id peer)
+   | Error detail -> fail detail);
+  check bool "ego answering another number than the one listed is refused" true
+    (Result.is_error (open_reference ~named:(there [listed (`Int 74)]) (profiled "work" "p0") (attachment ~name:"work" 75 "agent")));
+  check bool "and so is another name under the listed number" true
+    (Result.is_error (open_reference ~named:(there [listed (`Int 74)]) (profiled "work" "p0") (attachment ~name:"other" 74 "agent")));
+  (match open_reference ~named:(there [listed (`Int 74) ~profile:(str "p1")]) (profiled "work" "p0") (attachment ~name:"work" 74 "agent") with
    | Error detail -> check bool "a Space that is there in another Profile is refused, naming both" true
        (contains detail "\"p1\"" && contains detail "declared Profile \"p0\"")
    | Ok _ -> fail "a Space that lives in another Profile than declared was attached");
   check int "and it is not opened" 0 (List.length !calls);
+  (* Opening a Space the operator owns by its number ends the nodejs process. *)
+  (match open_reference ~named:(there [listed (`Int 74) ~owner:(str "user")]) (profiled "work" "p0") (attachment ~name:"work" 74 "user") with
+   | Error detail -> check bool "a Space of the name the operator owns is refused, saying how to declare it" true
+       (contains detail "operator_space_id")
+   | Ok _ -> fail "a Space the operator owns was attached");
+  check int "and taskSpace is not called for it" 0 (List.length !calls);
   List.iter (fun (label, named) ->
-    check bool (label ^ " opens nothing") true
-      (Result.is_error (open_reference ~named (profiled "work" "p0") (attachment ~name:"work" 74 "agent")));
+    (match open_reference ~named (profiled "work" "p0") (attachment ~name:"work" 74 "agent") with
+     | Error detail -> check bool (label ^ " names the Space") true (contains detail "\"work\"")
+     | Ok _ -> failf "%s attached a Space" label);
     check int (label ^ ": taskSpace is not called") 0 (List.length !calls))
-    [ "two Spaces of the name", there [str "p0"; str "p0"];
-      "a Space of the name listed without a Profile", there [`Null];
+    [ "two Spaces of the name", there [listed (`Int 74); listed (`Int 75)];
+      "a Space of the name listed without a Profile", there [listed (`Int 74) ~profile:`Null];
+      "a Space of the name listed without a number", there [listed `Null];
+      "a Space of the name listed with an owner masc does not know", there [listed (`Int 74) ~owner:(str "someone")];
+      "a row that is not an object", there [`Null];
       "a listing that is not an array", (fun () -> answered `Null);
       "a failed listing", (fun () -> failed "listing unavailable") ]
 
@@ -343,13 +364,22 @@ let test_a_declared_space_opens_under_node_whether_or_not_it_exists () =
     "  if (found && profile !== undefined)";
     "    throw new Error('taskSpace profileId only applies when creating a new task space; ' + JSON.stringify(reference) + ' already exists');";
     "  if (found) return {spaceId: found.id, name: found.name, ownership: found.ownership};";
+    "  if (typeof reference === 'number') throw new Error('task space not found: ' + reference);";
     "  const made = {id: 29, name: reference, profileId: profile === undefined ? 'Profile 4' : profile, ownership: 'agent', createdBy: 'agent'};";
     "  fs.writeFileSync(file, JSON.stringify(all.concat([made])));";
     "  return {spaceId: made.id, name: made.name, ownership: made.ownership};";
     "};" ] in
   let scripts = ref 0 in
-  let run ~window_s:_ script =
+  (* [closed] stands for a Space that is closed in ego between the listing
+     and the open: its row is gone before the next script runs. *)
+  let closed = ref None in
+  let run ~window_s script =
     incr scripts;
+    (match (sent_of ~window_s script).step, !closed with
+     | "space.open", Some id ->
+         Out_channel.with_open_bin spaces (fun out -> output_string out (Yojson.Safe.to_string (`List
+           (List.filter (fun row -> Yojson.Safe.Util.member "id" row <> `Int id) (listed ())))))
+     | _ -> ());
     let path = Filename.concat directory (Printf.sprintf "open-%d.js" !scripts) in
     Out_channel.with_open_bin path (fun out ->
       output_string out (ego ^ "\n(async () => {\n" ^ script ^ "\n})();\n"));
@@ -362,7 +392,7 @@ let test_a_declared_space_opens_under_node_whether_or_not_it_exists () =
   let open_declared name profile = Peer.open_space ~downloads:no_downloads ~run
     ~run_native:(fun _ -> Error (Peer.Unstarted "no native command in this fixture")) ~now
     ~admission:(profiled name profile) ~version:"0.6.4.31" ~capture_directory:directory in
-  let operators = row 6 "kidsnote" "Profile 1" "user" and keepers = row 28 "masc-keepers" "Default" "agent" in
+  let operators = row 3 "operator work" "Profile 1" "user" and keepers = row 28 "masc-keepers" "Default" "agent" in
   listing [operators; keepers];
   (match open_declared "masc-keepers" "Default" with
    | Ok peer -> check int "a declared Space that is already there opens, by the number it has" 28 (Peer.space_id peer)
@@ -377,7 +407,25 @@ let test_a_declared_space_opens_under_node_whether_or_not_it_exists () =
    | Error detail -> failf "a declared Space that did not exist was not made: %s" detail);
   check bool "in the declared Profile, not ego's default one" true
     (List.exists (fun made -> Yojson.Safe.Util.member "id" made = `Int 29
-       && Yojson.Safe.Util.member "profileId" made = str "Profile 1") (listed ()))
+       && Yojson.Safe.Util.member "profileId" made = str "Profile 1") (listed ()));
+  (match open_declared "operator work" "Profile 1" with
+   | Error detail -> check bool "a Space of the name the operator owns is refused" true (contains detail "operator_space_id")
+   | Ok _ -> fail "a Space the operator owns was attached");
+  (* Opened by its name alone, the closed Space would be made again here, in
+     ego's default Profile, and would hold the name from then on. *)
+  listing [operators; keepers];
+  closed := Some 28;
+  check bool "a Space closed between the listing and the open is not opened" true
+    (Result.is_error (open_declared "masc-keepers" "Default"));
+  check (list string) "and no Space of its name is made in its place" ["operator work"]
+    (List.map (fun space -> Yojson.Safe.Util.(member "name" space |> to_string)) (listed ()));
+  closed := None;
+  (match open_declared "masc-keepers" "Default" with
+   | Ok peer -> check int "the next start finds the name free and makes the Space" 29 (Peer.space_id peer)
+   | Error detail -> failf "the Space was not made on the next start: %s" detail);
+  check bool "in the declared Profile" true
+    (List.exists (fun made -> Yojson.Safe.Util.member "name" made = str "masc-keepers"
+       && Yojson.Safe.Util.member "profileId" made = str "Default") (listed ()))
 
 (* A tab that left the listing loses its number: reading it is refused
    before any run, and the bookkeeping does not grow with every listing. *)

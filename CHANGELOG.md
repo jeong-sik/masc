@@ -77,6 +77,15 @@
 - The digest hash shown in its header (`digest_sha256`) also covers the wording of the digest's own three lines. An edited header, overflow pointer or empty-state sentence gives a new hash; before, the wording lived in code and changed only with a build. The digest cache format is 3, and a cache file written by an older build is rebuilt on the next turn (#57725).
 - An override of the digest header has to keep `{{revision}}` and `{{sha256}}`, and an override of the overflow pointer `{{omitted}}`. Without them the line is the failure line, which carries those values (#57725).
 - The Librarian no longer turns the results of finished work (a finished task, PR, review or check, with its numbers, times, ids and SHAs) into Keeper memory; those stay in the turn log and task history, and only a reusable lesson with one short source is kept (#57733).
+- When a Keeper turn ends with lane candidates left uncalled because each is
+  inside a time its provider stated, the execution receipt's
+  `runtime.lane_evidence.terminal` now lists them under `held`, each with its
+  `runtime_id` and that time (`until`, Unix seconds), in walk order (#57738).
+- The consecutive turn-failure alert now ends with the candidates the newest
+  failed turn's walk called or left waiting, in walk order: each called
+  candidate with its failure, and each waiting one with the time its provider
+  stated (#57739).
+- The digest wording test sweeps the byte bound for an overflow pointer override that leaves out `{{omitted}}`, instead of compiling it at one bound, and covers a header override without `{{revision}}` and `{{sha256}}`. Two interface comments are narrowed: a fragment's identity leaves out its key and required variables, and a digest without ordinary facts is not held to the byte bound (#57744).
 
 ### Removed
 
@@ -97,6 +106,9 @@
 - The Recall block on the memory search route no longer repeats the `keeper_memory_search` default scope, cursor rule and absorbed/dropped sources, nor the digest's freeze condition and the second pointer to memory search. The tool description and the digest header already state them; the block is 462 bytes shorter (#57725).
 - Unused zero-caller OCaml TUI exports, implementations, unconstructed `Media_player` variants (`Kind_video`, `Kind_youtube`), unused `Theme.typography_tier` and `Typography.surface` types, and legacy `Clipboard` shell-command builders across `lib/masc_tui/`, narrowing `Sse_hub.handshake_outcome` to internal implementation (#57735).
 - Zero-caller internal `.mli`/`.ml` exports and cascading dead helpers across 15 backend module pairs under `lib/keeper/`, `lib/keeper_runtime/`, `lib/operator/`, `lib/runtime/`, and `lib/toml_line_editor/` (`Keeper_capability_surface`, `Keeper_skill_inventory`, `Keeper_memory_os_types`, `Keeper_runtime_trust_snapshot`, `Operator_control_snapshot_trust`, `Keeper_exact_walk_failure`, `Keeper_turn_driver_try_provider`, `Keeper_event_queue_persistence`, `Runtime_config_text`, `Toml_line_editor`, `Runtime_account_access`, `Runtime_acp_client`, `Runtime_account_declaration`, `Runtime_provider_usage_window`, `Runtime_quota_window`) (#57737).
+- Remaining zero-caller OCaml TUI `.mli`/`.ml` exports, unused `equal_*` / `*_to_string` helpers, and 10 cascading private `*_rank` functions across 22 module pairs in `lib/masc_tui/`, narrowing `Mermaid.parsed_with_sources` to internal implementation (#57743).
+- Zero-caller internal `.mli`/`.ml` exports and cascading dead helpers across 11 backend module pairs in `lib/server/`, `lib/dashboard/`, `lib/notify`, `lib/published_artifact_store`, and `packages/agent_core/lib/` (`dashboard_gate_http_json`, `dashboard_goals_tree_http_json`, `dashboard_transport_health_http_json`, `server_state_error_json`, `serve_stored`/`stored_query`, `not_initialized_response`/`is_dashboard_bootstrap_path`, `keeper_tail_lines_or_empty`, `escape_applescript`, `register_agent_emoji`/constant `agent_emoji_table`, `latest_revisions`, `with_latest_locked`, `memo_encoded_bytes`, `is_non_overflow_http_refusal_status`, and unused `capability_vocab` `*_values` lists) (#57745).
+- Unused zero-caller TypeScript exports, constants, error classes, types, and cascading private helpers/imports across 31 files under `dashboard/src/`, narrowing `BearerTokenValidation` to file-private and updating two stale TUI crosswalk rows in `dashboard/design-system/SPEC.md` (#57747).
 
 ### Fixed
 
@@ -172,6 +184,8 @@
 - Replaced removed `stop_keeper_best_effort` stubs in `test/fixtures/coding_eval_operation_response.sh` and `test/fixtures/coding_eval_admission_failure.sh` with `request_keeper_shutdown`, guarded `mk/quality.mk` `fmt-check` on `ocamlformat` availability while propagating its exit status instead of masking errors with `|| true` (`.ocamlformat` remains disabled repo-wide), and safely forwarded `MASC_BASE_PATH` to `make run` in `mk/build.mk` (#57703).
 - An exact lane walk no longer calls a slot resting on a rest MASC chose (an undated hard quota, or a rate limit without a usable Retry-After) while a slot nothing rests is only busy. It waits for the busy slots' seats and calls a resting slot only when no slot nothing rests remains in that walk. A slot passed over for full seats now counts toward the lane resting, the rule #57726 gives Agent Core's flow judgment (#57728).
 - Lanes Workflows tab reads its goals through the Relay planning query, restoring the Dashboard build that broke when #57723 removed `WORK_PLANNING_PATH` after #57717 had started using it (#57741).
+- Pruned never-run, note-free `Cancelled` `lane-sub-wake:` schedules during cancellation and reconciliation so repeated Add-on Lane subscription `wake` toggles no longer leave permanent un-expirable rows in `.masc/schedules.json` (while preserving rows with wake history or notes and skipping noted schedule IDs during generation allocation) (#57746).
+- Blocked duplicate automatic same-sequence `lane-sub-wake:` generations after terminal `Failed` dispatches (`Schedule_rejected`, `Unsupported_payload`, non-finite timestamps, or `Occurrence_rejected` without a strictly newer `Meta_present` Keeper snapshot), while allowing one fresh generation once a deleted Keeper is re-created after `Occurrence_rejected` (#57746).
 
 ### Upgrade notes
 
@@ -184,6 +198,16 @@
   `masc-lane-msx-machine:0.2.1`). Build both images from the merged commit
   with `lane-addon-images.yml` and load them before restarting the server.
   This build refuses the screen an older worker publishes (#57688).
+- Execution receipts written before this release have no `held` in their
+  candidate walk, and readers report that walk as unreadable
+  (`runtime.lane_evidence`); nothing converts them. Each Keeper's next turn
+  writes the new shape. Clearing a Keeper's execution receipt store after the
+  upgrade removes the old rows, together with the turn history they hold
+  (#57738).
+- For a Keeper whose newest execution receipt was written before this
+  release, the alert ends with `the receipt's candidate walk is unreadable
+  (runtime.lane_evidence)` until the Keeper's next turn writes a new receipt.
+  It names the receipt's older shape, not damaged data (#57739).
 
 ### Fresh state required
 

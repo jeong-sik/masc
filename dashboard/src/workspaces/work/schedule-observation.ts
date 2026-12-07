@@ -12,6 +12,15 @@ export function schedulePagePath(activeOnly: boolean, keeper: string, cursor?: s
   return schedulePath + '?' + params
 }
 
+export function laneSchedulePagePath(installationId: string, activeOnly = false, cursor?: string | null): string {
+  const params = new URLSearchParams({
+    active_only: String(activeOnly),
+    payload_target: 'lane:' + installationId,
+  })
+  if (cursor) params.set('cursor', cursor)
+  return schedulePath + '?' + params
+}
+
 export function scheduleDetailPath(scheduleId: string): string {
   return schedulePath + '?' + new URLSearchParams({ schedule_id: scheduleId })
 }

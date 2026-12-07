@@ -46,6 +46,7 @@ import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
 import { decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonDeclarationCard } from './addon-declaration-card'
+import { AddonSchedulesCard } from './addon-schedules-card'
 import {
   type DetachTarget,
   attachedInstanceId,
@@ -1469,11 +1470,20 @@ export function AddonsTab(props: WorkspaceViewProps) {
           inputs=${{
             workerBinding: selectedModule.instance?.binding ?? null,
             candidatesOf: (runId: string) => inputCandidatesOf(selectedModule.installationId, runId, rack),
+            visibility: selectedModule.wiring !== null && selectedModule.wiring.ok ? selectedModule.wiring.value.visibility : null,
           }}
           onSaved=${(cardGone: boolean) => {
             if (cardGone) setLateDeclarationSaves((count) => count + 1)
             void loadAddons('manual')
           }}
+        />
+      `}
+
+      ${selectedModule !== null && selectedModule.installationId !== null && html`
+        <${AddonSchedulesCard}
+          key=${`schedules:${epoch}:${selectedModule.installationId}`}
+          installationId=${selectedModule.installationId}
+          canAdmin=${canAdminAddons}
         />
       `}
 

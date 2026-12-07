@@ -13,7 +13,7 @@
 import { apiMutate } from '../../core'
 import { err, ok, type Result } from '../../lib/result'
 import { expectRequiredStringField, expectWireRecord, isJsonRecord } from '../../lib/wire-decode'
-import { decodeInput, decodeRecord, modulesOf, RECORD_KINDS, type Rack, type RackInput, type RackRecord, type RackRecordKind, type RackSourceKind } from './addon-rack'
+import { decodeInput, decodeRecord, modulesOf, RECORD_KINDS, type Rack, type RackInput, type RackRecord, type RackRecordKind, type RackSourceKind, type RackVisibility } from './addon-rack'
 
 export const DECLARATION_EDIT_PATH = '/api/v1/lane-addons/declaration/edit'
 
@@ -131,6 +131,8 @@ export function fileRecordEntryOf(fileBinding: unknown, sourceId: string): strin
 export interface InputCandidate {
   readonly installationId: string
   readonly outputId: string | null
+  /** Read visibility of the live producer worker, used for pre-save narrowing notices. */
+  readonly producerVisibility?: RackVisibility
 }
 
 /**
@@ -144,13 +146,50 @@ export function inputCandidatesOf(installationId: string | null, runId: string, 
     const producer = module.installationId
     if (producer === null || producer === installationId || module.runId !== runId) continue
     if (!module.live || module.lamp !== 'on' || module.wiring === null || !module.wiring.ok) continue
+    const producerVisibility = module.wiring.value.visibility
     for (const outputId of [null, ...module.wiring.value.outputs]) {
-      const candidate = { installationId: producer, outputId }
+      const candidate: InputCandidate = { installationId: producer, outputId, producerVisibility }
       // Two records under one installation id offer the same outputs once.
       if (!offered.has(candidateKey(candidate))) offered.set(candidateKey(candidate), candidate)
     }
   }
   return [...offered.values()]
+}
+
+/**
+ * Pre-save warning when wiring `candidate` narrows the consumer's read visibility, mirroring
+ * `Lane_addon_runtime.binding_visibility` `merge` (`lane_addon_runtime.ml:3613-3616`) and
+ * `declared_authority` (`L3848-3864`). Returns `null` when visibility is unknown or unchanged.
+ */
+export function visibilityNarrowingNotice(
+  consumerVisibility: RackVisibility | null,
+  candidate: InputCandidate | null,
+): string | null {
+  const producer = candidate?.producerVisibility
+  if (consumerVisibility === null || producer === undefined) return null
+  switch (consumerVisibility.kind) {
+    case 'operator':
+      return null
+    case 'shared':
+      switch (producer.kind) {
+        case 'shared':
+          return null
+        case 'operator':
+          return '이 출력을 이으면 읽기 범위가 shared 에서 operator 로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true 가 필요해요.'
+        case 'keeper':
+          return `이 출력을 이으면 읽기 범위가 shared 에서 Keeper ${producer.keeper} 전용으로 좁아지며, ${producer.keeper} 의 fusion_run 을 직접 읽지 않는 선언에는 operator_authority = true 가 필요해요.`
+      }
+    case 'keeper':
+      switch (producer.kind) {
+        case 'shared':
+          return null
+        case 'operator':
+          return `이 출력을 이으면 읽기 범위가 Keeper ${consumerVisibility.keeper} 전용에서 operator 로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true 가 필요해요.`
+        case 'keeper':
+          if (producer.keeper === consumerVisibility.keeper) return null
+          return `이 출력을 이으면 다른 Keeper(${producer.keeper})의 출력을 함께 읽어 읽기 범위가 Keeper ${consumerVisibility.keeper} 전용에서 operator 로 좁아지며, 선언에 operator_authority = true 가 필요해요.`
+      }
+  }
 }
 
 export const candidateKey = (candidate: InputCandidate): string => JSON.stringify([candidate.installationId, candidate.outputId])

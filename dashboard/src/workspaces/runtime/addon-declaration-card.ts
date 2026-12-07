@@ -36,7 +36,7 @@ import {
   type InputChange,
 } from './addon-inputs'
 import { AddonInputsSection, AddonRecordsSection } from './addon-inputs-section'
-import type { RunMove } from './addon-rack'
+import type { RackVisibility, RunMove } from './addon-rack'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const REVISION_SHOWN = 12
@@ -63,6 +63,8 @@ export interface DeclarationInputs {
   readonly workerBinding: unknown
   /** The outputs a module of that run can be joined to. */
   readonly candidatesOf: (runId: string) => readonly InputCandidate[]
+  /** Current worker read visibility, used to warn before saving a narrowing `lane_output` wire. */
+  readonly visibility?: RackVisibility | null
 }
 
 export interface AddonDeclarationCardProps {
@@ -366,7 +368,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         </ul>
       `}
       ${seen !== null && html`
-        <${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} locked=${inputsLocked} onChange=${changeInput} />
+        <${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} visibility=${props.inputs.visibility ?? null} locked=${inputsLocked} onChange=${changeInput} />
       `}
       ${recordRows !== null && html`
         <${AddonRecordsSection} rows=${recordRows} locked=${inputsLocked} onChange=${changeInput} />

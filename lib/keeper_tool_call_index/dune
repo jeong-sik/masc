@@ -10,7 +10,6 @@
  (libraries
   dated_jsonl
    masc.agent_core.digest
-  eio.unix
   fs_compat
   jsonl_writer
   masc_core

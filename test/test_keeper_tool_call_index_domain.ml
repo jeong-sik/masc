@@ -1,14 +1,15 @@
 (* Where [Keeper_tool_call_index] runs its file and SQLite work. A system
    thread shares its domain's runtime lock, so work in a system thread of the
-   main domain holds the lock the main scheduler needs. With a pool installed
-   the work runs on a pool domain; without one, and from a pool job, it stays
-   where the caller is. *)
+   main domain holds the lock the main scheduler needs. From an Eio fiber the
+   work runs on the system-thread host's domain; from a pool job it stays in
+   the job's domain; outside Eio it runs in place. The host is process-wide and
+   cannot be stopped, so every case here runs with it started. *)
 
 module Index = Keeper_tool_call_index.For_testing
 
 let domain_id () = (Domain.self () :> int)
 
-let with_pool env f =
+let with_pool ?(domain_count = 1) env f =
   let previous = Domain_pool_ref.get () in
   Fun.protect
     ~finally:(fun () ->
@@ -18,28 +19,23 @@ let with_pool env f =
     (fun () ->
       Eio.Switch.run (fun sw ->
         Domain_pool_ref.set
-          (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+          (Domain_pool.create ~sw ~domain_count (Eio.Stdenv.domain_mgr env));
         f ()))
 
-let without_pool f =
-  let previous = Domain_pool_ref.get () in
-  Domain_pool_ref.clear_for_tests ();
-  Fun.protect
-    ~finally:(fun () -> Option.iter Domain_pool_ref.set previous)
-    f
+let test_outside_eio_the_work_runs_in_place () =
+  let caller = domain_id () in
+  Alcotest.(check int) "the caller's domain" caller (Index.blocking domain_id)
 
-let test_without_a_pool_the_work_stays_on_the_callers_domain () =
-  Eio_main.run (fun _env ->
-    without_pool (fun () ->
-      let caller = domain_id () in
-      Alcotest.(check int) "the caller's domain" caller (Index.blocking domain_id)))
-
-let test_with_a_pool_the_work_leaves_the_callers_domain () =
+let test_a_fibers_work_runs_on_neither_its_domain_nor_the_pool () =
   Eio_main.run (fun env ->
     with_pool env (fun () ->
       let caller = domain_id () in
+      let pool_domain =
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ domain_id
+      in
       let worker = Index.blocking domain_id in
-      Alcotest.(check bool) "another domain" true (worker <> caller)))
+      Alcotest.(check bool) "not the caller's domain" true (worker <> caller);
+      Alcotest.(check bool) "not the pool's domain" true (worker <> pool_domain)))
 
 let test_a_pool_job_keeps_the_work_in_its_domain () =
   Eio_main.run (fun env ->
@@ -51,8 +47,8 @@ let test_a_pool_job_keeps_the_work_in_its_domain () =
       Alcotest.(check int) "the job's domain" job_domain work_domain))
 
 (* The index's file helpers rely on running outside Eio: Fs_compat then takes
-   its synchronous path, and the store mutex is never taken on a scheduler
-   thread. Moving the work to a pool domain keeps it in a system thread. *)
+   its synchronous path. Moving the work off the caller's domain keeps it in
+   a system thread. *)
 let test_the_work_runs_outside_eio () =
   let outside_eio () =
     match Fs_compat.execution_context () with
@@ -60,10 +56,11 @@ let test_the_work_runs_outside_eio () =
     | Fs_compat.Eio_fiber -> false
   in
   Eio_main.run (fun env ->
-    without_pool (fun () ->
-      Alcotest.(check bool) "without a pool" true (Index.blocking outside_eio));
+    Alcotest.(check bool) "from a fiber" true (Index.blocking outside_eio);
     with_pool env (fun () ->
-      Alcotest.(check bool) "with a pool" true (Index.blocking outside_eio)))
+      Alcotest.(check bool) "from a pool job" true
+        (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+           Index.blocking outside_eio))))
 
 exception Raised_in_the_work
 
@@ -210,21 +207,88 @@ let test_unexpected_column_type_triggers_clean_rebuild () =
   in
   Alcotest.(check int) "rebuilt authoritative row survives" 1 (List.length rebuilt)
 
+(* #57004: after a restart one reader proved a changed ledger's prefix for
+   278 s. The readers behind it waited inside pool jobs, one pool worker each,
+   until every worker waited and the other pool jobs queued behind them for
+   up to 203 s. Here the first reader stops inside its scan, two more readers
+   queue behind it, and then a pool job is submitted. That job is what lets
+   the first reader go, so it can run only if no waiting reader holds a pool
+   worker. *)
+let test_readers_waiting_for_the_index_hold_no_pool_worker () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  with_pool ~domain_count:2 env @@ fun () ->
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  ignore
+    (write_day_file ~ledger_dir ~rel:"2026-11/27.jsonl"
+       [ "{\"keeper\":\"alpha\",\"ts\":500.0,\"execution_id\":\"e-500\"}" ]);
+  let scanning = Atomic.make false in
+  let go_on = Semaphore.Binary.make false in
+  Eio.Switch.run @@ fun sw ->
+  let first =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Index.recent_rows
+        ~before_scan:(fun ~path:_ ->
+          if not (Atomic.exchange scanning true) then Semaphore.Binary.acquire go_on)
+        ~store ~keeper_name:"alpha" ~n:5 ())
+  in
+  while not (Atomic.get scanning) && Option.is_none (Eio.Promise.peek first) do
+    Eio.Time.sleep clock 0.001
+  done;
+  Alcotest.(check bool) "the first reader is inside its scan" true (Atomic.get scanning);
+  let waiting =
+    List.init 2 (fun _ ->
+      Eio.Fiber.fork_promise ~sw (fun () ->
+        Keeper_tool_call_index.recent_rows ~store ~keeper_name:"alpha" ~n:5 ()))
+  in
+  List.iter
+    (fun reader ->
+      Alcotest.(check bool) "a reader waits for the first" true
+        (Option.is_none (Eio.Promise.peek reader)))
+    waiting;
+  let pool_job () =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Semaphore.Binary.release go_on);
+    true
+  in
+  (* When waiting readers hold the pool's workers the job never starts, and
+     so the first reader never ends. The deadline lets the first reader go,
+     so every reader ends and the case fails instead of hanging. *)
+  let deadline () =
+    Eio.Time.sleep clock 30.0;
+    Semaphore.Binary.release go_on;
+    false
+  in
+  let ran = Eio.Fiber.first pool_job deadline in
+  let rows reader =
+    match Eio.Promise.await_exn reader with
+    | Ok rows -> List.length rows
+    | Error e -> Alcotest.fail e
+  in
+  let first_rows = rows first in
+  let waiting_rows = List.map rows waiting in
+  Alcotest.(check bool) "a pool job runs while readers wait for the index" true ran;
+  Alcotest.(check int) "the first reader's rows" 1 first_rows;
+  Alcotest.(check (list int)) "the waiting readers' rows" [ 1; 1 ] waiting_rows
+
 let () =
+  Systhread_host.start ~minor_heap:Minor_heap.Runtime_default ();
   Alcotest.run "keeper_tool_call_index_domain"
     [
       ( "domain",
         [
-          Alcotest.test_case "without a pool the work stays on the caller's domain" `Quick
-            test_without_a_pool_the_work_stays_on_the_callers_domain;
-          Alcotest.test_case "with a pool the work leaves the caller's domain" `Quick
-            test_with_a_pool_the_work_leaves_the_callers_domain;
+          Alcotest.test_case "outside Eio the work runs in place" `Quick
+            test_outside_eio_the_work_runs_in_place;
+          Alcotest.test_case "a fiber's work runs on neither its domain nor the pool" `Quick
+            test_a_fibers_work_runs_on_neither_its_domain_nor_the_pool;
           Alcotest.test_case "a pool job keeps the work in its domain" `Quick
             test_a_pool_job_keeps_the_work_in_its_domain;
           Alcotest.test_case "the work runs outside Eio" `Quick
             test_the_work_runs_outside_eio;
           Alcotest.test_case "an exception reaches the caller" `Quick
             test_an_exception_reaches_the_caller;
+          Alcotest.test_case "readers waiting for the index hold no pool worker" `Quick
+            test_readers_waiting_for_the_index_hold_no_pool_worker;
         ] );
       ( "sqlite tuning and direct decoders",
         [

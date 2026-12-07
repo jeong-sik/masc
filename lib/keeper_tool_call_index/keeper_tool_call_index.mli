@@ -84,8 +84,10 @@ val recent_rows :
     bytes of a growing inode must remain append-only; arbitrary in-place
     rewrites followed by regrowth are outside that ledger contract.
 
-    Blocking index transactions run in a system thread for Eio callers.
-    A read failure returns [Error] and leaves no index behind. *)
+    Reads take turns. An Eio caller waits for its turn as a suspended fiber:
+    the wait takes no system thread, and no pool worker beyond the caller's
+    own pool job. The turn's work then runs in a system thread. A read
+    failure returns [Error] and leaves no index behind. *)
 
 val by_execution_ids :
   store:Dated_jsonl.t ->
@@ -157,6 +159,8 @@ module For_testing : sig
 
   val blocking : (unit -> 'a) -> 'a
   (** Where the index does its file and SQLite work: from an Eio fiber, a
-      system thread started from a CPU pool domain when a pool is installed,
-      so the work never holds the calling domain's runtime lock. *)
+      system thread of the system-thread host's domain once the host is
+      started, so the work never holds the calling domain's runtime lock and
+      takes no pool worker. A pool job keeps the thread on its own domain;
+      outside Eio the work runs in place. *)
 end

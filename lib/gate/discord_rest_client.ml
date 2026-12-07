@@ -1133,8 +1133,6 @@ let voice_clip ~duration_secs ~waveform ogg =
     Error "Discord voice message audio must be an Ogg stream"
   else Ok { voice_ogg = ogg; voice_duration_secs = duration_secs; voice_waveform = waveform }
 
-let voice_clip_duration_secs clip = clip.voice_duration_secs
-
 let voice_message_payload_json ~reply_to_message_id clip =
   let attachment =
     `Assoc

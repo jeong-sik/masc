@@ -37,7 +37,6 @@ val get_array : Yojson.Safe.t -> string -> Yojson.Safe.t option
 val require_string : Yojson.Safe.t -> string -> (string, string) result
 val require_int : Yojson.Safe.t -> string -> (int, string) result
 val require_float : Yojson.Safe.t -> string -> (float, string) result
-val require_bool : Yojson.Safe.t -> string -> (bool, string) result
 
 (** {1 Optional field extraction (Result-returning)}
 

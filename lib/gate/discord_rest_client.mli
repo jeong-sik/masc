@@ -436,8 +436,6 @@ val voice_clip :
     pattern ["OggS"]. Discord's clients send mono 48 kHz Opus at 32 kbps;
     the bytes are not decoded here. *)
 
-val voice_clip_duration_secs : voice_clip -> float
-
 val send_voice_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->

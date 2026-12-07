@@ -36,13 +36,6 @@ val read_config : base_path:string -> Authz_boot_mode.config
     hold no lease. *)
 val check_config : base_path:string -> (unit, Authz_boot_mode.refusal) result
 
-(** The mode that the last mode event of the log made, and the external
-    high-water mark. *)
-val read_log_and_store
-  :  base_path:string
-  -> config_dir:string option
-  -> Authz_boot_mode.log_mode * Authz_boot_mode.high_water
-
 val input
   :  base_path:string
   -> config_dir:string option

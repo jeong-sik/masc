@@ -17,9 +17,7 @@ val optional_string : Yojson.Safe.t -> string -> (string option, string) result
 val required_nullable_int_field : Yojson.Safe.t -> string -> (int option, string) result
 val required_nullable_float_field : Yojson.Safe.t -> string -> (float option, string) result
 val required_nullable_string_field : Yojson.Safe.t -> string -> (string option, string) result
-val optional_nullable_string_field : Yojson.Safe.t -> string -> (string option, string) result
 val required_nullable_bool_field : Yojson.Safe.t -> string -> (bool option, string) result
-val require_null_field : Yojson.Safe.t -> string -> (unit, string) result
 val required_bool_field : Yojson.Safe.t -> string -> (bool, string) result
 val require_string_list : Yojson.Safe.t -> string -> (string list, string) result
 val required_string_field : Yojson.Safe.t -> string -> (string, string) result
@@ -48,7 +46,6 @@ val decode_list :
 (** Preserve order; report the first failed element with its zero-based index. *)
 
 val optional_int_field : Yojson.Safe.t -> string -> (int option, string) result
-val decode_string_name_list : Yojson.Safe.t -> string -> (string list, string) result
 val decode_bool_field_or : Yojson.Safe.t -> string -> default:bool -> (bool, string) result
 val required_nonempty_string_field : Yojson.Safe.t -> string -> (string, string) result
 

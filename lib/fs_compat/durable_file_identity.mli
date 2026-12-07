@@ -15,9 +15,6 @@ type t = private
   ; inode : int
   }
 
-val of_stat : path:string -> Unix.stats -> t
-(** [path] as given, and [stats.st_ino]. *)
-
 val equal : t -> t -> bool
 
 val to_json : t -> Yojson.Safe.t

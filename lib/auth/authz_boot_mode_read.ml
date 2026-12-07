@@ -147,11 +147,6 @@ let read_files ~base_path ~config_dir =
   { store; log_mode; high_water }
 ;;
 
-let read_log_and_store ~base_path ~config_dir =
-  let { store = _; log_mode; high_water } = read_files ~base_path ~config_dir in
-  log_mode, high_water
-;;
-
 let input_and_members_of_files
       ~base_path
       ~anonymous_mutations

@@ -105,7 +105,10 @@ for line in sys.stdin:
             # its requests from its own first one.
             name="".join(c if c.isalnum() else "_" for c in a.incarnation)+"-"+str(req["id"])
             path=os.path.join(a.root,"requests",name+".json")
-            with open(path+".tmp","w") as out: json.dump(req["params"]["arguments"],out)
+            # Which worker received it: the Space this one serves by name, or
+            # none for a worker the fixture attached.
+            received=dict(req["params"]["arguments"]);received["fixtureSpace"]=space.get("name")
+            with open(path+".tmp","w") as out: json.dump(received,out)
             os.replace(path+".tmp",path)
             answer=os.path.join(a.root,"answers",name+".json")
             while not os.path.exists(answer): time.sleep(0.001)
@@ -274,10 +277,14 @@ max_reply_bytes = 2097152
     let verb=require (W.verb_of_json ~route (Yojson.Safe.Util.member "command" arguments)) in
     commands:=(route,verb) :: !commands;
     received ~route;
-    let known=match route with B.Live_route (Some id) ->
-        List.exists (fun (client:B.client_info) -> client.client_id=id) !current_clients
-        || List.exists (fun (space:opened_space) -> space.client.client_id=id) opened
-      | Live_route None -> true in
+    (* A command is answered only by the worker that lists its connection:
+       one sent to a Space's connection and received by another worker is
+       refused as disconnected. *)
+    let known=match route,Yojson.Safe.Util.member "fixtureSpace" request with
+      | B.Live_route (Some id),`String name -> List.exists (fun (space:opened_space) ->
+          space.name=name && space.client.client_id=id) opened
+      | B.Live_route (Some id),_ -> List.exists (fun (client:B.client_info) -> client.client_id=id) !current_clients
+      | Live_route None,_ -> true in
     let result=if known then response ~route verb (respond ~route verb)
       else
         let typed=Tool_result.make_err ~tool_name:"browser_command" ~start_time:(Tool_timing.start ())

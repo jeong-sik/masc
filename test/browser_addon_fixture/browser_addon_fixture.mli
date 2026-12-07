@@ -78,5 +78,6 @@ val with_workers :
     invoking [run], retaining its native failure detail. [opened] is what an
     installation attached during [run] with a [space = { name, profile }]
     binding serves; such an installation is the caller's to detach. A command
-    to the connection of such a Space is answered by [respond] as one of the
-    worker whose package it was opened with. *)
+    to the connection of such a Space is answered by [respond], and recorded
+    with the commands of the worker whose package it was opened with, only
+    when the worker that serves that Space received it. *)

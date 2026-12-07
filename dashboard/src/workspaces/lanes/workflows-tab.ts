@@ -100,6 +100,7 @@ import {
 } from '../work/types'
 import type { WorkspaceViewProps } from '../types'
 import { LanesComposer } from './lanes-composer'
+import { PatchbayRack } from './patchbay-rack'
 import {
   buildWorkflowLanes,
   classifyNonUrgentKeeperActivity,
@@ -698,67 +699,15 @@ function orderModulesForChain(
   return ordered
 }
 
-function WorkflowsTabComposerHost(props: {
-  readonly epoch: number
-  readonly isAdmin: boolean
-  readonly isAnswered: boolean
-  readonly relayStoreRev: number
-  readonly composerInit: { keeper?: string; goalId?: string }
-  readonly onClose: () => void
-  readonly onRefreshAfterMutation: () => Promise<void>
-}) {
-  const environment = useRelayEnvironment()
-  const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
-  const asksObs = resourceCache.observeKeepingLastValue<LaneAddonAsksResponse>(ASKS_CACHE_KEY).value
-  // A save starts from what the last read of the configuration answered; a kept value is not offered for editing.
-  const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
-  const graphqlKeptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
-  const { roster: listingObs } = readKeeperRosterSources()
+type LanesViewMode = 'patchbay' | 'flows'
 
-  const keeperNames = useMemo(
-    () => (listingObs.kind === 'value' ? listingObs.data.rows.map((k) => k.name) : EMPTY_KEEPER_NAMES),
-    [listingObs],
-  )
-  const rack = useMemo(
-    () =>
-      addonsObs.kind === 'value'
-        ? rackOf(addonsObs.data, asksObs.kind === 'value' ? (asksObs.data.asks ?? EMPTY_ASKS) : EMPTY_ASKS)
-        : null,
-    [addonsObs, asksObs],
-  )
-  const editableSubConfig = props.isAdmin && subsRead.kind === 'value' ? subsRead.data : null
-  const goals = useMemo(() => {
-    void props.relayStoreRev
-    if (
-      !props.isAnswered
-      || graphqlKeptObs.kind !== 'value'
-      || environment.check(workflowsTabOperation).status !== 'available'
-    ) {
-      return EMPTY_GOALS
-    }
-    const snapshot = environment.lookup(workflowsTabOperation.fragment)
-    return extractGoalsFromPlanning((snapshot.data as WorkflowsTabQueryData).planning).goals
-  }, [props.isAnswered, props.relayStoreRev, graphqlKeptObs.kind, environment])
-
-  return html`
-    <${LanesComposer}
-      key=${props.epoch}
-      keepers=${keeperNames}
-      goals=${goals}
-      rack=${rack}
-      subscriptionConfig=${editableSubConfig}
-      canEditSubscriptions=${props.isAdmin}
-      initialKeeper=${props.composerInit.keeper}
-      initialGoalId=${props.composerInit.goalId}
-      onClose=${props.onClose}
-      onPartialRefresh=${() => { void props.onRefreshAfterMutation() }}
-      onCreated=${(summary: string) => {
-        props.onClose()
-        pushShellToast(`배치 완료: ${summary}`, 'success')
-        void props.onRefreshAfterMutation()
-      }}
-    />
-  `
+function resolveInitialViewMode(entityTab: string | undefined): LanesViewMode {
+  if (entityTab === 'patchbay') return 'patchbay'
+  if (typeof window !== 'undefined' && typeof window.location?.search === 'string') {
+    const view = new URLSearchParams(window.location.search).get('view')
+    if (view === 'patchbay') return 'patchbay'
+  }
+  return 'flows'
 }
 
 export function WorkflowsTab(props: WorkspaceViewProps) {
@@ -782,8 +731,8 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const missingRecoveryTokenRef = useRef<symbol | null>(null)
   const lastRecoveryEpochRef = useRef<number | null>(null)
 
-  const [missingRecovery, setMissingRecovery] = useState<MissingRecoveryState | null>(null)
-  const [relayStoreRev, setRelayStoreRev] = useState(0)
+  const [viewMode, setViewMode] = useState<LanesViewMode>(() => resolveInitialViewMode(props.entityTab))
+  const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)
   const [composerInit, setComposerInit] = useState<{ keeper?: string; goalId?: string } | null>(null)
@@ -1941,7 +1890,7 @@ function WorkflowsTabBoard(
               : k.needsOperatorStart
                 ? html`
                     <span className="ln-doing" data-tone="warn">
-                      오프라인 상태 · Keeper를 기동하면 대기 ${k.queuedHoldingCount}건이 실행됩니다
+                      오프라인 · 대기 ${k.queuedHoldingCount}건
                     </span>
                   `
                 : html`
@@ -2184,11 +2133,11 @@ function WorkflowsTabBoard(
           ? html`
               <div className="ln-flow-table">
                 <div className="ln-flow-columns" aria-hidden="true">
-                  <span>1. 입구 · 트리거 / 대기 큐</span>
+                  <span>IN · TRIGGER / Q</span>
                   <span></span>
-                  <span>2. 작업자 · 누가 / 어디서 / 지금 무엇을</span>
+                  <span>VOICE · KEEPER</span>
                   <span></span>
-                  <span>3. 맡은 Task · 진행</span>
+                  <span>TASKS</span>
                 </div>
                 ${visibleKeepers.map((k) => renderSwimlaneRow(card, k))}
                 ${(hiddenKeeperCount > 0 || (keepersUserExpanded && !hasSearch && card.keepers.length > keepersVisibleLimit)) && html`
@@ -2248,7 +2197,7 @@ function WorkflowsTabBoard(
           data-active=${card.stageActivity.goalAttention ? 'true' : 'false'}
           aria-label="Goal 도달 및 검증"
         >
-          <span className="ln-goal-foot-label">4. 도달 · Goal & 검증</span>
+          <span className="ln-goal-foot-label">GOAL</span>
           <div className="ln-goal-foot-body">
             ${card.goals.length > 0
               ? html`
@@ -2283,8 +2232,8 @@ function WorkflowsTabBoard(
                   </div>
                 `
               : card.taskCounts.total === 0
-                ? html`<span className="ln-goal-solo">Goal · Task 없이 단독 동작 중</span>`
-                : html`<span className="ln-goal-solo">연결된 Goal 없음 (단독 Task 흐름)</span>`}
+                ? html`<span className="ln-goal-solo">단독 실행</span>`
+                : html`<span className="ln-goal-solo">Goal 미연결</span>`}
 
             ${card.taskCounts.total > 0 && html`
               <div className="ln-goal-progress">
@@ -2327,11 +2276,29 @@ function WorkflowsTabBoard(
   return html`
     <section className="ln-root" data-workspace="lanes" data-testid="lanes-workflows-root" aria-label="Lanes 워크플로우 보드">
       <header className="ln-hero">
-        <div>
-          <h1 className="ln-hero-title">Lanes · 실시간 작업 흐름</h1>
-          <p className="ln-hero-sub">
-            지금 누가 · 어디서 · 어떤 Task와 Goal을 향해 움직이는지, 예약 · 지령 · Add-on 구독 · 대기 큐와 함께 한눈에 봅니다.
-          </p>
+        <div className="ln-hero-left">
+          <h1 className="ln-hero-title">Lanes</h1>
+          <div className="ln-view-switch" role="group" aria-label="Lanes view">
+            <button
+              type="button"
+              className="ln-view-btn mono"
+              data-testid="lanes-view-patchbay"
+              aria-pressed=${viewMode === 'patchbay'}
+              onClick=${() => setViewMode('patchbay')}
+            >
+              <span className="ln-view-dot" aria-hidden="true"></span>
+              PATCHBAY
+            </button>
+            <button
+              type="button"
+              className="ln-view-btn mono"
+              data-testid="lanes-view-flows"
+              aria-pressed=${viewMode === 'flows'}
+              onClick=${() => setViewMode('flows')}
+            >
+              FLOWS
+            </button>
+          </div>
         </div>
         <div className="ln-hero-actions">
           ${canWrite && html`
@@ -2341,19 +2308,35 @@ function WorkflowsTabBoard(
               data-testid="lanes-create-workflow-btn"
               onClick=${() => setComposerInit({})}
             >
-              + 새 작업 흐름 만들기
+              + FLOW
             </button>
           `}
           <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.lanesAddons)}>
-            Add-on 모듈 랙
+            Add-ons
           </button>
-          <${RefreshButton} onRefresh=${() => loadAll('manual')} />
+          <${RefreshButton}
+            onRefresh=${() => {
+              if (viewMode === 'patchbay') setPatchbayRefreshToken((n) => n + 1)
+              return loadAll('manual')
+            }}
+          />
         </div>
       </header>
 
+      ${viewMode === 'patchbay'
+        ? html`
+            <${PatchbayRack}
+              isAdmin=${isAdmin}
+              canWrite=${canWrite}
+              goals=${goals}
+              keeperNames=${mergedKeepers.map((k) => k.name)}
+              refreshToken=${patchbayRefreshToken}
+            />
+          `
+        : html`
       ${sourceWarnings.length > 0 && html`
         <div className="ap-error" role="alert" data-testid="lanes-source-warnings">
-          일부 상태를 읽지 못했습니다: ${sourceWarnings.join(' · ')}
+          ${sourceWarnings.join(' · ')}
         </div>
       `}
 
@@ -2631,7 +2614,7 @@ function WorkflowsTabBoard(
               <div className="ap-card" data-testid="lanes-empty-state">
                 <p className="ap-muted">
                   ${anyInitialLoading
-                    ? '작업 흐름 상태를 불러오는 중입니다…'
+                    ? '로딩 중…'
                     : sourceWarnings.length > 0
                       ? '일부 원본 데이터를 읽지 못해 작업 흐름을 완전히 표시할 수 없습니다. 새로고침으로 다시 시도하세요.'
                       : searchQuery.trim() !== ''
@@ -2822,6 +2805,27 @@ function WorkflowsTabBoard(
             </section>
           `}
         </div>
+      `}
+      `}
+
+      ${composerInit !== null && canWrite && html`
+        <${LanesComposer}
+          key=${epoch}
+          keepers=${mergedKeepers.map((k) => k.name)}
+          goals=${goals}
+          rack=${rack}
+          subscriptionConfig=${subConfig}
+          canEditSubscriptions=${isAdmin}
+          initialKeeper=${composerInit.keeper}
+          initialGoalId=${composerInit.goalId}
+          onClose=${() => setComposerInit(null)}
+          onPartialRefresh=${() => { void refreshAfterMutation() }}
+          onCreated=${(summary: string) => {
+            setComposerInit(null)
+            pushShellToast(`배치 완료: ${summary}`, 'success')
+            void refreshAfterMutation()
+          }}
+        />
       `}
     </section>
   `

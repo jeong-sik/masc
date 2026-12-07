@@ -307,10 +307,7 @@ export function LanesComposer(props: LanesComposerProps) {
     >
       <form className="ln-composer" data-testid="lanes-composer-form" onSubmit=${(e: SyntheticEvent) => void handleSubmit(e)}>
         <header className="ln-composer-head">
-          <div>
-            <h2 id=${titleId}>새 작업 흐름 배치</h2>
-            <p className="ap-muted">필요한 조각만 느슨하게 붙입니다. 모두 선택 사항이며 TOML 편집 없이 바로 저장됩니다.</p>
-          </div>
+          <h2 id=${titleId}>새 작업 흐름</h2>
           <button type="button" className="btn-ghost" disabled=${busy} aria-label="닫기" onClick=${props.onClose}>닫기</button>
         </header>
 
@@ -318,7 +315,7 @@ export function LanesComposer(props: LanesComposerProps) {
 
         <div className="ln-composer-grid">
           <label className="ln-field">
-            <span>1. Keeper 선택</span>
+            <span>Keeper</span>
             <select
               ref=${focusRef}
               value=${keeper}
@@ -334,7 +331,7 @@ export function LanesComposer(props: LanesComposerProps) {
           </label>
 
           <label className="ln-field">
-            <span>2. Goal 연결 (선택)</span>
+            <span>Goal</span>
             <select
               value=${goalId}
               disabled=${busy}
@@ -348,7 +345,7 @@ export function LanesComposer(props: LanesComposerProps) {
         </div>
 
         <fieldset className="ln-fieldset">
-          <legend>3. Schedule 트리거 (선택)</legend>
+          <legend>Schedule</legend>
           <div className="ln-radio-row">
             <label>
               <input type="radio" name="sched_mode" value="one_shot" checked=${scheduleMode === 'one_shot'} disabled=${busy}
@@ -376,9 +373,9 @@ export function LanesComposer(props: LanesComposerProps) {
           `}
           ${scheduleMode !== 'none' && html`
             <label className="ln-field">
-              <span>전달 지침 (비우면 Goal/Task 기준 기본 문구 사용)</span>
+              <span>지침</span>
               <textarea rows="2" value=${wakeMessage} disabled=${busy}
-                placeholder="예: 앞단 PR 관측 결과를 읽고 실패한 항목을 Task로 정리해 수정하세요."
+                placeholder="선택 입력"
                 data-testid="lanes-composer-message"
                 onInput=${(e: SyntheticEvent) => setWakeMessage((e.currentTarget as HTMLTextAreaElement).value)} />
             </label>
@@ -386,11 +383,11 @@ export function LanesComposer(props: LanesComposerProps) {
         </fieldset>
 
         <fieldset className="ln-fieldset">
-          <legend>4. Add-on 모듈 출력 구독 (선택)</legend>
+          <legend>Add-on 구독</legend>
           ${!props.canEditSubscriptions
-            ? html`<p className="ap-muted">Add-on 구독 변경은 관리자 권한이 필요합니다.</p>`
+            ? html`<p className="ap-muted">관리자 전용</p>`
             : outputOptions.length === 0
-              ? html`<p className="ap-muted">연결 가능한 출력 포트가 있는 Add-on 모듈이 없습니다. Add-ons 탭에서 모듈을 먼저 붙일 수 있습니다.</p>`
+              ? html`<p className="ap-muted">출력 포트 없음</p>`
               : html`
                   <label className="ln-field">
                     <span>출력 포트</span>
@@ -406,18 +403,18 @@ export function LanesComposer(props: LanesComposerProps) {
                       <input type="checkbox" checked=${subscriptionWake} disabled=${busy}
                         data-testid="lanes-composer-sub-wake"
                         onChange=${(e: SyntheticEvent) => setSubscriptionWake((e.currentTarget as HTMLInputElement).checked)} />
-                      <span>새 관측이 나오면 Keeper를 자동으로 깨우기 (wake = true)</span>
+                      <span>자동 깨우기 (wake)</span>
                     </label>
                   `}
                 `}
         </fieldset>
 
         <fieldset className="ln-fieldset">
-          <legend>5. 첫 Task 함께 등록 (선택)</legend>
+          <legend>Task</legend>
           <label className="ln-field">
-            <span>Task 제목</span>
+            <span>제목</span>
             <input type="text" value=${taskTitle} disabled=${busy}
-              placeholder="비우면 Task를 만들지 않음"
+              placeholder="선택 입력"
               data-testid="lanes-composer-task-title"
               onInput=${(e: SyntheticEvent) => setTaskTitle((e.currentTarget as HTMLInputElement).value)} />
           </label>

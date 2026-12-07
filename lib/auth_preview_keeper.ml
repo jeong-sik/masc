@@ -122,6 +122,21 @@ let list state user_id =
     ]
 ;;
 
+(* The server draws a Keeper's engine name; no person chooses it (RFC
+   a-persons-keeper-runs-on-the-engine 3.2). The name is not a secret: the
+   operator reads it on disk and in logs, and the Board shows it as an author
+   and as the [@name] of a Direct post. Who may read or run the Keeper is read
+   from its owner in the log, not from knowing the name. Sixteen random bytes
+   keep two draws apart. [kp-] and 32 hex characters make 35 bytes, inside the
+   64 of a Board id ([Validation.Id_shape]), so a post can name the Keeper
+   (issue #55858). *)
+let engine_name_prefix = "kp-"
+let engine_name_random_bytes = 16
+
+let draw_engine_name () =
+  Random_id.prefixed ~prefix:engine_name_prefix ~bytes:engine_name_random_bytes
+;;
+
 let make zone user_id ~body =
   let answer =
     let* name =
@@ -151,7 +166,7 @@ let make zone user_id ~body =
            ~keeper_id
            ~turn_scope:own_keeper_turn_scope
            ~draw:Auth.generate_token
-           ~draw_engine_name:(fun () -> "kp-" ^ Auth.generate_token ())
+           ~draw_engine_name
        with
        | Ok () -> Ok (made "made")
        | Error error_ ->

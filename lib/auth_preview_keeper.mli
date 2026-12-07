@@ -55,7 +55,8 @@ val list : Authz_state.t -> Authz_types.User_id.t -> Login_routes.answer
 
 (** The body is [{"keeper_id": <name>}], a name of the Keeper grammar
     ({!Keeper_id.Keeper_name}). When new, a fresh installation-wide unique
-    {!Authz_types.Engine_name} (["kp-..."]) is drawn for the Keeper. A 200 JSON
+    {!Authz_types.Engine_name} is drawn for the Keeper: ["kp-"] and 16
+    random bytes in hex, 35 bytes, short enough to be a Board id. A 200 JSON
     [{"keeper_id":...,"record":"made"}], or ["existing"] when the person
     made it before. A Keeper of that name which another person made does
     not count. ["existing"] is read in a

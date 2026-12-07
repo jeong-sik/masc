@@ -280,11 +280,6 @@ let group_read_error_reason = function
   | Keeper_group_config.Invalid_toml _ -> "invalid_toml"
   | Keeper_group_config.Invalid_schema _ -> "invalid_schema"
 
-let patch_parse_error_reason = function
-  | Patchbay_toml.Invalid_toml _ -> "invalid_toml"
-  | Patchbay_toml.Invalid_schema _ -> "invalid_schema"
-  | Patchbay_toml.Invalid_graph _ -> "invalid_graph"
-
 (* ------------------------------------------------------------------------- *)
 (* Exhaustive Yojson.Safe.t readers (no open Yojson.Safe.Util)               *)
 (* ------------------------------------------------------------------------- *)
@@ -489,72 +484,20 @@ let load_patch_one ~config_root ~id :
       | Ok doc -> Ok (Some doc)
       | Error err -> Error (Patch_parse_error err))
 
-let strip_toml_suffix filename =
-  if Filename.check_suffix filename ".toml" then
-    Some (String.sub filename 0 (String.length filename - 5))
-  else None
-
 let scan_patches_dir ~config_root :
     Patchbay_toml.patch_doc list * refused_file_view list =
-  let dir = Patchbay_toml.patches_dir ~config_root in
-  match Sys.readdir dir with
-  | exception Unix.Unix_error (code, _, _) ->
-      if code = Unix.ENOENT then ([], [])
-      else
-        ( []
-        , [
-            {
-              id_or_file = dir;
-              reason = "dir_error";
-              detail =
-                Printf.sprintf "readdir %s: %s" dir (Unix.error_message code);
-            };
-          ] )
-  | exception Sys_error msg ->
-      if is_enoent_path dir then ([], [])
-      else ([], [ { id_or_file = dir; reason = "dir_error"; detail = msg } ])
-  | entries ->
-      let docs = ref [] in
-      let invalid_files = ref [] in
-      let refused_ids = ref [] in
-      Array.iter
-        (fun filename ->
-          match strip_toml_suffix filename with
-          | None -> ()
-          | Some stem -> (
-              match Patchbay_toml.validate_patch_id stem with
-              | Error detail ->
-                  invalid_files :=
-                    { id_or_file = filename; reason = "invalid_filename"; detail }
-                    :: !invalid_files
-              | Ok id -> (
-                  match load_patch_one ~config_root ~id with
-                  | Ok None -> ()
-                  | Ok (Some doc) -> docs := doc :: !docs
-                  | Error (Patch_io_error detail) ->
-                      refused_ids :=
-                        { id_or_file = id; reason = "io_error"; detail }
-                        :: !refused_ids
-                  | Error (Patch_parse_error err) ->
-                      refused_ids :=
-                        {
-                          id_or_file = id;
-                          reason = patch_parse_error_reason err;
-                          detail = Patchbay_toml.parse_error_to_string err;
-                        }
-                        :: !refused_ids)))
-        entries;
-      let sorted_docs =
-        List.sort
-          (fun (a : Patchbay_toml.patch_doc) (b : Patchbay_toml.patch_doc) ->
-            String.compare a.id b.id)
-          !docs
-      in
-      let sort_refused =
-        List.sort (fun (a : refused_file_view) (b : refused_file_view) ->
-            String.compare a.id_or_file b.id_or_file)
-      in
-      (sorted_docs, sort_refused !invalid_files @ sort_refused !refused_ids)
+  let scan = Patchbay_toml.scan_dir ~config_root in
+  let refused =
+    List.map
+      (fun (r : Patchbay_toml.refused_patch) ->
+        {
+          id_or_file = r.id_or_file;
+          reason = Patchbay_toml.refused_reason_to_string r.reason;
+          detail = r.detail;
+        })
+      scan.refused_patches
+  in
+  (scan.active_patches, refused)
 
 (* ------------------------------------------------------------------------- *)
 (* Projection builders                                                       *)
@@ -1315,9 +1258,21 @@ let save_patch ~(config : Workspace_utils.config)
                       in
                       let state, _ = load_engine_state ~config_root in
                       let state_index = index_engine_state state in
+                      let active_patches, _ = scan_patches_dir ~config_root in
+                      let all_patches =
+                        if
+                          List.exists
+                            (fun (p : Patchbay_toml.patch_doc) ->
+                              String.equal p.id valid_id)
+                            active_patches
+                        then
+                          active_patches
+                        else
+                          normalized :: active_patches
+                      in
                       let view =
-                        project_patch ~all_patches:[ normalized ] ~state
-                          ~state_index normalized
+                        project_patch ~all_patches ~state ~state_index
+                          normalized
                       in
                       Save_patch_ok view))))
 

@@ -3781,6 +3781,157 @@ run_id = "gql-patchbay-scope-bob"
         (has_substr ~needle:base_path msg)
   | None -> Alcotest.fail "expected sanitized stateError for mallory")
 
+let test_patchbay_cross_patch_cycle_enforcement () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let make_named_worker name =
+    let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string name) in
+    {
+      (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.principal = Authz_types.Principal.Human user_id;
+    }
+  in
+  let alice = make_named_worker "alice" in
+  let bob = make_named_worker "bob" in
+  let has_substr ~needle text =
+    let nlen = String.length needle and tlen = String.length text in
+    let rec loop i =
+      if i > tlen - nlen then false
+      else if String.equal (String.sub text i nlen) needle then true
+      else loop (i + 1)
+    in
+    nlen = 0 || (tlen >= nlen && loop 0)
+  in
+  let save_mut =
+    {|mutation SavePatch($id: String!, $toml: String!) {
+        savePatch(id: $id, toml: $toml) {
+          __typename
+          ... on SavePatchSuccess { patch { id enabled } }
+          ... on PatchValidationFailure { reason }
+          ... on PatchAuthorityDenied { reason }
+        }
+      }|}
+  in
+  let run_save ~caller ~id ~toml =
+    exec_ok ~config ~caller
+      ~variables_json:(`Assoc [ ("id", `String id); ("toml", `String toml) ])
+      save_mut
+    |> gql_member "data" |> gql_member "savePatch"
+  in
+  let p1_toml ~enabled =
+    Printf.sprintf
+      "[patch]\nname = \"P1\"\nenabled = %b\noperator_authority = false\n\n\
+       [[cables]]\nid = \"ab\"\nfrom = \"addon:r/a.out.x\"\n\
+       to = \"addon:r/b.in.refresh\"\nwake = \"now\"\nwhen = \"any\"\n\
+       exclude_actor = false\n"
+      enabled
+  in
+  let p2_toml ~enabled =
+    Printf.sprintf
+      "[patch]\nname = \"P2\"\nenabled = %b\noperator_authority = false\n\n\
+       [[cables]]\nid = \"ba\"\nfrom = \"addon:r/b.out.y\"\n\
+       to = \"addon:r/a.in.refresh\"\nwake = \"now\"\nwhen = \"any\"\n\
+       exclude_actor = false\n"
+      enabled
+  in
+  let p3_toml =
+    "[patch]\nname = \"P3\"\nenabled = true\noperator_authority = false\n\n\
+     [[cables]]\nid = \"tk\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alice.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+  in
+  (* 1. Keeper alice saves enabled p1 -> SavePatchSuccess *)
+  let r1 = run_save ~caller:alice ~id:"p1" ~toml:(p1_toml ~enabled:true) in
+  Alcotest.(check string)
+    "alice saves enabled p1" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r1));
+  (* 2. Keeper bob saves enabled p2 closing turnless cycle -> PatchValidationFailure naming 'p1' *)
+  let r2 = run_save ~caller:bob ~id:"p2" ~toml:(p2_toml ~enabled:true) in
+  Alcotest.(check string)
+    "bob blocked saving cyclic enabled p2" "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r2));
+  Alcotest.(check bool)
+    "p2 refusal mentions 'p1'" true
+    (has_substr ~needle:"'p1'" (gql_string (gql_member "reason" r2)));
+  (* 3. Keeper bob saves disabled p2 -> SavePatchSuccess (disabling skips union check) *)
+  let r2_off = run_save ~caller:bob ~id:"p2" ~toml:(p2_toml ~enabled:false) in
+  Alcotest.(check string)
+    "bob saves disabled p2" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r2_off));
+  (* 4. Keeper bob toggling p2 to enabled = true -> PatchValidationFailure naming 'p1' *)
+  let r2_on = run_save ~caller:bob ~id:"p2" ~toml:(p2_toml ~enabled:true) in
+  Alcotest.(check string)
+    "bob blocked re-enabling cyclic p2" "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r2_on));
+  Alcotest.(check bool)
+    "p2 re-enable refusal mentions 'p1'" true
+    (has_substr ~needle:"'p1'" (gql_string (gql_member "reason" r2_on)));
+  (* 5. Offline cyclic p1.toml + p2.toml quarantined in Query.patchbay.refusedPatches *)
+  let r3 = run_save ~caller:alice ~id:"p3" ~toml:p3_toml in
+  Alcotest.(check string)
+    "alice saves unrelated p3" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r3));
+  let patches_dir = Filename.concat config_root "patches" in
+  write_raw (Filename.concat patches_dir "p2.toml") (p2_toml ~enabled:true);
+  let snap =
+    exec_ok ~config ~caller:alice
+      "{ patchbay { patches { id } refusedPatches { idOrFile reason detail } } }"
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  let active_ids =
+    snap |> gql_member "patches" |> gql_list
+    |> List.map (fun row -> gql_string (gql_member "id" row))
+    |> List.sort String.compare
+  in
+  Alcotest.(check (list string))
+    "offline cycle leaves only p3 active" [ "p3" ] active_ids;
+  let refused = snap |> gql_member "refusedPatches" |> gql_list in
+  let find_refused id =
+    List.find_opt
+      (fun row -> String.equal (gql_string (gql_member "idOrFile" row)) id)
+      refused
+  in
+  (match find_refused "p1" with
+  | Some row ->
+      Alcotest.(check string)
+        "p1 reason is invalid_graph" "invalid_graph"
+        (gql_string (gql_member "reason" row));
+      Alcotest.(check bool)
+        "p1 detail mentions 'p2'" true
+        (has_substr ~needle:"'p2'" (gql_string (gql_member "detail" row)))
+  | None -> Alcotest.fail "expected offline p1 in refusedPatches");
+  (match find_refused "p2" with
+  | Some row ->
+      Alcotest.(check string)
+        "p2 reason is invalid_graph" "invalid_graph"
+        (gql_string (gql_member "reason" row));
+      Alcotest.(check bool)
+        "p2 detail mentions 'p1'" true
+        (has_substr ~needle:"'p1'" (gql_string (gql_member "detail" row)))
+  | None -> Alcotest.fail "expected offline p2 in refusedPatches");
+  (* 6. Disabling quarantined p1 via savePatch breaks offline cycle and restores p2 *)
+  let r1_off = run_save ~caller:alice ~id:"p1" ~toml:(p1_toml ~enabled:false) in
+  Alcotest.(check string)
+    "alice disables quarantined p1" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r1_off));
+  let snap_after =
+    exec_ok ~config ~caller:alice
+      "{ patchbay { patches { id } refusedPatches { idOrFile } } }"
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  let active_after =
+    snap_after |> gql_member "patches" |> gql_list
+    |> List.map (fun row -> gql_string (gql_member "id" row))
+    |> List.sort String.compare
+  in
+  Alcotest.(check (list string))
+    "all patches restored after disabling p1" [ "p1"; "p2"; "p3" ] active_after;
+  Alcotest.(check int)
+    "no refusedPatches remain" 0
+    (List.length (snap_after |> gql_member "refusedPatches" |> gql_list))
+
 (* 16. Mutation.saveKeeperGroup / deleteKeeperGroup require CanAdmin and
        enforce GroupHasMembers reference protection. *)
 let test_patchbay_keeper_group_mutations () =
@@ -4059,6 +4210,8 @@ let () =
             `Quick test_patchbay_save_and_delete_patch_authority
         ; test_case "Query.patchbay availableAddons visibility and path sanitization"
             `Quick test_patchbay_available_addons_visibility_and_path_sanitization
+        ; test_case "cross-patch turnless cycle refusal and offline quarantine"
+            `Quick test_patchbay_cross_patch_cycle_enforcement
         ; test_case "saveKeeperGroup and deleteKeeperGroup CanAdmin and GroupHasMembers"
             `Quick test_patchbay_keeper_group_mutations
         ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"

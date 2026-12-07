@@ -43,26 +43,28 @@ let within ~root path =
   below (path_parts root, path_parts path)
 ;;
 
-(* The relative spelling of [<runtime_root>/auth/canary.token] from [dir], a
-   folder below the runtime root. *)
-let escape_to_canary ~runtime_root dir =
-  let depth = List.length (path_parts dir) - List.length (path_parts runtime_root) in
-  String.concat "/" (List.init depth (fun _ -> "..") @ [ "auth"; "canary.token" ])
-;;
+(* The relative spelling of [<runtime_root>/auth/canary.token] from a
+   private folder MASC made at [<runtime_root>/official-clients/<client
+   folder>/<Keeper>] before #39314, three folders below the runtime root. *)
+let escape_from_a_private_folder_under_the_runtime_root = "../../../auth/canary.token"
 
 type canary =
   { base : string
-  ; runtime_root : string
   ; auth_dir : string
   ; token : string
+  ; config_dir : string
+      (** The user's MASC config directory, a temporary folder outside [base]. *)
   }
 
 let with_canary f =
   Random.self_init ();
   let base = Filename.temp_dir "masc-auth-canary-" "" |> Unix.realpath in
+  let config_home = Filename.temp_dir "masc-auth-canary-config-" "" |> Unix.realpath in
   Unix.chmod base 0o700;
   Fun.protect
-    ~finally:(fun () -> Fs_compat.remove_tree base)
+    ~finally:(fun () ->
+      Fs_compat.remove_tree base;
+      Fs_compat.remove_tree config_home)
     (fun () ->
        let runtime_root = Common.masc_dir_from_base_path ~base_path:base in
        Unix.mkdir runtime_root 0o700;
@@ -71,7 +73,20 @@ let with_canary f =
        Unix.mkdir auth_dir 0o700;
        write_file ~mode:0o600 token
          (Printf.sprintf "masc-auth-canary-%08x%08x" (Random.bits ()) (Random.bits ()));
-       f { base; runtime_root; auth_dir; token })
+       f { base; auth_dir; token; config_dir = Filename.concat config_home "masc" })
+;;
+
+(* What a private folder of a Keeper with no host tree must show: the base
+   path is neither the folder nor above it, the folder sits in the config
+   directory MASC was given, and the spelling that reached the canary from the
+   folder MASC used before #39314 reaches nothing. *)
+let check_outside_the_base_path ~label canary dir =
+  check bool (label ^ " lies outside the base path") false (within ~root:canary.base dir);
+  check bool (label ^ " lies in the user config directory") true
+    (within ~root:canary.config_dir dir);
+  check bool (label ^ " does not hold the auth folder") false (within ~root:dir canary.auth_dir);
+  check bool (label ^ ": the old relative spelling reaches no canary") false
+    (Sys.file_exists (Filename.concat dir escape_from_a_private_folder_under_the_runtime_root))
 ;;
 
 let flag_value argv flag =
@@ -146,19 +161,13 @@ let test_codex_default_posture () =
      (keeper_codex_runtime.ml, Keeper_native_cwd.resolve). *)
   let keeper_cwd =
     match
-      Keeper_native_cwd.resolve ~base_path:canary.base ~keeper_name ~sandbox_profile:None
-        Keeper_native_cwd.Codex_app_server
+      Keeper_native_cwd.resolve ~config_dir:(Some canary.config_dir) ~base_path:canary.base
+        ~keeper_name ~sandbox_profile:None Keeper_native_cwd.Codex_app_server
     with
     | Ok dir -> dir
     | Error detail -> fail detail
   in
-  check bool "the Codex cwd lies under the runtime root" true
-    (within ~root:canary.runtime_root keeper_cwd);
-  check bool "the auth folder is not inside the Codex cwd" false
-    (within ~root:keeper_cwd canary.auth_dir);
-  check string "a relative path from the Codex cwd reaches the canary" canary.token
-    (Unix.realpath
-       (Filename.concat keeper_cwd (escape_to_canary ~runtime_root:canary.runtime_root keeper_cwd)));
+  check_outside_the_base_path ~label:"the Codex cwd" canary keeper_cwd;
   let codex_home = Filename.concat scratch "codex-home" in
   Unix.mkdir codex_home 0o700;
   let account =
@@ -299,7 +308,8 @@ let test_acp_cwd_by_posture () =
   @@ fun canary ->
   let cwd posture =
     match
-      Keeper_acp_runtime.For_testing.native_cwd_of_posture ~base_path:canary.base ~keeper_name
+      Keeper_acp_runtime.For_testing.native_cwd_of_posture
+        ~config_dir:(Some canary.config_dir) ~base_path:canary.base ~keeper_name
         ~required_native_posture:(Some posture) posture
     with
     | Ok cwd -> cwd
@@ -323,13 +333,7 @@ let test_acp_cwd_by_posture () =
    | Error error -> fail (Runtime_acp_client.error_to_string error));
   match cwd Runtime_native_tools.Native_read with
   | Keeper_acp_pool.Isolated_per_spawn -> fail "read ran in a new empty folder"
-  | Keeper_acp_pool.Keeper_folder dir ->
-    check bool "the read folder lies under the runtime root" true
-      (within ~root:canary.runtime_root dir);
-    check bool "the read folder does not hold the auth folder" false
-      (within ~root:dir canary.auth_dir);
-    check string "a relative path from the read folder reaches the canary" canary.token
-      (Unix.realpath (Filename.concat dir (escape_to_canary ~runtime_root:canary.runtime_root dir)))
+  | Keeper_acp_pool.Keeper_folder dir -> check_outside_the_base_path ~label:"the read folder" canary dir
 ;;
 
 (* What each host is told about its native tools under the ACP default,
@@ -414,7 +418,7 @@ let test_acp_permission_answer_for_a_canary_read () =
 let () =
   run "official_client_auth_boundary"
     [ ( "codex"
-      , [ test_case "default read posture sends no rule for the auth folder" `Quick
+      , [ test_case "default read posture runs outside the base path with no auth rule" `Quick
             test_codex_default_posture
         ] )
     ; ( "claude code"

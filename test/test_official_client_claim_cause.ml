@@ -202,6 +202,8 @@ let check_preserved ~base_path ~keeper_name ~expected error =
 
 let check_case client_kind label reason () =
   let base_path = Filename.temp_dir "official-claim-cause-" "" in
+  (* A Codex Keeper's folder is made in the user config directory. *)
+  Masc_test_deps.with_user_config_dir @@ fun _ ->
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let keeper_name = "claim-probe-" ^ label in
     Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None keeper_name;

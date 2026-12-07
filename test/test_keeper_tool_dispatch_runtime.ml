@@ -7183,6 +7183,8 @@ default = "official.primary"
       Ok {Agent_core.Types.content=deferred.Masc.Keeper_tool_execution.raw_output; content_blocks=None; _meta=None}) in
   let run ?continuation ?(goal_blocks=None) ?(on_runtime_ready=(fun () -> ())) ~goal ~on_transmitted () =
     let saved = Runtime.For_testing.snapshot () in
+    (* The Keeper's Codex folder is made in the user config directory. *)
+    Masc_test_deps.with_user_config_dir @@ fun _ ->
     Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) (fun () ->
       (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
       on_runtime_ready ();

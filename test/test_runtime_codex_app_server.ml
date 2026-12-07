@@ -4584,6 +4584,8 @@ let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run 
   Masc_test_deps.declare_fixture_keeper
     ~base_path ~sandbox_profile:None "codex-production-fixture";
   let runtime_snapshot = Runtime.For_testing.snapshot () in
+  (* The Keeper's Codex folder is made in the user config directory. *)
+  Masc_test_deps.with_user_config_dir @@ fun _ ->
   Fun.protect
     ~finally:(fun () ->
       Keeper_tool_call_log.reset_for_testing ();
@@ -5202,6 +5204,8 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
   in
   Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None keeper_name;
   let runtime_snapshot = Runtime.For_testing.snapshot () in
+  (* The Keeper's Codex folder is made in the user config directory. *)
+  Masc_test_deps.with_user_config_dir @@ fun _ ->
   Fun.protect
     ~finally:(fun () ->
       Runtime.For_testing.restore runtime_snapshot;

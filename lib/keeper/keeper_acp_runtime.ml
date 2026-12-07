@@ -2407,7 +2407,8 @@ let seed_past_max_context
    own folder, by the rule Codex follows ({!Keeper_native_cwd}): never
    base_path. A posture the caller required has no Keeper file to read a
    sandbox from, as on the Codex path. *)
-let native_cwd_of_posture ~base_path ~keeper_name ~required_native_posture native_posture =
+let native_cwd_of_posture ~config_dir ~base_path ~keeper_name ~required_native_posture
+    native_posture =
   match (native_posture : Runtime_native_tools.posture) with
   | Native_none -> Ok Keeper_acp_pool.Isolated_per_spawn
   | Native_read | Native_full ->
@@ -2424,7 +2425,8 @@ let native_cwd_of_posture ~base_path ~keeper_name ~required_native_posture nativ
         in
         Ok defaults.sandbox_profile
     in
-    Keeper_native_cwd.resolve ~base_path ~keeper_name ~sandbox_profile Keeper_native_cwd.Acp
+    Keeper_native_cwd.resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile
+      Keeper_native_cwd.Acp
     |> Result.map (fun dir -> Keeper_acp_pool.Keeper_folder dir)
     |> Result.map_error (config_error ~field:"acp.native_workspace")
 ;;
@@ -2566,7 +2568,8 @@ let run_without_lifecycle
   in
   (* Before the session claim, so a refusal leaves no claim to settle. *)
   let* native_cwd =
-    native_cwd_of_posture ~base_path ~keeper_name ~required_native_posture native_posture
+    native_cwd_of_posture ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~base_path
+      ~keeper_name ~required_native_posture native_posture
   in
   let* posture_notes =
     native_posture_note ~driver:config.driver native_posture

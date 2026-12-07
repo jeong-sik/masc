@@ -76,12 +76,25 @@ val field_permissions : (string * string * Masc_domain.permission) list
 
 (** {1 Global Relay Node identifiers} *)
 
-val encode_global_id : type_name:string -> string -> string
-(** [encode_global_id ~type_name raw_id] returns Base64(["<type_name>:<raw_id>"]). *)
+type node_type =
+  | Goal_node
+  | Mcp_client_node
+(** The object types that implement [Node]. [node(id:)] matches on this type,
+    so a new constructor needs its refetch branch before it compiles. *)
 
-val decode_global_id : string -> (string * string) option
-(** [decode_global_id encoded] decodes Base64(["<type_name>:<raw_id>"]) into
-    [Some (type_name, raw_id)] when both parts are non-empty, else [None]. *)
+val all_node_types : node_type list
+
+val node_type_name : node_type -> string
+(** The GraphQL type name, also the prefix inside the type's global ids. *)
+
+val encode_global_id : node_type -> string -> string
+(** [encode_global_id node_type raw_id] returns
+    Base64(["<node_type_name node_type>:<raw_id>"]). *)
+
+val decode_global_id : string -> (node_type * string) option
+(** [decode_global_id encoded] reverses {!encode_global_id}. [None] when the
+    text is not Base64, has no [':'], names a type outside {!node_type}, or
+    carries an empty domain id. *)
 
 (** {1 Runtime observables metric coverage} *)
 

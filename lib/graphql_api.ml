@@ -22,6 +22,9 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "planning", Masc_domain.CanReadState)
   ; ("Query", "goals", Masc_domain.CanReadState)
   ; ("Query", "keeperGroups", Masc_domain.CanReadState)
+  ; ("Query", "verificationRuns", Masc_domain.CanReadState)
+  ; ("Query", "goalVerificationRuns", Masc_domain.CanReadState)
+  ; ("Query", "runtimeObservables", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ]
 
@@ -227,6 +230,83 @@ let goal_activity_source_name = function
   | Gas_runtime -> "RUNTIME"
   | Gas_goal_metadata -> "GOAL_METADATA"
   | Gas_multiple -> "MULTIPLE"
+
+type verification_tool_disposition =
+  | Vtd_completed
+  | Vtd_deferred
+  | Vtd_failed
+[@@deriving enumerate]
+
+let verification_tool_disposition_of = function
+  | Tool_result.Completed () -> Vtd_completed
+  | Tool_result.Deferred () -> Vtd_deferred
+  | Tool_result.Failed () -> Vtd_failed
+
+let verification_tool_disposition_name = function
+  | Vtd_completed -> "COMPLETED"
+  | Vtd_deferred -> "DEFERRED"
+  | Vtd_failed -> "FAILED"
+
+type verification_infrastructure_stage =
+  | Vis_review_preparation
+  | Vis_lookup_surface
+[@@deriving enumerate]
+
+let verification_infrastructure_stage_of = function
+  | Verification_run_registry.Review_preparation -> Vis_review_preparation
+  | Verification_run_registry.Lookup_surface -> Vis_lookup_surface
+
+let verification_infrastructure_stage_name = function
+  | Vis_review_preparation -> "REVIEW_PREPARATION"
+  | Vis_lookup_surface -> "LOOKUP_SURFACE"
+
+type goal_verification_review_kind =
+  | Gvrk_proof
+[@@deriving enumerate]
+
+let goal_verification_review_kind_of = function
+  | Goal_verification_run_registry.Proof -> Gvrk_proof
+
+let goal_verification_review_kind_name = function
+  | Gvrk_proof -> "PROOF"
+
+type goal_evaluated_verdict_decision =
+  | Gevd_approved
+  | Gevd_rejected
+[@@deriving enumerate]
+
+let goal_evaluated_verdict_decision_name = function
+  | Gevd_approved -> "APPROVED"
+  | Gevd_rejected -> "REJECTED"
+
+type runtime_store_partial_reason =
+  | Rspr_depth_limit
+  | Rspr_entry_limit
+  | Rspr_scan_read_failed
+[@@deriving enumerate]
+
+let runtime_store_partial_reason_of = function
+  | Otel_runtime_observables.Depth_limit -> Rspr_depth_limit
+  | Otel_runtime_observables.Entry_limit -> Rspr_entry_limit
+  | Otel_runtime_observables.Scan_read_failed -> Rspr_scan_read_failed
+
+let runtime_store_partial_reason_name = function
+  | Rspr_depth_limit -> "DEPTH_LIMIT"
+  | Rspr_entry_limit -> "ENTRY_LIMIT"
+  | Rspr_scan_read_failed -> "SCAN_READ_FAILED"
+
+type runtime_store_unavailable_reason =
+  | Rsur_not_a_directory
+  | Rsur_root_read_failed
+[@@deriving enumerate]
+
+let runtime_store_unavailable_reason_of = function
+  | Otel_runtime_observables.Not_a_directory -> Rsur_not_a_directory
+  | Otel_runtime_observables.Root_read_failed -> Rsur_root_read_failed
+
+let runtime_store_unavailable_reason_name = function
+  | Rsur_not_a_directory -> "NOT_A_DIRECTORY"
+  | Rsur_root_read_failed -> "ROOT_READ_FAILED"
 
 (* ------------------------------------------------------------------------- *)
 (* Internal projection records                                               *)
@@ -2023,6 +2103,1198 @@ let keeper_groups_snapshot_typ =
             s.configured_keeper_names)
       ]
 
+(* ------------------------------------------------------------------------- *)
+(* Verification runs & Goal verification runs                                *)
+(* ------------------------------------------------------------------------- *)
+
+type verification_run_completed_view = {
+  vr_outcome : Verification_run_registry.outcome;
+  vr_evaluator_runtime : string option;
+  vr_elapsed_seconds : float;
+  vr_tools : Verification_run_registry.tool_observation list;
+}
+
+type verification_runs_snapshot = {
+  vr_generated_at : string;
+  vr_runs : Verification_run_registry.run list;
+}
+
+type goal_verification_run_completed_view = {
+  gvr_outcome : Goal_verification_run_registry.outcome;
+  gvr_evaluated_verdict : Goal_verification_run_registry.evaluated_verdict option;
+  gvr_evaluator_runtime : string option;
+  gvr_elapsed_seconds : float;
+  gvr_tools : Verification_run_registry.tool_observation list;
+}
+
+type goal_verification_scan_skipped_view = {
+  gvs_run_id : string;
+  gvs_started_at : float;
+  gvs_unavailable : Goal_store.unavailable;
+}
+
+type goal_verification_runs_snapshot = {
+  gvr_generated_at : string;
+  gvr_rows : Goal_verification_run_registry.row list;
+}
+
+let verification_tool_disposition_typ =
+  Schema.enum "VerificationToolDisposition"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (verification_tool_disposition_name v) ~value:v)
+         all_of_verification_tool_disposition)
+
+let verification_infrastructure_stage_typ =
+  Schema.enum "VerificationInfrastructureStage"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value
+             (verification_infrastructure_stage_name v)
+             ~value:v)
+         all_of_verification_infrastructure_stage)
+
+let verification_tool_observation_typ =
+  Schema.obj "VerificationToolObservation"
+    ~fields:
+      [ Schema.field "toolName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            t.tool_name)
+      ; Schema.field "inputJson"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            Yojson.Safe.to_string t.input)
+      ; Schema.field "disposition"
+          ~typ:(Schema.non_null verification_tool_disposition_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            verification_tool_disposition_of t.disposition)
+      ; Schema.field "outputExcerpt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            t.output_excerpt)
+      ; Schema.field "outputTruncated"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            t.output_truncated)
+      ; Schema.field "durationMs"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            t.duration_ms)
+      ; Schema.field "finishedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            t.finished_at)
+      ]
+
+let string_field_obj type_name field_name =
+  Schema.obj type_name
+    ~fields:
+      [ Schema.field field_name
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ value -> value)
+      ]
+
+let verification_outcome_approved_typ =
+  string_field_obj "VerificationOutcomeApproved" "reason"
+
+let verification_outcome_rejected_typ =
+  string_field_obj "VerificationOutcomeRejected" "reason"
+
+let verification_outcome_infrastructure_unavailable_typ =
+  Schema.obj "VerificationOutcomeInfrastructureUnavailable"
+    ~fields:
+      [ Schema.field "stage"
+          ~typ:(Schema.non_null verification_infrastructure_stage_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (stage, _detail) -> stage)
+      ; Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_stage, detail) -> detail)
+      ]
+
+let verification_outcome_not_reviewed_typ =
+  Schema.obj "VerificationOutcomeNotReviewed"
+    ~fields:
+      [ Schema.field "gate"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (gate, _detail) -> gate)
+      ; Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_gate, detail) -> detail)
+      ]
+
+let verification_outcome_commit_failed_typ =
+  string_field_obj "VerificationOutcomeCommitFailed" "detail"
+
+let verification_outcome_execution_pending_typ =
+  string_field_obj "VerificationOutcomeExecutionPending" "detail"
+
+let verification_outcome_execution_repair_required_typ =
+  string_field_obj "VerificationOutcomeExecutionRepairRequired" "detail"
+
+let verification_outcome_raised_typ =
+  string_field_obj "VerificationOutcomeRaised" "detail"
+
+let verification_outcome_review_cancelled_typ =
+  string_field_obj "VerificationOutcomeReviewCancelled" "detail"
+
+let verification_outcome_superseded_typ =
+  string_field_obj "VerificationOutcomeSuperseded" "authority"
+
+let verification_outcome_typ :
+    (ctx, [ `VerificationOutcome ]) Schema.abstract_typ =
+  Schema.union "VerificationOutcome"
+
+let vo_as_approved =
+  Schema.add_type verification_outcome_typ verification_outcome_approved_typ
+
+let vo_as_commit_failed =
+  Schema.add_type verification_outcome_typ verification_outcome_commit_failed_typ
+
+let vo_as_execution_pending =
+  Schema.add_type verification_outcome_typ
+    verification_outcome_execution_pending_typ
+
+let vo_as_execution_repair_required =
+  Schema.add_type verification_outcome_typ
+    verification_outcome_execution_repair_required_typ
+
+let vo_as_infrastructure_unavailable =
+  Schema.add_type verification_outcome_typ
+    verification_outcome_infrastructure_unavailable_typ
+
+let vo_as_not_reviewed =
+  Schema.add_type verification_outcome_typ verification_outcome_not_reviewed_typ
+
+let vo_as_raised =
+  Schema.add_type verification_outcome_typ verification_outcome_raised_typ
+
+let vo_as_rejected =
+  Schema.add_type verification_outcome_typ verification_outcome_rejected_typ
+
+let vo_as_review_cancelled =
+  Schema.add_type verification_outcome_typ
+    verification_outcome_review_cancelled_typ
+
+let vo_as_superseded =
+  Schema.add_type verification_outcome_typ verification_outcome_superseded_typ
+
+let wrap_verification_outcome = function
+  | Verification_run_registry.Approved { reason } -> vo_as_approved reason
+  | Verification_run_registry.Rejected { reason } -> vo_as_rejected reason
+  | Verification_run_registry.Infrastructure_unavailable { stage; detail } ->
+      vo_as_infrastructure_unavailable
+        (verification_infrastructure_stage_of stage, detail)
+  | Verification_run_registry.Not_reviewed { gate; detail } ->
+      vo_as_not_reviewed (gate, detail)
+  | Verification_run_registry.Commit_failed { detail } ->
+      vo_as_commit_failed detail
+  | Verification_run_registry.Execution_pending { detail } ->
+      vo_as_execution_pending detail
+  | Verification_run_registry.Execution_repair_required { detail } ->
+      vo_as_execution_repair_required detail
+  | Verification_run_registry.Raised { detail } -> vo_as_raised detail
+  | Verification_run_registry.Review_cancelled { detail } ->
+      vo_as_review_cancelled detail
+  | Verification_run_registry.Superseded_by { authority } ->
+      vo_as_superseded authority
+
+let verification_run_running_typ =
+  Schema.obj "VerificationRunRunning"
+    ~fields:
+      [ Schema.field "running"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let verification_run_completed_typ =
+  Schema.obj "VerificationRunCompleted"
+    ~fields:
+      [ Schema.field "outcome"
+          ~typ:(Schema.non_null verification_outcome_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : verification_run_completed_view) ->
+            wrap_verification_outcome c.vr_outcome)
+      ; Schema.field "evaluatorRuntime"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : verification_run_completed_view) ->
+            c.vr_evaluator_runtime)
+      ; Schema.field "elapsedSeconds"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : verification_run_completed_view) ->
+            c.vr_elapsed_seconds)
+      ; Schema.field "tools"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null verification_tool_observation_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : verification_run_completed_view) -> c.vr_tools)
+      ]
+
+let verification_run_state_typ :
+    (ctx, [ `VerificationRunState ]) Schema.abstract_typ =
+  Schema.union "VerificationRunState"
+
+let vr_state_as_completed =
+  Schema.add_type verification_run_state_typ verification_run_completed_typ
+
+let vr_state_as_running =
+  Schema.add_type verification_run_state_typ verification_run_running_typ
+
+let verification_run_typ =
+  Schema.obj "VerificationRun"
+    ~fields:
+      [ Schema.field "verificationId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Verification_run_registry.run) ->
+            r.verification_id)
+      ; Schema.field "taskId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Verification_run_registry.run) -> r.task_id)
+      ; Schema.field "producer"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Verification_run_registry.run) -> r.producer)
+      ; Schema.field "authorityKind"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Verification_run_registry.run) ->
+            r.authority_kind)
+      ; Schema.field "authorityActor"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Verification_run_registry.run) ->
+            r.authority_actor)
+      ; Schema.field "startedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Verification_run_registry.run) -> r.started_at)
+      ; Schema.field "state"
+          ~typ:(Schema.non_null verification_run_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Verification_run_registry.run) ->
+            match r.status with
+            | Verification_run_registry.Running -> vr_state_as_running ()
+            | Verification_run_registry.Completed
+                { outcome; evaluator_runtime; elapsed_s; tools } ->
+                vr_state_as_completed
+                  {
+                    vr_outcome = outcome;
+                    vr_evaluator_runtime = evaluator_runtime;
+                    vr_elapsed_seconds = elapsed_s;
+                    vr_tools = tools;
+                  })
+      ]
+
+let verification_runs_snapshot_typ =
+  Schema.obj "VerificationRunsSnapshot"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_runs_snapshot) -> s.vr_generated_at)
+      ; Schema.field "runs"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null verification_run_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_runs_snapshot) -> s.vr_runs)
+      ]
+
+let goal_verification_review_kind_typ =
+  Schema.enum "GoalVerificationReviewKind"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (goal_verification_review_kind_name v) ~value:v)
+         all_of_goal_verification_review_kind)
+
+let goal_evaluated_verdict_decision_typ =
+  Schema.enum "GoalEvaluatedVerdictDecision"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (goal_evaluated_verdict_decision_name v) ~value:v)
+         all_of_goal_evaluated_verdict_decision)
+
+let goal_evaluated_verdict_typ =
+  Schema.obj "GoalEvaluatedVerdict"
+    ~fields:
+      [ Schema.field "decision"
+          ~typ:(Schema.non_null goal_evaluated_verdict_decision_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _
+              (v : Goal_verification_run_registry.evaluated_verdict) ->
+            match v with
+            | Goal_verification_run_registry.Approved _ -> Gevd_approved
+            | Goal_verification_run_registry.Rejected _ -> Gevd_rejected)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _
+              (v : Goal_verification_run_registry.evaluated_verdict) ->
+            match v with
+            | Goal_verification_run_registry.Approved { reason }
+            | Goal_verification_run_registry.Rejected { reason } ->
+                reason)
+      ]
+
+let goal_verification_outcome_reviewed_typ =
+  Schema.obj "GoalVerificationOutcomeReviewed"
+    ~fields:
+      [ Schema.field "reviewed"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let goal_verification_outcome_committed_typ =
+  Schema.obj "GoalVerificationOutcomeCommitted"
+    ~fields:
+      [ Schema.field "committed"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let goal_verification_outcome_superseded_typ =
+  string_field_obj "GoalVerificationOutcomeSuperseded" "detail"
+
+let goal_verification_outcome_deferred_typ =
+  string_field_obj "GoalVerificationOutcomeDeferred" "detail"
+
+let goal_verification_outcome_raised_typ =
+  string_field_obj "GoalVerificationOutcomeRaised" "detail"
+
+let goal_verification_outcome_review_cancelled_typ =
+  string_field_obj "GoalVerificationOutcomeReviewCancelled" "detail"
+
+let goal_verification_outcome_typ :
+    (ctx, [ `GoalVerificationOutcome ]) Schema.abstract_typ =
+  Schema.union "GoalVerificationOutcome"
+
+let gvo_as_committed =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_committed_typ
+
+let gvo_as_deferred =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_deferred_typ
+
+let gvo_as_raised =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_raised_typ
+
+let gvo_as_review_cancelled =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_review_cancelled_typ
+
+let gvo_as_reviewed =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_reviewed_typ
+
+let gvo_as_superseded =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_superseded_typ
+
+let wrap_goal_verification_outcome = function
+  | Goal_verification_run_registry.Reviewed -> gvo_as_reviewed ()
+  | Goal_verification_run_registry.Committed -> gvo_as_committed ()
+  | Goal_verification_run_registry.Superseded { detail } ->
+      gvo_as_superseded detail
+  | Goal_verification_run_registry.Deferred { detail } -> gvo_as_deferred detail
+  | Goal_verification_run_registry.Raised { detail } -> gvo_as_raised detail
+  | Goal_verification_run_registry.Review_cancelled { detail } ->
+      gvo_as_review_cancelled detail
+
+let goal_verification_run_running_typ =
+  Schema.obj "GoalVerificationRunRunning"
+    ~fields:
+      [ Schema.field "running"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let goal_verification_run_completed_typ =
+  Schema.obj "GoalVerificationRunCompleted"
+    ~fields:
+      [ Schema.field "outcome"
+          ~typ:(Schema.non_null goal_verification_outcome_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
+            wrap_goal_verification_outcome c.gvr_outcome)
+      ; Schema.field "evaluatedVerdict"
+          ~typ:goal_evaluated_verdict_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
+            c.gvr_evaluated_verdict)
+      ; Schema.field "evaluatorRuntime"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
+            c.gvr_evaluator_runtime)
+      ; Schema.field "elapsedSeconds"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
+            c.gvr_elapsed_seconds)
+      ; Schema.field "tools"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null verification_tool_observation_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
+            c.gvr_tools)
+      ]
+
+let goal_verification_run_state_typ :
+    (ctx, [ `GoalVerificationRunState ]) Schema.abstract_typ =
+  Schema.union "GoalVerificationRunState"
+
+let gvr_state_as_completed =
+  Schema.add_type goal_verification_run_state_typ
+    goal_verification_run_completed_typ
+
+let gvr_state_as_running =
+  Schema.add_type goal_verification_run_state_typ
+    goal_verification_run_running_typ
+
+let goal_verification_scan_skipped_typ =
+  Schema.obj "GoalVerificationScanSkipped"
+    ~fields:
+      [ Schema.field "runId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : goal_verification_scan_skipped_view) ->
+            s.gvs_run_id)
+      ; Schema.field "startedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : goal_verification_scan_skipped_view) ->
+            s.gvs_started_at)
+      ; Schema.field "unavailable"
+          ~typ:(Schema.non_null goal_store_unavailable_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : goal_verification_scan_skipped_view) ->
+            s.gvs_unavailable)
+      ]
+
+let goal_verification_review_run_typ =
+  Schema.obj "GoalVerificationReviewRun"
+    ~fields:
+      [ Schema.field "runId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_verification_run_registry.run) -> r.run_id)
+      ; Schema.field "goalId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_verification_run_registry.run) -> r.goal_id)
+      ; Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+            r.request_id)
+      ; Schema.field "criterion"
+          ~typ:(Schema.non_null goal_criterion_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+            r.criterion)
+      ; Schema.field "reviewKind"
+          ~typ:(Schema.non_null goal_verification_review_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+            goal_verification_review_kind_of r.review_kind)
+      ; Schema.field "authorityActor"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+            r.authority_actor)
+      ; Schema.field "startedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+            r.started_at)
+      ; Schema.field "state"
+          ~typ:(Schema.non_null goal_verification_run_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+            match r.status with
+            | Goal_verification_run_registry.Running -> gvr_state_as_running ()
+            | Goal_verification_run_registry.Completed
+                { outcome; evaluated_verdict; evaluator_runtime; elapsed_s; tools }
+              ->
+                gvr_state_as_completed
+                  {
+                    gvr_outcome = outcome;
+                    gvr_evaluated_verdict = evaluated_verdict;
+                    gvr_evaluator_runtime = evaluator_runtime;
+                    gvr_elapsed_seconds = elapsed_s;
+                    gvr_tools = tools;
+                  })
+      ]
+
+let goal_verification_row_typ :
+    (ctx, [ `GoalVerificationRow ]) Schema.abstract_typ =
+  Schema.union "GoalVerificationRow"
+
+let gvr_row_as_review_run =
+  Schema.add_type goal_verification_row_typ goal_verification_review_run_typ
+
+let gvr_row_as_scan_skipped =
+  Schema.add_type goal_verification_row_typ goal_verification_scan_skipped_typ
+
+let goal_verification_runs_snapshot_typ =
+  Schema.obj "GoalVerificationRunsSnapshot"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : goal_verification_runs_snapshot) ->
+            s.gvr_generated_at)
+      ; Schema.field "rows"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null goal_verification_row_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : goal_verification_runs_snapshot) ->
+            List.map
+              (function
+                | Goal_verification_run_registry.Review run ->
+                    gvr_row_as_review_run run
+                | Goal_verification_run_registry.Scan_skipped
+                    { run_id; started_at; unavailable } ->
+                    gvr_row_as_scan_skipped
+                      {
+                        gvs_run_id = run_id;
+                        gvs_started_at = started_at;
+                        gvs_unavailable = unavailable;
+                      })
+              s.gvr_rows)
+      ]
+
+(* ------------------------------------------------------------------------- *)
+(* Runtime observables                                                       *)
+(* ------------------------------------------------------------------------- *)
+
+let runtime_observable_served_metric_names : string list =
+  [ Otel_metric_store.metric_console_sink_dropped
+  ; Otel_metric_store.metric_console_sink_queue_depth
+  ; Otel_metric_store.metric_transition_audit_queue_depth
+  ; Otel_metric_store.metric_fd_open
+  ; Otel_metric_store.metric_fd_limit
+  ; Otel_metric_store.metric_fd_active_operations
+  ; Otel_metric_store.metric_fd_resource_errors
+  ; Otel_metric_store.metric_bus_subscribers
+  ; Otel_metric_store.metric_bus_subscriber_depth
+  ; Otel_metric_store.metric_bus_subscriber_dropped
+  ; Otel_metric_store.metric_agent_core_bus_capacity
+  ; Otel_metric_store.metric_pool_idle
+  ; Otel_metric_store.metric_pool_inflight
+  ; Otel_metric_store.metric_pool_reuse
+  ; Otel_metric_store.metric_pool_evict
+  ; Otel_metric_store.metric_pool_evict_failure
+  ; Otel_metric_store.metric_pool_create
+  ; Otel_metric_store.metric_runtime_observables_last_write_unixtime
+  ]
+
+let runtime_observable_served_metric_name_set =
+  StringSet.of_list runtime_observable_served_metric_names
+
+type runtime_console_sink_metrics = {
+  cs_queue_depth : int option;
+  cs_dropped_total : int option;
+}
+
+type runtime_transition_audit_metrics = {
+  ta_queue_depth : int option;
+}
+
+type runtime_fd_operation_count = {
+  fd_op_kind : string;
+  fd_op_count : int;
+}
+
+type runtime_fd_resource_error_count = {
+  fd_err_kind : string;
+  fd_err_error : string;
+  fd_err_count : int;
+}
+
+type runtime_fd_metrics = {
+  fd_open : int option;
+  fd_limit : int option;
+  fd_active_operations : runtime_fd_operation_count list;
+  fd_resource_errors : runtime_fd_resource_error_count list;
+}
+
+type runtime_event_bus_contract = {
+  ebc_purpose : string;
+  ebc_capacity : int option;
+  ebc_overflow : string;
+  ebc_depth : int;
+  ebc_dropped_total : int option;
+  ebc_capacity_total : int option;
+}
+
+type runtime_event_bus_metrics = {
+  eb_bus : string;
+  eb_subscribers : int;
+  eb_contracts : runtime_event_bus_contract list;
+}
+
+type runtime_pool_metrics = {
+  pool_idle : int option;
+  pool_inflight : int option;
+  pool_reuse_total : int option;
+  pool_evict_total : int option;
+  pool_evict_failure_total : int option;
+  pool_create_total : int option;
+}
+
+type runtime_observables_snapshot = {
+  ro_last_write_unixtime : float option;
+  ro_age_seconds : float option;
+  ro_console_sink : runtime_console_sink_metrics;
+  ro_transition_audit : runtime_transition_audit_metrics;
+  ro_fd : runtime_fd_metrics;
+  ro_stores : Otel_runtime_observables.store_observation list;
+  ro_event_bus : runtime_event_bus_metrics list;
+  ro_pool : runtime_pool_metrics;
+}
+
+let load_runtime_observables_snapshot () : runtime_observables_snapshot =
+  let by_name : (string, Otel_metric_store.metric list) Hashtbl.t =
+    Hashtbl.create 32
+  in
+  List.iter
+    (fun (m : Otel_metric_store.metric) ->
+      if StringSet.mem m.name runtime_observable_served_metric_name_set then
+        let prev = Option.value ~default:[] (Hashtbl.find_opt by_name m.name) in
+        Hashtbl.replace by_name m.name (m :: prev))
+    (Otel_metric_store.snapshot ());
+  let rows name =
+    match Hashtbl.find_opt by_name name with
+    | Some xs -> xs
+    | None -> []
+  in
+  let metric_label (m : Otel_metric_store.metric) key =
+    List.assoc_opt key m.labels
+  in
+  let unlabeled_value name =
+    List.find_map
+      (fun (m : Otel_metric_store.metric) ->
+        match m.labels with
+        | [] -> Some m.value
+        | _ :: _ -> None)
+      (rows name)
+  in
+  (* Absent store cells stay None (GraphQL null), distinct from a written 0. *)
+  let opt_int = Option.map int_of_float in
+  let last_write =
+    unlabeled_value
+      Otel_metric_store.metric_runtime_observables_last_write_unixtime
+  in
+  let age_seconds =
+    (* NDT-OK: wall-clock feeds only the presented age of the freshness
+       stamp; no deterministic branch depends on the value. *)
+    let now = Unix.gettimeofday () in
+    match last_write with
+    | Some t -> Some (Float.max 0.0 (now -. t))
+    | None -> None
+  in
+  let ro_console_sink =
+    {
+      cs_queue_depth =
+        opt_int (unlabeled_value Otel_metric_store.metric_console_sink_queue_depth);
+      cs_dropped_total =
+        opt_int (unlabeled_value Otel_metric_store.metric_console_sink_dropped);
+    }
+  in
+  let ro_transition_audit =
+    {
+      ta_queue_depth =
+        opt_int
+          (unlabeled_value Otel_metric_store.metric_transition_audit_queue_depth);
+    }
+  in
+  let fd_active_operations =
+    rows Otel_metric_store.metric_fd_active_operations
+    |> List.filter_map (fun (m : Otel_metric_store.metric) ->
+           match metric_label m "kind" with
+           | Some kind -> Some (kind, m.value)
+           | None -> None)
+    |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+    |> List.map (fun (kind, count) ->
+           { fd_op_kind = kind; fd_op_count = int_of_float count })
+  in
+  let fd_resource_errors =
+    rows Otel_metric_store.metric_fd_resource_errors
+    |> List.filter_map (fun (m : Otel_metric_store.metric) ->
+           match metric_label m "kind", metric_label m "error" with
+           | Some kind, Some error -> Some (kind, error, m.value)
+           | Some _, None | None, Some _ | None, None -> None)
+    |> List.sort (fun (ka, ea, _) (kb, eb, _) ->
+           match String.compare ka kb with
+           | 0 -> String.compare ea eb
+           | c -> c)
+    |> List.map (fun (kind, error, count) ->
+           {
+             fd_err_kind = kind;
+             fd_err_error = error;
+             fd_err_count = int_of_float count;
+           })
+  in
+  let ro_fd =
+    {
+      fd_open = opt_int (unlabeled_value Otel_metric_store.metric_fd_open);
+      fd_limit = opt_int (unlabeled_value Otel_metric_store.metric_fd_limit);
+      fd_active_operations;
+      fd_resource_errors;
+    }
+  in
+  let ro_stores =
+    Otel_runtime_observables.store_observations ()
+    |> List.sort
+         (fun (a : Otel_runtime_observables.store_observation)
+              (b : Otel_runtime_observables.store_observation) ->
+           String.compare a.store b.store)
+  in
+  let compare_label_pair (k1, v1) (k2, v2) =
+    let c = String.compare k1 k2 in
+    if c <> 0 then c else String.compare v1 v2
+  in
+  let canon (m : Otel_metric_store.metric) =
+    List.sort compare_label_pair m.labels
+  in
+  let find_by_labels rows_ canon_labels =
+    List.find_map
+      (fun (m : Otel_metric_store.metric) ->
+        if
+          List.equal
+            (fun (k1, v1) (k2, v2) ->
+              String.equal k1 k2 && String.equal v1 v2)
+            (canon m) canon_labels
+        then Some m.value
+        else None)
+      rows_
+  in
+  let depth_rows = rows Otel_metric_store.metric_bus_subscriber_depth in
+  let dropped_rows = rows Otel_metric_store.metric_bus_subscriber_dropped in
+  let capacity_rows = rows Otel_metric_store.metric_agent_core_bus_capacity in
+  let ro_event_bus =
+    rows Otel_metric_store.metric_bus_subscribers
+    |> List.filter_map (fun (m : Otel_metric_store.metric) ->
+           match metric_label m "bus" with
+           | Some bus -> Some (bus, m.value)
+           | None -> None)
+    |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+    |> List.map (fun (bus, subscribers) ->
+           let contracts =
+             depth_rows
+             |> List.filter (fun m ->
+                    Option.equal String.equal (metric_label m "bus") (Some bus))
+             |> List.sort (fun a b ->
+                    List.compare compare_label_pair (canon a) (canon b))
+             |> List.map (fun (m : Otel_metric_store.metric) ->
+                    let canon_labels = canon m in
+                    (* The producer encodes an absent subscription purpose as
+                       "unspecified" (bus_samples_of); mirroring that encoding
+                       is a projection of the producer's own default, not a
+                       guess on unknown input. sound-partial: allow *)
+                    let ebc_purpose =
+                      Option.value (metric_label m "purpose")
+                        ~default:"unspecified"
+                    in
+                    let ebc_overflow =
+                      Option.value (metric_label m "overflow")
+                        ~default:"unspecified"
+                    in
+                    {
+                      ebc_purpose;
+                      ebc_capacity =
+                        Option.bind (metric_label m "capacity")
+                          int_of_string_opt;
+                      ebc_overflow;
+                      ebc_depth = int_of_float m.value;
+                      ebc_dropped_total =
+                        opt_int (find_by_labels dropped_rows canon_labels);
+                      ebc_capacity_total =
+                        opt_int (find_by_labels capacity_rows canon_labels);
+                    })
+           in
+           {
+             eb_bus = bus;
+             eb_subscribers = int_of_float subscribers;
+             eb_contracts = contracts;
+           })
+  in
+  let pool_val name = opt_int (unlabeled_value name) in
+  let ro_pool =
+    {
+      pool_idle = pool_val Otel_metric_store.metric_pool_idle;
+      pool_inflight = pool_val Otel_metric_store.metric_pool_inflight;
+      pool_reuse_total = pool_val Otel_metric_store.metric_pool_reuse;
+      pool_evict_total = pool_val Otel_metric_store.metric_pool_evict;
+      pool_evict_failure_total =
+        pool_val Otel_metric_store.metric_pool_evict_failure;
+      pool_create_total = pool_val Otel_metric_store.metric_pool_create;
+    }
+  in
+  {
+    ro_last_write_unixtime = last_write;
+    ro_age_seconds = age_seconds;
+    ro_console_sink;
+    ro_transition_audit;
+    ro_fd;
+    ro_stores;
+    ro_event_bus;
+    ro_pool;
+  }
+
+let runtime_store_partial_reason_typ =
+  Schema.enum "RuntimeStorePartialReason"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (runtime_store_partial_reason_name v) ~value:v)
+         all_of_runtime_store_partial_reason)
+
+let runtime_store_unavailable_reason_typ =
+  Schema.enum "RuntimeStoreUnavailableReason"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (runtime_store_unavailable_reason_name v) ~value:v)
+         all_of_runtime_store_unavailable_reason)
+
+let runtime_console_sink_metrics_typ =
+  Schema.obj "RuntimeConsoleSinkMetrics"
+    ~fields:
+      [ Schema.field "queueDepth"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : runtime_console_sink_metrics) -> m.cs_queue_depth)
+      ; Schema.field "droppedTotal"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : runtime_console_sink_metrics) ->
+            m.cs_dropped_total)
+      ]
+
+let runtime_transition_audit_metrics_typ =
+  Schema.obj "RuntimeTransitionAuditMetrics"
+    ~fields:
+      [ Schema.field "queueDepth"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : runtime_transition_audit_metrics) ->
+            m.ta_queue_depth)
+      ]
+
+let runtime_fd_operation_count_typ =
+  Schema.obj "RuntimeFdOperationCount"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (op : runtime_fd_operation_count) -> op.fd_op_kind)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (op : runtime_fd_operation_count) -> op.fd_op_count)
+      ]
+
+let runtime_fd_resource_error_count_typ =
+  Schema.obj "RuntimeFdResourceErrorCount"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : runtime_fd_resource_error_count) -> e.fd_err_kind)
+      ; Schema.field "error"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : runtime_fd_resource_error_count) ->
+            e.fd_err_error)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : runtime_fd_resource_error_count) ->
+            e.fd_err_count)
+      ]
+
+let runtime_fd_metrics_typ =
+  Schema.obj "RuntimeFdMetrics"
+    ~fields:
+      [ Schema.field "open"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : runtime_fd_metrics) -> m.fd_open)
+      ; Schema.field "limit"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : runtime_fd_metrics) -> m.fd_limit)
+      ; Schema.field "activeOperations"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_fd_operation_count_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : runtime_fd_metrics) -> m.fd_active_operations)
+      ; Schema.field "resourceErrors"
+          ~typ:
+            (Schema.non_null
+               (Schema.list
+                  (Schema.non_null runtime_fd_resource_error_count_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : runtime_fd_metrics) -> m.fd_resource_errors)
+      ]
+
+let runtime_store_complete_typ =
+  Schema.obj "RuntimeStoreComplete"
+    ~fields:
+      [ Schema.field "bytes"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (totals : Otel_runtime_observables.store_totals) ->
+            Z.to_string totals.bytes)
+      ; Schema.field "files"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (totals : Otel_runtime_observables.store_totals) ->
+            totals.files)
+      ]
+
+let runtime_store_partial_typ =
+  Schema.obj "RuntimeStorePartial"
+    ~fields:
+      [ Schema.field "observedBytes"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _
+              ((totals : Otel_runtime_observables.store_totals), _reasons) ->
+            Z.to_string totals.bytes)
+      ; Schema.field "observedFiles"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _
+              ((totals : Otel_runtime_observables.store_totals), _reasons) ->
+            totals.files)
+      ; Schema.field "reasons"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_store_partial_reason_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (_totals, reasons) -> reasons)
+      ]
+
+let runtime_store_missing_typ =
+  Schema.obj "RuntimeStoreMissing"
+    ~fields:
+      [ Schema.field "missing"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let runtime_store_unavailable_typ =
+  Schema.obj "RuntimeStoreUnavailable"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null runtime_store_unavailable_reason_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reason : runtime_store_unavailable_reason) -> reason)
+      ]
+
+let runtime_store_read_typ :
+    (ctx, [ `RuntimeStoreRead ]) Schema.abstract_typ =
+  Schema.union "RuntimeStoreRead"
+
+let store_read_as_complete =
+  Schema.add_type runtime_store_read_typ runtime_store_complete_typ
+
+let store_read_as_missing =
+  Schema.add_type runtime_store_read_typ runtime_store_missing_typ
+
+let store_read_as_partial =
+  Schema.add_type runtime_store_read_typ runtime_store_partial_typ
+
+let store_read_as_unavailable =
+  Schema.add_type runtime_store_read_typ runtime_store_unavailable_typ
+
+let runtime_store_observation_typ =
+  Schema.obj "RuntimeStoreObservation"
+    ~fields:
+      [ Schema.field "store"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (obs : Otel_runtime_observables.store_observation) ->
+            obs.store)
+      ; Schema.field "observedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (obs : Otel_runtime_observables.store_observation) ->
+            obs.observed_at)
+      ; Schema.field "read"
+          ~typ:(Schema.non_null runtime_store_read_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (obs : Otel_runtime_observables.store_observation) ->
+            match obs.read with
+            | Otel_runtime_observables.Complete totals ->
+                store_read_as_complete totals
+            | Otel_runtime_observables.Partial (totals, reasons) ->
+                store_read_as_partial
+                  (totals, List.map runtime_store_partial_reason_of reasons)
+            | Otel_runtime_observables.Missing -> store_read_as_missing ()
+            | Otel_runtime_observables.Unavailable reason ->
+                store_read_as_unavailable
+                  (runtime_store_unavailable_reason_of reason))
+      ]
+
+let runtime_event_bus_contract_typ =
+  Schema.obj "RuntimeEventBusContract"
+    ~fields:
+      [ Schema.field "purpose"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : runtime_event_bus_contract) -> c.ebc_purpose)
+      ; Schema.field "capacity"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : runtime_event_bus_contract) -> c.ebc_capacity)
+      ; Schema.field "overflow"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : runtime_event_bus_contract) -> c.ebc_overflow)
+      ; Schema.field "depth"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : runtime_event_bus_contract) -> c.ebc_depth)
+      ; Schema.field "droppedTotal"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : runtime_event_bus_contract) ->
+            c.ebc_dropped_total)
+      ; Schema.field "capacityTotal"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : runtime_event_bus_contract) ->
+            c.ebc_capacity_total)
+      ]
+
+let runtime_event_bus_metrics_typ =
+  Schema.obj "RuntimeEventBusMetrics"
+    ~fields:
+      [ Schema.field "bus"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : runtime_event_bus_metrics) -> b.eb_bus)
+      ; Schema.field "subscribers"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : runtime_event_bus_metrics) -> b.eb_subscribers)
+      ; Schema.field "contracts"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_event_bus_contract_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : runtime_event_bus_metrics) -> b.eb_contracts)
+      ]
+
+let runtime_pool_metrics_typ =
+  Schema.obj "RuntimePoolMetrics"
+    ~fields:
+      [ Schema.field "idle"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : runtime_pool_metrics) -> p.pool_idle)
+      ; Schema.field "inflight"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : runtime_pool_metrics) -> p.pool_inflight)
+      ; Schema.field "reuseTotal"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : runtime_pool_metrics) -> p.pool_reuse_total)
+      ; Schema.field "evictTotal"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : runtime_pool_metrics) -> p.pool_evict_total)
+      ; Schema.field "evictFailureTotal"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : runtime_pool_metrics) ->
+            p.pool_evict_failure_total)
+      ; Schema.field "createTotal"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : runtime_pool_metrics) -> p.pool_create_total)
+      ]
+
+let runtime_observables_snapshot_typ =
+  Schema.obj "RuntimeObservablesSnapshot"
+    ~fields:
+      [ Schema.field "lastWriteUnixtime"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_observables_snapshot) ->
+            s.ro_last_write_unixtime)
+      ; Schema.field "ageSeconds"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_observables_snapshot) ->
+            s.ro_age_seconds)
+      ; Schema.field "consoleSink"
+          ~typ:(Schema.non_null runtime_console_sink_metrics_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_observables_snapshot) ->
+            s.ro_console_sink)
+      ; Schema.field "transitionAudit"
+          ~typ:(Schema.non_null runtime_transition_audit_metrics_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_observables_snapshot) ->
+            s.ro_transition_audit)
+      ; Schema.field "fd"
+          ~typ:(Schema.non_null runtime_fd_metrics_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_observables_snapshot) -> s.ro_fd)
+      ; Schema.field "stores"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_store_observation_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_observables_snapshot) -> s.ro_stores)
+      ; Schema.field "eventBus"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_event_bus_metrics_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_observables_snapshot) -> s.ro_event_bus)
+      ; Schema.field "pool"
+          ~typ:(Schema.non_null runtime_pool_metrics_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_observables_snapshot) -> s.ro_pool)
+      ]
+
 let authorize_entry (ctx : ctx) ~parent ~field =
   match
     List.find_opt
@@ -2117,6 +3389,48 @@ let schema : ctx Schema.schema =
                 (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                    (fun () ->
                      load_keeper_groups_snapshot live.workspace_config)))
+    ; Schema.io_field "verificationRuns"
+        ~typ:(Schema.non_null verification_runs_snapshot_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"verificationRuns"
+          with
+          | Error msg -> Error msg
+          | Ok _live ->
+              Ok
+                {
+                  vr_generated_at = Masc_domain.now_iso ();
+                  vr_runs =
+                    Verification_run_registry.list_runs
+                      (Verification_run_registry.global ());
+                })
+    ; Schema.io_field "goalVerificationRuns"
+        ~typ:(Schema.non_null goal_verification_runs_snapshot_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query"
+              ~field:"goalVerificationRuns"
+          with
+          | Error msg -> Error msg
+          | Ok _live ->
+              Ok
+                {
+                  gvr_generated_at = Masc_domain.now_iso ();
+                  gvr_rows =
+                    Goal_verification_run_registry.list_runs
+                      (Goal_verification_run_registry.global ());
+                })
+    ; Schema.io_field "runtimeObservables"
+        ~typ:(Schema.non_null runtime_observables_snapshot_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"runtimeObservables"
+          with
+          | Error msg -> Error msg
+          | Ok _live -> Ok (load_runtime_observables_snapshot ()))
     ]
 
 (* ------------------------------------------------------------------------- *)

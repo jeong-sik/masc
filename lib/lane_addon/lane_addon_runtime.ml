@@ -4030,7 +4030,7 @@ let retire_when_failed ~sw m (e : entry) =
                 e.instance_id (Printexc.to_string exn));
     `Stop_daemon)
 
-let open_ego_space ~config ~access ~name ~profile = Eio_context.run_on_owner_domain (fun () ->
+let open_ego_space ~replacing ~config ~access ~name ~profile = Eio_context.run_on_owner_domain (fun () ->
   let requested = { Browser_configuration.name; profile_id = profile } in
   let started =
   let* () = Browser_configuration.validate_admission (Profiled_space requested)
@@ -4073,6 +4073,17 @@ let open_ego_space ~config ~access ~name ~profile = Eio_context.run_on_owner_dom
         Error (Request_rejected (Printf.sprintf
           "ego Space %S is declared in Profile %S, and a Space stays in the Profile it was made in; open it with that Profile or choose another name"
           name declared.profile_id))
+    (* The host found this installation serving no connection: its Space was
+       finished or is gone, and its worker does not make it again by itself. *)
+    | ((e : entry), _, None) :: _ when Option.equal String.equal replacing (Some e.instance_id) ->
+        (match e.configuration with
+         | Some _ -> Error (Request_rejected (Printf.sprintf
+             "ego Space %S is declared by an installation that lists no connection for it; BrowserTabs mode=connections says why, and take_over with lane=live asks its worker to open the Space again"
+             name))
+         | None ->
+             let* (_ : Yojson.Safe.t) = runtime_result (detach_entry ~sw m e) in
+             let* () = runtime_result (await_settled e) in
+             attach ())
     | (e, _, (None | Some Lane_addon_unready.Starting)) :: _ -> Ok (e, false)
     | (e, _, Some ((Lane_addon_unready.Failed _ | Lane_addon_unready.Stopping | Lane_addon_unready.Detaching) as reason)) :: _ ->
         (match e.configuration, reason with

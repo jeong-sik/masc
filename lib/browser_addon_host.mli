@@ -59,7 +59,9 @@ val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
     ego installation ({!Lane_addon_runtime.open_ego_space}) and answers the
     connection that installation lists. [already_open] says an installation
     that declares the Space was already there. The connection is answered
-    only when no other installation lists the same Space. *)
+    only when no other installation lists the same Space. An installation
+    that declares the Space and lists no connection, as one whose Space was
+    finished does, is replaced by a new one when it has no declaration. *)
 val act_route : Browser_selection.preference -> Browser_lane.Action.t -> (unit, string) result
 (** Whether a Page action may run on [preference]. Control actions name their
     observed client, and so does open_tab on lane=live; open_tab without a

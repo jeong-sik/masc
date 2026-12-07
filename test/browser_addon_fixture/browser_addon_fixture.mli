@@ -45,6 +45,11 @@ type attached = {
   polled : unit -> string list;
   commands : unit -> (Browser_lane.route * Browser_lane.verb) list;
   set_snapshot : snapshot_state -> unit;
+  close_space : string -> unit;
+      (** The Space of this name, opened through this worker's package
+          ({!opened_space}), is gone from the scripted ego: the worker that
+          serves it lists no connection. A worker started for the name
+          afterwards makes it again and lists its connection. *)
 }
 
 (** A Space the scripted ego opens for a worker whose declaration names it:

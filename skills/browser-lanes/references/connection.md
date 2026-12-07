@@ -109,6 +109,7 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
 - Space는 만든 Profile에 남는다. 다른 Profile을 주면 열리지 않는다.
 - 운영자가 만든 Space의 이름으로는 열리지 않는다. 다른 이름을 고른다.
 - 서버를 다시 시작하면 연결이 사라진다. 같은 이름으로 다시 열면 그 Space로 이어진다.
+- `finish_space`로 닫은 이름도 다시 열 수 있다. 새 연결의 `clientId`로 이어 간다.
 
 `masc_ask`는 질문을 저장하고 반환하며, 기록된 답변은 원래 질문·context·Task/Goal
 결속과 함께 Keeper를 다시 깨운다. BrowserAct가 Ask를 자동 생성하거나 답변을

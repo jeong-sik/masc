@@ -12,6 +12,7 @@ type attached = {
   polled : unit -> string list;
   commands : unit -> (B.route * B.verb) list;
   set_snapshot : snapshot_state -> unit;
+  close_space : string -> unit;
 }
 type opened_space = { name : string; profile : string; client : B.client_info }
 let detach t=t.stop ()
@@ -41,6 +42,10 @@ if "name" in space:
     known=spaces.get(space["name"])
     if known is None or known["profile"]!=space["profile"]: sys.exit("the scripted ego does not open that Space")
     opened=known["client"]
+    # A worker that starts makes the Space again: a name a test closed is
+    # listed by this worker and by none that served it before.
+    closed=os.path.join(a.root,"closed",space["name"])
+    if os.path.exists(closed): os.unlink(closed)
 s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.bind(a.socket);s.listen()
 def control(conn):
     with conn:
@@ -67,7 +72,7 @@ def control(conn):
             return
         with open(os.path.join(a.root,"clients.json")) as src: clients=json.load(src)
         ego_refused=[]
-        if opened is not None: clients=[opened]
+        if opened is not None: clients=[] if os.path.exists(closed) else [opened]
         elif os.path.exists(os.path.join(a.root,"unavailable.json")):
             with open(os.path.join(a.root,"unavailable.json")) as src: ego_refused=json.load(src)
         result={"reply":"snapshot","snapshot":{"state":"serving","clients":clients,"unavailable":ego_refused}}
@@ -209,6 +214,7 @@ let start ~sw ~env ~config ~root ~name ~backend ~exports ~clients ~opened ~downl
   write_clients clients;
   write (Filename.concat root "spaces.json") (Yojson.Safe.to_string (`Assoc (List.map (fun (space:opened_space) ->
     space.name,`Assoc ["profile",`String space.profile;"client",row space.client]) opened)));
+  let closed=Filename.concat root "closed" in Unix.mkdir closed 0o700;
   let unavailable=Filename.concat root "snapshot-unavailable" in
   let ego_refused=Filename.concat root "unavailable.json" in
   let set_snapshot = function
@@ -283,6 +289,7 @@ max_reply_bytes = 2097152
     running:=false;settled:=true) in
   let polls=Filename.concat root "polls" in
   {serves=backend;instance_id=id;commands=(fun () -> List.rev !commands);set_snapshot;
+    close_space=(fun name -> write (Filename.concat closed name) "closed");
     polled=(fun () -> if Sys.file_exists polls
       then List.filter (fun line -> line<>"") (String.split_on_char '\n' (In_channel.with_open_bin polls In_channel.input_all))
       else [])},stop

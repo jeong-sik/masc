@@ -199,11 +199,11 @@ let run_opening ~opened workers check=
           ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_runtime.Detach
           (`Assoc ["instance_id",`String id]) |> Result.map_error Lane_addon_runtime.error_to_string)))
         (installations ~config))
-      (fun () -> check ~config ~own))
+      (fun () -> check ~config ~own ~attached))
 
 let a_caller_opens_its_own_space () =
   let mine=opened_client 6 "Keeper space" in
-  run_opening ~opened:[{F.name="Keeper space";profile="Profile 1";client=mine}] [one Ego [ego]] (fun ~config ~own ->
+  run_opening ~opened:[{F.name="Keeper space";profile="Profile 1";client=mine}] [one Ego [ego]] (fun ~config ~own ~attached:_ ->
     let first=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Profile 1") in
     check bool "the answer is the connection of the installation it attached" true
       (first.client.client_id=mine.client_id && not first.already_open);
@@ -219,7 +219,7 @@ let a_caller_opens_its_own_space () =
 
 let a_space_that_does_not_open_leaves_nothing () =
   run_opening ~opened:[{F.name="Elsewhere";profile="Profile 1";client=opened_client 6 "Elsewhere"}] [one Ego [ego]]
-    (fun ~config ~own ->
+    (fun ~config ~own ~attached:_ ->
       List.iter (fun (label,name,profile) ->
         (match open_space ~config ~name ~profile with
          | Error (Browser_addon_host.Space_failed _) -> ()
@@ -234,7 +234,7 @@ let a_space_that_does_not_open_leaves_nothing () =
 
 let two_callers_at_once_share_one_installation () =
   let mine=opened_client 6 "Shared space" in
-  run_opening ~opened:[{F.name="Shared space";profile="Default";client=mine}] [one Ego [ego]] (fun ~config ~own ->
+  run_opening ~opened:[{F.name="Shared space";profile="Default";client=mine}] [one Ego [ego]] (fun ~config ~own ~attached:_ ->
     let opened ()=opened_or_fail (open_space ~config ~name:"Shared space" ~profile:"Default") in
     let first,second=Eio.Fiber.pair opened opened in
     check bool "both callers hold the one connection" true
@@ -242,12 +242,30 @@ let two_callers_at_once_share_one_installation () =
     check bool "one of them attached it" true (first.already_open<>second.already_open);
     check int "one installation serves the Space" (List.length own+1) (List.length (installations ~config)))
 
+(* finish_space leaves the installation serving no connection. *)
+let a_finished_space_opens_again_on_a_new_installation () =
+  let mine=opened_client 6 "Keeper space" in
+  run_opening ~opened:[{F.name="Keeper space";profile="Profile 1";client=mine}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      let source=match attached with [worker] -> worker | []|_::_::_ -> fail "one ego worker is the fixture" in
+      let opened ()=
+        let space=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Profile 1") in
+        match List.filter (fun id -> not (List.mem id own)) (installations ~config) with
+        | [installation] -> space,installation
+        | []|_::_::_ -> fail "one installation serves the Space" in
+      let _,first=opened () in
+      source.F.close_space "Keeper space";
+      let again,second=opened () in
+      check bool "the Space is answered on a connection again" true (again.client.client_id=mine.client_id);
+      check bool "by a new installation, attached by this call" true (first<>second && not again.already_open);
+      answers ~config ego)
+
 (* An installation that names its Space by number is not known by name, so a
    name that opens the same Space is found only once both list it. *)
 let a_second_controller_of_a_space_is_not_kept () =
   let held={ego with space=Some {B.id=51;name="Numbered"}} in
   let again={(client 6 B.Ego_lite B.Ego_task_space) with space=held.space} in
-  run_opening ~opened:[{F.name="Numbered";profile="Default";client=again}] [one Ego [held]] (fun ~config ~own ->
+  run_opening ~opened:[{F.name="Numbered";profile="Default";client=again}] [one Ego [held]] (fun ~config ~own ~attached:_ ->
     (match open_space ~config ~name:"Numbered" ~profile:"Default" with
      | Error (Browser_addon_host.Space_failed _) -> ()
      | Ok _ -> fail "a Space another installation serves must not get a second controller"
@@ -267,4 +285,5 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "a Space opens once, is answered again, and stays in its Profile" `Slow a_caller_opens_its_own_space;
   test_case "a Space that does not open leaves no installation" `Slow a_space_that_does_not_open_leaves_nothing;
   test_case "two callers at once share one installation" `Slow two_callers_at_once_share_one_installation;
+  test_case "a finished Space opens again on a new installation" `Slow a_finished_space_opens_again_on_a_new_installation;
   test_case "a second controller of a Space is not kept" `Slow a_second_controller_of_a_space_is_not_kept]]

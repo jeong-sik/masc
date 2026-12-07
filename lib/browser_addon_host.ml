@@ -213,7 +213,8 @@ let served_for gathered = function
 type space_failure = Space_refused of string | Space_unavailable of string | Space_failed of string
 type opened_space = { client : Browser_lane.client_info; already_open : bool }
 let open_space ~config ~access ~principal ~reserved ~name ~profile =
-  let* opened=R.open_ego_space ~config ~access ~name ~profile |> Result.map_error (function
+  let rec attempt ~replacing =
+  let* opened=R.open_ego_space ~replacing ~config ~access ~name ~profile |> Result.map_error (function
     | R.Ego_space_not_started (R.Request_rejected detail) -> Space_refused detail
     | R.Ego_space_not_started (R.Runtime_failed detail) -> Space_unavailable detail
     | R.Ego_space_start_failed detail -> Space_failed detail) in
@@ -240,8 +241,15 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
           (match client_conflict gathered client.client_id with
            | None -> Ok {client;already_open=not opened.attached}
            | Some conflict -> dropped (Browser_addon_observation.conflict_message conflict))
+      (* A Space that was finished, or that is gone from ego, leaves its
+         installation serving no connection. The runtime replaces one that
+         has no declaration; asked once, so a new one that lists nothing
+         either is an answer and not another round. *)
+      | [] when not opened.attached && Option.is_none replacing ->
+          attempt ~replacing:(Some opened.ego_service.instance_id)
       | [] -> dropped "its installation lists no connection now; BrowserTabs mode=connections says why"
-      | _::_::_ -> dropped "its installation lists more than one connection"
+      | _::_::_ -> dropped "its installation lists more than one connection" in
+  attempt ~replacing:None
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
   raw_result:Mcp_protocol.Mcp_types.tool_result}
 let goal_space t ~goal_id = Browser_goal_space.find t.config ~goal_id

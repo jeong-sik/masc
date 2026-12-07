@@ -336,7 +336,7 @@ type ego_space_error = Ego_space_not_started of error | Ego_space_start_failed o
     installation that was started for the Space and does not serve it; ego may
     have made the Space before its worker failed. *)
 
-val open_ego_space : config:Workspace.config -> access:Lane_addon_sources.access ->
+val open_ego_space : replacing:string option -> config:Workspace.config -> access:Lane_addon_sources.access ->
   name:string -> profile:string -> (opened_ego_space, ego_space_error) result
 (** Trusted host boundary, not a Keeper tool
     (RFC-browser-ego-spaces 4.3). Attaches one more installation of the ego
@@ -359,6 +359,10 @@ val open_ego_space : config:Workspace.config -> access:Lane_addon_sources.access
     - One that no longer serves is waited out or detached first when it has no
       declaration, and refused when it has one, since the configuration pass
       replaces that one.
+    - [replacing] names an installation the host found serving no connection:
+      its Space was finished or is gone. If it still declares the name it is
+      detached and the Space is opened on a new one when it has no
+      declaration, and refused when it has one.
 
     A worker that does not start is detached before the error is returned.
     One that fails later is detached then, because a failed installation still

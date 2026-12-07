@@ -606,35 +606,6 @@ let attachments_of_body = function
   | Divider -> []
 ;;
 
-let dedupe_keepers lists =
-  let rec loop seen acc = function
-    | [] -> List.rev acc
-    | [] :: rest -> loop seen acc rest
-    | (k :: ks) :: rest ->
-      if List.exists (Keeper_id.Keeper_name.equal k) seen
-      then loop seen acc (ks :: rest)
-      else loop (k :: seen) (k :: acc) (ks :: rest)
-  in
-  loop [] [] lists
-;;
-
-let mentions_of_body = function
-  | Heading { text; _ } -> mentions_of_inline text
-  | Paragraph text -> mentions_of_inline text
-  | Bullets items | Numbered items ->
-    dedupe_keepers (List.map mentions_of_inline items)
-  | Checklist items ->
-    dedupe_keepers (List.map (fun item -> mentions_of_inline item.text) items)
-  | Table { header; rows } ->
-    dedupe_keepers
-      (List.map mentions_of_inline (header @ List.concat rows))
-  | Quote text -> mentions_of_inline text
-  | Callout { text; _ } -> mentions_of_inline text
-  | Toggle { summary } -> mentions_of_inline summary
-  | Media { caption; _ } -> mentions_of_inline caption
-  | Code _ | Youtube _ | Math _ | Divider -> []
-;;
-
 (* JSON codecs *)
 
 let expect_fields allowed = function

@@ -100,9 +100,6 @@ type mention_delivery_unavailable =
   | Broadcast_error of Workspace_broadcast.broadcast_error
   | Lookup_failed of string
 
-val mention_delivery_unavailable_to_string :
-  mention_delivery_unavailable -> string
-
 type mention_delivery_status =
   | Delivered of Workspace_broadcast.mention_delivery
   | Delivery_not_recorded

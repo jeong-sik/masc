@@ -233,7 +233,6 @@ val apply_exported :
   (journal_entry * history, string) result
 
 val export_record_to_json : export_record -> Yojson.Safe.t
-val export_record_of_json : Yojson.Safe.t -> (export_record, string) result
 
 val invalid_to_string : invalid -> string
 val structure_problem_to_string : structure_problem -> string
@@ -265,5 +264,3 @@ val save_unavailable_message : save_unavailable -> string
 (** Public wording for a save refusal. Storage diagnostics stay internal. *)
 
 val save_result_to_json : save_result -> Yojson.Safe.t
-val delta_to_json : delta -> Yojson.Safe.t
-val draft_to_json : t -> Yojson.Safe.t

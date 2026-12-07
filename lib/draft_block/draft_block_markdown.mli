@@ -73,6 +73,3 @@ val render_body : Draft_block.body -> string
 val render : doc_node list -> string
 (** Render a full document tree to canonical Markdown source separated by blank
     lines. *)
-
-val render_flat : Draft_block.body list -> string
-(** Render a flat list of block bodies to canonical Markdown source. *)

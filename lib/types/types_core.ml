@@ -45,20 +45,6 @@ let string_of_agent_status = agent_status_to_string
 
 let agent_status_of_string_opt s = List.find_opt (fun v -> String.equal (agent_status_to_string v) s) all_of_agent_status
 
-(** [agent_status_of_string_r s] — explicit-failure parser.  Prefer this
-    over {!agent_status_of_string} (which silently maps unknown input to
-    [Active]).  The "permissive default" pattern was flagged in #10748:
-    it merges semantically distinct inputs (typo, future variant, garbage
-    payload) into a healthy "Active" presence and erases the diagnostic
-    trail.  Callers that genuinely want a default should pin it at the
-    call site so the choice is local and reviewable. *)
-let agent_status_of_string_r s : (agent_status, string) result =
-  match agent_status_of_string_opt s with
-  | Some status -> Ok status
-  | None -> Error (Printf.sprintf "unknown agent_status: %S" s)
-
-
-
 (* Custom yojson converters for lowercase JSON compatibility *)
 let agent_status_to_yojson status = `String (agent_status_to_string status)
 

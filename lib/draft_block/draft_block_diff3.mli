@@ -26,7 +26,6 @@ type hunk =
 
 val equal_hunk : hunk -> hunk -> bool
 val hunk_to_json : hunk -> Yojson.Safe.t
-val hunk_of_json : Yojson.Safe.t -> (hunk, string) result
 
 type block_merge_result =
   | Merged of Draft_block.body

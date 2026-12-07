@@ -147,7 +147,6 @@ val divider : body
 val kind_of_body : body -> kind
 val equal_body : body -> body -> bool
 val attachments_of_body : body -> Attachment_id.t list
-val mentions_of_body : body -> Keeper_id.Keeper_name.t list
 
 val inline_to_json : inline -> Yojson.Safe.t
 val inline_of_json : Yojson.Safe.t -> (inline, string) result

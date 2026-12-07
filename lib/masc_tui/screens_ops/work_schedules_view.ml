@@ -54,40 +54,10 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       | None -> None
       | Some page ->
           let count = Option.fold ~none:"—" ~some:string_of_int in
-          let finished, failed =
-            List.fold_left
-              (fun (finished, failed) (row : Wire_work.schedule_row) ->
-                let reaction =
-                  Option.bind row.observation (fun observation ->
-                    Option.bind observation.last_run (fun run -> run.reaction))
-                in
-                match reaction with
-                | None -> finished, failed
-                | Some r ->
-                    (match r.stage with
-                     | Wire_work.Reaction_matched_turn_finished | Wire_work.Reaction_matched_consumed_ack ->
-                         if r.outcome = Some Wire_work.Turn_completed then finished + 1, failed
-                         else if r.outcome = Some Wire_work.Turn_failed then finished, failed + 1
-                         else finished, failed
-                     | Wire_work.Reaction_conflicting_terminal_evidence
-                     | Wire_work.Reaction_matched_terminal_cancelled
-                     | Wire_work.Reaction_matched_turn_started
-                     | Wire_work.Reaction_matched_stimulus
-                     | Wire_work.Reaction_not_found
-                     | Wire_work.Reaction_quarantined
-                     | Wire_work.Reaction_read_error
-                     | Wire_work.Reaction_missing_stimulus_id
-                     | Wire_work.Reaction_invalid_stimulus_id
-                     | Wire_work.Reaction_unrecognized_receipt -> finished, failed))
-              (0, 0) page.rows
-          in
           Some
-            (Printf.sprintf "%s %s · %s %s · %s %s · %s %d/%d"
+            (Printf.sprintf "%s %s · %s %s"
                (say ~ko:"활성" ~en:"Active") (count page.active)
-               (say ~ko:"보존된 전달 성공" ~en:"Recorded deliveries") (count page.delivered)
-               (say ~ko:"보존된 실패·취소·정리" ~en:"Failed/cancelled/cleared") (count page.dispatch_failed)
-               (say ~ko:"이 페이지 최근 턴 완료/실패" ~en:"Page latest turns completed/failed")
-               finished failed)
+               (say ~ko:"실패·취소" ~en:"Failed/cancelled") (count page.dispatch_failed))
     in
     let freshness_badge =
       if Observed.is_stale model.work.schedule_page then
@@ -119,9 +89,12 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         (Card.default_spec ~title) with
         badge = freshness_badge;
         subtitle;
-        hotkey = Some
-          (say ~ko:"[v] 예정/원장 · [w] Keeper · [/] 검색 · [PgUp/Dn] 페이지"
-             ~en:"[v] Upcoming/Ledger · [w] Keeper · [/] Search · [PgUp/Dn] Page");
+        hotkey =
+          (if Model.pane_focused model 0 then
+             Some
+               (say ~ko:"[v] 보기 · [w] Keeper"
+                  ~en:"[v] View · [w] Keeper")
+           else None);
         focused = Model.pane_focused model 0;
       }
     in

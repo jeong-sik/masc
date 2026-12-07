@@ -147,6 +147,63 @@ let test_grapheme_sanitize_and_glyphs () =
       Alcotest.(check int) ("ascii glyph width 1: " ^ a) 1 (Grapheme.display_width a))
     Glyph.all
 
+(* #55761: an approval card must show every character it asks to approve.
+   [sanitize_controls] drops most inputs below without a trace, and draws a
+   space other than U+0020 as a blank a reader takes for U+0020;
+   [reveal_hidden] draws a mark in their place. *)
+let test_reveal_hidden_marks_what_sanitize_drops () =
+  let cases =
+    [
+      ("line feed", "echo ok\nrm -rf build", "echo ok\u{21B5}rm -rf build");
+      ( "ESC before an unclosed OSC keeps the rest",
+        "echo ok \x1b]; rm -rf build",
+        "echo ok \u{241B}]; rm -rf build" );
+      ("NUL", "a\x00b", "a\u{2400}b");
+      ("tab", "a\tb", "a\u{2409}b");
+      ("DEL", "a\x7fb", "a\u{2421}b");
+      ("zero width space", "rm file\u{200B}.txt", "rm file<U+200B>.txt");
+      ("right-to-left override", "cat a\u{202E}txt.sh", "cat a<U+202E>txt.sh");
+      ("C1 control", "a\u{0085}b", "a<U+0085>b");
+      ("line separator", "a\u{2028}b", "a<U+2028>b");
+      ("selector after a letter", "a\u{FE0F}b", "a<U+FE0F>b");
+      ("tag character", "a\u{E0041}b", "a<U+E0041>b");
+      ("byte that is not UTF-8", "a\x85b", "a<0x85>b");
+      ("no-break space", "rm\u{00A0}-rf build", "rm<U+00A0>-rf build");
+      ("em space", "a\u{2003}b", "a<U+2003>b");
+      ("ideographic space", "한\u{3000}글", "한<U+3000>글");
+      ("plain space", "rm -rf build", "rm -rf build");
+      ("plain text", "한글 ok", "한글 ok");
+      ("ZWJ inside an emoji", "\u{1F468}\u{200D}\u{1F469}", "\u{1F468}\u{200D}\u{1F469}");
+      ("selector after a text-default emoji", "\u{2764}\u{FE0F}", "\u{2764}\u{FE0F}");
+    ]
+  in
+  List.iter
+    (fun (label, input, expected) ->
+      Alcotest.(check string) label expected (Grapheme.reveal_hidden input))
+    cases;
+  (* Nothing is left for the renderer to drop: the revealed text comes out of
+     [sanitize_controls] byte for byte. *)
+  let survives label input =
+    let shown = Grapheme.reveal_hidden input in
+    Alcotest.(check string) label shown (Grapheme.sanitize_controls shown)
+  in
+  List.iter (fun (label, input, _) -> survives label input) cases;
+  let pieces =
+    [| "a"; " "; "#"; "]"; "\n"; "\x1b"; "\x00"; "\x7f"; "\x85"; "\xc3";
+       "\u{200B}"; "\u{200D}"; "\u{202E}"; "\u{2028}"; "\u{FE0F}";
+       "\u{00A0}"; "\u{3000}";
+       "\u{E0041}"; "\u{2764}"; "\u{1F468}"; "한" |]
+  in
+  let rng = Random.State.make [| 55761 |] in
+  for _ = 1 to 2000 do
+    let input =
+      String.concat ""
+        (List.init (Random.State.int rng 12) (fun _ ->
+             pieces.(Random.State.int rng (Array.length pieces))))
+    in
+    survives (Printf.sprintf "mixed %S" input) input
+  done
+
 let test_put_text_fast_general_parity () =
   let st =
     Style.make ~fg:(Color.of_rgb Theme.default.text_primary)
@@ -1356,6 +1413,8 @@ let () =
         [
           Alcotest.test_case "wide CJK overwrite partner cleanup" `Quick test_wide_cjk_overwrite;
           Alcotest.test_case "control stripping & glyph width-1" `Quick test_grapheme_sanitize_and_glyphs;
+          Alcotest.test_case "reveal_hidden marks every character sanitize drops" `Quick
+            test_reveal_hidden_marks_what_sanitize_drops;
           Alcotest.test_case "put_text fast vs general loop parity" `Quick test_put_text_fast_general_parity;
           Alcotest.test_case "256-entry Braille LUT UTF-8 validity" `Quick test_braille_lut;
         ] );

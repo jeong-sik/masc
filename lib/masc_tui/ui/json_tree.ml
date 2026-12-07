@@ -319,17 +319,6 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
                     Style.make ~fg:(Color.of_rgb theme.status_attention) ~bg
                       ~attrs:Attr.bold () )
               in
-              let sanitize_inline s =
-                let needs_map =
-                  String.contains s '\n' || String.contains s '\r'
-                  || String.contains s '\t'
-                in
-                if not needs_map then s
-                else
-                  String.map
-                    (function '\n' | '\r' | '\t' -> ' ' | c -> c)
-                    s
-              in
               let cx = ref (if has_selection_gutter then rect.x + 2 else rect.x) in
               (* Indent guides — cap visual depth on narrow panes so deep JSON
                  trees never push keys and values completely past the right edge. *)
@@ -380,7 +369,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
               (* Optional key — truncate cleanly so long keys never swallow ": <value>" *)
               (match line.key with
                | Some k when !cx < limit ->
-                   let k_clean = sanitize_inline k in
+                   let k_clean = Grapheme.reveal_hidden k in
                    let rem = limit - !cx in
                    let key_cap =
                      if rem >= 14 then
@@ -411,7 +400,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
                 let put_val style s =
                   let fit =
                     Grapheme.truncate_to_width ~max_width:avail
-                      (sanitize_inline s)
+                      (Grapheme.reveal_hidden s)
                   in
                   ignore
                     (Cell_grid.put_text ~clip:row_rect grid ~x:!cx ~y:py ~style

@@ -74,7 +74,10 @@ val draw :
   line list ->
   int
 (** Paint flattened JSON tree lines directly onto [Cell_grid.t] with theme
-    syntax coloring and geometric fold indicators. Returns total line count. *)
+    syntax coloring and geometric fold indicators. Keys and values go
+    through {!Masc_tui_term.Grapheme.reveal_hidden}, so a line feed, a
+    control character or an invisible character shows as a mark on the row
+    instead of disappearing. Returns total line count. *)
 
 val draw_viewport :
   Cell_grid.t -> rect:Rect.t -> theme:Theme.t -> ?scroll:int -> ?max_depth:int ->

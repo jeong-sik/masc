@@ -10,6 +10,40 @@ type response = {
   body : string;
 }
 
+type cache_ready_state =
+  | Cache_fresh
+  | Cache_stale
+  | Cache_expired
+
+type cache_entry_stat =
+  | Cache_ready_entry of {
+      key : string;
+      state : cache_ready_state;
+      ttl_remaining_ms : int;
+      stale_remaining_ms : int;
+    }
+  | Cache_computing_entry of {
+      key : string;
+      computing_for_ms : int;
+      has_stale_fallback : bool;
+    }
+
+type cache_stats_snapshot = {
+  entries : int;
+  fresh : int;
+  stale : int;
+  expired : int;
+  computing : int;
+  max_entries : int;
+  hits_total : int;
+  misses_total : int;
+  hit_ratio : float;
+  timeout_circuit_open : int;
+  timeout_circuit_tracked : int;
+  entries_truncated_to : int;
+  entry_details : cache_entry_stat list;
+}
+
 let max_query_depth = 16
 let planning_cache_ttl_s = 60.0
 
@@ -25,7 +59,10 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "verificationRuns", Masc_domain.CanReadState)
   ; ("Query", "goalVerificationRuns", Masc_domain.CanReadState)
   ; ("Query", "runtimeObservables", Masc_domain.CanReadState)
+  ; ("Query", "mcpClients", Masc_domain.CanReadState)
+  ; ("Query", "cacheStats", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
+  ; ("Node", "McpClient", Masc_domain.CanReadState)
   ]
 
 (* ------------------------------------------------------------------------- *)
@@ -308,6 +345,38 @@ let runtime_store_unavailable_reason_name = function
   | Rsur_not_a_directory -> "NOT_A_DIRECTORY"
   | Rsur_root_read_failed -> "ROOT_READ_FAILED"
 
+let all_agent_statuses =
+  [ Masc_domain.Active
+  ; Masc_domain.Busy
+  ; Masc_domain.Listening
+  ; Masc_domain.Inactive
+  ]
+
+let agent_status_name = function
+  | Masc_domain.Active -> "ACTIVE"
+  | Masc_domain.Busy -> "BUSY"
+  | Masc_domain.Listening -> "LISTENING"
+  | Masc_domain.Inactive -> "INACTIVE"
+
+let all_mcp_client_sources =
+  [ Workspace.Agent_record
+  ; Workspace.Workspace_state
+  ; Workspace.Keeper_registry
+  ]
+
+let mcp_client_source_name = function
+  | Workspace.Agent_record -> "AGENT_RECORD"
+  | Workspace.Workspace_state -> "WORKSPACE_STATE"
+  | Workspace.Keeper_registry -> "KEEPER_REGISTRY"
+
+let all_cache_ready_states =
+  [ Cache_fresh; Cache_stale; Cache_expired ]
+
+let cache_ready_state_name = function
+  | Cache_fresh -> "FRESH"
+  | Cache_stale -> "STALE"
+  | Cache_expired -> "EXPIRED"
+
 (* ------------------------------------------------------------------------- *)
 (* Internal projection records                                               *)
 (* ------------------------------------------------------------------------- *)
@@ -435,9 +504,16 @@ type goals_snapshot = {
   linked_tasks_done : int;
 }
 
+type mcp_clients_snapshot = {
+  mcp_generated_at : string;
+  mcp_clients : (Masc_domain.agent * Workspace.agent_source) list;
+  mcp_read_failures : string list;
+}
+
 type live_ctx = {
   workspace_config : Workspace_utils.config;
   caller : Auth_gate.authenticated option;
+  read_cache_stats : (unit -> cache_stats_snapshot) option;
   criterion_review_lookup : (Goal_store.goal -> criterion_review_view) Lazy.t;
   verification_lookup :
     (Goal_store.goal -> (verification_record_view, string) result) Lazy.t;
@@ -979,7 +1055,7 @@ let project_goal_activity config goal_links_lookup =
       in
       Ok lookup
 
-let make_live_ctx ~(config : Workspace_utils.config) ?caller () =
+let make_live_ctx ~(config : Workspace_utils.config) ?caller ?read_cache_stats () =
   let pending_approvals_lookup =
     lazy
       (Keeper_approval_queue.list_pending_dashboard_json_for_workspace
@@ -995,6 +1071,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ?caller () =
     {
       workspace_config = config;
       caller;
+      read_cache_stats;
       criterion_review_lookup =
         lazy (project_criterion_review (Goal_criterion_review.load config));
       verification_lookup = lazy (project_verification config);
@@ -3295,6 +3372,221 @@ let runtime_observables_snapshot_typ =
           ~resolve:(fun _ (s : runtime_observables_snapshot) -> s.ro_pool)
       ]
 
+let agent_status_typ =
+  Schema.enum "AgentStatus"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (agent_status_name v) ~value:v)
+         all_agent_statuses)
+
+let mcp_client_source_typ =
+  Schema.enum "McpClientSource"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (mcp_client_source_name v) ~value:v)
+         all_mcp_client_sources)
+
+(* Only an Agent_record carries session and observation timestamps of its own;
+   Workspace_state holds workspace start time and Keeper_registry holds the read
+   time, so both project null for sessionBoundAt and lastSeen. *)
+let mcp_client_typ =
+  Schema.obj "McpClient"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.guid)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((a : Masc_domain.agent), _) ->
+            encode_global_id ~type_name:"McpClient" a.name)
+      ; Schema.field "name"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((a : Masc_domain.agent), _) -> a.name)
+      ; Schema.field "agentType"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((a : Masc_domain.agent), _) -> a.agent_type)
+      ; Schema.field "keeperName"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ ((a : Masc_domain.agent), _) ->
+            Option.bind a.meta (fun m -> m.keeper_name))
+      ; Schema.field "keeperId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ ((a : Masc_domain.agent), _) ->
+            Option.bind a.meta (fun m -> m.keeper_id))
+      ; Schema.field "status"
+          ~typ:(Schema.non_null agent_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((a : Masc_domain.agent), _) -> a.status)
+      ; Schema.field "source"
+          ~typ:(Schema.non_null mcp_client_source_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_, (source : Workspace.agent_source)) -> source)
+      ; Schema.field "currentTask"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ ((a : Masc_domain.agent), _) -> a.current_task)
+      ; Schema.field "sessionBoundAt"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ ((a : Masc_domain.agent), (source : Workspace.agent_source)) ->
+            match source with
+            | Workspace.Agent_record -> Some a.session_bound_at
+            | Workspace.Workspace_state | Workspace.Keeper_registry -> None)
+      ; Schema.field "lastSeen"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ ((a : Masc_domain.agent), (source : Workspace.agent_source)) ->
+            match source with
+            | Workspace.Agent_record -> Some a.last_seen
+            | Workspace.Workspace_state | Workspace.Keeper_registry -> None)
+      ; Schema.field "capabilities"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ ((a : Masc_domain.agent), _) -> a.capabilities)
+      ]
+
+let mcp_client_as_node = Schema.add_type node_typ mcp_client_typ
+
+let mcp_clients_snapshot_typ =
+  Schema.obj "McpClientsSnapshot"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : mcp_clients_snapshot) -> s.mcp_generated_at)
+      ; Schema.field "clients"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null mcp_client_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : mcp_clients_snapshot) -> s.mcp_clients)
+      ; Schema.field "readFailures"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : mcp_clients_snapshot) -> s.mcp_read_failures)
+      ]
+
+let dashboard_cache_ready_state_typ =
+  Schema.enum "DashboardCacheReadyState"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (cache_ready_state_name v) ~value:v)
+         all_cache_ready_states)
+
+let dashboard_cache_ready_entry_typ =
+  Schema.obj "DashboardCacheReadyEntry"
+    ~fields:
+      [ Schema.field "key"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (key, _, _, _) -> key)
+      ; Schema.field "state"
+          ~typ:(Schema.non_null dashboard_cache_ready_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_, state, _, _) -> state)
+      ; Schema.field "ttlRemainingMs"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_, _, ttl_remaining_ms, _) -> ttl_remaining_ms)
+      ; Schema.field "staleRemainingMs"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_, _, _, stale_remaining_ms) -> stale_remaining_ms)
+      ]
+
+let dashboard_cache_computing_entry_typ =
+  Schema.obj "DashboardCacheComputingEntry"
+    ~fields:
+      [ Schema.field "key"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (key, _, _) -> key)
+      ; Schema.field "computingForMs"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_, computing_for_ms, _) -> computing_for_ms)
+      ; Schema.field "hasStaleFallback"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_, _, has_stale_fallback) -> has_stale_fallback)
+      ]
+
+let dashboard_cache_entry_typ :
+    (ctx, [ `DashboardCacheEntry ]) Schema.abstract_typ =
+  Schema.union "DashboardCacheEntry"
+
+let cache_entry_as_ready =
+  Schema.add_type dashboard_cache_entry_typ dashboard_cache_ready_entry_typ
+
+let cache_entry_as_computing =
+  Schema.add_type dashboard_cache_entry_typ dashboard_cache_computing_entry_typ
+
+let wrap_cache_entry = function
+  | Cache_ready_entry { key; state; ttl_remaining_ms; stale_remaining_ms } ->
+      cache_entry_as_ready (key, state, ttl_remaining_ms, stale_remaining_ms)
+  | Cache_computing_entry { key; computing_for_ms; has_stale_fallback } ->
+      cache_entry_as_computing (key, computing_for_ms, has_stale_fallback)
+
+let dashboard_cache_stats_typ =
+  Schema.obj "DashboardCacheStats"
+    ~fields:
+      [ Schema.field "entries"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.entries)
+      ; Schema.field "fresh"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.fresh)
+      ; Schema.field "stale"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.stale)
+      ; Schema.field "expired"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.expired)
+      ; Schema.field "computing"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.computing)
+      ; Schema.field "maxEntries"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.max_entries)
+      ; Schema.field "hitsTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.hits_total)
+      ; Schema.field "missesTotal"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.misses_total)
+      ; Schema.field "hitRatio"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.hit_ratio)
+      ; Schema.field "timeoutCircuitOpen"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.timeout_circuit_open)
+      ; Schema.field "timeoutCircuitTracked"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.timeout_circuit_tracked)
+      ; Schema.field "entriesTruncatedTo"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) -> s.entries_truncated_to)
+      ; Schema.field "entryDetails"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null dashboard_cache_entry_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : cache_stats_snapshot) ->
+            List.map wrap_cache_entry s.entry_details)
+      ]
+
 let authorize_entry (ctx : ctx) ~parent ~field =
   match
     List.find_opt
@@ -3328,6 +3620,27 @@ let schema : ctx Schema.schema =
                          | Goal_store.Store_unavailable unavailable ->
                              Error
                                (Goal_store.unavailable_to_string unavailable)))
+               | Some ("McpClient", agent_name) ->
+                   (match
+                      authorize_entry info.ctx ~parent:"Node" ~field:"McpClient"
+                    with
+                    | Error msg -> Error msg
+                    | Ok _ ->
+                        let rows, read_failures =
+                          Workspace.get_active_agent_sources_observed
+                            live.workspace_config
+                        in
+                        (match
+                           List.find_opt
+                             (fun ((a : Masc_domain.agent), _) ->
+                               String.equal a.name agent_name)
+                             rows
+                         with
+                         | Some row -> Ok (Some (mcp_client_as_node row))
+                         | None ->
+                             (match read_failures with
+                              | [] -> Ok None
+                              | failures -> Error (String.concat "; " failures))))
                | Some _ | None -> Ok None))
     ; Schema.io_field "planning"
         ~typ:(Schema.non_null planning_result_typ)
@@ -3431,6 +3744,39 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok _live -> Ok (load_runtime_observables_snapshot ()))
+    ; Schema.io_field "mcpClients"
+        ~typ:(Schema.non_null mcp_clients_snapshot_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"mcpClients" with
+          | Error msg -> Error msg
+          | Ok live ->
+              let rows, read_failures =
+                Workspace.get_active_agent_sources_observed
+                  live.workspace_config
+              in
+              let sorted =
+                List.sort
+                  (fun ((a : Masc_domain.agent), _) ((b : Masc_domain.agent), _) ->
+                    String.compare a.name b.name)
+                  rows
+              in
+              Ok
+                {
+                  mcp_generated_at = Masc_domain.now_iso ();
+                  mcp_clients = sorted;
+                  mcp_read_failures = read_failures;
+                })
+    ; Schema.io_field "cacheStats"
+        ~typ:(Schema.non_null dashboard_cache_stats_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"cacheStats" with
+          | Error msg -> Error msg
+          | Ok live ->
+              (match live.read_cache_stats with
+               | Some read -> Ok (read ())
+               | None -> Error "Dashboard cache stats reader is not configured"))
     ]
 
 (* ------------------------------------------------------------------------- *)
@@ -4180,8 +4526,8 @@ let parse_query_safe query =
   try Graphql_parser.parse query
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
-let handle_query ~config ?caller ?(allow_mutations = true) ?variables_json
-    ?operation_name ~query () : response =
+let handle_query ~config ?caller ?read_cache_stats ?(allow_mutations = true)
+    ?variables_json ?operation_name ~query () : response =
   let operation_name = normalize_operation_name operation_name in
   match parse_variables_json variables_json with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
@@ -4192,7 +4538,7 @@ let handle_query ~config ?caller ?(allow_mutations = true) ?variables_json
            (match validate_document ~allow_mutations ?operation_name doc with
             | Error err -> { status = `Bad_request; body = graphql_error err }
             | Ok () ->
-                let ctx = make_live_ctx ~config ?caller () in
+                let ctx = make_live_ctx ~config ?caller ?read_cache_stats () in
                 let result =
                   match variables with
                   | [] -> Schema.execute schema ctx ?operation_name doc
@@ -4211,7 +4557,7 @@ let handle_query ~config ?caller ?(allow_mutations = true) ?variables_json
                  | Error err_json ->
                      { status = `OK; body = Yojson.Basic.to_string err_json })))
 
-let handle_request ~config ?caller body_str : response =
+let handle_request ~config ?caller ?read_cache_stats body_str : response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
   | Ok payload ->
@@ -4221,5 +4567,5 @@ let handle_request ~config ?caller body_str : response =
        | Some query ->
            let variables_json = Json_util.assoc_member_opt "variables" payload in
            let operation_name = Json_util.get_string payload "operationName" in
-           handle_query ~config ?caller ~allow_mutations:true ?variables_json
-             ?operation_name ~query ())
+           handle_query ~config ?caller ?read_cache_stats ~allow_mutations:true
+             ?variables_json ?operation_name ~query ())

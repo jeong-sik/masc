@@ -1,13 +1,15 @@
 (** Graphql_api — GraphQL read endpoint for MASC Dashboard and TUI
-    (RFC a-client-asks-by-name-and-the-shape-is-written-once, Stage 1).
+    (RFC a-client-asks-by-name-and-the-shape-is-written-once).
 
     Exposes a single schema rooted at [Query] with Relay [Node] / [node(id:)],
     [planning : PlanningResult!], [goals : GoalsResult!],
     [keeperGroups : KeeperGroupsSnapshot!],
     [verificationRuns : VerificationRunsSnapshot!],
-    [goalVerificationRuns : GoalVerificationRunsSnapshot!], and
-    [runtimeObservables : RuntimeObservablesSnapshot!], built with closed-sum
-    enums and unions (no payload-carrying enum types, no flat status strings).
+    [goalVerificationRuns : GoalVerificationRunsSnapshot!],
+    [runtimeObservables : RuntimeObservablesSnapshot!],
+    [mcpClients : McpClientsSnapshot!], and [cacheStats : DashboardCacheStats!],
+    built with closed-sum enums and unions (no payload-carrying enum types, no
+    flat status strings).
 
     SDL output ({!sdl}) and pre-execution document validation
     ({!validate_document}) derive directly from the schema's own [__schema]
@@ -21,6 +23,42 @@ type response_status = [ `OK | `Bad_request ]
 type response = {
   status : response_status;
   body : string;
+}
+
+(** {1 Dashboard cache stats snapshot} *)
+
+type cache_ready_state =
+  | Cache_fresh
+  | Cache_stale
+  | Cache_expired
+
+type cache_entry_stat =
+  | Cache_ready_entry of {
+      key : string;
+      state : cache_ready_state;
+      ttl_remaining_ms : int;
+      stale_remaining_ms : int;
+    }
+  | Cache_computing_entry of {
+      key : string;
+      computing_for_ms : int;
+      has_stale_fallback : bool;
+    }
+
+type cache_stats_snapshot = {
+  entries : int;
+  fresh : int;
+  stale : int;
+  expired : int;
+  computing : int;
+  max_entries : int;
+  hits_total : int;
+  misses_total : int;
+  hit_ratio : float;
+  timeout_circuit_open : int;
+  timeout_circuit_tracked : int;
+  entries_truncated_to : int;
+  entry_details : cache_entry_stat list;
 }
 
 (** {1 Authorization table} *)
@@ -84,6 +122,7 @@ val validate_document :
 val handle_query :
   config:Workspace.config ->
   ?caller:Auth_gate.authenticated ->
+  ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
   ?operation_name:string ->
@@ -92,11 +131,14 @@ val handle_query :
   response
 (** Execute a single GraphQL operation given already-extracted parameters (used
     by [GET /graphql?query=...] with [~allow_mutations:false] and by
-    {!handle_request}). Never raises on malformed input or invalid queries. *)
+    {!handle_request}). Never raises on malformed input or invalid queries.
+    When [read_cache_stats] is omitted, queries selecting [Query.cacheStats]
+    fail closed with a GraphQL error. *)
 
 val handle_request :
   config:Workspace.config ->
   ?caller:Auth_gate.authenticated ->
+  ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   string ->
   response
 (** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}])

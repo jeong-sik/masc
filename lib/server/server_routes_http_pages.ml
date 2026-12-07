@@ -603,6 +603,7 @@ let handle_get_graphql state request reqd =
              Graphql_api.handle_query
                ~config:(Mcp_server.workspace_config state)
                ?caller
+               ~read_cache_stats:Dashboard_cache.stats_snapshot
                ~allow_mutations:false
                ?variables_json
                ?operation_name
@@ -628,7 +629,10 @@ let handle_post_graphql state request reqd =
   let caller = current_graphql_caller () in
   let config = Mcp_server.workspace_config state in
   Http.Request.read_body_async reqd (fun body_str ->
-    let response = Graphql_api.handle_request ~config ?caller body_str in
+    let response =
+      Graphql_api.handle_request ~config ?caller
+        ~read_cache_stats:Dashboard_cache.stats_snapshot body_str
+    in
     let status = http_status_of_graphql response.status in
     let headers = Httpun.Headers.of_list (
       ("content-length", string_of_int (String.length response.body))

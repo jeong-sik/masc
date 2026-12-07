@@ -43,12 +43,15 @@ function studioAddressOf(addons: Observed<LaneAddonsPayload>, instanceId: string
 /**
  * The Add-on list as it is when the button is pressed. Another manual read of
  * the list, from a second opener or the Add-ons refresh, supersedes this one,
- * which then answers with the loading state it left behind. The read that
- * replaced it is in flight, so the press joins it.
+ * which then answers with what it left behind: loading, or the list from
+ * before the press marked stale. An answer that lands after an invalidation is
+ * stale too. Either way the press joins the read that is current, or starts
+ * one.
  */
 async function readLaneAddonsAtPress(): Promise<Observed<LaneAddonsPayload>> {
   const read = await readLaneAddons('manual')
-  return read.kind === 'loading' ? readLaneAddons('mount') : read
+  const unsettled = read.kind === 'loading' || (read.kind === 'value' && read.stale)
+  return unsettled ? readLaneAddons('mount') : read
 }
 
 export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label = 'Music에서 열기' }: Props) {

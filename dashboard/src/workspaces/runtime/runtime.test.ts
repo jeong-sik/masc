@@ -1609,12 +1609,21 @@ describe('workspaces/runtime', () => {
     }
   }
 
-  /** A live Music lane worker, `music-worker` unless `worker` says otherwise, that the declaration `holder` holds. */
-  function musicLaneFetch(holder: string, requested: string[], worker: () => string = () => 'music-worker'): typeof fetch {
+  /**
+   * A live Music lane worker, `music-worker` unless `worker` says otherwise, that
+   * the declaration `holder` holds. `listGate` holds each Add-on list answer back.
+   */
+  function musicLaneFetch(
+    holder: string,
+    requested: string[],
+    worker: () => string = () => 'music-worker',
+    listGate: () => Promise<void> = async () => {},
+  ): typeof fetch {
     return vi.fn(async (input: RequestInfo | URL) => {
       const id = worker()
       const url = String(input)
       requested.push(url)
+      if (url === '/api/v1/lane-addons') await listGate()
       if (url === '/api/v1/music/capabilities') return jsonResponse({
         protocol: 1, installed: true, revision: 'a'.repeat(64), lanes: [{ instance_id: id, incarnation: id }],
         companion_revision: { state: 'matches', revision: 'a'.repeat(64) },
@@ -1677,12 +1686,27 @@ describe('workspaces/runtime', () => {
       await vi.waitFor(() => expect(studioAssetLinks()).toHaveLength(1), { timeout: 5000 })
       const listReads = () => requested.filter((url) => url === '/api/v1/lane-addons').length
       const before = listReads()
+      // Every text the view paints, even for one frame. Preact may reuse a
+      // neighbouring paragraph and only change its text, so added, removed and
+      // rewritten text all count.
+      const painted: string[] = []
+      const watch = new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.oldValue !== null) painted.push(record.oldValue)
+          for (const node of [...Array.from(record.addedNodes), ...Array.from(record.removedNodes)]) {
+            painted.push(node.textContent ?? '')
+          }
+        }
+      })
+      watch.observe(container, { childList: true, subtree: true, characterData: true, characterDataOldValue: true })
       // The list read before the restart is still fresh, and it does not name the new worker.
       worker = 'music-worker-2'
       await act(() => refreshMusicInstallation(currentSessionEpoch(), 'manual'))
       await vi.waitFor(() => expect(listReads()).toBe(before + 1))
       await vi.waitFor(() => expect(studioAssetLinks()).toHaveLength(1))
-      expect(container.textContent).not.toContain('찾지 못했습니다')
+      watch.disconnect()
+      // That list never calls the new worker's address wrong.
+      expect(painted.filter((text) => text.includes('찾지 못했습니다') || text.includes('다른 Add-on 설치'))).toEqual([])
     } finally {
       render(null, container)
       restore()
@@ -1708,6 +1732,32 @@ describe('workspaces/runtime', () => {
       expect(mounts.count()).toBe(0)
     } finally {
       mounts.stop()
+      render(null, container)
+      restore()
+    }
+  })
+
+  it('reads again when the list answers after an invalidation, and offers a read while it checks', async () => {
+    const requested: string[] = []
+    const held: Array<() => void> = []
+    let holding = true
+    const gate = () => holding ? new Promise<void>((resolve) => { held.push(resolve) }) : Promise.resolve()
+    globalThis.fetch = musicLaneFetch('studio-b', requested, () => 'music-worker', gate)
+    const restore = keepRoute()
+    goTo('/runtime/addons/studio-a/studio')
+    try {
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      const button = (label: string) => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === label)
+      await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 5000 })
+      await vi.waitFor(() => expect(container.querySelector('[role="status"]')?.textContent).toContain('확인 중'))
+      expect(button('다시 확인')).toBeDefined()
+      // A lane Add-on frame lands while the list is read; its answer is kept stale.
+      resourceCache.invalidateTopics(['lane_addon'])
+      holding = false
+      await act(() => held[0]!())
+      await vi.waitFor(() => expect(button('그 설치의 Music Studio 열기')).toBeDefined())
+      expect(requested.filter((url) => url === '/api/v1/lane-addons')).toHaveLength(2)
+    } finally {
       render(null, container)
       restore()
     }

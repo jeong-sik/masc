@@ -59,6 +59,19 @@ function placementOf(addons: Observed<LaneAddonsPayload>, instanceId: string, in
   }
 }
 
+function placementMessage(placement: Exclude<Placement, { readonly kind: 'here' }>): string {
+  switch (placement.kind) {
+    case 'checking':
+      return 'Music Studio Lane 을 가진 Add-on 설치 확인 중…'
+    case 'elsewhere':
+      return `실행 중인 Music Studio Lane 은 다른 Add-on 설치(${placement.address})에 있습니다.`
+    case 'nowhere':
+      return '실행 중인 Music Studio Lane 을 가진 Add-on 설치를 찾지 못했습니다. Runtime → Add-ons 에서 확인하세요.'
+    case 'unread':
+      return placement.reason
+  }
+}
+
 /**
  * What the studio says when the companion on the server's PATH is not the one
  * the server was built from (#57537). Studio still opens. A companion missing
@@ -109,20 +122,29 @@ export function MusicStudio({ installationId }: { installationId: string }) {
   const incarnation = capability?.lane.incarnation
   const instance = capability?.lane.instance_id
   const addons = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
-  const placement = instance === undefined ? undefined : placementOf(addons, instance, installationId)
+  // The worker the last list read was sent for. A list read before the lane's
+  // current worker was known does not name it, so it places nothing.
+  const [listedFor, setListedFor] = useState<string | undefined>(undefined)
+  const placement: Placement | undefined = instance === undefined
+    ? undefined
+    : listedFor === instance ? placementOf(addons, instance, installationId) : { kind: 'checking' }
   const placed = placement?.kind === 'here'
   const checking = placement?.kind === 'checking'
   // The Add-on list places the studio, and the top bar's Add-on menu lists
   // the same read. It is read once the Music lane is known and again whenever
-  // the lane runs under a new worker, which a list read before it does not name.
+  // the lane runs under a new worker.
   const known = available !== 'loading'
   useEffect(() => {
-    if (known) void readLaneAddons('manual')
+    if (!known) return
+    setListedFor(instance)
+    void readLaneAddons('manual')
   }, [epoch, known, instance])
-  // An invalidated list stays stale until someone reads it again.
+  // A list that is still unsettled is read again whenever it changes: an
+  // answer that lands after an invalidation is kept stale, and nothing else
+  // reads it. A read already in flight is joined, not repeated.
   useEffect(() => {
     if (checking) void readLaneAddons('mount')
-  }, [checking])
+  }, [checking, addons])
   useEffect(() => {
     const node = host.current
     if (available !== 'active' || !placed || !revision || !node) return
@@ -214,23 +236,17 @@ export function MusicStudio({ installationId }: { installationId: string }) {
     </p>`}
     ${notice && html`<p role="status" data-testid="music-companion-revision">${notice}</p>`}
     ${available === 'active' && placement !== undefined && placement.kind !== 'here' && html`
-      ${placement.kind === 'checking'
-        ? html`<p role="status">Music Studio Lane 을 가진 Add-on 설치 확인 중…</p>`
-        : html`<p role="alert">
-            ${placement.kind === 'elsewhere'
-              ? `실행 중인 Music Studio Lane 은 다른 Add-on 설치(${placement.address})에 있습니다.`
-              : placement.kind === 'nowhere'
-                ? '실행 중인 Music Studio Lane 을 가진 Add-on 설치를 찾지 못했습니다. Runtime → Add-ons 에서 확인하세요.'
-                : placement.reason}
-            ${placement.kind === 'elsewhere' && html`
-              <button type="button" class="btn-ghost btn-compact" onClick=${() => navigate(musicStudioLink(placement.address, project))}>
-                그 설치의 Music Studio 열기
-              </button>
-            `}
-            <button type="button" class="btn-ghost btn-compact" onClick=${() => void readLaneAddons('manual')}>
-              다시 확인
-            </button>
-          </p>`}
+      <p role=${placement.kind === 'checking' ? 'status' : 'alert'}>
+        ${placementMessage(placement)}
+        ${placement.kind === 'elsewhere' && html`
+          <button type="button" class="btn-ghost btn-compact" onClick=${() => navigate(musicStudioLink(placement.address, project))}>
+            그 설치의 Music Studio 열기
+          </button>
+        `}
+        <button type="button" class="btn-ghost btn-compact" onClick=${() => void readLaneAddons('manual')}>
+          다시 확인
+        </button>
+      </p>
     `}
     ${error &&
     html`<p role="alert">

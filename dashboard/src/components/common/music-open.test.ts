@@ -105,8 +105,11 @@ describe('MusicOpenButton', () => {
     expect(router.navigate).not.toHaveBeenCalled()
   })
 
-  it('joins the read that superseded its own and opens the studio', async () => {
-    addons.read.mockResolvedValueOnce(observedLoading()).mockResolvedValueOnce(observedValue(declared))
+  it.each([
+    ['loading, with nothing read before', () => observedLoading<LaneAddonsPayload>()],
+    ['the list from before the press, marked stale', () => observedValue<LaneAddonsPayload>({ ...declared, configuration: null }, 1, true)],
+  ])('joins the current read when its own answers %s, and opens the studio', async (_case, leftBehind) => {
+    addons.read.mockResolvedValueOnce(leftBehind()).mockResolvedValueOnce(observedValue(declared))
     await press()
     await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith('/runtime/addons/studio-a/studio?project=p1'))
     expect(addons.read.mock.calls).toEqual([['manual'], ['mount']])

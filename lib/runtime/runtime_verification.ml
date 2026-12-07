@@ -415,11 +415,12 @@ let input_schema =
     ]
 ;;
 
-let prompt =
-  "Verify this exact model connection. Call runtime_readiness_challenge with no \
-   arguments. Read its result, then reply with only the JSON object {\"challenge\":\"the \
-   exact challenge returned by the tool\"}. Do not invent a challenge or use other \
-   tools."
+(* The question the model is asked is the managed prompt
+   [runtime_verification.challenge]. It names the tool below and the reply
+   object [measure] reads. *)
+let prompt () =
+  Prompt_registry.render_prompt_template Prompt_names.runtime_verification_challenge []
+  |> Result.map String.trim
 ;;
 
 let measure ~runtime_id ~selected_model ~challenge ~run =
@@ -449,8 +450,15 @@ let measure ~runtime_id ~selected_model ~challenge ~run =
             })
     }
   in
+  (* A question the registry cannot render reaches no model: the run ends as
+     an invalid configuration that carries the registry's reason. *)
+  let run_with_prompt () =
+    match prompt () with
+    | Error detail -> Error (Unavailable (Invalid_configuration detail))
+    | Ok prompt -> run tool ~prompt
+  in
   let observed, response, failure =
-    match run tool ~prompt with
+    match run_with_prompt () with
     | Error failure -> None, false, Some failure
     | Ok observation ->
       let response = String.trim observation.text <> "" in

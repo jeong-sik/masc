@@ -850,7 +850,7 @@ let handle_dynamic_tool_call io ~tools ~terminal_tools_closed ~thread_id ~turn_i
        without admitting another host effect, so the completed result stays
        the turn's terminal outcome. *)
     send_dynamic_tool_response io ~id
-      { success = false; content = "A terminal tool already completed. No further tools are admitted in this turn. Preserve its result and finish with your progress reply.";
+      { success = false; content = Tool_guidance.to_string Tool_guidance.Terminal_tool_completed;
         content_blocks = None; abort_turn = None; on_response_sent = None };
     Ok ())
   else

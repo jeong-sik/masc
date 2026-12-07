@@ -28,9 +28,12 @@ let mouth = function
 
 (* The sentences around the variable parts live in config/prompts/keeper.postcard.*.md.
    A key the registry cannot render is an [Error]: the caller must not send a
-   postcard request whose instructions were silently dropped. *)
-let render key vars =
-  Prompt_registry.render_prompt_template key vars |> Result.map String.trim
+   postcard request whose instructions were silently dropped. [required]
+   names the placeholders the effective template must hold, so an operator
+   override that leaves the memory out is an [Error] too. *)
+let render ?(required = []) key vars =
+  Prompt_registry.resolve_and_render_prompt_template ~required_variables:required key vars
+  |> Result.map (fun (_resolution, text) -> String.trim text)
 
 let subject (body : Look.body) =
   let palette = Draw.palette body in
@@ -50,7 +53,7 @@ let source ~equipment ~claim =
 
 let prompt ~body ~equipment ~claim =
   let* subject = subject body in
-  render Prompt_names.keeper_postcard_memory
+  render ~required:[ "source" ] Prompt_names.keeper_postcard_memory
     [ "subject", subject; "source", source ~equipment ~claim ]
 
 let scene_prompt scene ~body ~equipment ~claim =
@@ -58,7 +61,7 @@ let scene_prompt scene ~body ~equipment ~claim =
     | Keeper_portrait_scene.Chapel -> "the Keeper's chapel"
     | Eclipse -> "a world around the Keeper under a solar eclipse" in
   let* subject = subject body in
-  render Prompt_names.keeper_postcard_visit
+  render ~required:[ "visit" ] Prompt_names.keeper_postcard_visit
     [ "setting", setting
     ; "subject", subject
     ; "wardrobe", Yojson.Safe.to_string (Keeper_portrait_equipment.to_json equipment)

@@ -26,6 +26,9 @@ type t =
   | Mcp_outcome_unknown
   (** An official-client MCP call's outcome is unknown; the call id must
       not be retried. *)
+  | Terminal_tool_completed
+  (** A terminal tool already completed in this turn; a later tool call is
+      refused without another host effect. *)
   | Reject_verdict_requires_reason
   (** A reviewer REJECT verdict arrived with an empty reason. *)
   | No_metrics_found_for_agent of { agent : string }

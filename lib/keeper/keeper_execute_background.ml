@@ -84,21 +84,17 @@ let receipt ~request_id ~arguments ending : Outbox.receipt =
   }
 ;;
 
-let delivery_text =
-  "async: the command runs on the server until it exits or reaches \
-   timeout_sec. Its result arrives as a tool-result receipt that wakes you, \
-   and the receipt carries this request_id."
-;;
-
 (* The start result of a background Execute: [status] is an object with a
    [kind], and [typed] and the call time are present as in a finished payload.
-   [kind] is [started] where a finished call has [exit]. *)
+   [kind] is [started] where a finished call has [exit]. How the result
+   arrives later is said once, in the Execute tool description
+   (config/tools/tool_execute.toml), and is not repeated in every start
+   result. *)
 let started_json ~request_id ~elapsed_ms =
   `Assoc
     [ "ok", `Bool true
     ; "status", `Assoc [ "kind", `String "started" ]
     ; "request_id", `String request_id
-    ; "delivery", `String delivery_text
     ; "typed", `Bool true
     ; Keeper_tool_execute_runtime.execution_time_field, `Int elapsed_ms
     ]

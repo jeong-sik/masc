@@ -161,6 +161,9 @@ val keeper_vision_extraction_query : string
 val keeper_postcard_subject : string
 val keeper_postcard_memory : string
 val keeper_postcard_visit : string
+val keeper_paste_delivery_correction_inlined : string
+val keeper_paste_delivery_correction_unreadable : string
+val runtime_verification_challenge : string
 val keeper_fleet_diagnose : string
 val keeper_antigravity_workspace_shared : string
 val keeper_antigravity_workspace_private : string
@@ -448,6 +451,7 @@ val tool_guidance_broadcast_content_required : string
 val tool_guidance_workspace_message_delivery_rejected : string
 val tool_guidance_post_execution_hook_failed : string
 val tool_guidance_mcp_outcome_unknown : string
+val tool_guidance_terminal_tool_completed : string
 val tool_guidance_reject_verdict_requires_reason : string
 val tool_guidance_no_metrics_found_for_agent : string
 val tool_guidance_invalid_agent_card_action : string

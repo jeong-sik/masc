@@ -70,5 +70,5 @@ call_tool() {
   printf '%s' "${envelope}"
 }
 keeper_tool_call_names() { printf '[]'; }
-stop_keeper_best_effort() { :; }
+request_keeper_shutdown() { :; }
 run_one fixture model "${case_dir}" 1 "${case_request}"

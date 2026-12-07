@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitest/config'
+import { dashboardRelayPlugin } from './dev/relay-plugin'
 
 export default defineConfig({
+  plugins: [dashboardRelayPlugin()],
   test: {
     environment: 'happy-dom',
     include: ['src/**/*.test.ts', 'design-system/**/*.test.ts'],

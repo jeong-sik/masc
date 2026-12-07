@@ -429,6 +429,7 @@ describe('post', () => {
     expect(readCacheMode('/api/v1/dashboard/tasks/history?limit=50')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/workspace')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/planning')).toBe('no-cache')
+    expect(readCacheMode('/graphql?query=%7B__typename%7D')).toBe('no-cache')
     expect(readCacheMode('/api/v1/tool-metrics')).toBe('no-cache')
   })
 
@@ -891,14 +892,10 @@ describe('get bootstrap warm-up mapping', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const data = await get<{
-      generated_at?: string
-      goals?: unknown[]
-      task_backlog?: { todo?: number }
+      error?: string
     }>('/api/v1/dashboard/planning')
 
-    expect(data.generated_at).toBeDefined()
-    expect(data.goals).toEqual([])
-    expect(data.task_backlog?.todo).toBe(0)
+    expect(data).toEqual({ error: 'not initialized' })
   })
 
   it('passes through valid 2xx responses on bootstrap paths', async () => {

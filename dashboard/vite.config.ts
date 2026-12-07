@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import { sourceContextPlugin } from './dev/source-context-plugin'
+import { dashboardRelayPlugin } from './dev/relay-plugin'
 import { visualizer } from 'rollup-plugin-visualizer'
 
 const dashboardBasePath = '/dashboard/'
@@ -202,6 +203,7 @@ export default defineConfig(({ command }) => {
 
   return {
     plugins: [
+      dashboardRelayPlugin(),
       sourceContextPlugin(),
       tailwindcss(),
       ...reportPlugins,
@@ -225,7 +227,7 @@ export default defineConfig(({ command }) => {
           onlyExplicitManualChunks: true,
           manualChunks(id) {
             const normalizedId = normalizeModuleId(id)
-            if (chunkByPackage(normalizedId, ['react', 'react-dom', 'scheduler', 'htm', '@preact/signals-react', '@preact/signals-core', 'use-sync-external-store'])) {
+            if (chunkByPackage(normalizedId, ['react', 'react-dom', 'react-relay', 'relay-runtime', 'scheduler', 'htm', '@preact/signals-react', '@preact/signals-core', 'use-sync-external-store'])) {
               return 'vendor'
             }
             if (chunkByPackage(normalizedId, ['lucide-react'])) {
@@ -250,6 +252,7 @@ export default defineConfig(({ command }) => {
           proxy: {
             '/health': proxyTarget,
             '/api': proxyTarget,
+            '/graphql': proxyTarget,
             // core/auth.ts reads /auth/session and logs out through /auth/logout.
             '/auth': proxyTarget,
             '/mcp': { target: proxyTarget, changeOrigin: true },

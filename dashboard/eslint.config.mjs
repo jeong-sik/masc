@@ -37,7 +37,7 @@ const ROUTE_PATH_MESSAGE =
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'coverage/**'],
+    ignores: ['dist/**', 'coverage/**', 'src/__generated__/**'],
   },
   {
     files: ['src/**/*.{ts,tsx}'],

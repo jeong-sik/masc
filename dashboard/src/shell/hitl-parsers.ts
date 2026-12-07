@@ -20,7 +20,6 @@ import type {
   PendingApprovalItem,
   PendingAskItem,
   PendingGateItem,
-  PendingGoalConfirmItem,
   PendingVerificationItem,
 } from './shell-state'
 
@@ -96,29 +95,6 @@ export function parseGateQueuePayload(
 ): readonly PendingGateItem[] {
   const decoded = decodeGateQueueStrict(raw)
   return decoded.ok ? gateItemsOfRows(decoded.rows, workspaceId) : []
-}
-
-export function parseAwaitingGoalsPayload(
-  raw: unknown,
-  workspaceId: string,
-): readonly PendingGoalConfirmItem[] {
-  if (!isRecord(raw) || !Array.isArray(raw.goals)) return []
-  const items: PendingGoalConfirmItem[] = []
-  for (const row of raw.goals) {
-    if (!isRecord(row)) continue
-    const phase = asNonEmptyString(row.phase)
-    if (!phase || phase.toLowerCase() !== 'awaiting_confirmation') continue
-    const goalId = asNonEmptyString(row.id)
-    const title = asNonEmptyString(row.title)
-    if (!goalId || !title) continue
-    items.push({
-      goalId,
-      title,
-      updatedAt: asNonEmptyString(row.updated_at),
-      workspaceId,
-    })
-  }
-  return items
 }
 
 export function parsePendingVerificationsPayload(

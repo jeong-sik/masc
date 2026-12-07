@@ -47,7 +47,6 @@ import {
   inboxPendingCount,
   installShellObservers,
   openInspectDrawer,
-  parseAwaitingGoalsPayload,
   parseGateQueuePayload,
   parseKeeperAsksPayload,
   parsePendingVerificationsPayload,
@@ -81,7 +80,7 @@ const EMPTY_HITL: Readonly<Record<string, object>> = {
   '/api/v1/keepers/tool-approvals': { pending: [] },
   '/api/v1/keepers/asks': { asks: [] },
   '/api/v1/dashboard/gate': { approval_queue: [] },
-  '/api/v1/dashboard/planning': { goals: [] },
+  '/graphql': { data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } },
   '/api/v1/verification/requests': { requests: [] },
 }
 
@@ -260,7 +259,7 @@ describe('Proposal A+ Shell components', () => {
       '/api/v1/keepers/tool-approvals': 404,
       '/api/v1/keepers/asks': 403,
       '/api/v1/dashboard/gate': 404,
-      '/api/v1/dashboard/planning': 403,
+      '/graphql': 403,
       '/api/v1/verification/requests': 404,
     }
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -511,10 +510,9 @@ describe('Proposal A+ Shell components', () => {
       { approval_queue: [{ id: 'g-1', keeper_name: 'sangsu', tool_name: 'masc_git_push', sequence: 1, phase: 'human_required', waiting_s: 42 }] },
       'default',
     )
-    const goals = parseAwaitingGoalsPayload(
-      { goals: [{ id: 'goal-1', title: 'Release v0.83', phase: 'awaiting_confirmation', updated_at: '2026-11-25T00:00:00Z' }] },
-      'default',
-    )
+    const goals = [
+      { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z', workspaceId: 'default' },
+    ]
     const verifs = parsePendingVerificationsPayload(
       { requests: [{ request_id: 'vr-1', task_id: 't-1', task_title: 'Verify fix', submitted_by: 'dreamer' }] },
       'default',
@@ -566,10 +564,10 @@ describe('Proposal A+ Shell components', () => {
       if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: [] })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g-1', keeper_name: 'sangsu', tool_name: 'masc_git_push', sequence: 1, phase: 'human_required', waiting_s: 42, requested_at: 1800000000.5 }] })
-      if (url.endsWith('/api/v1/dashboard/planning?view=work')) return json({ goals: [
-        { id: 'goal-1', title: 'Release v0.83', phase: 'awaiting_confirmation', updated_at: '2026-11-25T00:00:00Z' },
-        { id: 'goal-2', title: 'Active goal', phase: 'executing' },
-      ] })
+      if (url.startsWith('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [
+        { id: 'R29hbDpnb2FsLTE=', goalId: 'goal-1', title: 'Release v0.83', phase: { kind: 'AWAITING_CONFIRMATION' }, updatedAt: '2026-11-25T00:00:00Z' },
+        { id: 'R29hbDpnb2FsLTI=', goalId: 'goal-2', title: 'Active goal', phase: { kind: 'EXECUTING' }, updatedAt: '2026-11-25T00:00:00Z' },
+      ] } } })
       if (url.includes('/api/v1/verification/requests')) return json({ requests: [{ request_id: 'vr-1', task_id: 't-1', task_title: 'Verify fix', submitted_by: 'dreamer' }] })
       return json({})
     }))
@@ -606,7 +604,7 @@ describe('Proposal A+ Shell components', () => {
       }
       if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: [] })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
-      if (url.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
+      if (url.includes('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
       return json({})
     })
@@ -648,7 +646,7 @@ describe('Proposal A+ Shell components', () => {
         }))
       }
       if (url.includes('/api/v1/dashboard/gate')) return Promise.resolve(json({ approval_queue: [] }))
-      if (url.includes('/api/v1/dashboard/planning')) return Promise.resolve(json({ goals: [] }))
+      if (url.includes('/graphql')) return Promise.resolve(json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } }))
       return Promise.resolve(json({}))
     })
 
@@ -779,7 +777,7 @@ describe('Proposal A+ Shell components', () => {
       }
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
-      if (url.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
+      if (url.includes('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
       if (url.includes('/api/v1/dashboard/shell')) return json({ counts: { keepers: 2, tasks: 4, agents: 1 } })
       if (url.includes('/api/v1/dashboard/scheduled-automation')) return json(EMPTY_ACTIVE_SCHEDULES)
@@ -816,7 +814,7 @@ describe('Proposal A+ Shell components', () => {
       if (url.includes('/api/v1/dashboard/scheduled-automation')) return json(EMPTY_ACTIVE_SCHEDULES)
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
-      if (url.includes('/api/v1/dashboard/planning')) return json({ goals: [] })
+      if (url.includes('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
       return json({})
     })
@@ -1082,15 +1080,10 @@ describe('Proposal A+ Shell components', () => {
   it('mirrors inboxPendingCount on the Work Inbox sub-tab badge and clarifies the Work rail badge tooltip', async () => {
     viewportWidth.value = 1440
     navigate('/work/goals')
-    pendingGoalConfirmations.value = parseAwaitingGoalsPayload(
-      {
-        goals: [
-          { id: 'g-1', title: 'Goal A', phase: 'awaiting_confirmation', updated_at: '2026-11-26T00:00:00Z' },
-          { id: 'g-2', title: 'Goal B', phase: 'awaiting_confirmation', updated_at: '2026-11-26T00:00:00Z' },
-        ],
-      },
-      'default',
-    )
+    pendingGoalConfirmations.value = [
+      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
+      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
+    ]
     expect(inboxPendingCount.value).toBe(2)
 
     await act(async () => {
@@ -1137,15 +1130,10 @@ describe('Proposal A+ Shell components', () => {
     viewportWidth.value = 1440
     navigate('/work/goals')
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    pendingGoalConfirmations.value = parseAwaitingGoalsPayload(
-      {
-        goals: [
-          { id: 'g-1', title: 'Goal A', phase: 'awaiting_confirmation', updated_at: '2026-11-26T00:00:00Z' },
-          { id: 'g-2', title: 'Goal B', phase: 'awaiting_confirmation', updated_at: '2026-11-26T00:00:00Z' },
-        ],
-      },
-      'default',
-    )
+    pendingGoalConfirmations.value = [
+      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
+      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default' },
+    ]
 
     // Authenticated with unread HITL sources + 2 pending -> ALL 4 badges show "2?"
     await act(async () => {
@@ -1799,10 +1787,14 @@ describe('Proposal A+ Shell components', () => {
       }
       if (url.includes('/api/v1/keepers/asks')) return okJson({ ok: true, asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return okJson({ ok: true, pending: [] })
-      if (url.includes('/api/v1/dashboard/planning')) {
+      if (url.includes('/graphql')) {
         return okJson({
-          ok: true,
-          goals: [{ id: 'goal-1', title: 'Confirm goal', phase: 'awaiting_confirmation' }],
+          data: {
+            planning: {
+              __typename: 'PlanningSnapshot',
+              goals: [{ id: 'R29hbDpnb2FsLTE=', goalId: 'goal-1', title: 'Confirm goal', phase: { kind: 'AWAITING_CONFIRMATION' }, updatedAt: '' }],
+            },
+          },
         })
       }
       if (url.includes('/api/v1/verification/requests')) return okJson({ requests: [] })

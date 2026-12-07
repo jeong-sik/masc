@@ -57,15 +57,6 @@ type provider_key_state =
   | Key_unreadable
   | Key_not_looked_at
 
-let provider_key_state_rank = function
-  | Key_readable -> 0
-  | Key_missing -> 1
-  | Key_unreadable -> 2
-  | Key_not_looked_at -> 3
-
-let equal_provider_key_state a b =
-  Int.equal (provider_key_state_rank a) (provider_key_state_rank b)
-
 let provider_key_state_to_string = function
   | Key_readable -> "readable"
   | Key_missing -> "key_missing"
@@ -87,14 +78,6 @@ type provider_removal_state =
   | Removal_start_given_up
   | Removal_key_not_removed
   | Removal_home_not_removed
-
-let provider_removal_state_rank = function
-  | Removal_start_given_up -> 0
-  | Removal_key_not_removed -> 1
-  | Removal_home_not_removed -> 2
-
-let equal_provider_removal_state a b =
-  Int.equal (provider_removal_state_rank a) (provider_removal_state_rank b)
 
 let provider_removal_state_to_string = function
   | Removal_start_given_up -> "start_given_up"
@@ -133,18 +116,6 @@ type runtime_unread_reason =
   | Unread_not_materialized
   | Unread_key_missing
   | Unread_key_unreadable
-
-let runtime_unread_reason_rank = function
-  | Unread_configuration_unavailable -> 0
-  | Unread_template_not_declared -> 1
-  | Unread_model_not_bound -> 2
-  | Unread_runtime_not_bound -> 3
-  | Unread_not_materialized -> 4
-  | Unread_key_missing -> 5
-  | Unread_key_unreadable -> 6
-
-let equal_runtime_unread_reason a b =
-  Int.equal (runtime_unread_reason_rank a) (runtime_unread_reason_rank b)
 
 let runtime_unread_reason_to_string = function
   | Unread_configuration_unavailable -> "configuration_unavailable"
@@ -282,15 +253,6 @@ type integration_refusal =
   | Refusal_native_tools_reach_person_homes
   | Refusal_person_homes_unread
 
-let integration_refusal_rank = function
-  | Refusal_native_unpublished -> 0
-  | Refusal_native_tools_reach_other_homes -> 1
-  | Refusal_native_tools_reach_person_homes -> 2
-  | Refusal_person_homes_unread -> 3
-
-let equal_integration_refusal a b =
-  Int.equal (integration_refusal_rank a) (integration_refusal_rank b)
-
 let integration_refusal_to_string = function
   | Refusal_native_unpublished -> "native_unpublished"
   | Refusal_native_tools_reach_other_homes -> "native_tools_reach_other_homes"
@@ -380,14 +342,6 @@ type verification_status =
   | Verify_verified
   | Verify_failed
   | Verify_unavailable
-
-let verification_status_rank = function
-  | Verify_verified -> 0
-  | Verify_failed -> 1
-  | Verify_unavailable -> 2
-
-let equal_verification_status a b =
-  Int.equal (verification_status_rank a) (verification_status_rank b)
 
 let verification_status_to_string = function
   | Verify_verified -> "verified"

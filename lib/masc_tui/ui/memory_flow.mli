@@ -46,7 +46,6 @@ type built = {
   observed_count : int;
 }
 
-val equal_chart_mode : chart_mode -> chart_mode -> bool
 val toggle_mode : chart_mode -> chart_mode
 val mode_label : chart_mode -> Say.t
 

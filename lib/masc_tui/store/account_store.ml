@@ -6,14 +6,6 @@ type token_source =
   | Token_runtime_set
   | Token_runtime_cleared
 
-let token_source_rank = function
-  | Token_startup_default -> 0
-  | Token_runtime_set -> 1
-  | Token_runtime_cleared -> 2
-
-let equal_token_source a b =
-  Int.equal (token_source_rank a) (token_source_rank b)
-
 type token_editor = {
   active : bool;
   draft : string;

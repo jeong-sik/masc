@@ -97,4 +97,3 @@ val advance_after_resolution : ?query:string -> resolved_id:string -> t -> t
 
 val count : t -> int
 val is_empty : t -> bool
-val has_actionable_fast_path : t -> bool

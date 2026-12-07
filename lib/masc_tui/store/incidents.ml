@@ -149,9 +149,6 @@ let disarm_clear_confirm t = { t with clear_confirm_armed = false }
 
 let mark_all_read t = { t with unread_count = 0; clear_confirm_armed = false }
 
-let find_by_id id t =
-  List.find_opt (fun (inc : Health.incident) -> Int.equal inc.id id) t.entries
-
 let adjust_scroll = Store_scroll.adjust_scroll
 
 let move_selection ?viewport_rows ~delta t =

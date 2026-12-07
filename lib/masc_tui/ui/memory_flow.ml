@@ -33,11 +33,6 @@ type built = {
   observed_count : int;
 }
 
-let equal_chart_mode a b =
-  match a, b with
-  | Flow_io, Flow_io | Net_total, Net_total -> true
-  | Flow_io, Net_total | Net_total, Flow_io -> false
-
 let toggle_mode = function
   | Flow_io -> Net_total
   | Net_total -> Flow_io

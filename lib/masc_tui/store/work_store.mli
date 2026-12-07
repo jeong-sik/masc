@@ -401,7 +401,6 @@ val cycle_task_status_filter : t -> t
 (** Next chip in {!all_task_status_filters} order, wrapping to [Status_all]. *)
 
 val equal_goal_phase_filter : goal_phase_filter -> goal_phase_filter -> bool
-val all_goal_phase_filters : goal_phase_filter list
 val set_goal_phase_filter : goal_phase_filter -> t -> t
 val cycle_goal_phase_filter : t -> t
 
@@ -465,8 +464,6 @@ val apply_verification_evidence :
   t
 val mark_verification_evidence_denied :
   at:Clock.Mono.t -> reason:string -> t -> t
-val verification_evidence_for :
-  verification_id:string -> t -> Wire_work.verification_evidence_bundle option
 val apply_verification_summary :
   observed_at:Clock.Mono.t -> Wire_work.verification_summary -> t -> t
 val apply_verification_specs :

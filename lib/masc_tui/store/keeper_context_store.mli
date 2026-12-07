@@ -201,7 +201,6 @@ val context_subtab_label : context_subtab -> Say.t
 val next_context_subtab : context_subtab -> context_subtab
 
 val equal_prompt_blocks_mode : prompt_blocks_mode -> prompt_blocks_mode -> bool
-val all_prompt_blocks_modes : prompt_blocks_mode list
 val prompt_blocks_mode_label : prompt_blocks_mode -> Say.t
 val next_prompt_blocks_mode : prompt_blocks_mode -> prompt_blocks_mode
 
@@ -325,7 +324,6 @@ val set_subtab : keeper:string -> context_subtab -> t -> t
 val cycle_prompt_blocks_mode : keeper:string -> t -> t
 val set_prompt_blocks_mode : keeper:string -> prompt_blocks_mode -> t -> t
 val cycle_compare_turn : keeper:string -> t -> t
-val set_compare_turn_ref : keeper:string -> string option -> t -> t
 val step_turn : keeper:string -> delta:int -> t -> t
 val move_scroll : keeper:string -> ?max_scroll:int -> delta:int -> t -> t
 val move_part_selection : keeper:string -> delta:int -> t -> t

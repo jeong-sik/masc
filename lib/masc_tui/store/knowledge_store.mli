@@ -374,7 +374,6 @@ val set_keeper_memory_activity :
 val memory_diff_window_query : memory_diff_window -> string option
 val equal_memory_diff_window : memory_diff_window -> memory_diff_window -> bool
 val equal_memory_view_mode : memory_view_mode -> memory_view_mode -> bool
-val equal_memory_facts_sort : memory_facts_sort -> memory_facts_sort -> bool
 val equal_memory_diagram_kind :
   memory_diagram_kind -> memory_diagram_kind -> bool
 val equal_memory_diagram_mode :

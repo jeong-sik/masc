@@ -1715,15 +1715,6 @@ let equal_goal_phase_filter a b =
       _ ) ->
       false
 
-let all_goal_phase_filters =
-  [
-    Goal_filter_all;
-    Goal_filter_active;
-    Goal_filter_verifying;
-    Goal_filter_held;
-    Goal_filter_closed;
-  ]
-
 let set_goal_phase_filter goal_phase_filter t =
   {
     t with
@@ -2022,11 +2013,6 @@ let mark_verification_evidence_denied ~at ~reason t =
     verification_evidence = Observed.failed ~reason ~retryable:false ~at;
     verification_evidence_auth_denied = true;
   }
-
-let verification_evidence_for ~verification_id t =
-  match Observed.to_option t.verification_evidence with
-  | Some (vid, bundle) when String.equal vid verification_id -> Some bundle
-  | Some _ | None -> None
 
 let apply_verification_summary ~observed_at summary t =
   {

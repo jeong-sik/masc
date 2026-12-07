@@ -193,7 +193,6 @@ val equal_move_dir : move_dir -> move_dir -> bool
 val equal_cycle_dir : cycle_dir -> cycle_dir -> bool
 val equal_action : action -> action -> bool
 val equal_scope : scope -> scope -> bool
-val equal_tier : tier -> tier -> bool
 val equal_help_category : help_category -> help_category -> bool
 
 val all_scopes : scope list

@@ -62,7 +62,7 @@ let grant_of_json = function
        let* visibilities =
          map_result
            (fun name ->
-              match Board_core_classify.visibility_of_string name with
+              match Masc_board_handlers.Board_core_classify.visibility_of_string name with
               | Some visibility -> Ok visibility
               | None -> Error ("visibilities has no value " ^ name))
            names
@@ -167,7 +167,7 @@ let board_records ~visibilities =
           [ "kind", `String "post"; "id", `String id
           ; "author", `String (Board.Agent_id.to_string post.author)
           ; "created_at", `Float post.created_at; "updated_at", `Float post.updated_at
-          ; "visibility", `String (Board_core_classify.visibility_to_string post.visibility)
+          ; "visibility", `String (Masc_board_handlers.Board_core_classify.visibility_to_string post.visibility)
           ; "title", `String post.title; "body", `String post.body ] )
     in
     let comment_record (comment : Board.comment) =

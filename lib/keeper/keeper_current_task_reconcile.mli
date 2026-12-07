@@ -11,13 +11,6 @@ type owned_active_tasks_snapshot =
   ; backlog_version : int
   }
 
-(** Return every Claimed/InProgress backlog task owned by [meta]'s agent
-    binding. *)
-val owned_active_tasks_for_meta :
-  config:Workspace.config ->
-  meta:Keeper_meta_contract.keeper_meta ->
-  (owned_active_task list, string) result
-
 (** Strict ownership, task records, and the backlog CAS version captured by the
     same read. The complete task snapshot lets lifecycle transactions reconcile
     their own durable receipts without racing a second backlog read. *)
@@ -38,12 +31,6 @@ val owned_active_task_id_result_for_meta :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   (Keeper_id.Task_id.t option, string) result
-
-(** Persist [meta.current_task_id] after comparing it with backlog ownership. *)
-val sync_current_task_id_from_backlog :
-  config:Workspace.config ->
-  Keeper_meta_contract.keeper_meta ->
-  Keeper_meta_contract.keeper_meta
 
 (** Best-effort reconciliation for callers that only know an agent name.
     No-ops for non-keeper agents. *)

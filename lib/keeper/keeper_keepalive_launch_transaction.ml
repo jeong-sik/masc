@@ -104,7 +104,7 @@ let run
            | Error error -> Error (Registration_failed error)
            | Ok reg ->
              (try Ok (launch intake_token token reg) with
-              | exn -> (* cancel-guard-ok: PROVISIONAL, delete with #37372. This arm dispatches on the exception below and re-throws Cancelled there, after the rollback has run under Eio.Cancel.protect. *)
+              | exn -> (* Dispatches below and re-throws Cancelled after rollback under Eio.Cancel.protect. *)
                 let exception_detail = Printexc.to_string exn in
                 let rollback_error =
                   Eio.Cancel.protect (fun () ->

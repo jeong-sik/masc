@@ -81,15 +81,6 @@ SYSTEM INSTRUCTIONS:
 ### antigravity.current_goal_label
 CURRENT GOAL:
 
-### antigravity.workspace_shared (vars: host_workspace, keeper_workspace)
-Antigravity native tools use the host workspace {{host_workspace}}, the same files mounted at {{keeper_workspace}} for MASC tools. Native commands run in the official client's host sandbox, not inside the Keeper container.
-
-### antigravity.workspace_private
-Antigravity native tools use a separate private host workspace. They cannot access the Keeper's endpoint-owned working tree. Use MASC tools for that tree; native commands run in the official client's host sandbox.
-
-### antigravity.additional_directories_label
-Explicit operator-granted additional native directories:
-
 ### context.direct_input_source (vars: source_json)
 ### Admitted Request Source
 {{source_json}}

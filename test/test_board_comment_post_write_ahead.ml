@@ -85,7 +85,7 @@ let create_post_exn ~author ~content =
   | Ok post -> post
   | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
 
-let noop_observer : Board_metrics_hooks.observer =
+let noop_observer : Masc_board_handlers.Board_metrics_hooks.observer =
   { observe_persist_lock_acquire_sec = (fun _ -> ())
   ; observe_persist_lock_held_sec = (fun _ -> ())
   ; inc_dispatch_flusher_start_outcome = (fun () -> ())
@@ -94,8 +94,8 @@ let noop_observer : Board_metrics_hooks.observer =
 let with_observer observer f =
   Eio.Switch.run (fun sw ->
     Eio.Switch.on_release sw (fun () ->
-      Board_metrics_hooks.set_observer noop_observer);
-    Board_metrics_hooks.set_observer observer;
+      Masc_board_handlers.Board_metrics_hooks.set_observer noop_observer);
+    Masc_board_handlers.Board_metrics_hooks.set_observer observer;
     f ())
 
 let check_effect label expected failure =
@@ -593,15 +593,15 @@ let test_creation_commits_before_releasing_persistence () =
      would not. *)
   let expected = ref [ 0; 0; 0 ] in
   let violations = ref [] in
-  let noop : Board_metrics_hooks.observer =
+  let noop : Masc_board_handlers.Board_metrics_hooks.observer =
     { observe_persist_lock_acquire_sec = (fun _ -> ())
     ; observe_persist_lock_held_sec = (fun _ -> ())
     ; inc_dispatch_flusher_start_outcome = (fun () -> ())
     }
   in
   Eio.Switch.run (fun sw ->
-    Eio.Switch.on_release sw (fun () -> Board_metrics_hooks.set_observer noop);
-    Board_metrics_hooks.set_observer
+    Eio.Switch.on_release sw (fun () -> Masc_board_handlers.Board_metrics_hooks.set_observer noop);
+    Masc_board_handlers.Board_metrics_hooks.set_observer
       { noop with observe_persist_lock_held_sec = (fun _ ->
           (* This existing observer runs as soon as a persistence critical
              section is released, before the call that owned it continues.

@@ -1541,11 +1541,6 @@ let legacy_stderr ~level ?module_name message =
 let legacy_traceln ~level ?module_name message =
   emit_legacy_raw ~level ?module_name ~source:Legacy_traceln message
 
-let client_tool_host_error ?(module_name = "ToolHost") ?(details = `Null) message =
-  Console_sink.write message;
-  Ring.push ~level:Error ~source:Client_tool_host
-    ~module_name ~message ~details ()
-
 module type LOGGER = sig
   val emit :
     level ->

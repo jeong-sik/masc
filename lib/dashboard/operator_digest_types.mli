@@ -9,9 +9,6 @@ type operator_severity = Sev_critical | Sev_bad | Sev_warn | Sev_info
 
 val operator_severity_to_string : operator_severity -> string
 
-val operator_severity_of_failure_envelope :
-  Failure_envelope.severity -> operator_severity
-
 (** {1 Attention item} *)
 
 type attention_item = {

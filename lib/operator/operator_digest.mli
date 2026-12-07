@@ -1,8 +1,6 @@
 type operator_severity = Sev_critical | Sev_bad | Sev_warn | Sev_info
 
 val operator_severity_to_string : operator_severity -> string
-val operator_severity_of_failure_envelope :
-  Failure_envelope.severity -> operator_severity
 
 type attention_item = {
   kind : string;
@@ -52,14 +50,9 @@ val summary_of_recommendations : actor:string -> recommended_action list -> Yojs
 
 val build_workspace_attention_observation :
   now:float -> Workspace.config -> attention_item list * float option
-(** Current workspace attention and the earliest selected tool-host or pending
-    confirmation deadline from the same reads. Snapshot summary assembly uses
-    this observation without rereading the underlying inputs. *)
-
-val tool_host_ring_change_affects_attention : Log.Ring.entry_change -> bool
-(** Non-I/O classifier for this projection's actual bounded module window.
-    A new ToolHost row changes its selection even without a failure envelope;
-    overwriting an older unselected ToolHost row does not. *)
+(** Current workspace attention and the earliest pending confirmation deadline
+    from the same reads. Snapshot summary assembly uses this observation
+    without rereading the underlying inputs. *)
 
 val normalize_digest_target_type :
   string option -> (string, string) result
@@ -71,9 +64,8 @@ val observe :
   ?include_workers:bool ->
   'a Operator_pending_confirm.context ->
   (Dashboard_projection_cache.digest_observation, string) result
-(** Read current store/ring inputs once and retain their policy deadlines:
-    the selected tool-host attention window and active judgment expiry.
-    No actor projection TTL is consulted here. *)
+(** Read current store/ring inputs once and retain their policy deadlines
+    (active judgment expiry). No actor projection TTL is consulted here. *)
 
 val digest_json :
   ?actor:string ->
@@ -82,9 +74,3 @@ val digest_json :
   ?include_workers:bool ->
   'a Operator_pending_confirm.context ->
   (Yojson.Safe.t, string) result
-
-module For_testing : sig
-  val tool_host_attention_observation :
-    now:float -> Log.Ring.entry list -> attention_item list * float option
-  (** The actual selected ring rows, de-duplication and strict age policy. *)
-end

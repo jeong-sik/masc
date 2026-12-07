@@ -35,23 +35,10 @@ type workspace_snapshot = Dashboard_labels.workspace_snapshot = {
   locks : int;
 }
 
-(** {1 Tool Arguments} *)
-
-val compact_argument : string
-(** The one argument the tool takes: a boolean, [true] for {!Compact}. *)
-
-val default_view : view
-(** The view a call gets when it leaves {!compact_argument} out. *)
-
-val compact_of_view : view -> bool
-(** The {!compact_argument} value that asks for a view. *)
-
 (** {1 Formatting} *)
 
 val format_section : section -> string
 val parse_iso_timestamp : string -> float option
-val truncate_path : string -> string
-val truncate_message : string -> string
 
 (** {1 Section Builders} *)
 

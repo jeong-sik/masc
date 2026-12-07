@@ -472,25 +472,6 @@ val comment_intake : Board.post -> Board.comment_intake
 
 val list_comments : reader:Board_access.reader -> ?limit:int -> unit -> Board.comment list
 
-type attachment_listing =
-  | On_post of Board.post
-  | On_comment of Board.post * Board.comment
-
-val find_attachment_listing :
-  reader:Board_access.reader ->
-  choose:(Board.post -> bool) ->
-  attachment_id:string ->
-  (attachment_listing option, Board.board_read_error) Result.t
-(** A post that [reader] can read, that [choose] accepts and that lists
-    [attachment_id] in its [attachment_ids], or else a comment on such a post
-    that lists it. A listing that is found is returned, also from a source that
-    did not load whole. [Ok None] only when the posts and comments sources are
-    both complete: with nothing found and one of them incomplete the answer is
-    [Error (Read_source_unavailable _)], since a row that did not load could
-    list it. The persistence lock and then the state lock are taken once each,
-    and the search stops at the first listing found; nothing is sorted.
-    [choose] runs under both locks and must not call the Board. *)
-
 (** {1 Votes} *)
 
 val current_vote_for_post : reader:Board_access.reader ->
@@ -678,8 +659,6 @@ val get_comment_parent_for_evidence_unchecked :
   comment_id:string -> (Board.post, Board.board_error) Result.t
 (** Internal projection lookup. Resolves the actual comment parent and applies
     the primary posts-source gate before returning it. *)
-
-val list_posts_by_run_origin_unchecked : unit -> Board.post list
 
 val find_post_by_run_id_unchecked : run_id:string -> Board.post option
 

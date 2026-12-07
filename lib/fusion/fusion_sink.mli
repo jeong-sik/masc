@@ -92,17 +92,6 @@ val emit
     recipient를 durable 커밋하고, 실패하면 [Error]를 반환해 obligation을 유지한다.
     커밋 성공 후의 wake hint 실패는 로깅만 한다(키퍼가 durable stimulus를 다음 턴에
     replay). [Eio.Cancel.Cancelled]는 항상 재전파. *)
-val wake_keeper_on_fusion_completion :
-     base_dir:string
-  -> keeper:string
-  -> run_id:string
-  -> channel:Keeper_continuation_channel.t
-  -> terminal:Keeper_event_queue.fusion_terminal
-  -> board_post_id:string
-  -> (unit, string) result
-(** [terminal] 은 키퍼가 받는 typed 종결이다. 이전 시그니처는 [~ok:bool] 이라
-    성공/실패 둘로만 접혔고, 그래서 [Keeper_event_queue.Fusion_cancelled] 는 코덱과
-    렌더러를 갖추고도 생산자가 없었다. *)
 
 (** 종결 실패의 사유. wake 가 보낼 terminal 이 여기에 달려 있으므로 문자열 code 가
     아니라 닫힌 합으로 전달한다: 취소는 실패가 아니라 취소로 도착해야 키퍼가 재시도

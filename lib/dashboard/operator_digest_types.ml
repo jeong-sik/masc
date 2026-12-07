@@ -8,13 +8,6 @@ let operator_severity_to_string = function
   | Sev_warn -> "warn"
   | Sev_info -> "info"
 
-let operator_severity_of_failure_envelope
-    (sev : Failure_envelope.severity) : operator_severity =
-  match sev with
-  | Failure_envelope.Critical -> Sev_critical
-  | Failure_envelope.Bad -> Sev_bad
-  | Failure_envelope.Warn -> Sev_warn
-
 type attention_item = {
   kind : string;
   severity : operator_severity;

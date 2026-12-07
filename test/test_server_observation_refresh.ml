@@ -78,7 +78,6 @@ let test_exact_dependency_matrix () =
     ; Input.Agent_core {keeper = Some "piano"; change = Input.Tool_called}
     ; Input.Telemetry_gap {source = Some Telemetry_unified_source.Goal_event; keeper = None}
     ; Input.Operator_judgment Operator_judgment.Command_namespace
-    ; Input.Tool_host_attention
     ; Input.Board_attention {keeper = "piano"; source = Keeper_board_attention_change.Candidate}
     ; Input.Board ]
 ;;
@@ -104,8 +103,7 @@ let test_transport_health_dependency_matrix () =
     ; Input.Dataset Workspace_dataset_event.Runtime_metrics
     ; Input.Dataset (Workspace_dataset_event.Dashboard_observation {topic = `Telemetry; scope = `Workspace})
     ; Input.Execution_invalidated
-    ; Input.Operator_judgment Operator_judgment.Command_namespace
-    ; Input.Tool_host_attention ]
+    ; Input.Operator_judgment Operator_judgment.Command_namespace ]
 ;;
 
 let test_execution_dependency_matrix () =
@@ -124,8 +122,7 @@ let test_execution_dependency_matrix () =
     ; Input.Dataset (Workspace_dataset_event.Dashboard_observation {topic = `Telemetry; scope = `Workspace})
     ; Input.Agent_core {keeper = Some "piano"; change = Input.Tool_called}
     ; Input.Telemetry_sample
-    ; Input.Operator_judgment Operator_judgment.Command_namespace
-    ; Input.Tool_host_attention ]
+    ; Input.Operator_judgment Operator_judgment.Command_namespace ]
 ;;
 
 let test_execution_owner_rejects_a_retired_request () =
@@ -175,7 +172,7 @@ let test_execution_owner_rejects_a_retired_request () =
 let test_digest_dependency_matrix () =
   let affects = Refresh.affects Refresh.Operator_digest in
   List.iter (fun input -> check bool "actual Digest input is admitted" true (affects input))
-    [Input.Operator_judgment Operator_judgment.Command_namespace; Input.Tool_host_attention;
+    [Input.Operator_judgment Operator_judgment.Command_namespace;
      Input.Keeper {keeper = "piano"; change = Input.Event_queue};
      Input.Store Input.Pending_confirms; Input.Execution_invalidated];
   List.iter (fun input -> check bool "unread source or own output does not scan Digest" false (affects input))
@@ -197,7 +194,7 @@ let test_snapshot_dependency_matrix () =
      Input.Keeper {keeper = "piano"; change = Input.Turn}];
   List.iter (fun input -> check bool "unread preview/output cannot scan Snapshot" false (affects input))
     [Input.Keeper {keeper = "piano"; change = Input.Turn_preview}; Input.Board;
-     Input.Operator_judgment Operator_judgment.Intervene; Input.Tool_host_attention;
+     Input.Operator_judgment Operator_judgment.Intervene;
      Input.Dataset (Workspace_dataset_event.Dashboard_observation {topic = `Telemetry; scope = `Workspace})]
 ;;
 
@@ -613,7 +610,7 @@ let test_actual_judgment_and_tool_host_inputs_preserve_writer_outcomes () =
       Input.subscribe ~sw ~base_path:other_base (fun input -> other := input :: !other);
       let bad_judgment = Operator_judgment.subscribe_written (fun _ -> raise Exit) in
       let bad_log = Log.Ring.subscribe_published (fun change ->
-        if String.equal change.entry.module_name Failure_envelope.tool_host_log_module_name then raise Exit) in
+        if String.equal change.entry.module_name "FailingRingObserver" then raise Exit) in
       Eio.Switch.on_release sw (fun () -> bad_judgment (); bad_log ());
       let failed_judgments = Operator_judgment.failed_write_notifications ()
       and failed_logs = Log.Ring.failed_publication_notifications () in
@@ -643,18 +640,14 @@ let test_actual_judgment_and_tool_host_inputs_preserve_writer_outcomes () =
       Log.legacy_stderr ~level:Log.Info ~module_name:"UnrelatedLog" "unrelated source";
       check int "unrelated process logging is not a source input" own_count (List.length !own);
       Log.legacy_stderr ~level:Log.Error
-        ~module_name:Failure_envelope.tool_host_log_module_name "original process selection source";
-      check bool "ToolHost ring selection is an actual process input" true
-        (List.mem Input.Tool_host_attention !own && List.mem Input.Tool_host_attention !other);
+        ~module_name:"FailingRingObserver" "original process selection source";
       check int "judgment observer failures are counted without changing either append"
         (failed_judgments + 2) (Operator_judgment.failed_write_notifications ());
       check int "ring observer failure is counted without changing the log operation"
         (failed_logs + 1) (Log.Ring.failed_publication_notifications ()));
     let count = List.length !own in
     ignore (write config Operator_judgment.Command_namespace);
-    Log.legacy_stderr ~level:Log.Error
-      ~module_name:Failure_envelope.tool_host_log_module_name "after subscriber release";
-    check int "normal release removes both actual source subscriptions" count (List.length !own))
+    check int "normal release removes actual source subscriptions" count (List.length !own))
 ;;
 
 let test_async_tool_commit_keeps_its_store_owner () =

@@ -151,9 +151,6 @@ let keeper_paste_delivery_correction_unreadable =
 
 let runtime_verification_challenge = "runtime_verification.challenge"
 let keeper_fleet_diagnose = "keeper.fleet.diagnose"
-let keeper_antigravity_workspace_shared = "keeper.antigravity.workspace_shared"
-let keeper_antigravity_workspace_private = "keeper.antigravity.workspace_private"
-let keeper_antigravity_additional_directories_label = "keeper.antigravity.additional_directories_label"
 let keeper_context_direct_input_source = "keeper.context.direct_input_source"
 let keeper_context_reply_delivery = "keeper.context.reply_delivery"
 let keeper_context_wake_reply_delivery_operator_view =

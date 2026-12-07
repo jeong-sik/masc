@@ -914,16 +914,16 @@ let test_board_post_route_preserves_publication_evidence () =
         ; "body", `String title
         ; "author", `String "forged-publication-author" ])) ()
   in
-  let noop : Masc.Board_metrics_hooks.observer =
+  let noop : Masc_board_handlers.Board_metrics_hooks.observer =
     { observe_persist_lock_acquire_sec = (fun _ -> ())
     ; observe_persist_lock_held_sec = (fun _ -> ())
     ; inc_dispatch_flusher_start_outcome = (fun () -> ()) }
   in
   let calls = ref 0 in
   let status, failed =
-    Fun.protect ~finally:(fun () -> Masc.Board_metrics_hooks.set_observer noop)
+    Fun.protect ~finally:(fun () -> Masc_board_handlers.Board_metrics_hooks.set_observer noop)
       (fun () ->
-        Masc.Board_metrics_hooks.set_observer
+        Masc_board_handlers.Board_metrics_hooks.set_observer
           { noop with observe_persist_lock_held_sec = (fun _ ->
               incr calls;
               if !calls = 1 then failwith "HTTP held observer failed") };

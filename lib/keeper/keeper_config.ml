@@ -8,13 +8,6 @@ include Keeper_config_rp_helpers
     intent explicit and satisfies sw-dev §"Magic Number 금지". *)
 let two_days_seconds_int = Masc_time_constants.day_int * 2
 
-(** One-day upper bound expressed in seconds for goal observation windows. *)
-(* runtime→Runtime 숙청: per-phase runtime name 구분 제거. runtime 세계의
-   phase_recovery / phase_buffer / tool_action / routing 은 서로 다른 route
-   였으나, Runtime 모델에서는 모든 phase 가 동일한 default Runtime 을 쓴다 —
-   넷 다 default_runtime_id () 으로 수렴하는 죽은 구분이었다. 단일 함수로
-   collapse 하고, eager 모듈-레벨 baking(module-init 시점 미초기화 싱글톤 읽기)
-   도 함께 제거한다. *)
 let default_runtime_id () = Runtime.get_default_runtime_id ()
 
 let validate_max_context_override_value value =

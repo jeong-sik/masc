@@ -56,10 +56,6 @@ let view_of_compact = function
   | true -> Compact
   | false -> Full
 
-let compact_of_view = function
-  | Compact -> true
-  | Full -> false
-
 type argument_error =
   | Arguments_not_an_object
   | Undeclared_arguments of string list
@@ -133,13 +129,6 @@ let format_librarian_status ~config_state ~failures_since_start =
     config_label
     failures_since_start
 ;;
-
-let truncate_path (path : string) : string =
-  let limit = max_path_length () in
-  if String.length path > limit then
-    let suffix_len = limit - 3 in
-    "..." ^ String_util.utf8_suffix ~max_bytes:suffix_len path
-  else path
 
 let truncate_message (msg : string) : string =
   let limit = max_message_length () in

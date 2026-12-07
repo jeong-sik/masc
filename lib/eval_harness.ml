@@ -7,8 +7,6 @@
     Architecture:
     - Scenario: goal + setup + expected outcomes + graders
     - Grader: deterministic (exact/contains/regex) or MODEL-based
-    - Tool expectations: [check_tool_expectations_with_evidence] is defined
-      and nothing calls it; the runs come from the caller
     - Metrics: pass@k, mean score, consistency
 
     @since 2.73.0 *)
@@ -75,10 +73,7 @@ type grader_result = {
   score : float;           (** 0.0-1.0 *)
   weight : float;
   passed : bool;
-      (** The grader's own predicate, not a cut on [score]:
-          [check_tool_expectations_with_evidence] sets it from
-          [required_ok && max_ok]. [score] is derived from it (1.0 / 0.0),
-          not the other way round. *)
+      (** The grader's own predicate, not a cut on [score]. *)
   detail : string;         (** Why this score was given *)
 }
 
@@ -123,51 +118,6 @@ type eval_suite_result = {
   total_cost_usd : float option;
   total_runs : int;
 }
-
-(* ================================================================ *)
-(* Deterministic grading                                             *)
-(* ================================================================ *)
-
-(** Check tool expectations against actual tool calls made. *)
-let check_tool_expectations_with_evidence
-    (expectations : tool_expectation list)
-    (actual_calls : Eval_tool_selector.call list)
-    : grader_result list =
-  List.map (fun (exp : tool_expectation) ->
-    let selector_label = Eval_tool_selector.label exp.selector in
-    let call_count =
-      List_util.count_if
-        (fun call -> Eval_tool_selector.matches exp.selector call)
-        actual_calls
-    in
-    let required_ok = if exp.required then call_count > 0 else true in
-    let max_ok = match exp.max_calls with
-      | None -> true
-      | Some max -> call_count <= max
-    in
-    let passed = required_ok && max_ok in
-    let detail =
-      if not required_ok then
-        Printf.sprintf "required tool selector '%s' was not called" selector_label
-      else (
-        match exp.max_calls with
-        | Some max when call_count > max ->
-          Printf.sprintf
-            "tool selector '%s' called %d times (max: %d)"
-            selector_label
-            call_count
-            max
-        | _ ->
-        Printf.sprintf "tool selector '%s' called %d times — OK"
-          selector_label call_count)
-    in
-    { grader_desc = Printf.sprintf "tool_expectation: %s" selector_label;
-      score = if passed then 1.0 else 0.0;
-      weight = 0.5;  (* tool expectations are secondary to content graders *)
-      passed;
-      detail;
-    }
-  ) expectations
 
 (* ================================================================ *)
 (* Score computation                                                 *)

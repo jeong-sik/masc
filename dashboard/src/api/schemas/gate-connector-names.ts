@@ -24,7 +24,6 @@ const ConnectorNamesSchema = Schema.Struct({
 })
 
 export type GateConnectorNameMapping = Schema.Schema.Type<typeof NameMappingSchema>
-export type GateConnectorNames = Schema.Schema.Type<typeof ConnectorNamesSchema>
 
 /** Throws a `ParseError` that names the field that drifted. */
 export const parseGateConnectorNamesResponse = Schema.decodeUnknownSync(ConnectorNamesSchema)

@@ -738,7 +738,7 @@ describe('get bootstrap warm-up mapping', () => {
   })
 
   // The server answers /api/v1/dashboard/* warm-up reads with
-  // {"status":"initializing"} (server_auth.ml not_initialized_response), not
+  // {"status":"initializing"}, not
   // {"error":"not initialized"}. Until 2026-08-22 that envelope flowed into
   // the execution store as an empty fleet.
   it('maps the dashboard status:initializing envelope to the execution initializing payload', async () => {

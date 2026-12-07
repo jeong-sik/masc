@@ -68,9 +68,7 @@ const OverrideAppliedSchema = Schema.Struct({
 })
 
 export type PromptSource = Schema.Schema.Type<typeof PromptSourceSchema>
-export type OperatorSurface = Schema.Schema.Type<typeof OperatorSurfaceSchema>
 export type PromptEntry = Schema.Schema.Type<typeof PromptEntrySchema>
-export type HeldBackOverride = Schema.Schema.Type<typeof HeldBackOverrideSchema>
 export type PromptCatalog = Schema.Schema.Type<typeof PromptCatalogSchema>
 export type CuratorRefresh = Schema.Schema.Type<typeof CuratorRefreshSchema>
 export type OverrideApplied = Schema.Schema.Type<typeof OverrideAppliedSchema>

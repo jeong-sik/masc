@@ -602,8 +602,6 @@ export const ALL_EFFECT_NAMES = [
   'use_tool',
 ] as const
 
-export type EffectName = (typeof ALL_EFFECT_NAMES)[number]
-
 const PERMISSION_ORDER: ReadonlyMap<string, number> = new Map(
   ALL_PERMISSION_NAMES.map((name, index) => [name, index]),
 )

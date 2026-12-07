@@ -94,16 +94,6 @@ export function asStringArray(v: unknown): string[] {
   return v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
 }
 
-// ── Formatting Helpers (Zero vs Absent Honesty) ───────────────────────────
-
-export function formatCompactCount(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return '없음'
-  const abs = Math.abs(n)
-  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (abs >= 10_000) return `${(n / 1_000).toFixed(1)}k`
-  return String(Math.trunc(n))
-}
-
 // ── Workspace Precondition & MCP Tool Helper (Core Transport Only) ────────
 
 function extractRuntimeInstanceId(health: Record<string, unknown>): string | null {

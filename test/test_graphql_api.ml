@@ -215,6 +215,14 @@ let test_enum_exhaustiveness () =
       , [ "APPROVE"; "REJECT" ] )
     ; ( "McpClientSource"
       , [ "AGENT_RECORD"; "WORKSPACE_STATE"; "KEEPER_REGISTRY" ] )
+    ; ( "PatchbayMemberStatus"
+      , [ "IDLE"; "BUSY" ] )
+    ; ( "PatchbayUnresolvedStatus"
+      , [ "MISSING_GROUP"; "INVALID_REFERENCE"; "UNREADABLE_GROUP" ] )
+    ; ( "PatchbayUtilityKind"
+      , [ "JOIN"; "GATE"; "SWITCH" ] )
+    ; ( "PatchbayWakeMode"
+      , [ "NOW"; "AT_TICK"; "CARRY" ] )
     ; ( "RuntimeStorePartialReason"
       , [ "DEPTH_LIMIT"; "ENTRY_LIMIT"; "SCAN_READ_FAILED" ] )
     ; ( "RuntimeStoreUnavailableReason"
@@ -3133,6 +3141,624 @@ let test_entity_edge_resolution_budget_caps_cyclic_expansion () =
   Alcotest.(check bool) "cyclic Goal.tasksConnection trips entity edge budget"
     true (has_budget_error cyclic_conn_resp)
 
+(* Explicit Yojson.Safe.t readers for Patchbay tests (avoid open Yojson.Safe.Util). *)
+let gql_member key = function
+  | `Assoc fields ->
+      (match List.assoc_opt key fields with Some v -> v | None -> `Null)
+  | other ->
+      Alcotest.failf "expected JSON object for key %S, got %s" key
+        (Yojson.Safe.to_string other)
+
+let gql_string = function
+  | `String s -> s
+  | other ->
+      Alcotest.failf "expected JSON string, got %s"
+        (Yojson.Safe.to_string other)
+
+let gql_string_opt = function
+  | `Null -> None
+  | `String s -> Some s
+  | other ->
+      Alcotest.failf "expected JSON string or null, got %s"
+        (Yojson.Safe.to_string other)
+
+let gql_int = function
+  | `Int n -> n
+  | other ->
+      Alcotest.failf "expected JSON int, got %s" (Yojson.Safe.to_string other)
+
+let gql_bool = function
+  | `Bool b -> b
+  | other ->
+      Alcotest.failf "expected JSON bool, got %s" (Yojson.Safe.to_string other)
+
+let gql_list = function
+  | `List items -> items
+  | other ->
+      Alcotest.failf "expected JSON list, got %s" (Yojson.Safe.to_string other)
+
+let make_admin_caller ~narrowing () : Auth_gate.authenticated =
+  { (make_worker_caller ~narrowing ()) with Auth_gate.role = Masc_domain.Admin }
+
+(* 14. Query.patchbay snapshot: groups, refused files, unresolved keepers,
+       patches, availableTools, goalThroughput, and patchbay-state.json errors. *)
+let test_patchbay_query_and_state_error () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let groups_dir = Filename.concat config_root "groups" in
+  let patches_dir = Filename.concat config_root "patches" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let query =
+    {|{
+        patchbay {
+          stateError
+          groups {
+            id name description instructions goals inboxDepth
+            members { name status }
+            inboxItems { itemId eventId source subjectKey fact wake excludeActor cableId }
+          }
+          refusedGroups { idOrFile reason detail }
+          unresolvedKeepers { keeperName rawGroup status detail }
+          patches {
+            id name description enabled operatorAuthority toml
+            utilities {
+              id kind slots gate
+              branches { branch whenFilter }
+              joinProgress { subjectKey arrived total arrivedSlots }
+            }
+            cables { id fromJack toJack wake whenFilter excludeActor gate lastDigest }
+            inserts { id targetScope point handlerAddon gate }
+          }
+          refusedPatches { idOrFile reason detail }
+          availableTools { toolName category outPorts }
+          availableAddons { runId installationId enabled title outputs actions inPorts outPorts }
+          goalThroughput {
+            activeGoalCount patchedGroupCount idleVoiceCount busyVoiceCount
+            queuedInboxCount stalledDigestCount activeCableCount linkedGoalIds
+          }
+        }
+      }|}
+  in
+  let empty_snap =
+    exec_ok ~config ~allow_mutations:false query
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  Alcotest.(check (option string))
+    "absent patchbay-state.json yields null stateError" None
+    (gql_string_opt (gql_member "stateError" empty_snap));
+  Alcotest.(check int)
+    "empty groups" 0 (List.length (gql_list (gql_member "groups" empty_snap)));
+  Alcotest.(check int)
+    "empty patches" 0 (List.length (gql_list (gql_member "patches" empty_snap)));
+  let tools = gql_list (gql_member "availableTools" empty_snap) in
+  Alcotest.(check bool)
+    "availableTools populated from live registry" true (List.length tools > 0);
+  Alcotest.(check bool)
+    "availableTools includes masc_transition with succeeded port" true
+    (List.exists
+       (fun row ->
+         String.equal (gql_string (gql_member "toolName" row)) "masc_transition"
+         && List.mem "tool:masc_transition.out.succeeded"
+              (List.map gql_string (gql_list (gql_member "outPorts" row))))
+       tools);
+  (* Populate groups, keepers, patches, and a corrupt patchbay-state.json. *)
+  mkdir_p groups_dir;
+  mkdir_p patches_dir;
+  mkdir_p keepers_dir;
+  write_raw (Filename.concat groups_dir "reviewers.toml")
+    "[group]\nname = \"Reviewers\"\ndescription = \"Code review voices\"\n\
+     instructions = \"Review diffs\"\ngoals = [\"goal-alpha\"]\n";
+  write_raw (Filename.concat groups_dir "broken.toml") "[group\n";
+  write_raw (Filename.concat groups_dir "Bad_Name.toml")
+    "[group]\nname = \"Bad\"\n";
+  write_raw (Filename.concat keepers_dir "k-rev.toml")
+    "[keeper]\nname = \"k-rev\"\ngroup = \"reviewers\"\ninstructions = \"hi\"\n";
+  write_raw (Filename.concat keepers_dir "k-missing.toml")
+    "[keeper]\nname = \"k-missing\"\ngroup = \"ghost\"\ninstructions = \"hi\"\n";
+  write_raw (Filename.concat keepers_dir "k-invalid.toml")
+    "[keeper]\nname = \"k-invalid\"\ngroup = \"Not A Slug\"\ninstructions = \"hi\"\n";
+  write_raw (Filename.concat keepers_dir "k-unreadable.toml")
+    "[keeper]\nname = \"k-unreadable\"\ngroup = \"broken\"\ninstructions = \"hi\"\n";
+  write_raw (Filename.concat patches_dir "review-loop.toml")
+    "[patch]\nname = \"Review Loop\"\ndescription = \"Route tasks\"\n\
+     enabled = true\noperator_authority = false\n\n\
+     [[utilities]]\nid = \"j1\"\nkind = \"join\"\nslots = [\"build\", \"lint\"]\n\n\
+     [[cables]]\nid = \"c1\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"group:reviewers.in.dispatch_one\"\nwake = \"now\"\n\
+     when = \"goal:goal-alpha\"\nexclude_actor = true\n";
+  write_raw (Filename.concat patches_dir "bad-patch.toml")
+    "[patch]\nname = \"Bad\"\nunknown_key = true\n";
+  let state_path = Filename.concat config_root "patchbay-state.json" in
+  let valid_state_json =
+    {|{
+        "version": 1,
+        "next_seq": 3,
+        "join_arrivals": [
+          {
+            "patch_id": "review-loop",
+            "utility_id": "j1",
+            "subject_key": "task-1",
+            "arrivals": [
+              {
+                "slot": "build",
+                "envelope": {
+                  "event_id": "ev-1",
+                  "source": { "kind": "domain", "source": "tasks" },
+                  "subject_key": "task-1",
+                  "fact": { "kind": "task_submitted" },
+                  "refs": [
+                    { "kind": "task", "id": "task-1", "revision_digest": "r1" }
+                  ],
+                  "actor": "builder-a"
+                }
+              }
+            ]
+          }
+        ],
+        "sample_hold_digests": [
+          {
+            "patch_id": "review-loop",
+            "cable_id": "c1",
+            "subject_key": "task-1",
+            "digest": "task:6:task-1@2:r1"
+          }
+        ],
+        "turn_feedback_digests": [],
+        "group_rr_cursor": [],
+        "group_inboxes": [
+          {
+            "group_id": "reviewers",
+            "items": [
+              {
+                "item_id": "item-1",
+                "group_id": "reviewers",
+                "envelope": {
+                  "event_id": "ev-2",
+                  "source": { "kind": "tool", "name": "masc_transition" },
+                  "subject_key": "task-1",
+                  "fact": { "kind": "tool_succeeded", "tool_name": "masc_transition" },
+                  "refs": [],
+                  "actor": null
+                },
+                "wake": "now",
+                "exclude_actor": "builder-a",
+                "cable_id": "c1"
+              }
+            ]
+          }
+        ]
+      }|}
+  in
+  write_raw state_path valid_state_json;
+  let valid_snap =
+    exec_ok ~config ~allow_mutations:false query
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  Alcotest.(check (option string))
+    "valid patchbay-state.json yields null stateError" None
+    (gql_string_opt (gql_member "stateError" valid_snap));
+  let valid_rev = List.hd (gql_list (gql_member "groups" valid_snap)) in
+  Alcotest.(check int)
+    "group inboxDepth" 1 (gql_int (gql_member "inboxDepth" valid_rev));
+  let inbox_item = List.hd (gql_list (gql_member "inboxItems" valid_rev)) in
+  Alcotest.(check string)
+    "inbox item source preserves tool:" "tool:masc_transition"
+    (gql_string (gql_member "source" inbox_item));
+  Alcotest.(check string)
+    "inbox item fact encodes tool_succeeded" "tool_succeeded:masc_transition"
+    (gql_string (gql_member "fact" inbox_item));
+  let valid_patch = List.hd (gql_list (gql_member "patches" valid_snap)) in
+  let j_util = List.hd (gql_list (gql_member "utilities" valid_patch)) in
+  let jp = List.hd (gql_list (gql_member "joinProgress" j_util)) in
+  Alcotest.(check int) "join arrived" 1 (gql_int (gql_member "arrived" jp));
+  Alcotest.(check int) "join total" 2 (gql_int (gql_member "total" jp));
+  Alcotest.(check (list string))
+    "join arrivedSlots" [ "build" ]
+    (List.map gql_string (gql_list (gql_member "arrivedSlots" jp)));
+  let c1 = List.hd (gql_list (gql_member "cables" valid_patch)) in
+  Alcotest.(check (option string))
+    "cable lastDigest scoped by patch_id" (Some "task:6:task-1@2:r1")
+    (gql_string_opt (gql_member "lastDigest" c1));
+  let valid_tp = gql_member "goalThroughput" valid_snap in
+  Alcotest.(check int)
+    "queuedInboxCount" 1 (gql_int (gql_member "queuedInboxCount" valid_tp));
+  Alcotest.(check int)
+    "stalledDigestCount" 1 (gql_int (gql_member "stalledDigestCount" valid_tp));
+  (* Now corrupt patchbay-state.json and confirm stateError surfaces explicitly. *)
+  write_raw state_path "{not-valid-json";
+  let snap =
+    exec_ok ~config ~allow_mutations:false query
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  Alcotest.(check bool)
+    "corrupt patchbay-state.json surfaces stateError" true
+    (Option.is_some (gql_string_opt (gql_member "stateError" snap)));
+  let groups = gql_list (gql_member "groups" snap) in
+  Alcotest.(check int) "1 valid group" 1 (List.length groups);
+  let rev = List.hd groups in
+  Alcotest.(check string) "group id" "reviewers" (gql_string (gql_member "id" rev));
+  let members = gql_list (gql_member "members" rev) in
+  Alcotest.(check int) "1 reviewer member" 1 (List.length members);
+  Alcotest.(check string)
+    "member status IDLE" "IDLE"
+    (gql_string (gql_member "status" (List.hd members)));
+  Alcotest.(check int)
+    "2 refused groups (Bad_Name.toml + broken)" 2
+    (List.length (gql_list (gql_member "refusedGroups" snap)));
+  let unresolved =
+    gql_list (gql_member "unresolvedKeepers" snap)
+    |> List.map (fun u ->
+           ( gql_string (gql_member "keeperName" u)
+           , gql_string (gql_member "status" u) ))
+  in
+  Alcotest.(check (list (pair string string)))
+    "unresolved keepers closed enum statuses"
+    [ ("k-invalid", "INVALID_REFERENCE")
+    ; ("k-missing", "MISSING_GROUP")
+    ; ("k-unreadable", "UNREADABLE_GROUP")
+    ]
+    unresolved;
+  Alcotest.(check int)
+    "1 valid patch" 1 (List.length (gql_list (gql_member "patches" snap)));
+  Alcotest.(check int)
+    "1 refused patch" 1
+    (List.length (gql_list (gql_member "refusedPatches" snap)));
+  let tp = gql_member "goalThroughput" snap in
+  Alcotest.(check int) "patchedGroupCount" 1 (gql_int (gql_member "patchedGroupCount" tp));
+  Alcotest.(check int) "idleVoiceCount" 1 (gql_int (gql_member "idleVoiceCount" tp));
+  Alcotest.(check int) "busyVoiceCount" 0 (gql_int (gql_member "busyVoiceCount" tp));
+  Alcotest.(check int) "activeCableCount" 1 (gql_int (gql_member "activeCableCount" tp));
+  Alcotest.(check (list string))
+    "linkedGoalIds" [ "goal-alpha" ]
+    (List.map gql_string (gql_list (gql_member "linkedGoalIds" tp)))
+
+(* 15. Mutation.savePatch / deletePatch enforce strict TOML validation and
+       2-tier authority (Worker -> Keeper vs Admin -> Operator). *)
+let test_patchbay_save_and_delete_patch_authority () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let save_mut =
+    {|mutation SavePatch($id: String!, $toml: String!) {
+        savePatch(id: $id, toml: $toml) {
+          __typename
+          ... on SavePatchSuccess {
+            patch {
+              id name enabled operatorAuthority toml
+              cables { id fromJack toJack wake whenFilter excludeActor }
+              inserts { id targetScope point }
+            }
+          }
+          ... on PatchValidationFailure { reason }
+          ... on PatchAuthorityDenied { reason }
+        }
+      }|}
+  in
+  let delete_mut =
+    {|mutation DeletePatch($id: String!) {
+        deletePatch(id: $id) {
+          __typename
+          ... on DeletePatchSuccess { id }
+          ... on PatchNotFound { id }
+          ... on PatchAuthorityDenied { reason }
+          ... on PatchValidationFailure { reason }
+        }
+      }|}
+  in
+  let run_save ~caller ~id ~toml =
+    exec_ok ~config ~caller
+      ~variables_json:(`Assoc [ ("id", `String id); ("toml", `String toml) ])
+      save_mut
+    |> gql_member "data" |> gql_member "savePatch"
+  in
+  let run_delete ~caller ~id =
+    exec_ok ~config ~caller
+      ~variables_json:(`Assoc [ ("id", `String id) ])
+      delete_mut
+    |> gql_member "data" |> gql_member "deletePatch"
+  in
+  let normal_toml =
+    "[patch]\nname = \"Worker Wire\"\ndescription = \"\"\n\
+     enabled = true\noperator_authority = false\n\n\
+     [[cables]]\nid = \"c1\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+  in
+  let r_ok = run_save ~caller:worker ~id:"worker-wire" ~toml:normal_toml in
+  Alcotest.(check string)
+    "worker saves normal patch" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r_ok));
+  Alcotest.(check string)
+    "saved patch id" "worker-wire"
+    (gql_string (gql_member "id" (gql_member "patch" r_ok)));
+  let tool_addon_toml =
+    "[patch]\nname = \"Tool Addon Wire\"\ndescription = \"6-module wiring\"\n\
+     enabled = true\noperator_authority = false\n\n\
+     [[cables]]\nid = \"c-refresh\"\n\
+     from = \"tool:masc_transition.out.succeeded\"\n\
+     to = \"addon:run1/wkbl.in.refresh\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-act\"\n\
+     from = \"group:reviewers.out.task_submitted\"\n\
+     to = \"addon:run1/wkbl.in.act:publish_card\"\nwake = \"at_tick\"\n\
+     when = \"any\"\nexclude_actor = true\n\n\
+     [[cables]]\nid = \"c-done\"\n\
+     from = \"addon:run1/wkbl.out.action_completed:publish_card\"\n\
+     to = \"group:reviewers.in.dispatch_one\"\nwake = \"carry\"\n\
+     when = \"any\"\nexclude_actor = false\n"
+  in
+  let r_six =
+    run_save ~caller:worker ~id:"tool-addon-wire" ~toml:tool_addon_toml
+  in
+  Alcotest.(check string)
+    "worker saves 6-module tool/addon bidirectional patch" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r_six));
+  let tool_target_toml =
+    "[patch]\nname = \"Illegal Tool Target\"\noperator_authority = false\n\n\
+     [[cables]]\nid = \"c-bad\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"tool:masc_transition.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+  in
+  let r_tool_target =
+    run_save ~caller:admin ~id:"illegal-tool-target" ~toml:tool_target_toml
+  in
+  Alcotest.(check string)
+    "output-only tool target rejected" "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r_tool_target));
+  let bad_toml =
+    "[patch]\nname = \"Bad\"\nextra_unknown = 42\n"
+  in
+  let r_bad = run_save ~caller:worker ~id:"bad-wire" ~toml:bad_toml in
+  Alcotest.(check string)
+    "unknown key rejected" "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r_bad));
+  let op_only_toml =
+    "[patch]\nname = \"Op Flag Only\"\ndescription = \"\"\n\
+     enabled = true\noperator_authority = true\n"
+  in
+  let r_op_denied = run_save ~caller:worker ~id:"op-only" ~toml:op_only_toml in
+  Alcotest.(check string)
+    "worker blocked on operator_authority = true" "PatchAuthorityDenied"
+    (gql_string (gql_member "__typename" r_op_denied));
+  let protected_toml =
+    "[patch]\nname = \"Guard Insert\"\ndescription = \"Operator hook\"\n\
+     enabled = true\noperator_authority = true\n\n\
+     [[inserts]]\nid = \"ins1\"\nscope = \"all\"\npoint = \"before_turn\"\n\
+     addon = \"run1/guard:check_turn\"\ngate = \"approval_clear\"\n"
+  in
+  let r_denied = run_save ~caller:worker ~id:"guard-insert" ~toml:protected_toml in
+  Alcotest.(check string)
+    "worker blocked on operator_authority/inserts" "PatchAuthorityDenied"
+    (gql_string (gql_member "__typename" r_denied));
+  let inserts_no_flag =
+    "[patch]\nname = \"Bad Insert\"\noperator_authority = false\n\n\
+     [[inserts]]\nid = \"ins1\"\nscope = \"all\"\npoint = \"before_turn\"\n\
+     gate = \"approval_clear\"\n"
+  in
+  let r_no_flag = run_save ~caller:worker ~id:"bad-ins" ~toml:inserts_no_flag in
+  Alcotest.(check string)
+    "inserts without operator_authority fails validation"
+    "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r_no_flag));
+  let r_admin = run_save ~caller:admin ~id:"guard-insert" ~toml:protected_toml in
+  Alcotest.(check string)
+    "admin allowed on operator_authority/inserts" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r_admin));
+  Alcotest.(check bool)
+    "operatorAuthority is true" true
+    (gql_bool (gql_member "operatorAuthority" (gql_member "patch" r_admin)));
+  Alcotest.(check int)
+    "1 insert returned" 1
+    (List.length (gql_list (gql_member "inserts" (gql_member "patch" r_admin))));
+  let r_overwrite_denied =
+    run_save ~caller:worker ~id:"guard-insert" ~toml:normal_toml
+  in
+  Alcotest.(check string)
+    "worker blocked overwriting operator patch" "PatchAuthorityDenied"
+    (gql_string (gql_member "__typename" r_overwrite_denied));
+  let r_del_denied = run_delete ~caller:worker ~id:"guard-insert" in
+  Alcotest.(check string)
+    "worker blocked deleting operator patch" "PatchAuthorityDenied"
+    (gql_string (gql_member "__typename" r_del_denied));
+  let r_del_ok = run_delete ~caller:worker ~id:"worker-wire" in
+  Alcotest.(check string)
+    "worker deletes own normal patch" "DeletePatchSuccess"
+    (gql_string (gql_member "__typename" r_del_ok));
+  let r_del_missing = run_delete ~caller:worker ~id:"worker-wire" in
+  Alcotest.(check string)
+    "deleting absent patch returns PatchNotFound" "PatchNotFound"
+    (gql_string (gql_member "__typename" r_del_missing));
+  let r_del_invalid = run_delete ~caller:admin ~id:"../escape" in
+  Alcotest.(check string)
+    "invalid patch id rejected" "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r_del_invalid));
+  let r_admin_del = run_delete ~caller:admin ~id:"guard-insert" in
+  Alcotest.(check string)
+    "admin deletes operator patch" "DeletePatchSuccess"
+    (gql_string (gql_member "__typename" r_admin_del))
+
+(* 16. Mutation.saveKeeperGroup / deleteKeeperGroup require CanAdmin and
+       enforce GroupHasMembers reference protection. *)
+let test_patchbay_keeper_group_mutations () =
+  with_workspace @@ fun ~base_path ~config ->
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let save_group_mut =
+    {|mutation SaveGroup(
+        $id: String!,
+        $name: String!,
+        $description: String!,
+        $instructions: String!,
+        $goals: [String!]!
+      ) {
+        saveKeeperGroup(
+          id: $id,
+          name: $name,
+          description: $description,
+          instructions: $instructions,
+          goals: $goals
+        ) {
+          __typename
+          ... on SaveKeeperGroupSuccess {
+            group { id name description instructions goals inboxDepth }
+          }
+          ... on KeeperGroupValidationFailure { reason }
+        }
+      }|}
+  in
+  let delete_group_mut =
+    {|mutation DeleteGroup($id: String!) {
+        deleteKeeperGroup(id: $id) {
+          __typename
+          ... on DeleteKeeperGroupSuccess { id }
+          ... on GroupHasMembers { id members }
+          ... on KeeperGroupNotFound { id }
+          ... on KeeperGroupValidationFailure { reason }
+        }
+      }|}
+  in
+  let vars =
+    `Assoc
+      [ ("id", `String "builders")
+      ; ("name", `String "Builders")
+      ; ("description", `String "Feature builders")
+      ; ("instructions", `String "Ship cleanly")
+      ; ("goals", `List [ `String "goal-1"; `String "goal-2" ])
+      ]
+  in
+  let denied = exec_ok ~config ~caller:worker ~variables_json:vars save_group_mut in
+  Alcotest.(check bool)
+    "worker denied saveKeeperGroup (requires CanAdmin)" true
+    (List.length (gql_list (gql_member "errors" denied)) >= 1);
+  let saved =
+    exec_ok ~config ~caller:admin ~variables_json:vars save_group_mut
+    |> gql_member "data" |> gql_member "saveKeeperGroup"
+  in
+  Alcotest.(check string)
+    "admin saves group" "SaveKeeperGroupSuccess"
+    (gql_string (gql_member "__typename" saved));
+  let grp = gql_member "group" saved in
+  Alcotest.(check string) "group id" "builders" (gql_string (gql_member "id" grp));
+  Alcotest.(check (list string))
+    "group goals" [ "goal-1"; "goal-2" ]
+    (List.map gql_string (gql_list (gql_member "goals" grp)));
+  let bad_group =
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc
+          [ ("id", `String "builders")
+          ; ("name", `String "   ")
+          ; ("description", `String "")
+          ; ("instructions", `String "")
+          ; ("goals", `List [])
+          ])
+      save_group_mut
+    |> gql_member "data" |> gql_member "saveKeeperGroup"
+  in
+  Alcotest.(check string)
+    "blank group name fails validation" "KeeperGroupValidationFailure"
+    (gql_string (gql_member "__typename" bad_group));
+  (* Add referencing keeper to trigger GroupHasMembers. *)
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p keepers_dir;
+  let keeper_path = Filename.concat keepers_dir "builder-1.toml" in
+  write_raw keeper_path
+    "[keeper]\nname = \"builder-1\"\ngroup = \"builders\"\ninstructions = \"ok\"\n";
+  let conflict =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("id", `String "builders") ])
+      delete_group_mut
+    |> gql_member "data" |> gql_member "deleteKeeperGroup"
+  in
+  Alcotest.(check string)
+    "delete blocked by referencing keeper" "GroupHasMembers"
+    (gql_string (gql_member "__typename" conflict));
+  Alcotest.(check (list string))
+    "conflict members list" [ "builder-1" ]
+    (List.map gql_string (gql_list (gql_member "members" conflict)));
+  Unix.unlink keeper_path;
+  let deleted =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("id", `String "builders") ])
+      delete_group_mut
+    |> gql_member "data" |> gql_member "deleteKeeperGroup"
+  in
+  Alcotest.(check string)
+    "delete succeeds once unreferenced" "DeleteKeeperGroupSuccess"
+    (gql_string (gql_member "__typename" deleted));
+  let missing =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("id", `String "builders") ])
+      delete_group_mut
+    |> gql_member "data" |> gql_member "deleteKeeperGroup"
+  in
+  Alcotest.(check string)
+    "second delete returns KeeperGroupNotFound" "KeeperGroupNotFound"
+    (gql_string (gql_member "__typename" missing))
+
+(* 17. Patchbay field_permissions, RBAC narrowing, and GET mutation rejection. *)
+let test_patchbay_rbac_and_get_mutation_rejection () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let has_perm parent field perm =
+    List.exists
+      (fun (p, f, pr) -> p = parent && f = field && pr = perm)
+      Graphql_api.field_permissions
+  in
+  Alcotest.(check bool)
+    "field_permissions declares patchbay query and mutations" true
+    (has_perm "Query" "patchbay" Masc_domain.CanReadState
+     && has_perm "Mutation" "savePatch" Masc_domain.CanBroadcast
+     && has_perm "Mutation" "deletePatch" Masc_domain.CanBroadcast
+     && has_perm "Mutation" "saveKeeperGroup" Masc_domain.CanAdmin
+     && has_perm "Mutation" "deleteKeeperGroup" Masc_domain.CanAdmin);
+  let ps_id =
+    id_or_fail "ps_id"
+      (Authz_types.Permission_set_id.of_string "ps-read-only-patchbay")
+  in
+  let read_only_worker =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           {
+             permission_set_id = ps_id;
+             name = "read-only";
+             permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanReadState ];
+           })
+      ()
+  in
+  let player = { read_only_worker with Auth_gate.role = Masc_domain.Player; narrowing = Auth.Unnarrowed } in
+  let denied_read =
+    exec_ok ~config ~caller:player "{ patchbay { stateError } }"
+  in
+  Alcotest.(check bool)
+    "player denied Query.patchbay" true
+    (List.length (gql_list (gql_member "errors" denied_read)) >= 1);
+  let denied_write =
+    exec_ok ~config ~caller:read_only_worker
+      {|mutation { deletePatch(id: "x") { __typename } }|}
+  in
+  Alcotest.(check bool)
+    "read-only narrowed worker denied Mutation.deletePatch" true
+    (List.length (gql_list (gql_member "errors" denied_write)) >= 1);
+  let get_mut =
+    Graphql_api.handle_query ~config ~allow_mutations:false
+      ~query:{|mutation { savePatch(id: "x", toml: "") { __typename } }|} ()
+  in
+  Alcotest.(check bool)
+    "GET rejects Mutation.savePatch with Bad_request" true
+    (get_mut.status = `Bad_request);
+  let unknown_mut =
+    Graphql_api.handle_query ~config ~allow_mutations:true
+      ~query:"mutation { bogusMutation { __typename } }" ()
+  in
+  Alcotest.(check bool)
+    "unknown Mutation field rejected pre-execution" true
+    (unknown_mut.status = `Bad_request)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -3223,5 +3849,15 @@ let () =
             `Quick test_pre_execution_validation_and_mutation_gate
         ; test_case "Relay fragment spread, inline fragments, variables, directives"
             `Quick test_relay_shaped_query
+        ] )
+    ; ( "patchbay"
+      , [ test_case "Query.patchbay snapshot, unresolved statuses, tools, stateError"
+            `Quick test_patchbay_query_and_state_error
+        ; test_case "savePatch and deletePatch validation and 2-tier authority"
+            `Quick test_patchbay_save_and_delete_patch_authority
+        ; test_case "saveKeeperGroup and deleteKeeperGroup CanAdmin and GroupHasMembers"
+            `Quick test_patchbay_keeper_group_mutations
+        ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"
+            `Quick test_patchbay_rbac_and_get_mutation_rejection
         ] )
     ]

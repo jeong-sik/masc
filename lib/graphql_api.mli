@@ -1,7 +1,7 @@
-(** Graphql_api — GraphQL read endpoint for MASC Dashboard and TUI
+(** Graphql_api — GraphQL endpoint for MASC Dashboard and TUI
     (RFC a-client-asks-by-name-and-the-shape-is-written-once).
 
-    Exposes a single schema rooted at [Query] with Relay [Node] / [node(id:)],
+    Exposes a single schema rooted at [Query] (Relay [Node] / [node(id:)],
     [planning : PlanningResult!], [goals : GoalsResult!],
     [keeperGroups : KeeperGroupsSnapshot!],
     [verificationRuns : VerificationRunsSnapshot!],
@@ -11,10 +11,12 @@
     [cacheStats : DashboardCacheStats!],
     [runtimeDefaults : RuntimeDefaultsSnapshot!],
     [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!],
-    [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!], and
-    [tasks : TasksResult!],
-    built with closed-sum enums and unions (no payload-carrying enum types, no
-    flat status strings).
+    [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
+    [tasks : TasksResult!], and [patchbay : PatchbaySnapshot!]) and [Mutation]
+    ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup]),
+    built with closed-sum enums and unions (no payload-carrying enum types,
+    no flat status strings). Mutations are rejected whenever
+    [~allow_mutations:false] (GET requests).
 
     SDL output ({!sdl}) and pre-execution document validation
     ({!validate_document}) derive directly from the schema's own [__schema]

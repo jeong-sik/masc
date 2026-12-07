@@ -114,12 +114,8 @@ val docker_nofile_args : unit -> string list
 val container_masc_runtime_base : container_root:'a -> string
 val container_masc_dir : container_root:'a -> string
 val container_masc_config_dir : container_root:'a -> string
-val host_masc_config_dir : base_path:string -> string
-val docker_masc_config_mount_args :
-  base_path:string -> container_root:'a -> string list
 val docker_masc_runtime_env_args : container_root:'a -> string list
 val docker_user_env_args : unit -> string list
-val trim_env_opt : string -> string option
 val docker_config_host_root : base_path:string -> string
 val docker_config_mount_args :
   base_path:string -> container_root:'a -> string list

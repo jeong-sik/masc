@@ -301,21 +301,6 @@ let container_masc_config_dir ~container_root =
   Filename.concat (container_masc_dir ~container_root) "config"
 ;;
 
-let host_masc_config_dir ~base_path =
-  Filename.concat (Common.masc_dir_from_base_path ~base_path) "config"
-;;
-
-let docker_masc_config_mount_spec ~base_path ~container_root =
-  Printf.sprintf
-    "%s:%s:ro"
-    (host_masc_config_dir ~base_path)
-    (container_masc_config_dir ~container_root)
-;;
-
-let docker_masc_config_mount_args ~base_path ~container_root =
-  [ "-v"; docker_masc_config_mount_spec ~base_path ~container_root ]
-;;
-
 let docker_masc_runtime_env_pairs ~container_root =
   [ Env_config_core.base_path_env_key, container_masc_runtime_base ~container_root
   ; Env_config_core.config_dir_env_key, container_masc_config_dir ~container_root
@@ -348,18 +333,11 @@ let docker_git_credential_env_args () =
   [ "--env"; "GIT_TERMINAL_PROMPT=0" ]
 ;;
 
-let trim_env_opt key =
-  match Sys.getenv_opt key with
-  | Some value ->
-    let trimmed = String.trim value in
-    if trimmed = "" then None else Some trimmed
-  | None -> None
-;;
-
+(* The config root the server reads for this workspace, so a Keeper sees the
+   configuration its server runs on. [MASC_CONFIG_DIR] counts, and a relative
+   one is anchored to the workspace the way the server anchors it. *)
 let docker_config_host_root ~base_path =
-  match trim_env_opt Env_config_core.config_dir_env_key with
-  | Some config_root -> config_root
-  | None -> Filename.concat (Common.masc_dir_from_base_path ~base_path) "config"
+  Config_dir_resolver.config_root_path_for_base_path ~base_path
 ;;
 
 let docker_config_container_root ~container_root =

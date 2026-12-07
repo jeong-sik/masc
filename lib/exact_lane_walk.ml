@@ -61,20 +61,26 @@ let is_kind ~kind wanted placed =
 
 (* WORKAROUND: the registry lists HTTP slots before CLI slots until the hard
    cut, and lanes order each kind apart today. Root fix: RFC
-   exact-lane-walks-one-slot-list section 4 orders the one slot list in one
-   [order_exact]. *)
-let order_by_kind ~now ~kind ~quota_scope_of ~candidate_backpressure_of remaining =
-  let order_of wanted =
-    Runtime_candidate_standing.order_exact
+   exact-lane-walks-one-slot-list section 4 splits the one slot list in one
+   [split_exact]. *)
+let split_by_kind ~now ~kind ~quota_scope_of ~candidate_backpressure_of remaining =
+  let split_of wanted =
+    Runtime_candidate_standing.split_exact
       ~now
       ~quota_scope_of:(fun placed -> quota_scope_of placed.slot)
       ~candidate_backpressure_of:(fun placed -> candidate_backpressure_of placed.slot)
       (List.filter (is_kind ~kind wanted) remaining)
   in
-  let http = order_of Http in
-  let cli = order_of Cli in
-  ( http.Runtime_candidate_standing.walk @ cli.Runtime_candidate_standing.walk
-  , http.Runtime_candidate_standing.held @ cli.Runtime_candidate_standing.held )
+  let { Runtime_candidate_standing.ready = http_ready; resting = http_resting; held = http_held } =
+    split_of Http
+  in
+  let { Runtime_candidate_standing.ready = cli_ready; resting = cli_resting; held = cli_held } =
+    split_of Cli
+  in
+  { Runtime_candidate_standing.ready = http_ready @ cli_ready
+  ; resting = http_resting @ cli_resting
+  ; held = http_held @ cli_held
+  }
 ;;
 
 (* The slots with seats ahead of the first seatless one, in order. *)
@@ -125,10 +131,11 @@ let choose ~seats first rest =
        { called; full = ahead_of called ((first, first_source) :: more); seat = Some seat })
 ;;
 
+(* A full slot was not asked anything. Its account was busy, which says
+   nothing about the request, so it counts as a held slot does. *)
 let standing ~rests passed =
   let rests_on_standing = function
-    | Held { slot = _; until = _ } -> true
-    | Seats_full _ -> false
+    | Held { slot = _; until = _ } | Seats_full _ -> true
     | Failed { slot = _; failure } -> rests failure
   in
   match passed with
@@ -176,8 +183,8 @@ let walk
     entry :: passed
   in
   let rec step ~remaining ~last_failure ~passed =
-    let callable, held =
-      order_by_kind ~now:(now ()) ~kind ~quota_scope_of ~candidate_backpressure_of remaining
+    let { Runtime_candidate_standing.ready; resting; held } =
+      split_by_kind ~now:(now ()) ~kind ~quota_scope_of ~candidate_backpressure_of remaining
     in
     let passed =
       List.fold_left
@@ -185,9 +192,13 @@ let walk
         passed
         held
     in
-    match callable with
-    | [] -> Exhausted { passed = List.rev passed; standing = standing ~rests passed }
-    | first :: rest ->
+    (* A resting slot is chosen from only when no slot that is not resting
+       remains. Its account may refuse every request at once, which keeps
+       its seat free, so choosing by free seat alone would call it ahead of
+       a busy slot nothing rests. *)
+    match ready, resting with
+    | [], [] -> Exhausted { passed = List.rev passed; standing = standing ~rests passed }
+    | first :: rest, (_ : _ placed list) | [], first :: rest ->
       let choice = choose ~seats first rest in
       let full = List.map (fun placed -> Seats_full placed.slot) choice.full in
       let passed = List.rev_append full passed in

@@ -5,8 +5,9 @@
     order with the Keeper's preference applied), what each slot is, and how
     one slot is visited. Before every step the walk orders the slots that
     remain. Then it calls the first slot that can be called without
-    waiting, whatever its kind, and visits one slot per step until a slot
-    answers, a visit stops the walk, or no slot remains.
+    waiting, whatever its kind, among the slots nothing rests, and visits
+    one slot per step until a slot answers, a visit stops the walk, or no
+    slot remains.
 
     Two things end a walk early. A visit or [on_advance] answers [Stop],
     because masc failed to record its own fact. Or the fiber is cancelled.
@@ -51,8 +52,9 @@ type ('slot, 'failure) passed =
 type standing =
   | Every_slot_resting
       (** The walk passed at least one slot, and every slot it passed was
-          held or failed on a refusal of its account's standing
-          ([rests]). *)
+          held, passed as full, or failed on a refusal of its account's
+          standing ([rests]). A full slot was not asked anything: its
+          account was busy, which says nothing about the request. *)
   | Not_every_slot_resting
 
 (** [passed] lists every slot the walk passed, in the order it passed
@@ -77,22 +79,29 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
 
 (** Walk [slots] in the order given.
 
-    {b Order.} Before every step the walk orders the slots that remain at
-    [now ()] with {!Runtime_candidate_standing.order_exact}, reading each
+    {b Order.} Before every step the walk splits the slots that remain at
+    [now ()] with {!Runtime_candidate_standing.split_exact}, reading each
     slot's [quota_scope_of] and [candidate_backpressure_of]. A slot the
-    order holds is passed as [Held] and not called in this walk. Until the
-    hard cut (RFC section 4) the registry lists HTTP slots before CLI
-    slots, so the walk orders each kind apart and walks the HTTP slots
-    first, as lanes do today.
+    split holds is passed as [Held] and not called in this walk. A slot
+    resting on a rest MASC chose waits behind every slot nothing rests: the
+    walk chooses among the resting slots only when no slot nothing rests
+    remains, because each was called and failed or was passed as full, or
+    there was none. Its provider gave no time, so that call tells whether
+    the rest is over. Until the hard cut (RFC section 4) the registry lists
+    HTTP slots before CLI slots, so the walk splits each kind apart: the
+    HTTP slots nothing rests, then the CLI ones, then the resting HTTP
+    slots, then the resting CLI ones.
 
-    {b Seats.} The walk calls the first slot of the order that can be
-    called without waiting: a [Seatless] slot, or one whose source gives a
-    seat at once ({!Llm_provider.Provider_admission.try_first_seat}). When
-    no slot can, it waits on the sources of all of them and calls the slot
-    whose seat comes first
-    ({!Llm_provider.Provider_admission.take_first_seat}). Either way the
-    slots with seats ahead of the called one are passed as [Seats_full] and
-    not called in this walk. Kind plays no part.
+    {b Seats.} Among the slots it chooses from, the walk calls the first
+    that can be called without waiting: a [Seatless] slot, or one whose
+    source gives a seat at once
+    ({!Llm_provider.Provider_admission.try_first_seat}). When no slot can,
+    it waits on the sources of all of them and calls the slot whose seat
+    comes first ({!Llm_provider.Provider_admission.take_first_seat}). A
+    resting slot's free seat does not end that wait: an account that
+    refuses every request at once keeps its seat free. Either way the slots
+    with seats ahead of the called one are passed as [Seats_full] and not
+    called in this walk. Kind plays no part.
 
     {b Visit.} The seat goes to [visit] and is returned when the visit
     ends: answered, failed, stopped or raised. A visit may hand the seat on

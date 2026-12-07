@@ -19,9 +19,24 @@ type slot =
   ; seats : Walk.seats
   ; outcome : outcome
   ; backpressure : Runtime_candidate_backpressure.candidate option
+  ; quota_scope : Runtime_quota_window.scope option
   }
 
-let make ?backpressure id kind seats outcome = { id; kind; seats; outcome; backpressure }
+let make ?backpressure ?quota_scope id kind seats outcome =
+  { id; kind; seats; outcome; backpressure; quota_scope }
+;;
+
+(* An account that refused for its balance and stated no reset. The order
+   rests its slot on a rest MASC chose and does not hold it, as it rested
+   the out-of-credit slot that sent this walk to a free seat ahead of busy
+   ones. Each test names its own account, so the rests stay apart. *)
+let spent_account name =
+  let scope = Runtime_quota_window.scope_of_key_file ("/exact-lane-walk-test/" ^ name) in
+  Runtime_quota_window.note_observed_exhausted
+    ~scope
+    ~source:Runtime_quota_window.Payment_refused;
+  scope
+;;
 let scheduler () = Slot_scheduler.create ~max_slots:1 ~priority_run_limit:None
 
 let taken_elsewhere () =
@@ -52,7 +67,7 @@ let walk ?(on_advance = fun ~failed:_ ~next:_ -> Ok ()) ?(on_pass = fun _ -> ())
   Walk.walk
     ~now:Unix.gettimeofday
     ~kind:(fun slot -> slot.kind)
-    ~quota_scope_of:(fun (_ : slot) -> None)
+    ~quota_scope_of:(fun slot -> slot.quota_scope)
     ~candidate_backpressure_of:(fun slot -> slot.backpressure)
     ~seats:(fun slot -> slot.seats)
     ~visit:(visit visited)
@@ -261,6 +276,114 @@ let test_a_slot_its_provider_holds_is_passed_and_not_called () =
   check int "its seat was not taken" 0 (active held_seats)
 ;;
 
+(* The resting slot's seat is free and the slots nothing rests are full.
+   The walk waits on the full ones instead of calling the resting one. Only
+   the CLI wait is awaited, so a walk that called the resting slot first
+   still ends, and the checks say what it did. *)
+let test_a_free_resting_slot_waits_behind_full_slots_nothing_rests () =
+  Eio_main.run
+  @@ fun _env ->
+  let resting_seats = scheduler () in
+  let http = taken_elsewhere () in
+  let cli = taken_elsewhere () in
+  let visited = ref [] in
+  let result = ref None in
+  Eio.Fiber.both
+    (fun () ->
+       result
+       := Some
+            (walk visited
+               [ make
+                   ~quota_scope:(spent_account "waits-behind-full")
+                   "r1"
+                   Walk.Http
+                   (seats_of resting_seats)
+                   (Fails { rests = true })
+               ; make "h1" Walk.Http (seats_of http) Answers
+               ; make "c1" Walk.Cli (seats_of cli) Answers
+               ]))
+    (fun () ->
+       await_queued cli;
+       Slot_scheduler.release cli);
+  match !result with
+  | None -> fail "the walk did not end"
+  | Some result ->
+    let called, passed = answered result in
+    check string "the slot whose seat freed first answered" "c1" called;
+    check (list string) "only the full slot ahead of it was passed" [ "full h1" ] passed;
+    check visits "the resting slot was not visited" [ "c1", true ] !visited;
+    check int "the resting slot's seat was not taken" 0 (active resting_seats);
+    check int "the other wait was withdrawn" 0 (queued http)
+;;
+
+let test_a_resting_slot_is_called_after_every_slot_nothing_rests_failed () =
+  let visited = ref [] in
+  let called, passed =
+    answered
+      (walk visited
+         [ make
+             ~quota_scope:(spent_account "after-every-failure")
+             "r1"
+             Walk.Http
+             (seats_of (scheduler ()))
+             Answers
+         ; make "h1" Walk.Http (seats_of (scheduler ())) (Fails { rests = false })
+         ; make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = false })
+         ])
+  in
+  check string "the resting slot answered" "r1" called;
+  check (list string) "after both slots nothing rests failed" [ "failed h1"; "failed c1" ] passed;
+  check visits "the resting HTTP slot came after the CLI slot" [ "h1", true; "c1", true; "r1", true ]
+    !visited
+;;
+
+let test_a_lane_of_resting_slots_calls_one_at_once () =
+  let visited = ref [] in
+  let called, passed =
+    answered
+      (walk visited
+         [ make
+             ~quota_scope:(spent_account "only-resting")
+             "r1"
+             Walk.Http
+             (seats_of (scheduler ()))
+             Answers
+         ])
+  in
+  check string "the resting slot answered" "r1" called;
+  check (list string) "nothing was passed" [] passed;
+  check visits "it was visited with a seat" [ "r1", true ] !visited
+;;
+
+(* The rate limit is noted inside Eio, as the walks note it. *)
+let test_a_held_slot_is_not_called_when_only_resting_slots_remain () =
+  Eio_main.run
+  @@ fun _env ->
+  let backpressure =
+    Runtime_candidate_backpressure.create_candidate
+      ~binding:Runtime_candidate_backpressure.Official_client_binding
+  in
+  Runtime_candidate_backpressure.note_rate_limit ~candidate:backpressure ~retry_after:(Some 600.);
+  let held_seats = scheduler () in
+  let visited = ref [] in
+  let called, passed =
+    answered
+      (walk visited
+         [ make ~backpressure "h1" Walk.Http (seats_of held_seats) Answers
+         ; make
+             ~quota_scope:(spent_account "held-beside-resting")
+             "r1"
+             Walk.Http
+             (seats_of (scheduler ()))
+             Answers
+         ])
+  in
+  check string "the resting slot answered" "r1" called;
+  check (list string) "the held slot was passed" [ "held h1" ] passed;
+  check visits "the held slot was not visited" [ "r1", true ] !visited;
+  check int "its seat was not taken" 0 (active held_seats)
+;;
+
 let standing_after slots =
   match walk (ref []) slots with
   | Walk.Exhausted { passed = _; standing } -> standing
@@ -286,6 +409,24 @@ let test_a_lane_rests_only_when_every_slot_refused_for_its_standing () =
           ; make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = false })
           ]));
   check bool "a lane with no slot does not rest" false (is_resting (standing_after []))
+;;
+
+(* A full slot was not asked anything, so passing it says nothing about the
+   request. A walk can pass a full slot only for a slot that gave a seat,
+   so the called slot's failure decides. *)
+let test_a_full_slot_counts_as_resting_for_the_lane () =
+  check bool "a full slot, then a refusal of the account's standing" true
+    (is_resting
+       (standing_after
+          [ make "h1" Walk.Http (seats_of (taken_elsewhere ())) Answers
+          ; make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = true })
+          ]));
+  check bool "a full slot, then a failure for another reason" false
+    (is_resting
+       (standing_after
+          [ make "h1" Walk.Http (seats_of (taken_elsewhere ())) Answers
+          ; make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = false })
+          ]))
 ;;
 
 let test_http_slots_are_walked_before_cli_slots_until_the_hard_cut () =
@@ -347,6 +488,28 @@ let () =
             "a lane rests only when every slot refused for its standing"
             `Quick
             test_a_lane_rests_only_when_every_slot_refused_for_its_standing
+        ; test_case
+            "a full slot counts as resting for the lane"
+            `Quick
+            test_a_full_slot_counts_as_resting_for_the_lane
+        ] )
+    ; ( "resting"
+      , [ test_case
+            "a free resting slot waits behind full slots nothing rests"
+            `Quick
+            test_a_free_resting_slot_waits_behind_full_slots_nothing_rests
+        ; test_case
+            "a resting slot is called after every slot nothing rests failed"
+            `Quick
+            test_a_resting_slot_is_called_after_every_slot_nothing_rests_failed
+        ; test_case
+            "a lane of resting slots calls one at once"
+            `Quick
+            test_a_lane_of_resting_slots_calls_one_at_once
+        ; test_case
+            "a held slot is not called when only resting slots remain"
+            `Quick
+            test_a_held_slot_is_not_called_when_only_resting_slots_remain
         ] )
     ]
 ;;

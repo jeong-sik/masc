@@ -203,6 +203,45 @@ let served_for gathered = function
        | [served] -> Ok served
        | [] -> Error "no attached browser Add-on lists that browser client"
        | _::_::_ -> Error "more than one attached browser Add-on lists that browser client, so it is not used")
+(* RFC-browser-ego-spaces 4.3. The runtime attaches the installation and
+   waits for its worker; the connection it lists is read here, on a handle
+   acquired after the attach so it holds the new service. A connection is
+   answered only when it is its Space's one controller: an installation that
+   names a Space by its number is not known by name to the runtime, so a
+   second controller of that Space is found here and the installation this
+   call attached is detached again. *)
+type space_failure = Space_refused of string | Space_unavailable of string | Space_failed of string
+type opened_space = { client : Browser_lane.client_info; already_open : bool }
+let open_space ~config ~access ~principal ~reserved ~name ~profile =
+  let* opened=R.open_ego_space ~config ~access ~name ~profile |> Result.map_error (function
+    | R.Ego_space_not_started (R.Request_rejected detail) -> Space_refused detail
+    | R.Ego_space_not_started (R.Runtime_failed detail) -> Space_unavailable detail
+    | R.Ego_space_start_failed detail -> Space_failed detail) in
+  let dropped detail=
+    let removal=match opened.attached,R.abandon_ego_space ~config opened with
+      | false,(Ok ()|Error _) -> ""
+      | true,Ok () -> ". The installation this call started was removed"
+      | true,Error (R.Request_rejected reason|R.Runtime_failed reason) ->
+          ". The installation this call started was not removed: " ^ reason in
+    Error (Space_failed (Printf.sprintf "ego Space %s is not usable: %s%s" (quoted name) detail removal)) in
+  match connect ~config ~access ~principal ~reserved with
+  | Error (R.Unavailable _|Outcome_unknown _|Host_refusal _) ->
+      dropped "the browser services could not be read after it opened"
+  | Ok host ->
+    match gather host ~reach:(fun served -> Browser_addon_observation.serves_live served.service.backend) with
+    | Error (Snapshot_unavailable detail|Snapshot_unreadable detail) ->
+        dropped ("its connection could not be confirmed as the Space's only controller: " ^ detail)
+    | Ok gathered ->
+      let mine=List.filter_map (fun (id,(served:served)) ->
+        if String.equal served.service.instance_id opened.ego_service.instance_id then Some id else None) gathered.holders in
+      match List.filter (fun (client:Browser_lane.client_info) ->
+          List.mem (Browser_lane.client_id_to_string client.client_id) mine) gathered.listed with
+      | [client] ->
+          (match client_conflict gathered client.client_id with
+           | None -> Ok {client;already_open=not opened.attached}
+           | Some conflict -> dropped (Browser_addon_observation.conflict_message conflict))
+      | [] -> dropped "its installation lists no connection now; BrowserTabs mode=connections says why"
+      | _::_::_ -> dropped "its installation lists more than one connection"
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
   raw_result:Mcp_protocol.Mcp_types.tool_result}
 let goal_space t ~goal_id = Browser_goal_space.find t.config ~goal_id

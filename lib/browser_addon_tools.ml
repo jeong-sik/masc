@@ -170,7 +170,7 @@ let prepare ~upload_paths tool json =
         | (Automatic|Exact (B.Live_route _)),(None|Some _) -> Ok () in
       prepared request Raw (B.Page_goto {url;tab_id=request.tab_id})
 type metadata_request = Connections | Bind_goal of {goal_id:string;client_id:B.client_id} | Goal_status of string
-  | Unbind_goal of string
+  | Unbind_goal of string | Open_space of {name:string;profile:string}
 type request = Browser of prepared | Metadata of metadata_request
 let prepare_request ~upload_paths tool json =
   let* _=Lane_addon_action.canonical json in
@@ -204,6 +204,16 @@ let prepare_request ~upload_paths tool json =
          let* _=fields ["action";"goalId"] json in
          Ok (Metadata (Unbind_goal goal_id))
        | None|Some _ -> Error "unknown Goal Space operation")
+  (* The host answers open_space itself: no connection exists yet to send it
+     to, so it takes no lane, clientId or tabId. *)
+  | C.Act,`Assoc supplied when List.assoc_opt "action" supplied=Some (`String "open_space") ->
+      let* fields=fields ["action";"name";"profile"] json in
+      let text key=match List.assoc_opt key fields with
+        | Some (`String value) -> Ok value
+        | None|Some _ -> Error (key ^ " must be text") in
+      let* name=text "name" in
+      let* profile=text "profile" in
+      Ok (Metadata (Open_space {name;profile}))
   | (C.Session|Tabs|Read|Interact|Act|Goto),_ ->
       prepare ~upload_paths tool json |> Result.map (fun value -> Browser value)
 let initial_goal_space initial_goal_ids config request =
@@ -323,6 +333,25 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
                      | Some value -> Browser_goal_space.to_json value);
                    "actor",`String (Lane_addon_call_context.actor_label principal);
                    "mirrorError",(match unbound.mirror_error with None -> `Null|Some e -> `String e)]) ())
+          | Metadata (Open_space {name;profile}) ->
+              (match principal with
+               | Lane_addon_call_context.Anonymous -> refuse "browser calls require verified host authority"
+               | Keeper _|Authenticated_agent _|Host_actor _|Operator ->
+              match Host.open_space ~config ~access ~principal ~reserved ~name ~profile with
+               | Error (Host.Space_refused detail) -> refuse detail
+               | Error (Host.Space_unavailable detail) -> Tool_result.make_err ~tool_name ~start_time
+                   ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_pre_effect detail
+               (* An installation was started, and ego may have made the
+                  Space before its worker failed. *)
+               | Error (Host.Space_failed detail) -> Tool_result.make_err ~tool_name ~start_time
+                   ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Effect_outcome_unknown detail
+               | Ok (opened:Host.opened_space) -> Tool_result.make_ok ~tool_name ~start_time ~data:(`Assoc [
+                   "clientId",`String (B.client_id_to_string opened.client.client_id);
+                   "space",(match opened.client.space with
+                     | Some (space:B.ego_space) -> `Assoc ["id",`Int space.id;"name",`String space.name]
+                     | None -> `Null);
+                   "profile",`String profile;
+                   "alreadyOpen",`Bool opened.already_open]) ())
           | Browser request ->
             match initial_goal_space initial_goal_ids config request with
             | Error error -> refuse error

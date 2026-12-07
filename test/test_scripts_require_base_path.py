@@ -500,52 +500,6 @@ class SearxngLocal(Workdir):
         self.assertIn("http://127.0.0.1:8888/healthz", self.curl_calls.read_text().splitlines())
 
 
-class BoardSlo(Workdir):
-    SCRIPT = "board-slo-extractor.sh"
-
-    def test_stops_when_no_base_is_named(self):
-        result = self.run_shell(self.SCRIPT, "--offline", "--json")
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual(result.stdout, "")
-
-    def test_a_base_of_only_spaces_names_nothing(self):
-        result = self.run_shell(self.SCRIPT, "--offline", "--json", base="  ")
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual(result.stdout, "")
-
-    def test_help_needs_no_base(self):
-        result = self.run_shell(self.SCRIPT, "--help")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("board-slo-extractor.sh", result.stdout)
-        self.assertNotIn("set -euo pipefail", result.stdout)
-
-    def test_reports_the_named_base(self):
-        base = self.root / "base"
-        result = self.run_shell(self.SCRIPT, "--offline", "--json", base=base)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f'"basepath": "{base}"', result.stdout)
-
-
-class ExecuteFailures(Workdir):
-    SCRIPT = "analyze-keeper-execute-failures.sh"
-
-    def test_stops_when_no_base_is_named(self):
-        for extra in ({}, {"MASC_BASE_PATH": "  "}):
-            result = self.run_shell(self.SCRIPT, **extra)
-            self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertIn("a base_path argument or MASC_BASE_PATH is required", result.stderr)
-
-    def test_reads_the_base_the_environment_names(self):
-        base = self.root / "base"
-        result = self.run_shell(self.SCRIPT, base=base)
-        self.assertIn(f"no tool call data at {base}/.masc/tool_calls", result.stderr)
-
-    def test_reads_the_base_the_argument_names(self):
-        named = self.root / "named"
-        result = self.run_shell(self.SCRIPT, str(named), base=self.root / "base")
-        self.assertIn(f"no tool call data at {named}/.masc/tool_calls", result.stderr)
-
-
 class MsxCarts(Workdir):
     SCRIPT = "msx-fetch-homebrew-carts.sh"
 

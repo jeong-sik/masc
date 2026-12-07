@@ -136,78 +136,7 @@ export type KeeperBoardAddress =
   | { state: 'unavailable'; reason:
       | 'metadata_absent' | 'effective_metadata_unread'
       | 'not_reported' | 'invalid_payload' }
-// --- Keeper Metrics ---
-
-export interface InferenceTelemetry {
-  system_fingerprint: string | null
-  timings: {
-    prompt_n: number | null
-    prompt_ms: number | null
-    prompt_per_second: number | null
-    predicted_n: number | null
-    predicted_ms: number | null
-    predicted_per_second: number | null
-    cache_n: number | null
-  } | null
-  reasoning_tokens: number | null
-  peak_memory_gb: number | null
-  request_latency_ms: number | null
-  ttfrc_ms: number | null
-  prefill_ms: number | null
-}
-
-export interface PromptSegmentTelemetry {
-  bytes: number
-  fingerprint: string | null
-}
-
-export interface PromptTelemetry {
-  fingerprint: string | null
-  total_bytes: number | null
-  cacheable_bytes: number | null
-  segments: Record<string, PromptSegmentTelemetry>
-}
-
-// Byte attribution of one turn's model input. `not_measured` carries no byte
-// count: reading an absent measurement as 0 is what made 40% of Keeper turns
-// look free (masc#32995). Splitting the union puts `attributed_bytes` only on
-// the branch that has one, so `?? 0` on the other branch is a type error.
-export type CtxAttribution =
-  | {
-      status: 'attributed'
-      // The lane attempt that produced this attribution. It can differ from
-      // the turn's settled runtime after a failover.
-      runtime_profile: string
-      attributed_bytes: number
-      segments: Record<string, PromptSegmentTelemetry>
-    }
-  | { status: 'not_measured'; reason: string; detail: string | null }
-
-export interface CtxCompositionTelemetry {
-  actual_input_tokens: number | null
-  attribution: CtxAttribution
-}
-
-export interface KeeperMetricPoint {
-  ts: number
-  context_ratio: number | null
-  context_tokens: number | null
-  context_max: number | null
-  latency_ms: number | null
-  channel: string
-  cost_usd: number
-  prompt_fingerprint: string | null
-  prompt_metrics: PromptTelemetry | null
-  ctx_composition: CtxCompositionTelemetry | null
-  input_tokens: number | null
-  output_tokens: number | null
-  total_tokens: number | null
-  wall_tokens_per_second: number | null
-  inference_telemetry: InferenceTelemetry | null
-  runtime_id?: string | null
-  runtime_outcome?: string | null
-  runtime_attempt_count?: number | null
-}
+// --- Keeper runtime ---
 
 export const KEEPER_RUNTIME_BLOCKER_CLASSES = [
   'heartbeat_failures',
@@ -222,32 +151,6 @@ export const KEEPER_RUNTIME_BLOCKER_CLASSES = [
 ] as const
 
 export type KeeperRuntimeBlockerClass = (typeof KEEPER_RUNTIME_BLOCKER_CLASSES)[number]
-
-export type KeeperLiveActivitySource =
-  | 'keeper_meta'
-  | 'tool_call'
-  | 'approval_pending'
-
-export interface KeeperLiveActivity {
-  source?: KeeperLiveActivitySource | null
-  at?: string | null
-  age_s?: number | null
-  tool?: string | null
-  turn?: number | null
-  keeper_turn_id?: number | null
-}
-
-export interface KeeperCurrentGate {
-  kind?: 'approval_required' | string | null
-  source?: string | null
-  id?: string | null
-  tool?: string | null
-  turn_id?: number | null
-  at?: string | null
-  age_s?: number | null
-  disposition?: string | null
-  disposition_reason?: string | null
-}
 
 // Wire emit: `lib/keeper/keeper_status_bridge.ml` —
 //   `pause_state = if meta.paused then "paused" else "active"`.
@@ -347,22 +250,6 @@ export interface KeeperTrustSummary {
   latest_causal_event?: KeeperTrustLatestEvent | null
 }
 
-// Dashboard rendering union returned by `deriveLifecycleState`
-// (keeper-store-normalize.ts). This is a display union, not the backend
-// keeper FSM. Offline-detail rendering may surface terminal sub-states
-// from `keeperDisplayStatus`; keep the accepted set explicit instead
-// of trusting arbitrary wire strings.
-export type KeeperLifecycleState =
-  | 'active'
-  | 'idle'
-  | 'offline'
-  | 'unbooted'
-  | 'stopped'
-  // Offline-detail sub-states emitted by keeperDisplayStatus.
-  | 'paused'
-  | 'crashed'
-  | 'unknown'
-
 export interface GoalProofCriterion {
   revision: string
   title: string
@@ -456,47 +343,6 @@ export type PipelineStage =
   | 'crashed'
   | 'restarting'
   | 'unknown'
-
-// Aggregated metrics computed by the backend over a sliding window.
-// Fields mirror dashboard_http_keeper_detail.ml summary output.
-interface MetricsWindowTopItem {
-  tool?: string
-  kind?: string
-  model?: string
-  reason?: string
-  trigger?: string
-  count?: number
-  [key: string]: unknown
-}
-
-export interface MetricsWindow {
-  // -- Sample metadata --
-  sample_points?: number
-  window_sample_points?: number
-  turn_points?: number
-  window_turn_points?: number
-  heartbeat_points?: number
-  window_heartbeat_points?: number
-  proactive_points?: number
-  window_proactive_points?: number
-  window_interactions?: number
-  window_turns?: number
-  window_series_max_lines?: number
-
-  // -- Intervention --
-  intervention_share?: number
-  intervention_per_turn?: number
-
-  // -- Tool --
-  tool_call_count?: number
-
-  // -- Top-N lists --
-  top_work_kinds?: MetricsWindowTopItem[]
-  top_tools?: MetricsWindowTopItem[]
-
-  // Catch-all for future fields
-  [key: string]: unknown
-}
 
 export type KeeperPhase =
   | 'Offline'
@@ -697,14 +543,6 @@ export interface Keeper {
   sandbox_profile?: SandboxProfile | null
   sandbox_target?: string | null
   keeper_last_error?: string | null
-  blocked_task_count?: number | null
-  goal_progress?: {
-    linked_task_count?: number
-    done_task_count?: number
-    open_task_count?: number
-    blocked_task_count?: number
-    convergence?: number | null
-  } | null
   created_at?: string
   updated_at?: string
   keeper_age_s?: number
@@ -722,9 +560,6 @@ export interface Keeper {
   last_latency_ms?: number
   last_activity_ago_s?: number
   last_activity_at?: string | null
-  last_activity_source?: KeeperLiveActivitySource | null
-  live_activity?: KeeperLiveActivity | null
-  current_gate?: KeeperCurrentGate | null
   approval_queue_state?: KeeperApprovalQueueState | null
   context_ratio?: number | null
   context_tokens?: number | null
@@ -754,14 +589,8 @@ export interface Keeper {
   latest_tool_call_count?: number | null
   tool_audit_source?: string | null
   tool_audit_at?: string | null
-  conversation_tail_count?: number
-  addressed_message_count?: number
-  metrics_window?: MetricsWindow
-  // Metrics time-series (from backend metrics_series)
-  metrics_series?: KeeperMetricPoint[]
   inventory?: string[]
   relationships?: Record<string, string>
-  supervisor_diagnostics?: KeeperSupervisorDiagnostics
   conditions?: KeeperConditions
 }
 
@@ -773,17 +602,6 @@ export interface KeeperConditions {
   operator_paused: boolean
   stop_requested: boolean
   drain_complete: boolean
-}
-
-export interface KeeperSupervisorCrashLogEntry {
-  ts?: number
-  reason?: string
-}
-
-interface KeeperSupervisorDiagnostics {
-  restart_count?: number
-  crash_log?: KeeperSupervisorCrashLogEntry[]
-  last_failure_reason?: string | null
 }
 
 export type KeeperRuntimeAssignmentState =

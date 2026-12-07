@@ -5,32 +5,6 @@ import { isKeeperPaused } from './keeper-predicates'
 // direction introduces no cycle.
 import { toKeeperPhaseToken, type KeeperPhaseToken } from './fleet-tone'
 
-export type KeeperActivitySource =
-  | 'autonomous_action'
-  | 'keeper_meta'
-  | 'tool_call'
-  | 'approval_pending'
-  | 'last_activity'
-  | 'last_turn'
-  | 'agent_seen'
-  | 'created'
-  | 'none'
-
-export interface KeeperActivityDisplay {
-  source: KeeperActivitySource
-  label: string
-  /** Concrete subject of the activity when the server identified one —
-   *  currently the tool name behind a tool_call / approval_pending signal.
-   *  null when the activity has no finer identity (keeper_meta). */
-  detail: string | null
-  timestamp: string | null
-  ageSeconds: number | null
-}
-
-interface KeeperActivityDisplayOptions {
-  includeCreated?: boolean
-}
-
 interface KeeperRuntimeDisplay {
   label: string
   value: string
@@ -40,24 +14,6 @@ type KeeperRuntimeDisplaySource = {
   runtime_id?: string | null
   runtime_canonical?: string | null
   selected_runtime_canonical?: string | null
-}
-
-type KeeperActivityDisplaySource = {
-  tool_audit_at?: string | null
-  last_activity_at?: string | null
-  last_activity_source?: Keeper['last_activity_source'] | null
-  last_activity_ago_s?: number | null
-  last_turn_ago_s?: number | null
-  created_at?: string | null
-  live_activity?: Keeper['live_activity']
-}
-
-type ActivityCandidate = {
-  source: KeeperActivitySource
-  label: string
-  detail: string | null
-  timestamp: string | null
-  ageSeconds: number
 }
 
 function trimmed(value: string | null | undefined): string | null {
@@ -82,136 +38,6 @@ export function keeperDisplayRuntime(
   if (runtimeId) return { label: 'Runtime', value: runtimeId }
 
   return null
-}
-
-function timestampCandidate(
-  source: KeeperActivitySource,
-  label: string,
-  timestamp: string | null | undefined,
-  detail: string | null = null,
-): ActivityCandidate | null {
-  const value = trimmed(timestamp)
-  if (!value) return null
-  const ms = Date.parse(value)
-  if (Number.isNaN(ms)) return null
-  return {
-    source,
-    label,
-    detail,
-    timestamp: value,
-    ageSeconds: Math.max(0, Math.round((Date.now() - ms) / 1000)),
-  }
-}
-
-function ageCandidate(
-  source: KeeperActivitySource,
-  label: string,
-  ageSeconds: number | null | undefined,
-  detail: string | null = null,
-): ActivityCandidate | null {
-  if (typeof ageSeconds !== 'number' || !Number.isFinite(ageSeconds) || ageSeconds < 0) return null
-  return {
-    source,
-    label,
-    detail,
-    timestamp: null,
-    ageSeconds: Math.round(ageSeconds),
-  }
-}
-
-/** Tool name behind the last-activity signal, when the server identified one.
- *  Only trusted when live_activity agrees with last_activity_source — the two
- *  fields are emitted together but can drift across partial refreshes. */
-function liveActivityDetail(
-  source: Keeper['last_activity_source'] | null | undefined,
-  live: Keeper['live_activity'] | undefined,
-): string | null {
-  if (!live) return null
-  const liveSource = live.source ?? null
-  if (liveSource === null || liveSource !== (source ?? null)) return null
-  switch (liveSource) {
-    case 'tool_call':
-    case 'approval_pending':
-      return trimmed(live.tool)
-    case 'keeper_meta':
-      return null
-  }
-}
-
-function activitySourceLabel(source: Keeper['last_activity_source'] | null | undefined): string {
-  switch (source) {
-    case 'approval_pending':
-      return '승인 대기'
-    case 'tool_call':
-      return '도구 활동'
-    case 'keeper_meta':
-      return '최근 활동'
-    case null:
-    case undefined:
-      return '최근 활동'
-  }
-}
-
-function activityDisplaySource(source: Keeper['last_activity_source'] | null | undefined): KeeperActivitySource {
-  switch (source) {
-    case 'approval_pending':
-      return 'approval_pending'
-    case 'tool_call':
-      return 'tool_call'
-    case 'keeper_meta':
-      return 'keeper_meta'
-    case null:
-    case undefined:
-      return 'last_activity'
-  }
-}
-
-export function keeperActivityDisplay(
-  keeper: KeeperActivityDisplaySource | null | undefined,
-  fallbackAgentLastSeen?: string | null,
-  options: KeeperActivityDisplayOptions = {},
-): KeeperActivityDisplay {
-  const includeCreated = options.includeCreated !== false
-  const activityDetail = liveActivityDetail(keeper?.last_activity_source, keeper?.live_activity)
-  const candidates = [
-    timestampCandidate(
-      activityDisplaySource(keeper?.last_activity_source),
-      activitySourceLabel(keeper?.last_activity_source),
-      keeper?.last_activity_at,
-      activityDetail,
-    ),
-    timestampCandidate('autonomous_action', '마지막 행동', keeper?.tool_audit_at),
-    // The ago_s fallback describes the same underlying activity as
-    // last_activity_at — keep the source-derived label/detail instead of
-    // collapsing to a generic '최근 활동'.
-    ageCandidate(
-      'last_activity',
-      activitySourceLabel(keeper?.last_activity_source),
-      keeper?.last_activity_ago_s,
-      activityDetail,
-    ),
-    ageCandidate('last_turn', '마지막 턴', keeper?.last_turn_ago_s),
-  ].filter((candidate): candidate is ActivityCandidate => candidate != null)
-
-  candidates.sort((left, right) => left.ageSeconds - right.ageSeconds)
-  const freshest = candidates[0]
-  if (freshest) return freshest
-
-  const agentSeen = timestampCandidate('agent_seen', '에이전트 신호', fallbackAgentLastSeen)
-  if (agentSeen) return agentSeen
-
-  if (includeCreated) {
-    const created = timestampCandidate('created', '생성', keeper?.created_at)
-    if (created) return created
-  }
-
-  return {
-    source: 'none',
-    label: '활동 기록 없음',
-    detail: null,
-    timestamp: null,
-    ageSeconds: null,
-  }
 }
 
 /** The keeper status token every display surface keys on.

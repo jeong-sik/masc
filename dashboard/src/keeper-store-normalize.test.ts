@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deriveLifecycleState, normalizeKeepers, normalizeKeeperTrustTerminalReason, toKeeperPhase } from './keeper-store-normalize'
+import { normalizeKeepers, normalizeKeeperTrustTerminalReason, toKeeperPhase } from './keeper-store-normalize'
 
 describe('toKeeperPhase — backend lowercase to PascalCase normalization', () => {
   it('maps lowercase backend phase strings to PascalCase KeeperPhase', () => {
@@ -68,15 +68,6 @@ describe('normalizeKeepers sandbox_profile', () => {
       { name: 'd', status: 'active' },
     ])
     expect(keepers.map(keeper => keeper.sandbox_profile)).toEqual([null, null, null, null])
-  })
-})
-
-describe('normalizeKeepers addressed-message activity', () => {
-  it('carries the server count to the Keeper activity surface', () => {
-    const [keeper] = normalizeKeepers([
-      { name: 'mention-observer', status: 'active', addressed_message_count: 1 },
-    ])
-    expect(keeper?.addressed_message_count).toBe(1)
   })
 })
 
@@ -246,43 +237,17 @@ describe('normalizeKeepers lifecycle metrics', () => {
     expect('last_compaction_decision' in (keeper ?? {})).toBe(false)
   })
 
-  it('normalizes live activity projection and current approval gate', () => {
+  it('normalizes last activity time and a ready approval queue', () => {
     const [keeper] = normalizeKeepers([
       {
         name: 'sangsu',
         status: 'active',
         last_activity_at: '2026-06-06T02:49:01Z',
-        last_activity_source: 'approval_pending',
-        live_activity: {
-          source: 'approval_pending',
-          at: '2026-06-06T02:49:01Z',
-          age_s: 5,
-          tool: 'Write',
-        },
-        current_gate: {
-          kind: 'approval_required',
-          source: 'approval_queue',
-          tool: 'Write',
-          turn_id: 178,
-          at: '2026-06-06T02:49:01Z',
-        },
         approval_queue_state: { state: 'ready' },
       },
     ])
 
-    expect(keeper?.last_activity_source).toBe('approval_pending')
     expect(keeper?.last_activity_at).toBe('2026-06-06T02:49:01Z')
-    expect(keeper?.live_activity).toMatchObject({
-      source: 'approval_pending',
-      tool: 'Write',
-      age_s: 5,
-    })
-    expect(keeper?.current_gate).toMatchObject({
-      kind: 'approval_required',
-      source: 'approval_queue',
-      tool: 'Write',
-      turn_id: 178,
-    })
     expect(keeper?.approval_queue_state).toEqual({ state: 'ready' })
   })
 
@@ -296,47 +261,17 @@ describe('normalizeKeepers lifecycle metrics', () => {
       icon: '!' as const,
     }
     const [keeper] = normalizeKeepers([{
-      name: 'queue-unavailable', current_gate: null, approval_queue_state: unavailable,
+      name: 'queue-unavailable', approval_queue_state: unavailable,
     }])
-    expect(keeper?.current_gate).toBeNull()
     expect(keeper?.approval_queue_state).toEqual(unavailable)
   })
 
   it('retains a typed observation error for a malformed supplied queue state', () => {
     const [keeper] = normalizeKeepers([{
-      name: 'invalid-queue-state', current_gate: null,
+      name: 'invalid-queue-state',
       approval_queue_state: { state: 'ready', extra: true },
     }])
     expect(keeper?.approval_queue_state?.state).toBe('observation_error')
-  })
-
-  it('normalizes a producer-shaped metrics series row', () => {
-    const [keeper] = normalizeKeepers([
-      {
-        name: 'beta',
-        status: 'active',
-        metrics_series: [
-          {
-            ts_unix: 2,
-            context_ratio: 0.88,
-            context_tokens: 880,
-            context_max: 1000,
-            latency_ms: 140,
-            channel: 'turn',
-            cost_usd: 0.2,
-          },
-        ],
-      },
-    ])
-
-    expect(keeper?.metrics_series).toHaveLength(1)
-    const metric = keeper!.metrics_series![0]
-    expect(metric).toMatchObject({
-      ts: 2,
-      channel: 'turn',
-      latency_ms: 140,
-    })
-    expect(deriveLifecycleState(keeper!)).toBe('active')
   })
 
   it('keeps runtime tool audit fields while ignoring retired context source', () => {
@@ -365,53 +300,7 @@ describe('normalizeKeepers lifecycle metrics', () => {
     })
   })
 
-  it('normalizes prompt telemetry dynamically from keeper metric points', () => {
-    const [keeper] = normalizeKeepers([
-      {
-        name: 'prompt-keeper',
-        status: 'active',
-        metrics_series: [
-          {
-            ts_unix: 4,
-            context_ratio: 0.42,
-            context_tokens: 420,
-            context_max: 1000,
-            latency_ms: 110,
-            channel: 'turn',
-            model_used: 'glm-5',
-            cost_usd: 0.03,
-            prompt_fingerprint: 'prompt-fp-001',
-            prompt: {
-              fingerprint: 'prompt-fp-001',
-              total_bytes: 830,
-              cacheable_bytes: 512,
-              system_prompt: { bytes: 512, fingerprint: 'seg-system' },
-              dynamic_context: { bytes: 220, fingerprint: 'seg-dynamic' },
-              user_message: { bytes: 98, fingerprint: 'seg-user' },
-            },
-          },
-        ],
-      },
-    ])
-
-    expect(keeper?.metrics_series).toHaveLength(1)
-    const metric = keeper?.metrics_series?.[0]
-    expect(metric).toBeDefined()
-    if (!metric) throw new Error('metric missing')
-    expect(metric.prompt_fingerprint).toBe('prompt-fp-001')
-    expect(metric.prompt_metrics).toEqual({
-      fingerprint: 'prompt-fp-001',
-      total_bytes: 830,
-      cacheable_bytes: 512,
-      segments: {
-        system_prompt: { bytes: 512, fingerprint: 'seg-system' },
-        dynamic_context: { bytes: 220, fingerprint: 'seg-dynamic' },
-        user_message: { bytes: 98, fingerprint: 'seg-user' },
-      },
-    })
-  })
-
-  it('preserves backend attention, sandbox, and goal progress fields', () => {
+  it('preserves backend attention and sandbox fields', () => {
     const [keeper] = normalizeKeepers([
       {
         name: 'attention-keeper',
@@ -420,14 +309,6 @@ describe('normalizeKeepers lifecycle metrics', () => {
         attention_reason: 'approval_pending',
         next_human_action: 'resolve_approval',
         sandbox_target: 'docker',
-        blocked_task_count: 2,
-        goal_progress: {
-          linked_task_count: 4,
-          done_task_count: 1,
-          open_task_count: 3,
-          blocked_task_count: 2,
-          convergence: 0.25,
-        },
       },
     ])
 
@@ -436,12 +317,6 @@ describe('normalizeKeepers lifecycle metrics', () => {
       attention_reason: 'approval_pending',
       next_human_action: 'resolve_approval',
       sandbox_target: 'docker',
-      blocked_task_count: 2,
-      goal_progress: {
-        linked_task_count: 4,
-        blocked_task_count: 2,
-        convergence: 0.25,
-      },
     })
   })
 
@@ -661,23 +536,6 @@ describe('normalizeKeepers lifecycle metrics', () => {
         active_model: 'gpt-5.4',
         active_model_label: 'openai:gpt-5.4',
         last_model_used: 'gpt-5.4',
-        metrics_series: [
-          {
-            ts_unix: 10,
-            context_ratio: 0.42,
-            context_tokens: 420,
-            context_max: 1000,
-            latency_ms: 100,
-            channel: 'turn',
-            model_used: 'anthropic:claude-sonnet',
-            runtime: {
-              runtime_id: 'primary',
-              selected_model: 'anthropic:claude-sonnet',
-              attempt_count: 2,
-              outcome: 'passed_to_next_model',
-            },
-          },
-        ],
       },
     ])
 
@@ -690,199 +548,6 @@ describe('normalizeKeepers lifecycle metrics', () => {
     expect(keeper?.primary_model).toBeUndefined()
     expect(keeper?.active_model).toBeUndefined()
     expect(keeper?.last_model_used).toBeUndefined()
-    expect(keeper?.metrics_series?.[0]).toMatchObject({
-      runtime_id: 'primary',
-      runtime_attempt_count: 2,
-      runtime_outcome: 'passed_to_next_model',
-    })
-  })
-
-  it('normalizes ctx composition telemetry from keeper metric points', () => {
-    const [keeper] = normalizeKeepers([
-      {
-        name: 'ctx-keeper',
-        status: 'active',
-        metrics_series: [
-          {
-            ts_unix: 5,
-            context_ratio: 0.51,
-            context_tokens: 510,
-            context_max: 1000,
-            latency_ms: 95,
-            channel: 'turn',
-            model_used: 'glm-5',
-            cost_usd: 0.04,
-            ctx_composition: {
-              input_provenance: 'measured_request',
-              actual_input_tokens: 1000,
-              attribution: {
-                status: 'attributed',
-                runtime_profile: 'glm-coding.glm-5',
-                attributed_bytes: 1160,
-                segments: {
-                  'prompt.keeper_instructions': { bytes: 320, fingerprint: null },
-                  message_user: { bytes: 210, fingerprint: null },
-                  message_tool_use: { bytes: 90, fingerprint: null },
-                  message_tool_result: { bytes: 540, fingerprint: null },
-                },
-              },
-            },
-          },
-        ],
-      },
-    ])
-
-    expect(keeper?.metrics_series).toHaveLength(1)
-    const metric = keeper?.metrics_series?.[0]
-    expect(metric?.ctx_composition).toEqual({
-      actual_input_tokens: 1000,
-      attribution: {
-        status: 'attributed',
-        runtime_profile: 'glm-coding.glm-5',
-        attributed_bytes: 1160,
-        segments: {
-          'prompt.keeper_instructions': { bytes: 320, fingerprint: null },
-          message_user: { bytes: 210, fingerprint: null },
-          message_tool_use: { bytes: 90, fingerprint: null },
-          message_tool_result: { bytes: 540, fingerprint: null },
-        },
-      },
-    })
-  })
-
-  // A turn that was never attributed and a turn attributed at zero bytes used
-  // to normalize to the same point, which is the reading masc#32995 removed.
-  it('keeps a not-measured turn distinct from zero bytes', () => {
-    const keeper = normalizeKeepers([
-      {
-        name: 'gap-keeper',
-        status: 'active',
-        metrics_series: [
-          {
-            ts_unix: 5,
-            channel: 'turn',
-            cost_usd: 0.01,
-            ctx_composition: {
-              input_provenance: 'measured_request',
-              actual_input_tokens: 4200,
-              attribution: {
-                status: 'not_measured',
-                reason: 'dispatch_not_reached',
-                detail: null,
-              },
-            },
-          },
-        ],
-      },
-    ])[0]
-
-    expect(keeper?.metrics_series?.[0]?.ctx_composition).toEqual({
-      actual_input_tokens: 4200,
-      attribution: {
-        status: 'not_measured',
-        reason: 'dispatch_not_reached',
-        detail: null,
-      },
-    })
-  })
-
-  // Rows written before the attribution shape existed cannot say whether the
-  // turn was measured. Reading them as zero is the defect; answering for them
-  // either way records a judgement nobody made.
-  it('drops a composition row written before the attribution shape', () => {
-    const keeper = normalizeKeepers([
-      {
-        name: 'legacy-keeper',
-        status: 'active',
-        metrics_series: [
-          {
-            ts_unix: 5,
-            channel: 'turn',
-            cost_usd: 0.01,
-            ctx_composition: { actual_input_tokens: 1000, attributed_bytes: 0, segments: {} },
-          },
-        ],
-      },
-    ])[0]
-
-    expect(keeper?.metrics_series?.[0]?.ctx_composition).toBeNull()
-  })
-
-  it('derives wall tok/s from usage output tokens and latency', () => {
-    const [keeper] = normalizeKeepers([
-      {
-        name: 'wall-rate',
-        status: 'active',
-        metrics_series: [
-          {
-            ts_unix: 6,
-            context_ratio: 0.24,
-            context_tokens: 240,
-            context_max: 1000,
-            latency_ms: 2000,
-            channel: 'turn',
-            model_used: 'glm-5',
-            cost_usd: 0.05,
-            usage: {
-              input_tokens: 120,
-              output_tokens: 80,
-              total_tokens: 200,
-            },
-            inference_telemetry: {
-              request_latency_ms: 2000,
-              timings: {
-                predicted_per_second: 140,
-                prompt_per_second: 55,
-                cache_n: 10,
-              },
-            },
-          },
-        ],
-      },
-    ])
-
-    const metric = keeper?.metrics_series?.[0]
-    expect(metric?.input_tokens).toBe(120)
-    expect(metric?.output_tokens).toBe(80)
-    expect(metric?.total_tokens).toBe(200)
-    expect(metric?.wall_tokens_per_second).toBe(40)
-    expect(metric?.inference_telemetry?.timings?.predicted_per_second).toBe(140)
-  })
-
-  it('preserves non-context telemetry when context is unobserved', () => {
-    const [keeper] = normalizeKeepers([
-      {
-        name: 'missing-latency',
-        status: 'active',
-        metrics_series: [
-          {
-            ts_unix: 7,
-            channel: 'turn',
-            model_used: 'glm-5',
-            cost_usd: 0.05,
-            usage: {
-              input_tokens: 120,
-              output_tokens: 80,
-              total_tokens: 200,
-            },
-            inference_telemetry: {
-              timings: {
-                predicted_per_second: 140,
-              },
-            },
-          },
-        ],
-      },
-    ])
-
-    const metric = keeper?.metrics_series?.[0]
-    expect(keeper?.metrics_series).toHaveLength(1)
-    expect(metric?.context_ratio).toBeNull()
-    expect(metric?.context_tokens).toBeNull()
-    expect(metric?.context_max).toBeNull()
-    expect(metric?.latency_ms).toBeNull()
-    expect(metric?.wall_tokens_per_second).toBeNull()
-    expect(metric?.inference_telemetry?.request_latency_ms).toBeNull()
   })
 
   it('preserves paused runtime signals and blocker metadata for keeper UI', () => {

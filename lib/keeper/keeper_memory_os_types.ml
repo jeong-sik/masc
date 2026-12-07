@@ -327,18 +327,6 @@ let category_to_string = function
   | Custom name -> name
 ;;
 
-let all_categories =
-  [ Fact
-  ; Preference
-  ; Blocker
-  ; Goal
-  ; Constraint
-  ; Validated_approach
-  ; Lesson
-  ; Code_change
-  ]
-;;
-
 let category_of_string s =
   match s with
   | "code_change" -> Some Code_change

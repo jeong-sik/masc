@@ -652,11 +652,6 @@ let live_transports_serving capability =
   List.filter (fun transport -> live_transport_serves transport capability) all_of_live_transport
 ;;
 
-(* Where the steps for attaching a connection of this transport are written. *)
-let live_transport_setup_doc = function
-  | Ego_task_space -> "docs/rfc/RFC-browser-live-ego.md"
-;;
-
 type ego_space = { id : int; name : string }
 let ego_space_to_json (space : ego_space) = `Assoc ["id",`Int space.id;"name",`String space.name]
 let ego_space_of_json = function
@@ -953,7 +948,6 @@ type choice_case =
   | Ambiguous_browsers_case
   | Required_actions_unavailable_case
   | Unsupported_required_actions_case
-[@@deriving enumerate]
 
 let choice_case_code = function
   | Binding_required_case -> "browser_binding_required"
@@ -961,9 +955,6 @@ let choice_case_code = function
   | Ambiguous_browsers_case -> "ambiguous_browsers"
   | Required_actions_unavailable_case -> "required_browser_actions_unavailable"
   | Unsupported_required_actions_case -> "unsupported_required_browser_actions"
-
-let choice_case_of_code code =
-  List.find_opt (fun case -> String.equal (choice_case_code case) code) all_of_choice_case
 
 let selection_error_message = function
   | Activity_rejected rejection -> activity_rejection_message rejection

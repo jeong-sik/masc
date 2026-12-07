@@ -56,9 +56,3 @@ val remainder : 'message t -> final_text:string -> string option
     turn's text, the last one. [None] when nothing is missing, or when the
     recorded text does not continue what streamed; sending it then could
     repeat text the viewer already has. *)
-
-val finish_response : 'message t -> final_text:string -> string option
-(** Reconcile an authoritative terminal response. A raw/current prefix contributes
-    only its missing suffix. A response already shown as an earlier message is
-    not repeated; a different response starts its own paragraph. Used when the
-    client's terminal response may differ from its narrated response steps. *)

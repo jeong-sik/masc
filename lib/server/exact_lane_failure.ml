@@ -15,10 +15,6 @@ type t =
   | Output_unusable
   | Output_limit
 
-let is_transient = function
-  | Transient -> true
-  | Auth_refused | Configuration_refused | Input_refused _ | Output_unusable | Output_limit -> false
-
 (* The refusals that name the size come first, in the order
    [Keeper_exact_input_refusal.rank] gives them; [Invalid_request] names
    no cause and comes last. *)

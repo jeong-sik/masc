@@ -937,22 +937,6 @@ let redact_toml_lines (lines : string list) : string array =
   Array.of_list redacted
 ;;
 
-let redact_diff_line line =
-  let prefix, body =
-    if String.length line > 0 && (line.[0] = '+' || line.[0] = '-' || line.[0] = ' ')
-    then String.sub line 0 1, String.sub line 1 (String.length line - 1)
-    else "", line
-  in
-  let redacted_body =
-    match assignment_lhs_of_line body with
-    | Some (lhs, eq_idx) when is_secret_key lhs ->
-      String.sub body 0 (eq_idx + 1) ^ " \"[REDACTED]\""
-    | Some _ | None ->
-      body |> redact_inline_table_secrets |> redact_value_secrets
-  in
-  prefix ^ redacted_body
-;;
-
 (* Deterministic LCS-based line-level unified diff with 3-line context and structural secret redaction *)
 let compute_unified_diff ~before_label ~after_label ~before ~after =
   let a_lines = fst (Toml_line_editor.split_lines before) in

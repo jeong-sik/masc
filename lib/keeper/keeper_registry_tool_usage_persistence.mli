@@ -7,8 +7,6 @@ val flush : base_path:string -> string -> unit
 
 (** Mark a keeper as needing a flush. Called on every tool use instead
     of [flush], avoiding disk I/O in the hot path. *)
-val mark_dirty : base_path:string -> string -> unit
-
 val mark_dirty_for_base_path :
   base_path:Keeper_registry_types.Registry_base_path.t -> string -> unit
 

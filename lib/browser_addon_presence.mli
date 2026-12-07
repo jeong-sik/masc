@@ -64,10 +64,6 @@ val of_observations :
     apart. *)
 val lane : reading -> Browser_lane.Lane_name.t -> t
 
-(** The reason in words any reader may be shown: a refusal through
-    {!Lane_addon_runtime.export_refusal_message}. *)
-val unavailable_message : unavailable -> string
-
 (** The reason with each failure rendered, through
     {!Lane_addon_runtime.export_refusal_operator_message}. Only a surface
     served to the operator alone uses it, such as the lane inventory. *)

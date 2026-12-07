@@ -192,9 +192,6 @@ type category =
 (** Canonical lowercase token for a category. *)
 val category_to_string : category -> string
 
-(** Suggested categories; newly named categories are also accepted. *)
-val all_categories : category list
-
 (** Parse a lowercase snake_case name: starts with a letter, followed by
     letters/digits and single underscores separating nonempty words.
     New canonical names become {!Custom}; malformed names and the TUI labels

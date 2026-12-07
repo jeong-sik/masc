@@ -67,9 +67,6 @@ val redact_value_secrets : string -> string
     query parameters ([?key=], [?token=], [?api_key=], etc.) from a scalar
     value or TOML line. *)
 
-val redact_diff_line : string -> string
-(** Redact any sensitive assignment value or secret-shaped token in a diff line. *)
-
 val compute_unified_diff :
   before_label:string ->
   after_label:string ->

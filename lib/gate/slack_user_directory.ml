@@ -79,8 +79,6 @@ let config t = t.config
 
 let with_mu t f = Mutex.protect t.mu f
 
-let cache_size t = with_mu t (fun () -> Hashtbl.length t.cache)
-
 let entry_ttl t = function
   | Label _ -> t.config.success_ttl_sec
   | Fetch_failed -> t.config.failure_ttl_sec

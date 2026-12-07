@@ -13,21 +13,6 @@ type handoff_target =
   ; tools : Tool.t list
   }
 
-(** Result of a handoff execution *)
-type handoff_result =
-  { target_name : string
-  ; response : Types.api_response
-  }
-
-(** Delegate function type -- provided by Agent at runtime.
-    Takes switch, target definition, and user prompt.
-    Returns the sub-agent's API response or an error. *)
-type delegate_fn =
-  sw:Eio.Switch.t
-  -> handoff_target
-  -> string
-  -> (Types.api_response, Error.t) result
-
 (** Create a handoff tool visible to the LLM.
     [delegate] is the real execution closure. The target name is the exact tool
     name; no prefix, alias, or post-execution interception is involved. *)

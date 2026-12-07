@@ -11,7 +11,6 @@ let openai_chat = Openai_chat
 let openai_responses = Openai_responses
 let ollama_chat = Ollama_chat
 let gemini_generate_content = Gemini_generate_content
-let glm_chat = Glm_chat
 
 let output_token_envelope = function
   | Anthropic_messages -> Types.Anthropic_messages_max_tokens

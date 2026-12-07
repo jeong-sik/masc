@@ -617,25 +617,6 @@ val attempt_stalled :
     pre-#28417 behaviour, so a lost progress signal cannot silently disable
     enforcement. *)
 
-val context_overflow_shrink_sequence :
-  ?shrink_capacity:
-    (capacity:int -> default_capacity:int -> int) ->
-  ?final_shrink_capacity:(capacity:int -> int option) ->
-  ?on_memory_capacity_refusal:Keeper_memory_delivery_reprojection.t ->
-  ?on_memory_retry:(unit -> unit) ->
-  starting_capacity:int ->
-  same_run_retry_authorized:(unit -> bool) ->
-  shrink_admits_history:(capacity:int -> bool) ->
-  on_shrink_retry:
-    (shrink_attempt:int ->
-     previous_capacity:int ->
-     capacity:int ->
-     unit) ->
-  attempt:(capacity:int -> ('ok, Agent_core.Error.t) result) ->
-  unit ->
-  ('ok, Agent_core.Error.t) result
-(** See {!Keeper_context_overflow.retry}. *)
-
 val is_size_refusal : Agent_core.Error.t -> bool
 (** See {!Keeper_context_overflow.is_size_refusal}. *)
 

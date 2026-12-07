@@ -12,10 +12,6 @@ val key_path : base_path:string -> string
     browser session value for host-local CLI/TUI callers. *)
 val session_path : base_path:string -> string
 
-(** [<base_path>/.masc/auth/local-operator.pat]: optional scoped non-admin PAT
-    for local stdio/MCP automation. Never holds [CanAdmin]. *)
-val pat_path : base_path:string -> string
-
 (** Draws a fresh 32-byte (64 lowercase hex characters) key from the OS
     CSPRNG. *)
 val draw_key : unit -> string

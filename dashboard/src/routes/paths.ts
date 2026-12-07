@@ -6,7 +6,9 @@
 // link that opens it.
 
 export const ROUTE = {
-  pulse: '/pulse',
+  lanes: '/lanes',
+  lanesAddons: '/lanes/addons',
+  pulse: '/observability/pulse',
   workGoals: '/work/goals',
   workTasks: '/work/tasks',
   workInbox: '/work/inbox',
@@ -16,16 +18,15 @@ export const ROUTE = {
   knowledgeArtifacts: '/knowledge/artifacts',
   knowledgeMemory: '/knowledge/memory',
   keepers: '/keepers',
-  runtimeQuotas: '/runtime/quotas',
-  runtimeEfficiency: '/runtime/efficiency',
-  runtimeLanes: '/runtime/lanes',
-  runtimeConfig: '/runtime/config',
-  runtimeTools: '/runtime/tools',
-  runtimePrompts: '/runtime/prompts',
-  runtimeAddons: '/runtime/addons',
-  infraSandboxes: '/infra/sandboxes',
-  infraRepos: '/infra/repos',
-  infraLogs: '/infra/logs',
+  runtimeQuotas: '/observability/quotas',
+  runtimeEfficiency: '/observability/efficiency',
+  runtimeLanes: '/observability/model-lanes',
+  runtimeConfig: '/observability/config',
+  runtimeTools: '/observability/tools',
+  runtimePrompts: '/observability/prompts',
+  infraSandboxes: '/observability/sandboxes',
+  infraRepos: '/observability/repos',
+  infraLogs: '/observability/logs',
   settings: '/settings',
   account: '/account',
   accountProfile: '/account/profile',
@@ -63,7 +64,7 @@ export const MUSIC_STUDIO_SEGMENT = 'studio'
 /** The Music Studio of one Add-on installation: the installation's address
  *  followed by {@link MUSIC_STUDIO_SEGMENT}. */
 export function musicStudioPath(installationId: string): string {
-  return `${entityPath(ROUTE.runtimeAddons, installationId)}/${MUSIC_STUDIO_SEGMENT}`
+  return `${entityPath(ROUTE.lanesAddons, installationId)}/${MUSIC_STUDIO_SEGMENT}`
 }
 
 /** A link to that studio, opened at one project when one is given. */

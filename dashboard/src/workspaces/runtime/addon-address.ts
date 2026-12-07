@@ -18,7 +18,7 @@ export function readLaneAddons(reason: FetchReason): Promise<Observed<LaneAddons
 }
 
 /**
- * The Add-on address of one worker, `#/runtime/addons/<installation_id>`. The
+ * The Add-on address of one worker, `#/lanes/addons/<installation_id>`. The
  * address names a declaration, not a worker instance (#56660), so a worker a
  * declaration holds is reached through that declaration's id. A worker no
  * declaration holds is reached through its own `addon_id`, the key the

@@ -561,7 +561,7 @@ export function TopBar(): ReactElement {
   // instance address, so the menu opens the Add-on directly instead of only
   // landing on the Add-ons tab. The top bar is outside the workspace host's
   // route gate, so it applies the same decision before reading cached entries.
-  const showAddonMenu = route.workspace === 'runtime'
+  const showAddonMenu = route.workspace === 'lanes'
     && route.subroute === 'addons'
     && !mobile
     && evaluateRouteAccess(route.access, session).allowed
@@ -697,7 +697,7 @@ export function TopBar(): ReactElement {
             <div key=${group.category} className="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
               <span className="ap-addon-group-label" aria-hidden="true">${group.label}</span>
               ${group.entries.map((entry) => {
-                const path = entityPath(ROUTE.runtimeAddons, entry.installationId)
+                const path = entityPath(ROUTE.lanesAddons, entry.installationId)
                 const active = route.entityId === entry.installationId
                 return html`
                   <a

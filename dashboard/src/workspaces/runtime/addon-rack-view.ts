@@ -252,6 +252,26 @@ export interface SubscriptionEditing {
   readonly unsubscribe: (subscription: LaneSubscription) => void
   /** Makes a subscription name another run: the one its module is in now. */
   readonly move: (subscription: LaneSubscription, runId: string) => void
+  /** Toggles whether new observations enqueue a one-shot wake schedule for the Keeper. */
+  readonly setWake: (subscription: LaneSubscription, wake: boolean) => void
+}
+
+function WakeToggleButton(props: { readonly subscription: LaneSubscription; readonly editing: SubscriptionEditing }) {
+  const { subscription, editing } = props
+  const nextWake = !subscription.wake
+  return html`
+    <button
+      type="button"
+      className="btn-ghost rack-unsubscribe"
+      disabled=${editing.busy}
+      aria-pressed=${subscription.wake}
+      data-toggle-wake=${subscription.keeperName}
+      aria-label=${`Keeper ${subscription.keeperName} 의 ${subscription.outputId} 구독 새 관측 시 깨우기`}
+      onClick=${() => editing.setWake(subscription, nextWake)}
+    >
+      ${subscription.wake ? '깨우기 끄기' : '새 관측 시 깨우기'}
+    </button>
+  `
 }
 
 function UnsubscribeButton(props: { readonly subscription: LaneSubscription; readonly editing: SubscriptionEditing }) {
@@ -268,23 +288,30 @@ function SubscribeForm(props: {
   readonly output: string
   readonly knownKeepers: readonly string[]
   readonly busy: boolean
-  readonly onSubscribe: (keeperName: string) => void
+  readonly onSubscribe: (keeperName: string, wake: boolean) => void
 }) {
   const [name, setName] = useState('')
+  const [wake, setWake] = useState(false)
   const listId = useId()
   const keeperName = name.trim()
   return html`
     <form className="rack-subscribe" data-subscribe-output=${props.output}
       onSubmit=${(event: SyntheticEvent) => {
         event.preventDefault()
-        if (keeperName === '') return
-        props.onSubscribe(keeperName)
+        if (props.busy || keeperName === '') return
+        props.onSubscribe(keeperName, wake)
         setName('')
+        setWake(false)
       }}>
       <input type="text" list=${listId} value=${name} placeholder="Keeper 이름" disabled=${props.busy}
         aria-label=${`${props.output} 를 구독할 Keeper`}
         onInput=${(event: SyntheticEvent) => setName((event.currentTarget as HTMLInputElement).value)} />
       <datalist id=${listId}>${props.knownKeepers.map((keeper) => html`<option key=${keeper} value=${keeper}></option>`)}</datalist>
+      <label className="rack-subscribe-wake">
+        <input type="checkbox" checked=${wake} disabled=${props.busy}
+          onChange=${(event: SyntheticEvent) => setWake((event.currentTarget as HTMLInputElement).checked)} />
+        <span>깨우기</span>
+      </label>
       <button type="submit" className="btn-ghost" disabled=${props.busy || keeperName === ''}>구독 추가</button>
     </form>
   `
@@ -435,7 +462,9 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
   const hasOutput = (patch: SubscriptionPatch) => wiring !== null && wiring.outputs.includes(patch.subscription.outputId)
   // The Keepers that find the references: not one whose subscription the server cannot read, nor one that may not
   // read this module.
-  const subscribingKeepers = subscribedKeepers(subscribers.filter((patch) => hasOutput(patch) && reachesKeeper(patch)))
+  const reachableSubscribers = subscribers.filter((patch) => hasOutput(patch) && reachesKeeper(patch))
+  const subscribingKeepers = subscribedKeepers(reachableSubscribers)
+  const wakingKeepers = subscribedKeepers(reachableSubscribers.filter((patch) => patch.subscription.wake))
   // A subscription names an installation and a run; a module that has both can be subscribed to. While the file
   // names a run the server has yet to apply, a subscription made here would name the run the module leaves.
   const subscribable = subscriptionEditing !== null && module.installationId !== null && module.runId !== null && pendingRun === null
@@ -502,16 +531,19 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
                 <span className="mono">${output}</span>${readers(output).length > 0 && ` → ${readers(output).join(', ')}`}
                 ${subscribers.filter((patch) => patch.subscription.outputId === output).map((patch) => html`
                   <div key=${patch.subscription.keeperName} className="rack-subscriber"
-                    data-subscriber=${patch.subscription.keeperName} data-subscription=${subscriptionState(patch)}>
-                    Keeper <span className="mono">${patch.subscription.keeperName}</span> 구독 · ${readingText(patch)}
+                    data-subscriber=${patch.subscription.keeperName}
+                    data-subscription=${subscriptionState(patch)}
+                    data-subscription-wake=${patch.subscription.wake ? 'true' : 'false'}>
+                    Keeper <span className="mono">${patch.subscription.keeperName}</span> 구독 · ${patch.subscription.wake ? '깨우기 켜짐' : '참조만'} · ${readingText(patch)}
+                    ${subscriptionEditing !== null && html`<${WakeToggleButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
                     ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
                   </div>
                 `)}
                 ${subscribable !== null && html`
                   <${SubscribeForm} output=${output} busy=${subscribable.editing.busy}
                     knownKeepers=${subscribedKeepers(subscriptions ?? [])}
-                    onSubscribe=${(keeperName: string) => subscribable.editing.subscribe({
-                      keeperName, runId: subscribable.runId, installationId: subscribable.installationId, outputId: output,
+                    onSubscribe=${(keeperName: string, wake: boolean) => subscribable.editing.subscribe({
+                      keeperName, runId: subscribable.runId, installationId: subscribable.installationId, outputId: output, wake,
                     })} />
                 `}
               </div>
@@ -560,7 +592,10 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
             ${effects.map((effect, idx) => html`<li key=${idx} data-effect=${effect.kind}>${effectLine(effect)}</li>`)}
             ${subscribingKeepers.length > 0 && html`
               <li data-effect="keeper_reads">
-                Keeper <span className="mono">${subscribingKeepers.join(' ')}</span> 가 다음에 돌 때 새 관측의 참조를 봄 · Keeper 를 깨우지는 않음
+                Keeper <span className="mono">${subscribingKeepers.join(' ')}</span> 가 다음에 돌 때 새 관측의 참조를 봄
+                ${wakingKeepers.length > 0
+                  ? html` · 그중 <span className="mono">${wakingKeepers.join(' ')}</span> 는 새 관측이 나오면 1회 깨우기 예약됨`
+                  : ' · Keeper 를 깨우지는 않음'}
               </li>
             `}
           </ul>

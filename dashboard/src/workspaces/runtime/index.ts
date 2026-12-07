@@ -4,7 +4,6 @@ import { sessionEpoch } from '../../core'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { MUSIC_STUDIO_SEGMENT } from '../../routes/paths'
 import { WorkspaceLoading } from '../workspace-loading'
-import { AddonsTab } from './addons-tab'
 import { EfficiencyTab } from './efficiency-tab'
 import { LanesTab } from './lanes-tab'
 import { PromptsTab } from './prompts-tab'
@@ -21,6 +20,12 @@ import {
 // The studio loads the score engine, so it loads only when its address opens.
 const MusicStudio = createPreloadableLazy<{ installationId: string }>(
   async () => (await import('./music-studio')).MusicStudio,
+)
+
+// Keep AddonsTab dynamically imported here too (matching lanes/index.ts) so
+// Vite/Rollup never emits a mixed static/dynamic import chunk warning.
+const AddonsTab = createPreloadableLazy<WorkspaceViewProps>(
+  async () => (await import('./addons-tab')).AddonsTab,
 )
 
 export {
@@ -51,7 +56,11 @@ function renderRuntimeTab(active: RuntimeSubroute, props: WorkspaceViewProps) {
             <${MusicStudio.Component} installationId=${props.entityId} />
           <//>
         `
-        : html`<${AddonsTab} ...${props} />`
+        : html`
+          <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
+            <${AddonsTab.Component} ...${props} />
+          <//>
+        `
   }
 }
 

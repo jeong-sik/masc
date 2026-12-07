@@ -9,7 +9,12 @@ import { resetObserverStateForTests } from './core/observer'
 import { serverBoot } from './core/server-boot'
 import { SERVER_BOOT_POLL_MS } from './core/server-boot-watch'
 import { currentRoute, navigate, resetRouterForTests } from './routes/router'
-import { WORKSPACE_LOADERS, getWorkspaceComponent, preloadWorkspace } from './workspaces/registry'
+import {
+  WORKSPACE_LOADERS,
+  getWorkspaceComponent,
+  preloadWorkspace,
+  resetWorkspaceRegistryForTests,
+} from './workspaces/registry'
 import {
   activeOverlay,
   commandPaletteMounted,
@@ -32,10 +37,10 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
   beforeEach(() => {
     container = document.createElement('div')
     document.body.appendChild(container)
-    window.location.hash = '#/pulse'
+    window.location.hash = '#/lanes'
     resetAuthStateForTests()
     resetObserverStateForTests()
-    resetRouterForTests('/pulse')
+    resetRouterForTests('/lanes')
     resetShellStateForTests()
   })
 
@@ -294,9 +299,19 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(railExpanded.value).toBe(false)
 
     await act(async () => {
+      fireEvent.keyDown(document, { key: '3' })
+    })
+    expect(currentRoute.value.path).toBe('/keepers')
+
+    await act(async () => {
+      fireEvent.keyDown(document, { key: '4' })
+    })
+    expect(currentRoute.value.path).toBe('/knowledge/board')
+
+    await act(async () => {
       fireEvent.keyDown(document, { key: '5' })
     })
-    expect(currentRoute.value.path).toBe('/runtime/quotas')
+    expect(currentRoute.value.path).toBe('/observability/pulse')
 
     await act(async () => {
       fireEvent.keyDown(document, { key: ',' })
@@ -364,7 +379,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     await act(async () => {
       render(h(App, {}), { container })
     })
-    expect(currentRoute.value.workspace).toBe('pulse')
+    expect(currentRoute.value.workspace).toBe('lanes')
     navigate('/work/goals')
     expect(currentRoute.value.path).toBe('/work/goals')
   })
@@ -400,7 +415,12 @@ describe('shouldBootstrapCommandPaletteShortcut', () => {
   })
 })
 describe('workspaces/registry preloadWorkspace', () => {
+  beforeEach(() => {
+    resetWorkspaceRegistryForTests()
+  })
+
   afterEach(() => {
+    resetWorkspaceRegistryForTests()
     vi.restoreAllMocks()
   })
 
@@ -486,10 +506,10 @@ describe('the gate while the server cannot be reached', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     container = document.createElement('div')
     document.body.appendChild(container)
-    window.location.hash = '#/pulse'
+    window.location.hash = '#/lanes'
     resetAuthStateForTests()
     resetObserverStateForTests()
-    resetRouterForTests('/pulse')
+    resetRouterForTests('/lanes')
     resetShellStateForTests()
     healthReads = 0
     answerHealth = down

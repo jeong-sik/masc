@@ -171,8 +171,8 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
               }}>
                 ${loadFailed ? '새로고침' : '다시 시도'}
               </button>
-              <button type="button" className="btn-ghost" onClick=${() => navigate(ROUTE.pulse)}>
-                Pulse로 이동
+              <button type="button" className="btn-ghost" onClick=${() => navigate(ROUTE.lanes)}>
+                Lanes로 이동
               </button>
             </div>
           </div>
@@ -374,8 +374,8 @@ function WorkspaceHost(): ReactElement {
               권한 없는 API 요청은 전송하지 않습니다.
             </p>
             <div className="ap-placeholder-actions">
-              <button type="button" className="btn-primary" onClick=${() => navigate(ROUTE.pulse)}>
-                1 Pulse로 이동
+              <button type="button" className="btn-primary" onClick=${() => navigate(ROUTE.lanes)}>
+                1 Lanes로 이동
               </button>
               <button type="button" className="btn-ghost" onClick=${() => navigate(ROUTE.account)}>
                 Account 확인
@@ -629,7 +629,7 @@ export function App(): ReactElement {
         navigate(ROUTE.settings)
         return
       }
-      if (event.key >= '1' && event.key <= '6') {
+      if (event.key >= '1' && event.key <= String(TRUNK_NAV.length)) {
         const trunk = TRUNK_NAV[Number(event.key) - 1]
         if (trunk) {
           event.preventDefault()

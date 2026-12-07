@@ -44,7 +44,7 @@ export interface WorkspaceNavDef {
   readonly id: WorkspaceId
   readonly label: string
   readonly shortLabel: string
-  readonly trunkKey?: '1' | '2' | '3' | '4' | '5' | '6'
+  readonly trunkKey?: '1' | '2' | '3' | '4' | '5'
   readonly shortcut?: string
   readonly section: 'trunk' | 'footer'
   readonly defaultPath: string
@@ -102,22 +102,25 @@ export const ACCOUNT_SUBTABS = [
 export type AccountSubTab = (typeof ACCOUNT_SUBTABS)[number]
 
 /**
- * Locked Proposal A+ Navigation Manifest:
- * 6 L0 Trunks + 2 Rail Footer Anchors, each with its L1 sub-tabs.
+ * Navigation Manifest:
+ * 5 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`)
+ * + 2 Rail Footer Anchors (`Settings`, `Account`), each with its L1 sub-tabs.
  */
 export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
   {
-    id: 'pulse',
-    label: 'Pulse',
-    shortLabel: 'Pulse',
+    id: 'lanes',
+    label: 'Lanes',
+    shortLabel: 'Lanes',
     trunkKey: '1',
     shortcut: '1',
     section: 'trunk',
-    defaultPath: ROUTE.pulse,
+    defaultPath: ROUTE.lanes,
     access: 'member',
-    supportsTimeWindow: true,
     defaultProvenance: 'LIVE SSE',
-    subtabs: [],
+    subtabs: [
+      { id: 'workflows', label: 'Workflows', path: ROUTE.lanes, access: 'member', defaultProvenance: 'LIVE SSE' },
+      { id: 'addons', label: 'Add-ons', path: ROUTE.lanesAddons, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+    ],
   },
   {
     id: 'work',
@@ -137,11 +140,23 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     ],
   },
   {
+    id: 'keepers',
+    label: 'Keepers',
+    shortLabel: 'Keep',
+    trunkKey: '3',
+    shortcut: '3',
+    section: 'trunk',
+    defaultPath: ROUTE.keepers,
+    access: 'member',
+    defaultProvenance: 'LIVE SSE',
+    subtabs: [],
+  },
+  {
     id: 'knowledge',
     label: 'Knowledge',
     shortLabel: 'Know',
-    trunkKey: '3',
-    shortcut: '3',
+    trunkKey: '4',
+    shortcut: '4',
     section: 'trunk',
     defaultPath: ROUTE.knowledgeBoard,
     access: 'member',
@@ -154,49 +169,24 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     ],
   },
   {
-    id: 'keepers',
-    label: 'Keepers',
-    shortLabel: 'Keep',
-    trunkKey: '4',
-    shortcut: '4',
-    section: 'trunk',
-    defaultPath: ROUTE.keepers,
-    access: 'member',
-    defaultProvenance: 'LIVE SSE',
-    subtabs: [],
-  },
-  {
-    id: 'runtime',
-    label: 'Runtime',
-    shortLabel: 'Run',
+    id: 'observability',
+    label: 'Observability',
+    shortLabel: 'Obs',
     trunkKey: '5',
     shortcut: '5',
     section: 'trunk',
-    defaultPath: ROUTE.runtimeQuotas,
+    defaultPath: ROUTE.pulse,
     access: 'member',
     supportsTimeWindow: true,
-    defaultProvenance: 'SYNCED',
+    defaultProvenance: 'LIVE SSE',
     subtabs: [
+      { id: 'pulse', label: 'Pulse', path: ROUTE.pulse, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
       { id: 'quotas', label: 'Quotas', path: ROUTE.runtimeQuotas, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'efficiency', label: 'Efficiency', path: ROUTE.runtimeEfficiency, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-      { id: 'lanes', label: 'Model Lanes', path: ROUTE.runtimeLanes, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-      { id: 'config', label: 'Config', path: ROUTE.runtimeConfig, access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+      { id: 'model-lanes', label: 'Model Routing', path: ROUTE.runtimeLanes, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'tools', label: 'Tools', path: ROUTE.runtimeTools, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
       { id: 'prompts', label: 'Prompts', path: ROUTE.runtimePrompts, access: 'member', defaultProvenance: 'SYNCED' },
-      { id: 'addons', label: 'Add-ons', path: ROUTE.runtimeAddons, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-    ],
-  },
-  {
-    id: 'infra',
-    label: 'Infra',
-    shortLabel: 'Infra',
-    trunkKey: '6',
-    shortcut: '6',
-    section: 'trunk',
-    defaultPath: ROUTE.infraSandboxes,
-    access: 'admin',
-    defaultProvenance: 'SYNCED',
-    subtabs: [
+      { id: 'config', label: 'Config', path: ROUTE.runtimeConfig, access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
       { id: 'sandboxes', label: 'Sandboxes', path: ROUTE.infraSandboxes, access: 'admin', defaultProvenance: 'SYNCED' },
       { id: 'repos', label: 'Repos', path: ROUTE.infraRepos, access: 'member', defaultProvenance: 'SNAPSHOT' },
       { id: 'logs', label: 'Logs', path: ROUTE.infraLogs, access: 'admin', defaultProvenance: 'LIVE SSE' },
@@ -248,26 +238,27 @@ export const WORKSPACE_NAV_BY_ID: Readonly<Record<WorkspaceId, WorkspaceNavDef>>
  * All 22+ canonical Proposal A+ routes indexed by `⌘K` Command Palette and RBAC guard.
  */
 export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
-  { id: 'pulse', workspace: 'pulse', subroute: 'overview', path: ROUTE.pulse, label: '1 Pulse — Fleet Overview', keywords: ['overview', 'home', 'kpi', 'heartbeat', '펄스', '개요'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
+  { id: 'lanes-workflows', workspace: 'lanes', subroute: 'workflows', path: ROUTE.lanes, label: '1 Lanes — Workflows & Goal Reach', keywords: ['lane', 'flow', 'workflow', 'home', 'schedule', 'keeper', 'goal', '레인', '워크플로우', '홈'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
+  { id: 'lanes-addons', workspace: 'lanes', subroute: 'addons', path: ROUTE.lanesAddons, label: '1 Lanes → Add-ons & Browser Lane', keywords: ['addon', 'browser', 'plugin', 'rack', '애드온', '모듈'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'work-goals', workspace: 'work', subroute: 'goals', path: ROUTE.workGoals, label: '2 Work → Goals', keywords: ['goal', 'criterion', 'verification', '목표'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-tasks', workspace: 'work', subroute: 'tasks', path: ROUTE.workTasks, label: '2 Work → Tasks & Schedules', keywords: ['task', 'schedule', 'backlog', 'cron', '작업', '일정'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-inbox', workspace: 'work', subroute: 'inbox', path: ROUTE.workInbox, label: '2 Work → Unified Inbox (HITL)', keywords: ['inbox', 'approval', 'ask', 'gate', '승인', '질문', '인박스'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'work-candle', workspace: 'work', subroute: 'candle', path: ROUTE.workCandle, label: '2 Work → Candle & Scorecard', keywords: ['candle', 'ledger', 'reward', 'scorecard', '캔들'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-  { id: 'knowledge-board', workspace: 'knowledge', subroute: 'board', path: ROUTE.knowledgeBoard, label: '3 Knowledge → Board', keywords: ['board', 'hearth', 'post', 'comment', '게시판'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'knowledge-wiki', workspace: 'knowledge', subroute: 'wiki', path: ROUTE.knowledgeWiki, label: '3 Knowledge → Librarian Wiki', keywords: ['wiki', 'lint', 'librarian', '위키'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'knowledge-artifacts', workspace: 'knowledge', subroute: 'artifacts', path: ROUTE.knowledgeArtifacts, label: '3 Knowledge → Artifacts', keywords: ['artifact', 'html', 'markdown', '아티팩트'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
-  { id: 'knowledge-memory', workspace: 'knowledge', subroute: 'memory', path: ROUTE.knowledgeMemory, label: '3 Knowledge → World Memory & Diff', keywords: ['memory', 'world', 'conflict', 'diff', '기억', '메모리'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-  { id: 'keepers-fleet', workspace: 'keepers', subroute: 'fleet', path: ROUTE.keepers, label: '4 Keepers → Fleet Wall', keywords: ['keeper', 'agent', 'fleet', 'chat', '키퍼'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
-  { id: 'runtime-quotas', workspace: 'runtime', subroute: 'quotas', path: ROUTE.runtimeQuotas, label: '5 Runtime → Provider Quotas & Rate Limits', keywords: ['provider', 'quota', 'rate limit', '429', 'api key', '프로바이더', '할당량'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-  { id: 'runtime-efficiency', workspace: 'runtime', subroute: 'efficiency', path: ROUTE.runtimeEfficiency, label: '5 Runtime → Efficiency & Prompt Cache', keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-  { id: 'runtime-lanes', workspace: 'runtime', subroute: 'lanes', path: ROUTE.runtimeLanes, label: '5 Runtime → Model Lanes, Exact Output & Fusion', keywords: ['lane', 'model lane', 'failover', 'exact', 'fusion', 'model', '레인', '모델 레인'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-  { id: 'runtime-config', workspace: 'runtime', subroute: 'config', path: ROUTE.runtimeConfig, label: '5 Runtime → Add or Edit Runtimes', keywords: ['provider', 'model', 'config', 'toml', '런타임', '설정'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'runtime-tools', workspace: 'runtime', subroute: 'tools', path: ROUTE.runtimeTools, label: '5 Runtime → Tools, Skills & Connectors', keywords: ['tool', 'skill', 'connector', 'discord', 'slack', '도구'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-  { id: 'runtime-prompts', workspace: 'runtime', subroute: 'prompts', path: ROUTE.runtimePrompts, label: '5 Runtime → Prompts, World & Presets', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'runtime-addons', workspace: 'runtime', subroute: 'addons', path: ROUTE.runtimeAddons, label: '5 Runtime → Lane Add-ons & Browser Lane', keywords: ['addon', 'browser', 'plugin', '애드온'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-  { id: 'infra-sandboxes', workspace: 'infra', subroute: 'sandboxes', path: ROUTE.infraSandboxes, label: '6 Infra → Sandboxes (MicroVM / SSH / Docker)', keywords: ['sandbox', 'microvm', 'ssh', 'docker', '샌드박스'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'infra-repos', workspace: 'infra', subroute: 'repos', path: ROUTE.infraRepos, label: '6 Infra → Repositories & 24h Diffs', keywords: ['repo', 'git', 'diff', '저장소'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
-  { id: 'infra-logs', workspace: 'infra', subroute: 'logs', path: ROUTE.infraLogs, label: '6 Infra → Live SSE Logs', keywords: ['log', 'logs', 'stream', '로그'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
+  { id: 'keepers-fleet', workspace: 'keepers', subroute: 'fleet', path: ROUTE.keepers, label: '3 Keepers → Fleet Wall', keywords: ['keeper', 'agent', 'fleet', 'chat', '키퍼'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
+  { id: 'knowledge-board', workspace: 'knowledge', subroute: 'board', path: ROUTE.knowledgeBoard, label: '4 Knowledge → Board', keywords: ['board', 'hearth', 'post', 'comment', '게시판'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'knowledge-wiki', workspace: 'knowledge', subroute: 'wiki', path: ROUTE.knowledgeWiki, label: '4 Knowledge → Librarian Wiki', keywords: ['wiki', 'lint', 'librarian', '위키'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'knowledge-artifacts', workspace: 'knowledge', subroute: 'artifacts', path: ROUTE.knowledgeArtifacts, label: '4 Knowledge → Artifacts', keywords: ['artifact', 'html', 'markdown', '아티팩트'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
+  { id: 'knowledge-memory', workspace: 'knowledge', subroute: 'memory', path: ROUTE.knowledgeMemory, label: '4 Knowledge → World Memory & Diff', keywords: ['memory', 'world', 'conflict', 'diff', '기억', '메모리'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'obs-pulse', workspace: 'observability', subroute: 'pulse', path: ROUTE.pulse, label: '5 Observability → Pulse Overview', keywords: ['overview', 'pulse', 'kpi', 'heartbeat', '펄스', '관측', '개요'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
+  { id: 'obs-quotas', workspace: 'observability', subroute: 'quotas', path: ROUTE.runtimeQuotas, label: '5 Observability → Provider Quotas & Rate Limits', keywords: ['provider', 'quota', 'rate limit', '429', 'api key', '프로바이더', '할당량'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'obs-efficiency', workspace: 'observability', subroute: 'efficiency', path: ROUTE.runtimeEfficiency, label: '5 Observability → Efficiency & Prompt Cache', keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
+  { id: 'obs-model-lanes', workspace: 'observability', subroute: 'model-lanes', path: ROUTE.runtimeLanes, label: '5 Observability → Model Routing, Exact Output & Fusion', keywords: ['lane', 'model lane', 'routing', 'failover', 'exact', 'fusion', 'model', '모델 레인'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'obs-tools', workspace: 'observability', subroute: 'tools', path: ROUTE.runtimeTools, label: '5 Observability → Tools, Skills & Connectors', keywords: ['tool', 'skill', 'connector', 'discord', 'slack', '도구'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
+  { id: 'obs-prompts', workspace: 'observability', subroute: 'prompts', path: ROUTE.runtimePrompts, label: '5 Observability → Prompts, World & Presets', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'obs-config', workspace: 'observability', subroute: 'config', path: ROUTE.runtimeConfig, label: '5 Observability → Add or Edit Runtimes', keywords: ['provider', 'model', 'config', 'toml', '런타임', '설정'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'obs-sandboxes', workspace: 'observability', subroute: 'sandboxes', path: ROUTE.infraSandboxes, label: '5 Observability → Sandboxes (MicroVM / SSH / Docker)', keywords: ['sandbox', 'microvm', 'ssh', 'docker', '샌드박스'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'obs-repos', workspace: 'observability', subroute: 'repos', path: ROUTE.infraRepos, label: '5 Observability → Repositories & 24h Diffs', keywords: ['repo', 'git', 'diff', '저장소'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
+  { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, label: '5 Observability → Live SSE Logs', keywords: ['log', 'logs', 'stream', '로그'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'settings', workspace: 'settings', subroute: 'runtime', path: ROUTE.settings, label: 'Settings — Schema Config & TOML Patch', keywords: ['setting', 'config', 'toml', 'schema', '설정'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-profile', workspace: 'account', subroute: 'profile', path: ROUTE.accountProfile, label: 'Account: Profile, Sessions & Workspaces', keywords: ['account', 'profile', 'login', 'logout', 'workspace', 'bearer', '계정'], access: 'public', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-pats', workspace: 'account', subroute: 'pats', path: ROUTE.accountPats, label: 'Account: Personal Access Tokens (PATs)', keywords: ['account', 'pat', 'token', 'mcp', '토큰'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
@@ -281,10 +272,26 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
  * Legacy hash aliases cleanly mapped onto Proposal A+ canonical paths.
  */
 const LEGACY_PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
-  '': ROUTE.pulse,
-  '/': ROUTE.pulse,
+  '': ROUTE.lanes,
+  '/': ROUTE.lanes,
+  '/flows': ROUTE.lanes,
+  '/workflows': ROUTE.lanes,
+  '/pulse': ROUTE.pulse,
   '/overview': ROUTE.pulse,
   '/command': ROUTE.pulse,
+  '/runtime': ROUTE.runtimeQuotas,
+  '/runtime/quotas': ROUTE.runtimeQuotas,
+  '/runtime/efficiency': ROUTE.runtimeEfficiency,
+  '/runtime/lanes': ROUTE.runtimeLanes,
+  '/runtime/config': ROUTE.runtimeConfig,
+  '/runtime/tools': ROUTE.runtimeTools,
+  '/runtime/prompts': ROUTE.runtimePrompts,
+  '/runtime/addons': ROUTE.lanesAddons,
+  '/addons': ROUTE.lanesAddons,
+  '/infra': ROUTE.infraSandboxes,
+  '/infra/sandboxes': ROUTE.infraSandboxes,
+  '/infra/repos': ROUTE.infraRepos,
+  '/infra/logs': ROUTE.infraLogs,
   '/monitoring': ROUTE.runtimeEfficiency,
   '/monitor': ROUTE.runtimeEfficiency,
   '/connectors': ROUTE.runtimeTools,
@@ -336,6 +343,22 @@ function normalizeRawInput(raw: string): { readonly pathname: string; readonly q
   if ((lower === '/monitoring' || lower === '/monitor') && query.section === 'board') {
     return { pathname: ROUTE.knowledgeBoard, query }
   }
+  if (lower.startsWith('/pulse/')) {
+    return { pathname: ROUTE.pulse, query }
+  }
+  if (lower.startsWith('/runtime/addons/')) {
+    return { pathname: `/lanes/addons/${pathname.slice('/runtime/addons/'.length)}`, query }
+  }
+  if (lower.startsWith('/runtime/')) {
+    const rest = lower.slice('/runtime/'.length).split('/')[0] ?? 'quotas'
+    const mapped = LEGACY_PATH_ALIASES[`/runtime/${rest}`] ?? ROUTE.runtimeQuotas
+    return { pathname: mapped, query }
+  }
+  if (lower.startsWith('/infra/')) {
+    const rest = lower.slice('/infra/'.length).split('/')[0] ?? 'sandboxes'
+    const mapped = LEGACY_PATH_ALIASES[`/infra/${rest}`] ?? ROUTE.infraSandboxes
+    return { pathname: mapped, query }
+  }
   const aliased = LEGACY_PATH_ALIASES[lower]
   if (aliased) {
     return { pathname: aliased, query }
@@ -350,17 +373,35 @@ export function parseKeeperEntityTab(value: string | undefined): KeeperEntityTab
 export function resolveRoute(rawInput: string): ResolvedRoute {
   const { pathname, query } = normalizeRawInput(rawInput)
   const segments = pathname.split('/').filter(Boolean)
-  const head = (segments[0] ?? 'pulse').toLowerCase()
+  const head = (segments[0] ?? 'lanes').toLowerCase()
 
-  if (head === 'pulse') {
+  if (head === 'lanes') {
+    const valid = WORKSPACE_NAV_BY_ID.lanes.subtabs
+    const requested = (segments[1] ?? 'workflows').toLowerCase()
+    const tab = valid.find((t) => t.id === requested) ?? valid[0]!
+    const entityId = tab.id === 'addons' && segments[2] ? decodeURIComponent(segments[2]) : undefined
+    if (entityId !== undefined && segments[3]?.toLowerCase() === MUSIC_STUDIO_SEGMENT) {
+      return {
+        path: musicStudioPath(entityId),
+        workspace: 'lanes',
+        subroute: tab.id,
+        entityId,
+        entityTab: MUSIC_STUDIO_SEGMENT,
+        query,
+        access: 'admin',
+        supportsTimeWindow: false,
+        defaultProvenance: 'SYNCED',
+      }
+    }
     return {
-      path: ROUTE.pulse,
-      workspace: 'pulse',
-      subroute: 'overview',
+      path: entityId ? entityPath(tab.path, entityId) : tab.path,
+      workspace: 'lanes',
+      subroute: tab.id,
+      entityId,
       query,
-      access: 'member',
-      supportsTimeWindow: true,
-      defaultProvenance: 'LIVE SSE',
+      access: tab.access,
+      supportsTimeWindow: tab.supportsTimeWindow === true,
+      defaultProvenance: tab.defaultProvenance ?? 'LIVE SSE',
     }
   }
 
@@ -426,53 +467,18 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
     }
   }
 
-  if (head === 'runtime') {
-    const valid = WORKSPACE_NAV_BY_ID.runtime.subtabs
-    const requested = (segments[1] ?? 'quotas').toLowerCase()
-    const tab = valid.find((t) => t.id === requested) ?? valid[0]!
-    // An attached Lane Add-on opens at its own address: `#/runtime/addons/<installation_id>`
-    // (see docs/guides/lane-addon-interface.md). Only the Add-ons tab owns an
-    // entity segment; a stray id under another subtab falls back to that tab.
-    const entityId = tab.id === 'addons' && segments[2] ? decodeURIComponent(segments[2]) : undefined
-    // `#/runtime/addons/<installation_id>/studio` opens the Music Studio of
-    // that installation. The Music API answers operators only, so the studio
-    // asks for the admin role while the Add-ons tab asks for member.
-    if (entityId !== undefined && segments[3]?.toLowerCase() === MUSIC_STUDIO_SEGMENT) {
-      return {
-        path: musicStudioPath(entityId),
-        workspace: 'runtime',
-        subroute: tab.id,
-        entityId,
-        entityTab: MUSIC_STUDIO_SEGMENT,
-        query,
-        access: 'admin',
-        supportsTimeWindow: false,
-        defaultProvenance: 'SYNCED',
-      }
-    }
-    return {
-      path: entityId ? entityPath(tab.path, entityId) : tab.path,
-      workspace: 'runtime',
-      subroute: tab.id,
-      entityId,
-      query,
-      access: tab.access,
-      supportsTimeWindow: tab.supportsTimeWindow ?? false,
-      defaultProvenance: tab.defaultProvenance ?? 'SYNCED',
-    }
-  }
-
-  if (head === 'infra') {
-    const valid = WORKSPACE_NAV_BY_ID.infra.subtabs
-    const requested = (segments[1] ?? 'sandboxes').toLowerCase()
+  if (head === 'observability') {
+    const valid = WORKSPACE_NAV_BY_ID.observability.subtabs
+    const requested = (segments[1] ?? 'pulse').toLowerCase()
     const tab = valid.find((t) => t.id === requested) ?? valid[0]!
     return {
       path: tab.path,
-      workspace: 'infra',
+      workspace: 'observability',
       subroute: tab.id,
+      entityId: undefined,
       query,
       access: tab.access,
-      supportsTimeWindow: false,
+      supportsTimeWindow: tab.supportsTimeWindow === true,
       defaultProvenance: tab.defaultProvenance ?? 'SYNCED',
     }
   }
@@ -506,12 +512,12 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
   }
 
   return {
-    path: ROUTE.pulse,
-    workspace: 'pulse',
-    subroute: 'overview',
+    path: ROUTE.lanes,
+    workspace: 'lanes',
+    subroute: 'workflows',
     query,
     access: 'member',
-    supportsTimeWindow: true,
+    supportsTimeWindow: false,
     defaultProvenance: 'LIVE SSE',
   }
 }
@@ -569,8 +575,8 @@ export function isRouteLockedForSession(access: RouteAccess, session: AuthSessio
 // ── Reactive Hash Router ────────────────────────────────────────────────
 
 function readCurrentHash(): string {
-  if (typeof window === 'undefined') return '#/pulse'
-  return window.location.hash || '#/pulse'
+  if (typeof window === 'undefined') return '#/lanes'
+  return window.location.hash || '#/lanes'
 }
 
 const currentRouteSignal = signal<ResolvedRoute>(resolveRoute(readCurrentHash()))
@@ -618,6 +624,6 @@ export function initAPlusRouter(): () => void {
   }
 }
 
-export function resetRouterForTests(initialPath: string = ROUTE.pulse): void {
+export function resetRouterForTests(initialPath: string = ROUTE.lanes): void {
   currentRouteSignal.value = resolveRoute(initialPath)
 }

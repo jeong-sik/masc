@@ -128,13 +128,13 @@ export function NavRail(): ReactElement {
     >
       <div className="ap-rail-brand">
         <a
-          href="#/pulse"
+          href="#/lanes"
           className="ap-brand-link"
-          aria-label="MASC 홈 (Pulse)"
+          aria-label="MASC 홈 (Lanes)"
           onClick=${(event: ReactMouseEvent) => {
             if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
             event.preventDefault()
-            navigate(ROUTE.pulse)
+            navigate(ROUTE.lanes)
           }}
         >
           <span className="ap-brand-mark" aria-hidden="true">M</span>

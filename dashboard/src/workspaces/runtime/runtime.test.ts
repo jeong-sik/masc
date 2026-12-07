@@ -1561,7 +1561,7 @@ describe('workspaces/runtime', () => {
     expect(button('액션 실행')).toBeUndefined()
     await act(() => button('Music Studio 열기')!.click())
     // No declaration holds the worker, so its address is its own addon_id.
-    expect(navigate).toHaveBeenCalledWith('/runtime/addons/music-studio/studio')
+    expect(navigate).toHaveBeenCalledWith('/lanes/addons/music-studio/studio')
     await act(() => button('Detach')!.click())
     await vi.waitFor(() => expect(button('Music Studio 열기')).toBeUndefined())
     expect(detached).toBe(true)
@@ -1593,7 +1593,7 @@ describe('workspaces/runtime', () => {
     const open = () => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === 'Music Studio 열기')
     await vi.waitFor(() => expect(open()).toBeDefined())
     await act(() => open()!.click())
-    expect(navigate).toHaveBeenCalledWith('/runtime/addons/studio-a/studio')
+    expect(navigate).toHaveBeenCalledWith('/lanes/addons/studio-a/studio')
   })
 
   /** Puts back the route signal and the location hash a test found, for a test that moves them. */
@@ -1804,7 +1804,7 @@ describe('workspaces/runtime', () => {
       // The studio of the lane never mounts under the wrong installation.
       expect(mounts.count()).toBe(0)
       await act(() => go()!.click())
-      expect(currentRoute.value.path).toBe('/runtime/addons/studio-b/studio')
+      expect(currentRoute.value.path).toBe('/lanes/addons/studio-b/studio')
       expect(currentRoute.value.query.project).toBe('p1')
     } finally {
       mounts.stop()
@@ -1835,7 +1835,7 @@ describe('workspaces/runtime', () => {
       // The studio fills the Add-on read the top bar's Add-on menu lists, once the lane is known.
       await vi.waitFor(() => expect(requested).toContain('/api/v1/lane-addons'))
       await act(() => back()!.click())
-      expect(currentRoute.value.path).toBe('/runtime/addons/studio-a')
+      expect(currentRoute.value.path).toBe('/lanes/addons/studio-a')
     } finally {
       restore()
     }
@@ -2023,7 +2023,7 @@ describe('workspaces/runtime', () => {
   })
 
   it('adds and removes a Keeper subscription by saving the whole configuration against the revision it read', async () => {
-    const wire = (keeper: string, output: string) => ({ keeper_name: keeper, run_id: 'study', installation_id: 'documents', output_id: output })
+    const wire = (keeper: string, output: string, wake = false) => ({ keeper_name: keeper, run_id: 'study', installation_id: 'documents', output_id: output, wake })
     // Like the real server: a save that names another revision than the configuration has is refused.
     const server = {
       subscriptions: [wire('sensei', 'changes')], revision: 1,
@@ -2083,8 +2083,9 @@ describe('workspaces/runtime', () => {
       await act(() => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     }
     const unsubscribe = async (keeper: string) => {
-      await vi.waitFor(() => expect(facts().querySelector<HTMLButtonElement>(`[data-subscriber="${keeper}"] button`)?.disabled).toBe(false))
-      await act(() => facts().querySelector<HTMLButtonElement>(`[data-subscriber="${keeper}"] button`)!.click())
+      const selector = `[data-subscriber="${keeper}"] button[aria-label*="삭제"]`
+      await vi.waitFor(() => expect(facts().querySelector<HTMLButtonElement>(selector)?.disabled).toBe(false))
+      await act(() => facts().querySelector<HTMLButtonElement>(selector)!.click())
     }
 
     await subscribe('summary', '  deshi ')
@@ -2168,7 +2169,7 @@ describe('workspaces/runtime', () => {
     await act(() => openDeclaration.click())
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-module-pending-run"]')?.textContent).toContain('elsewhere'))
     expect(facts().querySelector('form[data-subscribe-output]')).toBeNull()
-    expect(facts().querySelector('[data-subscriber="ronin"] button')).not.toBeNull()
+    expect(facts().querySelector('[data-subscriber="ronin"] button[aria-label*="삭제"]')).not.toBeNull()
   })
 
   it('does not ask for the subscription configuration in a session that is not an admin\'s', async () => {

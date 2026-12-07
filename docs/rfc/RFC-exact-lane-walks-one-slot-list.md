@@ -3,7 +3,7 @@ rfc: "exact-lane-walks-one-slot-list"
 title: "An exact lane walks one slot list in the order it is written"
 status: Draft
 created: 2026-09-28
-updated: 2026-11-21
+updated: 2026-12-07
 author: claude
 supersedes: []
 superseded_by: null
@@ -196,7 +196,8 @@ resting slot =
 2. Keeper 선호 순서를 입힌다. 선호 저장소는 id 로 읽으므로 CLI id 도 받는다.
 3. provider 가 말한 시각(quota scope 의 리셋, 그 slot 이 받은 Retry-After) 전의 slot 은 이번 걸음에서 부르지 않는다. 목록에는 남는다(`RFC-exact-lane-waits-for-a-stated-reset`).
 4. masc 가 정한 쉼은 안정 분할(stable partition)로 뒤로 보낸다. 쉬지 않는 slot 이 적힌 순서대로 먼저, 쉬는 slot 이 적힌 순서대로 뒤에 온다.
-5. 걸음마다 남은 slot 을 다시 정렬한다.
+5. 쉬는 slot 은 쉬지 않는 slot 이 이 걸음에 하나도 남지 않았을 때만 고른다(3.6, Q10).
+6. 걸음마다 남은 slot 을 다시 정렬한다.
 
 LiteLLM 은 cooldown 중인 deployment 를 후보에서 잠시 뺀다. masc 는 빼지 않고 뒤로 보낸다. 시간이 지났다는 이유로 후보를 죽이지 않는다(constitution `no_wall_clock_death`).
 
@@ -205,7 +206,7 @@ LiteLLM 은 cooldown 중인 deployment 를 후보에서 잠시 뺀다. masc 는 
 - h1 의 쉼이 provider 가 말한 시각이면 그 시각 전에는 `[c1]` 만 걷는다.
 - 쉬지 않는 slot 이 앞에 있으면 CLI 는 그 slot 이 실패하거나 꽉 찼을 때만 불린다(3.6).
 
-**hard cut 전까지는 종류마다 정렬한다.** registry 가 두 목록을 주는 동안(5장 4층 전) walker 는 HTTP 무리와 CLI 무리를 따로 정렬하고 HTTP 무리를 앞에 둔다. 지금 동작과 같다. 하나의 정렬은 hard cut 에서 켠다.
+**hard cut 전까지는 종류마다 정렬한다.** registry 가 두 목록을 주는 동안(5장 4층 전) walker 는 HTTP 무리와 CLI 무리를 따로 정렬한다. 순서는 쉬지 않는 HTTP, 쉬지 않는 CLI, 쉬는 HTTP, 쉬는 CLI 다. 쉬는 slot 을 종류와 상관없이 맨 뒤에 모으는 것은 Q10 이다. 하나의 정렬은 hard cut 에서 켠다.
 
 ### 3.6 자리
 
@@ -214,10 +215,17 @@ LiteLLM 은 cooldown 중인 deployment 를 후보에서 잠시 뺀다. masc 는 
 - CLI slot: 공식 클라이언트 binding 의 `max-concurrent`. Exact lane 에 든 binding 은 선언이 필수다(#53025). 계정(provider)마다 센다. 한 계정의 binding 들이 서로 다른 수를 적으면 로드 오류다. HTTP 의 `allowances_of_configs` 와 같은 규칙이다.
 
 고르는 규칙은 종류를 보지 않는다(Q7).
-1. 정렬한 목록의 앞에서부터, 기다리지 않고 자리를 받을 수 있는 첫 slot 을 부른다. 「기다리지 않고」는 빈 자리가 있고 그 줄에 앞선 요청이 없다는 뜻이다.
+0. 고르는 대상은 쉬지 않는 slot 이다. 쉬지 않는 slot 이 하나도 남지 않았을 때만 쉬는 slot 이 대상이 된다. 남지 않았다는 것은 모두 불러서 실패했거나, 꽉 차서 지나쳤거나, 처음부터 없었다는 뜻이다(Q10).
+1. 대상의 앞에서부터, 기다리지 않고 자리를 받을 수 있는 첫 slot 을 부른다. 「기다리지 않고」는 빈 자리가 있고 그 줄에 앞선 요청이 없다는 뜻이다.
 2. 그 앞의 slot 은 `Seats_full` 방문으로 적고 이 요청에서 다시 보지 않는다.
-3. 모두 꽉 찼으면 남은 모든 slot 의 줄에 같이 선다. 각 줄에는 그 요청의 admission class 로 선다. 처음 자리를 받은 slot 을 부른다.
+3. 대상이 모두 꽉 찼으면 대상의 줄에 같이 선다. 쉬는 slot 의 자리가 비어 있어도 그 slot 은 부르지 않는다. 각 줄에는 그 요청의 admission class 로 선다. 처음 자리를 받은 slot 을 부른다.
 4. 받은 자리는 그 걸음이 끝날 때 돌려준다. 걷기가 그 slot 에 닿기 전에 끝나면 walker 가 돌려준다.
+
+규칙 0 은 2026-12-07 에 더했다. 그 전에는 쉬는 slot 도 맨 뒤에서 같이 골랐다.
+- 12-03 부터 한 lane 의 첫 HTTP slot 이 크레딧이 떨어져 요청마다 바로 hard quota 로 거절했다. provider 는 풀리는 시각을 말하지 않았다. 그래서 그 slot 은 held 가 아니라 쉬는 slot 으로 맨 뒤에 갔다.
+- 바로 거절하니 그 slot 의 자리는 늘 비어 있었다. 앞 slot 들의 자리가 차면 규칙 1 이 그 slot 을 골랐고, 걸음은 hard quota 로 끝났다.
+- Board 판단 후보 386건이 격리됐다. 그중 317건의 마지막 실패가 이 slot 의 hard quota 였다.
+- Board 의 HTTP 걸음은 아직 Agent Core flow 안에서 자리를 고른다(`seat_for_candidate`). flow 는 쉼을 모르고 같은 규칙 1 을 따른다. 규칙 0 은 지금 walker 로 걷는 Librarian 질문과 Curator 에만 걸린다. 나머지 lane 은 walker 로 옮길 때(5장 3층) 따른다.
 
 `RFC-exact-request-waits-only-for-a-seat` §2 의 「CLI 는 HTTP 가 모두 실패하거나 쉬거나 지나쳐졌을 때만」은 이 규칙으로 바뀐다. 그 RFC 의 §3.1 걷기가 종류를 가리지 않고 목록 전체에 걸린다. 같은 PR 에서 그 RFC 의 문장도 고친다.
 
@@ -235,6 +243,7 @@ hard cut 전에 달라지는 것은 하나다. registry 는 아직 HTTP 다음 C
 - 호출 한 번에 run 기록 하나다. 지금과 같다.
 - `selected_slot` 은 답한 slot 이다. 끝까지 답이 없으면 마지막으로 부른 slot 이다. 종류는 따지지 않는다.
 - lane 이 「쉬는 중」이라고 말하려면 걸은 slot 이 모두 자기 계정 사정으로 거절했어야 한다. provider 가 말한 시각 전이라 부르지 않은 slot 도 거기 센다. 이 규칙은 지금 Board worker 에 있다. walker 로 옮긴다.
+- 꽉 차서 지나친 slot(`Seats_full`)도 거기 센다(운영자, 2026-12-07). 그 slot 의 계정에는 아무것도 묻지 않았다. 계정이 바빴다는 것은 요청에 대해 아무 말도 하지 않는다. Agent Core flow 의 판정(`flow_execution_binding_standing`)은 #57726 이 같은 규칙으로 맞춘다.
 - 걷기 영수증은 http 칸과 cli 칸 대신 방문 목록 하나를 담는다. 새 모양은 walker 와 같이 들어간다(5장 2층).
 - 영수증은 지금 flow 하나의 방문 순번을 검사한다. 걸음마다 flow 가 따로 서므로 이 검사는 방문 목록의 검사로 바뀐다.
 - 영수증을 저장하는 lane 은 옮기는 PR 에서 새 모양으로 바꾼다. 마지막 lane 을 옮기면 옛 영수증 모듈은 지운다.
@@ -345,6 +354,10 @@ verifier 는 agent_core flow 가 아니라 도구 호출(`report_review_verdict`
 - **Q9. HTTP slot 을 flow 하나로 묶는가?** — 이 개정의 제안. 리뷰에서 정한다.
   - 묶지 않는다. slot 하나가 걸음 하나다(3.3). Q7 을 지키려면 자리를 고르는 쪽이 남은 목록 전체를 봐야 한다.
   - 대가: 걷기 영수증과 Board 진행 기록이 flow 대신 방문 목록을 담는다. 영수증을 저장하는 Add-on 요청 기록은 3층에서 새로 시작한다.
+- **Q10. 쉬는 slot 의 자리가 비어 있으면?** — 정함(운영자, 2026-12-07). 코드로 고치고 설정은 그대로 둔다.
+  - 쉬는 slot 은 자리가 비어 있어도 쉬지 않는 slot 의 자리를 먼저 기다린다. 쉬지 않는 slot 이 이 걸음에 남지 않았을 때만 불러 본다. 풀렸는지 보는 시험이다.
+  - 횟수 상한이나 cooldown 은 두지 않는다. provider 가 시각을 말하지 않았으니 불러 봐야 풀렸는지 안다.
+  - 대가: 쉬지 않는 slot 이 모두 바쁘면 걸음이 그 자리를 기다린다. 쉬는 slot 이 그새 풀렸어도 이 걸음에서는 늦게 부른다.
 
 ## 7. 다루지 않는 것
 
@@ -360,7 +373,10 @@ verifier 는 agent_core flow 가 아니라 도구 호출(`report_review_verdict`
   - 꽉 찬 HTTP slot 은 뒤의 빈 CLI slot 에 차례를 넘기고 `Seats_full` 방문으로 남는다. 꽉 찬 CLI slot 도 같다.
   - 모두 꽉 차면 남은 slot 의 줄에 같이 서고, 처음 자리를 준 slot 을 부른다. 늦게 받은 자리는 돌려준다. 걷기가 끝나면 쥔 자리가 없다.
   - provider 가 말한 시각 전의 slot 은 부르지 않는다. masc 가 정한 쉼은 안정 분할로 뒤로 가고 사라지지 않는다.
-  - hard cut 전: 쉬는 HTTP slot 이 CLI slot 보다 먼저 불린다.
+  - 쉬지 않는 slot 이 모두 꽉 차면, 쉬는 slot 의 자리가 비어 있어도 쉬지 않는 slot 의 자리를 기다린다(Q10).
+  - 쉬는 slot 은 쉬지 않는 slot 이 모두 실패한 뒤에 불린다. 쉬는 slot 만 있으면 바로 불린다.
+  - 꽉 찬 slot 을 지나 부른 slot 이 자기 계정 사정으로 거절하면 lane 은 쉬는 중이다(3.7).
+  - hard cut 전: 쉬지 않는 HTTP, 쉬지 않는 CLI, 쉬는 HTTP, 쉬는 CLI 순서로 불린다.
   - masc 자기 기록 실패와 취소에서만 멈춘다.
   - `cli_request = None` 이면 CLI slot 을 건너뛰고 사유를 남긴다.
   - run 기록은 하나이고 `selected_slot` 이 맞다.

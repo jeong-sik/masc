@@ -18,8 +18,12 @@ let with_workspace f =
   Fun.protect ~finally:(fun () ->
     Unix.putenv "MASC_CONFIG_DIR" (match old with None->""|Some value->value);
     remove base) (fun () -> f (Workspace.default_config base))
+let with_wake wake = function
+  | `Assoc fields -> `Assoc (("wake", `Bool wake) :: List.remove_assoc "wake" fields)
+  | _ -> fail "expected subscription object"
 let subscription = `Assoc ["keeper_name",`String "researcher";"run_id",`String "study";
   "installation_id",`String "documents";"output_id",`String "changes"]
+let subscription_wire = with_wake false subscription
 let selection = ["run_id",`String "study";"installation_id",`String "documents";"output_id",`String "changes"]
 let args operation = `Assoc (("operation",`String operation)::selection)
 let call config caller args =
@@ -133,16 +137,16 @@ let keeper_save_preserves_hidden_subscriptions () = with_workspace (fun config -
   ignore (save (Lane_addon_sources.Keeper "researcher") "researcher" [edited] |> ok);
   let other_view = inspect "other" in
   check bool "A edit preserves B's filtered subscription" true
-    (Yojson.Safe.sort (member "subscriptions" other_view) = Yojson.Safe.sort (`List [other]));
+    (Yojson.Safe.sort (member "subscriptions" other_view) = Yojson.Safe.sort (`List [with_wake false other]));
   let edited_other = edit_run "study-other-edited" other in
   ignore (save (Lane_addon_sources.Keeper "other") "other" [edited_other] |> ok);
   check bool "B edit preserves A's filtered subscription" true
     (Yojson.Safe.sort (member "subscriptions" (inspect "researcher"))
-     = Yojson.Safe.sort (`List [edited]));
+     = Yojson.Safe.sort (`List [with_wake false edited]));
   ignore (save (Lane_addon_sources.Keeper "researcher") "researcher" [] |> ok);
   let all = operator_call config (`Assoc ["operation",`String "inspect"]) |> ok in
   check bool "removing own rows preserves every hidden foreign row" true
-    (Yojson.Safe.sort (member "subscriptions" all) = Yojson.Safe.sort (`List [edited_other]));
+    (Yojson.Safe.sort (member "subscriptions" all) = Yojson.Safe.sort (`List [with_wake false edited_other]));
   ignore (operator_call config (`Assoc ["operation",`String "save";
     "expected_source_revision",member "source_revision" all;"subscriptions",`List []]) |> ok);
   check int "explicit operator can still replace the complete configuration" 0
@@ -169,7 +173,7 @@ let read_ack_and_restart () = with_workspace (fun config ->
   check bool "unsubscribed Keeper receives no context" true
     (S.observe ~config ~keeper_name:"other"=Ok (`List []));
   let notice=S.observe ~config ~keeper_name:"researcher" |> ok in
-  let expected_notice=`List [`Assoc ["subscription",subscription;
+  let expected_notice=`List [`Assoc ["subscription",subscription_wire;
     "instance_id",`String "instance-1";"after_sequence",`Int 0;
     "latest_sequence",`Int 2;"new_observations",`Bool true;"replaced",`Bool false]] in
   check bool "notice contains only exact references and sequence metadata" true
@@ -490,7 +494,77 @@ let shared_turn_inputs_keep_private_sources_and_original_owner () =
     check bool "observation across failures never acknowledges original retained work" true
       (receipt (call config "researcher" (args "read") |> ok)=first_receipt))))))
 
+let wake_flag_round_trip_cursor_stability_and_visibility () = with_workspace (fun config ->
+  let saved_off = save config in
+  let rev1 = member "source_revision" saved_off in
+  check bool "default wake serializes as false" true
+    (Yojson.Safe.sort (member "subscriptions" saved_off) = Yojson.Safe.sort (`List [with_wake false subscription]));
+  let retained = store config in
+  producer retained "instance-1" 2;
+  append retained "instance-1" 1;
+  append retained "instance-1" 2;
+  let first = call config "researcher" (args "read") |> ok in
+  ignore (ack config (receipt first) |> ok);
+  check int "wake=false produces no wake candidates" 0
+    (S.unread_wake_candidates ~config |> ok |> List.length);
+  (* Duplicate 4-tuple differing only in wake must be refused. *)
+  check bool "duplicate identity with different wake rejected" true
+    (Result.is_error
+       (operator_call config (`Assoc [
+          "operation", `String "save";
+          "expected_source_revision", rev1;
+          "subscriptions", `List [with_wake false subscription; with_wake true subscription]])));
+  (* Non-boolean wake must be rejected strictly. *)
+  let bad_wake = match subscription with
+    | `Assoc fields -> `Assoc (("wake", `String "yes") :: fields)
+    | _ -> fail "expected object" in
+  check bool "non-boolean JSON wake rejected" true
+    (Result.is_error
+       (operator_call config (`Assoc [
+          "operation", `String "save";
+          "expected_source_revision", rev1;
+          "subscriptions", `List [bad_wake]])));
+  let saved_on = operator_call config (`Assoc [
+    "operation", `String "save";
+    "expected_source_revision", rev1;
+    "subscriptions", `List [with_wake true subscription]]) |> ok in
+  check bool "wake=true round-trips through TOML and JSON" true
+    (Yojson.Safe.sort (member "subscriptions" saved_on) = Yojson.Safe.sort (`List [with_wake true subscription]));
+  let candidates = S.unread_wake_candidates ~config |> ok in
+  check int "wake=true reports unread candidate after preserved cursor" 1 (List.length candidates);
+  let (cand : S.wake_candidate) = List.hd candidates in
+  check int "cursor sequence preserved when wake toggled on" 1 cand.S.after_sequence;
+  check int "latest sequence observed accurately" 2 cand.S.latest_sequence;
+  (* Private producer belonging to another Keeper must not emit a wake candidate. *)
+  producer ~visibility:(`Assoc ["kind", `String "keeper"; "keeper", `String "foreign"]) retained "instance-1" 2;
+  check int "unreadable private producer emits no wake candidate" 0
+    (S.unread_wake_candidates ~config |> ok |> List.length);
+  (* Restore shared producer and toggle wake back off; cursor still advances from 1 to 2. *)
+  producer retained "instance-1" 2;
+  let rev2 = member "source_revision" saved_on in
+  ignore (operator_call config (`Assoc [
+    "operation", `String "save";
+    "expected_source_revision", rev2;
+    "subscriptions", `List [with_wake false subscription]]) |> ok);
+  let second = call config "researcher" (args "read") |> ok in
+  check int "toggling wake off preserves acknowledged cursor at 1" 2
+    (receipt second |> member "sequence" |> Yojson.Safe.Util.to_int);
+  (* Non-boolean wake written directly to TOML fails closed on load. *)
+  let path = member "source_path" saved_on |> Yojson.Safe.Util.to_string in
+  Fs_compat.save_file_atomic_strict path
+    "[[subscriptions]]\nkeeper_name = \"researcher\"\nrun_id = \"study\"\ninstallation_id = \"documents\"\noutput_id = \"changes\"\nwake = \"true\"\n"
+    |> ok;
+  check bool "non-boolean TOML wake fails closed" true
+    (Result.is_error (operator_call config (`Assoc ["operation", `String "inspect"])));
+  Fs_compat.save_file_atomic_strict path
+    "[[subscriptions]]\nkeeper_name = \"researcher\"\nrun_id = true\ninstallation_id = \"documents\"\noutput_id = \"changes\"\n"
+    |> ok;
+  check bool "boolean on string TOML field fails closed" true
+    (Result.is_error (operator_call config (`Assoc ["operation", `String "inspect"]))))
+
 let () = run "Lane subscription use" ["operator scenarios",[
+  test_case "wake flag round-trips, preserves cursors, and enforces read visibility" `Quick
+    wake_flag_round_trip_cursor_stability_and_visibility;
   test_case "shared turn inputs retain source authority and original preparation ownership" `Quick
     shared_turn_inputs_keep_private_sources_and_original_owner;
   test_case "shared subscription requires verified cursor owner" `Quick

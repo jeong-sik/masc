@@ -527,7 +527,7 @@ let test_host_case_does_not_hide_the_remote () =
     Pulls.refresh ~now ~http_post ~config:(Masc.Workspace.default_config base_path) ~previous:Facts.initial
   in
   (match snapshot.reader with
-   | Facts.Reader_ready _ -> ()
+   | Facts.Reader_ready -> ()
    | _ -> failf "an upper-case host must still resolve");
   Alcotest.(check (list string)) "the remote is read" [ enterprise_graphql_url ] !urls;
   match snapshot.repositories with
@@ -566,7 +566,7 @@ let test_explicit_default_host_needs_no_endpoint () =
     Pulls.refresh ~now ~http_post ~config:(Masc.Workspace.default_config base_path) ~previous:Facts.initial
   in
   (match snapshot.reader with
-   | Facts.Reader_ready _ -> ()
+   | Facts.Reader_ready -> ()
    | _ -> failf "naming the default host explicitly must still resolve");
   Alcotest.(check (list string))
     "the default host posts to the default endpoint"
@@ -584,7 +584,7 @@ let test_lone_endpoint_is_a_proxy_for_the_default_host () =
     Pulls.refresh ~now ~http_post ~config:(Masc.Workspace.default_config base_path) ~previous:Facts.initial
   in
   (match snapshot.reader with
-   | Facts.Reader_ready _ -> ()
+   | Facts.Reader_ready -> ()
    | _ -> failf "a lone endpoint must resolve as a proxy for the default host");
   Alcotest.(check (list string)) "pages go to the lone endpoint" [ proxy_url ] !urls;
   match masc_pulls snapshot with

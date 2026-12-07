@@ -1085,7 +1085,7 @@ run_id = "scope-run-b"
     (* Operator receives all declarations, including full unprojected binding
        and visibility = null when an upstream lane_output producer is absent. *)
     let op_decls = declarations_for ~access:Lane_addon_sources.Operator_configuration () in
-    check (list string) "operator sees all 5 disabled declarations"
+    check (Alcotest.list string) "operator sees all 5 disabled declarations"
       [ "keeper-a-only"; "missing-upstream"; "operator-only"; "producer"; "shared-decl" ]
       (decl_ids op_decls);
     let op_shared = find_decl "shared-decl" op_decls in
@@ -1134,18 +1134,18 @@ run_id = "scope-run-b"
         (`Assoc ["sources", `List []]) (member "binding" prod) in
     (* Unauthenticated sees only shared declarations with projected binding. *)
     let anon_decls = declarations_for ~access:Lane_addon_sources.Unauthenticated () in
-    check (list string) "unauthenticated sees only shared declarations"
+    check (Alcotest.list string) "unauthenticated sees only shared declarations"
       [ "producer"; "shared-decl" ] (decl_ids anon_decls);
     assert_shared_projected "unauthenticated" anon_decls;
     (* Foreign keeper sees only shared declarations. *)
     let kb_decls = declarations_for ~caller:"keeper-b" ~access:(Lane_addon_sources.Keeper "keeper-b") () in
-    check (list string) "keeper-b excludes keeper-a, operator-only, and missing-upstream"
+    check (Alcotest.list string) "keeper-b excludes keeper-a, operator-only, and missing-upstream"
       [ "producer"; "shared-decl" ] (decl_ids kb_decls);
     assert_shared_projected "keeper-b" kb_decls;
     (* Owning keeper sees shared + own Keeper_only declaration, both projected
        (fusion_run.run_id and custom binding secrets stripped). *)
     let ka_decls = declarations_for ~caller:"keeper-a" ~access:(Lane_addon_sources.Keeper "keeper-a") () in
-    check (list string) "keeper-a sees shared and own keeper-only declarations"
+    check (Alcotest.list string) "keeper-a sees shared and own keeper-only declarations"
       [ "keeper-a-only"; "producer"; "shared-decl" ] (decl_ids ka_decls);
     assert_shared_projected "keeper-a" ka_decls;
     let ka_own = find_decl "keeper-a-only" ka_decls in

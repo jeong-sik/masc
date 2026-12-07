@@ -21,7 +21,7 @@ export interface InputParts {
 /** How one bucket's input divides. The rows that reported their cache reads
  *  divide into cache read and the rest of their input. The input of rows
  *  that did not report one cannot be divided and stays whole. */
-function inputParts(input: number | null, paired: PairedCacheInput | null): InputParts {
+export function inputParts(input: number | null, paired: PairedCacheInput | null): InputParts {
   const total = input ?? 0
   if (paired === null) return { cacheRead: 0, fresh: 0, unsplit: total, inconsistent: false }
   // masc reports every input with its cache reads inside it (RFC §2.3). A
@@ -136,15 +136,24 @@ export interface TokenTotals {
   readonly cacheHitPct: number | null
   readonly turns: number
   readonly readings: number
+  /** Mean input tokens per turn (`null` when input is unreported or turns === 0). */
+  readonly avgInputPerTurn: number | null
 }
 
 export function tokenTotals(rows: readonly RuntimeCallMetricRow[]): TokenTotals {
+  const input = sumOrNull(rows.map((row) => row.total_input_tokens))
+  const turns = rows.reduce((sum, row) => sum + row.entry_count, 0)
+  let inputTurns = 0
+  for (const row of rows) {
+    if (row.total_input_tokens !== null) inputTurns += row.entry_count
+  }
   return {
-    input: sumOrNull(rows.map((row) => row.total_input_tokens)),
+    input,
     output: sumOrNull(rows.map((row) => row.total_output_tokens)),
     cacheHitPct: cacheHitPct(rows.map((row) => row.cached_input)),
-    turns: rows.reduce((sum, row) => sum + row.entry_count, 0),
+    turns,
     readings: rows.reduce((sum, row) => sum + row.reading_count, 0),
+    avgInputPerTurn: input !== null && inputTurns > 0 ? input / inputTurns : null,
   }
 }
 
@@ -157,6 +166,7 @@ export interface RuntimeTokenRow {
   readonly readings: number
   readonly errors: number
   readonly cacheHitPct: number | null
+  readonly avgInputPerTurn: number | null
 }
 
 export interface RuntimeTokenRanks {
@@ -182,6 +192,10 @@ export function rankRuntimesByInput(
     readings: row.reading_count,
     errors: row.error_count,
     cacheHitPct: cacheHitPct([row.cached_input]),
+    avgInputPerTurn:
+      row.total_input_tokens !== null && row.entry_count > 0
+        ? row.total_input_tokens / row.entry_count
+        : null,
   }))
   // A runtime that reported no input sorts after every one that did.
   ranked.sort((a, b) =>

@@ -98,6 +98,7 @@ import { keyConnectableRows, personConnectRows, PersonConnectList } from './pers
 import { QuotasOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import {
+  decodeKeeperCostsPayload,
   decodeMultiAccountIntegrations,
   decodeMultiAccountProviderAccounts,
   formatCreditBalance,
@@ -107,13 +108,13 @@ import {
   loadRuntimeResolved,
   resolveRuntimeMediaCapabilities,
   quotaRestSummary,
+  type KeeperCostsPayload,
   type MultiAccountIntegration,
   type MultiAccountIntegrationsResponse,
   type MultiAccountProviderAccount,
   type MultiAccountProviderAccountsResponse,
   type ProviderUsageHistoryPoint,
   type ProviderUsageHistoryResponse,
-  type ProviderUsageScope,
   type RuntimeAccountsPayload,
   type RuntimeQuotaRest,
   type RuntimeResolvedPayload,
@@ -323,15 +324,16 @@ function loadProviderAccounts(reason: 'mount' | 'sse' | 'manual') {
 function accountsRead(
   accounts: Observed<RuntimeAccountsPayload>,
   resolved: Observed<RuntimeResolvedPayload>,
+  enriched: readonly EnrichedQuotaScope[],
   adminOnly: boolean,
-): OverviewRead<readonly ProviderUsageScope[]> {
+): OverviewRead<readonly EnrichedQuotaScope[]> {
   if (adminOnly) return { kind: 'admin_only' }
   if (accounts.kind === 'failed') return { kind: 'failed', message: `운영자 계정 조회 오류: ${accounts.error.message}` }
   if (resolved.kind === 'failed') return { kind: 'failed', message: `런타임 할당량 조회 오류: ${resolved.error.message}` }
   if (accounts.kind === 'loading' || resolved.kind === 'loading') return { kind: 'loading' }
   if (accounts.kind !== 'value') return { kind: 'unread', text: formatObserved(accounts) }
   if (resolved.kind !== 'value') return { kind: 'unread', text: formatObserved(resolved) }
-  return { kind: 'ready', data: accounts.data.provider_usage_windows }
+  return { kind: 'ready', data: enriched }
 }
 
 function resolvedRead(obs: Observed<RuntimeResolvedPayload>): OverviewRead<RuntimeResolvedPayload> {
@@ -385,6 +387,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const accountsAdminOnly = !canReadOperatorAccounts(session)
   const historyObs = readProviderUsageHistory(providerDays)
   const runtimeMetricsObs = resourceCache.observe<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
+  const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>('runtime:keeper-costs:24h').value
   const personalAccountsObs = resourceCache.observe<MultiAccountProviderAccountsResponse>(PROVIDER_ACCOUNTS_KEY).value
   const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
   const personIntegObs = resourceCache.observe<MultiAccountIntegrationsResponse>('runtime:auth-integrations').value
@@ -477,6 +480,19 @@ export function QuotasTab(props: WorkspaceViewProps) {
           }),
           { ttlMs: 30_000, topics: ['runtime_metrics', 'model_metrics', 'telemetry'], reason },
         ),
+        resourceCache.fetch<KeeperCostsPayload>(
+          'runtime:keeper-costs:24h',
+          (signal) => apiGet<KeeperCostsPayload>('/api/v1/dashboard/keeper-costs?window=1440', {
+            signal,
+            decode: decodeKeeperCostsPayload,
+          }),
+          {
+            ttlMs: 20_000,
+            topics: ['keeper_costs', 'model_metrics', 'keeper_turn_complete', 'cost'],
+            reason,
+            retainOnRetryableError: true,
+          },
+        ),
       )
       reloadSourceRevision()
     } else {
@@ -510,6 +526,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       'runtime',
       'runtime_resolved',
       'runtime_metrics',
+      'keeper_costs',
       'provider_usage',
       'provider_standing',
       'quota',
@@ -1440,7 +1457,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     })
   }
 
-  const overviewAccounts = accountsRead(accountsObs, resolvedObs, accountsAdminOnly)
+  const overviewAccounts = accountsRead(accountsObs, resolvedObs, enrichedScopes, accountsAdminOnly)
   // The accounts read keeps its last answer through a passing error; the
   // section says that answer is old and why.
   const accountsRefreshError = accountsObs.kind === 'value' ? accountsObs.refreshError : undefined
@@ -1568,7 +1585,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
         resolved=${resolvedRead(resolvedObs)}
         accounts=${overviewAccounts}
         accountsRefreshNote=${accountsRefreshError !== undefined ? `${RETAINED_VALUE_NOTE}: ${accountsRefreshError.message}` : null}
+        accountEmails=${accountEmails}
+        history=${historyData}
         metrics=${metricsRead(runtimeMetricsObs, canManageHost)}
+        keeperCosts=${keeperCostsObs.kind === 'value' ? keeperCostsObs.data : null}
+        keeperCostsError=${keeperCostsObs.kind === 'failed' ? keeperCostsObs.error.message : null}
         nowUnix=${nowUnix}
         onInspect=${props.onInspect}
         onOpenAccount=${(scopeId: string) => {

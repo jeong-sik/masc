@@ -1,27 +1,47 @@
 /**
- * The top of Runtime · Quotas (RFC runtime-and-infra-screens-lead-with-counts-and-spend
- * D4), in four parts: how many runtimes can answer, how much each limiting
- * window has left, the tokens of the last 24 hours, and the requests running
- * now. Each chart has a table beside it; paths, emails and buttons live in
- * the drawers. The tokens part lives in quotas-tokens.ts.
+ * Runtime · Quotas overview:
+ * 1. Top 3-card operational strip: immediate work readiness (Keeper & runtime
+ *    standings), observed 24h per-turn token consumption, and bottleneck-aware
+ *    7-day sustainable concurrent Keeper capacity.
+ * 2. Provider-pool grouped quota availability: collapses multi-account official
+ *    client logins without raw connection-hash spam, keeps each account's 5h/7d
+ *    and credit windows together so exhausted accounts never look available, and
+ *    provides 1-click inline per-account inspection (`개별 확인`) plus drawer access.
+ * 3. 24h hourly token chart & per-runtime turn efficiency (`quotas-tokens.ts`).
+ * 4. Live requests & admission slot pools.
  */
 
 import { html } from 'htm/preact'
-import { useState } from 'preact/hooks'
+import { useMemo, useState } from 'preact/hooks'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { formatTimestampKo } from '../../lib/format-time'
 import type { WorkspaceInspectPayload } from '../types'
 import { formatLocalReleaseTime, formatReleaseSummary, quotaRestCauseMeta } from './quota-rest-groups'
-import type { RuntimeMetrics24hSnapshot } from './quota-scope-view'
+import type { EnrichedQuotaScope, RuntimeMetrics24hSnapshot } from './quota-scope-view'
 import {
-  keeperRuntimeIds,
-  limitView,
+  computeSevenDayCapacity,
+  computeTurnEconomics,
+  type CalibrationSource,
+  type CapacityPosture,
+  type SevenDayKeeperCapacity,
+  type TurnEconomics,
+} from './quotas-capacity-model'
+import {
+  buildProviderPoolView,
+  computeFleetReadiness,
+  formatRemainingPct,
+  humanRuntimeLabel,
   poolView,
   RUNTIME_STANDINGS,
   runtimeStanding,
-  splitStandings,
-  type LimitBar,
+  standingCount,
+  type AccountQuotaRow,
+  type AccountWindowChip,
+  type FleetReadinessSummary,
   type PoolRow,
+  type ProviderPoolQuotaView,
+  type ProviderPoolRow,
+  type ReadinessVerdict,
   type RuntimeStanding,
   type StandingSegment,
   type StandingSplit,
@@ -30,18 +50,25 @@ import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-ov
 import { TokensSection } from './quotas-tokens'
 import { runtimeLivenessBlock } from './runtime-liveness'
 import {
-  type ProviderUsageScope,
+  formatCompactNumber,
+  type KeeperCostsPayload,
+  type ProviderUsageHistoryResponse,
   type RuntimeResolution,
   type RuntimeResolvedPayload,
+  type SetupAccountEmail,
 } from './types'
 import './quotas-overview.css'
 
 export interface QuotasOverviewProps {
   readonly resolved: OverviewRead<RuntimeResolvedPayload>
-  readonly accounts: OverviewRead<readonly ProviderUsageScope[]>
+  readonly accounts: OverviewRead<readonly EnrichedQuotaScope[]>
   /** The accounts shown are an older read: why the last one failed. */
   readonly accountsRefreshNote: string | null
+  readonly accountEmails?: ReadonlyMap<string, SetupAccountEmail>
+  readonly history?: ProviderUsageHistoryResponse | null
   readonly metrics: OverviewRead<RuntimeMetrics24hSnapshot>
+  readonly keeperCosts?: KeeperCostsPayload | null
+  readonly keeperCostsError?: string | null
   readonly nowUnix: number
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onOpenAccount: (scopeId: string) => void
@@ -55,7 +82,67 @@ const STANDING_LABEL: Record<RuntimeStanding, string> = {
   no_key: '키 없음',
 }
 
-// ── 지금 쓸 수 있는 런타임 ──
+const VERDICT_META: Record<ReadinessVerdict, { readonly label: string; readonly cls: string }> = {
+  ready: { label: '작업 가능', cls: 'qo-pill-ok' },
+  degraded: { label: '일부 대기', cls: 'qo-pill-warn' },
+  blocked: { label: '작업 불가', cls: 'qo-pill-err' },
+  empty: { label: '런타임 없음', cls: 'qo-pill-idle' },
+}
+
+const POSTURE_META: Record<CapacityPosture, { readonly label: string; readonly cls: string }> = {
+  comfortable: { label: '여유', cls: 'qo-pill-ok' },
+  tight: { label: '빡빡함', cls: 'qo-pill-warn' },
+  over_pace: { label: '과소진 주의', cls: 'qo-pill-err' },
+  turns_only: { label: '턴 예산', cls: 'qo-pill-idle' },
+}
+
+const CALIBRATION_LABEL: Record<CalibrationSource, string> = {
+  bucket_overlap: '시간 버킷 실측',
+  history_delta: '이력 증분 실측',
+  elapsed_burn: '경과 소진율',
+  unmetered: '비제한·로컬',
+  credit_spend: '잔액 소비율',
+  exhausted: '현재 전체 소진',
+  uncalibrated: '표본 대기',
+}
+
+const EMPTY_EMAILS: ReadonlyMap<string, SetupAccountEmail> = new Map()
+const EMPTY_TITLES: ReadonlyMap<string, string> = new Map()
+const METER_ERR_PCT = 15
+const METER_WARN_PCT = 50
+const MIN_VISIBLE_CELL_PCT = 8
+const UNMETERED_TABLE_SORT_SENTINEL = 101
+
+function meterToneClass(pct: number, usable: boolean): string {
+  if (!usable || pct < METER_ERR_PCT) return 'qo-meter-err'
+  if (pct < METER_WARN_PCT) return 'qo-meter-warn'
+  return 'qo-meter-ok'
+}
+
+function pillClassForAccount(acc: AccountQuotaRow): string {
+  if (!acc.isUsable) return 'qo-pill-err'
+  if (acc.effectiveRemainingPct !== null) {
+    if (acc.effectiveRemainingPct < METER_ERR_PCT) return 'qo-pill-err'
+    if (acc.effectiveRemainingPct < METER_WARN_PCT) return 'qo-pill-warn'
+    return 'qo-pill-ok'
+  }
+  if (acc.status === 'credit' || acc.status === 'reset_ready') return 'qo-pill-info'
+  return 'qo-pill-ok'
+}
+
+function pillClassForPool(pool: ProviderPoolRow): string {
+  if (pool.totalCount === 1) return pillClassForAccount(pool.accounts[0]!)
+  switch (pool.status) {
+    case 'exhausted':
+      return 'qo-pill-err'
+    case 'partial':
+      return 'qo-pill-warn'
+    case 'usable':
+      return 'qo-pill-ok'
+  }
+}
+
+// ── 상단 요약 1: 지금 작업 가능 상태 ──
 
 function standingDetail(rt: RuntimeResolution, standing: RuntimeStanding, nowUnix: number): string {
   switch (standing) {
@@ -113,17 +200,20 @@ function openStandingDrawer(
   })
 }
 
-function StandingRow(props: {
+function CompactStandingRow(props: {
   readonly label: string
   readonly population: 'keeper' | 'all'
   readonly split: StandingSplit
   readonly onOpen: (segment: StandingSegment) => void
 }) {
-  const usable = props.split.segments.find((s) => s.standing === 'usable')?.runtimeIds.length ?? 0
+  const usable = standingCount(props.split, 'usable')
   const others = props.split.segments.filter((s) => s.standing !== 'usable' && s.runtimeIds.length > 0)
   return html`
-    <div class="qo-standing" data-testid=${`qo-standing-${props.population}`}>
-      <span class="qo-standing-label">${props.label}</span>
+    <div class="qo-standing-compact" data-testid=${`qo-standing-${props.population}`}>
+      <div class="qo-standing-top">
+        <span class="qo-standing-label">${props.label}</span>
+        <span class="qo-standing-count mono tnum">${usable} / ${props.split.total}</span>
+      </div>
       <div class="qo-stack" role="group" aria-label=${props.label}>
         ${props.split.total === 0
           ? html`<span class="qo-stack-empty"></span>`
@@ -140,48 +230,17 @@ function StandingRow(props: {
               ></button>
             `)}
       </div>
-      <span class="qo-standing-count mono tnum">${usable} / ${props.split.total}</span>
-      <span class="qo-standing-rest">
-        ${others.map((segment) => html`
-          <button type="button" key=${segment.standing} class="qo-key" onClick=${() => props.onOpen(segment)}>
-            <i class=${`qo-swatch qo-seg-${segment.standing}`} aria-hidden="true"></i>
-            ${STANDING_LABEL[segment.standing]} <span class="mono tnum">${segment.runtimeIds.length}</span>
-          </button>
-        `)}
-      </span>
-    </div>
-  `
-}
-
-function StandingSection(props: QuotasOverviewProps) {
-  const [table, setTable] = useState(false)
-  const read = props.resolved
-  if (read.kind !== 'ready') {
-    // An admin-only read never gates the runtime list: any other state is
-    // said once, by the tab's alert or this line.
-    return html`<${Section} title="지금 쓸 수 있는 런타임" testId="qo-standings">${readNotice(read)}<//>`
-  }
-  const runtimes = read.data.runtimes
-  const keeperIds = keeperRuntimeIds(read.data.lanes, read.data.assignments)
-  const all = splitStandings(runtimes, props.nowUnix)
-  const keeper = splitStandings(runtimes.filter((rt) => keeperIds.has(rt.id)), props.nowUnix)
-  return html`
-    <${Section} title="지금 쓸 수 있는 런타임" testId="qo-standings"
-      aside=${html`<${TableToggle} open=${table} onToggle=${() => setTable(!table)} testId="qo-standings-table-toggle" />`}>
-      <${StandingRow} label="Keeper 가 쓰는 런타임" population="keeper" split=${keeper}
-        onOpen=${(segment: StandingSegment) => openStandingDrawer(props, runtimes, 'Keeper 가 쓰는 런타임', segment)} />
-      <${StandingRow} label="전체 런타임" population="all" split=${all}
-        onOpen=${(segment: StandingSegment) => openStandingDrawer(props, runtimes, '전체 런타임', segment)} />
-      ${table && html`
-        <${DataTable}
-          caption="런타임 상태"
-          data=${runtimes}
-          getRowId=${(rt: RuntimeResolution) => rt.id}
-          columns=${standingColumns(keeperIds, props.nowUnix)}
-          initialSort=${{ id: 'standing' }}
-        />
+      ${others.length > 0 && html`
+        <div class="qo-standing-rest">
+          ${others.map((segment) => html`
+            <button type="button" key=${segment.standing} class="qo-key" onClick=${() => props.onOpen(segment)}>
+              <i class=${`qo-swatch qo-seg-${segment.standing}`} aria-hidden="true"></i>
+              ${STANDING_LABEL[segment.standing]} <span class="mono tnum">${segment.runtimeIds.length}</span>
+            </button>
+          `)}
+        </div>
       `}
-    <//>
+    </div>
   `
 }
 
@@ -201,75 +260,752 @@ function standingColumns(keeperIds: ReadonlySet<string>, nowUnix: number): reado
   ]
 }
 
-// ── 남은 한도 ──
+function ReadinessCard(props: {
+  readonly overviewProps: QuotasOverviewProps
+  readonly readiness: FleetReadinessSummary | null
+  readonly poolViewData: ProviderPoolQuotaView | null
+  readonly tableOpen: boolean
+  readonly onToggleTable: () => void
+}) {
+  const read = props.overviewProps.resolved
+  if (read.kind !== 'ready' || props.readiness === null) {
+    return html`
+      <article class="qo-card" data-testid="qo-standings" aria-label="지금 작업 가능 상태">
+        <div class="qo-card-head">
+          <span class="qo-card-kicker">지금 작업 가능 상태</span>
+        </div>
+        ${read.kind !== 'ready' ? readNotice(read) : null}
+      </article>
+    `
+  }
+  const { readiness, poolViewData } = props
+  const runtimes = read.data.runtimes
+  const meta = VERDICT_META[readiness.verdict]
+  const usableAll = standingCount(readiness.allSplit, 'usable')
+
+  const headline =
+    readiness.totalKeepers > 0
+      ? html`Keeper <span class="mono tnum">${readiness.runnableKeepers.length}/${readiness.totalKeepers}</span> 가동`
+      : html`런타임 <span class="mono tnum">${usableAll}/${readiness.allSplit.total}</span> 가용`
+
+  const statusNotes: string[] = []
+  if (readiness.blockedKeepers.length > 0) {
+    const rec = readiness.soonestBlockedRecoveryAt !== null
+      ? ` (복구 ${formatReleaseSummary(readiness.soonestBlockedRecoveryAt, true, props.overviewProps.nowUnix).countdown})`
+      : ''
+    statusNotes.push(`막힌 Keeper ${readiness.blockedKeepers.length}기${rec}`)
+  }
+  if (readiness.unassignedKeepers.length > 0) {
+    statusNotes.push(`배정 미해소 ${readiness.unassignedKeepers.length}기`)
+  }
+  const blockedText =
+    statusNotes.length > 0
+      ? statusNotes.join(' · ')
+      : readiness.verdict === 'empty'
+        ? '등록된 런타임이 없어요'
+        : readiness.verdict === 'blocked'
+          ? '가용 런타임이 없어 대기 중이에요'
+          : poolViewData !== null && poolViewData.totalPoolCount > 0
+            ? `제공사 풀 ${poolViewData.usablePoolCount}/${poolViewData.totalPoolCount} 가용`
+            : readiness.totalKeepers > 0
+              ? '모든 배정 Keeper 즉시 실행 가능'
+              : '즉시 호출 가능한 런타임 있음'
+
+  return html`
+    <article class="qo-card" data-testid="qo-standings" aria-label="지금 작업 가능 상태">
+      <div class="qo-card-head">
+        <span class="qo-card-kicker">지금 작업 가능 상태</span>
+        <div class="qo-card-head-right">
+          <span class=${`qo-pill ${meta.cls}`}>${meta.label}</span>
+          <${TableToggle} open=${props.tableOpen} onToggle=${props.onToggleTable} testId="qo-standings-table-toggle" />
+        </div>
+      </div>
+      <div class="qo-card-value">${headline}</div>
+      <p class="qo-card-sub">${blockedText}</p>
+      <div class="qo-standing-group">
+        <${CompactStandingRow}
+          label="Keeper 런타임"
+          population="keeper"
+          split=${readiness.keeperSplit}
+          onOpen=${(segment: StandingSegment) => openStandingDrawer(props.overviewProps, runtimes, 'Keeper 가 쓰는 런타임', segment)}
+        />
+        <${CompactStandingRow}
+          label="전체 런타임"
+          population="all"
+          split=${readiness.allSplit}
+          onOpen=${(segment: StandingSegment) => openStandingDrawer(props.overviewProps, runtimes, '전체 런타임', segment)}
+        />
+      </div>
+    </article>
+  `
+}
+
+// ── 상단 요약 2: 1턴 평균 토큰 소모 ──
+
+function TurnEconomicsCard(props: {
+  readonly metricsRead: OverviewRead<RuntimeMetrics24hSnapshot>
+  readonly economics: TurnEconomics
+  readonly keeperCostsError?: string | null
+}) {
+  const { metricsRead, economics } = props
+  // Single-line admin notice rule: LimitsSection owns the sole admin-only notice.
+  if (metricsRead.kind === 'admin_only') return null
+  if (metricsRead.kind !== 'ready') {
+    return html`
+      <article class="qo-card" data-testid="qo-turn-economics" aria-label="1턴 평균 토큰 소모">
+        <div class="qo-card-head">
+          <span class="qo-card-kicker">1턴 평균 토큰 · 24h</span>
+        </div>
+        ${readNotice(metricsRead)}
+      </article>
+    `
+  }
+  if (economics.kind === 'unavailable') {
+    return html`
+      <article class="qo-card" data-testid="qo-turn-economics" aria-label="1턴 평균 토큰 소모">
+        <div class="qo-card-head">
+          <span class="qo-card-kicker">1턴 평균 토큰 · 24h</span>
+        </div>
+        <p class="qo-note">${economics.reason}</p>
+      </article>
+    `
+  }
+  if (economics.kind === 'no_turns') {
+    return html`
+      <article class="qo-card" data-testid="qo-turn-economics" aria-label="1턴 평균 토큰 소모">
+        <div class="qo-card-head">
+          <span class="qo-card-kicker">1턴 평균 토큰 · 24h</span>
+        </div>
+        <div class="qo-card-value mono tnum">—</div>
+        <p class="qo-card-sub">최근 24시간 실행된 턴이 없어요.</p>
+      </article>
+    `
+  }
+
+  const cacheVal = economics.avgCacheReadPerTurn ?? 0
+  const freshVal = economics.avgFreshInputPerTurn ?? 0
+  const unsplitVal = economics.avgUnsplitInputPerTurn ?? 0
+  const inputTotal = cacheVal + freshVal + unsplitVal
+  const turnsPerHour = economics.windowHours > 0 ? economics.turns / economics.windowHours : 0
+  return html`
+    <article class="qo-card" data-testid="qo-turn-economics" aria-label="1턴 평균 토큰 소모">
+      <div class="qo-card-head">
+        <span class="qo-card-kicker">1턴 평균 토큰 · ${Math.round(economics.windowHours)}h</span>
+        ${economics.cacheHitPct !== null && html`
+          <span class="qo-pill qo-pill-info mono tnum">캐시 ${Math.round(economics.cacheHitPct)}%</span>
+        `}
+      </div>
+      <div class="qo-card-value mono tnum">
+        ${economics.avgTotalPerTurn !== null ? `${formatCompactNumber(economics.avgTotalPerTurn)}/턴` : '토큰 미보고'}
+      </div>
+      ${inputTotal > 0 && html`
+        <div class="qo-mini-stack" aria-hidden="true">
+          ${cacheVal > 0 && html`<span class="qo-part-cache" style=${{ flexGrow: cacheVal }}></span>`}
+          ${freshVal > 0 && html`<span class="qo-part-fresh" style=${{ flexGrow: freshVal }}></span>`}
+          ${unsplitVal > 0 && html`<span class="qo-part-unsplit-fill" style=${{ flexGrow: unsplitVal }}></span>`}
+        </div>
+      `}
+      <dl class="qo-kv-row mono tnum">
+        <div>
+          <dt><i class="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</dt>
+          <dd>${economics.avgFreshInputPerTurn !== null ? formatCompactNumber(economics.avgFreshInputPerTurn) : '—'}</dd>
+        </div>
+        <div>
+          <dt><i class="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</dt>
+          <dd>${economics.avgCacheReadPerTurn !== null ? formatCompactNumber(economics.avgCacheReadPerTurn) : '—'}</dd>
+        </div>
+        ${unsplitVal > 0 && html`
+          <div>
+            <dt><i class="qo-swatch qo-part-unsplit" aria-hidden="true"></i>미분리</dt>
+            <dd>${formatCompactNumber(unsplitVal)}</dd>
+          </div>
+        `}
+        <div>
+          <dt>출력</dt>
+          <dd>${economics.avgOutputPerTurn !== null ? formatCompactNumber(economics.avgOutputPerTurn) : '—'}</dd>
+        </div>
+        <div>
+          <dt>요청/턴</dt>
+          <dd>${economics.readingsPerTurn >= 10 ? Math.round(economics.readingsPerTurn) : economics.readingsPerTurn.toFixed(1)}회</dd>
+        </div>
+      </dl>
+      <p class="qo-card-foot mono tnum">
+        ${Math.round(economics.windowHours)}h ${economics.turns.toLocaleString('en-US')}턴 (${turnsPerHour >= 10 ? Math.round(turnsPerHour) : turnsPerHour.toFixed(1)}/시)
+        ${economics.activeKeepers24h !== null && economics.activeKeepers24h > 0 && economics.turnsPerActiveKeeperDay !== null
+          ? ` · 활동 ${economics.activeKeepers24h}기 (기당 ${Math.round(economics.turnsPerActiveKeeperDay)}턴/일)`
+          : props.keeperCostsError
+            ? ' · 활동 Keeper 조회 실패'
+            : economics.activeKeepers24h === 0
+              ? ' · 활동 Keeper 0기'
+              : ' · 활동 Keeper 미확인'}
+      </p>
+    </article>
+  `
+}
+
+// ── 상단 요약 3: 7일 최소 동시 가동 가능 Keeper ──
+
+function KeeperCapacityCard(props: {
+  readonly accountsRead: OverviewRead<readonly EnrichedQuotaScope[]>
+  readonly metricsRead: OverviewRead<RuntimeMetrics24hSnapshot>
+  readonly capacity: SevenDayKeeperCapacity
+  readonly keeperCostsError?: string | null
+}) {
+  const { accountsRead, metricsRead, capacity } = props
+  // Single-line admin notice rule: LimitsSection owns the sole admin-only notice.
+  if (accountsRead.kind === 'admin_only' || metricsRead.kind === 'admin_only') return null
+  if (accountsRead.kind !== 'ready') {
+    return html`
+      <article class="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
+        <div class="qo-card-head">
+          <span class="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
+        </div>
+        ${readNotice(accountsRead)}
+      </article>
+    `
+  }
+  if (metricsRead.kind !== 'ready') {
+    return html`
+      <article class="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
+        <div class="qo-card-head">
+          <span class="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
+        </div>
+        ${readNotice(metricsRead)}
+      </article>
+    `
+  }
+  if (capacity.kind === 'unavailable') {
+    return html`
+      <article class="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
+        <div class="qo-card-head">
+          <span class="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
+        </div>
+        <p class="qo-note">${capacity.reason}</p>
+      </article>
+    `
+  }
+  if (capacity.kind === 'no_turns') {
+    return html`
+      <article class="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
+        <div class="qo-card-head">
+          <span class="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
+        </div>
+        <div class="qo-card-value mono tnum">—</div>
+        <p class="qo-card-sub">최근 24시간 턴 기록이 없어 계산할 수 없어요.</p>
+      </article>
+    `
+  }
+  if (capacity.kind === 'uncalibrated') {
+    return html`
+      <article class="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
+        <div class="qo-card-head">
+          <span class="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
+          <span class="qo-pill qo-pill-idle">표본 대기</span>
+        </div>
+        <div class="qo-card-value mono tnum">미산출</div>
+        <p class="qo-card-sub">${capacity.reason}</p>
+        <p class="qo-card-foot mono tnum">
+          가용 풀 ${capacity.usablePoolCount}개 · 즉시 잔여 7일 창 ${capacity.sevenDayWindowUnits.toFixed(1)}개분
+        </p>
+      </article>
+    `
+  }
+
+  const meta = POSTURE_META[capacity.posture]
+  const safeTurnsRounded = Math.round(capacity.safeDailyTurns)
+  const headline =
+    capacity.minConcurrentKeepers !== null
+      ? html`최소 <span class="mono tnum">${capacity.minConcurrentKeepers}기</span> 동시`
+      : html`약 <span class="mono tnum">${formatCompactNumber(safeTurnsRounded)}턴</span> / 일`
+
+  return html`
+    <article class="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
+      <div class="qo-card-head">
+        <span class="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
+        <span class=${`qo-pill ${meta.cls}`}>${meta.label}</span>
+      </div>
+      <div class="qo-card-value">${headline}</div>
+      <p class="qo-card-sub mono tnum">
+        일일 안전 예산 ~${safeTurnsRounded.toLocaleString('en-US')}턴/일
+        ${capacity.safeDailyTokens !== null ? ` (${formatCompactNumber(capacity.safeDailyTokens)} 토큰)` : ''}
+      </p>
+      <p class="qo-card-foot">
+        ${capacity.activeKeepers24h !== null && capacity.activeKeepers24h > 0
+          ? `현재 활동 ${capacity.activeKeepers24h}기 (${Math.round(capacity.currentDailyTurns).toLocaleString('en-US')}턴/일) · `
+          : props.keeperCostsError
+            ? `활동 Keeper 조회 실패(${props.keeperCostsError})로 턴 예산만 표시 · `
+            : capacity.activeKeepers24h === 0
+              ? '24시간 활동 Keeper 0기(비-Keeper 호출)로 턴 예산만 표시 · '
+              : '활동 Keeper 수 미확인으로 턴 예산만 표시 · '}
+        병목: ${capacity.bottleneckSummary}
+        ${capacity.uncalibratedUsablePoolCount > 0 ? ` · 미보정 풀 ${capacity.uncalibratedUsablePoolCount}개 제외(하한)` : ''}
+      </p>
+      ${capacity.pools.length > 0 && html`
+        <details class="qo-fold qo-cap-fold" data-testid="qo-capacity-breakdown">
+          <summary>산출 근거 (${capacity.pools.length}개 풀)</summary>
+          <p class="qo-note qo-cap-formula">
+            공식: floor(풀별 7일 무중단 일일 허용 턴 합계 ÷ 활동 Keeper 1기당 일평균 턴)
+          </p>
+          <ul class="qo-cap-list">
+            ${capacity.pools.map((p) => html`
+              <li key=${p.poolId}>
+                <span class="qo-cap-name">${p.title}</span>
+                <span class="qo-cap-src">${CALIBRATION_LABEL[p.calibration]}</span>
+                <span class="mono tnum qo-cap-val">
+                  ${p.safeDailyTurns !== null ? `~${Math.round(p.safeDailyTurns).toLocaleString('en-US')}턴/일` : '—'}
+                </span>
+              </li>
+            `)}
+          </ul>
+        </details>
+      `}
+    </article>
+  `
+}
+
+// ── 제공사별 가용 상태 및 남은 한도 ──
 
 function resetText(resetsAt: number | null, nowUnix: number): string {
   if (resetsAt === null) return '리셋 시각 없음'
   return formatReleaseSummary(resetsAt, true, nowUnix).countdown
 }
 
-function LimitsSection(props: QuotasOverviewProps) {
-  const [table, setTable] = useState(false)
-  const read = props.accounts
-  const refreshNote = props.accountsRefreshNote !== null && html`
-    <p class="qo-note" role="status" data-testid="quota-accounts-refresh-failed">${props.accountsRefreshNote}</p>
-  `
-  if (read.kind !== 'ready') {
-    return html`<${Section} title="남은 한도" testId="qo-limits">${readNotice(read)}${refreshNote}<//>`
+function WindowChipView(props: {
+  readonly chip: AccountWindowChip
+  readonly accountUsable: boolean
+  readonly nowUnix: number
+}) {
+  const { chip, accountUsable, nowUnix } = props
+  switch (chip.kind) {
+    case 'gating_pct': {
+      const pct = Math.round(chip.remainingPct)
+      const pctText = formatRemainingPct(chip.remainingPct)
+      // When the account is blocked by another spent window (e.g. 7d = 0%),
+      // dim non-spent shorter windows (e.g. 5h = 100%) so they never read as runnable.
+      const dimmed = !accountUsable && !chip.spent
+      const tone = dimmed ? 'qo-meter-idle' : meterToneClass(chip.remainingPct, !chip.spent)
+      const resetHint = chip.resetsAt !== null ? ` · ${resetText(chip.resetsAt, nowUnix)}` : ''
+      const fullTitle = `${chip.label}: ${pctText} 남음${chip.resetsAt !== null ? ` (${formatLocalReleaseTime(chip.resetsAt, nowUnix) ?? resetText(chip.resetsAt, nowUnix)})` : ''}${dimmed ? ' · 다른 창 소진으로 대기 중' : ''}`
+      return html`
+        <span class=${`qo-wchip ${dimmed ? 'qo-wchip-dim' : ''} ${chip.spent ? 'qo-wchip-spent' : ''}`} title=${fullTitle}>
+          <span class="qo-limit-window" title=${chip.label}>${chip.label}</span>
+          <span class="qo-mini-meter" aria-hidden="true">
+            <span class=${`qo-meter-fill ${tone}`} style=${{ width: `${pct}%` }}></span>
+          </span>
+          <span class="mono tnum">${pctText}${resetHint}</span>
+        </span>
+      `
+    }
+    case 'reset_elapsed':
+      return html`
+        <span class="qo-wchip qo-wchip-dim" title=${`${chip.label} · ${chip.text}`}>
+          <span class="qo-limit-window" title=${chip.label}>${chip.label}</span>
+          <span>${chip.text}</span>
+        </span>
+      `
+    case 'credit_or_note':
+      return html`
+        <span class=${`qo-wchip ${chip.isCredit ? 'qo-wchip-credit' : 'qo-wchip-dim'}`} title=${`${chip.label} · ${chip.text}`}>
+          <span class="qo-limit-window" title=${chip.label}>${chip.label}</span>
+          <span class=${chip.isCredit ? 'mono tnum' : ''}>${chip.text}</span>
+        </span>
+      `
   }
-  const view = limitView(read.data, props.nowUnix)
-  const account = (scopeId: string, name: string) => html`
-    <button type="button" class="qo-account" data-testid=${`qo-account-${scopeId}`}
-      onClick=${() => props.onOpenAccount(scopeId)}>${name}</button>
-  `
+}
+
+function accountCellTooltip(acc: AccountQuotaRow, nowUnix: number): string {
+  const parts = [acc.label, acc.statusLabel, acc.summaryText]
+  const targetReset = acc.isUsable ? acc.bottleneckResetAt : acc.soonestRecoveryAt
+  if (targetReset !== null) {
+    parts.push(`${acc.isUsable ? '리셋' : '복구'} ${resetText(targetReset, nowUnix)}`)
+  }
+  return parts.join(' · ')
+}
+
+function SingleAccountPoolRow(props: {
+  readonly pool: ProviderPoolRow
+  readonly nowUnix: number
+  readonly onOpenAccount: (scopeId: string) => void
+}) {
+  const { pool, nowUnix, onOpenAccount } = props
+  const acc = pool.accounts[0]!
+  const defaultSingleLabel = `${pool.title} · ${acc.credentialKind}`
+  const metaText = acc.label !== defaultSingleLabel && acc.label !== acc.credentialKind ? acc.label : acc.credentialKind
+  const extraWindows = acc.effectiveRemainingPct !== null
+    ? acc.windows.filter((w) => !(w.kind === 'gating_pct' && w.isBottleneck))
+    : acc.status === 'credit' || (!acc.isUsable && acc.windows.some((w) => w.kind === 'credit_or_note' && w.isCredit))
+      ? acc.windows.filter((w) => !(w.kind === 'credit_or_note' && w.isCredit))
+      : acc.status === 'reset_ready'
+        ? (acc.windows.length > 1 ? acc.windows : [])
+        : acc.windows.filter((w) => w.kind === 'gating_pct')
+
   return html`
-    <${Section} title="남은 한도" testId="qo-limits"
-      aside=${view.bars.length > 0 && html`<${TableToggle} open=${table} onToggle=${() => setTable(!table)} testId="qo-limits-table-toggle" />`}>
-      ${refreshNote}
-      ${view.bars.length === 0 && view.notes.length === 0 && view.silent.length === 0
-        && html`<p class="qo-note">사용량을 보고하는 계정이 없어요.</p>`}
-      ${view.bars.length > 0 && html`
-        <div class="qo-limit-grid" role="list">
-          ${view.bars.map((bar, index) => html`
-            <div class="qo-limit" role="listitem" key=${`${bar.scopeId}-${index}`} data-testid="qo-limit-row">
-              ${account(bar.scopeId, bar.account)}
-              <span class="qo-limit-window" title=${bar.window}>${bar.window}</span>
-              <span class="qo-meter" aria-hidden="true">
-                <span class="qo-meter-fill" style=${{ width: `${Math.max(0, Math.min(100, bar.remainingPct))}%` }}></span>
-              </span>
-              <span class="qo-limit-left mono tnum">${Math.round(bar.remainingPct)}% 남음</span>
-              <span class="qo-limit-reset" title=${formatLocalReleaseTime(bar.resetsAt, props.nowUnix) ?? ''}>
-                ${resetText(bar.resetsAt, props.nowUnix)}
-              </span>
-            </div>
+    <div
+      class=${`qo-provider-row ${pool.status === 'exhausted' ? 'qo-provider-exhausted' : ''}`}
+      role="listitem"
+      data-testid="qo-limit-row"
+      data-pool-id=${pool.poolId}
+      data-pool-status=${pool.status}
+    >
+      <div class="qo-provider-main">
+        <div class="qo-provider-ident">
+          <button
+            type="button"
+            class="qo-account qo-provider-title"
+            data-testid=${`qo-account-${acc.scopeId}`}
+            onClick=${() => onOpenAccount(acc.scopeId)}
+          >
+            ${pool.title}
+          </button>
+          <span class="qo-provider-meta" title=${metaText}>${metaText}</span>
+          ${pool.keeperCount > 0 && html`<span class="qo-meta-chip mono tnum">Keeper ${pool.keeperCount}</span>`}
+        </div>
+
+        <span class=${`qo-pill ${pillClassForPool(pool)}`}>${pool.statusLabel}</span>
+
+        <div class="qo-provider-gauge">
+          ${acc.effectiveRemainingPct !== null
+            ? html`
+                ${acc.bottleneckLabel !== null && html`
+                  <span class="qo-limit-window" title=${acc.bottleneckLabel}>${acc.bottleneckLabel}</span>
+                `}
+                <span class="qo-meter" aria-hidden="true">
+                  <span
+                    class=${`qo-meter-fill ${meterToneClass(acc.effectiveRemainingPct, acc.isUsable)}`}
+                    style=${{ width: `${Math.max(0, Math.min(100, acc.effectiveRemainingPct))}%` }}
+                  ></span>
+                </span>
+                <span class="qo-limit-left mono tnum">${formatRemainingPct(acc.effectiveRemainingPct)} 남음</span>
+              `
+            : html`
+                <span class=${`qo-provider-text ${acc.status === 'credit' || acc.windows.some((w) => w.kind === 'credit_or_note' && w.isCredit) ? 'mono tnum' : ''}`}>${pool.primarySummary}</span>
+              `}
+        </div>
+
+        <span
+          class="qo-limit-reset mono tnum"
+          title=${formatLocalReleaseTime(pool.timingResetAt, nowUnix) ?? ''}
+        >
+          ${pool.timingLabel}
+        </span>
+      </div>
+
+      ${extraWindows.length > 0 && html`
+        <div class="qo-window-strip">
+          ${extraWindows.map((chip, idx) => html`
+            <${WindowChipView}
+              key=${`${acc.scopeId}-extra-${idx}`}
+              chip=${chip}
+              accountUsable=${acc.isUsable}
+              nowUnix=${nowUnix}
+            />
           `)}
         </div>
       `}
-      ${table && html`
+    </div>
+  `
+}
+
+function MultiAccountPoolRow(props: {
+  readonly pool: ProviderPoolRow
+  readonly expanded: boolean
+  readonly onToggle: () => void
+  readonly nowUnix: number
+  readonly onOpenAccount: (scopeId: string) => void
+}) {
+  const { pool, expanded, onToggle, nowUnix, onOpenAccount } = props
+  return html`
+    <div
+      class=${`qo-provider-row ${pool.status === 'exhausted' ? 'qo-provider-exhausted' : ''} ${expanded ? 'qo-provider-open' : ''}`}
+      role="listitem"
+      data-testid="qo-limit-row"
+      data-pool-id=${pool.poolId}
+      data-pool-status=${pool.status}
+    >
+      <div class="qo-provider-main">
+        <div class="qo-provider-ident">
+          <button
+            type="button"
+            class="qo-pool-expander"
+            data-testid=${`qo-pool-toggle-${pool.poolId}`}
+            aria-expanded=${expanded}
+            onClick=${onToggle}
+          >
+            <span class="qo-chevron" aria-hidden="true">${expanded ? '▾' : '▸'}</span>
+            <span class="qo-provider-title">${pool.title}</span>
+            <span class="qo-meta-chip mono tnum">${pool.totalCount}계정</span>
+          </button>
+          ${pool.keeperCount > 0 && html`<span class="qo-meta-chip mono tnum">Keeper ${pool.keeperCount}</span>`}
+        </div>
+
+        <span class=${`qo-pill ${pillClassForPool(pool)}`}>${pool.statusLabel}</span>
+
+        <div class="qo-provider-gauge qo-provider-gauge-cells">
+          <div class="qo-acct-cells" role="group" aria-label=${`${pool.title} 계정별 가용 상태`}>
+            ${pool.accounts.map((acc) => {
+              const fillPct = !acc.isUsable
+                ? 0
+                : acc.effectiveRemainingPct !== null
+                  ? Math.max(MIN_VISIBLE_CELL_PCT, Math.round(acc.effectiveRemainingPct))
+                  : 100
+              const cellCls = !acc.isUsable
+                ? 'qo-cell-err'
+                : acc.effectiveRemainingPct !== null
+                  ? meterToneClass(acc.effectiveRemainingPct, true)
+                  : 'qo-cell-info'
+              const tip = accountCellTooltip(acc, nowUnix)
+              return html`
+                <button
+                  type="button"
+                  key=${acc.scopeId}
+                  class=${`qo-acct-cell ${!acc.isUsable ? 'qo-acct-cell-empty' : ''}`}
+                  data-testid=${expanded ? `qo-cell-${acc.scopeId}` : `qo-account-${acc.scopeId}`}
+                  title=${tip}
+                  aria-label=${`${tip}, 상세 열기`}
+                  onClick=${() => onOpenAccount(acc.scopeId)}
+                >
+                  ${fillPct > 0 && html`<span class=${`qo-acct-cell-fill ${cellCls}`} style=${{ height: `${fillPct}%` }}></span>`}
+                </button>
+              `
+            })}
+          </div>
+          <span class="qo-provider-summary mono tnum">${pool.primarySummary}</span>
+        </div>
+
+        <div class="qo-provider-right">
+          <span
+            class="qo-limit-reset mono tnum"
+            title=${formatLocalReleaseTime(pool.timingResetAt, nowUnix) ?? ''}
+          >
+            ${pool.timingLabel}
+          </span>
+          <button
+            type="button"
+            class="qo-table-toggle"
+            aria-expanded=${expanded}
+            onClick=${onToggle}
+          >
+            ${expanded ? '접기' : '개별 확인'}
+          </button>
+        </div>
+      </div>
+
+      ${expanded && html`
+        <div class="qo-acct-list" role="list" data-testid=${`qo-pool-accounts-${pool.poolId}`}>
+          ${pool.accounts.map((acc) => {
+            const targetReset = acc.isUsable ? acc.bottleneckResetAt : acc.soonestRecoveryAt
+            const resetPrefix = acc.isUsable ? '리셋' : '복구'
+            return html`
+              <div class=${`qo-acct-item ${!acc.isUsable ? 'qo-acct-item-down' : ''}`} role="listitem" key=${acc.scopeId}>
+                <div class="qo-acct-ident">
+                  <button
+                    type="button"
+                    class="qo-account"
+                    data-testid=${`qo-account-${acc.scopeId}`}
+                    onClick=${() => onOpenAccount(acc.scopeId)}
+                  >
+                    ${acc.label}
+                  </button>
+                  <span class=${`qo-pill qo-pill-sm ${pillClassForAccount(acc)}`}>${acc.statusLabel}</span>
+                </div>
+                <div class="qo-acct-windows">
+                  ${acc.windows.length > 0
+                    ? acc.windows.map((chip, idx) => html`
+                        <${WindowChipView}
+                          key=${`${acc.scopeId}-w-${idx}`}
+                          chip=${chip}
+                          accountUsable=${acc.isUsable}
+                          nowUnix=${nowUnix}
+                        />
+                      `)
+                    : html`<span class="qo-note">${acc.summaryText}</span>`}
+                </div>
+                <div class="qo-acct-meta mono tnum">
+                  ${acc.keeperCount > 0 && html`<span class="qo-meta-chip">Keeper ${acc.keeperCount}</span>`}
+                  ${targetReset !== null && (!acc.isUsable || acc.windows.length === 0) && html`
+                    <span class="qo-limit-reset" title=${formatLocalReleaseTime(targetReset, nowUnix) ?? ''}>
+                      ${resetPrefix} ${resetText(targetReset, nowUnix)}
+                    </span>
+                  `}
+                  <button type="button" class="qo-table-toggle" onClick=${() => onOpenAccount(acc.scopeId)}>
+                    상세
+                  </button>
+                </div>
+              </div>
+            `
+          })}
+        </div>
+      `}
+    </div>
+  `
+}
+
+interface FlatAccountTableRow {
+  readonly poolTitle: string
+  readonly account: AccountQuotaRow
+}
+
+function accountTableColumns(nowUnix: number): readonly DataTableColumn<FlatAccountTableRow>[] {
+  return [
+    { id: 'provider', header: '제공사', accessor: (r) => r.poolTitle, sortable: true },
+    { id: 'account', header: '계정', accessor: (r) => r.account.label, sortable: true },
+    {
+      id: 'status',
+      header: '상태',
+      accessor: (r) => r.account.statusLabel,
+      sortable: true,
+      sortValue: (r) => (r.account.isUsable ? 0 : 1),
+    },
+    {
+      id: 'left',
+      header: '실효 잔여',
+      accessor: (r) =>
+        r.account.effectiveRemainingPct !== null
+          ? formatRemainingPct(r.account.effectiveRemainingPct)
+          : r.account.summaryText,
+      numeric: true,
+      sortable: true,
+      sortValue: (r) => r.account.effectiveRemainingPct ?? (r.account.isUsable ? UNMETERED_TABLE_SORT_SENTINEL : -1),
+    },
+    {
+      id: 'windows',
+      header: '창 요약',
+      accessor: (r) =>
+        r.account.windows
+          .map((w) =>
+            w.kind === 'gating_pct'
+              ? `${w.label} ${Math.round(w.remainingPct)}%`
+              : `${w.label} ${w.text}`,
+          )
+          .join(' · ') || '—',
+    },
+    {
+      id: 'reset',
+      header: '리셋 / 복구',
+      accessor: (r) => {
+        const ts = r.account.isUsable ? r.account.bottleneckResetAt : r.account.soonestRecoveryAt
+        return ts === null ? '—' : resetText(ts, nowUnix)
+      },
+      sortable: true,
+      sortValue: (r) =>
+        (r.account.isUsable ? r.account.bottleneckResetAt : r.account.soonestRecoveryAt)
+        ?? Number.POSITIVE_INFINITY,
+    },
+    {
+      id: 'keepers',
+      header: 'Keeper',
+      accessor: (r) => (r.account.keeperCount > 0 ? String(r.account.keeperCount) : '—'),
+      numeric: true,
+      sortable: true,
+      sortValue: (r) => r.account.keeperCount,
+    },
+  ]
+}
+
+function LimitsSection(props: {
+  readonly accountsRead: OverviewRead<readonly EnrichedQuotaScope[]>
+  readonly accountsRefreshNote: string | null
+  readonly view: ProviderPoolQuotaView | null
+  readonly nowUnix: number
+  readonly onOpenAccount: (scopeId: string) => void
+}) {
+  const [table, setTable] = useState(false)
+  const [expandedPools, setExpandedPools] = useState<ReadonlySet<string>>(() => new Set())
+  const { accountsRead: read, view } = props
+
+  const togglePool = (poolId: string) => {
+    setExpandedPools((prev) => {
+      const next = new Set(prev)
+      if (next.has(poolId)) next.delete(poolId)
+      else next.add(poolId)
+      return next
+    })
+  }
+
+  const refreshNote = props.accountsRefreshNote !== null && html`
+    <p class="qo-note" role="status" data-testid="quota-accounts-refresh-failed">${props.accountsRefreshNote}</p>
+  `
+  if (read.kind !== 'ready' || view === null) {
+    return html`<${Section} title="제공사별 가용 상태 및 한도" testId="qo-limits">${read.kind !== 'ready' ? readNotice(read) : null}${refreshNote}<//>`
+  }
+
+  const flatRows: FlatAccountTableRow[] = view.pools.flatMap((pool) =>
+    pool.accounts.map((account) => ({ poolTitle: pool.title, account })),
+  )
+  const usablePools = view.pools.filter((p) => p.status !== 'exhausted')
+  const exhaustedPools = view.pools.filter((p) => p.status === 'exhausted')
+
+  const renderPool = (pool: ProviderPoolRow) =>
+    pool.totalCount === 1
+      ? html`<${SingleAccountPoolRow} key=${pool.poolId} pool=${pool} nowUnix=${props.nowUnix} onOpenAccount=${props.onOpenAccount} />`
+      : html`
+          <${MultiAccountPoolRow}
+            key=${pool.poolId}
+            pool=${pool}
+            expanded=${expandedPools.has(pool.poolId)}
+            onToggle=${() => togglePool(pool.poolId)}
+            nowUnix=${props.nowUnix}
+            onOpenAccount=${props.onOpenAccount}
+          />
+        `
+
+  return html`
+    <${Section}
+      title="제공사별 가용 상태 및 한도"
+      testId="qo-limits"
+      aside=${view.pools.length > 0 && html`
+        <span class="qo-totals mono tnum">가용 ${view.usablePoolCount} / ${view.totalPoolCount} 풀</span>
+        <${TableToggle} open=${table} onToggle=${() => setTable(!table)} testId="qo-limits-table-toggle" />
+      `}
+    >
+      ${refreshNote}
+      ${view.pools.length === 0 && view.silent.length === 0
+        && html`<p class="qo-note">사용량을 보고하는 계정이 없어요.</p>`}
+
+      ${usablePools.length > 0 && html`
+        <div class="qo-pool-group">
+          ${exhaustedPools.length > 0 && html`<div class="qo-group-label">지금 작업 가능 (${usablePools.length})</div>`}
+          <div class="qo-provider-list" role="list">
+            ${usablePools.map(renderPool)}
+          </div>
+        </div>
+      `}
+
+      ${exhaustedPools.length > 0 && html`
+        <div class="qo-pool-group">
+          ${usablePools.length > 0 && html`<div class="qo-group-label qo-group-label-down">소진 · 차단됨 (${exhaustedPools.length})</div>`}
+          <div class="qo-provider-list" role="list">
+            ${exhaustedPools.map(renderPool)}
+          </div>
+        </div>
+      `}
+
+      ${table && flatRows.length > 0 && html`
         <${DataTable}
-          caption="남은 한도"
-          data=${view.bars}
-          getRowId=${(bar: LimitBar, index: number) => `${bar.scopeId}-${index}`}
-          columns=${limitColumns(props.nowUnix)}
-          initialSort=${{ id: 'left' }}
+          caption="계정별 남은 한도"
+          data=${flatRows}
+          getRowId=${(row: FlatAccountTableRow) => row.account.scopeId}
+          columns=${accountTableColumns(props.nowUnix)}
+          initialSort=${{ id: 'status' }}
         />
       `}
-      ${view.notes.length > 0 && html`
-        <ul class="qo-notes" data-testid="qo-limit-notes">
-          ${view.notes.map((note, index) => html`
-            <li key=${`${note.scopeId}-${index}`}>
-              ${account(note.scopeId, note.account)}
-              <span class="qo-limit-window">${note.window}</span>
-              <span>${note.text}</span>
-            </li>
-          `)}
-        </ul>
-      `}
+
       ${view.silent.length > 0 && html`
         <details class="qo-fold" data-testid="qo-limits-silent">
           <summary>한도를 알려 주지 않은 계정 ${view.silent.length}개</summary>
-          <ul class="qo-notes">
-            ${view.silent.map((entry) => html`<li key=${entry.scopeId}>${account(entry.scopeId, entry.account)}</li>`)}
+          <ul class="qo-silent-list">
+            ${view.silent.map((entry) => html`
+              <li key=${entry.scopeId}>
+                <button
+                  type="button"
+                  class="qo-account"
+                  data-testid=${`qo-account-${entry.scopeId}`}
+                  onClick=${() => props.onOpenAccount(entry.scopeId)}
+                >
+                  ${entry.label}
+                </button>
+              </li>
+            `)}
           </ul>
         </details>
       `}
@@ -277,40 +1013,18 @@ function LimitsSection(props: QuotasOverviewProps) {
   `
 }
 
-function limitColumns(nowUnix: number): readonly DataTableColumn<LimitBar>[] {
-  return [
-    { id: 'account', header: '계정', accessor: (bar) => bar.account, sortable: true },
-    { id: 'window', header: '창', accessor: (bar) => bar.window },
-    {
-      id: 'left',
-      header: '남음',
-      accessor: (bar) => `${Math.round(bar.remainingPct)}%`,
-      numeric: true,
-      sortable: true,
-      sortValue: (bar) => bar.remainingPct,
-    },
-    {
-      id: 'reset',
-      header: '리셋',
-      accessor: (bar) => (bar.resetsAt === null ? '없음' : formatTimestampKo(bar.resetsAt)),
-      sortable: true,
-      sortValue: (bar) => bar.resetsAt ?? Number.POSITIVE_INFINITY,
-    },
-    { id: 'in', header: '남은 시간', accessor: (bar) => resetText(bar.resetsAt, nowUnix) },
-  ]
-}
-
 // ── 지금 도는 요청 ──
 
-function poolName(row: PoolRow): string {
-  return row.runtimeIds.join(' · ')
-}
-
-function PoolRowView(props: { readonly row: PoolRow }) {
-  const { row } = props
+function PoolRowView(props: {
+  readonly row: PoolRow
+  readonly formatRuntimeName: (runtimeId: string) => string
+}) {
+  const { row, formatRuntimeName } = props
+  const rawNames = row.runtimeIds.join(' · ')
+  const displayNames = row.runtimeIds.map(formatRuntimeName).join(' · ')
   return html`
     <div class="qo-pool" role="listitem" data-testid=${`qo-pool-${row.pool}`}>
-      <span class="qo-pool-name mono" title=${poolName(row)}>${poolName(row)}</span>
+      <span class="qo-pool-name mono" title=${displayNames !== rawNames ? `${displayNames} (${rawNames})` : rawNames}>${displayNames}</span>
       ${row.kind === 'read'
         ? html`
             <span class="qo-meter" aria-hidden="true">
@@ -325,7 +1039,10 @@ function PoolRowView(props: { readonly row: PoolRow }) {
 
 /** Pools running or queueing a request show at once; pools with nothing to
  *  do fold behind one line, so the few that work are not lost among them. */
-function PoolsSection(props: QuotasOverviewProps) {
+function PoolsSection(props: {
+  readonly resolved: OverviewRead<RuntimeResolvedPayload>
+  readonly formatRuntimeName: (runtimeId: string) => string
+}) {
   const [idleOpen, setIdleOpen] = useState(false)
   const read = props.resolved
   if (read.kind !== 'ready') {
@@ -347,8 +1064,8 @@ function PoolsSection(props: QuotasOverviewProps) {
             ${view.busy.length === 0 && html`<p class="qo-note">도는 요청도 기다리는 요청도 없어요.</p>`}
             ${(view.busy.length > 0 || idleOpen) && html`
               <div class="qo-pool-grid" role="list">
-                ${view.busy.map((row) => html`<${PoolRowView} key=${row.pool} row=${row} />`)}
-                ${idleOpen && view.idle.map((row) => html`<${PoolRowView} key=${row.pool} row=${row} />`)}
+                ${view.busy.map((row) => html`<${PoolRowView} key=${row.pool} row=${row} formatRuntimeName=${props.formatRuntimeName} />`)}
+                ${idleOpen && view.idle.map((row) => html`<${PoolRowView} key=${row.pool} row=${row} formatRuntimeName=${props.formatRuntimeName} />`)}
               </div>
             `}
             ${view.idle.length > 0 && html`
@@ -361,12 +1078,118 @@ function PoolsSection(props: QuotasOverviewProps) {
 }
 
 export function QuotasOverview(props: QuotasOverviewProps) {
+  const [standingsTableOpen, setStandingsTableOpen] = useState(false)
+  const emails = props.accountEmails ?? EMPTY_EMAILS
+
+  const readiness = useMemo(
+    () => (props.resolved.kind === 'ready' ? computeFleetReadiness(props.resolved.data, props.nowUnix) : null),
+    [props.resolved, props.nowUnix],
+  )
+
+  const poolViewData = useMemo(
+    () => (props.accounts.kind === 'ready' ? buildProviderPoolView(props.accounts.data, emails, props.nowUnix) : null),
+    [props.accounts, emails, props.nowUnix],
+  )
+
+  const providerTitleById = poolViewData?.providerTitleById ?? EMPTY_TITLES
+  const runtimeProviderTitleById = poolViewData?.runtimeProviderTitleById ?? EMPTY_TITLES
+
+  const runtimeById = useMemo(
+    () =>
+      props.resolved.kind === 'ready'
+        ? new Map(props.resolved.data.runtimes.map((rt) => [rt.id, rt]))
+        : new Map<string, RuntimeResolution>(),
+    [props.resolved],
+  )
+
+  const formatRuntimeName = useMemo(
+    () => (runtimeId: string) =>
+      humanRuntimeLabel(runtimeId, runtimeById, providerTitleById, runtimeProviderTitleById),
+    [runtimeById, providerTitleById, runtimeProviderTitleById],
+  )
+
+  const readyMetrics =
+    props.metrics.kind === 'ready' && props.metrics.data.state === 'ready'
+      ? props.metrics.data
+      : null
+
+  const economics = useMemo(
+    () => computeTurnEconomics(props.metrics.kind === 'ready' ? props.metrics.data : null, props.keeperCosts ?? null),
+    [props.metrics, props.keeperCosts],
+  )
+
+  const capacity = useMemo(
+    () =>
+      computeSevenDayCapacity({
+        pools: poolViewData?.pools ?? [],
+        silentScopes: poolViewData?.silentScopes ?? [],
+        metrics: readyMetrics,
+        history: props.history ?? null,
+        economics,
+        nowUnix: props.nowUnix,
+      }),
+    [poolViewData, readyMetrics, props.history, economics, props.nowUnix],
+  )
+
+  const showAdminCards = props.metrics.kind !== 'admin_only'
+  const showCapacityCard = showAdminCards && props.accounts.kind !== 'admin_only'
+  const gridClass = showCapacityCard
+    ? 'qo-summary-grid'
+    : showAdminCards
+      ? 'qo-summary-grid qo-summary-grid-2'
+      : 'qo-summary-grid qo-summary-grid-1'
+
   return html`
     <div class="qo" data-testid="quotas-overview">
-      <${StandingSection} ...${props} />
-      <${LimitsSection} ...${props} />
-      <${TokensSection} metrics=${props.metrics} />
-      <${PoolsSection} ...${props} />
+      <div class="qo-section qo-summary-wrap">
+        <div class=${gridClass}>
+          <${ReadinessCard}
+            overviewProps=${props}
+            readiness=${readiness}
+            poolViewData=${poolViewData}
+            tableOpen=${standingsTableOpen}
+            onToggleTable=${() => setStandingsTableOpen(!standingsTableOpen)}
+          />
+          <${TurnEconomicsCard}
+            metricsRead=${props.metrics}
+            economics=${economics}
+            keeperCostsError=${props.keeperCostsError}
+          />
+          <${KeeperCapacityCard}
+            accountsRead=${props.accounts}
+            metricsRead=${props.metrics}
+            capacity=${capacity}
+            keeperCostsError=${props.keeperCostsError}
+          />
+        </div>
+        ${standingsTableOpen && props.resolved.kind === 'ready' && readiness !== null && html`
+          <${DataTable}
+            caption="런타임 상태"
+            data=${props.resolved.data.runtimes}
+            getRowId=${(rt: RuntimeResolution) => rt.id}
+            columns=${standingColumns(readiness.keeperIds, props.nowUnix)}
+            initialSort=${{ id: 'standing' }}
+          />
+        `}
+      </div>
+
+      <${LimitsSection}
+        accountsRead=${props.accounts}
+        accountsRefreshNote=${props.accountsRefreshNote}
+        view=${poolViewData}
+        nowUnix=${props.nowUnix}
+        onOpenAccount=${props.onOpenAccount}
+      />
+
+      <${TokensSection}
+        metrics=${props.metrics}
+        formatRuntimeName=${formatRuntimeName}
+      />
+
+      <${PoolsSection}
+        resolved=${props.resolved}
+        formatRuntimeName=${formatRuntimeName}
+      />
     </div>
   `
 }

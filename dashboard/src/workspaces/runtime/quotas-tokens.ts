@@ -217,23 +217,29 @@ function PartsBar(props: { readonly parts: InputParts; readonly max: number }) {
   `
 }
 
-function RuntimeRankRow(props: { readonly row: RuntimeTokenRow; readonly max: number }) {
+function RuntimeRankRow(props: {
+  readonly row: RuntimeTokenRow
+  readonly max: number
+  readonly formatRuntimeName?: (runtimeId: string) => string
+}) {
   const { row } = props
+  const label = props.formatRuntimeName !== undefined ? props.formatRuntimeName(row.runtimeId) : row.runtimeId
   return html`
     <div class="qo-rank" role="listitem" data-testid=${`qo-runtime-${row.runtimeId}`}>
-      <span class="qo-rank-name mono" title=${row.runtimeId}>${row.runtimeId}</span>
+      <span class="qo-rank-name mono" title=${label !== row.runtimeId ? `${label} (${row.runtimeId})` : row.runtimeId}>${label}</span>
       <${PartsBar} parts=${row.parts} max=${props.max} />
       <span class="qo-rank-text mono tnum">
-        ${count(row.input)} · 턴 ${row.turns}${row.cacheHitPct !== null ? ` · 캐시 ${pct(row.cacheHitPct)}` : ''}${row.errors > 0 ? ` · 오류 ${row.errors}` : ''}
+        ${count(row.input)}${row.avgInputPerTurn !== null ? ` (${formatCompactNumber(row.avgInputPerTurn)}/턴)` : ''} · 턴 ${row.turns}${row.cacheHitPct !== null ? ` · 캐시 ${pct(row.cacheHitPct)}` : ''}${row.errors > 0 ? ` · 오류 ${row.errors}` : ''}
       </span>
     </div>
   `
 }
 
-function runtimeColumns(): readonly DataTableColumn<RuntimeTokenRow>[] {
+function runtimeColumns(formatRuntimeName?: (runtimeId: string) => string): readonly DataTableColumn<RuntimeTokenRow>[] {
   return [
-    { id: 'runtime', header: '런타임', accessor: (row) => row.runtimeId, sortable: true },
+    { id: 'runtime', header: '런타임', accessor: (row) => (formatRuntimeName !== undefined ? formatRuntimeName(row.runtimeId) : row.runtimeId), sortable: true },
     { id: 'input', header: '입력', accessor: (row) => count(row.input), numeric: true, sortable: true, sortValue: (row) => row.input ?? -1 },
+    { id: 'avg', header: '평균 입력/턴', accessor: (row) => count(row.avgInputPerTurn), numeric: true, sortable: true, sortValue: (row) => row.avgInputPerTurn ?? -1 },
     { id: 'cache', header: '캐시 히트', accessor: (row) => pct(row.cacheHitPct), numeric: true, sortable: true, sortValue: (row) => row.cacheHitPct ?? -1 },
     { id: 'output', header: '출력', accessor: (row) => count(row.output), numeric: true, sortable: true, sortValue: (row) => row.output ?? -1 },
     { id: 'turns', header: '턴', accessor: (row) => row.turns, numeric: true, sortable: true },
@@ -242,7 +248,10 @@ function runtimeColumns(): readonly DataTableColumn<RuntimeTokenRow>[] {
   ]
 }
 
-function TokensBody(props: { readonly metrics: Extract<RuntimeMetrics24hSnapshot, { state: 'ready' }> }) {
+function TokensBody(props: {
+  readonly metrics: Extract<RuntimeMetrics24hSnapshot, { state: 'ready' }>
+  readonly formatRuntimeName?: (runtimeId: string) => string
+}) {
   const [table, setTable] = useState(false)
   const [restOpen, setRestOpen] = useState(false)
   const hours = useMemo(() => hourlyTokens(props.metrics), [props.metrics])
@@ -272,8 +281,8 @@ function TokensBody(props: { readonly metrics: Extract<RuntimeMetrics24hSnapshot
     ${props.metrics.unattributedEntries > 0 && html`<p class="qo-note">런타임을 확인할 수 없는 기록 ${props.metrics.unattributedEntries}건은 런타임별 목록에 없어요.</p>`}
     ${ranks.top.length > 0 && html`
       <div class="qo-ranks" role="list" aria-label="런타임별 입력">
-        ${ranks.top.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} />`)}
-        ${restOpen && ranks.rest.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} />`)}
+        ${ranks.top.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
+        ${restOpen && ranks.rest.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
       </div>
       ${ranks.rest.length > 0 && html`
         <button type="button" class="qo-table-toggle" aria-expanded=${restOpen} data-testid="qo-runtime-rest"
@@ -285,14 +294,17 @@ function TokensBody(props: { readonly metrics: Extract<RuntimeMetrics24hSnapshot
         caption="런타임별 토큰"
         data=${[...ranks.top, ...ranks.rest]}
         getRowId=${(row: RuntimeTokenRow) => row.runtimeId}
-        columns=${runtimeColumns()}
+        columns=${runtimeColumns(props.formatRuntimeName)}
         initialSort=${{ id: 'input', desc: true }}
       />
     `}
   `
 }
 
-export function TokensSection(props: { readonly metrics: OverviewRead<RuntimeMetrics24hSnapshot> }) {
+export function TokensSection(props: {
+  readonly metrics: OverviewRead<RuntimeMetrics24hSnapshot>
+  readonly formatRuntimeName?: (runtimeId: string) => string
+}) {
   const read = props.metrics
   // The limits part already says who may read the operator's records.
   if (read.kind === 'admin_only') return null
@@ -312,10 +324,10 @@ export function TokensSection(props: { readonly metrics: OverviewRead<RuntimeMet
     <${Section} title="토큰 · 24시간" testId="qo-tokens"
       aside=${html`
         <span class="qo-totals mono tnum" data-testid="qo-token-totals">
-          입력 ${count(totals.input)} · 캐시 히트 ${pct(totals.cacheHitPct)} · 출력 ${count(totals.output)} · 턴 ${totals.turns}${cost !== null ? ` · 비용 ${formatUsd(cost)}` : ''}
+          입력 ${count(totals.input)}${totals.avgInputPerTurn !== null ? ` (평균 ${formatCompactNumber(totals.avgInputPerTurn)}/턴)` : ''} · 캐시 히트 ${pct(totals.cacheHitPct)} · 출력 ${count(totals.output)} · 턴 ${totals.turns}${cost !== null ? ` · 비용 ${formatUsd(cost)}` : ''}
         </span>
       `}>
-      <${TokensBody} metrics=${metrics} />
+      <${TokensBody} metrics=${metrics} formatRuntimeName=${props.formatRuntimeName} />
     <//>
   `
 }

@@ -127,6 +127,12 @@ val resolve_for_base_path : base_path:string -> resolution
     workspace. A relative override is anchored to that workspace, matching
     global resolution when MASC_BASE_PATH is configured. *)
 
+val config_root_path_for_base_path : base_path:string -> string
+(** [config_root_path_for_base_path ~base_path] is the path of
+    [(resolve_for_base_path ~base_path).config_root] without its existence
+    checks: [MASC_CONFIG_DIR] when set, otherwise {!base_path_config_root}.
+    A server of [base_path] reads its configuration there. *)
+
 val keepers_dir_in_config_root : config_root:string -> string
 (** [keepers_dir_in_config_root ~config_root] is the Keeper declaration
     directory under a config root the caller already chose. Setup chooses the

@@ -187,19 +187,15 @@ val docker_nofile_args : unit -> string list
 (** Container-visible config root under [container_masc_runtime_base]. *)
 val container_masc_config_dir : container_root:string -> string
 
-(** Host-side config root for a MASC base path. *)
-val host_masc_config_dir : base_path:string -> string
-
-(** Docker [-v ...] argv fragment for the MASC config bind mount. *)
-val docker_masc_config_mount_args : base_path:string -> container_root:string -> string list
-
 (** Docker [--env ...] argv fragment for the container-side MASC runtime
     paths. *)
 val docker_masc_runtime_env_args : container_root:string -> string list
 
-(** Host-side config root mounted into keeper containers. Honors
-    [MASC_CONFIG_DIR] when set; otherwise uses
-    [<base_path>/.masc/config]. *)
+(** Host-side config root mounted into keeper containers: the root the server
+    reads for [base_path]
+    ({!Config_dir_resolver.config_root_path_for_base_path}), so
+    [MASC_CONFIG_DIR] counts and a relative one is anchored to the
+    workspace. *)
 val docker_config_host_root : base_path:string -> string
 
 (** Docker [-v ...] argv fragment that exposes the active config root

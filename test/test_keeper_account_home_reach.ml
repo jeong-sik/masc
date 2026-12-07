@@ -91,7 +91,7 @@ let with_base f =
           Runtime_account_home_layout.accounts_dir
       in
       write_file (bob_credential ~accounts) "bob's login";
-      ensure_dir (Setup.host_masc_config_dir ~base_path);
+      ensure_dir (Setup.docker_config_host_root ~base_path);
       f ~base_path ~accounts)
 ;;
 

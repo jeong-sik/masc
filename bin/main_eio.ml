@@ -3195,9 +3195,9 @@ let setup_cmd_exit base_path port no_tui sandbox_profile microvm_backend network
     ~initialize:(fun () ->
       Masc_cli_init.init_for_setup ~base_path ~record_default:(stdio_is_a_terminal ()))
     ~validate_runtime:(fun () -> setup_validate_runtime base_path)
-    ~prepare_image:(fun ~selection ->
+    ~prepare_image:(fun ~selection ~config_root ->
       let runtime = Masc.Sandbox_readiness.microvm_backend selection.Masc.Sandbox_readiness.backend in
-      Masc_cli_sandbox_image.sandbox_image_ensure_exit ~base_path runtime)
+      Masc_cli_sandbox_image.sandbox_image_ensure_exit ~config_root runtime)
     ~login:(fun () -> ensure_local_operator_login ~base_path ~port)
     ~resume_models:(fun ~expected_imp_directory ->
       Masc_cli_model_resume.run ~expected_imp_directory ~base_path ~port)

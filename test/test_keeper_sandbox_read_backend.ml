@@ -2676,15 +2676,7 @@ let test_docker_refuses_the_policy_lane () =
        && String_util.contains_substring detail "docker")
 
 let test_docker_masc_config_binding_pins_container_runtime_paths () =
-  let base = "/tmp/masc-base" in
   let container_root = "/home/keeper/playground/acme-sandbox" in
-  let expected_host_config =
-    Filename.concat (Common.masc_dir_from_base_path ~base_path:base) "config"
-  in
-  Alcotest.(check string)
-    "host config dir"
-    expected_host_config
-    (Keeper_sandbox_runtime.host_masc_config_dir ~base_path:base);
   Alcotest.(check string)
     "container config dir"
     "/tmp/masc-runtime/.masc/config"
@@ -2696,15 +2688,7 @@ let test_docker_masc_config_binding_pins_container_runtime_paths () =
     ; "--env"
     ; "MASC_CONFIG_DIR=/tmp/masc-runtime/.masc/config"
     ]
-    (Keeper_sandbox_runtime.docker_masc_runtime_env_args ~container_root);
-  Alcotest.(check (list string))
-    "config bind mount"
-    [ "-v"
-    ; expected_host_config ^ ":/tmp/masc-runtime/.masc/config:ro"
-    ]
-    (Keeper_sandbox_runtime.docker_masc_config_mount_args
-       ~base_path:base
-       ~container_root)
+    (Keeper_sandbox_runtime.docker_masc_runtime_env_args ~container_root)
 
 let test_docker_config_mount_and_env_args () =
   let base = temp_dir () in
@@ -2736,13 +2720,31 @@ let test_docker_config_mount_and_env_args () =
   Fun.protect ~finally:(fun () -> cleanup_dir override_base) @@ fun () ->
   let override_root = Filename.concat override_base "config" in
   ensure_dir override_root;
-  with_env "MASC_CONFIG_DIR" override_root @@ fun () ->
-  Alcotest.(check string) "override host config root"
-    override_root
+  (with_env "MASC_CONFIG_DIR" override_root @@ fun () ->
+   Alcotest.(check string) "override host config root"
+     override_root
+     (Keeper_sandbox_runtime.docker_config_host_root ~base_path:base);
+   Alcotest.(check (list string)) "override config mount"
+     [ "-v"
+     ; override_root ^ ":/tmp/masc-runtime/.masc/config:ro"
+     ]
+     (Keeper_sandbox_runtime.docker_config_mount_args
+        ~base_path:base
+        ~container_root));
+  (* A relative MASC_CONFIG_DIR names a directory of the workspace: the
+     server anchors it there ([Config_dir_resolver.resolve_for_base_path]),
+     and so does the mount. Taken as written, it would be checked against
+     this process's working directory and handed to Docker as a named
+     volume. *)
+  let relative_root = Filename.concat base "selected-config" in
+  ensure_dir relative_root;
+  with_env "MASC_CONFIG_DIR" "selected-config" @@ fun () ->
+  Alcotest.(check string) "relative override host config root"
+    relative_root
     (Keeper_sandbox_runtime.docker_config_host_root ~base_path:base);
-  Alcotest.(check (list string)) "override config mount"
+  Alcotest.(check (list string)) "relative override config mount"
     [ "-v"
-    ; override_root ^ ":/tmp/masc-runtime/.masc/config:ro"
+    ; relative_root ^ ":/tmp/masc-runtime/.masc/config:ro"
     ]
     (Keeper_sandbox_runtime.docker_config_mount_args
        ~base_path:base

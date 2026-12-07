@@ -277,17 +277,10 @@ let sandbox_image_store = function
   | None -> Keeper_sandbox_image_catalog.Docker_daemon
   | Some backend -> Keeper_sandbox_image_catalog.Microvm backend
 
-(* The catalog is read by the server from the config root it resolves for its
-   workspace, [MASC_CONFIG_DIR] included, so it is written there too. *)
-let sandbox_image_config_root base_path =
-  let resolution = Config_dir_resolver.resolve_for_base_path ~base_path in
-  resolution.Config_dir_resolver.config_root.Config_dir_resolver.path
-
-(* Load this host's catalog (or the shipped one it starts from), apply one
-   change, and write it back. *)
-let sandbox_image_change_catalog ~base_path change =
+(* Load this host's catalog in [config_root] (or the shipped one it starts
+   from), apply one change, and write it back. *)
+let sandbox_image_change_catalog ~config_root change =
   let open Result.Syntax in
-  let config_root = sandbox_image_config_root base_path in
   let* shipped =
     match Embedded_config.read Keeper_sandbox_image_catalog.shipped_file_name with
     | Some shipped -> Ok shipped
@@ -320,7 +313,7 @@ let sandbox_image_exit_of = function
    [command] is the store's own CLI, which msb has even though masc cannot
    build into it. The store stays free to drop the image after the answer;
    the start gate asks again before a Keeper runs. *)
-let sandbox_image_promote ~base_path ~command ~store ~name ~reference =
+let sandbox_image_promote ~config_root ~command ~store ~name ~reference =
   let open Result.Syntax in
   let store_name = Keeper_sandbox_image_catalog.store_to_string store in
   let store_holds_reference () =
@@ -342,7 +335,7 @@ let sandbox_image_promote ~base_path ~command ~store ~name ~reference =
            store_name reference detail)
   in
   let* path =
-    sandbox_image_change_catalog ~base_path (fun catalog ->
+    sandbox_image_change_catalog ~config_root (fun catalog ->
       let* next =
         Keeper_sandbox_image_catalog.promote catalog ~name ~store ~reference
         |> Result.map_error (fun error ->
@@ -353,8 +346,13 @@ let sandbox_image_promote ~base_path ~command ~store ~name ~reference =
   in
   Ok (Printf.sprintf "%s on %s is now %s, recorded in %s." name store_name reference path)
 
+(* [masc sandbox-image promote] writes where a server this terminal starts
+   reads: [masc start] and [masc restart] run the server with the terminal's
+   environment, so its [MASC_CONFIG_DIR] counts here too. Setup does not come
+   here; it names the root it initialized ([sandbox_image_ensure_exit]). *)
 let sandbox_image_promote_exit base_path runtime name reference =
   let open Result.Syntax in
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
   sandbox_image_exit_of
     (let* () =
        if Keeper_sandbox_image_catalog.is_reference reference then Ok ()
@@ -366,7 +364,7 @@ let sandbox_image_promote_exit base_path runtime name reference =
               reference)
      in
      let* runtime = runtime in
-     sandbox_image_promote ~base_path ~command:(sandbox_image_store_command runtime)
+     sandbox_image_promote ~config_root ~command:(sandbox_image_store_command runtime)
        ~store:(sandbox_image_store runtime) ~name ~reference)
 
 (* Setup leaves the host able to start a Keeper that names [base]: when the
@@ -375,8 +373,10 @@ let sandbox_image_promote_exit base_path runtime name reference =
    and the store no longer has is not rebuilt behind the operator's back:
    the catalog would then name a build nobody promoted. Names come from the
    catalog this binary ships, so [base] is always one; a host that has not
-   promoted anything yet has no builds, which is the first case. *)
-let sandbox_image_ensure_exit ~base_path runtime =
+   promoted anything yet has no builds, which is the first case. The catalog
+   is read and written in [config_root], the root setup initialized and gives
+   the server it starts, whatever this terminal's [MASC_CONFIG_DIR] says. *)
+let sandbox_image_ensure_exit ~config_root runtime =
   let open Result.Syntax in
   let recipe = Keeper_sandbox_image_version.base_embedded in
   let name = recipe.Keeper_sandbox_image_version.name in
@@ -403,10 +403,10 @@ let sandbox_image_ensure_exit ~base_path runtime =
                  so nothing was built."
                 tag detail)
        in
-       sandbox_image_promote ~base_path ~command:builder.build_command ~store ~name
+       sandbox_image_promote ~config_root ~command:builder.build_command ~store ~name
          ~reference:tag
      in
-     match Keeper_sandbox_image_resolver.resolve_in_workspace ~base_path ~store (Some name) with
+     match Keeper_sandbox_image_resolver.resolve ~config_root ~store (Some name) with
      | Ok pinned ->
        let reference = pinned.Keeper_sandbox_image_catalog.reference in
        (match sandbox_image_tag_presence ~command:builder.build_command ~tag:reference with

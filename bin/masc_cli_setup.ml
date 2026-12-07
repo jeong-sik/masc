@@ -398,15 +398,15 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
         let module Sandbox = Masc.Sandbox_readiness in
         (* The workspace's own config root, not this terminal's
            MASC_CONFIG_DIR: it is the root setup initialized and the one a
-           server setup starts is given ([prepare_server]). A server that
-           was already running confirms it reads imp from the same directory
-           before the selection is committed ([expected_imp_directory]). *)
-        let path =
-          Config_dir_resolver.keeper_toml_path_in_config_root
-            ~config_root:(Config_dir_resolver.base_path_config_root
-                            ~cwd:(Sys.getcwd ()) base_path)
-            "imp"
+           server setup starts is given ([prepare_server]). imp's declaration
+           and the image catalog ([prepare_image]) are both read and written
+           there. A server that was already running confirms it reads imp
+           from the same directory before the selection is committed
+           ([expected_imp_directory]). *)
+        let config_root =
+          Config_dir_resolver.base_path_config_root ~cwd:(Sys.getcwd ()) base_path
         in
+        let path = Config_dir_resolver.keeper_toml_path_in_config_root ~config_root "imp" in
         let original = In_channel.with_open_text path In_channel.input_all in
         let host = Sandbox.detect_host ~run:Sandbox.system_runner in
         (* imp.toml is checked before the model is called: a keeper file the
@@ -434,7 +434,7 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
          | (Sandbox.Missing_prerequisite _ | Sandbox.Unsupported_host _ | Sandbox.Unsupported_capability _ | Sandbox.Probe_failed _ | Needs_configuration _) as state -> fail (Sandbox.state_message state));
         (match selection.backend with
          | Sandbox.Remote_ssh -> ()
-         | Sandbox.Docker | Sandbox.Apple_container | Sandbox.Nerdctl_kata | Sandbox.Microsandbox -> require_ok "Sandbox image preparation" (fun () -> prepare_image ~selection));
+         | Sandbox.Docker | Sandbox.Apple_container | Sandbox.Nerdctl_kata | Sandbox.Microsandbox -> require_ok "Sandbox image preparation" (fun () -> prepare_image ~selection ~config_root));
         let server = prepare_server ~base_path ~port ~owned in
         confirm_or_fail server;
         require_ok "Local operator sign-in" login;

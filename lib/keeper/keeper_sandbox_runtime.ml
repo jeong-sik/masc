@@ -239,10 +239,6 @@ let probe_container_state_optional ~container_name ?timeout_sec () =
       Error (inspect_failure ^ "; " ^ inventory_failure)
 ;;
 
-let probe_container_state ~container_name ~timeout_sec =
-  probe_container_state_optional ~container_name ~timeout_sec ()
-;;
-
 let docker_filter_args ?keeper_name ?container_kind ?owner_pid ~base_path () =
   let label_filter key value = [ "--filter"; "label=" ^ key ^ "=" ^ value ] in
   label_filter sandbox_component_label_key sandbox_component_label_value

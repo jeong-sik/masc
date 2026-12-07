@@ -367,10 +367,6 @@ let load_or_compile ~keepers_dir ~keeper_id ~revision ~facts =
   fst (load_or_compile_with_emitted_facts ~keepers_dir ~keeper_id ~revision ~facts)
 ;;
 
-let render_for_snapshot ~keepers_dir ~keeper_id ~revision ~facts =
-  (load_or_compile ~keepers_dir ~keeper_id ~revision ~facts).rendered
-;;
-
 type cached_meta =
   { present : bool
   ; revision : int option

@@ -84,15 +84,6 @@ val load_or_compile_with_emitted_facts
   -> facts:Keeper_memory_os_types.fact list
   -> digest * (string * Keeper_memory_os_types.fact) list
 
-(** Convenience wrapper returning the frozen Tier-1 rendered digest string for
-    injection into {!Keeper_memory_os_recall}. Never returns ["bodies omitted"]. *)
-val render_for_snapshot
-  :  keepers_dir:string
-  -> keeper_id:string
-  -> revision:int
-  -> facts:Keeper_memory_os_types.fact list
-  -> string
-
 (** Read-only metadata inspection of [<keepers_dir>/<keeper_id>.memory-digest.json]
     off-domain via {!Domain_pool_ref.submit_io_or_inline}. Never writes or
     compiles a missing file. *)

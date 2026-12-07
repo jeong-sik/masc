@@ -338,9 +338,6 @@ let track_task_completed ?fs ?duration_ms config ~task_id ~terminal =
   let success = Task_outcome_measurement.lifecycle_success terminal in
   track ?fs config (Task_completed { task_id; duration_ms; success })
 
-let track_error ?fs config ~code ~message ~context =
-  track ?fs config (Error_occurred { code; message; context })
-
 (** #10358: persist classified tool-call failure diagnostics and
     emit paired [Error_occurred] rows for callers that provide an
     [error_kind]. All diagnostic fields are additive/nullable. *)

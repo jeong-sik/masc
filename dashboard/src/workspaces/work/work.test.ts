@@ -64,11 +64,18 @@ function gqlGoal(opts: {
   priority?: number
   condition?: string
   procedure?: string
+  criterionRevision?: string
+  criterionReview?: { state: string; reason: string | null; detail: string | null }
+  linkedTasks?: readonly { taskId: string; title: string; status: string; assignee: string | null; priority: number }[]
+  pendingApprovalCount?: number
+  activity?: Record<string, unknown>
+  verification?: Record<string, unknown>
 }) {
+  const linkedTasks = opts.linkedTasks ?? []
   return {
     id: btoa(`Goal:${opts.id}`),
     goalId: opts.id,
-    criterionRevision: `rev-${opts.id}`,
+    criterionRevision: opts.criterionRevision ?? `rev-${opts.id}`,
     title: opts.title,
     measure: { __typename: 'GoalDoneWhenMeasure', condition: opts.condition ?? 'Ready' },
     procedure: opts.procedure ?? 'Check',
@@ -78,13 +85,28 @@ function gqlGoal(opts: {
     lastReviewNote: null,
     createdAt: '2026-12-07T00:00:00Z',
     updatedAt: '2026-12-07T00:00:00Z',
-    criterionReview: { state: 'UNCHECKED', reason: null, detail: null },
-    verification: {
+    criterionReview: opts.criterionReview ?? { state: 'UNCHECKED', reason: null, detail: null },
+    verification: opts.verification ?? {
       __typename: 'GoalVerificationRecord',
       goalId: opts.id,
       completion: { __typename: 'GoalCompletionIdle', idle: true },
     },
+    linkedTaskCount: linkedTasks.length,
+    linkedTasks,
+    pendingApprovalCount: opts.pendingApprovalCount ?? 0,
+    activity: opts.activity ?? { __typename: 'GoalActivityUnavailable', unavailable: true },
   }
+}
+
+function gqlGoals(goals: unknown[] = []): Response {
+  return jsonResponse({
+    data: {
+      goals: {
+        __typename: 'GoalsSnapshot',
+        goals,
+      },
+    },
+  })
 }
 
 function gqlPlanning(goals: unknown[] = []): Response {
@@ -394,25 +416,22 @@ describe('workspaces/work', () => {
         postCalls.push({ url, body: JSON.parse(String(init.body)) })
         return jsonResponse({ ok: true })
       }
-      if (url === '/api/v1/dashboard/goals?view=work') {
-        return jsonResponse({
-          tree: [
-            {
-              id: 'goal-1',
-              title: 'Finish Layer 6 Work & Knowledge',
-              phase: 'Awaiting_confirmation',
-              priority: 1,
-              measure: { kind: 'done_when', condition: 'All Work & Knowledge tests pass' },
-              procedure: 'Run pnpm --dir dashboard test',
-              criterion_revision: 'crev-7',
-              criterion_review: { state: 'viable', reason: 'Testable and concrete' },
-              linked_task_count: 1,
-              tasks: [
-                { id: 'task-42', title: 'Build Goals tab', status: 'in_progress', assignee: 'ws-work', priority: 1 },
-              ],
-            },
-          ],
-        })
+      if (url.startsWith('/graphql')) {
+        return gqlGoals([
+          gqlGoal({
+            id: 'goal-1',
+            title: 'Finish Layer 6 Work & Knowledge',
+            phase: 'AWAITING_CONFIRMATION',
+            priority: 1,
+            condition: 'All Work & Knowledge tests pass',
+            procedure: 'Run pnpm --dir dashboard test',
+            criterionRevision: 'crev-7',
+            criterionReview: { state: 'VIABLE', reason: 'Testable and concrete', detail: null },
+            linkedTasks: [
+              { taskId: 'task-42', title: 'Build Goals tab', status: 'IN_PROGRESS', assignee: 'ws-work', priority: 1 },
+            ],
+          }),
+        ])
       }
       if (url.startsWith('/api/v1/verification/requests')) {
         return jsonResponse({
@@ -528,7 +547,7 @@ describe('workspaces/work', () => {
     // The previous workspace's Goal and proof disappear while the new source is pending.
     const oldFetch = globalThis.fetch
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).startsWith('/api/v1/dashboard/goals')) {
+      if (String(input).startsWith('/graphql')) {
         return new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true })
         })
@@ -563,7 +582,7 @@ describe('workspaces/work', () => {
       const firstReads = new Promise<void>(resolve => { releaseMount = resolve })
       globalThis.fetch = vi.fn(async (input) => {
         const url = String(input)
-        if (url.startsWith('/api/v1/dashboard/goals')) {
+        if (url.startsWith('/graphql')) {
           const revision = ++reads.goals
           if (revision === 1) await firstReads
           else if (nextGoalReply) {
@@ -571,8 +590,16 @@ describe('workspaces/work', () => {
             nextGoalReply = undefined
             await reply
           }
-          return jsonResponse({ tree: [{ id: 'g', title: `Goal revision ${revision}`, phase: 'Executing',
-            priority: 1, measure: { kind: 'done_when', condition: 'Updated' }, procedure: 'Read the revision', tasks: [] }] })
+          return gqlGoals([
+            gqlGoal({
+              id: 'g',
+              title: `Goal revision ${revision}`,
+              phase: 'EXECUTING',
+              priority: 1,
+              condition: 'Updated',
+              procedure: 'Read the revision',
+            }),
+          ])
         }
         if (url.startsWith('/api/v1/verification/requests')) {
           if (++reads.verification === 1) await firstReads
@@ -687,16 +714,15 @@ describe('workspaces/work', () => {
   })
 
   it('Goals shows independent verification progress without treating a failed or partial queue as empty', async () => {
-    const goal = {
+    const goal = gqlGoal({
       id: 'goal-visible',
       title: 'Independent goal',
-      phase: 'Executing',
+      phase: 'EXECUTING',
       priority: 1,
-      measure: { kind: 'done_when', condition: 'Independent response' },
+      condition: 'Independent response',
       procedure: 'Return the goal first',
-      linked_task_count: 1,
-      tasks: [{ id: 'task-linked', title: 'Linked task', status: 'todo' }],
-    }
+      linkedTasks: [{ taskId: 'task-linked', title: 'Linked task', status: 'TODO', assignee: null, priority: 2 }],
+    })
     const request = {
       request_id: 'verification-live',
       task_id: 'task-linked',
@@ -708,9 +734,9 @@ describe('workspaces/work', () => {
     let goalReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/goals')) {
+      if (url.startsWith('/graphql')) {
         goalReads += 1
-        return jsonResponse({ tree: [goal] })
+        return gqlGoals([goal])
       }
       if (url.startsWith('/api/v1/verification/requests')) return (await verification).clone()
       return jsonResponse({})
@@ -767,22 +793,22 @@ describe('workspaces/work', () => {
   })
 
   it('Goals keeps a missing selection empty and aborts an action whose read changes during precondition lookup', async () => {
-    const goal = (id: string) => ({
-      id,
-      title: id,
-      phase: 'Executing',
-      priority: 1,
-      measure: { kind: 'done_when', condition: 'Refresh Goal safely' },
-      procedure: 'Invalidate the read before the transition',
-      tasks: [],
-    })
+    const goal = (id: string) =>
+      gqlGoal({
+        id,
+        title: id,
+        phase: 'EXECUTING',
+        priority: 1,
+        condition: 'Refresh Goal safely',
+        procedure: 'Invalidate the read before the transition',
+      })
     let tree = [goal('goal-selected'), goal('goal-other')]
     let finishHealth!: (response: Response) => void
     const health = new Promise<Response>((resolve) => { finishHealth = resolve })
     const writes: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/goals')) return jsonResponse({ tree })
+      if (url.startsWith('/graphql')) return gqlGoals(tree)
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       if (url.startsWith('/health?full=1')) return (await health).clone()
       if (init?.method === 'POST') writes.push(url)
@@ -817,21 +843,17 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       fetchedUrls.push(url)
-      if (url.startsWith('/api/v1/dashboard/goals')) {
-        return jsonResponse({
-          tree: [
-            {
-              id: 'goal-ma',
-              title: 'Unified RBAC Goal',
-              phase: 'Awaiting_confirmation',
-              priority: 1,
-              measure: { kind: 'done_when', condition: 'Zero 404s' },
-              procedure: 'Check network requests',
-              linked_task_count: 0,
-              tasks: [],
-            },
-          ],
-        })
+      if (url.startsWith('/graphql')) {
+        return gqlGoals([
+          gqlGoal({
+            id: 'goal-ma',
+            title: 'Unified RBAC Goal',
+            phase: 'AWAITING_CONFIRMATION',
+            priority: 1,
+            condition: 'Zero 404s',
+            procedure: 'Check network requests',
+          }),
+        ])
       }
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({ error: 'unexpected route' }, 404)
@@ -873,17 +895,21 @@ describe('workspaces/work', () => {
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
         calls.push({ url, method: init?.method ?? 'GET' })
-        if (url.startsWith('/api/v1/dashboard/goals')) {
-          return jsonResponse({
-            tree: [{
-              id: 'goal-relayed', title: 'Observed Goal',
-              phase: 'Awaiting_confirmation', priority: 1,
-              measure: { kind: 'done_when', condition: 'Complete the sample' },
-              procedure: 'Read the sample', linked_task_count: 0, tasks: [],
-            }],
-          })
+        if (url.startsWith('/graphql')) {
+          if (url.includes('GoalsTabGoalsQuery')) {
+            return gqlGoals([
+              gqlGoal({
+                id: 'goal-relayed',
+                title: 'Observed Goal',
+                phase: 'AWAITING_CONFIRMATION',
+                priority: 1,
+                condition: 'Complete the sample',
+                procedure: 'Read the sample',
+              }),
+            ])
+          }
+          return gqlPlanning()
         }
-        if (url.startsWith('/graphql')) return gqlPlanning()
         if (url.startsWith('/api/v1/dashboard/execution')) {
           return jsonResponse({ tasks: [{ id: 'task-observed', title: 'Observed Task', status: 'todo' }] })
         }
@@ -2336,18 +2362,23 @@ describe('workspaces/work', () => {
     let resolveSecondGoals!: (r: Response) => void
     let resolveSecondConfirm!: (r: Response) => void
     const goalPayload = {
-      tree: [{
-        id: 'g-await-1',
-        title: 'Stable confirmation goal',
-        phase: 'Awaiting_confirmation',
-        priority: 1,
-        measure: { kind: 'done_when', condition: 'All invariants green' },
-        procedure: 'Check evidence without layout collapse',
-        criterion_revision: 'crev-501',
-        criterion_review: { state: 'viable', reason: 'Testable' },
-        linked_task_count: 0,
-        tasks: [],
-      }],
+      data: {
+        goals: {
+          __typename: 'GoalsSnapshot',
+          goals: [
+            gqlGoal({
+              id: 'g-await-1',
+              title: 'Stable confirmation goal',
+              phase: 'AWAITING_CONFIRMATION',
+              priority: 1,
+              condition: 'All invariants green',
+              procedure: 'Check evidence without layout collapse',
+              criterionRevision: 'crev-501',
+              criterionReview: { state: 'VIABLE', reason: 'Testable', detail: null },
+            }),
+          ],
+        },
+      },
     }
     const confirmationPayload = {
       inspection_operator_id: 'op-1',
@@ -2371,7 +2402,7 @@ describe('workspaces/work', () => {
     }
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/goals')) {
+      if (url.startsWith('/graphql')) {
         goalCalls += 1
         if (goalCalls === 1) return Promise.resolve(jsonResponse(goalPayload))
         return new Promise<Response>((resolve) => { resolveSecondGoals = resolve })
@@ -2449,19 +2480,22 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[role="alert"]')).not.toBeNull()
   })
 
-  function goalsFetch(tree: readonly { id: string; title: string; phase: string }[]) {
+  function goalsFetch(tree: readonly { id: string; title: string; phase: 'EXECUTING' | 'COMPLETED' }[]) {
     return vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/goals')) {
-        return jsonResponse({
-          tree: tree.map((goal) => ({
-            ...goal,
-            priority: 1,
-            measure: { kind: 'done_when', condition: 'All checks pass' },
-            procedure: 'Run vitest',
-            linked_tasks: [],
-          })),
-        })
+      if (url.startsWith('/graphql')) {
+        return gqlGoals(
+          tree.map((goal) =>
+            gqlGoal({
+              id: goal.id,
+              title: goal.title,
+              phase: goal.phase,
+              priority: 1,
+              condition: 'All checks pass',
+              procedure: 'Run vitest',
+            }),
+          ),
+        )
       }
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
@@ -2473,8 +2507,8 @@ describe('workspaces/work', () => {
   // filter leaves out.
   it('Goals opens on the unfinished ones and with nothing chosen shows the first row the list shows', async () => {
     globalThis.fetch = goalsFetch([
-      { id: 'goal-done', title: 'Finished goal', phase: 'Completed' },
-      { id: 'goal-open', title: 'Goal under way', phase: 'Executing' },
+      { id: 'goal-done', title: 'Finished goal', phase: 'COMPLETED' },
+      { id: 'goal-open', title: 'Goal under way', phase: 'EXECUTING' },
     ])
     render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(4)
@@ -2488,7 +2522,7 @@ describe('workspaces/work', () => {
   })
 
   it('Goals says the filter left none when Goals were read, and that there are none when none were', async () => {
-    globalThis.fetch = goalsFetch([{ id: 'goal-done', title: 'Finished goal', phase: 'Completed' }])
+    globalThis.fetch = goalsFetch([{ id: 'goal-done', title: 'Finished goal', phase: 'COMPLETED' }])
     render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(4)
 
@@ -2514,20 +2548,17 @@ describe('workspaces/work', () => {
     const onInspect = vi.fn()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/goals')) {
-        return jsonResponse({
-          tree: [
-            {
-              id: 'goal-ux-1',
-              title: 'Ship UX Polish',
-              priority: 1,
-              phase: 'Executing',
-              measure: { kind: 'done_when', condition: 'All checks pass' },
-              procedure: 'Run vitest',
-              linked_tasks: [],
-            },
-          ],
-        })
+      if (url.startsWith('/graphql')) {
+        return gqlGoals([
+          gqlGoal({
+            id: 'goal-ux-1',
+            title: 'Ship UX Polish',
+            priority: 1,
+            phase: 'EXECUTING',
+            condition: 'All checks pass',
+            procedure: 'Run vitest',
+          }),
+        ])
       }
       if (url.startsWith('/api/v1/verification/requests')) {
         return jsonResponse({ requests: [] })
@@ -2605,128 +2636,128 @@ describe('workspaces/work', () => {
     const makeCriterion = (revision: string, title: string) => ({
       revision,
       title,
-      measure: { kind: 'done_when', condition: 'All checks pass' },
+      measure: { __typename: 'GoalDoneWhenMeasure', condition: 'All checks pass' },
       procedure: 'Run verification suite',
     })
     const makeVerdict = (overrides: {
-      outcome: 'proven' | 'refuted'
-      reason: string | null
       revision: string
       title: string
       evidence: string
       actor: string
     }) => ({
-      outcome: overrides.outcome,
-      reason: overrides.reason,
-      request_id: `vr-${overrides.revision}`,
-      verification_run_id: `vrun-${overrides.revision}`,
+      requestId: `vr-${overrides.revision}`,
+      verificationRunId: `vrun-${overrides.revision}`,
       criterion: makeCriterion(overrides.revision, overrides.title),
-      authority: { kind: 'system_llm_agent', actor: overrides.actor },
+      actor: overrides.actor,
       evidence: overrides.evidence,
-      recorded_at: '2026-11-26T06:00:00Z',
+      recordedAt: '2026-11-26T06:00:00Z',
     })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/goals')) {
-        return jsonResponse({
-          tree: [
-            {
-              id: 'goal-proven-1',
-              title: 'Current Proven Goal',
-              priority: 1,
-              phase: 'Completed',
-              measure: { kind: 'done_when', condition: 'All checks pass' },
-              procedure: 'Run verification suite',
-              linked_task_count: 0,
-              tasks: [],
-              verification: {
-                goal_id: 'goal-proven-1',
-                updated_at: '2026-11-26T06:02:00Z',
-                confirmation_timing: { stage: 'confirmed', creation_to_proof_seconds: 1800,
-                  proof_to_confirmation_seconds: 120 },
-                completion: {
-                  state: 'human_confirmed',
-                  operator_id: 'operator',
-                  confirmed_at: '2026-11-26T06:02:00Z',
+      if (url.startsWith('/graphql')) {
+        return gqlGoals([
+          gqlGoal({
+            id: 'goal-proven-1',
+            title: 'Current Proven Goal',
+            priority: 1,
+            phase: 'COMPLETED',
+            condition: 'All checks pass',
+            procedure: 'Run verification suite',
+            verification: {
+              __typename: 'GoalVerificationRecord',
+              goalId: 'goal-proven-1',
+              completion: {
+                __typename: 'GoalHumanConfirmed',
+                operatorId: 'operator',
+                confirmedAt: '2026-11-26T06:02:00Z',
+                timing: {
+                  stage: 'CONFIRMED',
+                  creationToProofSeconds: 1800,
+                  proofToConfirmationSeconds: 120,
+                  provenAt: null,
+                },
+                verdict: makeVerdict({
+                  revision: 'crev-1',
+                  title: 'Current Proven Goal',
+                  evidence: 'Current proven evidence details',
+                  actor: 'verifier-alpha',
+                }),
+              },
+            },
+          }),
+          gqlGoal({
+            id: 'goal-stale-1',
+            title: 'Stale Proof Goal',
+            priority: 2,
+            phase: 'EXECUTING',
+            condition: 'All checks pass',
+            procedure: 'Run verification suite',
+            verification: {
+              __typename: 'GoalVerificationRecord',
+              goalId: 'goal-stale-1',
+              completion: {
+                __typename: 'GoalStaleCriterion',
+                historicalCompletion: {
+                  __typename: 'GoalProofProven',
                   verdict: makeVerdict({
-                    outcome: 'proven',
-                    reason: null,
-                    revision: 'crev-1',
-                    title: 'Current Proven Goal',
-                    evidence: 'Current proven evidence details',
-                    actor: 'verifier-alpha',
+                    revision: 'crev-old',
+                    title: 'Stale Proof Goal',
+                    evidence: 'Prior criterion evidence body',
+                    actor: 'verifier-beta',
                   }),
                 },
               },
             },
-            {
-              id: 'goal-stale-1',
-              title: 'Stale Proof Goal',
-              priority: 2,
-              phase: 'Executing',
-              measure: { kind: 'done_when', condition: 'All checks pass' },
-              procedure: 'Run verification suite',
-              linked_task_count: 0,
-              tasks: [],
-              verification: {
-                goal_id: 'goal-stale-1',
-                updated_at: '2026-11-26T06:00:00Z',
-                completion: {
-                  state: 'stale_criterion',
-                  historical_completion: {
-                    state: 'proof_proven',
-                    verdict: makeVerdict({
-                      outcome: 'proven',
-                      reason: null,
-                      revision: 'crev-old',
-                      title: 'Stale Proof Goal',
-                      evidence: 'Prior criterion evidence body',
-                      actor: 'verifier-beta',
-                    }),
-                  },
+          }),
+          gqlGoal({
+            id: 'goal-refuted-1',
+            title: 'Refuted Proof Goal',
+            priority: 1,
+            phase: 'EXECUTING',
+            condition: 'All checks pass',
+            procedure: 'Run verification suite',
+            verification: {
+              __typename: 'GoalVerificationRecord',
+              goalId: 'goal-refuted-1',
+              completion: {
+                __typename: 'GoalProofRefuted',
+                reason: 'Regression in p95 latency (240ms exceeded 200ms threshold)',
+                verdict: makeVerdict({
+                  revision: 'crev-3',
+                  title: 'Refuted Proof Goal',
+                  evidence: 'Latency benchmark trace',
+                  actor: 'verifier-gamma',
+                }),
+              },
+            },
+          }),
+          gqlGoal({
+            id: 'goal-awaiting',
+            title: 'Awaiting Operator Goal',
+            phase: 'AWAITING_CONFIRMATION',
+            priority: 4,
+            verification: {
+              __typename: 'GoalVerificationRecord',
+              goalId: 'goal-awaiting',
+              completion: {
+                __typename: 'GoalProofProven',
+                timing: {
+                  stage: 'AWAITING_OPERATOR',
+                  creationToProofSeconds: 0,
+                  proofToConfirmationSeconds: null,
+                  provenAt: '2026-11-26T06:00:00Z',
                 },
+                verdict: makeVerdict({
+                  revision: 'crev-4',
+                  title: 'Awaiting Operator Goal',
+                  evidence: 'Waiting for the operator',
+                  actor: 'verifier',
+                }),
               },
             },
-            {
-              id: 'goal-refuted-1',
-              title: 'Refuted Proof Goal',
-              priority: 1,
-              phase: 'Executing',
-              measure: { kind: 'done_when', condition: 'All checks pass' },
-              procedure: 'Run verification suite',
-              linked_task_count: 0,
-              tasks: [],
-              verification: {
-                goal_id: 'goal-refuted-1',
-                updated_at: '2026-11-26T06:00:00Z',
-                completion: {
-                  state: 'proof_refuted',
-                  verdict: makeVerdict({
-                    outcome: 'refuted',
-                    reason: 'Regression in p95 latency (240ms exceeded 200ms threshold)',
-                    revision: 'crev-3',
-                    title: 'Refuted Proof Goal',
-                    evidence: 'Latency benchmark trace',
-                    actor: 'verifier-gamma',
-                  }),
-                },
-              },
-            },
-            {
-              id: 'goal-awaiting', title: 'Awaiting Operator Goal', phase: 'Awaiting_confirmation',
-              priority: 4, tasks: [], linked_task_count: 0,
-              verification: {
-                goal_id: 'goal-awaiting', updated_at: '2026-11-26T06:00:00Z',
-                confirmation_timing: { stage: 'awaiting_operator', creation_to_proof_seconds: 0,
-                  proven_at: '2026-11-26T06:00:00Z' },
-                completion: { state: 'proof_proven', verdict: makeVerdict({ outcome: 'proven',
-                  reason: null, revision: 'crev-4', title: 'Awaiting Operator Goal',
-                  evidence: 'Waiting for the operator', actor: 'verifier' }) },
-              },
-            },
-          ],
-        })
+          }),
+        ])
       }
       if (url.startsWith('/api/v1/verification/requests')) {
         return jsonResponse({ requests: [] })
@@ -3211,22 +3242,21 @@ describe('workspaces/work', () => {
   })
 
   it('Goals opens on the detail for a link to one goal', async () => {
-    const goal = (id: string, title: string) => ({
-      id,
-      title,
-      phase: 'Executing',
-      priority: 1,
-      measure: { kind: 'done_when', condition: 'The tests pass' },
-      procedure: 'Run the tests',
-      criterion_revision: 'crev-1',
-      criterion_review: { state: 'viable', reason: 'Concrete' },
-      linked_task_count: 0,
-      tasks: [],
-    })
+    const goal = (id: string, title: string) =>
+      gqlGoal({
+        id,
+        title,
+        phase: 'EXECUTING',
+        priority: 1,
+        condition: 'The tests pass',
+        procedure: 'Run the tests',
+        criterionRevision: 'crev-1',
+        criterionReview: { state: 'VIABLE', reason: 'Concrete', detail: null },
+      })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/goals')) {
-        return jsonResponse({ tree: [goal('goal-1', 'First goal'), goal('goal-2', 'Linked goal')] })
+      if (url.startsWith('/graphql')) {
+        return gqlGoals([goal('goal-1', 'First goal'), goal('goal-2', 'Linked goal')])
       }
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
@@ -3572,15 +3602,19 @@ describe('workspaces/work', () => {
   it('Goals says a linked goal is not in the list, and shows no other goal in its place', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/goals')) {
-        return jsonResponse({
-          tree: [{
-            id: 'goal-1', title: 'First goal', phase: 'Executing', priority: 1,
-            measure: { kind: 'done_when', condition: 'The tests pass' }, procedure: 'Run the tests',
-            criterion_revision: 'crev-1', criterion_review: { state: 'viable', reason: 'Concrete' },
-            linked_task_count: 0, tasks: [],
-          }],
-        })
+      if (url.startsWith('/graphql')) {
+        return gqlGoals([
+          gqlGoal({
+            id: 'goal-1',
+            title: 'First goal',
+            phase: 'EXECUTING',
+            priority: 1,
+            condition: 'The tests pass',
+            procedure: 'Run the tests',
+            criterionRevision: 'crev-1',
+            criterionReview: { state: 'VIABLE', reason: 'Concrete', detail: null },
+          }),
+        ])
       }
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
@@ -3620,24 +3654,24 @@ describe('workspaces/work', () => {
         const rpc = JSON.parse(String(init.body)) as { id?: unknown }
         return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: '{"ok":true}' }] } })
       }
-      if (url.startsWith('/api/v1/dashboard/goals')) {
-        return jsonResponse({
-          tree: [{
-            id: 'goal-rbac-1',
-            title: 'Ship RBAC',
-            phase: 'Awaiting_confirmation',
-            priority: 1,
-            measure: { kind: 'done_when', condition: 'All gates pass' },
-            procedure: 'Verify',
-            criterion_revision: 'crev-1',
-            criterion_review: { state: 'viable', reason: 'Clear' },
-            linked_task_count: 0,
-            tasks: [],
-          }],
-        })
-      }
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
-      if (url.startsWith('/graphql')) return gqlPlanning()
+      if (url.startsWith('/graphql')) {
+        if (url.includes('GoalsTabGoalsQuery')) {
+          return gqlGoals([
+            gqlGoal({
+              id: 'goal-rbac-1',
+              title: 'Ship RBAC',
+              phase: 'AWAITING_CONFIRMATION',
+              priority: 1,
+              condition: 'All gates pass',
+              procedure: 'Verify',
+              criterionRevision: 'crev-1',
+              criterionReview: { state: 'VIABLE', reason: 'Clear', detail: null },
+            }),
+          ])
+        }
+        return gqlPlanning()
+      }
       if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ schedules: [] })
       if (url.startsWith('/api/v1/candle/ledger')) {

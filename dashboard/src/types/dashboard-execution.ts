@@ -259,7 +259,6 @@ export interface DashboardBootstrapResponse {
   milestone?: number
   shell?: DashboardBootstrapSlice<DashboardShellResponse>
   execution?: DashboardBootstrapSlice<DashboardExecutionResponse>
-  planning?: DashboardBootstrapSlice<DashboardPlanningResponse>
   namespace_truth?: DashboardBootstrapSlice<DashboardNamespaceTruthResponse>
   goals?: DashboardBootstrapSlice<DashboardGoalsTreeResponse>
 }
@@ -433,20 +432,6 @@ export interface DashboardExecutionResponse {
   task_counts?: unknown
   messages?: unknown[]
   keepers?: unknown[]
-}
-
-export interface DashboardPlanningResponse {
-  generated_at?: string
-  goals?: unknown[]
-  rollup?: Record<string, unknown>
-  task_backlog?: {
-    todo?: number
-    claimed?: number
-    in_progress?: number
-    awaiting_verification?: number
-    done?: number
-    cancelled?: number
-  }
 }
 
 // --- Flat Goal projection (`children` is an always-empty wire compatibility field) ---

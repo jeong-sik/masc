@@ -2,9 +2,9 @@ import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { graphql, readInlineData } from 'relay-runtime'
-import goalsTabFallbackGoalFragment, {
-  type GoalsTabFallbackGoal_goal$key,
-} from '../../__generated__/GoalsTabFallbackGoal_goal.graphql'
+import goalsTabCoreGoalFragment, {
+  type GoalsTabCoreGoal_goal$key,
+} from '../../__generated__/GoalsTabCoreGoal_goal.graphql'
 import type { WorkflowsTabPlanningGoalsQuery } from '../../__generated__/WorkflowsTabPlanningGoalsQuery.graphql'
 import {
   authSession,
@@ -157,7 +157,7 @@ const workflowsTabPlanningGoalsQuery = graphql`
       __typename
       ... on PlanningSnapshot {
         goals {
-          ...GoalsTabFallbackGoal_goal
+          ...GoalsTabCoreGoal_goal
         }
       }
       ... on GoalStoreUnavailable {
@@ -200,7 +200,7 @@ async function fetchWorkflowGoals(signal: AbortSignal): Promise<Result<readonly 
       })
     }
     return ok(planning.goals.map((ref) =>
-      mapRelayGoalToItem(readInlineData<GoalsTabFallbackGoal_goal$key>(goalsTabFallbackGoalFragment, ref)),
+      mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
     ))
   } catch (cause) {
     return err({

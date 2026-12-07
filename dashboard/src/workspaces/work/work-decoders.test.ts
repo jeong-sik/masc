@@ -6,19 +6,43 @@ import {
   gatePhaseLabel,
   toolApprovalTimeoutText,
 } from './inbox-tab'
-import { decodeGoalItem, decodeTaskItem, decodeVerificationRequestItem, toolApprovalTimeout } from './types'
+import { decodeTaskItem, decodeVerificationRequestItem, toolApprovalTimeout } from './types'
+import {
+  mapRelayGoalActivity,
+  mapRelayGoalToItem,
+  mapRelayWorkGoalToItem,
+  type RelayGoalFullShape,
+  type RelayGoalWorkFieldsShape,
+} from './planning-relay'
 
-const goalRow = (extra: Record<string, unknown>) => ({
-  id: 'g1',
+const relayCoreGoal: RelayGoalFullShape = {
+  goalId: 'g1',
+  criterionRevision: 'rev-1',
   title: 'Goal one',
-  phase: 'executing',
-  ...extra,
-})
+  measure: { __typename: 'GoalDoneWhenMeasure', condition: 'Done' },
+  procedure: 'Verify',
+  dueDate: null,
+  priority: 1,
+  phase: { kind: 'EXECUTING', resumePhase: null },
+  lastReviewNote: null,
+  createdAt: '2026-11-26T00:00:00Z',
+  updatedAt: '2026-11-26T00:00:00Z',
+  criterionReview: { state: 'UNCHECKED', reason: null, detail: null },
+  verification: {
+    __typename: 'GoalVerificationRecord',
+    goalId: 'g1',
+    completion: { __typename: 'GoalCompletionIdle', idle: true },
+  },
+}
 
-function decodeGoal(extra: Record<string, unknown>) {
-  const res = decodeGoalItem(goalRow(extra))
-  if (!res.ok) throw new Error(res.error)
-  return res.value
+function mapWorkGoal(overrides: Partial<RelayGoalWorkFieldsShape> = {}) {
+  return mapRelayWorkGoalToItem(relayCoreGoal, {
+    linkedTaskCount: 0,
+    linkedTasks: [],
+    pendingApprovalCount: 0,
+    activity: { __typename: 'GoalActivityUnavailable', unavailable: true },
+    ...overrides,
+  })
 }
 
 describe('Work › submitted Task verification evidence', () => {
@@ -69,13 +93,16 @@ describe('Work › what the server saw of a verification request\'s review', () 
   })
 })
 
-describe('Work › Goals tree fields', () => {
+describe('Work › Relay Goals fields', () => {
   it('reads pending approvals and how long the goal has been idle', () => {
-    const goal = decodeGoal({
-      pending_approval_count: 3,
-      stagnation_seconds: 5400,
-      activity_observation: 'runtime',
-      last_activity_at: '2026-11-26T01:00:00Z',
+    const goal = mapWorkGoal({
+      pendingApprovalCount: 3,
+      activity: {
+        __typename: 'GoalActivityObserved',
+        source: 'RUNTIME',
+        lastActivityAt: '2026-11-26T01:00:00Z',
+        stagnationSeconds: 5400,
+      },
     })
     expect(goal.pendingApprovalCount).toBe(3)
     expect(goal.activity).toEqual({
@@ -86,19 +113,33 @@ describe('Work › Goals tree fields', () => {
     })
   })
 
-  it('keeps a server that found no activity apart from a payload without the fields', () => {
-    const none = decodeGoal({ activity_observation: 'unavailable', stagnation_seconds: null })
+  it('keeps a server that found no activity apart from core-only degraded goals', () => {
+    const none = mapWorkGoal({ activity: { __typename: 'GoalActivityUnavailable', unavailable: true } })
     expect(none.activity).toEqual({ kind: 'unavailable' })
-    const planningFallback = decodeGoal({})
-    expect(planningFallback.activity).toEqual({ kind: 'unknown' })
-    expect(planningFallback.pendingApprovalCount).toBeNull()
+    const coreOnly = mapRelayGoalToItem(relayCoreGoal)
+    expect(coreOnly.activity).toEqual({ kind: 'unknown' })
+    expect(coreOnly.pendingApprovalCount).toBeNull()
   })
 
   it('does not invent an activity source or a negative count', () => {
-    expect(decodeGoal({ activity_observation: 'telepathy', stagnation_seconds: 10 }).activity).toEqual({ kind: 'unknown' })
-    expect(decodeGoal({ activity_observation: 'task' }).activity).toEqual({ kind: 'unknown' })
-    expect(decodeGoal({ pending_approval_count: -1 }).pendingApprovalCount).toBeNull()
-    expect(decodeGoal({ pending_approval_count: 0 }).pendingApprovalCount).toBe(0)
+    expect(
+      mapRelayGoalActivity({
+        __typename: 'GoalActivityObserved',
+        source: 'TELEPATHY',
+        lastActivityAt: '2026-11-26T01:00:00Z',
+        stagnationSeconds: 10,
+      }),
+    ).toEqual({ kind: 'unknown' })
+    expect(
+      mapRelayGoalActivity({
+        __typename: 'GoalActivityObserved',
+        source: 'TASK',
+        lastActivityAt: '2026-11-26T01:00:00Z',
+        stagnationSeconds: -5,
+      }),
+    ).toEqual({ kind: 'unknown' })
+    expect(mapWorkGoal({ pendingApprovalCount: -1 }).pendingApprovalCount).toBeNull()
+    expect(mapWorkGoal({ pendingApprovalCount: 0 }).pendingApprovalCount).toBe(0)
   })
 })
 

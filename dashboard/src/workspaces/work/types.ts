@@ -19,7 +19,6 @@ import { isStringArray } from '../../lib/type-guards'
  */
 
 import type { ReactNode } from 'react'
-import { decodeGoalProof } from '../../api/goal-proof'
 import { parseStoredHandoff, type StoredHandoff } from '../../store-normalizers'
 import type {
   ApprovalQueuePhase,
@@ -414,31 +413,6 @@ export type GoalActivity =
   /** The payload carries no readable activity fields. */
   | { readonly kind: 'unknown' }
 
-function parseGoalActivitySource(raw: unknown): GoalActivitySource | null {
-  switch (raw) {
-    case 'task':
-    case 'approval':
-    case 'runtime':
-    case 'goal_metadata':
-    case 'multiple':
-      return raw
-    default:
-      return null
-  }
-}
-
-export function decodeGoalActivity(raw: Record<string, unknown>): GoalActivity {
-  if (raw.activity_observation === 'unavailable') {
-    return raw.stagnation_seconds === null || raw.stagnation_seconds === undefined
-      ? { kind: 'unavailable' }
-      : { kind: 'unknown' }
-  }
-  const source = parseGoalActivitySource(raw.activity_observation)
-  const stagnationSeconds = asSafeInt(raw.stagnation_seconds)
-  if (source === null || stagnationSeconds === null || stagnationSeconds < 0) return { kind: 'unknown' }
-  return { kind: 'observed', source, lastActivityAt: asNonEmptyString(raw.last_activity_at), stagnationSeconds }
-}
-
 export function goalActivitySourceLabel(source: GoalActivitySource): string {
   switch (source) {
     case 'task': return '태스크'
@@ -521,40 +495,6 @@ export function decodeGoalPhaseStrict(
   }
 }
 
-export function formatGoalMeasure(m: GoalMeasure): string {
-  switch (m.kind) {
-    case 'count':
-      return `${m.total} ${m.noun}`
-    case 'quantity':
-      return `${m.direction === 'at_least' ? '≥' : '≤'} ${m.target} ${m.unit}`
-    case 'done_when':
-      return m.condition
-  }
-}
-
-export function decodeGoalMeasureStrict(raw: unknown): GoalMeasure | null {
-  if (!isRecord(raw)) return null
-  if (raw.kind === 'count') {
-    const noun = asNonEmptyString(raw.noun)
-    const total = asSafeInt(raw.total)
-    if (!noun || total === null || total < 1) return null
-    return { kind: 'count', noun, total }
-  }
-  if (raw.kind === 'quantity') {
-    const unit = asNonEmptyString(raw.unit)
-    const target = asFiniteNumber(raw.target)
-    const dir = raw.direction === 'at_least' || raw.direction === 'at_most' ? raw.direction : null
-    if (!unit || target === null || !dir) return null
-    return { kind: 'quantity', unit, direction: dir, target }
-  }
-  if (raw.kind === 'done_when') {
-    const condition = asNonEmptyString(raw.condition)
-    if (!condition) return null
-    return { kind: 'done_when', condition }
-  }
-  return null
-}
-
 export function validateNewGoalInput(input: {
   title: string
   measureKind: 'done_when' | 'count' | 'quantity'
@@ -595,22 +535,6 @@ export function validateNewGoalInput(input: {
   }
   const priority = Number.isSafeInteger(input.priority) ? input.priority : 2
   return ok({ title, measure, procedure, priority })
-}
-
-export function decodeCriterionVerdict(raw: unknown): GoalCriterionVerdict {
-  if (!isRecord(raw)) return { kind: 'pending', state: 'unchecked', detail: null }
-  const state = (asNonEmptyString(raw.state) ?? asNonEmptyString(raw.status) ?? 'unchecked').toLowerCase()
-  const reason = asNonEmptyString(raw.reason) ?? asNonEmptyString(raw.detail)
-  if (state === 'viable' || state === 'valid' || state === 'approved' || state === 'passed') {
-    return { kind: 'viable', reason: reason ?? '실재성·도달 가능성 확인됨' }
-  }
-  if (state === 'needs_revision' || state === 'invalid' || state === 'rejected' || state === 'failed') {
-    return { kind: 'needs_revision', reason: reason ?? '성공 조건 보완 필요' }
-  }
-  if (state === 'unavailable' || state === 'execution_unknown') {
-    return { kind: 'unavailable', detail: reason ?? '심사 상태 관측 불가' }
-  }
-  return { kind: 'pending', state, detail: asNonEmptyString(raw.detail) }
 }
 
 export function availableGoalActions(phase: GoalPhase): readonly GoalAction[] {
@@ -662,74 +586,6 @@ export function goalPhaseIsOpen(phase: GoalPhase): boolean {
 
 export function goalPhaseTone(phase: GoalPhase): 'ok' | 'info' | 'warn' | 'err' | 'stalled' | 'idle' {
   return goalPhaseSemanticTone(phase)
-}
-
-function decodeNonNegativeCount(raw: unknown): number | null {
-  const count = asSafeInt(raw)
-  return count !== null && count >= 0 ? count : null
-}
-
-export function decodeGoalItem(raw: unknown): Result<GoalItem, string> {
-  if (!isRecord(raw)) return err('Goal 항목이 JSON 객체가 아닙니다.')
-  const phaseRes = decodeGoalPhaseStrict(raw)
-  if (!phaseRes.ok) return phaseRes
-  const id = typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : null
-  const title = asNonEmptyString(raw.title)
-  if (!id || !title) return err('Goal id 또는 title이 누락되었습니다.')
-
-  const measureObj = decodeGoalMeasureStrict(raw.measure)
-  const measureText = measureObj
-    ? formatGoalMeasure(measureObj)
-    : typeof raw.measure === 'string' && raw.measure.trim()
-      ? raw.measure.trim()
-      : '측정 조건 없음'
-
-  const rawTasks = Array.isArray(raw.tasks) ? raw.tasks : []
-  const linkedTasks: GoalLinkedTaskRef[] = []
-  for (const t of rawTasks) {
-    if (!isRecord(t)) continue
-    const tid = asNonEmptyString(t.id)
-    const ttitle = asNonEmptyString(t.title)
-    const tstatus = parseTaskStatus(t.status)
-    if (!tid || !ttitle || !tstatus) continue
-    linkedTasks.push({
-      id: tid,
-      title: ttitle,
-      status: tstatus,
-      assignee: asNonEmptyString(t.assignee),
-      priority: asSafeInt(t.priority) ?? 2,
-    })
-  }
-
-  const rawCount = asSafeInt(raw.linked_task_count) ?? asSafeInt(raw.task_count)
-  const linkedTaskCount: Observed<number> =
-    rawCount !== null
-      ? { kind: 'value', data: rawCount, stale: false, updatedAt: Date.now() }
-      : rawTasks.length > 0
-        ? { kind: 'value', data: linkedTasks.length, stale: false, updatedAt: Date.now() }
-        : { kind: 'absent' }
-
-  return ok({
-    id,
-    title,
-    phase: phaseRes.value.phase,
-    resumePhase: phaseRes.value.resumePhase,
-    priority: asSafeInt(raw.priority) ?? 2,
-    measure: measureObj,
-    measureText,
-    procedure: asString(raw.procedure, ''),
-    dueDate: asNonEmptyString(raw.due_date),
-    criterionRevision: asNonEmptyString(raw.criterion_revision),
-    criterionVerdict: decodeCriterionVerdict(raw.criterion_review),
-    lastReviewNote: asNonEmptyString(raw.last_review_note),
-    verification: raw.verification === undefined ? null : decodeGoalProof(raw.verification, id),
-    linkedTaskCount,
-    linkedTasks,
-    pendingApprovalCount: decodeNonNegativeCount(raw.pending_approval_count),
-    activity: decodeGoalActivity(raw),
-    createdAt: asNonEmptyString(raw.created_at),
-    updatedAt: asNonEmptyString(raw.updated_at),
-  })
 }
 
 export interface GoalConfirmationEvidence {

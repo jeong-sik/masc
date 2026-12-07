@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { observedValue } from '../../core/resource-cache'
 import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
-import { decodeApprovals, decodeGoals, decodeProviderUsage } from './pulse-data'
+import { decodeApprovals, decodeProviderUsage, mapRelayPulseGoals } from './pulse-data'
 import { buildAttentionQueue, classifySpendStatus, formatApprovalExpiry } from './pulse-model'
 import { quotaWindowStanding, summarizeQuotaWindows } from './pulse-quota'
 import type { PulseProviderUsagePoint, PulseProviderUsageSnapshot } from './types'
@@ -169,9 +169,13 @@ describe('quota exhaustion against now', () => {
   })
 })
 
-describe('decodeGoals', () => {
+describe('mapRelayPulseGoals', () => {
   it('an unavailable approval queue is not zero approvals', () => {
-    const decoded = decodeGoals({ generated_at: 'x', approval_queue_state: UNAVAILABLE_QUEUE, tree: null, summary: null })
+    const decoded = mapRelayPulseGoals({
+      __typename: 'ApprovalQueueUnavailable',
+      title: UNAVAILABLE_QUEUE.title,
+      operatorDetail: UNAVAILABLE_QUEUE.operator_detail,
+    })
     expect(decoded).toEqual({
       state: 'approval_queue_unavailable',
       title: UNAVAILABLE_QUEUE.title,
@@ -179,25 +183,28 @@ describe('decodeGoals', () => {
     })
   })
 
-  it('rejects a response without a readable approval_queue_state', () => {
-    expect(() => decodeGoals({ tree: [] })).toThrow()
+  it('rejects an unknown GoalsResult union member', () => {
+    expect(() => mapRelayPulseGoals({ __typename: '%future added value' })).toThrow()
   })
 
   it('throws the goal source failure instead of reading it as an empty list', () => {
-    expect(() => decodeGoals({ ok: false, error_code: 'goal_task_links_unavailable', error: 'links unreadable' }))
-      .toThrow(GoalSourceUnavailableError)
+    expect(() =>
+      mapRelayPulseGoals({ __typename: 'GoalTaskLinksUnavailable', detail: 'links unreadable' }),
+    ).toThrow(GoalSourceUnavailableError)
   })
 
-  it('counts sub-goal pending approvals into the parent row', () => {
-    const decoded = decodeGoals({
-      approval_queue_state: { state: 'ready' },
-      summary: { pending_approvals: 3 },
-      tree: [{
-        id: 'g-1', title: 'Parent', phase: 'Executing', pending_approval_count: 1,
-        children: [{
-          id: 'g-2', title: 'Child', phase: 'Executing', pending_approval_count: 0,
-          children: [{ id: 'g-3', title: 'Grandchild', phase: 'Executing', pending_approval_count: 2, children: [] }],
-        }],
+  it('maps GoalsSnapshot pending approvals, task counts, and keepers', () => {
+    const decoded = mapRelayPulseGoals({
+      __typename: 'GoalsSnapshot',
+      pendingApprovalsTotal: 3,
+      goals: [{
+        goalId: 'g-1',
+        title: 'Primary',
+        phase: { kind: 'EXECUTING' },
+        updatedAt: '2026-12-07T00:00:00Z',
+        linkedTaskSummary: { total: 4, done: 2, awaitingVerification: 1 },
+        pendingApprovalCount: 3,
+        linkedKeeperNames: ['alpha', '  ', 'beta'],
       }],
     })
     expect(decoded.state).toBe('ready')
@@ -205,12 +212,28 @@ describe('decodeGoals', () => {
       expect(decoded.pending_approval_total).toBe(3)
       expect(decoded.goals).toHaveLength(1)
       expect(decoded.goals[0]!.pending_approval_count).toBe(3)
-      expect(decoded.goals[0]!.sub_goal_count).toBe(2)
+      expect(decoded.goals[0]!.task_count).toBe(4)
+      expect(decoded.goals[0]!.task_done_count).toBe(2)
+      expect(decoded.goals[0]!.awaiting_verification_count).toBe(1)
+      expect(decoded.goals[0]!.linked_keeper_names).toEqual(['alpha', 'beta'])
+      expect(decoded.goals[0]!.sub_goal_count).toBe(0)
     }
   })
 
-  it('keeps a missing phase as unknown instead of Executing', () => {
-    const decoded = decodeGoals({ approval_queue_state: { state: 'ready' }, tree: [{ id: 'g-1', title: 'No phase' }] })
+  it('keeps an unknown phase enum token as null instead of Executing', () => {
+    const decoded = mapRelayPulseGoals({
+      __typename: 'GoalsSnapshot',
+      pendingApprovalsTotal: 0,
+      goals: [{
+        goalId: 'g-1',
+        title: 'Future phase',
+        phase: { kind: '%future added value' },
+        updatedAt: '2026-12-07T00:00:00Z',
+        linkedTaskSummary: { total: 0, done: 0, awaitingVerification: 0 },
+        pendingApprovalCount: 0,
+        linkedKeeperNames: [],
+      }],
+    })
     expect(decoded.state === 'ready' && decoded.goals[0]!.phase).toBeNull()
   })
 })

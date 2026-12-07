@@ -4,23 +4,28 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  *
  * Respects all 3 wire envelopes from #36:
  * - V2Envelope (`apiGetV2`): `/api/v1/memory/world`, `/api/v1/candle/ledger`
+ * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`)
  * - Flat JSON (`apiGet`): `/api/v1/dashboard/shell`, `/api/v1/gate/keepers`,
  *   `/api/v1/dashboard/keeper-costs`, `/api/v1/dashboard/provider-usage-history`,
  *   `/api/v1/keepers/tool-approvals`, `/api/v1/keepers/asks`,
- *   `/api/v1/dashboard/goals`, `/api/v1/dashboard/board`
+ *   `/api/v1/dashboard/board`
  *
  * The operator accounts (`/api/v1/runtime/accounts`) and their usage history
  * are Admin reads (`../runtime/operator-accounts-read.ts`): another session
  * sends neither request and reads them as absent.
  */
 
+import { graphql, readInlineData } from 'relay-runtime'
 import { batch } from '@preact/signals-react'
-import { ok, type Result } from '../../lib/result'
+import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGet, apiGetV2, type ApiError } from '../../core/transport'
 import { decodeKeeperAsksWire, decodeToolApprovalsWire } from '../../api/hitl-decoders'
-import { GoalSourceUnavailableError, goalSourceUnavailable } from '../../api/dashboard-goals'
-import { decodeKeeperApprovalQueueState } from '../../lib/gate-observation-state'
+import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
+import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
+import type { PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
+import type { PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
 import { decodeKeeperLaneFailures, decodeKeeperPathRest } from '../../api/keeper-diagnostics'
 import { decodeValidatedTurnSlots } from '../keepers/turn-context'
 import { decodeRuntimeMetrics24h, type RuntimeMetrics24hSnapshot } from '../runtime/quota-scope-view'
@@ -306,62 +311,175 @@ function decodeAsks(raw: unknown): PulseAskItem[] {
   }))
 }
 
-function decodeGoalNode(g: unknown): PulseGoalSummary | null {
-  if (!isRecord(g)) return null
-  const id = asStr(g.id)
-  const title = asStr(g.title)
-  if (!id || !title) return null
-  const taskSummary = isRecord(g.task_summary) ? g.task_summary : null
-  const verification = isRecord(g.verification) ? g.verification : null
-  const linkedKeepers = Array.isArray(g.linked_keeper_names)
-    ? g.linked_keeper_names.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-    : []
-  // The server counts only a goal's own approvals (`direct_pending_approvals`
-  // in dashboard_goals_types_builder.ml), so a parent row adds its sub-goals'.
-  const children = Array.isArray(g.children) ? g.children : []
-  let subtreePending = asNum(g.pending_approval_count) ?? 0
-  let subGoalCount = 0
-  for (const child of children) {
-    const decoded = decodeGoalNode(child)
-    if (!decoded) continue
-    subGoalCount += 1 + decoded.sub_goal_count
-    subtreePending += decoded.pending_approval_count
+const pulseGoalRowFragment = graphql`
+  fragment PulseGoalRow_goal on Goal @inline {
+    goalId
+    title
+    phase {
+      kind
+    }
+    updatedAt
+    linkedTaskSummary {
+      total
+      done
+      awaitingVerification
+    }
+    pendingApprovalCount
+    linkedKeeperNames
   }
-  return {
-    id,
-    title,
-    phase: asStr(g.phase),
-    task_count: asNum(g.task_count) ?? asNum(taskSummary?.total) ?? 0,
-    task_done_count: asNum(g.task_done_count) ?? asNum(taskSummary?.done) ?? 0,
-    awaiting_verification_count: asNum(taskSummary?.awaiting_verification) ?? 0,
-    pending_approval_count: subtreePending,
-    sub_goal_count: subGoalCount,
-    verification_status: verification ? (asStr(verification.status) ?? asStr(verification.verdict)) : null,
-    linked_keeper_names: linkedKeepers,
-    updated_at: asStr(g.updated_at),
-  }
-}
+`
 
-export function decodeGoals(raw: unknown): PulseGoalsSnapshot {
-  const unavailable = goalSourceUnavailable(raw)
-  if (unavailable) throw new GoalSourceUnavailableError(unavailable)
-  if (!isRecord(raw)) throw new Error('Goal 응답 형식이 잘못되었습니다.')
-  const queue = decodeKeeperApprovalQueueState(raw.approval_queue_state)
-  if (!queue) throw new Error('Goal 응답의 approval_queue_state 를 읽지 못했습니다.')
-  if (queue.state === 'unavailable') {
-    return { state: 'approval_queue_unavailable', title: queue.title, detail: queue.operator_detail }
+const pulseGoalsQuery = graphql`
+  query PulseGoalsQuery {
+    goals {
+      __typename
+      ... on GoalsSnapshot {
+        pendingApprovalsTotal
+        goals {
+          ...PulseGoalRow_goal
+        }
+      }
+      ... on ApprovalQueueUnavailable {
+        title
+        operatorDetail
+      }
+      ... on GoalStoreUnavailable {
+        reason
+        field
+        file
+        mirror {
+          status
+          goalCount
+        }
+        resetStep
+      }
+      ... on GoalTaskLinksUnavailable {
+        detail
+      }
+    }
   }
-  if (!Array.isArray(raw.tree)) throw new Error('Goal 응답에서 목표 목록을 확인할 수 없습니다.')
-  const goals: PulseGoalSummary[] = []
-  for (const g of raw.tree) {
-    const decoded = decodeGoalNode(g)
-    if (decoded) goals.push(decoded)
+`
+
+export type RelayPulseGoalsUnion =
+  | {
+      readonly __typename: 'GoalsSnapshot'
+      readonly pendingApprovalsTotal: number
+      readonly goals: readonly {
+        readonly goalId: string
+        readonly title: string
+        readonly phase: { readonly kind: string }
+        readonly updatedAt: string
+        readonly linkedTaskSummary: {
+          readonly total: number
+          readonly done: number
+          readonly awaitingVerification: number
+        }
+        readonly pendingApprovalCount: number
+        readonly linkedKeeperNames: readonly string[]
+      }[]
+    }
+  | {
+      readonly __typename: 'ApprovalQueueUnavailable'
+      readonly title: string
+      readonly operatorDetail: string
+    }
+  | {
+      readonly __typename: 'GoalStoreUnavailable'
+      readonly reason: string
+      readonly field: string | null | undefined
+      readonly file: string
+      readonly mirror: {
+        readonly status: string
+        readonly goalCount: number | null | undefined
+      }
+      readonly resetStep: string
+    }
+  | {
+      readonly __typename: 'GoalTaskLinksUnavailable'
+      readonly detail: string
+    }
+  | { readonly __typename: string }
+
+export function mapRelayPulseGoals(raw: RelayPulseGoalsUnion): PulseGoalsSnapshot {
+  if (raw.__typename === 'ApprovalQueueUnavailable') {
+    const u = raw as { readonly title: string; readonly operatorDetail: string }
+    return { state: 'approval_queue_unavailable', title: u.title, detail: u.operatorDetail }
   }
-  const summary = isRecord(raw.summary) ? raw.summary : null
+  if (raw.__typename === 'GoalStoreUnavailable') {
+    throw relayGoalStoreUnavailableError(
+      raw as {
+        readonly reason: string
+        readonly field: string | null | undefined
+        readonly file: string
+        readonly mirror: { readonly status: string; readonly goalCount: number | null | undefined }
+        readonly resetStep: string
+      },
+    )
+  }
+  if (raw.__typename === 'GoalTaskLinksUnavailable') {
+    const u = raw as { readonly detail: string }
+    throw new GoalSourceUnavailableError({ kind: 'links_unavailable', detail: u.detail })
+  }
+  if (raw.__typename !== 'GoalsSnapshot') {
+    throw new Error(`알 수 없는 GoalsResult 분기: ${raw.__typename}`)
+  }
+  const snap = raw as Extract<RelayPulseGoalsUnion, { readonly __typename: 'GoalsSnapshot' }>
+  const goals: PulseGoalSummary[] = snap.goals.map((g) => {
+    let phase: string | null
+    try {
+      phase = mapRelayPhaseKind(g.phase.kind)
+    } catch {
+      phase = null
+    }
+    return {
+      id: g.goalId,
+      title: g.title,
+      phase,
+      task_count: g.linkedTaskSummary.total,
+      task_done_count: g.linkedTaskSummary.done,
+      awaiting_verification_count: g.linkedTaskSummary.awaitingVerification,
+      pending_approval_count: g.pendingApprovalCount,
+      sub_goal_count: 0,
+      verification_status: null,
+      linked_keeper_names: g.linkedKeeperNames.filter((name) => name.trim().length > 0),
+      updated_at: g.updatedAt.trim().length > 0 ? g.updatedAt : null,
+    }
+  })
   return {
     state: 'ready',
     goals,
-    pending_approval_total: summary ? asNum(summary.pending_approvals) : null,
+    pending_approval_total: snap.pendingApprovalsTotal,
+  }
+}
+
+async function fetchPulseGoals(signal: AbortSignal): Promise<Result<PulseGoalsSnapshot, ApiError>> {
+  const res = await fetchRelayQuery<PulseGoalsQuery>(pulseGoalsQuery, {}, { signal })
+  if (!res.ok) return res
+  const payload = res.value.goals
+  try {
+    if (payload.__typename === 'GoalsSnapshot') {
+      const goals = payload.goals.map((ref) =>
+        readInlineData<PulseGoalRow_goal$key>(pulseGoalRowFragment, ref),
+      )
+      return ok(
+        mapRelayPulseGoals({
+          __typename: 'GoalsSnapshot',
+          pendingApprovalsTotal: payload.pendingApprovalsTotal,
+          goals,
+        }),
+      )
+    }
+    return ok(mapRelayPulseGoals(payload))
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : 'Goal 응답 형식이 잘못되었습니다.'
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: cause instanceof GoalSourceUnavailableError ? 'goal_source_unavailable' : 'decode_failed',
+      message,
+      retryable: false,
+      cause,
+    })
   }
 }
 
@@ -610,7 +728,7 @@ export async function loadPulseBundle(
     ),
     resourceCache.fetch<PulseGoalsSnapshot>(
       PULSE_CACHE_KEYS.goals,
-      (signal) => wrapResult(apiGet('/api/v1/dashboard/goals?view=pulse', { signal, decode: decodeGoals })),
+      (signal) => wrapResult(fetchPulseGoals(signal)),
       { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.goals, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<readonly PulseBoardPost[]>(

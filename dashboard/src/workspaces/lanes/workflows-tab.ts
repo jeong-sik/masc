@@ -86,6 +86,7 @@ import type { WorkspaceViewProps } from '../types'
 import { LanesComposer } from './lanes-composer'
 import {
   buildWorkflowLanes,
+  classifyNonUrgentKeeperActivity,
   matchesLaneLens,
   matchesLaneQuery,
   type LaneFilterLens,
@@ -387,6 +388,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const [composerInit, setComposerInit] = useState<{ keeper?: string; goalId?: string } | null>(null)
   const [lens, setLens] = useState<LaneFilterLens>('active')
   const [searchQuery, setSearchQuery] = useState('')
+  const [teamFilter, setTeamFilter] = useState<string | null>(null)
   const [showAllSpotlight, setShowAllSpotlight] = useState(false)
   const [expandedTaskBuckets, setExpandedTaskBuckets] = useState<Readonly<Record<string, boolean>>>({})
   const [focusedLaneId, setFocusedLaneId] = useState<string | null>(null)
@@ -455,6 +457,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     setComposerInit(null)
     setLens('active')
     setSearchQuery('')
+    setTeamFilter(null)
     setShowAllSpotlight(false)
     setExpandedTaskBuckets({})
     setFocusedLaneId(null)
@@ -601,6 +604,25 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     return map
   }, [snapshot.lanes])
 
+  const laneCountByGroup = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const card of snapshot.lanes) {
+      for (const g of card.groups) {
+        map.set(g, (map.get(g) ?? 0) + 1)
+      }
+    }
+    return map
+  }, [snapshot.lanes])
+
+  const activeTeamFilter =
+    teamFilter !== null && (laneCountByGroup.get(teamFilter) ?? 0) > 0 ? teamFilter : null
+
+  useEffect(() => {
+    if (!anyInitialLoading && rosterKnown && teamFilter !== null && (laneCountByGroup.get(teamFilter) ?? 0) === 0) {
+      setTeamFilter(null)
+    }
+  }, [anyInitialLoading, rosterKnown, teamFilter, laneCountByGroup])
+
   const autoShowingAll =
     lens === 'active'
     && snapshot.summary.activeFlowCount === 0
@@ -615,9 +637,12 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const visibleLanes = useMemo(() => {
     const effectiveLens: LaneFilterLens = autoShowingAll ? 'all' : lens
     return snapshot.lanes.filter(
-      (card) => matchesLaneLens(card, effectiveLens) && matchesLaneQuery(card, searchQuery),
+      (card) =>
+        matchesLaneLens(card, effectiveLens)
+        && (activeTeamFilter === null || card.groups.includes(activeTeamFilter))
+        && matchesLaneQuery(card, searchQuery),
     )
-  }, [snapshot.lanes, autoShowingAll, lens, searchQuery])
+  }, [snapshot.lanes, autoShowingAll, lens, activeTeamFilter, searchQuery])
 
   useEffect(() => {
     const targetId = pendingScrollLaneRef.current
@@ -632,10 +657,10 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       scrollLaneIntoView(el)
       return
     }
-    if (lens === 'all' && searchQuery === '') {
+    if (lens === 'all' && searchQuery === '' && activeTeamFilter === null) {
       pendingScrollLaneRef.current = null
     }
-  }, [snapshot.lanes, visibleLanes, focusedLaneId, lens, searchQuery, expandedTaskBuckets])
+  }, [snapshot.lanes, visibleLanes, focusedLaneId, lens, searchQuery, activeTeamFilter, expandedTaskBuckets])
 
   const jumpToLane = useCallback(
     (laneId: string, revealKeepers = false) => {
@@ -652,6 +677,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       if (!isVisible) {
         setLens('all')
         setSearchQuery('')
+        setTeamFilter(null)
         return
       }
       if (needsReveal) return
@@ -1209,7 +1235,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                   ${hiddenTaskCount > 0 && html`
                     <button
                       type="button"
-                      className="btn-ghost ln-wake-btn ln-more-btn"
+                      className="btn-ghost ln-wake-btn ln-more-btn tnum"
+                      aria-expanded="false"
+                      aria-label=${`${k.name} 담당 Task +${hiddenTaskCount}건 더 보기`}
                       onClick=${() => toggleTaskBucket(taskBucketKey)}
                     >
                       +${hiddenTaskCount}건 더 보기
@@ -1219,6 +1247,8 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                     <button
                       type="button"
                       className="btn-ghost ln-wake-btn ln-more-btn"
+                      aria-expanded="true"
+                      aria-label=${`${k.name} 담당 Task 접기`}
                       onClick=${() => toggleTaskBucket(taskBucketKey)}
                     >
                       접기
@@ -1249,21 +1279,35 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     const hiddenKeepers = keepersExpanded ? [] : card.keepers.slice(visibleKeepers.length)
     const hiddenKeeperCount = hiddenKeepers.length
     let hiddenVerifyCount = 0
-    let hiddenActiveCount = 0
     let hiddenQueuedCount = 0
+    let hiddenActiveCount = 0
     let hiddenWaitErrCount = 0
     let hiddenRestingCount = 0
     for (const hk of hiddenKeepers) {
-      if (hk.awaitingVerificationCount > 0) hiddenVerifyCount += 1
-      else if (hk.activeTaskCount > 0) hiddenActiveCount += 1
-      else if (hk.queuedHoldingCount > 0) hiddenQueuedCount += 1
-      else if (hk.waitingUnavailable !== null) hiddenWaitErrCount += 1
-      else if (hk.resting) hiddenRestingCount += 1
+      switch (classifyNonUrgentKeeperActivity(hk)) {
+        case 'awaiting_verification':
+          hiddenVerifyCount += 1
+          break
+        case 'queued':
+          hiddenQueuedCount += 1
+          break
+        case 'working':
+          hiddenActiveCount += 1
+          break
+        case 'waiting_error':
+          hiddenWaitErrCount += 1
+          break
+        case 'resting':
+          hiddenRestingCount += 1
+          break
+        case null:
+          break
+      }
     }
     const hiddenKeeperHints: string[] = []
     if (hiddenVerifyCount > 0) hiddenKeeperHints.push(`검증 대기 ${hiddenVerifyCount}명`)
-    if (hiddenActiveCount > 0) hiddenKeeperHints.push(`작업 진행 ${hiddenActiveCount}명`)
     if (hiddenQueuedCount > 0) hiddenKeeperHints.push(`대기 큐 ${hiddenQueuedCount}명`)
+    if (hiddenActiveCount > 0) hiddenKeeperHints.push(`작업 진행 ${hiddenActiveCount}명`)
     if (hiddenWaitErrCount > 0) hiddenKeeperHints.push(`대기 조회 실패 ${hiddenWaitErrCount}명`)
     if (hiddenRestingCount > 0) hiddenKeeperHints.push(`휴식 ${hiddenRestingCount}명`)
     const hiddenKeeperSuffix = hiddenKeeperHints.length > 0 ? ` (${hiddenKeeperHints.join(' · ')})` : ''
@@ -1296,7 +1340,38 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             `}
             <h2 className="ln-card-title">${card.title}</h2>
             <div className="ln-card-meta">
-              ${card.groups.map((g) => html`<span key=${g} className="ln-pill">팀:${g}</span>`)}
+              ${card.groups.map((g) => {
+                const groupCardCount = laneCountByGroup.get(g) ?? 1
+                const isTeamFiltered = activeTeamFilter === g
+                if (groupCardCount > 1 || isTeamFiltered) {
+                  const chipLabel = `팀:${g} · ${groupCardCount}개 흐름`
+                  return html`
+                    <button
+                      key=${g}
+                      type="button"
+                      className="ln-pill ln-pill--interactive tnum"
+                      data-tone=${isTeamFiltered ? 'info' : undefined}
+                      data-testid=${`lane-group-chip-${card.id}-${g}`}
+                      aria-pressed=${isTeamFiltered}
+                      aria-label=${`${chipLabel} (${isTeamFiltered ? '필터 해제' : '같은 팀 모아 보기'})`}
+                      title=${isTeamFiltered ? `${g} 팀 필터 해제` : `같은 ${g} 팀 흐름 ${groupCardCount}개 모아 보기`}
+                      onClick=${() => {
+                        pendingScrollLaneRef.current = null
+                        if (isTeamFiltered) {
+                          setTeamFilter(null)
+                        } else {
+                          setTeamFilter(g)
+                          setLens('all')
+                          setSearchQuery('')
+                        }
+                      }}
+                    >
+                      ${chipLabel}
+                    </button>
+                  `
+                }
+                return html`<span key=${g} className="ln-pill">팀:${g}</span>`
+              })}
               ${card.runIds.map((r) => html`<span key=${r} className="ln-pill mono">run:${r}</span>`)}
               ${card.stageActivity.addonActive && html`<span className="ln-pill" data-tone="warn">새 관측 대기</span>`}
               ${card.stageActivity.goalAttention && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
@@ -1338,6 +1413,8 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                     type="button"
                     className="btn-ghost ln-wake-btn ln-more-btn tnum"
                     data-testid=${`lane-keepers-more-${card.id}`}
+                    aria-expanded="false"
+                    aria-label=${`${card.title} +${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}`}
                     onClick=${() => toggleTaskBucket(keepersKey)}
                   >
                     +${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}
@@ -1347,6 +1424,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                   <button
                     type="button"
                     className="btn-ghost ln-wake-btn ln-more-btn"
+                    data-testid=${`lane-keepers-less-${card.id}`}
+                    aria-expanded="true"
+                    aria-label=${`${card.title} 작업자 접기`}
                     onClick=${() => toggleTaskBucket(keepersKey)}
                   >
                     작업자 접기
@@ -1377,7 +1457,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
               ${hiddenUnassigned > 0 && html`
                 <button
                   type="button"
-                  className="btn-ghost ln-wake-btn"
+                  className="btn-ghost ln-wake-btn tnum"
+                  aria-expanded="false"
+                  aria-label=${`${card.title} 미할당 Task +${hiddenUnassigned}건 더`}
                   onClick=${() => toggleTaskBucket(unassignedKey)}
                 >
                   +${hiddenUnassigned}건 더
@@ -1387,6 +1469,8 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                 <button
                   type="button"
                   className="btn-ghost ln-wake-btn"
+                  aria-expanded="true"
+                  aria-label=${`${card.title} 미할당 Task 접기`}
                   onClick=${() => toggleTaskBucket(unassignedKey)}
                 >
                   접기
@@ -1551,7 +1635,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             ${(hiddenSpotlightCount > 0 || (showAllSpotlight && snapshot.spotlight.length > SPOTLIGHT_COLLAPSED_LIMIT)) && html`
               <button
                 type="button"
-                className="btn-ghost ln-wake-btn"
+                className="btn-ghost ln-wake-btn tnum"
+                aria-expanded=${showAllSpotlight}
+                aria-label=${showAllSpotlight ? '가동 · 주목 목록 접기' : `가동 · 주목 +${hiddenSpotlightCount}명 더 보기`}
                 onClick=${() => setShowAllSpotlight((v) => !v)}
               >
                 ${showAllSpotlight ? '접기' : `+${hiddenSpotlightCount}명 더 보기`}
@@ -1606,6 +1692,22 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             </button>
           </div>
           <div className="ln-filter-right">
+            ${activeTeamFilter !== null && html`
+              <button
+                type="button"
+                className="ln-pill ln-pill--interactive tnum"
+                data-tone="info"
+                data-testid="lanes-team-filter-clear"
+                aria-label=${`팀:${activeTeamFilter} 필터 해제`}
+                title=${`${activeTeamFilter} 팀 필터 해제`}
+                onClick=${() => {
+                  pendingScrollLaneRef.current = null
+                  setTeamFilter(null)
+                }}
+              >
+                팀:${activeTeamFilter} 필터<span aria-hidden="true"> ×</span>
+              </button>
+            `}
             ${autoShowingAll && html`
               <span className="ln-pill">활성 흐름 없음 · 전체 표시 중</span>
             `}
@@ -1674,6 +1776,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                     onClick=${() => {
                       setLens('all')
                       setSearchQuery('')
+                      setTeamFilter(null)
                     }}
                   >
                     전체 ${snapshot.lanes.length}개 흐름 보기

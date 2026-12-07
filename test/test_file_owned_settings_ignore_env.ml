@@ -59,6 +59,8 @@ let file_owned_keys =
   ; "wire_capture.retention_days"
   ; "wire_capture.max_bytes"
   ; "debug.enabled"
+  ; "process_memory_log.enabled"
+  ; "process_memory_log.interval_sec"
   ; "turn.batch_limit"
   ; "turn.temperature"
   ; "turn.enable_thinking"
@@ -582,6 +584,39 @@ let test_the_lane_addon_control_deadline_comes_from_the_file () =
   Config_boot_overrides.reset_for_tests ()
 ;;
 
+module Memory_log = Env_config_runtime.Process_memory_log
+
+(* #30673: the memory log line is on in the runtime.toml this build carries.
+   A workspace runtime.toml without the table keeps it on at that interval; one
+   that turns it off or sets the interval is what the server starts with, past
+   other values in the environment. *)
+let test_the_process_memory_log_settings_come_from_the_file () =
+  Config_boot_overrides.reset_for_tests ();
+  with_env Memory_log.enabled_env (Some "false") (fun () ->
+    with_env Memory_log.interval_env (Some "7.5") (fun () ->
+      with_runtime_toml "[metrics]\nmax_bytes = 4096\n" (fun base_path ->
+        (match Keeper_runtime_config.load_and_apply ~base_path with
+         | Ok count -> check int "only the metrics key is applied" 1 count
+         | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
+        check bool "a file without the table keeps the shipped switch"
+          (Shipped_runtime_toml.bool Memory_log.enabled_toml_key)
+          (Memory_log.enabled ());
+        check (float 0.) "a file without the table keeps the shipped interval"
+          (Shipped_runtime_toml.float Memory_log.interval_toml_key)
+          (Memory_log.interval_sec ()));
+      Config_boot_overrides.reset_for_tests ();
+      with_runtime_toml
+        "[process_memory_log]\nenabled = false\ninterval_sec = 2.5\n"
+        (fun base_path ->
+           (match Keeper_runtime_config.load_and_apply ~base_path with
+            | Ok count -> check int "both keys are applied" 2 count
+            | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
+           check bool "the file turns the line off" false (Memory_log.enabled ());
+           check (float 0.) "the file's 2.5, not the environment's 7.5" 2.5
+             (Memory_log.interval_sec ()))));
+  Config_boot_overrides.reset_for_tests ()
+;;
+
 let test_a_declared_name_answers_from_the_file_only () =
   match file_owned_rows with
   | [] -> fail "the registry has no file-owned row"
@@ -641,6 +676,8 @@ let () =
             test_the_load_refuses_a_file_owned_value_past_its_range
         ; test_case "the Lane Add-on control deadline comes from the file" `Quick
             test_the_lane_addon_control_deadline_comes_from_the_file
+        ; test_case "the process memory log settings come from the file" `Quick
+            test_the_process_memory_log_settings_come_from_the_file
         ; test_case "a declared name answers from the file only" `Quick
             test_a_declared_name_answers_from_the_file_only
         ; test_case "a name that is not declared still reads the environment" `Quick

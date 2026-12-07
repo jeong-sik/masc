@@ -704,3 +704,31 @@ module Workspace_file = struct
          ~default:(Env_setting.Int_knob.default Workspace_file_max_read_bytes)
          (Env_setting.Int_knob.env_name Workspace_file_max_read_bytes))
 end
+
+(** {1 Server memory log} *)
+
+module Process_memory_log = struct
+  (* Both rows are [Toml_only]: these names are only where the boot load
+     stores the runtime.toml values, and the process environment is not read
+     once the loader has declared them. *)
+  let enabled_env = "MASC_PROCESS_MEMORY_LOG_ENABLED"
+  let enabled_toml_key = "process_memory_log.enabled"
+
+  let enabled () =
+    get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env
+  ;;
+
+  let interval_env = "MASC_PROCESS_MEMORY_LOG_INTERVAL_SEC"
+  let interval_toml_key = "process_memory_log.interval_sec"
+
+  (* A smaller value would turn the sampling loop into a busy loop. The
+     registry row's range repeats it, so the load refuses a smaller value
+     before this floor is ever reached. *)
+  let interval_min_sec = 1.0
+
+  let interval_sec () =
+    Float.max
+      interval_min_sec
+      (get_float ~default:(Shipped_runtime_toml.float interval_toml_key) interval_env)
+  ;;
+end

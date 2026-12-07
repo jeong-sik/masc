@@ -297,3 +297,25 @@ end
 module Workspace_file : sig
   val max_read_bytes : int
 end
+
+(** {1 Server memory log} *)
+
+(** The periodic line the server writes about its own memory (#30673). Both
+    are read once, when the server starts the sampling fiber. *)
+module Process_memory_log : sig
+  val enabled_env : string
+  val enabled_toml_key : string
+
+  val enabled : unit -> bool
+  (** [process_memory_log.enabled]: whether the server writes the line. *)
+
+  val interval_env : string
+  val interval_toml_key : string
+
+  val interval_min_sec : float
+  (** The smallest interval the reader returns, [1.0]. *)
+
+  val interval_sec : unit -> float
+  (** [process_memory_log.interval_sec]: seconds between two lines, at least
+      {!interval_min_sec}. *)
+end

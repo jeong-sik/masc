@@ -377,6 +377,12 @@ val all_projections
   -> (Keeper_owner_reducer.projection list, lookup_error) result
 (** Lock-free fleet projection. *)
 
+val turns_in_flight : base_path:string -> Keeper_owner.turn_in_flight list option
+(** The turn each installed Owner runs now, one entry per running turn, read
+    from each Owner's published slot without waiting on the Owner. A stopping
+    inventory is still read. [None] when no inventory is installed for
+    [base_path]. *)
+
 val begin_stopping_all
   :  base_path:string
   -> ((unit, Keeper_owner.error) result list, lookup_error) result

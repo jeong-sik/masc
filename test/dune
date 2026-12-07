@@ -5584,6 +5584,8 @@
 
 (include stanzas/test_keeper_readers_shared_pool.inc)
 
+(include stanzas/test_server_memory_log.inc)
+
 
 (rule
  (alias runtest)

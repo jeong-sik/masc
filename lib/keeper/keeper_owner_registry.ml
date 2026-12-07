@@ -1379,6 +1379,16 @@ let all_projections ~base_path =
     Ok (List.map Keeper_owner.projection (Atomic.get pool.owner_handles))
 ;;
 
+(* A count, not an admission: a stopping inventory still has turns running,
+   and server shutdown waits for exactly those, so the lookup ignores the
+   stopping fence that [find_pool] applies. *)
+let turns_in_flight ~base_path =
+  let base_path = pool_key base_path in
+  Stdlib.Mutex.protect pools_mu (fun () -> Hashtbl.find_opt pools base_path)
+  |> Option.map (fun pool ->
+    List.filter_map Keeper_owner.turn_in_flight (Atomic.get pool.owner_handles))
+;;
+
 let begin_stopping_all ~base_path =
   let base_path = pool_key base_path in
   match

@@ -1,104 +1,91 @@
-(** Graphql_api — GraphQL HTTP entry point for the MASC dashboard.
+(** Graphql_api — GraphQL read endpoint for MASC Dashboard and TUI
+    (RFC a-client-asks-by-name-and-the-shape-is-written-once, Stage 1).
 
-    Exposes a single {!handle_request} that parses a JSON body
-    ([{ "query": ..., "variables"?, "operationName"? }]),
-    executes against the MASC GraphQL schema, and returns
-    a {!response} with status + JSON-serialized body.
+    Exposes a single schema rooted at [Query] with Relay [Node] / [node(id:)]
+    and [planning : PlanningResult!], built with closed-sum enums and unions
+    (no payload-carrying enum types, no flat status strings).
 
-    Cursor codec: {!encode_cursor} / {!decode_cursor} are
-    base64-encoded ["<kind>:<value>"] strings.  The [~kind]
-    label binds cursors to their resource type (task / agent /
-    message); cross-kind reuse fails by design.  Used by tests
-    via {!encode_cursor}/{!decode_cursor} directly + by every
-    [Connection.edges[].cursor] in the schema.
-
-    Pagination defaults: {!default_first} = 50, {!max_first} =
-    200.  {!clamp_first} folds [None] -> default and clamps
-    [Some n] to [\[0, max_first\]].
-
-    Internal: ~25+ helpers + 5 internal types stay private —
-    [ctx] (the per-request GraphQL execution context, carrying
-    [workspace_config]), [page_info] / [\'a edge] / [\'a connection]
-    (internal Connection-spec records used by the schema
-    builders), [task_status_info] type +
-    [task_status_info_of_task] projector, the schema typ
-    definitions ([page_info_typ],
-    [task_status_typ], [task_typ], [agent_meta_typ],
-    [agent_typ], [message_typ], [workspace_state_typ],
-    [task_edge_typ], [agent_edge_typ], etc.), and
-    [drop_after_id] (cursor-based pagination cursor
-    consumption helper).  All consumed only inside the schema
-    + {!handle_request}'s pipeline. *)
+    SDL output ({!sdl}) and pre-execution document validation
+    ({!validate_document}) derive directly from the schema's own [__schema]
+    introspection so [schema.graphql] and runtime validation cannot drift from
+    the executable resolvers. *)
 
 (** {1 Response shape} *)
 
 type response_status = [ `OK | `Bad_request ]
-(** HTTP-shaped status closure for the GraphQL response.
-    Pinned 2-variant set — drift to richer error grading would
-    require a coupled update with caller status mappers
-    (e.g. [http_status_of_graphql] in
-    [server_routes_http_pages.ml]). *)
 
 type response = {
   status : response_status;
   body : string;
 }
-(** Concrete record because callers destructure
-    ([response.status], [response.body]) at the dispatch site. *)
 
-(** {1 Pagination constants} *)
+(** {1 Authorization table} *)
 
-val max_first : int
-(** [200].  Pinned upper bound for [first] argument across all
-    Connection types.  Drift would change "max page size"
-    contract reflected in the schema. *)
+val field_permissions : (string * string * Masc_domain.permission) list
+(** Declarative field- and node-type-level authorization table:
+    [(parent_or_interface_name, field_or_member_name, required_permission)].
+    Enforced via {!Auth_gate.holds} whenever a multi-account caller is bound,
+    inheriting role permissions, RFC #57350 permission-set narrowing, and PAT
+    effect-scope narrowing. *)
 
-val default_first : int
-(** [50].  Used when [first] is omitted from a Connection
-    query. *)
+(** {1 Global Relay Node identifiers} *)
 
-val clamp_first : int option -> int
-(** [clamp_first None] is {!default_first}.  [clamp_first
-      (Some n)] is [max 0 (min n max_first)] — clamps to
-    [\[0, max_first\]] including non-negative coercion. *)
+val encode_global_id : type_name:string -> string -> string
+(** [encode_global_id ~type_name raw_id] returns Base64(["<type_name>:<raw_id>"]). *)
 
-(** {1 List slicer} *)
+val decode_global_id : string -> (string * string) option
+(** [decode_global_id encoded] decodes Base64(["<type_name>:<raw_id>"]) into
+    [Some (type_name, raw_id)] when both parts are non-empty, else [None]. *)
 
-val take : int -> 'a list -> 'a list
-(** [take n items] returns the first [n] items (or all when
-    [n >= length items]).  [n <= 0] returns []. *)
+(** {1 Planning value cache} *)
 
-(** {1 Cursor codec} *)
+val invalidate_planning_cache : ?base_path:string -> unit -> unit
+(** Drop the cached domain planning snapshot for [base_path], or for every
+    workspace when omitted. Called from
+    [Server_dashboard_http_core_cache.invalidate_planning_projections] on Goal
+    and Task mutations. *)
 
-val encode_cursor : kind:string -> string -> string
-(** [encode_cursor ~kind value] returns the base64 encoding of
-    ["<kind>:<value>"].  [kind] binds the cursor to a resource
-    type (task / agent / message); reuse across kinds fails via
-    {!decode_cursor}. *)
+(** {1 Schema SDL & validation} *)
 
-val decode_cursor : kind:string -> string -> string option
-(** [decode_cursor ~kind cursor] base64-decodes [cursor] and
-    returns [Some value] when the prefix matches [<kind>:],
-    otherwise [None].  Pinned at the contract seam — drift to
-    permissive (kind-agnostic) decoding would re-open
-    cross-resource cursor confusion that the kind binding
-    prevents. *)
+val max_query_depth : int
+(** Maximum allowed selection nesting depth ([16]). *)
 
-(** {1 Request entry} *)
+val sdl : unit -> string
+(** Canonical GraphQL Schema Definition Language generated from the live
+    schema's introspection metadata. Compared byte-for-byte against
+    [schema.graphql] at the repository root by [test_graphql_api]. *)
 
-val handle_request : config:Workspace.config -> string -> response
-(** [handle_request ~config body_str] executes a GraphQL
-    request:
+val validate_document :
+  ?allow_mutations:bool ->
+  ?operation_name:string ->
+  Graphql_parser.document ->
+  (unit, string) result
+(** Validate a parsed GraphQL document against the schema before execution:
+    operation kind and name resolution, selection depth ceiling, fragment
+    existence / acyclicity / type-condition compatibility, field existence on
+    parent object or interface (even inside empty lists or unvisited union
+    branches), leaf vs. composite selection sets, and known arguments on fields
+    and directives ([@include], [@skip]). *)
 
-    + Parse [body_str] as JSON object with required [query]
-      string and optional [variables] / [operationName].
-    + Build the per-request {!ctx} from [config] and dispatch
-      against the MASC GraphQL schema.
-    + Return [{ status = `OK; body = "<json>" }] on success or
-      [{ status = `Bad_request; body = "<error json>" }] on
-      parse / validation / execution failure.
+(** {1 Request entry points} *)
 
-    Never raises — every error path returns a 400-style
-    response.  Callers (HTTP gateway, server routes, tests)
-    map the status closure to their transport-specific HTTP
-    status. *)
+val handle_query :
+  config:Workspace.config ->
+  ?caller:Auth_gate.authenticated ->
+  ?allow_mutations:bool ->
+  ?variables_json:Yojson.Safe.t ->
+  ?operation_name:string ->
+  query:string ->
+  unit ->
+  response
+(** Execute a single GraphQL operation given already-extracted parameters (used
+    by [GET /graphql?query=...] with [~allow_mutations:false] and by
+    {!handle_request}). Never raises on malformed input or invalid queries. *)
+
+val handle_request :
+  config:Workspace.config ->
+  ?caller:Auth_gate.authenticated ->
+  string ->
+  response
+(** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}])
+    and dispatch to {!handle_query}. Rejects non-object [variables]. *)

@@ -52,6 +52,7 @@ let planning_cache_key ~base_path = planning_cache_prefix ^ base_path
 let work_planning_cache_key ~base_path = work_planning_cache_prefix ^ base_path
 
 let invalidate_planning_projections ?base_path () =
+  Graphql_api.invalidate_planning_cache ?base_path ();
   List.iter
     (fun prefix ->
        match base_path with

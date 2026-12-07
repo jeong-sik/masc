@@ -443,7 +443,7 @@ let json_of_reply (reply : reply) =
     | last :: _ -> Yojson.Safe.from_string last)
   else Yojson.Safe.from_string body
 
-let graphql_body = {|{"query":"{ status { project } }"}|}
+let graphql_body = {|{"query":"{ planning { __typename } }"}|}
 
 (* A workspace whose auth config requires a token, published as the running
    server's state, and the H2 gateway's own request handler serving it. *)
@@ -709,12 +709,19 @@ let test_authenticated_graphql_post_reads_its_body () =
       "/graphql"
   in
   check int "answered" 200 reply.status;
-  let project =
+  let typename =
     Yojson.Safe.Util.(
       Yojson.Safe.from_string reply.body
-      |> member "data" |> member "status" |> member "project")
+      |> member "data" |> member "planning" |> member "__typename")
   in
-  check bool "the query in the body was executed" true (project <> `Null)
+  check bool "the query in the body was executed" true
+    (typename = `String "PlanningSnapshot")
+  ;
+  let unauth_get =
+    exchange ~clock ~handler ~meth:`GET ~headers:[]
+      ~send:H2.Body.Writer.close "/graphql?query=%7B__typename%7D"
+  in
+  check int "tokenless GET /graphql?query=... refused" 401 unauth_get.status
 
 (* HTTP/1 serves GET /api/v1/board/sub-boards/<id> under Auth_gate, so a
    token-less read is refused. The authenticated member read comes back as
@@ -806,9 +813,10 @@ let test_auth_refusals_preserve_next_authenticated_post () =
     ~headers:[ "content-type", "application/json"; "authorization", "Bearer " ^ token ]
     ~send:(send_whole (String.make 40000 ' ' ^ graphql_body)) "/graphql" in
   check int "authenticated POST completes on the same connection" 200 reply.status;
-  let project = Yojson.Safe.Util.(Yojson.Safe.from_string reply.body
-    |> member "data" |> member "status" |> member "project") in
-  check bool "the next POST's query was executed" true (project <> `Null)
+  let typename = Yojson.Safe.Util.(Yojson.Safe.from_string reply.body
+    |> member "data" |> member "planning" |> member "__typename") in
+  check bool "the next POST's query was executed" true
+    (typename = `String "PlanningSnapshot")
 
 let get_h2 ~clock ~handler ?token path =
   let headers = Option.fold ~none:[] ~some:(fun token -> ["authorization","Bearer " ^ token]) token in

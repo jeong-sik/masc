@@ -143,5 +143,5 @@ let add_routes router =
        (handle_delete_mcp ~profile:Server_mcp_transport_http.Operator_remote)
   |> Server_route.add (Server_route.Self_authenticated Route_access.Mcp_transport) ~path:"/mcp/play" ~methods:[`DELETE]
        (handle_delete_mcp ~profile:Server_mcp_transport_http.Seat)
-  |> Server_route.add Server_route.Read_auth ~path:"/graphql" ~methods:[`GET; `POST]
-       (fun _state req reqd -> handle_graphql req reqd)
+  |> Server_route.add Server_route.Ready_read_signed_in ~path:"/graphql" ~methods:[`GET; `POST]
+       (fun state req reqd -> handle_graphql state req reqd)

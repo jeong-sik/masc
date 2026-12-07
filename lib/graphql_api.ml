@@ -1,487 +1,1823 @@
 module Schema = Graphql.Schema
 module Arg = Schema.Arg
-module Workspace = Workspace
-module Workspace_utils = Workspace_utils
-module Types = Masc_domain
-open Masc_domain
-
-type ctx = {
-  workspace_config: Workspace_utils.config;
-}
+module StringMap = Map.Make (String)
+module StringSet = Set.Make (String)
 
 type response_status = [ `OK | `Bad_request ]
 
 type response = {
-  status: response_status;
-  body: string;
+  status : response_status;
+  body : string;
 }
 
-type page_info = {
-  has_next_page: bool;
-  end_cursor: string option;
-}
+let max_query_depth = 16
+let planning_cache_ttl_s = 60.0
 
-type 'a edge = {
-  node: 'a;
-  cursor: string;
-}
+(* ------------------------------------------------------------------------- *)
+(* Declarative field / Node-type permission table (RFC #57418 §3.2 & §6.3)   *)
+(* ------------------------------------------------------------------------- *)
 
-type 'a connection = {
-  edges: 'a edge list;
-  page_info: page_info;
-  total_count: int;
-}
+let field_permissions : (string * string * Masc_domain.permission) list =
+  [ ("Query", "node", Masc_domain.CanReadState)
+  ; ("Query", "planning", Masc_domain.CanReadState)
+  ; ("Node", "Goal", Masc_domain.CanReadState)
+  ]
 
-type task_status_info = {
-  status: string;
-  assignee: string option;
-  claimed_at: string option;
-  started_at: string option;
-  completed_at: string option;
-  notes: string option;
-  cancelled_by: string option;
-  cancelled_at: string option;
-  reason: string option;
-}
+(* ------------------------------------------------------------------------- *)
+(* Global Relay Node identifiers                                             *)
+(* ------------------------------------------------------------------------- *)
 
-let max_first = 200
-let default_first = 50
+let encode_global_id ~type_name raw_id =
+  Base64.encode_string (type_name ^ ":" ^ raw_id)
 
-let encode_cursor ~kind value =
-  Base64.encode_string (kind ^ ":" ^ value)
-
-let decode_cursor ~kind cursor =
-  match Base64.decode cursor with
-  | Ok decoded ->
-      let prefix = kind ^ ":" in
-      let prefix_len = String.length prefix in
-      if String.starts_with decoded ~prefix then
-        Some (String.sub decoded prefix_len (String.length decoded - prefix_len))
-      else
-        None
+let decode_global_id encoded =
+  match Base64.decode encoded with
   | Error _ -> None
+  | Ok decoded ->
+      (match String.index_opt decoded ':' with
+       | None -> None
+       | Some idx ->
+           let type_name = String.sub decoded 0 idx in
+           let raw_id =
+             String.sub decoded (idx + 1) (String.length decoded - idx - 1)
+           in
+           if String.length type_name > 0 && String.length raw_id > 0 then
+             Some (type_name, raw_id)
+           else
+             None)
 
-let clamp_first = function
-  | None -> default_first
-  | Some n -> max 0 (min n max_first)
+(* ------------------------------------------------------------------------- *)
+(* Payload-free enum projections                                             *)
+(*                                                                           *)
+(* graphql 0.14.0 compares enum values with physical equality (==), so every *)
+(* type given to Schema.enum MUST contain only 0-argument constructors.      *)
+(* ------------------------------------------------------------------------- *)
 
-let rec take n items =
-  match items with
-  | [] -> []
-  | _ when n <= 0 -> []
-  | x :: xs -> x :: take (n - 1) xs
+type unavailable_reason_kind =
+  | Ur_missing_after_init
+  | Ur_unreadable
+  | Ur_nonregular
+  | Ur_not_json
+  | Ur_schema_rejected
+[@@deriving enumerate]
 
-let drop_after_id id_of items after_id =
-  match after_id with
-  | None -> items
-  | Some target ->
-      let rec loop = function
-        | [] -> []
-        | x :: xs when String.equal (id_of x) target -> xs
-        | _ :: xs -> loop xs
+let unavailable_reason_kind_of = function
+  | Goal_store.Missing_after_init -> Ur_missing_after_init
+  | Goal_store.Unreadable _ -> Ur_unreadable
+  | Goal_store.Nonregular _ -> Ur_nonregular
+  | Goal_store.Not_json _ -> Ur_not_json
+  | Goal_store.Schema_rejected _ -> Ur_schema_rejected
+
+let unavailable_reason_kind_name = function
+  | Ur_missing_after_init -> "MISSING_AFTER_INIT"
+  | Ur_unreadable -> "UNREADABLE"
+  | Ur_nonregular -> "NONREGULAR"
+  | Ur_not_json -> "NOT_JSON"
+  | Ur_schema_rejected -> "SCHEMA_REJECTED"
+
+type mirror_status_kind =
+  | Ms_absent
+  | Ms_unreadable
+  | Ms_nonregular
+  | Ms_decodes
+  | Ms_rejected
+[@@deriving enumerate]
+
+let mirror_status_kind_of = function
+  | Goal_store.Mirror_absent -> Ms_absent
+  | Goal_store.Mirror_unreadable _ -> Ms_unreadable
+  | Goal_store.Mirror_nonregular _ -> Ms_nonregular
+  | Goal_store.Mirror_decodes _ -> Ms_decodes
+  | Goal_store.Mirror_rejected _ -> Ms_rejected
+
+let mirror_status_kind_name = function
+  | Ms_absent -> "MIRROR_ABSENT"
+  | Ms_unreadable -> "MIRROR_UNREADABLE"
+  | Ms_nonregular -> "MIRROR_NONREGULAR"
+  | Ms_decodes -> "MIRROR_DECODES"
+  | Ms_rejected -> "MIRROR_REJECTED"
+
+type reset_step_kind =
+  | Rs_repair_field
+  | Rs_reset_goal_store
+  | Rs_restore_permission
+  | Rs_inspect_path
+[@@deriving enumerate]
+
+let reset_step_kind_of = function
+  | Goal_store.Repair_field _ -> Rs_repair_field
+  | Goal_store.Reset_goal_store -> Rs_reset_goal_store
+  | Goal_store.Restore_permission -> Rs_restore_permission
+  | Goal_store.Inspect_path -> Rs_inspect_path
+
+let reset_step_kind_name = function
+  | Rs_repair_field -> "REPAIR_FIELD"
+  | Rs_reset_goal_store -> "RESET_GOAL_STORE"
+  | Rs_restore_permission -> "RESTORE_PERMISSION"
+  | Rs_inspect_path -> "INSPECT_PATH"
+
+type criterion_review_state =
+  | Cr_unchecked
+  | Cr_pending
+  | Cr_dispatching
+  | Cr_judgment_pending
+  | Cr_viable
+  | Cr_needs_revision
+  | Cr_deferred
+  | Cr_execution_unknown
+  | Cr_superseded
+  | Cr_unavailable
+[@@deriving enumerate]
+
+let criterion_review_state_name = function
+  | Cr_unchecked -> "UNCHECKED"
+  | Cr_pending -> "PENDING"
+  | Cr_dispatching -> "DISPATCHING"
+  | Cr_judgment_pending -> "JUDGMENT_PENDING"
+  | Cr_viable -> "VIABLE"
+  | Cr_needs_revision -> "NEEDS_REVISION"
+  | Cr_deferred -> "DEFERRED"
+  | Cr_execution_unknown -> "EXECUTION_UNKNOWN"
+  | Cr_superseded -> "SUPERSEDED"
+  | Cr_unavailable -> "UNAVAILABLE"
+
+type authority_kind =
+  | Ak_system_llm_agent
+  | Ak_human_operator
+[@@deriving enumerate]
+
+let authority_kind_name = function
+  | Ak_system_llm_agent -> "SYSTEM_LLM_AGENT"
+  | Ak_human_operator -> "HUMAN_OPERATOR"
+
+type confirmation_stage =
+  | Cs_awaiting_operator
+  | Cs_confirmed
+[@@deriving enumerate]
+
+let confirmation_stage_name = function
+  | Cs_awaiting_operator -> "AWAITING_OPERATOR"
+  | Cs_confirmed -> "CONFIRMED"
+
+let goal_phase_kind_name = function
+  | Goal_phase.Kind.Executing -> "EXECUTING"
+  | Goal_phase.Kind.Verifying -> "VERIFYING"
+  | Goal_phase.Kind.Awaiting_confirmation -> "AWAITING_CONFIRMATION"
+  | Goal_phase.Kind.Completed -> "COMPLETED"
+  | Goal_phase.Kind.Dropped -> "DROPPED"
+  | Goal_phase.Kind.Paused -> "PAUSED"
+  | Goal_phase.Kind.Blocked -> "BLOCKED"
+
+let all_resumable_phases =
+  [ Goal_phase.Resume_executing
+  ; Goal_phase.Resume_verifying
+  ; Goal_phase.Resume_awaiting_confirmation
+  ]
+
+let resumable_phase_name = function
+  | Goal_phase.Resume_executing -> "EXECUTING"
+  | Goal_phase.Resume_verifying -> "VERIFYING"
+  | Goal_phase.Resume_awaiting_confirmation -> "AWAITING_CONFIRMATION"
+
+let all_measure_directions =
+  [ Goal_measure.At_least; Goal_measure.At_most ]
+
+let measure_direction_name = function
+  | Goal_measure.At_least -> "AT_LEAST"
+  | Goal_measure.At_most -> "AT_MOST"
+
+(* ------------------------------------------------------------------------- *)
+(* Internal projection records                                               *)
+(* ------------------------------------------------------------------------- *)
+
+type task_backlog_counts = {
+  todo : int;
+  claimed : int;
+  in_progress : int;
+  awaiting_verification : int;
+  done_count : int;
+  cancelled : int;
+}
+
+type planning_snapshot = {
+  generated_at : string;
+  goals : Goal_store.goal list;
+  rollup : Goal_store.rollup;
+  task_backlog : task_backlog_counts;
+}
+
+type cached_entry = {
+  cached_at : float;
+  snapshot : planning_snapshot;
+}
+
+type criterion_review_view = {
+  state : criterion_review_state;
+  request_id : string option;
+  criterion_revision : string option;
+  reason : string option;
+  detail : string option;
+}
+
+type confirmation_timing_view = {
+  stage : confirmation_stage;
+  creation_to_proof_seconds : float option;
+  proof_to_confirmation_seconds : float option;
+  proven_at : string option;
+}
+
+type proof_pending_view = {
+  request_id : string;
+  requested_at : string;
+  criterion : Goal_store.criterion;
+}
+
+type proof_proven_view = {
+  verdict : Goal_verification.verdict;
+  timing : confirmation_timing_view option;
+}
+
+type proof_refuted_view = {
+  verdict : Goal_verification.verdict;
+  reason : string;
+}
+
+type human_confirmed_view = {
+  verdict : Goal_verification.verdict;
+  operator_id : string;
+  confirmed_at : string;
+  timing : confirmation_timing_view option;
+}
+
+type verification_record_view = {
+  goal : Goal_store.goal;
+  record : Goal_verification.record;
+}
+
+type live_ctx = {
+  workspace_config : Workspace_utils.config;
+  caller : Auth_gate.authenticated option;
+  criterion_review_lookup : (Goal_store.goal -> criterion_review_view) Lazy.t;
+  verification_lookup :
+    (Goal_store.goal -> (verification_record_view, string) result) Lazy.t;
+}
+
+type ctx =
+  | Introspection_only
+  | Live of live_ctx
+
+(* ------------------------------------------------------------------------- *)
+(* Lock-free domain value cache (invalidated on Goal / Task mutations)       *)
+(* ------------------------------------------------------------------------- *)
+
+let planning_cache : cached_entry StringMap.t Atomic.t =
+  Atomic.make StringMap.empty
+
+let rec atomic_update_cache f =
+  let cur = Atomic.get planning_cache in
+  let next = f cur in
+  if not (Atomic.compare_and_set planning_cache cur next) then
+    atomic_update_cache f
+
+let invalidate_planning_cache ?base_path () =
+  match base_path with
+  | None -> Atomic.set planning_cache StringMap.empty
+  | Some path -> atomic_update_cache (fun m -> StringMap.remove path m)
+
+let compute_task_backlog config =
+  Workspace.get_tasks_safe config
+  |> List.fold_left
+       (fun acc (task : Masc_domain.task) ->
+         match task.task_status with
+         | Masc_domain.Todo -> { acc with todo = acc.todo + 1 }
+         | Masc_domain.Claimed _ -> { acc with claimed = acc.claimed + 1 }
+         | Masc_domain.InProgress _ ->
+             { acc with in_progress = acc.in_progress + 1 }
+         | Masc_domain.AwaitingVerification _ ->
+             { acc with awaiting_verification = acc.awaiting_verification + 1 }
+         | Masc_domain.Done _ -> { acc with done_count = acc.done_count + 1 }
+         | Masc_domain.Cancelled _ -> { acc with cancelled = acc.cancelled + 1 })
+       {
+         todo = 0;
+         claimed = 0;
+         in_progress = 0;
+         awaiting_verification = 0;
+         done_count = 0;
+         cancelled = 0;
+       }
+
+let load_planning_cached (config : Workspace_utils.config) =
+  let now = Time_compat.now () in
+  let base_path = config.base_path in
+  match StringMap.find_opt base_path (Atomic.get planning_cache) with
+  | Some entry when now -. entry.cached_at <= planning_cache_ttl_s ->
+      Ok entry.snapshot
+  | Some _ | None ->
+      (match Goal_store.list_goals_result config () with
+       | Error unavailable ->
+           invalidate_planning_cache ~base_path ();
+           Error unavailable
+       | Ok goals ->
+           let snapshot =
+             {
+               generated_at = Masc_domain.now_iso ();
+               goals;
+               rollup = Goal_store.compute_rollup goals;
+               task_backlog = compute_task_backlog config;
+             }
+           in
+           atomic_update_cache (fun m ->
+               StringMap.add base_path { cached_at = now; snapshot } m);
+           Ok snapshot)
+
+(* ------------------------------------------------------------------------- *)
+(* Per-request lazy ledger projections                                       *)
+(* ------------------------------------------------------------------------- *)
+
+let project_criterion_review records =
+  match records with
+  | Error err ->
+      let detail = Some (Goal_criterion_review.error_to_string err) in
+      fun _goal ->
+        {
+          state = Cr_unavailable;
+          request_id = None;
+          criterion_revision = None;
+          reason = None;
+          detail;
+        }
+  | Ok rows ->
+      let lookup = Goal_criterion_review.current_lookup rows in
+      fun (goal : Goal_store.goal) ->
+        (match lookup goal with
+         | None ->
+             {
+               state = Cr_unchecked;
+               request_id = None;
+               criterion_revision = None;
+               reason = None;
+               detail = None;
+             }
+         | Some record ->
+             let (Goal_store.Criterion { revision; _ }) = record.criterion in
+             let state, reason, detail =
+               match record.phase with
+               | Goal_criterion_review.Pending detail ->
+                   (Cr_pending, None, detail)
+               | Goal_criterion_review.Dispatching _ ->
+                   (Cr_dispatching, None, None)
+               | Goal_criterion_review.Execution_unknown { detail; _ } ->
+                   (Cr_execution_unknown, None, Some detail)
+               | Goal_criterion_review.Judged _ ->
+                   (Cr_judgment_pending, None, None)
+               | Goal_criterion_review.Deferred receipt ->
+                   (Cr_deferred, None, receipt.result.fallback_reason)
+               | Goal_criterion_review.Superseded _ ->
+                   (Cr_superseded, None, None)
+               | Goal_criterion_review.Reviewed receipt ->
+                   (match receipt.result.verdict with
+                    | Some (Task.Anti_rationalization.Approve r) ->
+                        (Cr_viable, Some r, Some r)
+                    | Some (Task.Anti_rationalization.Reject r) ->
+                        (Cr_needs_revision, Some r, Some r)
+                    | None ->
+                        (Cr_deferred, None, receipt.result.fallback_reason))
+             in
+             {
+               state;
+               request_id = Some record.request_id;
+               criterion_revision = Some revision;
+               reason;
+               detail;
+             })
+
+let project_verification config =
+  match Goal_verification.load_records_by_goal_id_authoritative config with
+  | Error detail -> fun _goal -> Error detail
+  | Ok by_id ->
+      fun (goal : Goal_store.goal) ->
+        let record =
+          match Goal_store.Goal_id_map.find_opt goal.id by_id with
+          | Some r -> r
+          | None -> Goal_verification.default_record ~goal_id:goal.id
+        in
+        Ok { goal; record }
+
+let make_live_ctx ~config ?caller () =
+  Live
+    {
+      workspace_config = config;
+      caller;
+      criterion_review_lookup =
+        lazy (project_criterion_review (Goal_criterion_review.load config));
+      verification_lookup = lazy (project_verification config);
+    }
+
+let ordered_seconds start finish =
+  match start, finish with
+  | Some first, Some last when first <= last -> Some (last -. first)
+  | _ -> None
+
+let timing_for_proven ~(goal : Goal_store.goal)
+    (verdict : Goal_verification.verdict) =
+  match goal.phase, verdict.outcome with
+  | Goal_phase.Awaiting_confirmation, Goal_verification.Proven ->
+      let created = Masc_domain.parse_iso8601_opt goal.created_at in
+      let proven = Masc_domain.parse_iso8601_opt verdict.recorded_at in
+      let proven_at =
+        match created, proven with
+        | Some first, Some proof when proof < first -> None
+        | _, Some _ -> Some verdict.recorded_at
+        | _, None -> None
       in
-      loop items
+      Some
+        {
+          stage = Cs_awaiting_operator;
+          creation_to_proof_seconds = ordered_seconds created proven;
+          proof_to_confirmation_seconds = None;
+          proven_at;
+        }
+  | _ -> None
 
-let task_status_info_of_task (task : Masc_domain.task) =
-  let status = Masc_domain.task_status_to_string task.task_status in
-  match task.task_status with
-  | Masc_domain.Todo ->
-      {
-        status;
-        assignee = None;
-        claimed_at = None;
-        started_at = None;
-        completed_at = None;
-        notes = None;
-        cancelled_by = None;
-        cancelled_at = None;
-        reason = None;
+let timing_for_confirmed ~(goal : Goal_store.goal)
+    (verdict : Goal_verification.verdict)
+    (confirmation : Goal_verification.confirmation) =
+  match goal.phase, verdict.outcome with
+  | Goal_phase.Completed, Goal_verification.Proven ->
+      let times =
+        Goal_verification.confirmed_intervals ~goal verdict confirmation
+      in
+      Some
+        {
+          stage = Cs_confirmed;
+          creation_to_proof_seconds = times.creation_to_proof_seconds;
+          proof_to_confirmation_seconds = times.proof_to_confirmation_seconds;
+          proven_at = None;
+        }
+  | _ -> None
+
+let authorize (ctx : ctx) (perm : Masc_domain.permission) =
+  match ctx with
+  | Introspection_only -> Error "introspection-only context"
+  | Live live ->
+      (match live.caller with
+       | None -> Ok live
+       | Some caller ->
+           (match Auth_gate.holds caller perm with
+            | Ok _ -> Ok live
+            | Error reason -> Error (Auth_gate.reason_to_string reason)))
+
+let require_live = function
+  | Introspection_only -> failwith "unreachable in introspection context"
+  | Live live -> live
+
+(* ------------------------------------------------------------------------- *)
+(* GraphQL schema types (all add_type registrations happen once at top level)*)
+(* ------------------------------------------------------------------------- *)
+
+let node_typ : (ctx, [ `Node ]) Schema.abstract_typ =
+  Schema.interface "Node" ~fields:(fun _ ->
+      [ Schema.abstract_field "id"
+          ~typ:(Schema.non_null Schema.guid)
+          ~args:Arg.[]
+      ])
+
+let goal_phase_kind_typ =
+  Schema.enum "GoalPhaseKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (goal_phase_kind_name v) ~value:v)
+         Goal_phase.Kind.all)
+
+let goal_resumable_phase_typ =
+  Schema.enum "GoalResumablePhase"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (resumable_phase_name v) ~value:v)
+         all_resumable_phases)
+
+let goal_phase_typ =
+  Schema.obj "GoalPhase"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null goal_phase_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Goal_phase.t) -> Goal_phase.kind p)
+      ; Schema.field "resumePhase"
+          ~typ:goal_resumable_phase_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Goal_phase.t) ->
+            match p with
+            | Goal_phase.Paused r | Goal_phase.Blocked r -> Some r
+            | Goal_phase.Executing | Goal_phase.Verifying
+            | Goal_phase.Awaiting_confirmation | Goal_phase.Completed
+            | Goal_phase.Dropped ->
+                None)
+      ]
+
+let goal_measure_direction_typ =
+  Schema.enum "GoalMeasureDirection"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (measure_direction_name v) ~value:v)
+         all_measure_directions)
+
+let goal_count_measure_typ =
+  Schema.obj "GoalCountMeasure"
+    ~fields:
+      [ Schema.field "noun"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (noun, _total) -> noun)
+      ; Schema.field "total"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_noun, total) -> total)
+      ]
+
+let goal_quantity_measure_typ =
+  Schema.obj "GoalQuantityMeasure"
+    ~fields:
+      [ Schema.field "unit"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (unit_, _dir, _target) -> unit_)
+      ; Schema.field "direction"
+          ~typ:(Schema.non_null goal_measure_direction_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_unit, dir, _target) -> dir)
+      ; Schema.field "target"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_unit, _dir, target) -> target)
+      ]
+
+let goal_done_when_measure_typ =
+  Schema.obj "GoalDoneWhenMeasure"
+    ~fields:
+      [ Schema.field "condition"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ condition -> condition)
+      ]
+
+let goal_measure_typ : (ctx, [ `GoalMeasure ]) Schema.abstract_typ =
+  Schema.union "GoalMeasure"
+
+let measure_as_count = Schema.add_type goal_measure_typ goal_count_measure_typ
+
+let measure_as_quantity =
+  Schema.add_type goal_measure_typ goal_quantity_measure_typ
+
+let measure_as_done_when =
+  Schema.add_type goal_measure_typ goal_done_when_measure_typ
+
+let wrap_goal_measure (m : Goal_measure.t) =
+  match m with
+  | Goal_measure.Count { noun; total } ->
+      measure_as_count ((noun :> string), (total :> int))
+  | Goal_measure.Quantity { unit; direction; target } ->
+      measure_as_quantity ((unit :> string), direction, (target :> float))
+  | Goal_measure.Done_when { condition } ->
+      measure_as_done_when (condition :> string)
+
+let goal_criterion_typ =
+  Schema.obj "GoalCriterion"
+    ~fields:
+      [ Schema.field "revision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (Goal_store.Criterion { revision; _ }) -> revision)
+      ; Schema.field "title"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (Goal_store.Criterion { title; _ }) -> title)
+      ; Schema.field "measure"
+          ~typ:(Schema.non_null goal_measure_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (Goal_store.Criterion { measure; _ }) ->
+            wrap_goal_measure measure)
+      ; Schema.field "procedure"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (Goal_store.Criterion { procedure; _ }) -> procedure)
+      ]
+
+let goal_criterion_review_state_typ =
+  Schema.enum "GoalCriterionReviewState"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (criterion_review_state_name v) ~value:v)
+         all_of_criterion_review_state)
+
+let goal_criterion_review_typ =
+  Schema.obj "GoalCriterionReview"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null goal_criterion_review_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_view) -> r.state)
+      ; Schema.field "requestId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_view) -> r.request_id)
+      ; Schema.field "criterionRevision"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_view) -> r.criterion_revision)
+      ; Schema.field "reason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_view) -> r.reason)
+      ; Schema.field "detail"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_view) -> r.detail)
+      ]
+
+let completion_authority_kind_typ =
+  Schema.enum "CompletionAuthorityKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (authority_kind_name v) ~value:v)
+         all_of_authority_kind)
+
+let goal_proof_verdict_typ =
+  Schema.obj "GoalProofVerdict"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Goal_verification.verdict) -> v.request_id)
+      ; Schema.field "criterion"
+          ~typ:(Schema.non_null goal_criterion_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Goal_verification.verdict) -> v.criterion)
+      ; Schema.field "verificationRunId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Goal_verification.verdict) ->
+            v.verification_run_id)
+      ; Schema.field "authorityKind"
+          ~typ:(Schema.non_null completion_authority_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Goal_verification.verdict) ->
+            match v.authority with
+            | Masc_domain.System_llm_agent _ -> Ak_system_llm_agent
+            | Masc_domain.Human_operator _ -> Ak_human_operator)
+      ; Schema.field "actor"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Goal_verification.verdict) ->
+            match v.authority with
+            | Masc_domain.System_llm_agent { agent_run_id } -> agent_run_id
+            | Masc_domain.Human_operator { operator_id } -> operator_id)
+      ; Schema.field "evidence"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Goal_verification.verdict) -> v.evidence)
+      ; Schema.field "recordedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Goal_verification.verdict) -> v.recorded_at)
+      ]
+
+let goal_confirmation_stage_typ =
+  Schema.enum "GoalConfirmationStage"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (confirmation_stage_name v) ~value:v)
+         all_of_confirmation_stage)
+
+let goal_confirmation_timing_typ =
+  Schema.obj "GoalConfirmationTiming"
+    ~fields:
+      [ Schema.field "stage"
+          ~typ:(Schema.non_null goal_confirmation_stage_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : confirmation_timing_view) -> t.stage)
+      ; Schema.field "creationToProofSeconds"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : confirmation_timing_view) ->
+            t.creation_to_proof_seconds)
+      ; Schema.field "proofToConfirmationSeconds"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : confirmation_timing_view) ->
+            t.proof_to_confirmation_seconds)
+      ; Schema.field "provenAt"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : confirmation_timing_view) -> t.proven_at)
+      ]
+
+let goal_completion_idle_typ =
+  Schema.obj "GoalCompletionIdle"
+    ~fields:
+      [ Schema.field "idle"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let goal_proof_pending_typ =
+  Schema.obj "GoalProofPending"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : proof_pending_view) -> p.request_id)
+      ; Schema.field "requestedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : proof_pending_view) -> p.requested_at)
+      ; Schema.field "criterion"
+          ~typ:(Schema.non_null goal_criterion_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : proof_pending_view) -> p.criterion)
+      ]
+
+let goal_proof_proven_typ =
+  Schema.obj "GoalProofProven"
+    ~fields:
+      [ Schema.field "verdict"
+          ~typ:(Schema.non_null goal_proof_verdict_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : proof_proven_view) -> p.verdict)
+      ; Schema.field "timing"
+          ~typ:goal_confirmation_timing_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : proof_proven_view) -> p.timing)
+      ]
+
+let goal_proof_refuted_typ =
+  Schema.obj "GoalProofRefuted"
+    ~fields:
+      [ Schema.field "verdict"
+          ~typ:(Schema.non_null goal_proof_verdict_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : proof_refuted_view) -> p.verdict)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : proof_refuted_view) -> p.reason)
+      ]
+
+let goal_human_confirmed_typ =
+  Schema.obj "GoalHumanConfirmed"
+    ~fields:
+      [ Schema.field "verdict"
+          ~typ:(Schema.non_null goal_proof_verdict_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : human_confirmed_view) -> p.verdict)
+      ; Schema.field "operatorId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : human_confirmed_view) -> p.operator_id)
+      ; Schema.field "confirmedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : human_confirmed_view) -> p.confirmed_at)
+      ; Schema.field "timing"
+          ~typ:goal_confirmation_timing_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : human_confirmed_view) -> p.timing)
+      ]
+
+let goal_historical_completion_typ :
+    (ctx, [ `GoalHistoricalCompletion ]) Schema.abstract_typ =
+  Schema.union "GoalHistoricalCompletion"
+
+let hist_as_pending =
+  Schema.add_type goal_historical_completion_typ goal_proof_pending_typ
+
+let hist_as_proven =
+  Schema.add_type goal_historical_completion_typ goal_proof_proven_typ
+
+let hist_as_refuted =
+  Schema.add_type goal_historical_completion_typ goal_proof_refuted_typ
+
+let hist_as_confirmed =
+  Schema.add_type goal_historical_completion_typ goal_human_confirmed_typ
+
+let wrap_historical_completion = function
+  | Goal_verification.Completion_idle -> None
+  | Goal_verification.Proof_pending { requested_at; request_id; criterion } ->
+      Some (hist_as_pending { request_id; requested_at; criterion })
+  | Goal_verification.Proof_proven verdict ->
+      Some (hist_as_proven { verdict; timing = None })
+  | Goal_verification.Proof_refuted verdict ->
+      let reason =
+        match verdict.outcome with
+        | Goal_verification.Refuted { reason } -> reason
+        | Goal_verification.Proven -> ""
+      in
+      Some (hist_as_refuted { verdict; reason })
+  | Goal_verification.Human_confirmed (verdict, confirmation) ->
+      Some
+        (hist_as_confirmed
+           {
+             verdict;
+             operator_id = confirmation.operator_id;
+             confirmed_at = confirmation.confirmed_at;
+             timing = None;
+           })
+
+let goal_stale_criterion_typ =
+  Schema.obj "GoalStaleCriterion"
+    ~fields:
+      [ Schema.field "historicalCompletion"
+          ~typ:goal_historical_completion_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Goal_verification.completion_state) ->
+            wrap_historical_completion c)
+      ]
+
+let goal_completion_state_typ :
+    (ctx, [ `GoalCompletionState ]) Schema.abstract_typ =
+  Schema.union "GoalCompletionState"
+
+let comp_as_idle =
+  Schema.add_type goal_completion_state_typ goal_completion_idle_typ
+
+let comp_as_pending =
+  Schema.add_type goal_completion_state_typ goal_proof_pending_typ
+
+let comp_as_proven =
+  Schema.add_type goal_completion_state_typ goal_proof_proven_typ
+
+let comp_as_refuted =
+  Schema.add_type goal_completion_state_typ goal_proof_refuted_typ
+
+let comp_as_confirmed =
+  Schema.add_type goal_completion_state_typ goal_human_confirmed_typ
+
+let comp_as_stale =
+  Schema.add_type goal_completion_state_typ goal_stale_criterion_typ
+
+let wrap_completion_state ~(goal : Goal_store.goal)
+    (record : Goal_verification.record) =
+  match Goal_verification.relation_for_goal ~goal record with
+  | Goal_verification.Stale_criterion -> comp_as_stale record.completion
+  | Goal_verification.Current ->
+      (match record.completion with
+       | Goal_verification.Completion_idle -> comp_as_idle ()
+       | Goal_verification.Proof_pending { requested_at; request_id; criterion } ->
+           comp_as_pending { request_id; requested_at; criterion }
+       | Goal_verification.Proof_proven verdict ->
+           comp_as_proven { verdict; timing = timing_for_proven ~goal verdict }
+       | Goal_verification.Proof_refuted verdict ->
+           let reason =
+             match verdict.outcome with
+             | Goal_verification.Refuted { reason } -> reason
+             | Goal_verification.Proven -> ""
+           in
+           comp_as_refuted { verdict; reason }
+       | Goal_verification.Human_confirmed (verdict, confirmation) ->
+           comp_as_confirmed
+             {
+               verdict;
+               operator_id = confirmation.operator_id;
+               confirmed_at = confirmation.confirmed_at;
+               timing = timing_for_confirmed ~goal verdict confirmation;
+             })
+
+let goal_verification_record_typ =
+  Schema.obj "GoalVerificationRecord"
+    ~fields:
+      [ Schema.field "goalId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : verification_record_view) -> v.record.goal_id)
+      ; Schema.field "updatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : verification_record_view) -> v.record.updated_at)
+      ; Schema.field "completion"
+          ~typ:(Schema.non_null goal_completion_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : verification_record_view) ->
+            wrap_completion_state ~goal:v.goal v.record)
+      ; Schema.field "submittedEvidenceCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : verification_record_view) ->
+            List.length v.record.submitted_evidence)
+      ]
+
+let goal_verification_ledger_error_typ =
+  Schema.obj "GoalVerificationLedgerError"
+    ~fields:
+      [ Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ detail -> detail)
+      ]
+
+let goal_verification_result_typ :
+    (ctx, [ `GoalVerificationResult ]) Schema.abstract_typ =
+  Schema.union "GoalVerificationResult"
+
+let verif_as_record =
+  Schema.add_type goal_verification_result_typ goal_verification_record_typ
+
+let verif_as_error =
+  Schema.add_type goal_verification_result_typ
+    goal_verification_ledger_error_typ
+
+let goal_typ =
+  Schema.obj "Goal"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.guid)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) ->
+            encode_global_id ~type_name:"Goal" g.id)
+      ; Schema.field "goalId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.id)
+      ; Schema.field "criterionRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.criterion_revision)
+      ; Schema.field "title"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.title)
+      ; Schema.field "measure"
+          ~typ:(Schema.non_null goal_measure_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> wrap_goal_measure g.measure)
+      ; Schema.field "procedure"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.procedure)
+      ; Schema.field "dueDate"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.due_date)
+      ; Schema.field "priority"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.priority)
+      ; Schema.field "phase"
+          ~typ:(Schema.non_null goal_phase_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.phase)
+      ; Schema.field "lastReviewNote"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.last_review_note)
+      ; Schema.field "lastReviewAt"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.last_review_at)
+      ; Schema.field "createdAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.created_at)
+      ; Schema.field "updatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Goal_store.goal) -> g.updated_at)
+      ; Schema.field "criterionReview"
+          ~typ:(Schema.non_null goal_criterion_review_typ)
+          ~args:Arg.[]
+          ~resolve:(fun info (g : Goal_store.goal) ->
+            let live = require_live info.ctx in
+            (Lazy.force live.criterion_review_lookup) g)
+      ; Schema.field "verification"
+          ~typ:(Schema.non_null goal_verification_result_typ)
+          ~args:Arg.[]
+          ~resolve:(fun info (g : Goal_store.goal) ->
+            let live = require_live info.ctx in
+            match (Lazy.force live.verification_lookup) g with
+            | Ok view -> verif_as_record view
+            | Error detail -> verif_as_error detail)
+      ]
+
+let goal_as_node = Schema.add_type node_typ goal_typ
+
+let goal_rollup_typ =
+  Schema.obj "GoalRollup"
+    ~fields:
+      [ Schema.field "activeCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_store.rollup) -> r.active_count)
+      ; Schema.field "verifyingCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_store.rollup) -> r.verifying_count)
+      ; Schema.field "awaitingConfirmationCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_store.rollup) ->
+            r.awaiting_confirmation_count)
+      ; Schema.field "doneCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_store.rollup) -> r.done_count)
+      ; Schema.field "droppedCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_store.rollup) -> r.dropped_count)
+      ; Schema.field "pausedCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_store.rollup) -> r.paused_count)
+      ; Schema.field "blockedCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Goal_store.rollup) -> r.blocked_count)
+      ]
+
+let task_backlog_counts_typ =
+  Schema.obj "TaskBacklogCounts"
+    ~fields:
+      [ Schema.field "todo"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : task_backlog_counts) -> t.todo)
+      ; Schema.field "claimed"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : task_backlog_counts) -> t.claimed)
+      ; Schema.field "inProgress"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : task_backlog_counts) -> t.in_progress)
+      ; Schema.field "awaitingVerification"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : task_backlog_counts) -> t.awaiting_verification)
+      ; Schema.field "done"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : task_backlog_counts) -> t.done_count)
+      ; Schema.field "cancelled"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : task_backlog_counts) -> t.cancelled)
+      ]
+
+let goal_unavailable_reason_kind_typ =
+  Schema.enum "GoalUnavailableReasonKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (unavailable_reason_kind_name v) ~value:v)
+         all_of_unavailable_reason_kind)
+
+let goal_mirror_status_kind_typ =
+  Schema.enum "GoalMirrorStatusKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (mirror_status_kind_name v) ~value:v)
+         all_of_mirror_status_kind)
+
+let goal_reset_step_kind_typ =
+  Schema.enum "GoalResetStepKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (reset_step_kind_name v) ~value:v)
+         all_of_reset_step_kind)
+
+let goal_mirror_summary_typ =
+  Schema.obj "GoalMirrorSummary"
+    ~fields:
+      [ Schema.field "status"
+          ~typ:(Schema.non_null goal_mirror_status_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Goal_store.mirror_status) ->
+            mirror_status_kind_of m)
+      ; Schema.field "goalCount"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Goal_store.mirror_status) ->
+            match m with
+            | Goal_store.Mirror_decodes { goal_count; _ } -> Some goal_count
+            | Goal_store.Mirror_absent | Goal_store.Mirror_unreadable _
+            | Goal_store.Mirror_nonregular _ | Goal_store.Mirror_rejected _ ->
+                None)
+      ]
+
+let goal_store_unavailable_typ =
+  Schema.obj "GoalStoreUnavailable"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null goal_unavailable_reason_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Goal_store.unavailable) ->
+            unavailable_reason_kind_of u.reason)
+      ; Schema.field "field"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Goal_store.unavailable) ->
+            match u.reason with
+            | Goal_store.Schema_rejected { field; _ } -> Some field
+            | Goal_store.Missing_after_init | Goal_store.Unreadable _
+            | Goal_store.Nonregular _ | Goal_store.Not_json _ ->
+                None)
+      ; Schema.field "file"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Goal_store.unavailable) -> u.file)
+      ; Schema.field "mirror"
+          ~typ:(Schema.non_null goal_mirror_summary_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Goal_store.unavailable) -> u.mirror)
+      ; Schema.field "resetStep"
+          ~typ:(Schema.non_null goal_reset_step_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Goal_store.unavailable) ->
+            reset_step_kind_of u.reset_step)
+      ]
+
+let planning_snapshot_typ =
+  Schema.obj "PlanningSnapshot"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : planning_snapshot) -> s.generated_at)
+      ; Schema.field "goals"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null goal_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : planning_snapshot) -> s.goals)
+      ; Schema.field "rollup"
+          ~typ:(Schema.non_null goal_rollup_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : planning_snapshot) -> s.rollup)
+      ; Schema.field "taskBacklog"
+          ~typ:(Schema.non_null task_backlog_counts_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : planning_snapshot) -> s.task_backlog)
+      ]
+
+let planning_result_typ : (ctx, [ `PlanningResult ]) Schema.abstract_typ =
+  Schema.union "PlanningResult"
+
+let planning_as_snapshot =
+  Schema.add_type planning_result_typ planning_snapshot_typ
+
+let planning_as_unavailable =
+  Schema.add_type planning_result_typ goal_store_unavailable_typ
+
+let schema : ctx Schema.schema =
+  Schema.schema ~query_name:"Query"
+    [ Schema.io_field "node"
+        ~typ:node_typ
+        ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]
+        ~resolve:(fun info () raw_id ->
+          match authorize info.ctx Masc_domain.CanReadState with
+          | Error msg -> Error msg
+          | Ok live ->
+              (match decode_global_id raw_id with
+               | Some ("Goal", goal_id) ->
+                   (match authorize info.ctx Masc_domain.CanReadState with
+                    | Error msg -> Error msg
+                    | Ok _ ->
+                        (match
+                           Goal_store.find_goal live.workspace_config ~goal_id
+                         with
+                         | Goal_store.Goal_found goal ->
+                             Ok (Some (goal_as_node goal))
+                         | Goal_store.Goal_absent -> Ok None
+                         | Goal_store.Store_unavailable unavailable ->
+                             Error
+                               (Goal_store.unavailable_to_string unavailable)))
+               | Some _ | None -> Ok None))
+    ; Schema.io_field "planning"
+        ~typ:(Schema.non_null planning_result_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize info.ctx Masc_domain.CanReadState with
+          | Error msg -> Error msg
+          | Ok live ->
+              (match load_planning_cached live.workspace_config with
+               | Ok snapshot -> Ok (planning_as_snapshot snapshot)
+               | Error unavailable -> Ok (planning_as_unavailable unavailable)))
+    ]
+
+(* ------------------------------------------------------------------------- *)
+(* Introspection-driven schema index, SDL printer, and upfront validator     *)
+(* ------------------------------------------------------------------------- *)
+
+type type_ref =
+  | Ref_named of string
+  | Ref_list of type_ref
+  | Ref_non_null of type_ref
+
+type arg_meta = {
+  arg_name : string;
+  arg_type : type_ref;
+  arg_default : string option;
+}
+
+type field_meta = {
+  field_name : string;
+  field_args : arg_meta list;
+  field_type : type_ref;
+}
+
+type type_kind =
+  | Kind_scalar
+  | Kind_object
+  | Kind_interface
+  | Kind_union
+  | Kind_enum
+  | Kind_input_object
+
+type type_meta = {
+  type_name : string;
+  type_kind : type_kind;
+  type_fields : field_meta list;
+  type_interfaces : string list;
+  type_possible : string list;
+  type_enum_values : string list;
+  type_input_fields : arg_meta list;
+}
+
+let builtin_scalars =
+  StringSet.of_list [ "Boolean"; "Float"; "ID"; "Int"; "String" ]
+
+let introspection_query =
+  {|
+    {
+      __schema {
+        types {
+          kind
+          name
+          fields {
+            name
+            args {
+              name
+              defaultValue
+              type {
+                kind
+                name
+                ofType {
+                  kind
+                  name
+                  ofType {
+                    kind
+                    name
+                    ofType {
+                      kind
+                      name
+                      ofType {
+                        kind
+                        name
+                        ofType {
+                          kind
+                          name
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            type {
+              kind
+              name
+              ofType {
+                kind
+                name
+                ofType {
+                  kind
+                  name
+                  ofType {
+                    kind
+                    name
+                    ofType {
+                      kind
+                      name
+                      ofType {
+                        kind
+                        name
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          interfaces {
+            name
+          }
+          possibleTypes {
+            name
+          }
+          enumValues {
+            name
+          }
+          inputFields {
+            name
+            defaultValue
+            type {
+              kind
+              name
+              ofType {
+                kind
+                name
+                ofType {
+                  kind
+                  name
+                  ofType {
+                    kind
+                    name
+                    ofType {
+                      kind
+                      name
+                      ofType {
+                        kind
+                        name
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
-  | Masc_domain.Claimed { assignee; claimed_at } ->
-      {
-        status;
-        assignee = Some assignee;
-        claimed_at = Some claimed_at;
-        started_at = None;
-        completed_at = None;
-        notes = None;
-        cancelled_by = None;
-        cancelled_at = None;
-        reason = None;
-      }
-  | Masc_domain.InProgress { assignee; started_at } ->
-      {
-        status;
-        assignee = Some assignee;
-        claimed_at = None;
-        started_at = Some started_at;
-        completed_at = None;
-        notes = None;
-        cancelled_by = None;
-        cancelled_at = None;
-        reason = None;
-      }
-  | Masc_domain.Done { assignee; completed_at; notes } ->
-      {
-        status;
-        assignee = Some assignee;
-        claimed_at = None;
-        started_at = None;
-        completed_at = Some completed_at;
-        notes;
-        cancelled_by = None;
-        cancelled_at = None;
-        reason = None;
-      }
-  | Masc_domain.Cancelled { cancelled_by; cancelled_at; reason } ->
-      {
-        status;
-        assignee = None;
-        claimed_at = None;
-        started_at = None;
-        completed_at = None;
-        notes = None;
-        cancelled_by = Some cancelled_by;
-        cancelled_at = Some cancelled_at;
-        reason;
-      }
-  | Masc_domain.AwaitingVerification { assignee; started_at; _ } ->
-      {
-        status;
-        assignee = Some assignee;
-        claimed_at = None;
-        started_at = Some started_at;
-        completed_at = None;
-        notes = None;
-        cancelled_by = None;
-        cancelled_at = None;
-        reason = None;
-      }
+    }
+  |}
 
-let page_info_typ =
-  Schema.obj "PageInfo"
-    ~fields:[
-      Schema.field "hasNextPage"
-        ~typ:(Schema.non_null Schema.bool)
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.has_next_page);
-      Schema.field "endCursor"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.end_cursor);
-    ]
+let basic_member key = function
+  | `Assoc fields -> List.assoc_opt key fields
+  | _ -> None
 
-let task_status_typ =
-  Schema.obj "TaskStatus"
-    ~fields:[
-      Schema.field "status"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.status);
-      Schema.field "assignee"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.assignee);
-      Schema.field "claimedAt"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.claimed_at);
-      Schema.field "startedAt"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.started_at);
-      Schema.field "completedAt"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.completed_at);
-      Schema.field "notes"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.notes);
-      Schema.field "cancelledBy"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.cancelled_by);
-      Schema.field "cancelledAt"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.cancelled_at);
-      Schema.field "reason"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ info -> info.reason);
-    ]
+let basic_string key json =
+  match basic_member key json with
+  | Some (`String s) -> Some s
+  | _ -> None
 
-let task_typ =
-  Schema.obj "Task"
-    ~fields:[
-      Schema.field "id"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (task : Masc_domain.task) -> encode_cursor ~kind:"task" task.id);
-      Schema.field "title"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (task : Masc_domain.task) -> task.title);
-      Schema.field "description"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (task : Masc_domain.task) -> task.description);
-      Schema.field "priority"
-        ~typ:(Schema.non_null Schema.int)
-        ~args:Arg.[]
-        ~resolve:(fun _ (task : Masc_domain.task) -> task.priority);
-      Schema.field "files"
-        ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-        ~args:Arg.[]
-        ~resolve:(fun _ (task : Masc_domain.task) -> task.files);
-      Schema.field "createdAt"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (task : Masc_domain.task) -> task.created_at);
-      Schema.field "status"
-        ~typ:(Schema.non_null task_status_typ)
-        ~args:Arg.[]
-        ~resolve:(fun _ (task : Masc_domain.task) -> task_status_info_of_task task);
-    ]
+let basic_list key json =
+  match basic_member key json with
+  | Some (`List items) -> items
+  | _ -> []
 
-let agent_meta_typ =
-  Schema.obj "AgentMeta"
-    ~fields:[
-      Schema.field "sessionId"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (meta : Masc_domain.agent_meta) -> meta.session_id);
-      Schema.field "agentType"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (meta : Masc_domain.agent_meta) -> meta.agent_type);
-      Schema.field "pid"
-        ~typ:Schema.int
-        ~args:Arg.[]
-        ~resolve:(fun _ (meta : Masc_domain.agent_meta) -> meta.pid);
-      Schema.field "hostname"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ (meta : Masc_domain.agent_meta) -> meta.hostname);
-      Schema.field "tty"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ (meta : Masc_domain.agent_meta) -> meta.tty);
-      Schema.field "parentTask"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ (meta : Masc_domain.agent_meta) -> meta.parent_task);
-    ]
+let rec parse_type_ref json =
+  match basic_string "kind" json with
+  | Some "NON_NULL" ->
+      (match basic_member "ofType" json with
+       | Some inner -> Ref_non_null (parse_type_ref inner)
+       | None -> failwith "introspection NON_NULL missing ofType")
+  | Some "LIST" ->
+      (match basic_member "ofType" json with
+       | Some inner -> Ref_list (parse_type_ref inner)
+       | None -> failwith "introspection LIST missing ofType")
+  | Some _ ->
+      (match basic_string "name" json with
+       | Some name -> Ref_named name
+       | None -> failwith "introspection named type missing name")
+  | None -> failwith "introspection type missing kind"
 
-let agent_typ =
-  Schema.obj "Agent"
-    ~fields:[
-      Schema.field "id"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (agent : Masc_domain.agent) -> encode_cursor ~kind:"agent" agent.name);
-      Schema.field "name"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (agent : Masc_domain.agent) -> agent.name);
-      Schema.field "agentType"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (agent : Masc_domain.agent) -> agent.agent_type);
-      Schema.field "status"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (agent : Masc_domain.agent) -> Masc_domain.agent_status_to_string agent.status);
-      Schema.field "capabilities"
-        ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-        ~args:Arg.[]
-        ~resolve:(fun _ (agent : Masc_domain.agent) -> agent.capabilities);
-      Schema.field "currentTask"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ (agent : Masc_domain.agent) -> agent.current_task);
-      Schema.field "sessionBoundAt"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (agent : Masc_domain.agent) -> agent.session_bound_at);
-      Schema.field "lastSeen"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (agent : Masc_domain.agent) -> agent.last_seen);
-      Schema.field "meta"
-        ~typ:agent_meta_typ
-        ~args:Arg.[]
-        ~resolve:(fun _ (agent : Masc_domain.agent) -> agent.meta);
-    ]
+let rec named_type_of_ref = function
+  | Ref_named name -> name
+  | Ref_list inner | Ref_non_null inner -> named_type_of_ref inner
 
-let message_typ =
-  Schema.obj "Message"
-    ~fields:[
-      Schema.field "id"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (message : Masc_domain.message) -> encode_cursor ~kind:"message" (string_of_int message.seq));
-      Schema.field "seq"
-        ~typ:(Schema.non_null Schema.int)
-        ~args:Arg.[]
-        ~resolve:(fun _ (message : Masc_domain.message) -> message.seq);
-      Schema.field "requestId"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (message : Masc_domain.message) -> message.request_id);
-      Schema.field "mentionDelivery"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (message : Masc_domain.message) ->
-          Masc_domain.message_mention_delivery_to_string message.mention_delivery);
-      Schema.field "from"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (message : Masc_domain.message) -> message.from_agent);
-      Schema.field "messageType"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (message : Masc_domain.message) -> message.msg_type);
-      Schema.field "content"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (message : Masc_domain.message) -> message.content);
-      Schema.field "mention"
-        ~typ:Schema.string
-        ~args:Arg.[]
-        ~resolve:(fun _ (message : Masc_domain.message) -> message.mention);
-      Schema.field "timestamp"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (message : Masc_domain.message) -> message.timestamp);
-      Schema.field "expiresAt"
-        ~typ:Schema.float
-        ~args:Arg.[]
-        ~resolve:(fun _ (message : Masc_domain.message) -> message.expires_at);
-    ]
+let rec format_type_ref = function
+  | Ref_named name -> name
+  | Ref_list inner -> "[" ^ format_type_ref inner ^ "]"
+  | Ref_non_null inner -> format_type_ref inner ^ "!"
 
-let workspace_state_typ =
-  Schema.obj "WorkspaceState"
-    ~fields:[
-      Schema.field "protocolVersion"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (state : Masc_domain.workspace_state) -> state.protocol_version);
-      Schema.field "project"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (state : Masc_domain.workspace_state) -> state.project);
-      Schema.field "startedAt"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ (state : Masc_domain.workspace_state) -> state.started_at);
-      Schema.field "messageSeq"
-        ~typ:(Schema.non_null Schema.int)
-        ~args:Arg.[]
-        ~resolve:(fun _ (state : Masc_domain.workspace_state) -> state.message_seq);
-      Schema.field "activeAgents"
-        ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-        ~args:Arg.[]
-        ~resolve:(fun _ (state : Masc_domain.workspace_state) -> state.active_agents);
-    ]
+let parse_arg_meta json =
+  let arg_name = Option.value ~default:"" (basic_string "name" json) in
+  let arg_type =
+    match basic_member "type" json with
+    | Some t -> parse_type_ref t
+    | None -> failwith ("introspection arg missing type: " ^ arg_name)
+  in
+  let arg_default = basic_string "defaultValue" json in
+  { arg_name; arg_type; arg_default }
 
-let task_edge_typ =
-  Schema.obj "TaskEdge"
-    ~fields:[
-      Schema.field "node"
-        ~typ:(Schema.non_null task_typ)
-        ~args:Arg.[]
-        ~resolve:(fun _ edge -> edge.node);
-      Schema.field "cursor"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ edge -> edge.cursor);
-    ]
+let parse_field_meta json =
+  let field_name = Option.value ~default:"" (basic_string "name" json) in
+  let field_args = List.map parse_arg_meta (basic_list "args" json) in
+  let field_type =
+    match basic_member "type" json with
+    | Some t -> parse_type_ref t
+    | None -> failwith ("introspection field missing type: " ^ field_name)
+  in
+  { field_name; field_args; field_type }
 
-let agent_edge_typ =
-  Schema.obj "AgentEdge"
-    ~fields:[
-      Schema.field "node"
-        ~typ:(Schema.non_null agent_typ)
-        ~args:Arg.[]
-        ~resolve:(fun _ edge -> edge.node);
-      Schema.field "cursor"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ edge -> edge.cursor);
-    ]
+let parse_type_meta json =
+  match basic_string "name" json, basic_string "kind" json with
+  | Some type_name, Some kind_str ->
+      let type_kind =
+        match kind_str with
+        | "SCALAR" -> Some Kind_scalar
+        | "OBJECT" -> Some Kind_object
+        | "INTERFACE" -> Some Kind_interface
+        | "UNION" -> Some Kind_union
+        | "ENUM" -> Some Kind_enum
+        | "INPUT_OBJECT" -> Some Kind_input_object
+        | _ -> None
+      in
+      Option.map
+        (fun type_kind ->
+          let sorted_names key =
+            basic_list key json
+            |> List.filter_map (basic_string "name")
+            |> List.sort_uniq String.compare
+          in
+          {
+            type_name;
+            type_kind;
+            type_fields = List.map parse_field_meta (basic_list "fields" json);
+            type_interfaces = sorted_names "interfaces";
+            type_possible = sorted_names "possibleTypes";
+            type_enum_values =
+              basic_list "enumValues" json
+              |> List.filter_map (basic_string "name");
+            type_input_fields =
+              List.map parse_arg_meta (basic_list "inputFields" json);
+          })
+        type_kind
+  | _ -> None
 
-let message_edge_typ =
-  Schema.obj "MessageEdge"
-    ~fields:[
-      Schema.field "node"
-        ~typ:(Schema.non_null message_typ)
-        ~args:Arg.[]
-        ~resolve:(fun _ edge -> edge.node);
-      Schema.field "cursor"
-        ~typ:(Schema.non_null Schema.string)
-        ~args:Arg.[]
-        ~resolve:(fun _ edge -> edge.cursor);
-    ]
+let schema_index : type_meta StringMap.t Lazy.t =
+  lazy
+    (match Graphql_parser.parse introspection_query with
+     | Error err -> failwith ("internal introspection parse failed: " ^ err)
+     | Ok doc ->
+         (match Schema.execute schema Introspection_only doc with
+          | Ok (`Response json) ->
+              let types_json =
+                match basic_member "data" json with
+                | Some data ->
+                    (match basic_member "__schema" data with
+                     | Some s -> basic_list "types" s
+                     | None -> [])
+                | None -> []
+              in
+              List.fold_left
+                (fun acc item ->
+                  match parse_type_meta item with
+                  | Some meta -> StringMap.add meta.type_name meta acc
+                  | None -> acc)
+                StringMap.empty types_json
+          | Ok (`Stream _) -> failwith "internal introspection returned stream"
+          | Error err ->
+              failwith
+                ("internal introspection failed: "
+                 ^ Yojson.Basic.to_string err)))
 
-let task_connection_typ =
-  Schema.obj "TaskConnection"
-    ~fields:[
-      Schema.field "edges"
-        ~typ:(Schema.non_null (Schema.list (Schema.non_null task_edge_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun _ conn -> conn.edges);
-      Schema.field "pageInfo"
-        ~typ:(Schema.non_null page_info_typ)
-        ~args:Arg.[]
-        ~resolve:(fun _ conn -> conn.page_info);
-      Schema.field "totalCount"
-        ~typ:(Schema.non_null Schema.int)
-        ~args:Arg.[]
-        ~resolve:(fun _ conn -> conn.total_count);
-    ]
+let format_arg (a : arg_meta) =
+  let base = a.arg_name ^ ": " ^ format_type_ref a.arg_type in
+  match a.arg_default with
+  | None -> base
+  | Some default -> base ^ " = " ^ default
 
-let agent_connection_typ =
-  Schema.obj "AgentConnection"
-    ~fields:[
-      Schema.field "edges"
-        ~typ:(Schema.non_null (Schema.list (Schema.non_null agent_edge_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun _ conn -> conn.edges);
-      Schema.field "pageInfo"
-        ~typ:(Schema.non_null page_info_typ)
-        ~args:Arg.[]
-        ~resolve:(fun _ conn -> conn.page_info);
-      Schema.field "totalCount"
-        ~typ:(Schema.non_null Schema.int)
-        ~args:Arg.[]
-        ~resolve:(fun _ conn -> conn.total_count);
-    ]
+let format_field (f : field_meta) =
+  let args =
+    match f.field_args with
+    | [] -> ""
+    | list -> "(" ^ String.concat ", " (List.map format_arg list) ^ ")"
+  in
+  "  " ^ f.field_name ^ args ^ ": " ^ format_type_ref f.field_type
 
-let message_connection_typ =
-  Schema.obj "MessageConnection"
-    ~fields:[
-      Schema.field "edges"
-        ~typ:(Schema.non_null (Schema.list (Schema.non_null message_edge_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun _ conn -> conn.edges);
-      Schema.field "pageInfo"
-        ~typ:(Schema.non_null page_info_typ)
-        ~args:Arg.[]
-        ~resolve:(fun _ conn -> conn.page_info);
-      Schema.field "totalCount"
-        ~typ:(Schema.non_null Schema.int)
-        ~args:Arg.[]
-        ~resolve:(fun _ conn -> conn.total_count);
-    ]
+let format_type_sdl (t : type_meta) =
+  match t.type_kind with
+  | Kind_scalar -> "scalar " ^ t.type_name
+  | Kind_enum ->
+      let body =
+        t.type_enum_values
+        |> List.map (fun v -> "  " ^ v)
+        |> String.concat "\n"
+      in
+      Printf.sprintf "enum %s {\n%s\n}" t.type_name body
+  | Kind_union ->
+      Printf.sprintf "union %s = %s" t.type_name
+        (String.concat " | " t.type_possible)
+  | Kind_interface ->
+      let body =
+        t.type_fields |> List.map format_field |> String.concat "\n"
+      in
+      Printf.sprintf "interface %s {\n%s\n}" t.type_name body
+  | Kind_object ->
+      let impl =
+        match t.type_interfaces with
+        | [] -> ""
+        | ifaces -> " implements " ^ String.concat " & " ifaces
+      in
+      let body =
+        t.type_fields |> List.map format_field |> String.concat "\n"
+      in
+      Printf.sprintf "type %s%s {\n%s\n}" t.type_name impl body
+  | Kind_input_object ->
+      let body =
+        t.type_input_fields
+        |> List.map (fun a -> "  " ^ format_arg a)
+        |> String.concat "\n"
+      in
+      Printf.sprintf "input %s {\n%s\n}" t.type_name body
+
+let cached_sdl : string Lazy.t =
+  lazy
+    (let index = Lazy.force schema_index in
+     let is_user_type name =
+       (not (String.starts_with ~prefix:"__" name))
+       && not (StringSet.mem name builtin_scalars)
+     in
+     StringMap.bindings index
+     |> List.filter_map (fun (name, meta) ->
+            if is_user_type name then Some (format_type_sdl meta) else None)
+     |> String.concat "\n\n"
+     |> fun s -> s ^ "\n")
+
+let sdl () = Lazy.force cached_sdl
+
+(* ------------------------------------------------------------------------- *)
+(* Pre-execution document validation                                         *)
+(* ------------------------------------------------------------------------- *)
+
+let is_composite = function
+  | Kind_object | Kind_interface | Kind_union -> true
+  | Kind_scalar | Kind_enum | Kind_input_object -> false
+
+let concrete_types_of (index : type_meta StringMap.t) (t : type_meta) =
+  match t.type_kind with
+  | Kind_object -> StringSet.singleton t.type_name
+  | Kind_interface | Kind_union -> StringSet.of_list t.type_possible
+  | Kind_scalar | Kind_enum | Kind_input_object ->
+      let _ = index in
+      StringSet.empty
+
+let type_condition_compatible index ~(parent : type_meta) ~(cond : type_meta) =
+  is_composite cond.type_kind
+  && not
+       (StringSet.disjoint
+          (concrete_types_of index parent)
+          (concrete_types_of index cond))
+
+let validate_directives (directives : Graphql_parser.directive list) =
+  let rec loop = function
+    | [] -> Ok ()
+    | (d : Graphql_parser.directive) :: rest ->
+        (match d.name with
+         | "include" | "skip" ->
+             let bad_arg =
+               List.find_opt (fun (k, _) -> not (String.equal k "if")) d.arguments
+             in
+             (match bad_arg with
+              | Some (k, _) ->
+                  Error
+                    (Printf.sprintf "Unknown argument %S on directive @%s" k
+                       d.name)
+              | None ->
+                  if List.mem_assoc "if" d.arguments then loop rest
+                  else
+                    Error
+                      (Printf.sprintf "Directive @%s requires argument \"if\""
+                         d.name))
+         | other -> Error (Printf.sprintf "Unknown directive @%s" other))
+  in
+  loop directives
+
+let validate_document ?(allow_mutations = true) ?operation_name
+    (doc : Graphql_parser.document) =
+  let index = Lazy.force schema_index in
+  let ops, frags =
+    List.fold_left
+      (fun (ops, frags) def ->
+        match def with
+        | Graphql_parser.Operation op -> (op :: ops, frags)
+        | Graphql_parser.Fragment frag -> (ops, frag :: frags))
+      ([], []) doc
+  in
+  let ops = List.rev ops in
+  let frag_map_res =
+    List.fold_left
+      (fun acc (frag : Graphql_parser.fragment) ->
+        match acc with
+        | Error _ as e -> e
+        | Ok m ->
+            if StringMap.mem frag.name m then
+              Error (Printf.sprintf "Duplicate fragment %S" frag.name)
+            else
+              Ok (StringMap.add frag.name frag m))
+      (Ok StringMap.empty) frags
+  in
+  let select_op () =
+    match operation_name, ops with
+    | _, [] -> Error "Document contains no operation"
+    | None, [ op ] -> Ok op
+    | None, _ -> Error "Operation name is required for multi-operation document"
+    | Some wanted, list ->
+        (match
+           List.find_opt
+             (fun (op : Graphql_parser.operation) ->
+               Option.equal String.equal op.name (Some wanted))
+             list
+         with
+         | Some op -> Ok op
+         | None -> Error (Printf.sprintf "Unknown operation %S" wanted))
+  in
+  let rec validate_selection_set ~frag_map ~visiting ~depth ~(parent : type_meta)
+      (selections : Graphql_parser.selection list) =
+    if depth > max_query_depth then
+      Error (Printf.sprintf "Query depth exceeds maximum (%d)" max_query_depth)
+    else
+      List.fold_left
+        (fun acc sel ->
+          match acc with
+          | Error _ as e -> e
+          | Ok () ->
+              validate_selection ~frag_map ~visiting ~depth ~parent sel)
+        (Ok ()) selections
+  and validate_selection ~frag_map ~visiting ~depth ~(parent : type_meta) =
+    function
+    | Graphql_parser.Field f ->
+        (match validate_directives f.directives with
+         | Error _ as e -> e
+         | Ok () ->
+             if String.equal f.name "__typename" then
+               if f.arguments <> [] then
+                 Error "Field \"__typename\" does not accept arguments"
+               else if f.selection_set <> [] then
+                 Error "Field \"__typename\" must not have a selection set"
+               else
+                 Ok ()
+             else if
+               String.equal parent.type_name "Query"
+               && (String.equal f.name "__schema"
+                   || String.equal f.name "__type")
+             then
+               (* Introspection subtrees are validated by graphql 0.14.0's own schema. *)
+               if depth + 1 > max_query_depth then
+                 Error
+                   (Printf.sprintf "Query depth exceeds maximum (%d)"
+                      max_query_depth)
+               else
+                 Ok ()
+             else
+               (match parent.type_kind with
+                | Kind_union ->
+                    Error
+                      (Printf.sprintf
+                         "Cannot select field %S directly on union type %s; \
+                          use an inline fragment"
+                         f.name parent.type_name)
+                | Kind_scalar | Kind_enum | Kind_input_object ->
+                    Error
+                      (Printf.sprintf "Cannot select field %S on leaf type %s"
+                         f.name parent.type_name)
+                | Kind_object | Kind_interface ->
+                    (match
+                       List.find_opt
+                         (fun (fm : field_meta) ->
+                           String.equal fm.field_name f.name)
+                         parent.type_fields
+                     with
+                     | None ->
+                         Error
+                           (Printf.sprintf "Unknown field %S on type %s" f.name
+                              parent.type_name)
+                     | Some fm ->
+                         let bad_arg =
+                           List.find_opt
+                             (fun (arg_name, _) ->
+                               not
+                                 (List.exists
+                                    (fun (am : arg_meta) ->
+                                      String.equal am.arg_name arg_name)
+                                    fm.field_args))
+                             f.arguments
+                         in
+                         (match bad_arg with
+                          | Some (arg_name, _) ->
+                              Error
+                                (Printf.sprintf
+                                   "Unknown argument %S on field %s.%s" arg_name
+                                   parent.type_name f.name)
+                          | None ->
+                              let target_name =
+                                named_type_of_ref fm.field_type
+                              in
+                              (match StringMap.find_opt target_name index with
+                               | None ->
+                                   if f.selection_set <> [] then
+                                     Error
+                                       (Printf.sprintf
+                                          "Field %s.%s returns scalar %s and \
+                                           must not have a selection set"
+                                          parent.type_name f.name target_name)
+                                   else
+                                     Ok ()
+                               | Some target ->
+                                   if is_composite target.type_kind then
+                                     if f.selection_set = [] then
+                                       Error
+                                         (Printf.sprintf
+                                            "Field %s.%s of type %s must have \
+                                             a selection set"
+                                            parent.type_name f.name target_name)
+                                     else
+                                       validate_selection_set ~frag_map
+                                         ~visiting ~depth:(depth + 1)
+                                         ~parent:target f.selection_set
+                                   else if f.selection_set <> [] then
+                                     Error
+                                       (Printf.sprintf
+                                          "Field %s.%s of leaf type %s must \
+                                           not have a selection set"
+                                          parent.type_name f.name target_name)
+                                   else
+                                     Ok ())))))
+    | Graphql_parser.InlineFragment inf ->
+        (match validate_directives inf.directives with
+         | Error _ as e -> e
+         | Ok () ->
+             let next_parent_res =
+               match inf.type_condition with
+               | None -> Ok parent
+               | Some cond_name ->
+                   (match StringMap.find_opt cond_name index with
+                    | None ->
+                        Error
+                          (Printf.sprintf "Unknown type condition %S" cond_name)
+                    | Some cond ->
+                        if type_condition_compatible index ~parent ~cond then
+                          Ok cond
+                        else
+                          Error
+                            (Printf.sprintf
+                               "Fragment condition %s is incompatible with \
+                                parent type %s"
+                               cond_name parent.type_name))
+             in
+             (match next_parent_res with
+              | Error _ as e -> e
+              | Ok next_parent ->
+                  validate_selection_set ~frag_map ~visiting ~depth:(depth + 1)
+                    ~parent:next_parent inf.selection_set))
+    | Graphql_parser.FragmentSpread spread ->
+        (match validate_directives spread.directives with
+         | Error _ as e -> e
+         | Ok () ->
+             if StringSet.mem spread.name visiting then
+               Error (Printf.sprintf "Cyclic fragment spread %S" spread.name)
+             else
+               (match StringMap.find_opt spread.name frag_map with
+                | None ->
+                    Error (Printf.sprintf "Unknown fragment %S" spread.name)
+                | Some frag ->
+                    (match StringMap.find_opt frag.type_condition index with
+                     | None ->
+                         Error
+                           (Printf.sprintf "Unknown type %S on fragment %S"
+                              frag.type_condition frag.name)
+                     | Some cond ->
+                         if type_condition_compatible index ~parent ~cond then
+                           validate_selection_set ~frag_map
+                             ~visiting:(StringSet.add spread.name visiting)
+                             ~depth ~parent:cond frag.selection_set
+                         else
+                           Error
+                             (Printf.sprintf
+                                "Fragment %S on %s cannot be spread on %s"
+                                frag.name frag.type_condition parent.type_name))))
+  in
+  match frag_map_res, select_op () with
+  | Error _ as e, _ | _, (Error _ as e) -> e
+  | Ok frag_map, Ok op ->
+      (match op.optype with
+       | Graphql_parser.Subscription ->
+           Error "Subscriptions are not supported"
+       | Graphql_parser.Mutation ->
+           if allow_mutations then Error "Mutations are not supported"
+           else Error "Mutations are not permitted over GET"
+       | Graphql_parser.Query ->
+           (match validate_directives op.directives with
+            | Error _ as e -> e
+            | Ok () ->
+                (match StringMap.find_opt "Query" index with
+                 | None -> Error "Query root type missing from schema"
+                 | Some query_meta ->
+                     if op.selection_set = [] then
+                       Error "Query must select at least one field"
+                     else
+                       validate_selection_set ~frag_map
+                         ~visiting:StringSet.empty ~depth:0 ~parent:query_meta
+                         op.selection_set)))
+
+(* ------------------------------------------------------------------------- *)
+(* Request execution                                                         *)
+(* ------------------------------------------------------------------------- *)
 
 let graphql_error message =
   Yojson.Basic.to_string
-    (`Assoc [("errors", `List [`Assoc [("message", `String message)]])])
+    (`Assoc [ ("errors", `List [ `Assoc [ ("message", `String message) ] ]) ])
 
-let rec const_value_of_yojson = function
-  | `Null -> (`Null : Graphql_parser.const_value)
+let rec const_value_of_yojson : Yojson.Safe.t -> Graphql_parser.const_value =
+  function
+  | `Null -> `Null
   | `Bool b -> `Bool b
   | `Int i -> `Int i
   | `Intlit s ->
@@ -489,190 +1825,56 @@ let rec const_value_of_yojson = function
        | Some i -> `Int i
        | None -> `String s)
   | `Float f -> `Float f
-  | `Floatlit s ->
-      (match float_of_string_opt s with
-       | Some f -> `Float f
-       | None -> `String s)
   | `String s -> `String s
   | `Assoc fields ->
       `Assoc (List.map (fun (k, v) -> (k, const_value_of_yojson v)) fields)
-  | `List items ->
-      `List (List.map const_value_of_yojson items)
+  | `List items -> `List (List.map const_value_of_yojson items)
 
-let variables_of_yojson = function
-  | None -> []
-  | Some (`Null) -> []
+let parse_variables_json = function
+  | None | Some `Null -> Ok []
   | Some (`Assoc fields) ->
-      List.map (fun (k, v) -> (k, const_value_of_yojson v)) fields
-  | Some _ -> []
+      Ok (List.map (fun (k, v) -> (k, const_value_of_yojson v)) fields)
+  | Some _ -> Error "variables must be a JSON object"
 
-let get_agents config : Masc_domain.agent list =
-  let dir = Workspace_utils.agents_dir config in
-  Workspace_utils.list_dir config dir
-  |> List.filter (fun name -> Filename.check_suffix name ".json")
-  |> List.filter_map (fun name ->
-      let path = Filename.concat dir name in
-      let json = Workspace_utils.read_json config path in
-      match Masc_domain.agent_of_yojson json with
-      | Ok agent -> Some agent
-      | Error e ->
-          Log.Workspace.debug "get_agents: skipping invalid agent file %s: %s" name e;
-          None)
-  |> List.sort (fun (a : Masc_domain.agent) (b : Masc_domain.agent) -> String.compare a.name b.name)
+let handle_query ~config ?caller ?(allow_mutations = true) ?variables_json
+    ?operation_name ~query () =
+  match parse_variables_json variables_json with
+  | Error msg -> { status = `Bad_request; body = graphql_error msg }
+  | Ok variables ->
+      (match Graphql_parser.parse query with
+       | Error err -> { status = `Bad_request; body = graphql_error err }
+       | Ok doc ->
+           (match validate_document ~allow_mutations ?operation_name doc with
+            | Error err -> { status = `Bad_request; body = graphql_error err }
+            | Ok () ->
+                let ctx = make_live_ctx ~config ?caller () in
+                let result =
+                  match variables with
+                  | [] -> Schema.execute schema ctx ?operation_name doc
+                  | vars ->
+                      Schema.execute schema ctx ~variables:vars ?operation_name
+                        doc
+                in
+                (match result with
+                 | Ok (`Response json) ->
+                     { status = `OK; body = Yojson.Basic.to_string json }
+                 | Ok (`Stream _) ->
+                     {
+                       status = `Bad_request;
+                       body = graphql_error "Subscriptions are not supported";
+                     }
+                 | Error err_json ->
+                     { status = `OK; body = Yojson.Basic.to_string err_json })))
 
-let get_messages config : Masc_domain.message list =
-  let dir = Workspace_utils.messages_dir config in
-  Workspace_utils.list_dir config dir
-  |> List.filter Workspace.is_valid_filename
-  |> List.filter (fun name -> Filename.check_suffix name ".json")
-  |> List.filter_map (fun name ->
-      let path = Filename.concat dir name in
-      let json = Workspace_utils.read_json config path in
-      match Masc_domain.message_of_yojson json with
-      | Ok msg -> Some msg
-      | Error e ->
-          Log.Workspace.debug "get_messages: skipping invalid message file %s: %s" name e;
-          None)
-  |> List.sort (fun (a : Masc_domain.message) (b : Masc_domain.message) -> compare a.seq b.seq)
-
-let tasks_connection config first after =
-  let tasks : Masc_domain.task list =
-    if Workspace_utils.is_initialized config then
-      Workspace.get_tasks_raw config
-    else
-      []
-  in
-  let after_id = Option.bind after (decode_cursor ~kind:"task") in
-  let cursor_of (task : Masc_domain.task) = encode_cursor ~kind:"task" task.id in
-  let items_after = drop_after_id (fun (t : Masc_domain.task) -> t.id) tasks after_id in
-  let first = clamp_first first in
-  let page_items = take first items_after in
-  let edges = List.map (fun node -> { node; cursor = cursor_of node }) page_items in
-  let has_next_page = List.length items_after > List.length page_items in
-  let end_cursor =
-    match List.rev edges with
-    | [] -> None
-    | edge :: _ -> Some edge.cursor
-  in
-  { edges; page_info = { has_next_page; end_cursor }; total_count = List.length tasks }
-
-let agents_connection config first after =
-  let agents : Masc_domain.agent list =
-    if Workspace_utils.is_initialized config then
-      get_agents config
-    else
-      []
-  in
-  let after_id = Option.bind after (decode_cursor ~kind:"agent") in
-  let cursor_of (agent : Masc_domain.agent) = encode_cursor ~kind:"agent" agent.name in
-  let items_after = drop_after_id (fun (a : Masc_domain.agent) -> a.name) agents after_id in
-  let first = clamp_first first in
-  let page_items = take first items_after in
-  let edges = List.map (fun node -> { node; cursor = cursor_of node }) page_items in
-  let has_next_page = List.length items_after > List.length page_items in
-  let end_cursor =
-    match List.rev edges with
-    | [] -> None
-    | edge :: _ -> Some edge.cursor
-  in
-  { edges; page_info = { has_next_page; end_cursor }; total_count = List.length agents }
-
-let messages_connection config first after =
-  let messages : Masc_domain.message list =
-    if Workspace_utils.is_initialized config then
-      get_messages config
-    else
-      []
-  in
-  let after_seq =
-    Option.bind after (fun cursor ->
-      Option.bind (decode_cursor ~kind:"message" cursor) int_of_string_opt)
-  in
-  let messages_after =
-    match after_seq with
-    | None -> messages
-    | Some seq -> List.filter (fun msg -> msg.seq > seq) messages
-  in
-  let first = clamp_first first in
-  let page_items = take first messages_after in
-  let edges =
-    List.map (fun node ->
-      { node; cursor = encode_cursor ~kind:"message" (string_of_int node.seq) })
-      page_items
-  in
-  let has_next_page = List.length messages_after > List.length page_items in
-  let end_cursor =
-    match List.rev edges with
-    | [] -> None
-    | edge :: _ -> Some edge.cursor
-  in
-  { edges; page_info = { has_next_page; end_cursor }; total_count = List.length messages }
-
-let schema =
-  Schema.schema [
-    Schema.field "status"
-      ~typ:(Schema.non_null workspace_state_typ)
-      ~args:Arg.[]
-      ~resolve:(fun info () -> Workspace.read_state info.ctx.workspace_config);
-    Schema.field "tasks"
-      ~typ:(Schema.non_null task_connection_typ)
-      ~args:Arg.[
-        Arg.arg "first" ~typ:Arg.int;
-        Arg.arg "after" ~typ:Arg.string;
-      ]
-      ~resolve:(fun info () first after ->
-        tasks_connection info.ctx.workspace_config first after);
-    Schema.field "agents"
-      ~typ:(Schema.non_null agent_connection_typ)
-      ~args:Arg.[
-        Arg.arg "first" ~typ:Arg.int;
-        Arg.arg "after" ~typ:Arg.string;
-      ]
-      ~resolve:(fun info () first after ->
-        agents_connection info.ctx.workspace_config first after);
-    Schema.field "messages"
-      ~typ:(Schema.non_null message_connection_typ)
-      ~args:Arg.[
-        Arg.arg "first" ~typ:Arg.int;
-        Arg.arg "after" ~typ:Arg.string;
-      ]
-      ~resolve:(fun info () first after ->
-        messages_connection info.ctx.workspace_config first after);
-  ]
-
-let handle_request ~config body_str =
-  let json = Safe_ops.parse_json_safe ~context:"graphql" body_str in
-  match json with
-  | Error msg ->
-      { status = `Bad_request; body = graphql_error msg }
+let handle_request ~config ?caller body_str =
+  match Safe_ops.parse_json_safe ~context:"graphql" body_str with
+  | Error msg -> { status = `Bad_request; body = graphql_error msg }
   | Ok payload ->
-      let query = Json_util.get_string payload "query" in
-      let variables_json =
-        match Json_util.assoc_member_opt "variables" payload with
-        | Some `Null -> None
-        | opt -> opt
-      in
-      let operation_name = Json_util.get_string payload "operationName" in
-      (match query with
+      (match Json_util.get_string payload "query" with
        | None ->
            { status = `Bad_request; body = graphql_error "Missing query field" }
-       | Some query_str ->
-           match Graphql_parser.parse query_str with
-           | Error err ->
-               { status = `Bad_request; body = graphql_error err }
-           | Ok doc ->
-               let variables = variables_of_yojson variables_json in
-               let ctx = { workspace_config = config } in
-               let result =
-                 if variables = [] then
-                   Schema.execute schema ctx ?operation_name doc
-                 else
-                   Schema.execute schema ctx ~variables ?operation_name doc
-               in
-               match result with
-               | Ok (`Response json) ->
-                   { status = `OK; body = Yojson.Basic.to_string json }
-               | Ok (`Stream _) ->
-                   { status = `Bad_request; body = graphql_error "Subscriptions are not supported" }
-               | Error err_json ->
-                   { status = `OK; body = Yojson.Basic.to_string err_json })
+       | Some query ->
+           let variables_json = Json_util.assoc_member_opt "variables" payload in
+           let operation_name = Json_util.get_string payload "operationName" in
+           handle_query ~config ?caller ~allow_mutations:true ?variables_json
+             ?operation_name ~query ())

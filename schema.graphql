@@ -1,0 +1,236 @@
+enum CompletionAuthorityKind {
+  SYSTEM_LLM_AGENT
+  HUMAN_OPERATOR
+}
+
+type Goal implements Node {
+  id: ID!
+  goalId: String!
+  criterionRevision: String!
+  title: String!
+  measure: GoalMeasure!
+  procedure: String!
+  dueDate: String
+  priority: Int!
+  phase: GoalPhase!
+  lastReviewNote: String
+  lastReviewAt: String
+  createdAt: String!
+  updatedAt: String!
+  criterionReview: GoalCriterionReview!
+  verification: GoalVerificationResult!
+}
+
+type GoalCompletionIdle {
+  idle: Boolean!
+}
+
+union GoalCompletionState = GoalCompletionIdle | GoalHumanConfirmed | GoalProofPending | GoalProofProven | GoalProofRefuted | GoalStaleCriterion
+
+enum GoalConfirmationStage {
+  AWAITING_OPERATOR
+  CONFIRMED
+}
+
+type GoalConfirmationTiming {
+  stage: GoalConfirmationStage!
+  creationToProofSeconds: Float
+  proofToConfirmationSeconds: Float
+  provenAt: String
+}
+
+type GoalCountMeasure {
+  noun: String!
+  total: Int!
+}
+
+type GoalCriterion {
+  revision: String!
+  title: String!
+  measure: GoalMeasure!
+  procedure: String!
+}
+
+type GoalCriterionReview {
+  state: GoalCriterionReviewState!
+  requestId: String
+  criterionRevision: String
+  reason: String
+  detail: String
+}
+
+enum GoalCriterionReviewState {
+  UNCHECKED
+  PENDING
+  DISPATCHING
+  JUDGMENT_PENDING
+  VIABLE
+  NEEDS_REVISION
+  DEFERRED
+  EXECUTION_UNKNOWN
+  SUPERSEDED
+  UNAVAILABLE
+}
+
+type GoalDoneWhenMeasure {
+  condition: String!
+}
+
+union GoalHistoricalCompletion = GoalHumanConfirmed | GoalProofPending | GoalProofProven | GoalProofRefuted
+
+type GoalHumanConfirmed {
+  verdict: GoalProofVerdict!
+  operatorId: String!
+  confirmedAt: String!
+  timing: GoalConfirmationTiming
+}
+
+union GoalMeasure = GoalCountMeasure | GoalDoneWhenMeasure | GoalQuantityMeasure
+
+enum GoalMeasureDirection {
+  AT_LEAST
+  AT_MOST
+}
+
+enum GoalMirrorStatusKind {
+  MIRROR_ABSENT
+  MIRROR_UNREADABLE
+  MIRROR_NONREGULAR
+  MIRROR_DECODES
+  MIRROR_REJECTED
+}
+
+type GoalMirrorSummary {
+  status: GoalMirrorStatusKind!
+  goalCount: Int
+}
+
+type GoalPhase {
+  kind: GoalPhaseKind!
+  resumePhase: GoalResumablePhase
+}
+
+enum GoalPhaseKind {
+  EXECUTING
+  VERIFYING
+  AWAITING_CONFIRMATION
+  COMPLETED
+  DROPPED
+  PAUSED
+  BLOCKED
+}
+
+type GoalProofPending {
+  requestId: String!
+  requestedAt: String!
+  criterion: GoalCriterion!
+}
+
+type GoalProofProven {
+  verdict: GoalProofVerdict!
+  timing: GoalConfirmationTiming
+}
+
+type GoalProofRefuted {
+  verdict: GoalProofVerdict!
+  reason: String!
+}
+
+type GoalProofVerdict {
+  requestId: String!
+  criterion: GoalCriterion!
+  verificationRunId: String!
+  authorityKind: CompletionAuthorityKind!
+  actor: String!
+  evidence: String!
+  recordedAt: String!
+}
+
+type GoalQuantityMeasure {
+  unit: String!
+  direction: GoalMeasureDirection!
+  target: Float!
+}
+
+enum GoalResetStepKind {
+  REPAIR_FIELD
+  RESET_GOAL_STORE
+  RESTORE_PERMISSION
+  INSPECT_PATH
+}
+
+enum GoalResumablePhase {
+  EXECUTING
+  VERIFYING
+  AWAITING_CONFIRMATION
+}
+
+type GoalRollup {
+  activeCount: Int!
+  verifyingCount: Int!
+  awaitingConfirmationCount: Int!
+  doneCount: Int!
+  droppedCount: Int!
+  pausedCount: Int!
+  blockedCount: Int!
+}
+
+type GoalStaleCriterion {
+  historicalCompletion: GoalHistoricalCompletion
+}
+
+type GoalStoreUnavailable {
+  reason: GoalUnavailableReasonKind!
+  field: String
+  file: String!
+  mirror: GoalMirrorSummary!
+  resetStep: GoalResetStepKind!
+}
+
+enum GoalUnavailableReasonKind {
+  MISSING_AFTER_INIT
+  UNREADABLE
+  NONREGULAR
+  NOT_JSON
+  SCHEMA_REJECTED
+}
+
+type GoalVerificationLedgerError {
+  detail: String!
+}
+
+type GoalVerificationRecord {
+  goalId: String!
+  updatedAt: String!
+  completion: GoalCompletionState!
+  submittedEvidenceCount: Int!
+}
+
+union GoalVerificationResult = GoalVerificationLedgerError | GoalVerificationRecord
+
+interface Node {
+  id: ID!
+}
+
+union PlanningResult = GoalStoreUnavailable | PlanningSnapshot
+
+type PlanningSnapshot {
+  generatedAt: String!
+  goals: [Goal!]!
+  rollup: GoalRollup!
+  taskBacklog: TaskBacklogCounts!
+}
+
+type Query {
+  node(id: ID!): Node
+  planning: PlanningResult!
+}
+
+type TaskBacklogCounts {
+  todo: Int!
+  claimed: Int!
+  inProgress: Int!
+  awaitingVerification: Int!
+  done: Int!
+  cancelled: Int!
+}

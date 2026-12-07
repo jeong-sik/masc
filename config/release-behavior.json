@@ -8,6 +8,7 @@
     "keeper_chat_operations/test_keeper_chat_operation_store",
     "test_goal_tools",
     "test_goal_verification_agent",
+    "test_graphql_api",
     "test_workspace_memory_ledger",
     "test_librarian_writer",
     "test_librarian_writers",

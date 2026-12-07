@@ -2367,12 +2367,18 @@ let verification_summary_path = "/api/v1/verification/summary"
 let verification_specs_path = "/api/v1/verification/specs"
 let verification_tlc_results_path = "/api/v1/verification/tlc-results"
 
+type harness_verdict_decision =
+  | Harness_approve
+  | Harness_reject
+
 type harness_verdict_row = {
   timestamp : float;
   task_id : string;
   task_title : string;
   agent_name : string;
   gate : string;
+  decision : harness_verdict_decision;
+  reason : string;
   verdict : string;
   evaluator_runtime : string;
   fallback_reason : string option;
@@ -2422,17 +2428,6 @@ let is_valid_notes_hash s =
 let int_or_0 json key =
   match optional_int_field json key with Ok (Some n) -> n | Ok None | Error _ -> 0
 
-type harness_verdict_kind =
-  | Verdict_approve
-  | Verdict_reject
-  | Verdict_other of string
-
-let classify_harness_verdict v =
-  match String.lowercase_ascii (String.trim v) with
-  | "approve" | "approved" -> Verdict_approve
-  | "reject" | "rejected" -> Verdict_reject
-  | other -> Verdict_other other
-
 let harness_rail_status_to_string = function
   | Harness_health_graphql_t.HEALTHY -> "healthy"
   | Harness_health_graphql_t.WARNING -> "warning"
@@ -2457,9 +2452,7 @@ let require_finite_float label f =
 
 let require_optional_finite_float label = function
   | None -> Ok None
-  | Some f ->
-      if Float.is_finite f then Ok (Some f)
-      else Error (Printf.sprintf "harnessHealth.%s must be finite" label)
+  | Some f -> Result.map Option.some (require_finite_float label f)
 
 let decode_harness_verdict_row_graphql
     (row : Harness_health_graphql_t.harness_verdict_row) :
@@ -2469,6 +2462,11 @@ let decode_harness_verdict_row_graphql
   if String.equal task_id "" then
     Error "harnessHealth.recentVerdicts[].taskId must not be blank"
   else
+    let decision =
+      match row.decision with
+      | Harness_health_graphql_t.APPROVE -> Harness_approve
+      | Harness_health_graphql_t.REJECT -> Harness_reject
+    in
     let fallback_reason =
       match row.fallback_reason with
       | None -> None
@@ -2483,6 +2481,8 @@ let decode_harness_verdict_row_graphql
         task_title = row.task_title;
         agent_name = row.agent_name;
         gate = harness_evaluation_gate_to_string row.gate;
+        decision;
+        reason = row.reason;
         verdict = harness_verdict_to_string row.decision row.reason;
         evaluator_runtime = row.evaluator_runtime;
         fallback_reason;

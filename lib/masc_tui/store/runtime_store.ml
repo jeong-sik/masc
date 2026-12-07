@@ -261,7 +261,7 @@ type t = {
   addon_catalog_scroll_offset : int;
   addon_package_preview :
     (string * Wire_runtime.addon_package_preview) Observed.t;
-  mcp_clients : Wire_runtime.mcp_client_row list Observed.t;
+  mcp_clients : Wire_runtime.mcp_clients_snapshot Observed.t;
   keeper_companies : string String_map.t;
   show_outside_lane_probes : bool;
   show_unreported_accounts : bool;
@@ -1295,11 +1295,14 @@ let open_lane_addon_asks t =
       | Wire_work.Ask_answered _ | Wire_work.Ask_withdrawn _ -> false)
     (lane_addon_asks_list t)
 
-let apply_mcp_clients ~observed_at clients t =
+let apply_mcp_clients ?(read_failures = []) ~observed_at clients t =
+  let snapshot : Wire_runtime.mcp_clients_snapshot =
+    { clients; read_failures }
+  in
   {
     t with
     mcp_clients =
-      Observed.settle (Observed.answer ~observed_at clients) t.mcp_clients;
+      Observed.settle (Observed.answer ~observed_at snapshot) t.mcp_clients;
   }
 
 let toggle_browser_right_focus t =
@@ -2650,9 +2653,16 @@ let selected_fusion_run t =
   let xs = filtered_fusion_runs t in
   List.nth_opt xs (clamp_index (List.length xs) t.fusion_selected_index)
 
+let mcp_client_read_failures t =
+  match Observed.to_option t.mcp_clients with
+  | Some (snap : Wire_runtime.mcp_clients_snapshot) -> snap.read_failures
+  | None -> []
+
 let filtered_mcp_clients t =
   let items =
-    match Observed.to_option t.mcp_clients with Some xs -> xs | None -> []
+    match Observed.to_option t.mcp_clients with
+    | Some (snap : Wire_runtime.mcp_clients_snapshot) -> snap.clients
+    | None -> []
   in
   let q = String.trim t.filter_query in
   if String.equal q "" then items

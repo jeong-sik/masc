@@ -6880,12 +6880,23 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
         H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp left_inner)
           ~theme ~lang obs
   end;
+  let read_failures = Runtime_store.mcp_client_read_failures rt in
+  let mcp_badge =
+    match read_failures with
+    | [] ->
+        H.make_badge ~glyph:Glyph.Live_idle ~tone:Theme.Status_historical
+          "SNAPSHOT · [r]"
+    | failures ->
+        H.make_badge ~glyph:Glyph.Warning_triangle ~tone:Theme.Status_attention
+          (Say.resolve lang
+             (Say.make
+                ~ko:(Printf.sprintf "일부 실패 %d · [r]" (List.length failures))
+                ~en:(Printf.sprintf "PARTIAL %d · [r]" (List.length failures))))
+  in
   let right_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
       (H.card_spec
-         ~badge:
-           (H.make_badge ~glyph:Glyph.Live_idle ~tone:Theme.Status_historical
-              "SNAPSHOT · [r]")
+         ~badge:mcp_badge
          ~focused:(Model.pane_focused model 2)
          (Say.resolve lang
             (Say.make ~ko:"MCP 클라이언트 · 브라우저 레인"
@@ -6988,11 +6999,19 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
               ~col_gap:(Layout.table_col_gap bp)
               ~scroll:rt.mcp_client_scroll_offset ~selected:sel
               ~focused:(Model.pane_focused model 2) ~columns rows)
-     | Observed.Value _ ->
-         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp mcp_rect) ~theme
-           (Say.resolve lang
-              (Say.make ~ko:"연결된 MCP 클라이언트 없음"
-                 ~en:"No connected MCP clients"))
+     | Observed.Value _ -> (
+         match read_failures with
+         | [] ->
+             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp mcp_rect) ~theme
+               (Say.resolve lang
+                  (Say.make ~ko:"연결된 MCP 클라이언트 없음"
+                     ~en:"No connected MCP clients"))
+         | failures ->
+             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp mcp_rect) ~theme
+               ~hint:(String.concat " · " failures)
+               (Say.resolve lang
+                  (Say.make ~ko:"일부 MCP 클라이언트 출처를 읽지 못했습니다"
+                     ~en:"Some MCP client sources could not be read")))
      | ( Observed.Loading _
        | Observed.Absent
        | Observed.Unreported

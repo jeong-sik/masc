@@ -4792,11 +4792,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds )
-  | Msg.Reply_mcp_clients (Ok clients) ->
+  | Msg.Reply_mcp_clients (Ok snap) ->
       ( {
           m with
           runtime =
-            Runtime_store.apply_mcp_clients ~observed_at:now clients m.runtime;
+            Runtime_store.apply_mcp_clients ~read_failures:snap.read_failures
+              ~observed_at:now snap.clients m.runtime;
         }
       , [] )
   | Msg.Reply_mcp_clients (Error err) ->

@@ -106,26 +106,30 @@ type store =
   ; continuity_names : (string, string) Hashtbl.t
   }
 
-let store_mu = Stdlib.Mutex.create ()
+let store_lock = Cross_context_mutex.create ()
 let stores : (string, store) Hashtbl.t = Hashtbl.create 4
 
 (* A system thread has no Eio effect handler: Fs_compat's filesystem helpers
    take their synchronous fallback even when the server installed global_fs.
-   Acquire the mutex inside that thread, never on the scheduler thread.
 
-   The thread is started from a CPU pool domain, not from the caller's. A
-   system thread shares its domain's runtime lock, and verifying a changed
+   The thread belongs to the system-thread host's domain, not the caller's.
+   A system thread shares its domain's runtime lock, and verifying a changed
    ledger hashes its whole prefix, so a thread of the main domain would hold
    that lock for most of the hash and keep the main scheduler, and every
-   request it serves, waiting for its turn. Without an installed pool, or
-   from a pool job already, the thread starts where the caller runs. *)
-let blocking f =
-  match Fs_compat.execution_context () with
-  | Fs_compat.Non_eio -> f ()
-  | Fs_compat.Eio_fiber ->
-    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      Eio_unix.run_in_systhread ~label:"keeper tool-call read index" f)
-;;
+   request it serves, waiting for its turn. A pool job keeps the thread on
+   its own domain; outside Eio the work runs in place. *)
+let blocking f = Systhread_host.run ~label:"keeper tool-call read index" f
+
+(* One reader at a time works on the stores. The turn is waited for here, on
+   the caller's side, before the work is handed to a thread: an Eio caller
+   waits as a suspended fiber, so a reader queued behind a long prefix proof
+   holds neither a system thread nor a pool worker. When the readers waited
+   inside pool jobs instead, a 278 s proof after a restart kept all eight
+   pool workers waiting and every other pool job behind them (#57004).
+   [Systhread_host.run] returns only after the work has ended, even when the
+   caller is cancelled, so the lock is never given to the next reader while
+   the previous work still runs. *)
+let with_store f = Cross_context_mutex.with_lock store_lock (fun () -> blocking f)
 
 (* [generation] names one continuous append run of a file. A rewrite or
    shrink that keeps the same path and inode starts a new run, so a position
@@ -383,7 +387,7 @@ let drop_store ~ledger_dir =
 ;;
 
 let forget_for_ledger ~ledger_dir =
-  blocking (fun () -> Stdlib.Mutex.protect store_mu (fun () -> drop_store ~ledger_dir))
+  with_store (fun () -> drop_store ~ledger_dir)
 ;;
 
 let read_cursors store =
@@ -660,7 +664,7 @@ let save_continuity path (held : continuity) =
    process's [store.observations], so a new process proved every day file's
    prefix again from its first byte: on 2026-10-29 the live ledger held 4.7 GB
    in 25 files, the witness reads about 175 MB/s, and the first reads after a
-   boot waited up to 26.2 s on that proof under [store_mu].
+   boot waited up to 26.2 s on that proof behind the index's lock.
 
    The observation a read cached is now also written beside the continuity
    record it vouches for: the file's identity, size, mtime and ctime, and the
@@ -1219,67 +1223,66 @@ let map_locations ~f locations =
 let rows_of_locations locations = map_locations ~f:(fun _ json -> Some json) locations
 
 let with_index_opt ~before_scan ~store:ledger ~read =
-    blocking (fun () ->
-      let ledger_dir = Dated_jsonl.base_dir ledger in
-      Stdlib.Mutex.protect store_mu (fun () ->
-        let attempt () =
-          try
-            let* store = get_store ~ledger_dir in
-            let paths_now () =
-              Dated_jsonl.range_day_file_paths_result ledger ~since:"1970-01-01"
-                ~until:(Jsonl_writer.day_key ~ts:(Unix.gettimeofday ()))
-              |> Result.map_error Dated_jsonl.read_error_to_string
+  with_store (fun () ->
+    let ledger_dir = Dated_jsonl.base_dir ledger in
+    let attempt () =
+      try
+        let* store = get_store ~ledger_dir in
+        let paths_now () =
+          Dated_jsonl.range_day_file_paths_result ledger ~since:"1970-01-01"
+            ~until:(Jsonl_writer.day_key ~ts:(Unix.gettimeofday ()))
+          |> Result.map_error Dated_jsonl.read_error_to_string
+        in
+        File_lock_eio.with_durable_lock
+          ~lock_path:(Filename.concat ledger_dir ".continuity.lock") (fun () ->
+            let rec advance_snapshot () =
+              let* paths = paths_now () in
+              let* cursors = read_cursors store in
+              let expected_names =
+                List.fold_left
+                  (fun acc path -> String_set.add (continuity_filename_cached store path) acc)
+                  String_set.empty
+                  paths
+              in
+              retire_missing_continuities ~ledger_dir ~expected_names;
+              let* () = advance store ~before_scan ~paths ~cursors in
+              let* after = paths_now () in
+              (* A writer can rotate the current file after enumeration
+                 and before its stat. Include the completed segment before
+                 querying, otherwise that successful read loses old rows
+                 and can hide a duplicate execution identity. *)
+              if not (List.equal String.equal paths after) then advance_snapshot ()
+              else
+                let reading = read store in
+                let* after_read = paths_now () in
+                (* A selected old-current address can point into the new
+                   current file after rotation. Do not publish that row as
+                   unique while its old segment is absent from the index. *)
+                if List.equal String.equal paths after_read then reading
+                else advance_snapshot ()
             in
-            File_lock_eio.with_durable_lock
-              ~lock_path:(Filename.concat ledger_dir ".continuity.lock") (fun () ->
-                let rec advance_snapshot () =
-                  let* paths = paths_now () in
-                  let* cursors = read_cursors store in
-                  let expected_names =
-                    List.fold_left
-                      (fun acc path -> String_set.add (continuity_filename_cached store path) acc)
-                      String_set.empty
-                      paths
-                  in
-                  retire_missing_continuities ~ledger_dir ~expected_names;
-                  let* () = advance store ~before_scan ~paths ~cursors in
-                  let* after = paths_now () in
-                  (* A writer can rotate the current file after enumeration
-                     and before its stat. Include the completed segment before
-                     querying, otherwise that successful read loses old rows
-                     and can hide a duplicate execution identity. *)
-                  if not (List.equal String.equal paths after) then advance_snapshot ()
-                  else
-                    let reading = read store in
-                    let* after_read = paths_now () in
-                    (* A selected old-current address can point into the new
-                       current file after rotation. Do not publish that row as
-                       unique while its old segment is absent from the index. *)
-                    if List.equal String.equal paths after_read then reading
-                    else advance_snapshot ()
-                in
-                advance_snapshot ())
-            |> Result.map_error File_lock_eio.durable_lock_error_to_string
-            |> Result.join
-          with
-          | Sys_error detail -> Error ("read index: " ^ detail)
-          | Unix.Unix_error (error, operation, path) ->
-            Error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
-          | Sqlite3.Error detail -> Error ("read index: " ^ detail)
-        in
-        let discard () =
-          drop_store ~ledger_dir;
-          try Sys.remove (database_path ~ledger_dir) with Sys_error _ -> ()
-        in
-        try
-          match attempt () with
-          | Ok _ as result -> result
-          | Error _ ->
-            discard ();
-            match attempt () with
-            | Ok _ as result -> result
-            | Error _ as error -> discard (); error
-        with Continuity_unavailable detail -> Error detail))
+            advance_snapshot ())
+        |> Result.map_error File_lock_eio.durable_lock_error_to_string
+        |> Result.join
+      with
+      | Sys_error detail -> Error ("read index: " ^ detail)
+      | Unix.Unix_error (error, operation, path) ->
+        Error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
+      | Sqlite3.Error detail -> Error ("read index: " ^ detail)
+    in
+    let discard () =
+      drop_store ~ledger_dir;
+      try Sys.remove (database_path ~ledger_dir) with Sys_error _ -> ()
+    in
+    try
+      match attempt () with
+      | Ok _ as result -> result
+      | Error _ ->
+        discard ();
+        match attempt () with
+        | Ok _ as result -> result
+        | Error _ as error -> discard (); error
+    with Continuity_unavailable detail -> Error detail)
 ;;
 
 let with_index ~store ~read = with_index_opt ~before_scan:None ~store ~read

@@ -123,7 +123,6 @@ let busy_meta name : Meta.keeper_meta =
   { meta with
     instructions = "첫 줄\nsecond \"line\""
   ; current_task_id = Some held_task
-  ; agent_core_env = [ "FIRST", "1"; "SECOND", "two words" ]
   ; runtime =
       { meta.runtime with
         usage =
@@ -982,17 +981,20 @@ let no_read_back_warnings name ~since =
   |> List.length
 ;;
 
-(* The encoder writes [agent_core_env] as the Owner holds it and the decoder
-   refuses a key that comes twice, so the snapshot of this meta does not
-   decode. The Owner cannot stand for a file read then. Every read goes to
-   the file and hands out the file's answer, and the reason is logged once
-   for the meta, not once for each read. *)
+(* The encoder writes [last_turn_id] as the Owner holds it and the decoder
+   refuses a negative one, so the snapshot of this meta does not decode. The
+   Owner cannot stand for a file read then. Every read goes to the file and
+   hands out the file's answer, and the reason is logged once for the meta,
+   not once for each read. *)
 let test_meta_without_a_read_back_is_read_from_its_file () =
   with_workspace
   @@ fun ~clock:_ config ->
   let name = "stored-meta-no-read-back" in
   declare config name ~addressed:true;
-  let held = { (fixture_meta name) with agent_core_env = [ "TWICE", "1"; "TWICE", "2" ] } in
+  let held =
+    let meta = fixture_meta name in
+    { meta with runtime = { meta.runtime with last_turn_id = -1 } }
+  in
   (match Store.snapshot_read_back held with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "the fixture meta reads back, so this case shows nothing");
@@ -1009,10 +1011,10 @@ let test_meta_without_a_read_back_is_read_from_its_file () =
        ~keeper_name:name
    with
    | Some standing ->
-     Alcotest.(check (list (pair string string)))
+     Alcotest.(check int)
        "the Owner stands for the file with the meta it was started with"
-       held.agent_core_env
-       standing.agent_core_env
+       held.runtime.last_turn_id
+       standing.runtime.last_turn_id
    | None -> Alcotest.fail "the Owner does not stand for the file");
   let before = latest_log_seq () in
   check_the_file_answer_is_handed_out config name;

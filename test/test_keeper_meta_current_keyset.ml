@@ -6,7 +6,6 @@ let target_keys =
   [ "instructions"
   ; "current_task_id"
   ; "keeper_id"
-  ; "agent_core_env"
   ; "schema"
   ]
 

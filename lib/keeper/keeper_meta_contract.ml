@@ -128,7 +128,6 @@ type keeper_meta =
     runtime : agent_runtime_state
   ; (* -- Identity & concurrency -- *)
     keeper_id : Keeper_id.Uid.t option
-  ; agent_core_env : (string * string) list
   }
 
 (* Sanctioned generic unpause transform. Every latch this type can carry is an
@@ -343,10 +342,6 @@ let effective_meta_of_profile_defaults
           masc_tools_enabled =
             apply_profile_default_opt defaults.masc_tools_enabled
               meta.masc_tools_enabled;
-          agent_core_env =
-            (match defaults.agent_core_env with
-             | [] -> meta.agent_core_env
-             | env -> env);
         }
 ;;
 

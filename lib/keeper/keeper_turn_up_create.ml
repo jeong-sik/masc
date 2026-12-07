@@ -18,7 +18,7 @@ open Keeper_turn_up_args
    instructions name a network service is created blocked, and the block first
    shows up as a credential error inside the guest. *)
 let create_response_json ~name ~trace_id ~instructions ~activation_mode
-    ~max_context_override ~sandbox_profile ~network_mode ~agent_core_env =
+    ~max_context_override ~sandbox_profile ~network_mode =
   `Assoc
     [ ("name", `String name)
     ; ("agent_name", `String name)
@@ -28,8 +28,6 @@ let create_response_json ~name ~trace_id ~instructions ~activation_mode
     ; ("max_context_override", Json_util.int_opt_to_json max_context_override)
     ; ("sandbox_profile", `String (sandbox_profile_to_string sandbox_profile))
     ; ("network_mode", `String (network_mode_to_string network_mode))
-    ; ( "agent_core_env"
-      , `Assoc (List.map (fun (k, v) -> (k, `String v)) agent_core_env) )
     ]
 ;;
 
@@ -195,7 +193,6 @@ let create_keeper ~expected_config_revision (ctx : _ context)
           message_scope_ack_id = None;
 	        };
       keeper_id = Some (Keeper_input_birth.keeper_uid creation);
-      agent_core_env = p.profile_defaults.agent_core_env;
       } in
       let prompt_profile_defaults =
         { p.profile_defaults with
@@ -397,7 +394,6 @@ let create_keeper ~expected_config_revision (ctx : _ context)
             ~max_context_override:meta.max_context_override
             ~sandbox_profile:meta.sandbox_profile
             ~network_mode:meta.network_mode
-            ~agent_core_env:meta.agent_core_env
         in
         tool_result_ok_data json
          | ( Keepalive_already_registered _

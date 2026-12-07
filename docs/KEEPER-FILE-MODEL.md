@@ -62,7 +62,6 @@ Current `[keeper]` fields:
 - `tools.deny`
 - `skills.names`
 - `meter`
-- `[keeper.agent_core_env]` scalar entries
 
 Any other TOML key fails closed as `unknown keeper TOML keys`.
 

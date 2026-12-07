@@ -54,7 +54,6 @@ type profile_update =
   ; always_allow : bool option
   ; voice_always_allow : bool option
   ; masc_tools_enabled : bool option
-  ; agent_core_env : (string * string) list
   ; updated_at : string
   }
 
@@ -424,7 +423,6 @@ let apply_existing (state : state) meta command =
          ; always_allow = update.always_allow
          ; voice_always_allow = update.voice_always_allow
          ; masc_tools_enabled = update.masc_tools_enabled
-         ; agent_core_env = update.agent_core_env
          ; updated_at = update.updated_at
          })
   | Commit_turn_runtime delta ->

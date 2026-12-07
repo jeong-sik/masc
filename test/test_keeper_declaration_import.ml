@@ -73,8 +73,6 @@ names = []
 [keeper.tools]
 attached_allow = []
 deny = []
-[keeper.agent_core_env]
-AGENT_CORE_OPENAI_PORTABLE_VALUE = "retained"
 |}
 
 let omitted = {|[keeper]
@@ -112,9 +110,7 @@ let test_create_preserves_complete_source () = with_receiver (fun config ->
   Alcotest.(check (option (list string))) "explicit empty skills" (Some []) loaded.skill_names;
   Alcotest.(check (option (list string))) "explicit empty attached tools" (Some [])
     loaded.attached_tool_allow;
-  Alcotest.(check (option bool)) "false remains authored false" (Some false) loaded.always_allow;
-  Alcotest.(check (list (pair string string))) "complete environment survives"
-    ["AGENT_CORE_OPENAI_PORTABLE_VALUE", "retained"] loaded.agent_core_env)
+  Alcotest.(check (option bool)) "false remains authored false" (Some false) loaded.always_allow)
 
 let test_replace_preserves_receiver_runtime_and_pause () = with_receiver (fun config ->
   ignore (observe config "alpha");

@@ -41,8 +41,6 @@ names = []
 [keeper.tools]
 attached_allow = []
 deny = []
-[keeper.agent_core_env]
-PORTABLE_VALUE = "retained"
 |}
 
 let runtime = {|# Preserve provider declarations, not only assignments.

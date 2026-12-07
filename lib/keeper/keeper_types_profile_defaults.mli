@@ -52,7 +52,6 @@ type keeper_profile_defaults = {
           on every Agent Core request of its turns. [None] and [Some false]
           carry none. *)
   (* Keeper runtime assignment lives in runtime.toml [[runtime.assignments]]. *)
-  agent_core_env : (string * string) list;
 }
 
 val empty_keeper_profile_defaults : keeper_profile_defaults

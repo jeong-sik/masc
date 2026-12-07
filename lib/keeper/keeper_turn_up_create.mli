@@ -14,7 +14,6 @@ val create_response_json :
   max_context_override:int option ->
   sandbox_profile:sandbox_profile ->
   network_mode:network_mode ->
-  agent_core_env:(string * string) list ->
   Yojson.Safe.t
 (** The envelope a successful create hands back.
 

@@ -46,7 +46,6 @@ type field =
   | Latched_reason
   | Current_task_id
   | Keeper_id
-  | Agent_core_env
 
 let all_fields =
   [ Schema
@@ -80,7 +79,6 @@ let all_fields =
   ; Latched_reason
   ; Current_task_id
   ; Keeper_id
-  ; Agent_core_env
   ]
 
 let field_name = function
@@ -115,7 +113,6 @@ let field_name = function
   | Latched_reason -> "latched_reason"
   | Current_task_id -> "current_task_id"
   | Keeper_id -> "keeper_id"
-  | Agent_core_env -> "agent_core_env"
 ;;
 
 let current_field_names = List.map field_name all_fields
@@ -136,15 +133,6 @@ let object_of_field_values field_values =
       (List.map
          (fun (field, value) -> field_name field, value)
          field_values)
-;;
-
-let find_duplicate fields =
-  let rec loop seen = function
-    | [] -> None
-    | (key, _) :: rest ->
-      if List.mem key seen then Some key else loop (key :: seen) rest
-  in
-  loop [] fields
 ;;
 
 let validate_current_object (json : Yojson.Safe.t) =

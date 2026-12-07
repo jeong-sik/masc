@@ -105,8 +105,8 @@ after = "\u0041bcde"
 
 let test_escaped_keys_keep_multiline_contents_out_of_the_editor () =
   let fixtures =
-    [ {|[keeper.agent_core_env]
-"AGENT_CORE_\u0041BCDE_X" = """
+    [ {|[keeper.sub]
+"\u0041BCDE_X" = """
 [keeper]
 instructions = "decoy"
 """

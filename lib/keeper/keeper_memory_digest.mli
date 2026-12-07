@@ -13,7 +13,8 @@
     wording change gives a new [digest_sha256]. The header must carry the
     revision and the hash, and the overflow pointer its count: a fragment that
     cannot be read, does not render or leaves one of those out leaves the line
-    {!Keeper_memory_os_render.render_resolved_fragment} describes.
+    {!Keeper_memory_os_render.render_resolved_fragment} describes, and the
+    reason that line gives enters [digest_sha256] in place of the wording.
 
     Disk reads and writes of the epoch cache file
     ([<keeper_id>.memory-digest.json]) run off the main Eio domain via
@@ -44,8 +45,8 @@ val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
     prioritized first, followed by canonical category and [memory_id] order.
     The bound covers the header and the overflow pointer as rendered. When it
     is smaller than those two lines, the digest is those two lines. A snapshot
-    without ordinary facts renders the header and the empty-state sentence
-    whatever the bound. *)
+    without ordinary facts renders the header, and the empty-state sentence
+    under it when both fit the bound. *)
 val compile
   :  keeper_id:string
   -> revision:int

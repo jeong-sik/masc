@@ -50,7 +50,7 @@ let basis_rank = function
 ;;
 
 (* Versions what the cached fields mean, the inputs of the hash included. *)
-let format_version = 3
+let format_version = 4
 
 let canonical_facts facts =
   facts
@@ -69,8 +69,14 @@ let canonical_facts facts =
 
 (* The digest's own lines -- the header, the overflow pointer and the empty
    state -- are fragments under config/prompts. One compilation reads each of
-   them once. Their text decides the digest's bytes as the facts do, so it
-   enters the hash: a digest with other wording shows another hash. *)
+   them once, against the variables its line supplies. What a reading holds
+   decides the digest's bytes as the facts do, so it enters the hash: a digest
+   with other wording, or with another reason in place of a wording, shows
+   another hash.
+
+   The revision and the hash are the digest's identity and the count is why
+   the overflow pointer exists: wording that leaves one of them out is no
+   wording for its line, and the line then carries the value itself. *)
 type line_fragments =
   { header : Keeper_memory_os_render.resolved_fragment
   ; more : Keeper_memory_os_render.resolved_fragment
@@ -80,12 +86,17 @@ type line_fragments =
 let resolve_line_fragments () =
   { header =
       Keeper_memory_os_render.resolve_fragment
+        ~required_variables:[ "revision"; "sha256" ]
+        ~variables:[ "revision"; "fact_count"; "derived_count"; "sha256" ]
         Prompt_names.keeper_context_memory_os_recall_digest_header
   ; more =
       Keeper_memory_os_render.resolve_fragment
+        ~required_variables:[ "omitted" ]
+        ~variables:[ "omitted" ]
         Prompt_names.keeper_context_memory_os_recall_digest_more
   ; empty =
       Keeper_memory_os_render.resolve_fragment
+        ~variables:[]
         Prompt_names.keeper_context_memory_os_recall_ordinary_empty
   }
 ;;
@@ -125,15 +136,9 @@ let content_sha256 ~fragments ~max_bytes ~keeper_id ~revision facts =
 let minimum_footer_reserve = 96
 
 let render_bounded_lines ~fragments ~header ~max_bytes facts =
-  (* The count is why the line exists: wording that leaves it out does not
-     render, and the line then carries the count itself. *)
-  let required_variables = [ "omitted" ] in
   let overflow_values omitted = [ "omitted", string_of_int omitted ] in
   let overflow_line omitted =
-    Keeper_memory_os_render.render_resolved_fragment
-      ~required_variables
-      fragments.more
-      (overflow_values omitted)
+    Keeper_memory_os_render.render_resolved_fragment fragments.more (overflow_values omitted)
   in
   (* A longer wording, or the line a missing fragment leaves, reserves its own
      length. An omitted count has no more digits than the number of facts.
@@ -141,7 +146,6 @@ let render_bounded_lines ~fragments ~header ~max_bytes facts =
   let longest_overflow_line =
     match
       Keeper_memory_os_render.resolved_fragment_line
-        ~required_variables
         fragments.more
         (overflow_values (List.length facts))
     with
@@ -174,6 +178,27 @@ let render_bounded_lines ~fragments ~header ~max_bytes facts =
   header ^ "\n" ^ String.concat "\n" lines, rows
 ;;
 
+(* An epoch without facts has no rows to leave out, so the sentence under the
+   header is the only line the bound can refuse. A digest that is its header
+   alone still reads as an empty epoch: it has neither rows nor an overflow
+   pointer. The first rendering only measures. *)
+let render_empty_state ~fragments ~header ~max_bytes ~keeper_id =
+  let measured =
+    match Keeper_memory_os_render.resolved_fragment_line fragments.empty [] with
+    | Ok line | Error line -> line
+  in
+  let bytes = String.length header + 1 + String.length measured in
+  if bytes <= max_bytes
+  then header ^ "\n" ^ Keeper_memory_os_render.render_resolved_fragment fragments.empty []
+  else (
+    Log.Keeper.warn
+      ~keeper_name:keeper_id
+      "memory digest left out its empty-state line: %d bytes with the header, bound %d"
+      bytes
+      max_bytes;
+    header)
+;;
+
 let compile_canonical ~fragments ~max_bytes ~keeper_id ~revision ~digest_sha256 sorted =
   let fact_count = List.length sorted in
   let derived_count =
@@ -190,7 +215,6 @@ let compile_canonical ~fragments ~max_bytes ~keeper_id ~revision ~digest_sha256 
   in
   let header =
     Keeper_memory_os_render.render_resolved_fragment
-      ~required_variables:[ "revision"; "sha256" ]
       fragments.header
       [ "revision", string_of_int revision
       ; "fact_count", string_of_int fact_count
@@ -200,8 +224,7 @@ let compile_canonical ~fragments ~max_bytes ~keeper_id ~revision ~digest_sha256 
   in
   let rendered, emitted =
     match sorted with
-    | [] ->
-      header ^ "\n" ^ Keeper_memory_os_render.render_resolved_fragment fragments.empty [], []
+    | [] -> render_empty_state ~fragments ~header ~max_bytes ~keeper_id, []
     | facts -> render_bounded_lines ~fragments ~header ~max_bytes facts
   in
   ( { keeper_id

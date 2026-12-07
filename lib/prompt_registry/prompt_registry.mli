@@ -185,7 +185,10 @@ val render_resolved_prompt_template
     runtime mutex guards are enabled. Metadata drift is observed when resolving
     the prompt, never while replaying a captured template.
     [required_variables] has the same meaning as in
-    {!resolve_and_render_prompt_template}. *)
+    {!resolve_and_render_prompt_template}. Whether the result is [Error], and
+    what it says, depends on the template, [required_variables] and the names
+    in the values, never on the values themselves, so a caller can settle from
+    the names alone whether a template renders. *)
 
 (** {1 Override lifecycle} *)
 

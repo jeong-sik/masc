@@ -461,6 +461,15 @@ let test_digest_hash_follows_the_wording_of_its_lines () =
     (not (String.equal shipped.digest_sha256 reworded.digest_sha256));
   require_ok (Prompt_registry.set_override more "- ... (more; search memory)");
   check_bound_and_omitted_count_at_every_row_offset facts;
+  let without_count = compile () in
+  require_ok (Prompt_registry.set_override more "- ... (some facts are not listed)");
+  let also_without_count = compile () in
+  check string "two wordings that leave the same line give the same digest"
+    without_count.rendered
+    also_without_count.rendered;
+  check string "and the same hash"
+    without_count.digest_sha256
+    also_without_count.digest_sha256;
   Prompt_registry.clear_prompt_override more;
   check string "the shipped wording gives the shipped hash again"
     shipped.digest_sha256
@@ -473,6 +482,76 @@ let test_digest_hash_follows_the_wording_of_its_lines () =
      && String_util.contains_substring
           without_identity.rendered
           ("sha256=" ^ String.sub without_identity.digest_sha256 0 12))
+;;
+
+(* An epoch without facts has one line under its header. A sentence that does
+   not fit the bound beside the header is left out; one that fits stays. *)
+let test_empty_digest_stays_within_its_bound () =
+  let prompt_dir = Filename.concat repo_root "config/prompts" in
+  Prompt_registry.set_markdown_dir prompt_dir;
+  Prompt_registry.load_prompts_from_directory prompt_dir;
+  let empty = Prompt_names.keeper_context_memory_os_recall_ordinary_empty in
+  let max_bytes = 400 in
+  let compile () =
+    Masc.Keeper_memory_digest.compile_bounded ~max_bytes ~keeper_id:"keeper" ~revision:1 ~facts:[]
+  in
+  Fun.protect ~finally:(fun () -> Prompt_registry.clear_prompt_override empty)
+  @@ fun () ->
+  let shipped = compile () in
+  check bool "a sentence that fits stays under the header" true
+    (String.contains shipped.rendered '\n');
+  require_ok (Prompt_registry.set_override empty (String.make (max_bytes + 1) 'e'));
+  let oversize = compile () in
+  if String.length oversize.rendered > max_bytes
+  then failf "bound %d exceeded: %d bytes" max_bytes (String.length oversize.rendered);
+  check bool "the digest is its header alone" false (String.contains oversize.rendered '\n');
+  check bool "the header still carries the revision" true
+    (String_util.contains_substring oversize.rendered "revision=1")
+;;
+
+(* The registry raises when a prompt file is there and cannot be opened. The
+   reading takes that as the reason its lines give: the digest still compiles
+   with its fact row and its revision, and names the fragment it could not
+   read. An absent file is another reason, so it shows another hash. *)
+let test_digest_survives_a_prompt_file_that_cannot_be_opened () =
+  (* Root bypasses this OS permission check; do not count it as exercised. *)
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  with_temp_keepers @@ fun keepers_dir ->
+  let prompt_dir = Filename.concat keepers_dir "prompts" in
+  Unix.mkdir prompt_dir 0o755;
+  let copy = Filename.concat prompt_dir "keeper.md" in
+  Out_channel.with_open_bin copy (fun channel ->
+    Out_channel.output_string
+      channel
+      (In_channel.with_open_bin
+         (Filename.concat repo_root "config/prompts/keeper.md")
+         In_channel.input_all));
+  (* Pinning scans the file and empties the registry's file cache, so the
+     next reading opens the file. *)
+  Prompt_registry.set_markdown_dir prompt_dir;
+  let header = Prompt_names.keeper_context_memory_os_recall_digest_header in
+  let compile () =
+    Masc.Keeper_memory_digest.compile
+      ~keeper_id:"keeper"
+      ~revision:1
+      ~facts:[ fact ~claim:"kept beside an unopened file" () ]
+  in
+  let unopened = with_denied_mode copy 0o000 compile in
+  check bool "the header line names the fragment it could not read" true
+    (String_util.contains_substring unopened.rendered header);
+  check bool "the revision still reaches the keeper" true
+    (String_util.contains_substring unopened.rendered "revision=1");
+  check bool "the fact row is rendered" true
+    (String_util.contains_substring unopened.rendered "kept beside an unopened file");
+  let opened = compile () in
+  check bool "the file renders its wording once it opens" false
+    (String_util.contains_substring opened.rendered header);
+  Sys.remove copy;
+  let absent = compile () in
+  check bool "an absent file leaves the line of a missing fragment" true
+    (String_util.contains_substring absent.rendered header);
+  check bool "an unopened file and an absent one give different hashes" true
+    (not (String.equal unopened.digest_sha256 absent.digest_sha256))
 ;;
 
 let test_explicit_keepers_dirs_do_not_cross_contaminate () =
@@ -685,6 +764,10 @@ let () =
             `Quick
             test_digest_hash_follows_the_wording_of_its_lines
         ; test_case
+            "empty digest stays within its bound"
+            `Quick
+            test_empty_digest_stays_within_its_bound
+        ; test_case
             "recall has no size threshold"
             `Quick
             test_recall_does_not_hide_current_truth_behind_a_size_threshold
@@ -696,6 +779,10 @@ let () =
             "digest bound and omitted count survive missing line fragments"
             `Quick
             test_digest_bound_and_omitted_count_survive_missing_line_fragments
+        ; test_case
+            "digest survives a prompt file that cannot be opened"
+            `Quick
+            test_digest_survives_a_prompt_file_that_cannot_be_opened
         ; test_case
             "board provenance survives the wire"
             `Quick

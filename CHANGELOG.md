@@ -24,6 +24,7 @@
   (#57688).
 - Add-on Lane subscriptions accept an optional `wake = true` flag (`lane-subscriptions.toml` and `masc_lane_updates`) that coalesces unread observations into at most one pending one-shot `masc.keeper_wake` schedule per subscription and withdraws pending wakes when `wake` is disabled or the subscription is removed (#57715).
 - `1 Lanes → Workflows` projects Schedules, Add-on Lane modules, live Keeper turns, subscription `wake` toggles, and Task/Goal progress into loose workflow cards with a TOML-free `+ 새 작업 흐름 만들기` composer (#57717).
+- BrowserAct `open_space` opens an ego task space by name. It takes `name` and `profile` (the browser Profile id, not its display name) and no lane, `clientId` or `tabId`, attaches one more installation of the ego package that already runs, and answers that installation's `clientId` within 60 seconds. A name is shared between Keepers: a name that is already open answers the same connection with `alreadyOpen`, whichever Keeper opened it. A name in another Profile is refused, and a Space that does not open leaves no installation behind. A name whose Space `finish_space` closed opens again on a new installation; a Space finished with Pages kept, or with tabs the agent did not open left in it, stays as the operator's, and its name does not open again (#57714).
 
 ### Changed
 
@@ -86,6 +87,9 @@
   candidate with its failure, and each waiting one with the time its provider
   stated (#57739).
 - The digest wording test sweeps the byte bound for an overflow pointer override that leaves out `{{omitted}}`, instead of compiling it at one bound, and covers a header override without `{{revision}}` and `{{sha256}}`. Two interface comments are narrowed: a fragment's identity leaves out its key and required variables, and a digest without ordinary facts is not held to the byte bound (#57744).
+- `masc browser-lane-setup --mode ego` writes only the `command` of `[browser.live.ego]` and prints the declared Space. The `masc-keepers` default name, the `--ego-space` flag and the setup-time check of ego lite's task space listing are removed (#57657).
+- A Space declared by `operator_space_id` is not opened while the operator owns it; the Keeper's take_over claims it. A Space declared by `name` and `profile` or by `agent_space_id` that the operator owns is refused instead of claimed, and a number-declared Space is not opened when ego's task space listing cannot be read. A Space declared by `name` and `profile` is refused when it already lives in another Profile (#57657).
+- A step refused because the operator holds the ego task space now also names `open_space` as the way to continue in another space (#57714).
 
 ### Removed
 
@@ -219,6 +223,7 @@
   blobs in the lane add-on evidence store whose JSON has `"format":"rgb8"`
   and a `dos_capture` or `msx_capture` source kind. Observations that named
   them keep the reference, and a read of that reference fails (#57688).
+- `runtime.toml` refuses a name or a number as the `space` of `[browser.live.ego]`. Declare the Space the browser Add-on serves as the `[browser.live.ego.space]` table: `name` with `profile` (the id `profiles()` lists, not its name), `agent_space_id`, or `operator_space_id` for a Space the operator made and a Keeper may claim. An installation binding takes the same table as `space`. One installation serves one Space; with no Space declared in either place it does not start, and the message says why (#57657).
 
 ## [0.83.49] - 2026-12-06
 

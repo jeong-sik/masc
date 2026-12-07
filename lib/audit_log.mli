@@ -192,23 +192,6 @@ val log_non_public_tool_call :
     [surface=non_public] details envelope so dashboards can distinguish
     explicitly discovered MCP traffic from other registered calls. *)
 
-val log_client_tool_host_failure :
-  config ->
-  agent_id:string ->
-  reported_agent:string ->
-  client_name:string ->
-  tool_name:string ->
-  transport:string ->
-  message:string ->
-  ?phase:string ->
-  ?request_id:string ->
-  ?session_id:string ->
-  ?trace_id:string ->
-  ?timeout_ms:int ->
-  unit -> unit
-(** [agent_id] is the resolved reporting caller. [reported_agent] identifies
-    the agent whose failure was reported and is retained in [details]. *)
-
 val log_gate_decision :
   config ->
   agent_id:string ->

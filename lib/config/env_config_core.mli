@@ -105,19 +105,13 @@ val trim_opt : string option -> string option
 
 val strip_trailing_slashes : string -> string
 val strip_path_trailing_slashes : string -> string
-val expand_home_prefix : string -> string
-(** A value that starts with ["~/"] with that prefix replaced by [HOME]; any
-    other value, and a value with no [HOME] to read, unchanged. The one rule
-    every config path that names a file under the operator's home shares.
-    Read [HOME] only for that prefix; absolute and other unchanged paths
-    perform no environment lookup. *)
 
 val home_dir_opt : unit -> string option
-(** [HOME] as {!expand_home_prefix} reads it: trimmed, [None] when unset or
+(** [HOME] read for ["~/"] expansion: trimmed, [None] when unset or
     blank. *)
 
 val expand_home_prefix_under : home:string option -> string -> string
-(** {!expand_home_prefix} against the given home instead of the one read
+(** Expand a leading ["~/"] prefix against the given home instead of the one read
     from the environment. A reader that keeps its result for later calls
     reads the home once, passes it here, and keeps it beside the result. *)
 

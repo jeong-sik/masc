@@ -1,15 +1,12 @@
 (** Eval_harness — scenario-based behavioural evaluation for Keeper
     agents.
 
-    Defines scenario / grader / metric types, the pass@k / summary helpers
-    and a tool-expectation check. METR Task Standard / OpenAI Harness
-    inspired.
+    Defines scenario / grader / metric types and the pass@k / summary helpers.
+    METR Task Standard / OpenAI Harness inspired.
 
     The coding-eval report ([test/coding_eval_report.ml]) is the only
     caller. It reads the typed records, {!summarize_runs} and
-    {!report_to_string}. Nothing calls
-    {!check_tool_expectations_with_evidence} or applies [graders]. The
-    [score_std_dev] aggregator is hidden.
+    {!report_to_string}. The [score_std_dev] aggregator is hidden.
 
     @since 2.73.0 *)
 
@@ -111,16 +108,6 @@ type eval_suite_result = {
   total_cost_usd : float option;
   total_runs : int;
 }
-
-(** {1 Grading runners} *)
-
-val check_tool_expectations_with_evidence :
-  tool_expectation list ->
-  Eval_tool_selector.call list ->
-  grader_result list
-(** Run every tool expectation against descriptor-aware tool-call
-    evidence. Use this for replay/shadow harnesses that carry
-    [route_evidence]. *)
 
 (** {1 Pass@k + summary} *)
 

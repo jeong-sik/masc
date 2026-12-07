@@ -289,7 +289,7 @@ let with_keeper_lane_lock observation table ~lane_label ?wait_budget ~base_path 
           let outcome =
             match f () with
             | value -> Lane_lock_returned value
-            | exception exn -> (* cancel-guard-ok: PROVISIONAL, delete with #37372. The exception is stashed as Lane_lock_raised and thrown again at line 563 once the lane in-flight counter is decremented. *)
+            | exception exn -> (* Stashed as Lane_lock_raised and re-thrown once the lane in-flight counter is decremented. *)
               Lane_lock_raised (exn, Printexc.get_raw_backtrace ())
           in
           `Persistence (outcome, elapsed_seconds started))

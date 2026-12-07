@@ -606,7 +606,7 @@ let test_board_visibility_advertised_values_decode () =
   check_every_advertised_value_decodes
     ~label:"board visibility"
     ~decodes:(fun v ->
-      Option.is_some (Masc.Board_core_classify.visibility_of_string v))
+      Option.is_some (Masc_board_handlers.Board_core_classify.visibility_of_string v))
     ~advertised:(advertised_values_for ~property:"visibility")
 ;;
 

@@ -16,14 +16,6 @@ let parse_bool_token raw =
   else None
 ;;
 
-let env_opt name =
-  match Env_config_core.raw_value_opt name with
-  | None -> None
-  | Some raw ->
-      let value = String.trim raw in
-      if String.equal value "" then None else Some value
-;;
-
 let get_bool_logged ?(invalid = Default) name ~default =
   match Env_config_core.resolve_value name with
   | Env_config_core.Unset -> default

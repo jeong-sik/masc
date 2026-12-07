@@ -126,7 +126,6 @@ Keeper stop/pause 조건으로 사용하지 않는다. Cost, turn, tool-call 통
 
 ```
 Scenario -> goal + setup_messages + tool_expectations + graders
-Tool 채점 -> check_tool_expectations_with_evidence 가 정의돼 있다. 지금 부르는 곳은 없다
 Grader   -> Deterministic (Exact/Contains/Regex/NotContains)
          -> ModelBased (LLM 프롬프트 + rubric)
 Summary  -> 호출자가 만든 run 목록에서 EvalResult 생산 (summarize_runs)

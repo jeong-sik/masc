@@ -687,7 +687,6 @@ let make_health_fields ?(listener = default_listener) ?section_timings_ref
     ("fd_accountant", fd_accountant_json);
     ("provider_connection_cache", provider_connection_cache_json);
     ("disk_observation", disk_observation_json);
-    ("server_hibernation", Server_hibernation.status_json ());
     ("keeper_fleet_safety", keeper_fleet_safety);
     ("keeper_identity_drift", keeper_identity_drift_json);
     ("librarian", librarian_json);

@@ -2306,7 +2306,7 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
             ~bound:(result_bound_of_plan loading_plan tool.schema.name)
             ~arrival
             settled
-        | exception exn -> (* cancel-guard-ok: PROVISIONAL, delete with #37372. This arm ends by re-throwing with the original backtrace nine lines down. The site is correct; the marker exists only because the guard reads eight lines. *)
+        | exception exn -> (* Re-throws with the original backtrace below. *)
           let backtrace = Printexc.get_raw_backtrace () in
           Eio.Cancel.protect (fun () ->
             ignore

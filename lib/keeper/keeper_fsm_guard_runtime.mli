@@ -6,8 +6,7 @@
     [Turn_phase_transition_violation]) bumps the
     [Otel_metric_store.metric_fsm_guard_violation] counter labelled with
     [action] / [stage], and is re-raised unchanged.  FSM contract
-    violations are fail-closed in production and tests;
-    [MASC_FSM_GUARD_ASSERT] is no longer a runtime soft-mode escape hatch.
+    violations are always fail-closed in production and tests.
     The catch is widened to all exceptions (rather than naming the typed
     ones) because [Keeper_registry] already depends on this module, so a
     back-reference would form a dependency cycle.

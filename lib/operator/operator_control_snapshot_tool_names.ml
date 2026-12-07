@@ -1,1 +1,0 @@
-let collect_recent_tool_names = Keeper_status_metrics.collect_recent_tool_names

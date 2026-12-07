@@ -314,10 +314,6 @@ module Ring : sig
       (SIGKILL, [Unix._exit], a crash) loses the lines still queued. *)
 end
 
-val client_tool_host_error :
-  ?module_name:string -> ?details:Yojson.Safe.t -> string -> unit
-(** Mirror a client/tool-host failure into the dashboard log ring with its own source. *)
-
 (** Functor for creating module-specific loggers.
     [M.name] controls the env-var key MASC_LOG_{NAME}_LEVEL
     and the context prefix in log output. *)

@@ -1,7 +1,7 @@
 (** Otel_metric_store adapter for neutral Board metric hooks.
 
     Holds the only [variant -> Otel_metric_store label string] mappings for the
-    typed label dimensions on {!Board_metrics_hooks.observer}. The emitted
+    typed label dimensions on {!Masc_board_handlers.Board_metrics_hooks.observer}. The emitted
     strings are byte-identical to the values the pre-typed string hooks
     passed, so existing dashboards and alerts keyed on these labels keep
     working. The mappings are total (no [_ ->] wildcard) so adding a label
@@ -11,7 +11,7 @@
 let flusher_switch_finished_label = "switch_finished"
 
 let install () =
-  Board_metrics_hooks.set_observer
+  Masc_board_handlers.Board_metrics_hooks.set_observer
     {
       observe_persist_lock_acquire_sec =
         (fun seconds ->

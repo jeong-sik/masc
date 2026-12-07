@@ -631,7 +631,7 @@ let run_admitted ~release_fd ~lock_path execution_context fd f =
     let body =
       match f () with
       | value -> `Returned value
-      | exception exn -> `Raised (exn, Printexc.get_raw_backtrace ()) (* cancel-guard-ok: PROVISIONAL, delete with #37372. The exception is stashed as `Raised and thrown again with its backtrace on both arms that consume it (:501 and :516); the release failure is logged there and never replaces it. *)
+      | exception exn -> `Raised (exn, Printexc.get_raw_backtrace ()) (* Exception is stashed as `Raised and re-raised with its backtrace on both consuming arms; release failure never replaces it. *)
     in
     let release = release_fd fd in
     match body, release with

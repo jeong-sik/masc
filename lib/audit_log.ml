@@ -1410,26 +1410,6 @@ let log_non_public_tool_call config ~agent_id ~tool_name ~success ~error_msg
   log_action config ~agent_id ~action:(Custom "non_public_tool_call")
     ~details ?trace_id ~outcome ()
 
-let log_client_tool_host_failure config ~agent_id ~reported_agent ~client_name ~tool_name
-    ~transport ~message ?phase ?request_id ?session_id ?trace_id ?timeout_ms () =
-  let details =
-    `Assoc
-      (List.filter_map
-         Fun.id
-         [
-           Some ("reported_agent", `String reported_agent);
-           Some ("client_name", `String client_name);
-           Some ("tool_name", `String tool_name);
-           Some ("transport", `String transport);
-           Option.map (fun value -> ("phase", `String value)) phase;
-           Option.map (fun value -> ("request_id", `String value)) request_id;
-           Option.map (fun value -> ("session_id", `String value)) session_id;
-           Option.map (fun value -> ("timeout_ms", `Int value)) timeout_ms;
-         ])
-  in
-  log_action config ~agent_id ~action:(Custom "client_tool_host_failure")
-    ~details ?trace_id ~outcome:(Failure message) ()
-
 let log_gate_decision config ~agent_id ~trace_id ~decision ~action_type ~confirmation_state () =
   log_action config ~agent_id
     ~action:(GateDecision decision)

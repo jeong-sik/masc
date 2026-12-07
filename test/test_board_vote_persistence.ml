@@ -907,7 +907,7 @@ let test_vote_survives_snapshot_before_persistence_release
   in
   let store = Board_dispatch.backend () in
   let snapshot_pending = ref true in
-  let noop : Board_metrics_hooks.observer =
+  let noop : Masc_board_handlers.Board_metrics_hooks.observer =
     { observe_persist_lock_acquire_sec = (fun _ -> ())
     ; observe_persist_lock_held_sec = (fun _ -> ())
     ; inc_dispatch_flusher_start_outcome = (fun () -> ())
@@ -937,9 +937,9 @@ let test_vote_survives_snapshot_before_persistence_release
           | Error error -> Alcotest.fail error)) }
   in
   Fun.protect
-    ~finally:(fun () -> Board_metrics_hooks.set_observer noop)
+    ~finally:(fun () -> Masc_board_handlers.Board_metrics_hooks.set_observer noop)
     (fun () ->
-      Board_metrics_hooks.set_observer observer;
+      Masc_board_handlers.Board_metrics_hooks.set_observer observer;
       match cast () with
       | Ok _ -> ()
       | Error error -> Alcotest.fail (Board.show_board_error error));

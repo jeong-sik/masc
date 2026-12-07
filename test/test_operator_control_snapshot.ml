@@ -735,64 +735,6 @@ let test_snapshot_lightweight_summary_omits_heavy_activity () =
    [Operator_control_snapshot_cache] API directly rather than the removed
    internal cache types. *)
 
-let test_digest_workspace_includes_tool_host_failure_attention () =
-  Eio_main.run @@ fun env ->
-  ensure_fs env;
-  Eio.Switch.run @@ fun sw ->
-  let base_dir = temp_dir () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_dir base_dir)
-    (fun () ->
-      let config = Workspace.default_config base_dir in
-      ignore (Workspace.init config ~agent_name:(Some "owner"));
-      ignore (Workspace.bind_session config ~agent_name:"owner" ~capabilities:[] ());
-      Dashboard_tool_host_events.record ~fs:() config ~reported_by:"codex"
-        {
-          Dashboard_tool_host_events.agent_name = "codex";
-          client_name = "codex";
-          tool_name = "masc_keeper_msg";
-          transport = "mcp_http";
-          phase = Some "tools/call";
-          cause = Failure_envelope.Tool_host_timeout;
-          message = "timed out awaiting tools/call after 90s";
-          request_id = Some "opsd-toolhost-1";
-          session_id = Some "sess-toolhost-1";
-          trace_id = Some "trace-toolhost-1";
-          timeout_ms = Some 90000;
-        };
-      let digest =
-        match Operator_control.digest_json ~actor:"dashboard"
-                (operator_ctx env sw config "dashboard")
-        with
-        | Ok json -> json
-        | Error err -> Alcotest.fail err
-      in
-      let attention_items =
-        Yojson.Safe.Util.(digest |> member "attention_items" |> to_list)
-      in
-      let tool_host_attention =
-        List.find_opt
-          (fun item ->
-            Yojson.Safe.Util.(item |> member "kind" |> to_string)
-            = "tool_host_timeout"
-            && Yojson.Safe.Util.
-                 (item |> member "evidence" |> member "failure_envelope"
-                |> member "evidence_ref" |> member "request_id" |> to_string)
-               = "opsd-toolhost-1")
-          attention_items
-      in
-      let item =
-        match tool_host_attention with
-        | Some item -> item
-        | None -> Alcotest.fail "expected tool host attention item"
-      in
-      Alcotest.(check string) "tool host severity" "bad"
-        Yojson.Safe.Util.(item |> member "severity" |> to_string);
-      Alcotest.(check string) "tool host operator action" "masc_operator_digest"
-        Yojson.Safe.Util.
-          (item |> member "evidence" |> member "failure_envelope"
-         |> member "operator_action" |> to_string))
-
 let assert_snapshot_rejects_pending_confirm_store store_json =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -918,11 +860,11 @@ let test_recent_tool_names_take_the_newest_rows () =
   Alcotest.(check (list string))
     "newest row first, then older ones, up to the limit"
     [ "newest_a"; "newest_b"; "middle"; "oldest_a" ]
-    (Operator_control_snapshot_tool_names.collect_recent_tool_names ~limit:4 lines);
+    (Keeper_status_metrics.collect_recent_tool_names ~limit:4 lines);
   Alcotest.(check (list string))
     "a limit the newest row alone fills stops there"
     [ "newest_a" ]
-    (Operator_control_snapshot_tool_names.collect_recent_tool_names ~limit:1 lines)
+    (Keeper_status_metrics.collect_recent_tool_names ~limit:1 lines)
 ;;
 
 let test_recent_tool_names_skip_a_malformed_row () =
@@ -932,14 +874,14 @@ let test_recent_tool_names_skip_a_malformed_row () =
   Alcotest.(check (list string))
     "a malformed row between two good ones is skipped, not fatal"
     [ "newest"; "oldest" ]
-    (Operator_control_snapshot_tool_names.collect_recent_tool_names ~limit:4 lines)
+    (Keeper_status_metrics.collect_recent_tool_names ~limit:4 lines)
 ;;
 
 let test_recent_tool_names_ignore_blank_rows () =
   Alcotest.(check (list string))
     "blank rows carry no names and do not stop the walk"
     [ "only" ]
-    (Operator_control_snapshot_tool_names.collect_recent_tool_names
+    (Keeper_status_metrics.collect_recent_tool_names
        ~limit:4
        [ ""; turn_row [ "only" ]; "   " ])
 ;;
@@ -1407,12 +1349,6 @@ let () =
             "the row from the Owner is the row from the file"
             `Quick
             test_keeper_row_from_the_owner_is_the_row_from_the_file
-        ] );
-      ( "tool host attention"
-      , [ Alcotest.test_case
-            "digest includes typed tool-host failure"
-            `Quick
-            test_digest_workspace_includes_tool_host_failure_attention
         ] );
       ( "current task"
       , [ Alcotest.test_case

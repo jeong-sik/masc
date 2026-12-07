@@ -157,8 +157,8 @@ let test_preregistered_draft_and_ssot_codes () =
     (List.length expected_draft_codes);
   check
     string
-    "keeper_boot_phase_conflict matches Keeper_boot_refusal SSOT"
-    Keeper_boot_refusal.keeper_boot_phase_conflict_code
+    "keeper_boot_phase_conflict wire string"
+    "keeper_boot_phase_conflict"
     (C.to_string C.Keeper_boot_phase_conflict);
   let auth_codes =
     Masc_domain.Auth_error_code.

@@ -19,85 +19,11 @@ let health_from_attention_items (items : attention_item list) =
   else if has Sev_warn then "warn"
   else "ok"
 
-let tool_host_attention_window_sec = 900.0
-let tool_host_attention_limit = 12
-
-let is_tool_host_entry (entry : Log.Ring.entry) =
-  String.equal (String.lowercase_ascii entry.module_name)
-    (String.lowercase_ascii Failure_envelope.tool_host_log_module_name)
-
-let recent_tool_host_entries () =
-  Log.Ring.recent ~limit:tool_host_attention_limit
-    ~module_filter:Failure_envelope.tool_host_log_module_name ()
-
-let tool_host_ring_change_affects_attention (change : Log.Ring.entry_change) =
-  if is_tool_host_entry change.entry then true else
-    match change.overwritten with
-    | Some previous when is_tool_host_entry previous ->
-        (* A profile log produced by this reader can overwrite a very old
-           ToolHost row. If twelve newer rows still own the module window,
-           that overwrite cannot change the selected projection or feed back
-           into another read. This is an in-memory scan, never writer I/O. *)
-        let retained = recent_tool_host_entries () in
-        List.length retained < tool_host_attention_limit
-        || List.exists (fun (entry : Log.Ring.entry) -> entry.seq < previous.seq) retained
-    | Some _ | None -> false
-
 let earlier_deadline left right = match left, right with
   | None, deadline | deadline, None -> deadline
   | Some left, Some right -> Some (Float.min left right)
 
-let tool_host_attention_observation ~now entries =
-  let rec dedup seen acc deadline = function
-    | [] -> List.rev acc, deadline
-    | (entry : Log.Ring.entry) :: rest ->
-        match Masc_domain.parse_iso8601_opt entry.ts with
-        | Some ts when now -. ts <= tool_host_attention_window_sec
-            && is_tool_host_entry entry ->
-          (match Failure_envelope.find_in_json entry.details with
-          | None -> dedup seen acc deadline rest
-          | Some envelope ->
-              let fingerprint =
-                String.concat "|"
-                  [
-                    Failure_envelope.tool_host_cause_code envelope.cause;
-                    Option.value ~default:"" envelope.entity_id;
-                    envelope.summary;
-                  ]
-              in
-              if List.mem fingerprint seen then
-                dedup seen acc deadline rest
-              else
-                let item =
-                  {
-                    kind = Failure_envelope.tool_host_cause_code envelope.cause;
-                    severity =
-                      operator_severity_of_failure_envelope envelope.severity;
-                    summary = envelope.summary;
-                    target_type = Operator_action_constants.workspace_target_type;
-                    target_id = None;
-                    actor = None;
-                    evidence =
-                      `Assoc
-                        [
-                          ("log_ts", `String entry.ts);
-                          ( "failure_envelope",
-                            Failure_envelope.to_yojson envelope );
-                        ];
-                  }
-                in
-                let expires = Float.next_after (ts +. tool_host_attention_window_sec) infinity in
-                let next = if Float.is_finite expires then Some expires else None in
-                dedup (fingerprint :: seen) (item :: acc) (earlier_deadline deadline next) rest)
-        | Some _ | None -> dedup seen acc deadline rest
-  in
-  dedup [] [] None entries
-
-let recent_tool_host_failure_observation ~now () =
-  recent_tool_host_entries ()
-  |> tool_host_attention_observation ~now
-
-let build_workspace_attention_observation ~now config =
+let build_workspace_attention_observation ~now:(_ : float) config =
   let pending_confirms = read_pending_confirms config in
   let pending_items =
     if pending_confirms = [] then []
@@ -116,11 +42,8 @@ let build_workspace_attention_observation ~now config =
         };
       ]
   in
-  let host_items, deadline = recent_tool_host_failure_observation ~now () in
-  let deadline = match deadline, pending_confirm_deadline_unix pending_confirms with
-    | None, deadline | deadline, None -> deadline
-    | Some left, Some right -> Some (Float.min left right) in
-  List.sort compare_attention (host_items @ pending_items), deadline
+  let deadline = pending_confirm_deadline_unix pending_confirms in
+  List.sort compare_attention pending_items, deadline
 
 (* [Paused_on_blocker] and [Paused] share the wire reason, so both are
    [keeper_paused]; the row's [next_human_action] tells them apart. *)
@@ -414,7 +337,3 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
 let digest_json ?actor ?target_type ?target_id ?include_workers ctx =
   observe ?actor ?target_type ?target_id ?include_workers ctx
   |> Result.map (fun observation -> observation.Dashboard_projection_cache.json)
-
-module For_testing = struct
-  let tool_host_attention_observation = tool_host_attention_observation
-end

@@ -108,8 +108,6 @@ module FileSystem : sig
       is read and before renewal and publication. Production never sets it. *)
 
   (** Atomic operations *)
-  val atomic_increment : t -> string -> int result
-  val atomic_get : t -> string -> int result
   val atomic_update : t -> string -> f:(string option -> string) -> string result
 
   (** Health check *)

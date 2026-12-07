@@ -565,18 +565,6 @@ let signal_keeper_wakeup ~base_dir ~keeper ~run_id ~terminal =
       (Printexc.to_string exn)
 ;;
 
-let wake_keeper_on_fusion_completion
-      ~base_dir ~keeper ~run_id ~channel ~terminal ~board_post_id :
-    (unit, string) result =
-  match
-    commit_keeper_wake_stimulus
-      ~base_dir ~keeper ~run_id ~channel ~terminal ~board_post_id
-  with
-  | Error _ as err -> err
-  | Ok () ->
-    signal_keeper_wakeup ~base_dir ~keeper ~run_id ~terminal;
-    Ok ()
-
 let delivery_key_of_run_id run_id =
   Keeper_chat_delivery_identity.Request_id.of_string run_id
   |> Result.map (fun request_id ->

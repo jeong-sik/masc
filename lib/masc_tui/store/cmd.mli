@@ -205,7 +205,6 @@ type get_request =
       provider : string;
       attempt_id : string;
     }
-  | Get_board_quarantines of { keeper : string; generation : int }
   | Get_keeper_personal_memory of { keeper : string; generation : int }
       (** The private personal-Memory read of one Keeper. It is sent only when
           the operator opens or reloads the view. *)
@@ -241,14 +240,13 @@ type get_request =
   | Get_presets
   | Get_preset_show of { name : string }
   | Get_runtime_params
-  (* Wave 4 Layer 4: Lanes Inventory, Standalone Lanes, Exact Run Detail, Verifier Runs, Quarantines & Lane Add-ons *)
+  (* Wave 4 Layer 4: Lanes Inventory, Standalone Lanes, Exact Run Detail, Verifier Runs & Lane Add-ons *)
   | Get_lanes_inventory
   | Get_standalone_lanes
   | Get_exact_lane_run_detail of { run_id : string }
   | Get_verification_runs
   | Get_goal_verification_runs
   | Get_goal_confirmation of { goal_id : string }
-  | Get_keeper_board_attention_quarantines of { keeper : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
       instance_id : string;
@@ -453,7 +451,6 @@ type post_request =
       enabled : bool;
     }
   | Post_oauth_disconnect of { keeper : string; provider : string }
-  | Post_board_recovery of Board_quarantine.inventory_item
   | Post_memory_scene of Wire_wardrobe.scene_request * string
   | Post_keeper_personal_memory_retraction of
       Wire_personal_memory.retraction_request
@@ -616,18 +613,12 @@ type post_request =
   | Post_preset_delete of { name : string }
   | Post_runtime_param_set of { param_key : string; value : Yojson.Safe.t }
   | Post_runtime_param_clear of { param_key : string }
-  (* Wave 4 Layer 4: Runtime Routing CRUD, Raw Preview, Quarantine Recovery, Lane Add-ons & Browser Operator *)
+  (* Wave 4 Layer 4: Runtime Routing CRUD, Raw Preview, Lane Add-ons & Browser Operator *)
   | Post_runtime_routing_action of {
       action : Wire_runtime.runtime_routing_action;
       label : Say.t;
     }
   | Post_runtime_config_raw_preview of { source_text : string }
-  | Post_board_attention_quarantine_recovery of {
-      keeper : string;
-      partition_id : string;
-      candidate_id : string;
-      expected_quarantine_id : string;
-    }
   | Post_lane_addon_declaration_save of {
       mode : [ `Create | `Save ];
       file_name : string;

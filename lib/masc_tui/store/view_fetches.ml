@@ -1,17 +1,6 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let read_board_quarantines ~now ~keeper (m : Model.t) =
-  let req = Cmd.Get_board_quarantines { keeper; generation = 0 } in
-  if not (Rbac_policy.can_fetch_get m.auth_session req) then (m, [])
-  else
-    let generation = (Board_recovery.entry ~keeper m.knowledge.board_recovery).generation + 1 in
-    let sent = Cmd.Get_board_quarantines { keeper; generation } in
-    let read = Cmd.read_of_get ~epoch:m.epoch ~now sent in
-    let board_recovery, _ = Board_recovery.read ~keeper ~read m.knowledge.board_recovery in
-    { m with knowledge = { m.knowledge with board_recovery } },
-    [Cmd.Http_get { epoch = m.epoch; req = sent }]
-
 (* Every read of the personal rows goes through these two. A session that may
    not read them gets a view that says why, instead of a GET the RBAC filter
    would drop and leave the view reading forever. *)
@@ -305,8 +294,7 @@ let visible_wardrobe_fetches reqs (m : Model.t) =
   match Model.selected_keeper_name m with
   | Some name when Nav.equal_workspace m.nav.workspace Nav.Keepers
                    && not (Model.is_personal_keepers_mode m)
-                   && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox
-                   && not (Board_recovery.shown ~keeper:name m.knowledge.board_recovery) ->
+                   && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox ->
       List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req }) (reqs ~name m [])
   | Some _ | None -> []
 
@@ -815,12 +803,6 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
             && Knowledge_store.equal_keeper_memory_subview
                  m.knowledge.keeper_memory_subview Knowledge_store.Kmem_journal)
            (Cmd.Get_keeper_memory_journal { keeper = name; limit = Some 50 })
-  | Nav.Keeper_work_sandbox
-    when Board_recovery.shown ~keeper:name m.knowledge.board_recovery ->
-      let e = Board_recovery.entry ~keeper:name m.knowledge.board_recovery in
-      if needs_fetch ~force e.inventory && not (Observed.is_loading e.inventory) then
-        [Cmd.Get_board_quarantines { keeper = name; generation = e.generation + 1 }]
-      else []
   | Nav.Keeper_work_sandbox ->
       let sandbox_needed =
         Infra_store.keeper_sandbox_needed ~force ~keeper:name m.infra

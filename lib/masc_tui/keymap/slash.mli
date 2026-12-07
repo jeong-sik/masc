@@ -124,13 +124,6 @@ type lane_action =
       replacement : string;
     }
   | Lane_run_inspect of string
-  | Lane_quarantines of string
-  | Lane_quarantine_recover of {
-      keeper : string;
-      partition_id : string;
-      candidate_id : string;
-      quarantine_id : string;
-    }
   | Lane_raw_preview
   | Lane_api_concurrency of { runtime_id : string; max_concurrent : int }
 

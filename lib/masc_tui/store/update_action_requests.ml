@@ -69,9 +69,7 @@ let refresh ~now (m : Model.t) =
       ] )
   else if Option.is_some (Model.personal_memory_focused m) then
     View_fetches.reread_personal_memory m
-  else (match board_recovery_keeper m with
-  | Some keeper -> View_fetches.read_board_quarantines ~keeper ~now m
-  | None ->
+  else
     let next =
       let m0 =
         if
@@ -150,7 +148,7 @@ let refresh ~now (m : Model.t) =
     ( Model.with_toast ~now ~level:Model.Toast_info
         (Say.make ~ko:"현재 화면 새로고침 중" ~en:"Refreshing active view")
         next
-    , view_cmds @ probe_cmd @ diagram_cmds @ oauth_refresh_cmd ))
+    , view_cmds @ probe_cmd @ diagram_cmds @ oauth_refresh_cmd )
 
 let draft_wardrobe_request ~now (m : Model.t) =
   match active_wardrobe_target m, Rbac_policy.can_chat_with_keeper m.auth_session with
@@ -182,16 +180,6 @@ let context_primary_action ~now (m : Model.t) =
   if Option.is_some (Model.personal_memory_focused m) then
     begin_personal_memory_confirmation ~now m
   else
-  match board_recovery_keeper m with
-  | Some keeper -> (
-      match Rbac.decide m.auth_session Rbac.Admin_only with
-      | Rbac.Denied reason -> rbac_denied_toast ~now reason m
-      | Rbac.Allowed ->
-      (match Board_recovery.start ~keeper m.knowledge.board_recovery with
-       | None -> (m, [])
-       | Some (recovery, item) ->
-           (set_board_recovery m recovery, [Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_board_recovery item }])))
-  | None ->
   match active_artifact_target m with
   | Some art -> (
       match Rbac.decide m.auth_session Rbac.Admin_only with
@@ -1185,12 +1173,8 @@ let probe_sandbox ~now (m : Model.t) =
                  && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                       Nav.Keeper_work_sandbox -> (
               match Model.selected_keeper_name m with
-              | Some name
-                when not
-                       (Board_recovery.shown ~keeper:name
-                          m.knowledge.board_recovery) ->
-                  Some (`Keeper name, name)
-              | Some _ | None -> None)
+              | Some name -> Some (`Keeper name, name)
+              | None -> None)
           | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
           | Nav.Infra ->
               None)

@@ -663,13 +663,6 @@ type http_reply =
       label : Say.t;
       result : (unit, http_error) result;
     }
-  | Reply_board_quarantines of {
-      keeper : string; generation : int; result : (Board_quarantine.inventory, http_error) result;
-    }
-  | Reply_board_recovery of {
-      item : Board_quarantine.inventory_item;
-      result : (Board_quarantine.recovery_receipt, http_error) result;
-    }
   | Reply_personal_memory of {
       keeper : string;
       generation : int;
@@ -793,16 +786,6 @@ type http_reply =
   | Reply_goal_confirmation of {
       goal_id : string;
       result : (Wire_work.goal_confirmation_proof, http_error) result;
-    }
-  | Reply_keeper_board_attention_quarantines of {
-      keeper : string;
-      result :
-        (Wire_runtime.board_attention_quarantines_snapshot, http_error) result;
-    }
-  | Reply_board_attention_quarantine_recovery of {
-      keeper : string;
-      partition_id : string;
-      result : (unit, http_error) result;
     }
   | Reply_runtime_routing_action of {
       label : Say.t;

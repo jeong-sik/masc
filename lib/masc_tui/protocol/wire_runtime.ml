@@ -159,15 +159,6 @@ let exact_lane_run_detail_path ~run_id =
 let verification_runs_path = Verification_runs_graphql_query.get_path
 let goal_verification_runs_path = Goal_verification_runs_graphql_query.get_path
 
-let keeper_board_attention_quarantines_path ~keeper =
-  Printf.sprintf "/api/v1/keepers/%s/board-attention/quarantines"
-    (percent_encode (String.trim keeper))
-
-let keeper_board_attention_quarantine_recovery_path ~keeper ~partition_id =
-  Printf.sprintf "/api/v1/keepers/%s/board-attention/quarantines/%s/recovery"
-    (percent_encode (String.trim keeper))
-    (percent_encode (String.trim partition_id))
-
 let lane_addon_declaration_read_path ~source_path =
   "/api/v1/lane-addons/declaration?source_path="
   ^ percent_encode (String.trim source_path)
@@ -7176,7 +7167,7 @@ let decode_runtime_params json =
   Ok { parameters }
 
 (* ── Wave 4 Layer 4: Runtime Lane CRUD, Exact Run Detail, Verifier,
-   Quarantines, Lane Add-ons Operator & Browser Operator ── *)
+   Lane Add-ons Operator & Browser Operator ── *)
 
 type runtime_routing_action =
   | Route_api_concurrency of {
@@ -7903,91 +7894,6 @@ let decode_goal_verification_runs json =
       count = List.length runs;
       runs;
     }
-
-type board_attention_quarantine_item = {
-  keeper_name : string;
-  partition_id : string;
-  candidate_id : string;
-  quarantine_id : string;
-  phase : string;
-  failure_category : string;
-  quarantined_at : float;
-  requested_by : string option;
-}
-
-type board_attention_quarantines_snapshot = {
-  count : int;
-  items : board_attention_quarantine_item list;
-  errors : (string * string) list;
-}
-
-let decode_board_attention_quarantine_item row =
-  let* keeper_name = required_nonblank_string row "keeper_name" in
-  let* partition_id = required_nonblank_string row "partition_id" in
-  let* candidate_id = required_nonblank_string row "candidate_id" in
-  let* quarantine_id = required_nonblank_string row "quarantine_id" in
-  let* phase = required_nonblank_string row "phase" in
-  let* failure_category = required_nonblank_string row "failure_category" in
-  let quarantined_at =
-    match optional_float_field row "quarantined_at" with
-    | Ok (Some f) -> f
-    | Ok None | Error _ -> 0.0
-  in
-  let requested_by =
-    match optional_nonblank_string row "requested_by" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  Ok
-    {
-      keeper_name;
-      partition_id;
-      candidate_id;
-      quarantine_id;
-      phase;
-      failure_category;
-      quarantined_at;
-      requested_by;
-    }
-
-let decode_board_attention_quarantines json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* raw_items = required_list_field body "items" in
-  let* items =
-    decode_list "items" decode_board_attention_quarantine_item raw_items
-  in
-  let count =
-    match optional_int_field body "count" with
-    | Ok (Some n) -> n
-    | Ok None | Error _ -> List.length items
-  in
-  let errors =
-    match optional_list_field body "errors" with
-    | Ok xs ->
-        List.filter_map
-          (fun j ->
-            match
-              ( optional_string_field j "keeper_name"
-              , optional_string_field j "kind" )
-            with
-            | Ok (Some k), Ok (Some kind) -> Some (k, kind)
-            | Ok (Some _), (Ok None | Error _)
-            | (Ok None | Error _), (Ok _ | Error _) ->
-                None)
-          xs
-    | Error _ -> []
-  in
-  Ok { count; items; errors }
-
-let encode_board_attention_quarantine_recovery ~candidate_id
-    ~expected_quarantine_id =
-  `Assoc
-    [
-      ("schema", `String "keeper.board_attention.quarantine.recovery.request.v1");
-      ("candidate_id", `String (String.trim candidate_id));
-      ("expected_quarantine_id", `String (String.trim expected_quarantine_id));
-      ("decision", `String "acknowledge_and_requeue");
-    ]
 
 type addon_declaration_document = {
   file_name : string;

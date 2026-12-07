@@ -232,7 +232,7 @@ Type a `/` command in the focused composer and press `Enter`
 | `/skill <subcmd>` | Skill catalog & SKILL.md editor (`refresh`, `new`, `read`, `edit`, `delete`) |
 | `/prompt <subcmd>` | System prompt overrides & runtime params (`set`, `clear`, `param-set`, `param-clear`) |
 | `/preset <subcmd>` | Workspace preset management (`list`, `show`, `save`, `create`, `restore`, `delete`) |
-| `/lane <subcmd>` | Runtime lane CRUD, exact-lane candidate reorder, run inspection, raw preview & quarantine recovery (`create`, `remove`, `rename`, `set`, `exact-append`, `exact-drop`, `exact-move`, `exact-replace`, `run`, `quarantines`, `recover`, `raw-preview`) |
+| `/lane <subcmd>` | Runtime lane CRUD, exact-lane candidate reorder, run inspection & raw preview (`create`, `remove`, `rename`, `set`, `exact-append`, `exact-drop`, `exact-move`, `exact-replace`, `run`, `raw-preview`) |
 | `/addon <subcmd>` | Lane Add-on operator controls (`attach`, `detach`, `observe`, `retain`, `act`, `evidence`, `decl-read`, `decl-new`, `slice`, `asks`, `answer`, `operator`) |
 | `/browser <subcmd>` | Browser (Ego) operator controls (`scene`, `screenshot`, `interact`, `command`) |
 | `/tools [compact\|results\|full]` | Cycle or set tool call detail mode |
@@ -477,8 +477,8 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    (`/api/v1/keepers/:name/memory-facts` with `Enter` category expand/collapse),
    and **Journal** (`/api/v1/keepers/:name/memory-journal?limit=50&activity=1`).
 4. **Work & Sandbox** (`Keeper_work_sandbox`): split overview combining Keeper's
-   work (Board quarantine recovery `[v]`, turn cadence, assigned Tasks, Goals,
-   Schedules, Board posts, and Candle balance/equipped portrait items) and
+   work (turn cadence, assigned Tasks, Goals, Schedules, Board posts, and
+   Candle balance/equipped portrait items) and
    Sandbox (backend, network mode, agent socket, shim parity, 24h tool metrics,
    and on-demand probe `[p]`). In the detail pane, press `<` or `>` to try
    on the previous or next catalog item. The cycle includes the current
@@ -528,7 +528,7 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    operator lane CRUD (`n` create, `e` edit the single default runtime or reorder
    lane candidates, `R` rename a named lane, `d` or `x` open removal confirmation and
    enter the lane ID, plus `/lane` for exact-lane candidate `append`/`drop`/`move`/`replace`,
-   raw config preview, verifier runs, and board-attention quarantine recovery),
+   raw config preview, and verifier runs),
    and deduplicated **`exact_lane_runs`** (`D` opens **Exact Run Dive** via
    `GET /api/v1/dashboard/exact-lane-runs/:run_id`).
 4. **Fusion**: dedicated 1st-class tab for live **Fusion** multi-model runs
@@ -1008,7 +1008,3 @@ TUI v2.6 tracks every dataset with an explicit `Observed.t` state (`Loading`,
 `Value`, `Absent`, `Unreported`, `Failed`) so missing or failed reads are never
 fabricated as zero. Press `I` to inspect HTTP/SSE failure details in the
 Historical Incidents drawer and `r` to force-refresh.
-
-### Board quarantine recovery
-
-Open a Keeper’s **Work & Sandbox** tab and press `v` to read its Board quarantine inventory. Select a candidate with the arrow keys. The detail shows its full candidate, partition and quarantine IDs. Press `c` to acknowledge and requeue that generation. The TUI reads the same Keeper’s ledger again and displays the recorded phase beside the command result. Press `r` to read the ledger again.

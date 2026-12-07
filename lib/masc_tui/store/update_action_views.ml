@@ -741,13 +741,6 @@ let cycle_time_window (m : Model.t) =
             (m, []))
 
 let cycle_view_mode ~now (m : Model.t) =
-  match board_work_keeper m with
-  | Some keeper ->
-      let current = m.knowledge.board_recovery in
-      if Board_recovery.shown ~keeper current then (set_board_recovery m (Board_recovery.close current), [])
-      else View_fetches.read_board_quarantines ~keeper ~now
-             (set_board_recovery m (Board_recovery.open_view ~keeper current))
-  | None ->
   if Option.is_some (Memory_diagram.active_diagram m) then
     Update_nav.cycle_memory_diagram_mode ~now m
   else

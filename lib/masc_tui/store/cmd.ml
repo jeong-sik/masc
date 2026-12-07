@@ -194,7 +194,6 @@ type get_request =
       provider : string;
       attempt_id : string;
     }
-  | Get_board_quarantines of { keeper : string; generation : int }
   | Get_keeper_personal_memory of { keeper : string; generation : int }
   | Get_github_identity of { keeper : string }
   | Get_addon_package_catalog
@@ -231,7 +230,6 @@ type get_request =
   | Get_verification_runs
   | Get_goal_verification_runs
   | Get_goal_confirmation of { goal_id : string }
-  | Get_keeper_board_attention_quarantines of { keeper : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
       instance_id : string;
@@ -436,7 +434,6 @@ type post_request =
       enabled : bool;
     }
   | Post_oauth_disconnect of { keeper : string; provider : string }
-  | Post_board_recovery of Board_quarantine.inventory_item
   | Post_memory_scene of Wire_wardrobe.scene_request * string
   | Post_keeper_personal_memory_retraction of
       Wire_personal_memory.retraction_request
@@ -601,12 +598,6 @@ type post_request =
       label : Say.t;
     }
   | Post_runtime_config_raw_preview of { source_text : string }
-  | Post_board_attention_quarantine_recovery of {
-      keeper : string;
-      partition_id : string;
-      candidate_id : string;
-      expected_quarantine_id : string;
-    }
   | Post_lane_addon_declaration_save of {
       mode : [ `Create | `Save ];
       file_name : string;
@@ -968,8 +959,6 @@ let get_request_path = function
       Wire_keeper_context.oauth_attached_tools_path ~keeper
   | Get_oauth_attempt_status { keeper; provider; attempt_id } ->
       Wire_keeper_context.oauth_attempt_status_path ~keeper ~provider ~attempt_id
-  | Get_board_quarantines { keeper; _ } ->
-      Wire_knowledge.board_quarantines_path ~keeper
   | Get_keeper_personal_memory { keeper; generation = _ } ->
       Wire_personal_memory.path ~keeper
   | Get_github_identity { keeper } ->
@@ -1008,8 +997,6 @@ let get_request_path = function
   | Get_goal_verification_runs -> Wire_runtime.goal_verification_runs_path
   | Get_goal_confirmation { goal_id } ->
       Wire_work.goal_confirmation_get_path ~goal_id
-  | Get_keeper_board_attention_quarantines { keeper } ->
-      Wire_runtime.keeper_board_attention_quarantines_path ~keeper
   | Get_lane_addon_declaration { source_path } ->
       Wire_runtime.lane_addon_declaration_read_path ~source_path
   | Get_lane_addon_action_status { instance_id; request_id } ->
@@ -1075,9 +1062,6 @@ let post_request_path = function
   | Post_oauth_identity_switch { keeper; _ } ->
       Wire_keeper_context.oauth_identity_switch_path ~keeper
   | Post_oauth_disconnect _ -> Wire_keeper_context.oauth_disconnect_path
-  | Post_board_recovery item ->
-      Wire_knowledge.board_quarantines_path ~keeper:item.keeper_name ^ "/" ^
-      Wire_common.percent_encode item.partition_id ^ "/recovery"
   | Post_memory_scene (request, _) -> Wire_wardrobe.scene_path request
   | Post_keeper_personal_memory_retraction request ->
       Wire_personal_memory.retraction_path ~keeper:request.keeper
@@ -1141,9 +1125,6 @@ let post_request_path = function
   | Post_runtime_routing_action _ -> Wire_runtime.runtime_routing_path
   | Post_runtime_config_raw_preview _ ->
       Wire_runtime.runtime_config_raw_preview_path
-  | Post_board_attention_quarantine_recovery { keeper; partition_id; _ } ->
-      Wire_runtime.keeper_board_attention_quarantine_recovery_path ~keeper
-        ~partition_id
   | Post_lane_addon_declaration_save _ ->
       Wire_runtime.lane_addon_declaration_save_path
   | Post_lane_addon_observe _ -> Wire_runtime.lane_addon_observe_path
@@ -1228,7 +1209,6 @@ let mcp_tool_name_of_post_request = function
   | Post_oauth_identity_refresh _
   | Post_oauth_identity_switch _
   | Post_oauth_disconnect _
-  | Post_board_recovery _
   | Post_memory_scene _
   | Post_keeper_personal_memory_retraction _
   | Post_github_token _
@@ -1249,7 +1229,6 @@ let mcp_tool_name_of_post_request = function
   | Post_keeper_run_next _
   | Post_runtime_routing_action _
   | Post_runtime_config_raw_preview _
-  | Post_board_attention_quarantine_recovery _
   | Post_lane_addon_declaration_save _
   | Post_lane_addon_observe _
   | Post_lane_addon_retain _
@@ -1406,10 +1385,6 @@ let post_request_body = function
       `Assoc ["revision", `String revision; "expected_workspace", `String request.target.workspace]
   | Post_keeper_personal_memory_retraction request ->
       Wire_personal_memory.retraction_body request
-  | Post_board_recovery item ->
-      Board_quarantine.request_to_json
-        { candidate_id = item.candidate_id; expected_quarantine_id = item.quarantine_id;
-          decision = Acknowledge_and_requeue }
   | Post_github_token { token; hostname; _ } ->
       Wire_keeper_context.encode_github_token_body ~token ?hostname ()
   | Post_task_create { title; priority; description; goal_id; expected_workspace } ->
@@ -1529,10 +1504,6 @@ let post_request_body = function
       Wire_runtime.encode_runtime_routing_action action
   | Post_runtime_config_raw_preview { source_text } ->
       Wire_runtime.encode_runtime_raw_preview ~source_text
-  | Post_board_attention_quarantine_recovery
-      { candidate_id; expected_quarantine_id; _ } ->
-      Wire_runtime.encode_board_attention_quarantine_recovery ~candidate_id
-        ~expected_quarantine_id
   | Post_lane_addon_declaration_save
       { mode; file_name; source_text; expected_source_revision } ->
       Wire_runtime.encode_addon_declaration_save ~mode ~file_name ~source_text
@@ -1654,7 +1625,6 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_oauth_providers
   | Get_oauth_attached_tools _
   | Get_oauth_attempt_status _
-  | Get_board_quarantines _
   | Get_keeper_personal_memory _
   | Get_keeper_operator_note _
   | Get_tool_approval_modes
@@ -1673,7 +1643,6 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_verification_runs
   | Get_goal_verification_runs
   | Get_goal_confirmation _
-  | Get_keeper_board_attention_quarantines _
   | Get_lane_addon_declaration _
   | Get_lane_addon_action_status _
   | Get_lane_addon_slice _
@@ -1834,7 +1803,6 @@ let timeout_sec_for_post : post_request -> float = function
   | Post_harness_overrule _
   | Post_oauth_identity_switch _
   | Post_oauth_disconnect _
-  | Post_board_recovery _
   | Post_keeper_directive _
   | Post_discord_reply _
   | Post_keeper_operator_note _
@@ -1861,7 +1829,6 @@ let timeout_sec_for_post : post_request -> float = function
   | Post_runtime_param_clear _
   | Post_runtime_routing_action _
   | Post_runtime_config_raw_preview _
-  | Post_board_attention_quarantine_recovery _
   | Post_lane_addon_declaration_save _
   | Post_lane_addon_observe _
   | Post_lane_addon_retain _

@@ -82,4 +82,3 @@ val keeper_lifecycle_refresh_fetches : name:string -> Model.t -> Cmd.t list
     [Get_keepers_roster], plus the active Keeper tab when currently viewing
     [name] on [4 Keepers]. *)
 
-val read_board_quarantines : now:Masc_tui_core.Clock.Mono.t -> keeper:string -> Model.t -> Model.t * Cmd.t list

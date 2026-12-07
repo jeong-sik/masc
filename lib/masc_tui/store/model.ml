@@ -2532,16 +2532,6 @@ let active_focus_label m =
                     pane_prefix ~ko:"개인 대화" ~en:"Conversation"
                   else pane_prefix ~ko:"개인 키퍼" ~en:"Personal Keepers"
                 else
-                let board_recovery_active =
-                  Nav.equal_keeper_tab m.fleet.keeper_dive_tab
-                    Nav.Keeper_work_sandbox
-                  &&
-                  match selected_keeper_name m with
-                  | Some name ->
-                      Board_recovery.shown ~keeper:name
-                        m.knowledge.board_recovery
-                  | None -> false
-                in
                 let active_trace_section =
                   match selected_keeper_name m with
                   | Some name ->
@@ -2569,9 +2559,7 @@ let active_focus_label m =
                   | None -> false
                 in
                 if is_zoomed_active m then
-                  if board_recovery_active then
-                    Say.make ~ko:"확대 · 격리 복구" ~en:"ZOOM · Quarantine"
-                  else if keeper_preview_has_inner_split m then
+                  if keeper_preview_has_inner_split m then
                     match (m.fleet.keeper_dive_tab, active_trace_section) with
                     | Nav.Keeper_trace, Some Keeper_context_store.Trace_tool_calls ->
                         if m.nav.pane_index = 1 then
@@ -2627,9 +2615,7 @@ let active_focus_label m =
                     , (Some _ | None) ) ->
                       pane_prefix ~ko:"키퍼 프리뷰" ~en:"Preview"
                 else if m.nav.pane_index = 1 then
-                  if board_recovery_active then
-                    pane_prefix ~ko:"격리 복구" ~en:"Quarantine"
-                  else if keeper_preview_has_inner_split m then
+                  if keeper_preview_has_inner_split m then
                     match (m.fleet.keeper_dive_tab, active_trace_section) with
                     | Nav.Keeper_trace, Some Keeper_context_store.Trace_tool_calls ->
                         pane_prefix ~ko:"도구 호출" ~en:"Tool Calls"

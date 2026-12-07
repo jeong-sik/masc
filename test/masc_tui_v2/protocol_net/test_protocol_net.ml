@@ -9453,7 +9453,7 @@ let test_wave4_layer4_wire_codecs () =
     (j_move |> member "action" |> to_string);
   Alcotest.(check string) "exact move direction" "first"
     (j_move |> member "direction" |> to_string);
-  (* 2. Raw preview, lane inventory, standalone lanes, exact run detail, verifiers & quarantines *)
+  (* 2. Raw preview, lane inventory, standalone lanes, exact run detail & verifiers *)
   let pv =
     expect_ok "decode_runtime_raw_preview"
       (Wire_runtime.decode_runtime_raw_preview
@@ -9535,21 +9535,6 @@ let test_wave4_layer4_wire_codecs () =
     (List.nth gvr.runs 1).status;
   Alcotest.(check (option string)) "goal verification skipped detail"
     (Some "schema_rejected") (List.nth gvr.runs 1).detail;
-  let q_snap =
-    expect_ok "decode_board_attention_quarantines"
-      (Wire_runtime.decode_board_attention_quarantines
-         (parse_json
-            {|{"count":1,"items":[{"keeper_name":"alpha","partition_id":"p1","candidate_id":"c1",
-               "quarantine_id":"q1","phase":"quarantined","failure_category":"timeout","quarantined_at":1700000001.0}],"errors":[]}|}))
-  in
-  Alcotest.(check int) "quarantines count" 1 q_snap.count;
-  let q_rec =
-    Wire_runtime.encode_board_attention_quarantine_recovery ~candidate_id:"c1"
-      ~expected_quarantine_id:"q1"
-  in
-  Alcotest.(check string) "quarantine recovery schema"
-    "keeper.board_attention.quarantine.recovery.request.v1"
-    (q_rec |> member "schema" |> to_string);
   (* 3. Lane Add-ons operator codecs *)
   let decl_create =
     Wire_runtime.encode_addon_declaration_save ~mode:`Create ~file_name:"demo.toml"
@@ -10841,7 +10826,7 @@ let () =
             test_wave4_layer2_wire_codecs;
           Alcotest.test_case "Feature Wave 4 Layer 3: Skills Editor/CRUD, Async Requests, Prompts, Presets & Runtime Params" `Quick
             test_wave4_layer3_wire_codecs;
-          Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Quarantines, Add-ons & Browser Operator" `Quick
+          Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick
             test_wave4_layer4_wire_codecs;
           Alcotest.test_case "Keeper lifecycle wire codecs (paths, directives, 202 partial, replies)" `Quick
             test_keeper_lifecycle_wire_codecs;

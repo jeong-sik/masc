@@ -709,10 +709,6 @@ let pop_back_or_close ~now (m : Model.t) =
               knowledge = Knowledge_store.close_memory_reading m.knowledge;
             }
           , [] )
-        else if Option.is_some (board_recovery_keeper m) then
-          ( set_board_recovery m
-              (Board_recovery.close m.knowledge.board_recovery)
-          , [] )
         else
           let active_chat_interrupt =
             if
@@ -1024,12 +1020,6 @@ let move ~now (m : Model.t) (dir : Keymap.move_dir) =
           (Personal_memory_store.move ~direction:dir
              ~page_rows:m.viewport.rows m.personal_memory)
       , [] )
-  | Some _, (Keymap.Left | Right) | None, _ ->
-  match board_recovery_keeper m, dir with
-  | Some keeper, (Keymap.Up | Down | Page_up | Page_down | Home | End) ->
-      let board_recovery = Board_recovery.move ~keeper ~direction:dir ~page_rows:m.viewport.rows
-          m.knowledge.board_recovery in
-      (set_board_recovery m board_recovery, [])
   | Some _, (Keymap.Left | Right) | None, _ ->
   match m.nav.overlay, dir with
   | Some (Nav.Settings _), (Keymap.Left | Keymap.Right) ->

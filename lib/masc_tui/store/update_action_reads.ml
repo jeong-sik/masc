@@ -422,14 +422,8 @@ let board_work_keeper (m : Model.t) =
 
 let active_wardrobe_target (m : Model.t) =
   if Rbac.is_allowed m.auth_session Rbac.Workspace_read then
-    Option.bind (board_work_keeper m) (fun keeper ->
-      if Board_recovery.shown ~keeper m.knowledge.board_recovery then None
-      else Model.wardrobe_target ~keeper m)
+    Option.bind (board_work_keeper m) (fun keeper -> Model.wardrobe_target ~keeper m)
   else None
-
-let board_recovery_keeper (m : Model.t) =
-  Option.bind (board_work_keeper m) (fun keeper ->
-    if Board_recovery.shown ~keeper m.knowledge.board_recovery then Some keeper else None)
 
 let resolve_slash_lifecycle_keeper (m : Model.t) (arg : string option) =
   match arg with

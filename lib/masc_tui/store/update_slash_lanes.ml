@@ -179,39 +179,6 @@ let lane ~now (m : Model.t) (act : Slash.lane_action) =
         ] )
   | Slash.Lane_run_inspect run_id ->
       Update_nav.open_inspector m (Nav.Exact_run_inspector run_id)
-  | Slash.Lane_quarantines keeper ->
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("보드 주목 격리 조회 중: @" ^ keeper)
-             ~en:("Fetching board-attention quarantines: @" ^ keeper))
-          m
-      , [
-          Cmd.Http_get
-            {
-              epoch = m.epoch;
-              req = Cmd.Get_keeper_board_attention_quarantines { keeper };
-            };
-        ] )
-  | Slash.Lane_quarantine_recover
-      { keeper; partition_id; candidate_id; quarantine_id } ->
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make
-             ~ko:(Printf.sprintf "@%s 격리 복구 요청 중 (%s)…" keeper partition_id)
-             ~en:(Printf.sprintf "Recovering @%s quarantine (%s)…" keeper partition_id))
-          m
-      , [
-          Cmd.Http_post
-            {
-              epoch = m.epoch;
-              req =
-                Cmd.Post_board_attention_quarantine_recovery
-                  {
-                    keeper;
-                    partition_id;
-                    candidate_id;
-                    expected_quarantine_id = quarantine_id;
-                  };
-            };
-        ] )
   | Slash.Lane_api_concurrency { runtime_id; max_concurrent } ->
       let revision =
         if Observed.is_stale m.runtime.runtime_config_raw then None

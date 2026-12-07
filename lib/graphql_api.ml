@@ -14,6 +14,7 @@ type cache_ready_state =
   | Cache_fresh
   | Cache_stale
   | Cache_expired
+[@@deriving enumerate]
 
 type cache_entry_stat =
   | Cache_ready_entry of {
@@ -46,6 +47,7 @@ type cache_stats_snapshot = {
 
 let max_query_depth = 16
 let planning_cache_ttl_s = 60.0
+let harness_health_cache_ttl_s = 60.0
 
 (* ------------------------------------------------------------------------- *)
 (* Declarative field / Node-type permission table (RFC #57418 §3.2 & §6.3)   *)
@@ -213,23 +215,34 @@ let goal_phase_kind_name = function
   | Goal_phase.Kind.Paused -> "PAUSED"
   | Goal_phase.Kind.Blocked -> "BLOCKED"
 
-let all_resumable_phases =
-  [ Goal_phase.Resume_executing
-  ; Goal_phase.Resume_verifying
-  ; Goal_phase.Resume_awaiting_confirmation
-  ]
+type graphql_resumable_phase =
+  | Grp_executing
+  | Grp_verifying
+  | Grp_awaiting_confirmation
+[@@deriving enumerate]
 
-let resumable_phase_name = function
-  | Goal_phase.Resume_executing -> "EXECUTING"
-  | Goal_phase.Resume_verifying -> "VERIFYING"
-  | Goal_phase.Resume_awaiting_confirmation -> "AWAITING_CONFIRMATION"
+let graphql_resumable_phase_of = function
+  | Goal_phase.Resume_executing -> Grp_executing
+  | Goal_phase.Resume_verifying -> Grp_verifying
+  | Goal_phase.Resume_awaiting_confirmation -> Grp_awaiting_confirmation
 
-let all_measure_directions =
-  [ Goal_measure.At_least; Goal_measure.At_most ]
+let graphql_resumable_phase_name = function
+  | Grp_executing -> "EXECUTING"
+  | Grp_verifying -> "VERIFYING"
+  | Grp_awaiting_confirmation -> "AWAITING_CONFIRMATION"
 
-let measure_direction_name = function
-  | Goal_measure.At_least -> "AT_LEAST"
-  | Goal_measure.At_most -> "AT_MOST"
+type graphql_measure_direction =
+  | Gmd_at_least
+  | Gmd_at_most
+[@@deriving enumerate]
+
+let graphql_measure_direction_of = function
+  | Goal_measure.At_least -> Gmd_at_least
+  | Goal_measure.At_most -> Gmd_at_most
+
+let graphql_measure_direction_name = function
+  | Gmd_at_least -> "AT_LEAST"
+  | Gmd_at_most -> "AT_MOST"
 
 type task_status_kind =
   | Ts_todo
@@ -348,32 +361,40 @@ let runtime_store_unavailable_reason_name = function
   | Rsur_not_a_directory -> "NOT_A_DIRECTORY"
   | Rsur_root_read_failed -> "ROOT_READ_FAILED"
 
-let all_agent_statuses =
-  [ Masc_domain.Active
-  ; Masc_domain.Busy
-  ; Masc_domain.Listening
-  ; Masc_domain.Inactive
-  ]
+type graphql_agent_status =
+  | Gas_active
+  | Gas_busy
+  | Gas_listening
+  | Gas_inactive
+[@@deriving enumerate]
 
-let agent_status_name = function
-  | Masc_domain.Active -> "ACTIVE"
-  | Masc_domain.Busy -> "BUSY"
-  | Masc_domain.Listening -> "LISTENING"
-  | Masc_domain.Inactive -> "INACTIVE"
+let graphql_agent_status_of = function
+  | Masc_domain.Active -> Gas_active
+  | Masc_domain.Busy -> Gas_busy
+  | Masc_domain.Listening -> Gas_listening
+  | Masc_domain.Inactive -> Gas_inactive
 
-let all_mcp_client_sources =
-  [ Workspace.Agent_record
-  ; Workspace.Workspace_state
-  ; Workspace.Keeper_registry
-  ]
+let graphql_agent_status_name = function
+  | Gas_active -> "ACTIVE"
+  | Gas_busy -> "BUSY"
+  | Gas_listening -> "LISTENING"
+  | Gas_inactive -> "INACTIVE"
 
-let mcp_client_source_name = function
-  | Workspace.Agent_record -> "AGENT_RECORD"
-  | Workspace.Workspace_state -> "WORKSPACE_STATE"
-  | Workspace.Keeper_registry -> "KEEPER_REGISTRY"
+type graphql_mcp_client_source =
+  | Gmcs_agent_record
+  | Gmcs_workspace_state
+  | Gmcs_keeper_registry
+[@@deriving enumerate]
 
-let all_cache_ready_states =
-  [ Cache_fresh; Cache_stale; Cache_expired ]
+let graphql_mcp_client_source_of = function
+  | Workspace.Agent_record -> Gmcs_agent_record
+  | Workspace.Workspace_state -> Gmcs_workspace_state
+  | Workspace.Keeper_registry -> Gmcs_keeper_registry
+
+let graphql_mcp_client_source_name = function
+  | Gmcs_agent_record -> "AGENT_RECORD"
+  | Gmcs_workspace_state -> "WORKSPACE_STATE"
+  | Gmcs_keeper_registry -> "KEEPER_REGISTRY"
 
 let cache_ready_state_name = function
   | Cache_fresh -> "FRESH"
@@ -1239,8 +1260,8 @@ let goal_resumable_phase_typ =
   Schema.enum "GoalResumablePhase"
     ~values:
       (List.map
-         (fun v -> Schema.enum_value (resumable_phase_name v) ~value:v)
-         all_resumable_phases)
+         (fun v -> Schema.enum_value (graphql_resumable_phase_name v) ~value:v)
+         all_of_graphql_resumable_phase)
 
 let goal_phase_typ =
   Schema.obj "GoalPhase"
@@ -1254,7 +1275,8 @@ let goal_phase_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (p : Goal_phase.t) ->
             match p with
-            | Goal_phase.Paused r | Goal_phase.Blocked r -> Some r
+            | Goal_phase.Paused r | Goal_phase.Blocked r ->
+                Some (graphql_resumable_phase_of r)
             | Goal_phase.Executing | Goal_phase.Verifying
             | Goal_phase.Awaiting_confirmation | Goal_phase.Completed
             | Goal_phase.Dropped ->
@@ -1265,8 +1287,8 @@ let goal_measure_direction_typ =
   Schema.enum "GoalMeasureDirection"
     ~values:
       (List.map
-         (fun v -> Schema.enum_value (measure_direction_name v) ~value:v)
-         all_measure_directions)
+         (fun v -> Schema.enum_value (graphql_measure_direction_name v) ~value:v)
+         all_of_graphql_measure_direction)
 
 let goal_count_measure_typ =
   Schema.obj "GoalCountMeasure"
@@ -1291,7 +1313,8 @@ let goal_quantity_measure_typ =
       ; Schema.field "direction"
           ~typ:(Schema.non_null goal_measure_direction_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (_unit, dir, _target) -> dir)
+          ~resolve:(fun _ (_unit, dir, _target) ->
+            graphql_measure_direction_of dir)
       ; Schema.field "target"
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
@@ -3438,15 +3461,16 @@ let agent_status_typ =
   Schema.enum "AgentStatus"
     ~values:
       (List.map
-         (fun v -> Schema.enum_value (agent_status_name v) ~value:v)
-         all_agent_statuses)
+         (fun v -> Schema.enum_value (graphql_agent_status_name v) ~value:v)
+         all_of_graphql_agent_status)
 
 let mcp_client_source_typ =
   Schema.enum "McpClientSource"
     ~values:
       (List.map
-         (fun v -> Schema.enum_value (mcp_client_source_name v) ~value:v)
-         all_mcp_client_sources)
+         (fun v ->
+           Schema.enum_value (graphql_mcp_client_source_name v) ~value:v)
+         all_of_graphql_mcp_client_source)
 
 (* Only an Agent_record carries session and observation timestamps of its own;
    Workspace_state holds workspace start time and Keeper_registry holds the read
@@ -3480,11 +3504,13 @@ let mcp_client_typ =
       ; Schema.field "status"
           ~typ:(Schema.non_null agent_status_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ ((a : Masc_domain.agent), _) -> a.status)
+          ~resolve:(fun _ ((a : Masc_domain.agent), _) ->
+            graphql_agent_status_of a.status)
       ; Schema.field "source"
           ~typ:(Schema.non_null mcp_client_source_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (_, (source : Workspace.agent_source)) -> source)
+          ~resolve:(fun _ (_, (source : Workspace.agent_source)) ->
+            graphql_mcp_client_source_of source)
       ; Schema.field "currentTask"
           ~typ:Schema.string
           ~args:Arg.[]
@@ -3533,7 +3559,7 @@ let dashboard_cache_ready_state_typ =
     ~values:
       (List.map
          (fun v -> Schema.enum_value (cache_ready_state_name v) ~value:v)
-         all_cache_ready_states)
+         all_of_cache_ready_state)
 
 let dashboard_cache_ready_entry_typ =
   Schema.obj "DashboardCacheReadyEntry"
@@ -4063,6 +4089,100 @@ type harness_health_snapshot = {
   hhs_recent_verdicts_unreadable_count : int;
 }
 
+module Harness_health_cache_key = struct
+  type t = {
+    base_path : string;
+    since : string option;
+    until : string option;
+  }
+
+  let compare (a : t) (b : t) =
+    match String.compare a.base_path b.base_path with
+    | 0 -> (
+        match Option.compare String.compare a.since b.since with
+        | 0 -> Option.compare String.compare a.until b.until
+        | c -> c)
+    | c -> c
+end
+
+module HarnessHealthCacheMap = Map.Make (Harness_health_cache_key)
+
+type cached_harness_health_entry = {
+  hh_cached_at : float;
+  hh_snapshot : harness_health_snapshot;
+}
+
+type harness_health_cache_state = {
+  hhc_gen : int;
+  hhc_entries : cached_harness_health_entry HarnessHealthCacheMap.t;
+}
+
+let harness_health_cache : harness_health_cache_state Atomic.t =
+  Atomic.make { hhc_gen = 0; hhc_entries = HarnessHealthCacheMap.empty }
+
+let rec atomic_update_harness_health_cache f =
+  let cur = Atomic.get harness_health_cache in
+  match f cur with
+  | None -> ()
+  | Some next ->
+      if not (Atomic.compare_and_set harness_health_cache cur next) then
+        atomic_update_harness_health_cache f
+
+let invalidate_harness_health_cache ?base_path () =
+  atomic_update_harness_health_cache (fun cur ->
+      let hhc_entries =
+        match base_path with
+        | None -> HarnessHealthCacheMap.empty
+        | Some path ->
+            HarnessHealthCacheMap.filter
+              (fun (k : Harness_health_cache_key.t) _ ->
+                not (String.equal k.base_path path))
+              cur.hhc_entries
+      in
+      Some { hhc_gen = cur.hhc_gen + 1; hhc_entries })
+
+let is_valid_yyyy_mm_dd (s : string) : bool =
+  Option.is_some (Dated_jsonl.Layout.parse_date s)
+
+let normalize_optional_date ~field = function
+  | None | Some "" -> Ok None
+  | Some s ->
+      if is_valid_yyyy_mm_dd s then Ok (Some s)
+      else
+        Error
+          (Printf.sprintf
+             "Invalid harnessHealth %s date %S: expected valid YYYY-MM-DD"
+             field s)
+
+let validate_harness_health_window ~since ~until =
+  match normalize_optional_date ~field:"since" since with
+  | Error msg -> Error msg
+  | Ok since -> (
+      match normalize_optional_date ~field:"until" until with
+      | Error msg -> Error msg
+      | Ok until -> (
+          match (since, until) with
+          | Some s, Some u when String.compare s u > 0 ->
+              Error
+                (Printf.sprintf
+                   "Invalid harnessHealth date range: since (%s) must not be \
+                    after until (%s)"
+                   s u)
+          | None, None | None, Some _ | Some _, None | Some _, Some _ ->
+              Ok (since, until)))
+
+(* [Eval_calibration.read_window] defaults missing [since] to ["2020-01-01"]
+   and missing [until] to ["2099-12-31"]. Expand the omitted side whenever a
+   validated one-sided bound falls outside that default span so the window
+   never silently inverts. *)
+let effective_harness_health_window ~since ~until =
+  match (since, until) with
+  | None, Some u when String.compare u "2020-01-01" < 0 ->
+      (Some "0000-01-01", Some u)
+  | Some s, None when String.compare s "2099-12-31" > 0 ->
+      (Some s, Some "9999-12-31")
+  | None, None | None, Some _ | Some _, None | Some _, Some _ -> (since, until)
+
 let identity_matching predicate identity =
   Option.bind identity (fun id -> if predicate id then Some id else None)
 
@@ -4249,6 +4369,7 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
 
 let load_harness_health_snapshot ?since ?until ~base_path () :
     harness_health_snapshot =
+  let since, until = effective_harness_health_window ~since ~until in
   let calibration =
     load_harness_calibration_stats ?since ?until ~base_path ()
   in
@@ -4675,8 +4796,10 @@ let schema : ctx Schema.schema =
                     | Error msg -> Error msg
                     | Ok _ ->
                         let rows, read_failures =
-                          Workspace.get_active_agent_sources_observed
-                            live.workspace_config
+                          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                            (fun () ->
+                              Workspace.get_active_agent_sources_observed
+                                live.workspace_config)
                         in
                         (match
                            List.find_opt
@@ -4799,22 +4922,25 @@ let schema : ctx Schema.schema =
           match authorize_entry info.ctx ~parent:"Query" ~field:"mcpClients" with
           | Error msg -> Error msg
           | Ok live ->
-              let rows, read_failures =
-                Workspace.get_active_agent_sources_observed
-                  live.workspace_config
-              in
-              let sorted =
-                List.sort
-                  (fun ((a : Masc_domain.agent), _) ((b : Masc_domain.agent), _) ->
-                    String.compare a.name b.name)
-                  rows
-              in
               Ok
-                {
-                  mcp_generated_at = Masc_domain.now_iso ();
-                  mcp_clients = sorted;
-                  mcp_read_failures = read_failures;
-                })
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     let rows, read_failures =
+                       Workspace.get_active_agent_sources_observed
+                         live.workspace_config
+                     in
+                     let sorted =
+                       List.sort
+                         (fun ((a : Masc_domain.agent), _)
+                              ((b : Masc_domain.agent), _) ->
+                           String.compare a.name b.name)
+                         rows
+                     in
+                     {
+                       mcp_generated_at = Masc_domain.now_iso ();
+                       mcp_clients = sorted;
+                       mcp_read_failures = read_failures;
+                     })))
     ; Schema.io_field "cacheStats"
         ~typ:(Schema.non_null dashboard_cache_stats_typ)
         ~args:Arg.[]
@@ -4822,6 +4948,7 @@ let schema : ctx Schema.schema =
           match authorize_entry info.ctx ~parent:"Query" ~field:"cacheStats" with
           | Error msg -> Error msg
           | Ok live ->
+              (* Reads the in-memory Dashboard_cache snapshot; no file is read. *)
               (match live.read_cache_stats with
                | Some read -> Ok (read ())
                | None -> Error "Dashboard cache stats reader is not configured"))
@@ -4861,12 +4988,51 @@ let schema : ctx Schema.schema =
             authorize_entry info.ctx ~parent:"Query" ~field:"harnessHealth"
           with
           | Error msg -> Error msg
-          | Ok live ->
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     load_harness_health_snapshot ?since ?until
-                       ~base_path:live.workspace_config.base_path ())))
+          | Ok live -> (
+              match validate_harness_health_window ~since ~until with
+              | Error msg -> Error msg
+              | Ok (since, until) -> (
+                  let base_path = live.workspace_config.base_path in
+                  let key : Harness_health_cache_key.t =
+                    { Harness_health_cache_key.base_path; since; until }
+                  in
+                  let now = Time_compat.now () in
+                  match
+                    HarnessHealthCacheMap.find_opt key
+                      (Atomic.get harness_health_cache).hhc_entries
+                  with
+                  | Some entry
+                    when now >= entry.hh_cached_at
+                         && now -. entry.hh_cached_at
+                            <= harness_health_cache_ttl_s ->
+                      Ok entry.hh_snapshot
+                  | Some _ | None ->
+                      Ok
+                        (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                           (fun () ->
+                             let start_gen =
+                               (Atomic.get harness_health_cache).hhc_gen
+                             in
+                             let read_started_at = Time_compat.now () in
+                             let snapshot =
+                               load_harness_health_snapshot ?since ?until
+                                 ~base_path ()
+                             in
+                             atomic_update_harness_health_cache (fun cur ->
+                                 if cur.hhc_gen = start_gen then
+                                   Some
+                                     {
+                                       hhc_gen = cur.hhc_gen;
+                                       hhc_entries =
+                                         HarnessHealthCacheMap.add key
+                                           {
+                                             hh_cached_at = read_started_at;
+                                             hh_snapshot = snapshot;
+                                           }
+                                           cur.hhc_entries;
+                                     }
+                                 else None);
+                             snapshot)))))
     ]
 
 (* ------------------------------------------------------------------------- *)

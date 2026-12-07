@@ -517,7 +517,8 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Server_tla_source_events.start ~sw ~mono_clock ~report:(fun _ ->
     Server_routes_http_runtime.invalidate_full_health_snapshot ();
     Dashboard_observation_commit.process_written `Health);
-  Eval_calibration.install_written_observer (fun ~base_path:_ ->
+  Eval_calibration.install_written_observer (fun ~base_path ->
+    Graphql_api.invalidate_harness_health_cache ~base_path ();
     Workspace_dataset_event.announce Workspace_dataset_event.Harness_verdicts);
   Keeper_oauth_pending.install_change_observer (fun ~base_path:_ ~keeper ->
     Workspace_dataset_event.announce (Workspace_dataset_event.Keeper_oauth_attempts { keeper }));

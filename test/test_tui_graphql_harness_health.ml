@@ -34,7 +34,9 @@ let with_workspace f =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> cleanup_dir base_path)
+    ~finally:(fun () ->
+      Graphql_api.invalidate_harness_health_cache ~base_path ();
+      cleanup_dir base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
@@ -134,6 +136,7 @@ let test_live_harness_health_roundtrip () =
   in
   Calibration.record_verdict ~base_path ~task_id:"task-hh-rej" ~req:req_rej
     ~result:res_rej ();
+  Graphql_api.invalidate_harness_health_cache ~base_path ();
   List.iter
     (fun (label, query_text) ->
       let resp =

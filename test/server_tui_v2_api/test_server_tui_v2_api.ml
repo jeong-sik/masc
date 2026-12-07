@@ -2952,29 +2952,6 @@ let test_v25_neutral_keeper_groups_and_config_entity_metadata () =
 
 (* ── 7. Track A Red-Team Audit Fixes (A3, A4, A5, A6, A7) ─────────────── *)
 
-let test_task_loop_window_of_query () =
-  let module L = Server_dashboard_http_task_loop in
-  let days query =
-    match L.window_of_query query with
-    | Ok window -> Some (L.days_of_window window)
-    | Error _ -> None
-  in
-  Alcotest.(check (list (option int)))
-    "the three windows the screens show"
-    [ Some 1; Some 7; Some 30 ]
-    (List.map (fun raw -> days (Some raw)) [ "1"; "7"; "30" ]);
-  List.iter
-    (fun raw ->
-       Alcotest.(check (option int)) (Printf.sprintf "%S names no window" raw) None (days (Some raw)))
-    [ ""; "0"; "2"; "14"; "365"; "36500"; "-7"; "+7"; " 7"; "7d"; "0x7"; "7.0"; "1_0" ];
-  Alcotest.(check (option int)) "a request without the parameter names no window" None (days None);
-  Alcotest.(check bool) "every window parses back from its own day count" true
-    (List.for_all
-       (fun window ->
-          L.window_of_query (Some (Int.to_string (L.days_of_window window))) = Ok window)
-       L.all_of_window)
-;;
-
 let test_track_a_scorecard_and_capabilities () =
   (* Capabilities advertised on shell payload and bootstrap, NOT on unauthenticated public health *)
   let expected_caps =
@@ -4666,7 +4643,6 @@ let () =
             test_configured_keeper_groups_read_past_stale_shell
         ; Alcotest.test_case "v2.5 neutral keeper.group grouping + config entity metadata" `Quick test_v25_neutral_keeper_groups_and_config_entity_metadata
         ; Alcotest.test_case "Track A3/A5 scorecard_24h + capabilities advertisement" `Quick test_track_a_scorecard_and_capabilities
-        ; Alcotest.test_case "task-loop route takes one of three windows" `Quick test_task_loop_window_of_query
         ] )
     ; ( "task_goal_link"
       , [ Alcotest.test_case "Track A7 link-goal API + strict keeper_task_claim" `Quick test_track_a_task_goal_link_and_strict_claim ] )

@@ -6,7 +6,7 @@
     full keeper fleet joined against [\[runtime.assignments\]] with the
     [\[runtime\].default] rider made explicit. This is the sole document the
     Settings surface consumes; it replaces the dashboard's divergent
-    [/api/v1/dashboard/runtime-defaults] projections. *)
+    [Query.runtimeDefaults] projections. *)
 
 val build_at : now:float -> generated_at_iso:string -> config:Workspace.config -> Yojson.Safe.t
 (** Render every runtime's quota and rate-limit state at the same observation

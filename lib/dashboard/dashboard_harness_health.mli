@@ -1,25 +1,8 @@
-(** Dashboard_harness_health — operator harness-health
-    read model over recent eval-calibration verdicts.
+(** Dashboard_harness_health — operator harness-label parsing and recording
+    for [POST /api/v1/dashboard/harness-label].
 
-    External surface:
-    - {b dashboard JSON entry} ({!json}) consumed by
-      [server_routes_http_routes_dashboard].
-
-    Stored rows are decoded by {!Eval_calibration.read_window} only. *)
-
-(** {1 Dashboard JSON entry} *)
-
-(** Renders the harness-health dashboard envelope:
-    eval-calibration stats and recent verdicts, clipped
-    to the [?since] / [?until] window when provided.
-    [recent_verdicts_unreadable_count] is the number of rows in the window
-    [recent_verdicts] is taken from that the store decoder refused. *)
-val json : ?since:string -> ?until:string -> base_path:string -> unit -> Yojson.Safe.t
-
-val cache_key_prefix : string
-(** Every dashboard cache key the harness health read is kept under starts
-    with this, whatever its workspace and query window. *)
-
+    Harness-health reads are served via GraphQL [Query.harnessHealth]
+    ({!Graphql_api}). *)
 
 (** {1 Operator labels} *)
 

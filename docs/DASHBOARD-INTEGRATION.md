@@ -80,7 +80,7 @@ status: reference
   - lab tools inventory and skills catalog/editor
 - `GET /api/v1/dashboard/tool-quality`, `GET /api/v1/tool-metrics`, `GET /api/v1/prompts`
   - lab tool quality aggregates, unified usage metrics, and prompt registry read model
-- `GET /api/v1/dashboard/harness-health`
+- `GraphQL Query.harnessHealth` (`POST /api/v1/dashboard/harness-label` for operator labels)
   - lab harness health
 - `GET /api/v1/dashboard/logs`
   - log viewer

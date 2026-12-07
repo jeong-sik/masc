@@ -1,8 +1,21 @@
 open Alcotest
 
-module H = Dashboard_harness_health
 module Calibration = Masc.Eval_calibration
 module Review = Masc.Task.Anti_rationalization
+
+let query_harness_health ~base_path query =
+  let resp =
+    Masc.Graphql_api.handle_query
+      ~config:(Masc.Workspace.default_config base_path)
+      ~allow_mutations:false ~query ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request -> Alcotest.failf "expected OK response, got 400: %s" resp.body);
+  let json = Yojson.Safe.from_string resp.body in
+  check bool "no GraphQL errors" true
+    (Yojson.Safe.Util.member "errors" json = `Null);
+  Yojson.Safe.Util.(json |> member "data" |> member "harnessHealth")
 
 let temp_dir_counter = ref 0
 
@@ -34,20 +47,47 @@ let sample_hash = String.concat "" (List.init 8 (fun _ -> "0123abcd"))
 let test_model_identity_gaps_reach_the_dashboard_without_a_zero_rate () =
   with_temp_dir "harness-model-identities" @@ fun dir ->
   let assert_observation ~verdict_count ~runtime_rate =
-    let json = H.json ~base_path:dir () in
+    let json =
+      query_harness_health ~base_path:dir
+        {|{
+            harnessHealth {
+              overview {
+                distinctRuntimeRate
+                modelIdentityObservation {
+                  observedVerdictCount
+                  unobservedVerdictCount
+                  sameModelIdentityCount
+                  distinctModelIdentityCount
+                  distinctModelIdentityRate
+                  unobservedCauses { producer evaluator both }
+                }
+              }
+              calibration {
+                modelIdentityObservation {
+                  observedVerdictCount
+                  unobservedVerdictCount
+                  sameModelIdentityCount
+                  distinctModelIdentityCount
+                  distinctModelIdentityRate
+                  unobservedCauses { producer evaluator both }
+                }
+              }
+            }
+          }|}
+    in
     let overview = Yojson.Safe.Util.member "overview" json in
     let calibration = Yojson.Safe.Util.member "calibration" json in
-    let observation = Yojson.Safe.Util.member "model_identity_observation" overview in
+    let observation = Yojson.Safe.Util.member "modelIdentityObservation" overview in
     check int "no complete model pair was observed" 0
-      Yojson.Safe.Util.(observation |> member "observed_verdict_count" |> to_int);
+      Yojson.Safe.Util.(observation |> member "observedVerdictCount" |> to_int);
     check int "the missing coverage reaches the overview" verdict_count
-      Yojson.Safe.Util.(observation |> member "unobserved_verdict_count" |> to_int);
+      Yojson.Safe.Util.(observation |> member "unobservedVerdictCount" |> to_int);
     check bool "the overview preserves the ledger's nullable runtime rate" true
-      (Yojson.Safe.Util.member "distinct_runtime_rate" overview = runtime_rate);
+      (Yojson.Safe.Util.member "distinctRuntimeRate" overview = runtime_rate);
     check bool "the ledger and overview retain the same identity observation" true
-      (observation = Yojson.Safe.Util.member "model_identity_observation" calibration);
+      (observation = Yojson.Safe.Util.member "modelIdentityObservation" calibration);
     check bool "the obsolete model-rate claim is absent" false
-      (List.mem_assoc "cross_model_rate" (Yojson.Safe.Util.to_assoc overview))
+      (List.mem_assoc "crossModelRate" (Yojson.Safe.Util.to_assoc overview))
   in
   assert_observation ~verdict_count:0 ~runtime_rate:`Null;
   let req : Review.review_request =
@@ -92,20 +132,37 @@ let test_recent_verdicts_list_only_rows_the_writer_produces () =
       written
   in
   Dated_jsonl.append store (`Assoc renamed);
-  let json = H.json ~base_path:dir () in
-  (match Yojson.Safe.Util.(json |> member "recent_verdicts" |> to_list) with
+  let json =
+    query_harness_health ~base_path:dir
+      {|{
+          harnessHealth {
+            calibration { totalVerdicts }
+            recentVerdicts {
+              taskId
+              gate
+              decision
+              reason
+              evaluatorRuntime
+              fallbackReason
+            }
+            recentVerdictsUnreadableCount
+          }
+        }|}
+  in
+  (match Yojson.Safe.Util.(json |> member "recentVerdicts" |> to_list) with
    | [ row ] ->
      let text name = Yojson.Safe.Util.(row |> member name |> to_string) in
-     check string "task" "task-listed" (text "task_id");
-     check string "gate" "invalid_verdict" (text "gate");
-     check string "verdict" "reject:no evidence" (text "verdict");
-     check string "evaluator" "judge-alias" (text "evaluator_runtime");
-     check string "fallback reason" "bad shape" (text "fallback_reason")
+     check string "task" "task-listed" (text "taskId");
+     check string "gate" "INVALID_VERDICT" (text "gate");
+     check string "decision" "REJECT" (text "decision");
+     check string "reason" "no evidence" (text "reason");
+     check string "evaluator" "judge-alias" (text "evaluatorRuntime");
+     check string "fallback reason" "bad shape" (text "fallbackReason")
    | rows -> Alcotest.failf "expected one listed verdict, got %d" (List.length rows));
   check int "the envelope reports the passed-over row" 1
-    Yojson.Safe.Util.(json |> member "recent_verdicts_unreadable_count" |> to_int);
+    Yojson.Safe.Util.(json |> member "recentVerdictsUnreadableCount" |> to_int);
   check int "the statistics count the written verdict only" 1
-    Yojson.Safe.Util.(json |> member "calibration" |> member "total_verdicts" |> to_int)
+    Yojson.Safe.Util.(json |> member "calibration" |> member "totalVerdicts" |> to_int)
 
 let test_label_body_approve_parses () =
   match

@@ -423,18 +423,11 @@ let add_routes ~sw ~clock router =
        let force = Server_utils.bool_query_param req "force" ~default:false in
        let json = dashboard_runtime_probe_http_json ~force () in
        Http.Response.json_value ~compress:true ~request:req json reqd)
-  (* Structured, already-resolved runtime defaults / model routing for the
-     Settings surface. Read-only projection of the runtime.toml SSOT
-     singletons (no credentials, no raw TOML), so a public read mirrors the
-     other dashboard read surfaces. *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/runtime-defaults" (fun _state req reqd ->
-         let prepared = Server_dashboard_runtime_defaults_json.current_prepared () in
-         Server_cached_read_http.respond_prepared ~request:req reqd prepared)
   (* Single resolved-runtime document (bugs #14/#15/#36): effective
      max-context + source per runtime, configured lanes, and the full
      keeper fleet joined against [runtime.assignments] with the
      [runtime].default rider made explicit. Read-only projection, same
-     public-read posture as /api/v1/dashboard/runtime-defaults. *)
+     public-read posture as Query.runtimeDefaults. *)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/runtime/resolved" (fun state req reqd ->
          let json =
            Server_dashboard_runtime_resolved_json.build
@@ -749,23 +742,6 @@ let add_routes ~sw ~clock router =
                    Server_dashboard_http_keeper_memory_health.keeper_memory_health_row_http_json
                      ~base_path ~keeper)))
              reqd)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/task-loop" (fun state req reqd ->
-         let config = Mcp_server.workspace_config state in
-         match
-           Server_dashboard_http_task_loop.window_of_query
-             (Server_utils.query_param req Server_dashboard_http_task_loop.days_param)
-         with
-         | Error message ->
-           respond_json_value_with_cors ~status:`Bad_request req reqd
-             (`Assoc [ "error", `String message ])
-         | Ok window ->
-           respond_cached_read ~request:req ~reqd
-             ~cache_key:
-               (Server_dashboard_http_task_loop.cache_key ~base_path:config.base_path window)
-             ~ttl:standard_cache_ttl_s
-             (Pool_work.io ~name:__FUNCTION__ (fun () ->
-                Server_dashboard_http_task_loop.http_json config window
-                  ~now:(Unix.gettimeofday ()))))
   |> Server_routes_http_routes_keeper_gate.add_routes
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/schedule/prune" (fun state operator_name request reqd ->
            let config = Mcp_server.workspace_config state in
@@ -1130,20 +1106,6 @@ let add_routes ~sw ~clock router =
             tree is unchanged within a short coalescing window (#27652). *)
          let prepared = dashboard_transport_health_http_prepared ~state in
          Server_cached_read_http.respond_prepared ~request:req reqd prepared
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/harness-health" (fun state req reqd ->
-         let since = Server_utils.query_param req "since" in
-         let until = Server_utils.query_param req "until" in
-         let base_path = (Mcp_server.workspace_config state).base_path in
-         let cache_key =
-           Printf.sprintf "%s%s:%s:%s" Dashboard_harness_health.cache_key_prefix
-             base_path
-             (Option.value ~default:"-" since)
-             (Option.value ~default:"-" until)
-         in
-         respond_cached_read ~request:req ~reqd ~cache_key ~ttl:standard_cache_ttl_s
-           (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-              Dashboard_harness_health.json ?since ?until ~base_path ()))
        )
   (* An operator's own verdict on a harness row. The label is ground truth
      for judge calibration, so it takes the admin permission and the

@@ -653,12 +653,13 @@ status: reference
   Grader 타입은 둘로 나뉜다 —
   `Deterministic`은 필드(result·tool_name·error)에 대한 Exact/Contains/Regex/NotContains
   매칭 규칙을, `ModelBased`는 LLM 채점용 프롬프트 템플릿과 rubric 을 담는다.
-  이 모듈은 두 grader 를 적용하지 않는다. (2) Lab Safety Harness: Dashboard Lab
-  표면의 안전 판독(`#lab?section=harness`,
+  이 모듈은 두 grader 를 적용하지 않는다. (2) Lab Safety Harness: GraphQL
+  `Query.harnessHealth` (`lib/graphql_api.ml`, 운영자 라벨은
   `lib/dashboard/dashboard_harness_health.ml`) — 평가자 보정 통계와 최근 runtime 안전
   신호를 한 화면에 모은다. (3) Harness First: "측정 없이 AI 에이전트 코드를 진행하지
   않는다"는 프로젝트 원칙. RFC 들이 이 이름으로 인용한다.
   → [Eval_harness](../../lib/eval_harness.mli),
+  [Graphql_api](../../lib/graphql_api.mli),
   [Dashboard_harness_health](../../lib/dashboard/dashboard_harness_health.ml)
 
 **Exit Reason (세션 종료 사유)**

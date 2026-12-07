@@ -1,81 +1,96 @@
-module J = Server_dashboard_runtime_defaults_json
+let query =
+  {|{
+      runtimeDefaults {
+        generatedAt
+        configPath
+        defaultRuntimeId
+        defaultModel
+        defaultMaxContext
+        runtimes {
+          id
+          provider
+          model
+          maxContext
+          isDefault
+          supportsImageInput
+          supportsImageOutput
+        }
+        media {
+          visionReader
+          imageGenerator
+        }
+      }
+    }|}
 
-let member k json = Yojson.Safe.Util.member k json
-
-let test_build_resolved_serializes_defaults_and_routing () =
-  let resolved : J.resolved =
-    { default_runtime_id = Some "openai.gpt-4o"
-    ; default_model = Some "gpt-4o"
-    ; default_max_context = Some 128000
-    ; runtimes =
-        [ { id = "openai.gpt-4o"
-          ; provider = "OpenAI"
-          ; model = "gpt-4o"
-          ; max_context = 128000
-          ; is_default = true
-          ; supports_image_input = true
-          ; supports_image_output = false
-          }
-        ; { id = "anthropic.sonnet"
-          ; provider = "Anthropic"
-          ; model = "claude-sonnet-4"
-          ; max_context = 200000
-          ; is_default = false
-          ; supports_image_input = true
-          ; supports_image_output = false
-          }
-        ]
-    ; media = { vision_reader = Some "openai.gpt-4o"; image_generator = None }
-    ; config_path = Some "/cfg/runtime.toml"
-    }
+let run_query () =
+  let config = Masc.Workspace.default_config (Filename.get_temp_dir_name ()) in
+  let resp =
+    Masc.Graphql_api.handle_query ~config ~allow_mutations:false ~query ()
   in
-  let json = J.build ~generated_at_iso:"2026-06-21T00:00:00Z" resolved in
-  Alcotest.(check string)
-    "default_runtime_id" "openai.gpt-4o"
-    (member "default_runtime_id" json |> Yojson.Safe.Util.to_string);
-  Alcotest.(check string)
-    "default_model" "gpt-4o"
-    (member "default_model" json |> Yojson.Safe.Util.to_string);
-  Alcotest.(check int)
-    "default_max_context" 128000
-    (member "default_max_context" json |> Yojson.Safe.Util.to_int);
-  Alcotest.(check string)
-    "source" "runtime_config"
-    (member "source" json |> Yojson.Safe.Util.to_string);
-  let runtimes = member "runtimes" json |> Yojson.Safe.Util.to_list in
-  Alcotest.(check int) "runtimes length" 2 (List.length runtimes);
-  let first = List.hd runtimes in
-  Alcotest.(check string) "runtime id" "openai.gpt-4o"
-    (member "id" first |> Yojson.Safe.Util.to_string);
-  Alcotest.(check bool) "runtime is_default" true
-    (member "is_default" first |> Yojson.Safe.Util.to_bool)
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request ->
+     Alcotest.failf "expected OK response, got 400: %s" resp.body);
+  let json = Yojson.Safe.from_string resp.body in
+  Alcotest.(check bool) "no GraphQL errors" true
+    (Yojson.Safe.Util.member "errors" json = `Null);
+  Yojson.Safe.Util.(json |> member "data" |> member "runtimeDefaults")
 
-let test_build_uninitialized_emits_null_not_fabricated_default () =
+let test_graphql_runtime_defaults_uninitialized_emits_null_without_fabrication () =
   (* No fabrication: an unresolved runtime config surfaces null/empty, never a
-     fake default model or runtime. *)
-  let resolved : J.resolved =
-    { default_runtime_id = None
-    ; default_model = None
-    ; default_max_context = None
-    ; runtimes = []
-    ; media = Runtime_schema.empty_media_overrides
-    ; config_path = None
-    }
-  in
-  let json = J.build ~generated_at_iso:"2026-06-21T00:00:00Z" resolved in
-  Alcotest.(check bool) "default_runtime_id is null" true
-    (member "default_runtime_id" json = `Null);
-  Alcotest.(check bool) "default_model is null" true
-    (member "default_model" json = `Null);
+     fake default model or runtime, and never calls raising accessors. *)
+  let snap = run_query () in
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool) "generatedAt non-empty" true
+    (String.length (snap |> member "generatedAt" |> to_string) > 0);
+  Alcotest.(check bool) "configPath is null" true
+    (member "configPath" snap = `Null);
+  Alcotest.(check bool) "defaultRuntimeId is null" true
+    (member "defaultRuntimeId" snap = `Null);
+  Alcotest.(check bool) "defaultModel is null" true
+    (member "defaultModel" snap = `Null);
+  Alcotest.(check bool) "defaultMaxContext is null" true
+    (member "defaultMaxContext" snap = `Null);
   Alcotest.(check int) "runtimes empty" 0
-    (member "runtimes" json |> Yojson.Safe.Util.to_list |> List.length)
+    (snap |> member "runtimes" |> to_list |> List.length);
+  Alcotest.(check bool) "visionReader is null" true
+    (snap |> member "media" |> member "visionReader" = `Null);
+  Alcotest.(check bool) "imageGenerator is null" true
+    (snap |> member "media" |> member "imageGenerator" = `Null)
+
+let test_graphql_runtime_defaults_matches_live_snapshot () =
+  let live = Runtime.dashboard_runtime_defaults_snapshot () in
+  let snap = run_query () in
+  let open Yojson.Safe.Util in
+  Alcotest.(check (option string)) "configPath matches snapshot"
+    live.config_path (snap |> member "configPath" |> to_string_option);
+  Alcotest.(check (option string)) "defaultRuntimeId matches snapshot"
+    (Option.map (fun (rt : Runtime_instance.t) -> rt.id) live.default_runtime)
+    (snap |> member "defaultRuntimeId" |> to_string_option);
+  Alcotest.(check (option string)) "defaultModel matches snapshot"
+    (Option.map
+       (fun (rt : Runtime_instance.t) -> rt.model.Runtime_schema.api_name)
+       live.default_runtime)
+    (snap |> member "defaultModel" |> to_string_option);
+  Alcotest.(check (option int)) "defaultMaxContext matches snapshot"
+    (Option.map Runtime_instance.max_context_of_runtime live.default_runtime)
+    (snap |> member "defaultMaxContext" |> to_int_option);
+  Alcotest.(check int) "runtimes length matches snapshot"
+    (List.length live.runtimes)
+    (snap |> member "runtimes" |> to_list |> List.length);
+  Alcotest.(check (option string)) "visionReader matches snapshot"
+    live.media.vision_reader
+    (snap |> member "media" |> member "visionReader" |> to_string_option);
+  Alcotest.(check (option string)) "imageGenerator matches snapshot"
+    live.media.image_generator
+    (snap |> member "media" |> member "imageGenerator" |> to_string_option)
 
 let () =
   Alcotest.run "runtime_defaults_json"
-    [ ( "build",
-        [ Alcotest.test_case "serializes resolved defaults and routing" `Quick
-            test_build_resolved_serializes_defaults_and_routing;
-          Alcotest.test_case "uninitialized emits null (no fabrication)" `Quick
-            test_build_uninitialized_emits_null_not_fabricated_default;
-        ] );
+    [ ( "graphql"
+      , [ Alcotest.test_case "uninitialized emits null (no fabrication)" `Quick
+            test_graphql_runtime_defaults_uninitialized_emits_null_without_fabrication
+        ; Alcotest.test_case "matches live runtime snapshot" `Quick
+            test_graphql_runtime_defaults_matches_live_snapshot
+        ] )
     ]

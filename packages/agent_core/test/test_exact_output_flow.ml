@@ -4266,6 +4266,75 @@ let test_dropped_connection_after_dispatch_is_not_a_binding_at_rest () =
   | Error _ -> fail "a dropped connection did not end on its last candidate's failure"
 ;;
 
+(* OpenAI names a spent account quota [insufficient_quota]; on a 429 the
+   exact path reads it as [Hard_quota]. *)
+let spent_quota_429_body =
+  {|{"error":{"code":"insufficient_quota","type":"insufficient_quota","message":"You exceeded your current quota"}}|}
+;;
+
+let check_hard_quota_cause label (cause : EO.execution_error_cause) =
+  match cause with
+  | EO.Completion_failed
+      { error = Http_client.ProviderFailure { kind = Http_client.Hard_quota _; _ }; _ } -> ()
+  | other ->
+    failf "%s was not a hard quota: %s" label (EO.execution_error_cause_to_string other)
+;;
+
+(* The first slot is refused before dispatch because this input cannot be
+   shown to fit it, and the next has spent its account's quota. The size
+   refusal is about the input, so the flow does not rest even though the
+   last refusal does. Of the rejections before dispatch only a pass-over for
+   full seats rests. *)
+let test_an_input_size_refusal_then_a_spent_quota_is_not_every_binding_resting () =
+  let (result, advance_failures), posts =
+    with_server ~status:(Cohttp.Code.status_of_code 429) ~response:spent_quota_429_body
+    @@ fun ~sw:_ ~net ~clock ~base_url ->
+    with_catalog
+      [ catalog_entry
+          ~id:"size-refused"
+          ~base_url
+          ~native:true
+          ~json:true
+          ~serving_constraint:true
+          ()
+      ; catalog_entry ~id:"quota-spent" ~base_url ~native:true ~json:true ()
+      ]
+    @@ fun snapshot ->
+    let advance_failures = ref [] in
+    let result =
+      execute_with_accepting_test_validator
+        ~clock
+        ~net
+        ~on_measurement_terminal:(fun _ -> Ok ())
+        ~before_measurement_dispatch:(fun _ -> Ok ())
+        ~before_dispatch:(fun _ -> Ok ())
+        ~before_advance:(fun ~failed ~next:_ ->
+          advance_failures := failed :: !advance_failures;
+          Ok ())
+        (start_flow (frozen_flow snapshot [ "size-refused"; "quota-spent" ]))
+    in
+    result, List.rev !advance_failures
+  in
+  check int "only the quota-spent candidate was dispatched" 1 posts;
+  (match advance_failures with
+   | [ EO.Flow_candidate_rejected rejection ] ->
+     (match EO.candidate_rejection_disposition rejection with
+      | EO.Input_capacity _ -> ()
+      | _ -> fail "the first candidate was not refused for the input's size")
+   | _ -> fail "the size refusal must be passed as one rejection before dispatch");
+  match result with
+  | Error (EO.Flow_exact_execution_failed failure) ->
+    check_hard_quota_cause "the spent quota" failure.cause.cause;
+    check
+      bool
+      "an input size refusal keeps the flow from resting"
+      true
+      (EO.flow_execution_binding_standing (EO.Flow_exact_execution_failed failure)
+       = EO.Not_every_binding_resting)
+  | Ok _ -> fail "a spent quota produced an answer"
+  | Error _ -> fail "a size-then-quota walk did not end on its last candidate's refusal"
+;;
+
 let test_serialized_request_413_refusal_advances_once_to_successor () =
   assert_typed_capacity_refusal_advances_once
     ~refused_kind:"openai_compat"
@@ -6170,6 +6239,77 @@ let test_a_full_primary_is_passed_for_a_free_successor () =
   | Error _ -> fail "the successor should answer while the primary is full"
 ;;
 
+(* The Board lane's shape of 2026-12-01..07: the walk passed one slot because
+   all its seats were held, and the slot it ran on had spent its account's
+   quota. Neither says anything about the input, so every binding rests and
+   the caller waits for one to free. Before this rule the pass-over counted as
+   a refusal of the input and the candidate was quarantined. *)
+let test_a_full_seat_then_a_spent_quota_is_every_binding_resting () =
+  let (result, advance_failures), posts =
+    with_server ~status:(Cohttp.Code.status_of_code 429) ~response:spent_quota_429_body
+    @@ fun ~sw:_ ~net ~clock ~base_url ->
+    with_bound_targets ~base_url ~body_timeout_s:2.0
+    @@ fun snapshot config ->
+    let flow =
+      start_flow
+        (frozen_candidates
+           [ flow_candidate_as snapshot ~id:"bound-primary" ~target_ref:"bound-primary"
+           ; flow_candidate_as
+               snapshot
+               ~id:"bound-successor"
+               ~target_ref:"bound-successor"
+           ])
+    in
+    let occupied, occupied_resolver = Eio.Promise.create () in
+    let release, release_resolver = Eio.Promise.create () in
+    let advance_failures = ref [] in
+    let result = ref None in
+    Eio.Fiber.both
+      (fun () ->
+         Provider_admission.with_admission ~config (fun () ->
+           Eio.Promise.resolve occupied_resolver ();
+           Eio.Promise.await release))
+      (fun () ->
+         Eio.Promise.await occupied;
+         result :=
+           Some
+             (execute_with_accepting_test_validator
+                ~net
+                ~clock
+                ~on_measurement_terminal:(fun _ -> Ok ())
+                ~before_measurement_dispatch:(fun _ -> Ok ())
+                ~before_dispatch:(fun _ -> Ok ())
+                ~before_advance:(fun ~failed ~next:_ ->
+                  advance_failures := failed :: !advance_failures;
+                  Ok ())
+                flow);
+         Eio.Promise.resolve release_resolver ());
+    match !result with
+    | Some result -> result, List.rev !advance_failures
+    | None -> fail "full-seat result was not collected"
+  in
+  check int "only the successor POST reached a provider" 1 posts;
+  (match advance_failures with
+   | [ EO.Flow_candidate_rejected rejection ] ->
+     check
+       bool
+       "the primary was passed for full seats"
+       true
+       (EO.candidate_rejection_disposition rejection = EO.Seats_full)
+   | _ -> fail "a full primary must be passed over as a rejection");
+  match result with
+  | Error (EO.Flow_exact_execution_failed failure) ->
+    check_hard_quota_cause "the successor's spent quota" failure.cause.cause;
+    check
+      bool
+      "a full seat and a spent quota are every binding at rest"
+      true
+      (EO.flow_execution_binding_standing (EO.Flow_exact_execution_failed failure)
+       = EO.Every_binding_resting)
+  | Ok _ -> fail "a spent quota produced an answer"
+  | Error _ -> fail "a full-then-spent walk did not end on its last candidate's refusal"
+;;
+
 let held_permits config =
   match Provider_admission.snapshot_for ~config with
   | Some snapshot -> snapshot.Slot_scheduler.active
@@ -6843,6 +6983,10 @@ let () =
             `Quick
             test_dropped_connection_after_dispatch_is_not_a_binding_at_rest
         ; test_case
+            "an input size refusal then a spent quota is not every binding resting"
+            `Quick
+            test_an_input_size_refusal_then_a_spent_quota_is_not_every_binding_resting
+        ; test_case
             "HTTP 429 rate limit advances with one dispatch per candidate"
             `Quick
             test_rate_limited_429_refusal_advances_once_to_successor
@@ -7021,6 +7165,10 @@ let () =
             "a full primary is passed for a free successor"
             `Quick
             test_a_full_primary_is_passed_for_a_free_successor
+        ; test_case
+            "a full seat then a spent quota is every binding resting"
+            `Quick
+            test_a_full_seat_then_a_spent_quota_is_every_binding_resting
         ; test_case
             "a full walk runs on the first seat to free"
             `Quick

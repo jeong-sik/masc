@@ -1196,12 +1196,24 @@ let execution_cause_is_binding_rest = function
   | Invalid_json_output -> false
 ;;
 
+(* A candidate passed over while every seat of its endpoint was held was not
+   asked anything. Its binding was busy, which says nothing about the input,
+   like a full capacity the provider reports. Every other rejection before
+   dispatch names something waiting does not change: a missing credential, a
+   contract the target cannot meet, or this input's size or shape. *)
+let candidate_rejection_is_binding_rest = function
+  | Passed_over_while_full -> true
+  | Target_selection_rejected (_ : target_selection_error)
+  | Request_admission_rejected (_ : admission_error) -> false
+;;
+
 let flow_execution_binding_standing error =
   let advance_rests (advance : flow_advance_receipt) =
     match advance.failed with
     | Flow_advance_execution_failed { cause; candidate = _; raw_response_sha256 = _ } ->
       execution_cause_is_binding_rest cause
-    | Flow_advance_candidate_rejected _ -> false
+    | Flow_advance_candidate_rejected { cause; visit = _; measurement = _ } ->
+      candidate_rejection_is_binding_rest cause
   in
   match error with
   | Flow_exact_execution_failed { cause; evidence; candidate = _ }

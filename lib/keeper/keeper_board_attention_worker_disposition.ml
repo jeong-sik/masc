@@ -161,8 +161,9 @@ let before_advance_failure_reason partition ~cause ~failed ~next =
 type execution_disposition =
   | Execution_blocked of Partition.blocked_reason
   | Execution_deferred of { detail : string }
-      (** Every slot the lane walked refused for its account's standing, so
-          the same candidate can be judged once one frees. On 2026-09-25
+      (** Every slot the lane walked refused for its account's standing or
+          was passed over while its seats were held, so the same candidate
+          can be judged once one frees. On 2026-09-25
           every slot of this lane was spent and 1,459 candidates were
           quarantined as [Exact_lane_exhausted] instead of waiting. *)
 
@@ -192,8 +193,9 @@ let both_resting left right =
 ;;
 
 (* A lane waits only when every slot it walked refused for its account's
-   standing: an HTTP rate limit, quota, full capacity or payment refusal, or a
-   network failure before the request was dispatched (AGENT_CORE's
+   standing or was busy: an HTTP rate limit, quota, full capacity or payment
+   refusal, a network failure before the request was dispatched, or a slot
+   passed over because all its seats were held (AGENT_CORE's
    [Every_binding_resting]), then every CLI slot's typed quota or usage-limit
    refusal. Anything else can be about this input, and a
    waiting root is claimed first again (Ready roots are claimed oldest

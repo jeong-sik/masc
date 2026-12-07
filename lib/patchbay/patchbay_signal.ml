@@ -1,0 +1,1025 @@
+type payload_ref_kind =
+  | Task_ref
+  | Goal_ref
+  | Verification_ref
+  | Artifact_ref
+  | Addon_output_ref
+  | Board_post_ref
+  | Turn_receipt_ref
+
+let all_payload_ref_kinds =
+  [
+    Task_ref;
+    Goal_ref;
+    Verification_ref;
+    Artifact_ref;
+    Addon_output_ref;
+    Board_post_ref;
+    Turn_receipt_ref;
+  ]
+
+let payload_ref_kind_to_string = function
+  | Task_ref -> "task"
+  | Goal_ref -> "goal"
+  | Verification_ref -> "verification"
+  | Artifact_ref -> "artifact"
+  | Addon_output_ref -> "addon_output"
+  | Board_post_ref -> "board_post"
+  | Turn_receipt_ref -> "turn_receipt"
+
+let payload_ref_kind_of_string = function
+  | "task" -> Some Task_ref
+  | "goal" -> Some Goal_ref
+  | "verification" -> Some Verification_ref
+  | "artifact" -> Some Artifact_ref
+  | "addon_output" -> Some Addon_output_ref
+  | "board_post" -> Some Board_post_ref
+  | "turn_receipt" -> Some Turn_receipt_ref
+  | _ -> None
+
+let equal_payload_ref_kind a b =
+  String.equal (payload_ref_kind_to_string a) (payload_ref_kind_to_string b)
+
+type payload_ref = {
+  kind : payload_ref_kind;
+  id : string;
+  revision_digest : string;
+}
+
+let equal_payload_ref a b =
+  equal_payload_ref_kind a.kind b.kind
+  && String.equal a.id b.id
+  && String.equal a.revision_digest b.revision_digest
+
+type verdict =
+  | Verdict_approved
+  | Verdict_rejected
+
+let verdict_to_string = function
+  | Verdict_approved -> "approved"
+  | Verdict_rejected -> "rejected"
+
+let verdict_of_string = function
+  | "approved" -> Some Verdict_approved
+  | "rejected" -> Some Verdict_rejected
+  | _ -> None
+
+let equal_verdict a b =
+  match (a, b) with
+  | Verdict_approved, Verdict_approved -> true
+  | Verdict_rejected, Verdict_rejected -> true
+  | Verdict_approved, Verdict_rejected -> false
+  | Verdict_rejected, Verdict_approved -> false
+
+type domain_source =
+  | Domain_tasks
+  | Domain_goals
+  | Domain_verifier
+  | Domain_artifacts
+  | Domain_board
+
+let domain_source_to_string = function
+  | Domain_tasks -> "tasks"
+  | Domain_goals -> "goals"
+  | Domain_verifier -> "verifier"
+  | Domain_artifacts -> "artifacts"
+  | Domain_board -> "board"
+
+let domain_source_of_string = function
+  | "tasks" -> Some Domain_tasks
+  | "goals" -> Some Domain_goals
+  | "verifier" -> Some Domain_verifier
+  | "artifacts" -> Some Domain_artifacts
+  | "board" -> Some Domain_board
+  | _ -> None
+
+let equal_domain_source a b =
+  String.equal (domain_source_to_string a) (domain_source_to_string b)
+
+type module_addr =
+  | Mod_keeper of string
+  | Mod_group of Keeper_group_config.id
+  | Mod_addon of { run_id : string; installation_id : string }
+  | Mod_domain of domain_source
+  | Mod_utility of string
+
+let equal_module_addr a b =
+  match (a, b) with
+  | Mod_keeper x, Mod_keeper y -> String.equal x y
+  | Mod_group x, Mod_group y -> Keeper_group_config.equal_id x y
+  | ( Mod_addon { run_id = r1; installation_id = i1 },
+      Mod_addon { run_id = r2; installation_id = i2 } ) ->
+      String.equal r1 r2 && String.equal i1 i2
+  | Mod_domain x, Mod_domain y -> equal_domain_source x y
+  | Mod_utility x, Mod_utility y -> String.equal x y
+  | ( Mod_keeper _,
+      (Mod_group _ | Mod_addon _ | Mod_domain _ | Mod_utility _) )
+  | ( Mod_group _,
+      (Mod_keeper _ | Mod_addon _ | Mod_domain _ | Mod_utility _) )
+  | ( Mod_addon _,
+      (Mod_keeper _ | Mod_group _ | Mod_domain _ | Mod_utility _) )
+  | ( Mod_domain _,
+      (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_utility _) )
+  | ( Mod_utility _,
+      (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_domain _) ) ->
+      false
+
+let module_addr_to_string = function
+  | Mod_keeper name -> "keeper:" ^ name
+  | Mod_group id -> "group:" ^ Keeper_group_config.id_to_string id
+  | Mod_addon { run_id; installation_id } ->
+      Printf.sprintf "addon:%s/%s" run_id installation_id
+  | Mod_domain src -> "domain:" ^ domain_source_to_string src
+  | Mod_utility id -> "utility:" ^ id
+
+type trigger_fact =
+  | Turn_opened
+  | Tool_called of { tool_name : string }
+  | Turn_closed
+  | Task_submitted
+  | Task_transitioned of { to_status : string }
+  | Goal_phase_changed of { to_phase : string }
+  | Verification_verdict of verdict
+  | Artifact_published
+  | Addon_output_committed of { output_id : string }
+  | Group_all_idle
+  | Patch_stalled
+  | Barrier_released
+  | Quorum_settled
+
+type trigger_envelope = {
+  event_id : string;
+  source : module_addr;
+  subject_key : string;
+  fact : trigger_fact;
+  refs : payload_ref list;
+  actor : string option;
+}
+
+type gate_condition =
+  | Gate_const of bool
+  | Gate_goal_phase_is of { goal_id : string; phase : string }
+  | Gate_group_has_idle of Keeper_group_config.id
+  | Gate_approval_clear
+  | Gate_all of gate_condition list
+  | Gate_not of gate_condition
+
+type wake_mode =
+  | Wake_now
+  | Wake_at_tick
+  | Wake_carry
+
+let wake_mode_to_string = function
+  | Wake_now -> "now"
+  | Wake_at_tick -> "at_tick"
+  | Wake_carry -> "carry"
+
+let wake_mode_of_string = function
+  | "now" -> Some Wake_now
+  | "at_tick" -> Some Wake_at_tick
+  | "carry" -> Some Wake_carry
+  | _ -> None
+
+let equal_wake_mode a b =
+  match (a, b) with
+  | Wake_now, Wake_now -> true
+  | Wake_at_tick, Wake_at_tick -> true
+  | Wake_carry, Wake_carry -> true
+  | Wake_now, (Wake_at_tick | Wake_carry)
+  | Wake_at_tick, (Wake_now | Wake_carry)
+  | Wake_carry, (Wake_now | Wake_at_tick) ->
+      false
+
+type insert_point =
+  | Before_turn
+  | Before_tool of { tool_filter : string option }
+  | After_tool of { tool_filter : string option }
+  | Before_transition
+
+type insert_decision =
+  | Insert_continue
+  | Insert_inject_context of payload_ref list
+  | Insert_refuse of { reason : string }
+  | Insert_require_approval of { reason : string }
+
+type out_port =
+  | Out_trigger_all
+  | Out_task_submitted
+  | Out_verdict_approved
+  | Out_verdict_rejected
+  | Out_artifact_published
+  | Out_turn_closed
+  | Out_addon_output of string
+  | Out_group_all_idle
+  | Out_stalled
+  | Out_utility_fire
+  | Out_switch_branch of string
+
+let out_port_to_string = function
+  | Out_trigger_all -> "all"
+  | Out_task_submitted -> "task_submitted"
+  | Out_verdict_approved -> "verdict_approved"
+  | Out_verdict_rejected -> "verdict_rejected"
+  | Out_artifact_published -> "artifact_published"
+  | Out_turn_closed -> "turn_closed"
+  | Out_addon_output output_id -> output_id
+  | Out_group_all_idle -> "all_idle"
+  | Out_stalled -> "stalled"
+  | Out_utility_fire -> "fire"
+  | Out_switch_branch branch -> "branch:" ^ branch
+
+let equal_out_port a b =
+  match (a, b) with
+  | Out_trigger_all, Out_trigger_all -> true
+  | Out_task_submitted, Out_task_submitted -> true
+  | Out_verdict_approved, Out_verdict_approved -> true
+  | Out_verdict_rejected, Out_verdict_rejected -> true
+  | Out_artifact_published, Out_artifact_published -> true
+  | Out_turn_closed, Out_turn_closed -> true
+  | Out_addon_output x, Out_addon_output y -> String.equal x y
+  | Out_group_all_idle, Out_group_all_idle -> true
+  | Out_stalled, Out_stalled -> true
+  | Out_utility_fire, Out_utility_fire -> true
+  | Out_switch_branch x, Out_switch_branch y -> String.equal x y
+  | ( Out_trigger_all,
+      ( Out_task_submitted | Out_verdict_approved | Out_verdict_rejected
+      | Out_artifact_published | Out_turn_closed | Out_addon_output _
+      | Out_group_all_idle | Out_stalled | Out_utility_fire
+      | Out_switch_branch _ ) )
+  | ( Out_task_submitted,
+      ( Out_trigger_all | Out_verdict_approved | Out_verdict_rejected
+      | Out_artifact_published | Out_turn_closed | Out_addon_output _
+      | Out_group_all_idle | Out_stalled | Out_utility_fire
+      | Out_switch_branch _ ) )
+  | ( Out_verdict_approved,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_rejected
+      | Out_artifact_published | Out_turn_closed | Out_addon_output _
+      | Out_group_all_idle | Out_stalled | Out_utility_fire
+      | Out_switch_branch _ ) )
+  | ( Out_verdict_rejected,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_artifact_published | Out_turn_closed | Out_addon_output _
+      | Out_group_all_idle | Out_stalled | Out_utility_fire
+      | Out_switch_branch _ ) )
+  | ( Out_artifact_published,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_turn_closed | Out_addon_output _
+      | Out_group_all_idle | Out_stalled | Out_utility_fire
+      | Out_switch_branch _ ) )
+  | ( Out_turn_closed,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_artifact_published | Out_addon_output _
+      | Out_group_all_idle | Out_stalled | Out_utility_fire
+      | Out_switch_branch _ ) )
+  | ( Out_addon_output _,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+      | Out_group_all_idle | Out_stalled | Out_utility_fire
+      | Out_switch_branch _ ) )
+  | ( Out_group_all_idle,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+      | Out_addon_output _ | Out_stalled | Out_utility_fire
+      | Out_switch_branch _ ) )
+  | ( Out_stalled,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+      | Out_addon_output _ | Out_group_all_idle | Out_utility_fire
+      | Out_switch_branch _ ) )
+  | ( Out_utility_fire,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+      | Out_addon_output _ | Out_group_all_idle | Out_stalled
+      | Out_switch_branch _ ) )
+  | ( Out_switch_branch _,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+      | Out_addon_output _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire ) ) ->
+      false
+
+type out_jack = {
+  owner : module_addr;
+  port : out_port;
+}
+
+type in_port =
+  | In_keeper_inbox
+  | In_group_dispatch_one
+  | In_group_route_owner
+  | In_group_broadcast
+  | In_group_quorum of int
+  | In_utility_slot of string
+  | In_utility_trigger
+
+let in_port_to_string = function
+  | In_keeper_inbox -> "inbox"
+  | In_group_dispatch_one -> "dispatch_one"
+  | In_group_route_owner -> "route_owner"
+  | In_group_broadcast -> "broadcast"
+  | In_group_quorum k -> Printf.sprintf "quorum:%d" k
+  | In_utility_slot slot -> "slot:" ^ slot
+  | In_utility_trigger -> "trigger"
+
+let equal_in_port a b =
+  match (a, b) with
+  | In_keeper_inbox, In_keeper_inbox -> true
+  | In_group_dispatch_one, In_group_dispatch_one -> true
+  | In_group_route_owner, In_group_route_owner -> true
+  | In_group_broadcast, In_group_broadcast -> true
+  | In_group_quorum x, In_group_quorum y -> Int.equal x y
+  | In_utility_slot x, In_utility_slot y -> String.equal x y
+  | In_utility_trigger, In_utility_trigger -> true
+  | ( In_keeper_inbox,
+      ( In_group_dispatch_one | In_group_route_owner | In_group_broadcast
+      | In_group_quorum _ | In_utility_slot _ | In_utility_trigger ) )
+  | ( In_group_dispatch_one,
+      ( In_keeper_inbox | In_group_route_owner | In_group_broadcast
+      | In_group_quorum _ | In_utility_slot _ | In_utility_trigger ) )
+  | ( In_group_route_owner,
+      ( In_keeper_inbox | In_group_dispatch_one | In_group_broadcast
+      | In_group_quorum _ | In_utility_slot _ | In_utility_trigger ) )
+  | ( In_group_broadcast,
+      ( In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
+      | In_group_quorum _ | In_utility_slot _ | In_utility_trigger ) )
+  | ( In_group_quorum _,
+      ( In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
+      | In_group_broadcast | In_utility_slot _ | In_utility_trigger ) )
+  | ( In_utility_slot _,
+      ( In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
+      | In_group_broadcast | In_group_quorum _ | In_utility_trigger ) )
+  | ( In_utility_trigger,
+      ( In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
+      | In_group_broadcast | In_group_quorum _ | In_utility_slot _ ) ) ->
+      false
+
+type in_jack = {
+  target : module_addr;
+  port : in_port;
+}
+
+type cable_filter =
+  | Filter_any
+  | Filter_verdict of verdict
+  | Filter_tool_name of string
+  | Filter_goal_id of string
+  | Filter_has_ref of payload_ref_kind
+
+type cable = {
+  id : string;
+  from_jack : out_jack;
+  to_jack : in_jack;
+  wake : wake_mode;
+  filter : cable_filter;
+  exclude_actor : bool;
+  gate : gate_condition option;
+}
+
+type addon_tool_ref = {
+  run_id : string;
+  installation_id : string;
+  tool_name : string;
+}
+
+type insert_scope =
+  [ `All_keepers
+  | `Group of Keeper_group_config.id
+  | `Keeper of string
+  ]
+
+type insert_binding = {
+  id : string;
+  target_scope : insert_scope;
+  point : insert_point;
+  handler_addon : addon_tool_ref option;
+  gate : gate_condition option;
+}
+
+type utility_spec =
+  [ `Join of string list
+  | `Gate of gate_condition
+  | `Switch of (string * cable_filter) list
+  ]
+
+let produced_ref_kinds = function
+  | Out_task_submitted -> [ Task_ref ]
+  | Out_verdict_approved | Out_verdict_rejected ->
+      [ Verification_ref; Task_ref; Goal_ref; Artifact_ref ]
+  | Out_artifact_published -> [ Artifact_ref ]
+  | Out_addon_output _ -> [ Addon_output_ref ]
+  | Out_group_all_idle -> []
+  | Out_turn_closed | Out_stalled | Out_trigger_all | Out_utility_fire
+  | Out_switch_branch _ ->
+      all_payload_ref_kinds
+
+let required_ref_kinds = function
+  | In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
+  | In_group_broadcast | In_group_quorum _ | In_utility_slot _
+  | In_utility_trigger ->
+      []
+
+let out_port_matches_fact port fact =
+  match port with
+  | Out_trigger_all -> true
+  | Out_switch_branch _ -> false
+  | Out_task_submitted -> (
+      match fact with
+      | Task_submitted -> true
+      | Turn_opened | Tool_called _ | Turn_closed | Task_transitioned _
+      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
+      | Addon_output_committed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Out_verdict_approved -> (
+      match fact with
+      | Verification_verdict Verdict_approved -> true
+      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
+      | Task_transitioned _ | Goal_phase_changed _
+      | Verification_verdict Verdict_rejected
+      | Artifact_published | Addon_output_committed _ | Group_all_idle
+      | Patch_stalled | Barrier_released | Quorum_settled ->
+          false)
+  | Out_verdict_rejected -> (
+      match fact with
+      | Verification_verdict Verdict_rejected -> true
+      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
+      | Task_transitioned _ | Goal_phase_changed _
+      | Verification_verdict Verdict_approved
+      | Artifact_published | Addon_output_committed _ | Group_all_idle
+      | Patch_stalled | Barrier_released | Quorum_settled ->
+          false)
+  | Out_artifact_published -> (
+      match fact with
+      | Artifact_published -> true
+      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
+      | Task_transitioned _ | Goal_phase_changed _ | Verification_verdict _
+      | Addon_output_committed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Out_turn_closed -> (
+      match fact with
+      | Turn_closed -> true
+      | Turn_opened | Tool_called _ | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
+      | Addon_output_committed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Out_addon_output expected -> (
+      match fact with
+      | Addon_output_committed { output_id } -> String.equal expected output_id
+      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
+      | Task_transitioned _ | Goal_phase_changed _ | Verification_verdict _
+      | Artifact_published | Group_all_idle | Patch_stalled | Barrier_released
+      | Quorum_settled ->
+          false)
+  | Out_group_all_idle -> (
+      match fact with
+      | Group_all_idle -> true
+      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
+      | Task_transitioned _ | Goal_phase_changed _ | Verification_verdict _
+      | Artifact_published | Addon_output_committed _ | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Out_stalled -> (
+      match fact with
+      | Patch_stalled -> true
+      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
+      | Task_transitioned _ | Goal_phase_changed _ | Verification_verdict _
+      | Artifact_published | Addon_output_committed _ | Group_all_idle
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Out_utility_fire -> (
+      match fact with
+      | Barrier_released -> true
+      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
+      | Task_transitioned _ | Goal_phase_changed _ | Verification_verdict _
+      | Artifact_published | Addon_output_committed _ | Group_all_idle
+      | Patch_stalled | Quorum_settled ->
+          false)
+
+let filter_matches_envelope filter (env : trigger_envelope) =
+  match filter with
+  | Filter_any -> true
+  | Filter_verdict expected -> (
+      match env.fact with
+      | Verification_verdict actual -> equal_verdict expected actual
+      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
+      | Task_transitioned _ | Goal_phase_changed _ | Artifact_published
+      | Addon_output_committed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Filter_tool_name expected -> (
+      match env.fact with
+      | Tool_called { tool_name } -> String.equal expected tool_name
+      | Turn_opened | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
+      | Addon_output_committed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Filter_goal_id expected ->
+      List.exists
+        (fun (r : payload_ref) ->
+          equal_payload_ref_kind r.kind Goal_ref && String.equal r.id expected)
+        env.refs
+  | Filter_has_ref expected ->
+      List.exists
+        (fun (r : payload_ref) -> equal_payload_ref_kind r.kind expected)
+        env.refs
+
+let envelope_revision_digest (env : trigger_envelope) =
+  let parts =
+    env.refs
+    |> List.map (fun (r : payload_ref) ->
+           Printf.sprintf "%s:%s@%s"
+             (payload_ref_kind_to_string r.kind)
+             r.id r.revision_digest)
+    |> List.sort_uniq String.compare
+  in
+  match parts with
+  | [] -> "event:" ^ env.event_id
+  | [ single ] -> single
+  | many -> String.concat "|" many
+
+type validation_error =
+  | Empty_cable_id
+  | Duplicate_cable_id of string
+  | Empty_utility_id
+  | Duplicate_utility_id of string
+  | Invalid_join_slots of { utility_id : string; reason : string }
+  | Invalid_switch_branches of { utility_id : string; reason : string }
+  | Invalid_quorum of { cable_id : string; required : int }
+  | Empty_port_identifier of { cable_id : string; detail : string }
+  | Incompatible_module_port of { cable_id : string; detail : string }
+  | Undeclared_utility of { cable_id : string; utility_id : string }
+  | Undeclared_join_slot of {
+      cable_id : string;
+      utility_id : string;
+      slot : string;
+    }
+  | Undeclared_switch_branch of {
+      cable_id : string;
+      utility_id : string;
+      branch : string;
+    }
+  | Incompatible_payload_ref of {
+      cable_id : string;
+      required : payload_ref_kind;
+      produced : payload_ref_kind list;
+    }
+  | Combinational_utility_cycle of string list
+
+let validation_error_to_string = function
+  | Empty_cable_id -> "cable id must not be empty"
+  | Duplicate_cable_id id -> Printf.sprintf "duplicate cable id '%s'" id
+  | Empty_utility_id -> "utility id must not be empty"
+  | Duplicate_utility_id id -> Printf.sprintf "duplicate utility id '%s'" id
+  | Invalid_join_slots { utility_id; reason } ->
+      Printf.sprintf "utility '%s' has invalid join slots: %s" utility_id reason
+  | Invalid_switch_branches { utility_id; reason } ->
+      Printf.sprintf "utility '%s' has invalid switch branches: %s" utility_id
+        reason
+  | Invalid_quorum { cable_id; required } ->
+      Printf.sprintf "cable '%s' quorum must be >= 1, got %d" cable_id required
+  | Empty_port_identifier { cable_id; detail } ->
+      Printf.sprintf "cable '%s' has empty identifier: %s" cable_id detail
+  | Incompatible_module_port { cable_id; detail } ->
+      Printf.sprintf "cable '%s' incompatible module/port: %s" cable_id detail
+  | Undeclared_utility { cable_id; utility_id } ->
+      Printf.sprintf "cable '%s' references undeclared utility '%s'" cable_id
+        utility_id
+  | Undeclared_join_slot { cable_id; utility_id; slot } ->
+      Printf.sprintf "cable '%s' references undeclared slot '%s' on join '%s'"
+        cable_id slot utility_id
+  | Undeclared_switch_branch { cable_id; utility_id; branch } ->
+      Printf.sprintf
+        "cable '%s' references undeclared branch '%s' on switch '%s'" cable_id
+        branch utility_id
+  | Incompatible_payload_ref { cable_id; required; produced } ->
+      let produced_s =
+        match produced with
+        | [] -> "none"
+        | ks ->
+            ks |> List.map payload_ref_kind_to_string |> String.concat ", "
+      in
+      Printf.sprintf
+        "cable '%s' requires payload ref '%s' which source port never produces (produces: %s)"
+        cable_id
+        (payload_ref_kind_to_string required)
+        produced_s
+  | Combinational_utility_cycle path ->
+      Printf.sprintf "0-delay combinational utility cycle detected: %s"
+        (String.concat " -> " path)
+
+let is_blank s = String.equal (String.trim s) ""
+
+let check_unique_non_blank names =
+  if names = [] then
+    Error "must declare at least one entry"
+  else
+    let rec loop seen = function
+      | [] -> Ok ()
+      | name :: rest ->
+          if is_blank name then
+            Error "entry name must not be blank"
+          else if List.exists (String.equal name) seen then
+            Error (Printf.sprintf "duplicate entry '%s'" name)
+          else
+            loop (name :: seen) rest
+    in
+    loop [] names
+
+type visit_color =
+  | White
+  | Gray
+  | Black
+
+let detect_utility_cycles ~utility_ids ~edges =
+  let color : (string, visit_color) Hashtbl.t =
+    Hashtbl.create (List.length utility_ids + 1)
+  in
+  List.iter (fun id -> Hashtbl.replace color id White) utility_ids;
+  let sorted_ids = List.sort String.compare utility_ids in
+  let rec extract_cycle target acc = function
+    | [] -> List.rev (target :: acc)
+    | node :: rest ->
+        if String.equal node target then
+          target :: acc
+        else
+          extract_cycle target (node :: acc) rest
+  in
+  let rec dfs stack node =
+    Hashtbl.replace color node Gray;
+    let neighbors =
+      match Hashtbl.find_opt edges node with
+      | None -> []
+      | Some ns -> List.sort_uniq String.compare ns
+    in
+    let rec check_neighbors = function
+      | [] ->
+          Hashtbl.replace color node Black;
+          []
+      | next :: rest -> (
+          match Hashtbl.find_opt color next with
+          | None | Some Black -> check_neighbors rest
+          | Some Gray ->
+              let cycle = extract_cycle next [ next ] stack in
+              [ Combinational_utility_cycle cycle ]
+          | Some White -> (
+              match dfs (next :: stack) next with
+              | [] -> check_neighbors rest
+              | found -> found))
+    in
+    check_neighbors neighbors
+  in
+  let rec scan = function
+    | [] -> []
+    | id :: rest -> (
+        match Hashtbl.find_opt color id with
+        | Some White -> (
+            match dfs [ id ] id with
+            | [] -> scan rest
+            | found -> found)
+        | Some Gray | Some Black | None -> scan rest)
+  in
+  scan sorted_ids
+
+let validate_module_addr ~cable_id ~side addr =
+  match addr with
+  | Mod_keeper name ->
+      if is_blank name then
+        [ Empty_port_identifier { cable_id; detail = side ^ " keeper name" } ]
+      else
+        []
+  | Mod_group _ | Mod_domain _ -> []
+  | Mod_addon { run_id; installation_id } ->
+      let e1 =
+        if is_blank run_id then
+          [ Empty_port_identifier { cable_id; detail = side ^ " addon run_id" } ]
+        else
+          []
+      in
+      let e2 =
+        if is_blank installation_id then
+          [
+            Empty_port_identifier
+              { cable_id; detail = side ^ " addon installation_id" };
+          ]
+        else
+          []
+      in
+      e1 @ e2
+  | Mod_utility uid ->
+      if is_blank uid then
+        [ Empty_port_identifier { cable_id; detail = side ^ " utility id" } ]
+      else
+        []
+
+let validate_out_jack ~cable_id ~util_tbl (jack : out_jack) =
+  let addr_errs = validate_module_addr ~cable_id ~side:"from" jack.owner in
+  let port_errs =
+    match (jack.owner, jack.port) with
+    | Mod_keeper _, (Out_trigger_all | Out_task_submitted | Out_verdict_approved
+                    | Out_verdict_rejected | Out_artifact_published
+                    | Out_turn_closed | Out_stalled) ->
+        []
+    | Mod_keeper _, (Out_addon_output _ | Out_group_all_idle | Out_utility_fire
+                    | Out_switch_branch _) ->
+        [
+          Incompatible_module_port
+            {
+              cable_id;
+              detail =
+                Printf.sprintf "keeper does not expose out.%s"
+                  (out_port_to_string jack.port);
+            };
+        ]
+    | Mod_group _, (Out_trigger_all | Out_task_submitted | Out_verdict_approved
+                   | Out_verdict_rejected | Out_artifact_published
+                   | Out_turn_closed | Out_group_all_idle | Out_stalled) ->
+        []
+    | Mod_group _, (Out_addon_output _ | Out_utility_fire | Out_switch_branch _) ->
+        [
+          Incompatible_module_port
+            {
+              cable_id;
+              detail =
+                Printf.sprintf "group does not expose out.%s"
+                  (out_port_to_string jack.port);
+            };
+        ]
+    | Mod_addon _, Out_trigger_all -> []
+    | Mod_addon _, Out_addon_output output_id ->
+        if is_blank output_id then
+          [ Empty_port_identifier { cable_id; detail = "addon output_id" } ]
+        else
+          []
+    | Mod_addon _, (Out_task_submitted | Out_verdict_approved
+                   | Out_verdict_rejected | Out_artifact_published
+                   | Out_turn_closed | Out_group_all_idle | Out_stalled
+                   | Out_utility_fire | Out_switch_branch _) ->
+        [
+          Incompatible_module_port
+            {
+              cable_id;
+              detail =
+                Printf.sprintf "addon does not expose out.%s"
+                  (out_port_to_string jack.port);
+            };
+        ]
+    | Mod_domain _, (Out_trigger_all | Out_task_submitted | Out_verdict_approved
+                    | Out_verdict_rejected | Out_artifact_published) ->
+        []
+    | Mod_domain _, (Out_turn_closed | Out_addon_output _ | Out_group_all_idle
+                    | Out_stalled | Out_utility_fire | Out_switch_branch _) ->
+        [
+          Incompatible_module_port
+            {
+              cable_id;
+              detail =
+                Printf.sprintf "domain does not expose out.%s"
+                  (out_port_to_string jack.port);
+            };
+        ]
+    | Mod_utility uid, port -> (
+        if is_blank uid then
+          []
+        else
+          match Hashtbl.find_opt util_tbl uid with
+          | None -> [ Undeclared_utility { cable_id; utility_id = uid } ]
+          | Some (`Join _) | Some (`Gate _) -> (
+              match port with
+              | Out_utility_fire -> []
+              | Out_trigger_all | Out_task_submitted | Out_verdict_approved
+              | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+              | Out_addon_output _ | Out_group_all_idle | Out_stalled
+              | Out_switch_branch _ ->
+                  [
+                    Incompatible_module_port
+                      {
+                        cable_id;
+                        detail =
+                          Printf.sprintf
+                            "join/gate utility '%s' only exposes out.fire, got out.%s"
+                            uid (out_port_to_string port);
+                      };
+                  ])
+          | Some (`Switch branches) -> (
+              match port with
+              | Out_switch_branch branch ->
+                  if is_blank branch then
+                    [
+                      Empty_port_identifier
+                        { cable_id; detail = "switch branch name" };
+                    ]
+                  else if
+                    List.exists (fun (b, _) -> String.equal b branch) branches
+                  then
+                    []
+                  else
+                    [
+                      Undeclared_switch_branch
+                        { cable_id; utility_id = uid; branch };
+                    ]
+              | Out_trigger_all | Out_task_submitted | Out_verdict_approved
+              | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+              | Out_addon_output _ | Out_group_all_idle | Out_stalled
+              | Out_utility_fire ->
+                  [
+                    Incompatible_module_port
+                      {
+                        cable_id;
+                        detail =
+                          Printf.sprintf
+                            "switch utility '%s' only exposes out.branch:<name>, got out.%s"
+                            uid (out_port_to_string port);
+                      };
+                  ]))
+  in
+  addr_errs @ port_errs
+
+let validate_in_jack ~cable_id ~util_tbl (jack : in_jack) =
+  let addr_errs = validate_module_addr ~cable_id ~side:"to" jack.target in
+  let port_errs =
+    match jack.target with
+    | Mod_keeper _ -> (
+        match jack.port with
+        | In_keeper_inbox -> []
+        | In_group_dispatch_one | In_group_route_owner | In_group_broadcast
+        | In_group_quorum _ | In_utility_slot _ | In_utility_trigger ->
+            [
+              Incompatible_module_port
+                {
+                  cable_id;
+                  detail =
+                    Printf.sprintf "keeper only exposes in.inbox, got in.%s"
+                      (in_port_to_string jack.port);
+                };
+            ])
+    | Mod_group _ -> (
+        match jack.port with
+        | In_group_dispatch_one | In_group_route_owner | In_group_broadcast ->
+            []
+        | In_group_quorum k ->
+            if k < 1 then [ Invalid_quorum { cable_id; required = k } ] else []
+        | In_keeper_inbox | In_utility_slot _ | In_utility_trigger ->
+            [
+              Incompatible_module_port
+                {
+                  cable_id;
+                  detail =
+                    Printf.sprintf "group does not expose in.%s"
+                      (in_port_to_string jack.port);
+                };
+            ])
+    | Mod_addon _ ->
+        [
+          Incompatible_module_port
+            {
+              cable_id;
+              detail = "addon modules do not accept trigger In jacks in stage 1";
+            };
+        ]
+    | Mod_domain _ ->
+        [
+          Incompatible_module_port
+            {
+              cable_id;
+              detail = "domain modules are output-only and have no In jacks";
+            };
+        ]
+    | Mod_utility uid -> (
+        if is_blank uid then
+          []
+        else
+          match Hashtbl.find_opt util_tbl uid with
+          | None -> [ Undeclared_utility { cable_id; utility_id = uid } ]
+          | Some (`Join slots) -> (
+              match jack.port with
+              | In_utility_slot slot ->
+                  if is_blank slot then
+                    [
+                      Empty_port_identifier
+                        { cable_id; detail = "utility join slot name" };
+                    ]
+                  else if List.exists (String.equal slot) slots then
+                    []
+                  else
+                    [
+                      Undeclared_join_slot { cable_id; utility_id = uid; slot };
+                    ]
+              | In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
+              | In_group_broadcast | In_group_quorum _ | In_utility_trigger ->
+                  [
+                    Incompatible_module_port
+                      {
+                        cable_id;
+                        detail =
+                          Printf.sprintf
+                            "join utility '%s' only exposes in.slot:<name>, got in.%s"
+                            uid (in_port_to_string jack.port);
+                      };
+                  ])
+          | Some (`Gate _) | Some (`Switch _) -> (
+              match jack.port with
+              | In_utility_trigger -> []
+              | In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
+              | In_group_broadcast | In_group_quorum _ | In_utility_slot _ ->
+                  [
+                    Incompatible_module_port
+                      {
+                        cable_id;
+                        detail =
+                          Printf.sprintf
+                            "gate/switch utility '%s' only exposes in.trigger, got in.%s"
+                            uid (in_port_to_string jack.port);
+                      };
+                  ]))
+  in
+  addr_errs @ port_errs
+
+let validate_payload_refs (cable : cable) =
+  let produced = produced_ref_kinds cable.from_jack.port in
+  let required_from_port = required_ref_kinds cable.to_jack.port in
+  let required_from_filter =
+    match cable.filter with
+    | Filter_has_ref kind -> [ kind ]
+    | Filter_goal_id _ -> [ Goal_ref ]
+    | Filter_any | Filter_verdict _ | Filter_tool_name _ -> []
+  in
+  let required = required_from_port @ required_from_filter in
+  List.filter_map
+    (fun req ->
+      if List.exists (equal_payload_ref_kind req) produced then
+        None
+      else
+        Some
+          (Incompatible_payload_ref
+             { cable_id = cable.id; required = req; produced }))
+    required
+
+let validate_graph ~utilities ~cables =
+  let errors = ref [] in
+  let add_errs es = errors := List.rev_append es !errors in
+  let util_tbl : (string, utility_spec) Hashtbl.t =
+    Hashtbl.create (List.length utilities + 1)
+  in
+  let util_ids = ref [] in
+  List.iter
+    (fun (uid, spec) ->
+      if is_blank uid then
+        add_errs [ Empty_utility_id ]
+      else if Hashtbl.mem util_tbl uid then
+        add_errs [ Duplicate_utility_id uid ]
+      else (
+        Hashtbl.replace util_tbl uid spec;
+        util_ids := uid :: !util_ids;
+        match spec with
+        | `Join slots -> (
+            match check_unique_non_blank slots with
+            | Ok () -> ()
+            | Error reason ->
+                add_errs [ Invalid_join_slots { utility_id = uid; reason } ])
+        | `Gate _ -> ()
+        | `Switch branches -> (
+            let names = List.map fst branches in
+            match check_unique_non_blank names with
+            | Ok () -> ()
+            | Error reason ->
+                add_errs
+                  [ Invalid_switch_branches { utility_id = uid; reason } ])))
+    utilities;
+  let seen_cables : (string, unit) Hashtbl.t =
+    Hashtbl.create (List.length cables + 1)
+  in
+  let util_edges : (string, string list) Hashtbl.t =
+    Hashtbl.create (List.length utilities + 1)
+  in
+  List.iter
+    (fun (cable : cable) ->
+      if is_blank cable.id then
+        add_errs [ Empty_cable_id ]
+      else if Hashtbl.mem seen_cables cable.id then
+        add_errs [ Duplicate_cable_id cable.id ]
+      else
+        Hashtbl.replace seen_cables cable.id ();
+      add_errs (validate_out_jack ~cable_id:cable.id ~util_tbl cable.from_jack);
+      add_errs (validate_in_jack ~cable_id:cable.id ~util_tbl cable.to_jack);
+      add_errs (validate_payload_refs cable);
+      match (cable.from_jack.owner, cable.to_jack.target) with
+      | Mod_utility src, Mod_utility dst ->
+          if Hashtbl.mem util_tbl src && Hashtbl.mem util_tbl dst then
+            let prev =
+              Option.value (Hashtbl.find_opt util_edges src) ~default:[]
+            in
+            Hashtbl.replace util_edges src (dst :: prev)
+      | ( Mod_utility _,
+          (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_domain _) )
+      | ( (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_domain _),
+          ( Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_domain _
+          | Mod_utility _ ) ) ->
+          ())
+    cables;
+  add_errs (detect_utility_cycles ~utility_ids:!util_ids ~edges:util_edges);
+  match List.rev !errors with
+  | [] -> Ok ()
+  | errs -> Error errs

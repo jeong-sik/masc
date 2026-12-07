@@ -5582,6 +5582,11 @@
 
 (include stanzas/test_nofile_poll_ceiling.inc)
 
+(test
+ (name test_patchbay_core)
+ (modules test_patchbay_core)
+ (libraries alcotest yojson masc.patchbay fs_compat unix))
+
 
 (rule
  (alias runtest)

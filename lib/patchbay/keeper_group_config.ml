@@ -1,0 +1,477 @@
+type id = string
+
+let max_id_length = 64
+
+let is_slug_alnum = function
+  | 'a' .. 'z' | '0' .. '9' -> true
+  | _ -> false
+
+let validate_id raw =
+  let len = String.length raw in
+  if len = 0 then
+    Error "group id must not be empty"
+  else if len > max_id_length then
+    Error
+      (Printf.sprintf "group id '%s' exceeds maximum length of %d" raw
+         max_id_length)
+  else if raw.[0] = '-' || raw.[len - 1] = '-' then
+    Error
+      (Printf.sprintf "group id '%s' must not start or end with '-'" raw)
+  else
+    let rec check idx prev_hyphen =
+      if idx = len then
+        Ok raw
+      else
+        let ch = raw.[idx] in
+        if ch = '/' || ch = '\\' then
+          Error
+            (Printf.sprintf "group id '%s' must not contain path separators" raw)
+        else if ch = '-' then
+          if prev_hyphen then
+            Error
+              (Printf.sprintf
+                 "group id '%s' must not contain consecutive hyphens" raw)
+          else
+            check (idx + 1) true
+        else if is_slug_alnum ch then
+          check (idx + 1) false
+        else
+          Error
+            (Printf.sprintf
+               "group id '%s' contains invalid character '%c'; allowed: [a-z0-9-]"
+               raw ch)
+    in
+    check 0 false
+
+let id_to_string id = id
+let equal_id a b = String.equal a b
+let compare_id a b = String.compare a b
+
+type t = {
+  id : id;
+  name : string;
+  description : string;
+  instructions : string;
+  goals : string list;
+}
+
+type read_error =
+  | Io_error of string
+  | Invalid_toml of string
+  | Invalid_schema of string
+
+let read_error_to_string = function
+  | Io_error msg -> "io_error: " ^ msg
+  | Invalid_toml msg -> "invalid_toml: " ^ msg
+  | Invalid_schema msg -> "invalid_schema: " ^ msg
+
+type membership =
+  | No_group
+  | Member of t
+  | Missing_group of id
+  | Invalid_group_reference of string
+  | Unreadable_group of id * read_error
+
+let resolve_membership ~groups ~raw_group =
+  match raw_group with
+  | None -> No_group
+  | Some raw -> (
+      match validate_id raw with
+      | Error _ -> Invalid_group_reference raw
+      | Ok id -> (
+          match Hashtbl.find_opt groups id with
+          | None -> Missing_group id
+          | Some (Ok group) -> Member group
+          | Some (Error err) -> Unreadable_group (id, err)))
+
+let toml_value_kind = function
+  | Otoml.TomlString _ -> "string"
+  | Otoml.TomlInteger _ -> "integer"
+  | Otoml.TomlFloat _ -> "float"
+  | Otoml.TomlBoolean _ -> "boolean"
+  | Otoml.TomlOffsetDateTime _ -> "offset datetime"
+  | Otoml.TomlLocalDateTime _ -> "local datetime"
+  | Otoml.TomlLocalDate _ -> "local date"
+  | Otoml.TomlLocalTime _ -> "local time"
+  | Otoml.TomlArray _ -> "array"
+  | Otoml.TomlTable _ -> "table"
+  | Otoml.TomlInlineTable _ -> "inline table"
+  | Otoml.TomlTableArray _ -> "array of tables"
+
+let expect_string ~field = function
+  | Otoml.TomlString value -> Ok value
+  | ( Otoml.TomlInteger _
+    | Otoml.TomlFloat _
+    | Otoml.TomlBoolean _
+    | Otoml.TomlOffsetDateTime _
+    | Otoml.TomlLocalDateTime _
+    | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _
+    | Otoml.TomlArray _
+    | Otoml.TomlTable _
+    | Otoml.TomlInlineTable _
+    | Otoml.TomlTableArray _ ) as other ->
+      Error
+        (Invalid_schema
+           (Printf.sprintf "[group].%s must be a string, got %s" field
+              (toml_value_kind other)))
+
+let validate_goals raw_goals =
+  let rec loop seen acc = function
+    | [] -> Ok (List.rev acc)
+    | raw :: rest ->
+        let trimmed = String.trim raw in
+        if String.equal trimmed "" then
+          Error "[group].goals entries must be non-blank strings"
+        else if List.exists (String.equal trimmed) seen then
+          Error
+            (Printf.sprintf "[group].goals contains duplicate goal id '%s'"
+               trimmed)
+        else
+          loop (trimmed :: seen) (trimmed :: acc) rest
+  in
+  loop [] [] raw_goals
+
+let expect_goals = function
+  | Otoml.TomlArray items ->
+      let rec collect idx acc = function
+        | [] -> (
+            match validate_goals (List.rev acc) with
+            | Ok goals -> Ok goals
+            | Error msg -> Error (Invalid_schema msg))
+        | item :: rest -> (
+            match item with
+            | Otoml.TomlString s -> collect (idx + 1) (s :: acc) rest
+            | ( Otoml.TomlInteger _
+              | Otoml.TomlFloat _
+              | Otoml.TomlBoolean _
+              | Otoml.TomlOffsetDateTime _
+              | Otoml.TomlLocalDateTime _
+              | Otoml.TomlLocalDate _
+              | Otoml.TomlLocalTime _
+              | Otoml.TomlArray _
+              | Otoml.TomlTable _
+              | Otoml.TomlInlineTable _
+              | Otoml.TomlTableArray _ ) as other ->
+                Error
+                  (Invalid_schema
+                     (Printf.sprintf
+                        "[group].goals[%d] must be a string, got %s" idx
+                        (toml_value_kind other))))
+      in
+      collect 0 [] items
+  | ( Otoml.TomlString _
+    | Otoml.TomlInteger _
+    | Otoml.TomlFloat _
+    | Otoml.TomlBoolean _
+    | Otoml.TomlOffsetDateTime _
+    | Otoml.TomlLocalDateTime _
+    | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _
+    | Otoml.TomlTable _
+    | Otoml.TomlInlineTable _
+    | Otoml.TomlTableArray _ ) as other ->
+      Error
+        (Invalid_schema
+           (Printf.sprintf "[group].goals must be an array of strings, got %s"
+              (toml_value_kind other)))
+
+let parse_group_table ~id entries =
+  let rec walk name description instructions goals = function
+    | [] -> (
+        match name with
+        | None -> Error (Invalid_schema "missing required key [group].name")
+        | Some raw_name ->
+            let trimmed_name = String.trim raw_name in
+            if String.equal trimmed_name "" then
+              Error (Invalid_schema "[group].name must not be blank")
+            else
+              Ok
+                {
+                  id;
+                  name = trimmed_name;
+                  description = Option.value description ~default:"";
+                  instructions = Option.value instructions ~default:"";
+                  goals = Option.value goals ~default:[];
+                })
+    | (key, value) :: rest -> (
+        match key with
+        | "id" ->
+            Error
+              (Invalid_schema
+                 "[group] must not declare 'id'; group id comes from the filename")
+        | "name" -> (
+            match name with
+            | Some _ -> Error (Invalid_schema "duplicate key [group].name")
+            | None -> (
+                match expect_string ~field:"name" value with
+                | Ok v -> walk (Some v) description instructions goals rest
+                | Error _ as err -> err))
+        | "description" -> (
+            match description with
+            | Some _ ->
+                Error (Invalid_schema "duplicate key [group].description")
+            | None -> (
+                match expect_string ~field:"description" value with
+                | Ok v -> walk name (Some v) instructions goals rest
+                | Error _ as err -> err))
+        | "instructions" -> (
+            match instructions with
+            | Some _ ->
+                Error (Invalid_schema "duplicate key [group].instructions")
+            | None -> (
+                match expect_string ~field:"instructions" value with
+                | Ok v -> walk name description (Some v) goals rest
+                | Error _ as err -> err))
+        | "goals" -> (
+            match goals with
+            | Some _ -> Error (Invalid_schema "duplicate key [group].goals")
+            | None -> (
+                match expect_goals value with
+                | Ok v -> walk name description instructions (Some v) rest
+                | Error _ as err -> err))
+        | unknown ->
+            Error
+              (Invalid_schema
+                 (Printf.sprintf "unknown key '%s' in [group]" unknown)))
+  in
+  walk None None None None entries
+
+let parse_toml ~id content =
+  match Otoml_strings.parse content with
+  | Error msg -> Error (Invalid_toml msg)
+  | Ok (Otoml.TomlTable pairs) -> (
+      match pairs with
+      | [] -> Error (Invalid_schema "missing required [group] table")
+      | [ ("group", group_val) ] -> (
+          match group_val with
+          | Otoml.TomlTable entries -> parse_group_table ~id entries
+          | ( Otoml.TomlString _
+            | Otoml.TomlInteger _
+            | Otoml.TomlFloat _
+            | Otoml.TomlBoolean _
+            | Otoml.TomlOffsetDateTime _
+            | Otoml.TomlLocalDateTime _
+            | Otoml.TomlLocalDate _
+            | Otoml.TomlLocalTime _
+            | Otoml.TomlArray _
+            | Otoml.TomlInlineTable _
+            | Otoml.TomlTableArray _ ) as other ->
+              Error
+                (Invalid_schema
+                   (Printf.sprintf "[group] must be a table, got %s"
+                      (toml_value_kind other))))
+      | _ ->
+          let unexpected =
+            List.filter_map
+              (fun (k, _) -> if String.equal k "group" then None else Some k)
+              pairs
+          in
+          let msg =
+            match unexpected with
+            | [] -> "duplicate [group] table"
+            | first :: _ ->
+                Printf.sprintf
+                  "unexpected top-level key '%s'; only [group] is allowed" first
+          in
+          Error (Invalid_schema msg))
+  | Ok
+      (( Otoml.TomlString _
+       | Otoml.TomlInteger _
+       | Otoml.TomlFloat _
+       | Otoml.TomlBoolean _
+       | Otoml.TomlOffsetDateTime _
+       | Otoml.TomlLocalDateTime _
+       | Otoml.TomlLocalDate _
+       | Otoml.TomlLocalTime _
+       | Otoml.TomlArray _
+       | Otoml.TomlInlineTable _
+       | Otoml.TomlTableArray _ ) as other) ->
+      Error
+        (Invalid_schema
+           (Printf.sprintf "TOML root must be a table, got %s"
+              (toml_value_kind other)))
+
+let quote_toml_string s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun ch ->
+      match ch with
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\b' -> Buffer.add_string buf "\\b"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\012' -> Buffer.add_string buf "\\f"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | c ->
+          let code = Char.code c in
+          if code < 0x20 || code = 0x7f then
+            Buffer.add_string buf (Printf.sprintf "\\u%04x" code)
+          else
+            Buffer.add_char buf c)
+    s;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let to_toml_string (group : t) =
+  let goals_rendered =
+    group.goals |> List.map quote_toml_string |> String.concat ", "
+  in
+  Printf.sprintf
+    "[group]\nname = %s\ndescription = %s\ninstructions = %s\ngoals = [%s]\n"
+    (quote_toml_string group.name)
+    (quote_toml_string group.description)
+    (quote_toml_string group.instructions)
+    goals_rendered
+
+let groups_dir ~config_root = Filename.concat config_root "groups"
+
+let group_file_path ~config_root ~id =
+  Filename.concat (groups_dir ~config_root) (id ^ ".toml")
+
+let load_one ~config_root ~id =
+  let path = group_file_path ~config_root ~id in
+  match Unix.lstat path with
+  | exception Unix.Unix_error (code, _, _) ->
+      if code = Unix.ENOENT then
+        Ok None
+      else
+        Error
+          (Io_error
+             (Printf.sprintf "stat %s: %s" path (Unix.error_message code)))
+  | st ->
+      if st.Unix.st_kind <> Unix.S_REG then
+        Error (Io_error (Printf.sprintf "%s is not a regular file" path))
+      else (
+        match Fs_compat.load_file path with
+        | exception Unix.Unix_error (code, _, _) ->
+            if code = Unix.ENOENT then
+              Ok None
+            else
+              Error
+                (Io_error
+                   (Printf.sprintf "read %s: %s" path (Unix.error_message code)))
+        | exception Sys_error msg -> Error (Io_error msg)
+        | content -> (
+            match parse_toml ~id content with
+            | Ok group -> Ok (Some group)
+            | Error _ as err -> err))
+
+type directory_scan = {
+  groups : (id * (t, read_error) result) list;
+  invalid_files : (string * string) list;
+  dir_error : string option;
+}
+
+let strip_toml_suffix name =
+  if Filename.check_suffix name ".toml" then
+    Some (Filename.chop_suffix name ".toml")
+  else
+    None
+
+let scan_dir ~config_root =
+  let dir = groups_dir ~config_root in
+  match Sys.readdir dir with
+  | exception Unix.Unix_error (code, _, _) ->
+      if code = Unix.ENOENT then
+        { groups = []; invalid_files = []; dir_error = None }
+      else
+        {
+          groups = [];
+          invalid_files = [];
+          dir_error =
+            Some
+              (Printf.sprintf "readdir %s: %s" dir (Unix.error_message code));
+        }
+  | exception Sys_error msg -> (
+      match Unix.lstat dir with
+      | exception Unix.Unix_error (code, _, _) when code = Unix.ENOENT ->
+          { groups = []; invalid_files = []; dir_error = None }
+      | exception Unix.Unix_error (code, _, _) ->
+          {
+            groups = [];
+            invalid_files = [];
+            dir_error =
+              Some
+                (Printf.sprintf "stat %s: %s" dir (Unix.error_message code));
+          }
+      | _ -> { groups = []; invalid_files = []; dir_error = Some msg })
+  | entries ->
+      let groups_acc = ref [] in
+      let invalid_acc = ref [] in
+      Array.iter
+        (fun filename ->
+          match strip_toml_suffix filename with
+          | None -> ()
+          | Some stem -> (
+              match validate_id stem with
+              | Error reason -> invalid_acc := (filename, reason) :: !invalid_acc
+              | Ok id -> (
+                  match load_one ~config_root ~id with
+                  | Ok None -> ()
+                  | Ok (Some group) -> groups_acc := (id, Ok group) :: !groups_acc
+                  | Error err -> groups_acc := (id, Error err) :: !groups_acc)))
+        entries;
+      {
+        groups =
+          List.sort (fun (a, _) (b, _) -> compare_id a b) !groups_acc;
+        invalid_files =
+          List.sort (fun (a, _) (b, _) -> String.compare a b) !invalid_acc;
+        dir_error = None;
+      }
+
+let load_all ~config_root = (scan_dir ~config_root).groups
+
+let save_atomic ~config_root (group : t) =
+  let trimmed_name = String.trim group.name in
+  if String.equal trimmed_name "" then
+    Error "[group].name must not be blank"
+  else
+    match validate_goals group.goals with
+    | Error _ as err -> err
+    | Ok normalized_goals -> (
+        let dir = groups_dir ~config_root in
+        match Fs_compat.mkdir_p dir with
+        | exception Unix.Unix_error (code, _, _) ->
+            Error
+              (Printf.sprintf "mkdir %s: %s" dir (Unix.error_message code))
+        | exception Sys_error msg -> Error msg
+        | () ->
+            let normalized =
+              { group with name = trimmed_name; goals = normalized_goals }
+            in
+            let path = group_file_path ~config_root ~id:group.id in
+            Fs_compat.save_file_atomic path (to_toml_string normalized))
+
+type delete_error =
+  | Group_not_found of id
+  | Group_has_members of { id : id; members : string list }
+  | Delete_io_error of string
+
+let delete_error_to_string = function
+  | Group_not_found id ->
+      Printf.sprintf "group '%s' not found" (id_to_string id)
+  | Group_has_members { id; members } ->
+      Printf.sprintf "group '%s' is still referenced by: %s"
+        (id_to_string id) (String.concat ", " members)
+  | Delete_io_error msg -> "delete_io_error: " ^ msg
+
+let delete_group ~config_root ~referenced_by ~id =
+  match referenced_by with
+  | _ :: _ ->
+      Error
+        (Group_has_members
+           { id; members = List.sort_uniq String.compare referenced_by })
+  | [] -> (
+      let path = group_file_path ~config_root ~id in
+      match Unix.unlink path with
+      | () -> Ok ()
+      | exception Unix.Unix_error (code, _, _) ->
+          if code = Unix.ENOENT then
+            Error (Group_not_found id)
+          else
+            Error
+              (Delete_io_error
+                 (Printf.sprintf "unlink %s: %s" path (Unix.error_message code))))

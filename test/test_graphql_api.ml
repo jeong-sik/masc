@@ -100,6 +100,8 @@ let test_enum_exhaustiveness () =
   let expected_enums =
     [ ( "CompletionAuthorityKind"
       , [ "SYSTEM_LLM_AGENT"; "HUMAN_OPERATOR" ] )
+    ; ( "GoalActivitySource"
+      , [ "TASK"; "APPROVAL"; "RUNTIME"; "GOAL_METADATA"; "MULTIPLE" ] )
     ; ( "GoalConfirmationStage"
       , [ "AWAITING_OPERATOR"; "CONFIRMED" ] )
     ; ( "GoalCriterionReviewState"
@@ -146,6 +148,14 @@ let test_enum_exhaustiveness () =
         ; "NONREGULAR"
         ; "NOT_JSON"
         ; "SCHEMA_REJECTED"
+        ] )
+    ; ( "TaskStatusKind"
+      , [ "TODO"
+        ; "CLAIMED"
+        ; "IN_PROGRESS"
+        ; "AWAITING_VERIFICATION"
+        ; "DONE"
+        ; "CANCELLED"
         ] )
     ]
   in
@@ -453,6 +463,14 @@ let test_permission_set_narrowing_denies_reads () =
   Alcotest.(check bool)
     "narrowed worker gets planning error" true
     (List.length planning_errors >= 1);
+  let denied_goals =
+    exec_ok ~config ~caller:narrowed_caller
+      "{ goals { __typename } }"
+  in
+  let goals_errors = denied_goals |> member "errors" |> to_list in
+  Alcotest.(check bool)
+    "narrowed worker gets goals error" true
+    (List.length goals_errors >= 1);
   let gid = Graphql_api.encode_global_id ~type_name:"Goal" "missing-goal" in
   let denied_node =
     exec_ok ~config ~caller:narrowed_caller
@@ -464,11 +482,15 @@ let test_permission_set_narrowing_denies_reads () =
     "narrowed worker gets node(id:) error" true
     (List.length node_errors >= 1);
   Alcotest.(check bool)
-    "field_permissions declares planning and node" true
+    "field_permissions declares planning, goals, and node" true
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "planning" && perm = Masc_domain.CanReadState)
        Graphql_api.field_permissions
+     && List.exists
+          (fun (parent, field, perm) ->
+            parent = "Query" && field = "goals" && perm = Masc_domain.CanReadState)
+          Graphql_api.field_permissions
      && List.exists
           (fun (parent, field, perm) ->
             parent = "Query" && field = "node" && perm = Masc_domain.CanReadState)
@@ -608,6 +630,164 @@ let test_relay_shaped_query () =
     "criterionReview included" "UNCHECKED"
     (row |> member "criterionReview" |> member "state" |> to_string)
 
+(* 8. Query.goals returns GoalsSnapshot with linked tasks, summary, and lazy activity. *)
+let test_goals_snapshot_and_linked_tasks () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Goal links pass"))
+  in
+  ignore
+    (match
+       Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:"goal-links"
+         ~title:"Linked Goal" ~measure ~procedure:"Link a task" ~priority:1 ()
+     with
+     | Ok v -> v
+     | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
+  let task_res =
+    match
+      Workspace.add_task_with_result config ~goal_id:"goal-links"
+        ~title:"Implement Query.goals" ~description:"GraphQL trunk 2" ~priority:1
+    with
+    | Ok v -> v
+    | Error err -> Alcotest.fail (Workspace.add_task_error_to_string err)
+  in
+  let query =
+    {|{
+        goals {
+          __typename
+          ... on GoalsSnapshot {
+            pendingApprovalsTotal
+            linkedTasksTotal
+            linkedTasksDone
+            rollup { activeCount }
+            goals {
+              goalId
+              title
+              linkedTaskCount
+              linkedTaskSummary {
+                total done open terminal awaitingVerification cancelled unassigned
+              }
+              linkedTasks { taskId title status assignee priority }
+              pendingApprovalCount
+              linkedKeeperNames
+              activity {
+                __typename
+                ... on GoalActivityObserved {
+                  source
+                  lastActivityAt
+                  stagnationSeconds
+                }
+              }
+            }
+          }
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let snap = exec_ok ~config query |> member "data" |> member "goals" in
+  Alcotest.(check string) "typename" "GoalsSnapshot"
+    (snap |> member "__typename" |> to_string);
+  Alcotest.(check int) "pendingApprovalsTotal" 0
+    (snap |> member "pendingApprovalsTotal" |> to_int);
+  Alcotest.(check int) "linkedTasksTotal" 1
+    (snap |> member "linkedTasksTotal" |> to_int);
+  Alcotest.(check int) "linkedTasksDone" 0
+    (snap |> member "linkedTasksDone" |> to_int);
+  let row = snap |> member "goals" |> to_list |> List.hd in
+  Alcotest.(check string) "goalId" "goal-links"
+    (row |> member "goalId" |> to_string);
+  Alcotest.(check int) "linkedTaskCount" 1
+    (row |> member "linkedTaskCount" |> to_int);
+  let summary = row |> member "linkedTaskSummary" in
+  Alcotest.(check int) "summary.total" 1 (summary |> member "total" |> to_int);
+  Alcotest.(check int) "summary.open" 1 (summary |> member "open" |> to_int);
+  Alcotest.(check int) "summary.unassigned" 1
+    (summary |> member "unassigned" |> to_int);
+  let lt = row |> member "linkedTasks" |> to_list |> List.hd in
+  Alcotest.(check string) "linked taskId" task_res.task_id
+    (lt |> member "taskId" |> to_string);
+  Alcotest.(check string) "linked task status enum" "TODO"
+    (lt |> member "status" |> to_string);
+  Alcotest.(check bool) "linked task assignee null" true
+    (lt |> member "assignee" = `Null);
+  let activity = row |> member "activity" in
+  Alcotest.(check string) "activity observed" "GoalActivityObserved"
+    (activity |> member "__typename" |> to_string);
+  Alcotest.(check bool) "stagnationSeconds non-negative" true
+    (activity |> member "stagnationSeconds" |> to_int >= 0)
+
+(* 9. Corrupt primary goal_task_links.json yields GoalTaskLinksUnavailable while
+      still returning core Goal rows in the same single GraphQL response. *)
+let test_goals_task_links_unavailable_preserves_goals () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Stay readable"))
+  in
+  ignore
+    (match
+       Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:"goal-core"
+         ~title:"Core Goal" ~measure ~procedure:"Keep reading" ~priority:2 ()
+     with
+     | Ok v -> v
+     | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
+  let links_path = Workspace_goal_index.goal_task_links_path config in
+  Fs_compat.mkdir_p (Filename.dirname links_path);
+  write_raw links_path "{corrupt-links";
+  let query =
+    {|{
+        goals {
+          __typename
+          ... on GoalTaskLinksUnavailable {
+            detail
+            goals { goalId title phase { kind } }
+          }
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let body = exec_ok ~config query |> member "data" |> member "goals" in
+  Alcotest.(check string) "typename" "GoalTaskLinksUnavailable"
+    (body |> member "__typename" |> to_string);
+  Alcotest.(check bool) "non-empty detail" true
+    (String.length (body |> member "detail" |> to_string) > 0);
+  let rows = body |> member "goals" |> to_list in
+  Alcotest.(check int) "core goal preserved" 1 (List.length rows);
+  Alcotest.(check string) "core goalId" "goal-core"
+    (List.hd rows |> member "goalId" |> to_string)
+
+(* 10. Corrupt goals.json returns GoalStoreUnavailable on Query.goals. *)
+let test_goals_store_unavailable () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let path = Goal_store.goals_path config in
+  write_raw path "{not-json";
+  let open Yojson.Safe.Util in
+  let body =
+    exec_ok ~config
+      "{ goals { __typename ... on GoalStoreUnavailable { reason resetStep } } }"
+    |> member "data" |> member "goals"
+  in
+  Alcotest.(check string) "typename" "GoalStoreUnavailable"
+    (body |> member "__typename" |> to_string);
+  Alcotest.(check string) "reason" "NOT_JSON"
+    (body |> member "reason" |> to_string)
+
+(* 11. Multi-account RBAC: Player is denied on Query.goals while Worker is allowed. *)
+let test_goals_player_denied_worker_allowed () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let open Yojson.Safe.Util in
+  let ok_resp = exec_ok ~config ~caller:worker "{ goals { __typename } }" in
+  Alcotest.(check string) "worker allowed" "GoalsSnapshot"
+    (ok_resp |> member "data" |> member "goals" |> member "__typename"
+     |> to_string);
+  let denied = exec_ok ~config ~caller:player "{ goals { __typename } }" in
+  let errs = denied |> member "errors" |> to_list in
+  Alcotest.(check bool) "player denied on Query.goals" true
+    (List.length errs >= 1)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -623,9 +803,19 @@ let () =
         ; test_case "corrupt goals.json returns GoalStoreUnavailable" `Quick
             test_goal_store_unavailable_union
         ] )
+    ; ( "goals"
+      , [ test_case "snapshot linked tasks, summary, and lazy activity" `Quick
+            test_goals_snapshot_and_linked_tasks
+        ; test_case "corrupt task links returns GoalTaskLinksUnavailable with core goals"
+            `Quick test_goals_task_links_unavailable_preserves_goals
+        ; test_case "corrupt goals.json returns GoalStoreUnavailable on Query.goals"
+            `Quick test_goals_store_unavailable
+        ] )
     ; ( "auth"
-      , [ test_case "permission set narrowing denies planning and node" `Quick
+      , [ test_case "permission set narrowing denies planning, goals, and node" `Quick
             test_permission_set_narrowing_denies_reads
+        ; test_case "player denied and worker allowed on Query.goals" `Quick
+            test_goals_player_denied_worker_allowed
         ] )
     ; ( "validation"
       , [ test_case "unknown fields, depth ceiling, mutation gate, bad variables"

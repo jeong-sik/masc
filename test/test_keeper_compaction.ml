@@ -784,6 +784,61 @@ let test_leading_atoms_are_archived_once () =
     (ok_compaction (compact ~keepers_dir ~keeper_id ~prefix:4 messages) = None)
 ;;
 
+(* RFC a-refused-request-commits-no-summary-until-its-resend-is-accepted: a
+   prepared epoch writes nothing. Its commit is the anchor it carried while
+   the store has not moved (D1), and an epoch committed in between is folded
+   onto, not overwritten (R6). *)
+let test_a_prepared_epoch_commits_only_when_asked () =
+  with_temp_dir
+  @@ fun keepers_dir ->
+  let keeper_id = "prepared" in
+  let messages =
+    agent_core_turn ~turn:"p#1" ~prompt:"first" ~answer:"one" ()
+    @ agent_core_turn ~turn:"p#2" ~prompt:"second" ~answer:"two" ()
+    @ agent_core_turn ~turn:"p#3" ~prompt:"third" ~answer:"three" ()
+  in
+  let prepare ~prefix =
+    match
+      C.prepare_evicted_anchor
+        ~keepers_dir
+        ~keeper_id
+        ~trigger:hard_limit
+        ~frame:A.Message_history
+        ~messages
+        ~eviction:{ A.prefix; later = [] }
+        ()
+    with
+    | Ok (Some prepared) -> prepared
+    | Ok None -> fail "expected a prepared epoch"
+    | Error err -> fail (C.store_error_to_string err)
+  in
+  let anchor_json anchor = Yojson.Safe.to_string (C.anchor_to_json anchor) in
+  let latest_epoch () =
+    Option.map
+      (fun (anchor : C.compaction_anchor) -> anchor.epoch_id)
+      (ok_compaction (C.latest_anchor ~keepers_dir ~keeper_id))
+  in
+  let first = prepare ~prefix:2 in
+  check int "numbered one past an empty store" 1 (C.prepared_anchor first).epoch_id;
+  check (option int) "the prepare commits no epoch" None (latest_epoch ());
+  check int "and archives no atom" 0 (List.length (archived_atoms ~keepers_dir ~keeper_id));
+  let committed_first = committed (C.commit_prepared_anchor first) in
+  check string "the commit is the anchor the prepare gave" (anchor_json (C.prepared_anchor first))
+    (anchor_json committed_first);
+  check (option int) "the store holds it" (Some 1) (latest_epoch ());
+  let stale = prepare ~prefix:4 in
+  check int "prepared over epoch 1" 2 (C.prepared_anchor stale).epoch_id;
+  let between = committed (compact ~keepers_dir ~keeper_id ~prefix:3 messages) in
+  check int "another commit takes epoch 2 first" 2 between.epoch_id;
+  let folded = committed (C.commit_prepared_anchor stale) in
+  check int "the prepared commit folds onto it" 3 folded.epoch_id;
+  check (list name_t) "each atom is archived once, in the epoch that first took it"
+    [ turn_name "p#1" 0; turn_name "p#1" 1; turn_name "p#2" 0; turn_name "p#2" 1 ]
+    (List.map (fun (_, name, _) -> name) (archived_atoms ~keepers_dir ~keeper_id));
+  check (list int) "the last atom went with the folded commit" [ 1; 1; 2; 3 ]
+    (List.map (fun (epoch, _, _) -> epoch) (archived_atoms ~keepers_dir ~keeper_id))
+;;
+
 let test_current_turn_round_drop_is_not_archived_again () =
   with_temp_dir
   @@ fun keepers_dir ->
@@ -2424,6 +2479,8 @@ let () =
       , [ test_case "typed tool evidence survives restart" `Quick
             test_transcript_evidence_survives_restart
         ; test_case "leading atoms are archived once" `Quick test_leading_atoms_are_archived_once
+        ; test_case "a prepared epoch commits only when asked" `Quick
+            test_a_prepared_epoch_commits_only_when_asked
         ; test_case "current-turn round drop is not archived again" `Quick
             test_current_turn_round_drop_is_not_archived_again
         ; test_case "consumer cuts after the covered turn" `Quick

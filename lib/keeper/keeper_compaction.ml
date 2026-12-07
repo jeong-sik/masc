@@ -1270,6 +1270,84 @@ let latest_coverages db =
   Ok { Keeper_compaction_atom.message_history; canonical_turns }
 ;;
 
+(* Fold the atoms [eviction] drops onto the latest anchor, reading the store
+   inside the caller's transaction: the next epoch's anchor and the atoms it
+   archives, or [None] when no evicted atom is new. The latest epoch of either
+   kind carries the summary on; only an epoch over this kind of list says
+   which atoms are archived. *)
+let fold_evicted_in_tx
+      db
+      ~effective_redact
+      ~budget
+      ~measure_message_bytes
+      ~frame
+      ~(atoms : Keeper_compaction_atom.atom array)
+      ~eviction
+  =
+  let* previous = latest_anchor_in_tx db in
+  let* latest = latest_coverages db in
+  let* step =
+    Keeper_compaction_atom.advance
+      ~previous:(Keeper_compaction_atom.latest_over frame latest)
+      atoms
+      eviction
+    |> Result.map_error (fun detail -> Invalid_eviction detail)
+  in
+  match step with
+  | None -> Ok None
+  | Some { coverage; fresh } ->
+    (* An atom at or before the front either kind has reached is archived
+       for this kind but stays out of the summary: the summary already
+       passed its turn, and folding it again would put an older turn after
+       newer ones. *)
+    let front = Keeper_compaction_atom.front ~frame latest atoms in
+    let summarized_end = Keeper_compaction_atom.front_index front in
+    (* A front that is only a lower bound may lie before turns the summary
+       holds. Their atoms join the observations again, but none at or before
+       the last of them sets the active intent: its request is no newer than
+       the summary's. *)
+    let intent_floor =
+      match front with
+      | Keeper_compaction_atom.Front _ -> summarized_end
+      | Keeper_compaction_atom.Front_at_least _ ->
+        Int.max summarized_end (last_held_index ~previous ~latest atoms)
+    in
+    let archived =
+      List.map
+        (fun index ->
+           let (atom : Keeper_compaction_atom.atom) = atoms.(index) in
+           ( index
+           , { name = atom.name
+             ; messages = List.map (redact_message effective_redact) atom.messages
+             } ))
+        fresh
+    in
+    let unsummarized = List.filter (fun (index, _) -> index > summarized_end) archived in
+    let intent_atoms =
+      List.filter_map
+        (fun (index, atom) -> if index > intent_floor then Some atom else None)
+        unsummarized
+    in
+    (* The archive is read only when this batch holds no person request; its
+       rows were written before this transaction. *)
+    let* archived_intent =
+      match newest_person_request intent_atoms with
+      | Some _ -> Ok None
+      | None -> latest_archived_person_request db
+    in
+    let anchor =
+      fold_anchor
+        ~previous
+        ~coverage
+        ~fresh:(List.map snd unsummarized)
+        ~intent_atoms
+        ~archived_intent
+      |> redact_anchor effective_redact
+      |> bound_anchor_to_budget ~measure_message_bytes ~max_anchor_bytes:budget
+    in
+    Ok (Some (anchor, List.map snd archived))
+;;
+
 let compact_evicted_messages
       ?redact
       ?max_anchor_bytes
@@ -1299,79 +1377,22 @@ let compact_evicted_messages
           ignore (exec_sql db "rollback_tx" "ROLLBACK;" : (unit, store_error) result)
         in
         let work () =
-          (* The latest epoch of either kind carries the summary on; only an
-             epoch over this kind of list says which atoms are archived. *)
-          let* previous = latest_anchor_in_tx db in
-          let* latest = latest_coverages db in
-          let* step =
-            Keeper_compaction_atom.advance
-              ~previous:(Keeper_compaction_atom.latest_over frame latest)
-              atoms
-              eviction
-            |> Result.map_error (fun detail -> Invalid_eviction detail)
+          let* folded =
+            fold_evicted_in_tx
+              db
+              ~effective_redact
+              ~budget
+              ~measure_message_bytes
+              ~frame
+              ~atoms
+              ~eviction
           in
-          match step with
+          match folded with
           | None ->
             let* () = exec_sql db "commit_noop_tx" "COMMIT;" in
             Ok None
-          | Some { coverage; fresh } ->
-            (* An atom at or before the front either kind has reached is
-               archived for this kind but stays out of the summary: the
-               summary already passed its turn, and folding it again would
-               put an older turn after newer ones. *)
-            let front = Keeper_compaction_atom.front ~frame latest atoms in
-            let summarized_end = Keeper_compaction_atom.front_index front in
-            (* A front that is only a lower bound may lie before turns the
-               summary holds. Their atoms join the observations again, but
-               none at or before the last of them sets the active intent:
-               its request is no newer than the summary's. *)
-            let intent_floor =
-              match front with
-              | Keeper_compaction_atom.Front _ -> summarized_end
-              | Keeper_compaction_atom.Front_at_least _ ->
-                Int.max summarized_end (last_held_index ~previous ~latest atoms)
-            in
-            let archived =
-              List.map
-                (fun index ->
-                   let (atom : Keeper_compaction_atom.atom) = atoms.(index) in
-                   ( index
-                   , { name = atom.name
-                     ; messages = List.map (redact_message effective_redact) atom.messages
-                     } ))
-                fresh
-            in
-            let unsummarized = List.filter (fun (index, _) -> index > summarized_end) archived in
-            let intent_atoms =
-              List.filter_map
-                (fun (index, atom) -> if index > intent_floor then Some atom else None)
-                unsummarized
-            in
-            (* The archive is read only when this batch holds no person
-               request; its rows were written before this transaction. *)
-            let* archived_intent =
-              match newest_person_request intent_atoms with
-              | Some _ -> Ok None
-              | None -> latest_archived_person_request db
-            in
-            let anchor =
-              fold_anchor
-                ~previous
-                ~coverage
-                ~fresh:(List.map snd unsummarized)
-                ~intent_atoms
-                ~archived_intent
-              |> redact_anchor effective_redact
-              |> bound_anchor_to_budget ~measure_message_bytes ~max_anchor_bytes:budget
-            in
-            let* () =
-              insert_epoch_and_atoms_in_tx
-                db
-                ~frame
-                ~trigger
-                ~anchor
-                ~archived:(List.map snd archived)
-            in
+          | Some (anchor, archived) ->
+            let* () = insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~archived in
             let* () = exec_sql db "commit_tx" "COMMIT;" in
             Ok (Some anchor)
         in
@@ -1390,6 +1411,99 @@ let compact_evicted_messages
        notify_global_epoch_committed ~keepers_dir ~keeper_id anchor;
        Option.iter (fun cb -> cb anchor) on_epoch_committed;
        Ok (Some anchor))
+;;
+
+(* What [commit_prepared_anchor] needs to fold again under the write lock,
+   and the anchor the fold gave over the store as [prepare_evicted_anchor]
+   read it. *)
+type prepared_anchor =
+  { anchor : compaction_anchor
+  ; redact : Keeper_secret_redaction.t option
+  ; max_anchor_bytes : int option
+  ; measure_message_bytes : Agent_core.Types.message -> int
+  ; keepers_dir : string
+  ; keeper_id : string
+  ; trigger : compaction_trigger
+  ; frame : Keeper_compaction_atom.frame
+  ; messages : Agent_core.Types.message list
+  ; eviction : Keeper_compaction_atom.eviction
+  }
+
+let prepared_anchor (prepared : prepared_anchor) = prepared.anchor
+
+let prepare_evicted_anchor
+      ?redact
+      ?max_anchor_bytes
+      ?(measure_message_bytes = default_anchor_message_bytes)
+      ~keepers_dir
+      ~keeper_id
+      ~trigger
+      ~frame
+      ~messages
+      ~(eviction : Keeper_compaction_atom.eviction)
+      ()
+  =
+  match eviction with
+  | { prefix = 0; later = [] } -> Ok None
+  | { prefix = _; later = _ } ->
+    let atoms = Keeper_compaction_atom.atoms_of_messages messages in
+    let budget = effective_anchor_budget ?max_anchor_bytes trigger in
+    (* One read transaction, so every read sees the same committed state; it
+       ends without writing. *)
+    let* folded =
+      with_db ~create:true ~keepers_dir ~keeper_id (fun db ->
+        let effective_redact = resolve_redact ?redact ~keepers_dir ~keeper_id () in
+        let* () = exec_sql db "begin_read_tx" "BEGIN;" in
+        let end_read () = exec_sql db "end_read_tx" "ROLLBACK;" in
+        match
+          fold_evicted_in_tx
+            db
+            ~effective_redact
+            ~budget
+            ~measure_message_bytes
+            ~frame
+            ~atoms
+            ~eviction
+        with
+        | exception exn ->
+          ignore (end_read () : (unit, store_error) result);
+          raise exn
+        | folded ->
+          let ended = end_read () in
+          let* folded = folded in
+          let* () = ended in
+          Ok folded)
+    in
+    Ok
+      (Option.map
+         (fun (anchor, (_ : archived_atom list)) ->
+            { anchor
+            ; redact
+            ; max_anchor_bytes
+            ; measure_message_bytes
+            ; keepers_dir
+            ; keeper_id
+            ; trigger
+            ; frame
+            ; messages
+            ; eviction
+            })
+         folded)
+;;
+
+let commit_prepared_anchor ?on_epoch_committed (prepared : prepared_anchor) =
+  compact_evicted_messages
+    ?redact:prepared.redact
+    ?max_anchor_bytes:prepared.max_anchor_bytes
+    ~measure_message_bytes:prepared.measure_message_bytes
+    ?on_epoch_committed
+    ~keepers_dir:prepared.keepers_dir
+    ~keeper_id:prepared.keeper_id
+    ~trigger:prepared.trigger
+    ~frame:prepared.frame
+    ~messages:prepared.messages
+    ~eviction:prepared.eviction
+    ()
 ;;
 
 let messages_after_front ~latest messages =

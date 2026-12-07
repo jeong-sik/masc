@@ -869,6 +869,13 @@ type in_turn_overflow_demotion =
 let compaction_bytes_of_tokens = Keeper_compaction.compaction_bytes_of_tokens
 ;;
 
+(* What an in-run step moved for a narrower request no AfterTurn has
+   accepted yet. A held front is given back with the prepared summary when
+   the run ends on a refusal not about size ([settle_in_run_answer]). *)
+type in_run_answer =
+  | In_run_front_held of { before : Keeper_carried_front.seed option }
+  | In_run_rounds_dropped
+
 type attempt_state =
   { last_request : sent_request option ref
   ; request_start : Keeper_request_start.t option ref
@@ -904,6 +911,14 @@ type attempt_state =
         (* Latest committed immutable compaction anchor loaded from per-Keeper
            SQLite WAL and refreshed whenever hard-limit / ContextOverflow
            eviction commits a new epoch. *)
+  ; pending_anchor : Keeper_compaction.prepared_anchor option ref
+        (* The summary a refusal step folded for the request it sends
+           instead, out of the store until that request's answer says
+           whether the moved front stays ([settle_refusal_anchor]). A
+           composition carries it ahead of [compaction_anchor]. *)
+  ; in_run_answer : in_run_answer option ref
+        (* Set by an in-run step, cleared by the next AfterTurn or by
+           [settle_in_run_answer] when the run ends. *)
   ; last_history_messages : Agent_core.Types.message list option ref
   ; last_input_limit : int option ref
   }
@@ -975,7 +990,98 @@ let commit_compaction_for_evicted
     messages
 ;;
 
-(* An anchor committed while answering a size refusal rides ahead of the
+(* The earliest front an in-run step held is the one to give back, whichever
+   step moves after it. *)
+let note_in_run_answer (state : attempt_state) moved =
+  match !(state.in_run_answer), moved with
+  | Some (In_run_front_held _), (In_run_front_held _ | In_run_rounds_dropped)
+  | Some In_run_rounds_dropped, In_run_rounds_dropped -> ()
+  | (None | Some In_run_rounds_dropped), In_run_front_held _
+  | None, In_run_rounds_dropped -> state.in_run_answer := Some moved
+;;
+
+(* The anchor a composition carries: the summary a refusal step prepared for
+   the request it sends instead, else the latest committed one. *)
+let carried_anchor (state : attempt_state) =
+  match !(state.pending_anchor) with
+  | Some prepared -> Some (Keeper_compaction.prepared_anchor prepared)
+  | None -> !(state.compaction_anchor)
+;;
+
+(* A refusal step's summary of what its move leaves out, folded for the
+   request it sends instead and kept in [pending] without writing the store
+   (RFC a-refused-request-commits-no-summary-until-its-resend-is-accepted,
+   R1 and R2). A refusal whose reason is unknown may not be about size, so
+   only the answer to that request says whether the summary commits
+   ([settle_refusal_anchor]). A later step of the same request moves further
+   over the same store, so its summary replaces the one before. *)
+let prepare_refusal_anchor
+      ?max_anchor_bytes ~base_path ~keeper_name ~trigger ~pending ~eviction messages =
+  match keepers_dir_for_base_path base_path with
+  | None -> ()
+  | Some keepers_dir ->
+    (match
+       Keeper_compaction.prepare_evicted_anchor
+         ?max_anchor_bytes
+         ~keepers_dir
+         ~keeper_id:keeper_name
+         ~trigger
+         ~frame:Keeper_compaction_atom.Message_history
+         ~messages
+         ~eviction
+         ()
+     with
+     | Ok (Some prepared) ->
+       pending := Some prepared;
+       let anchor = Keeper_compaction.prepared_anchor prepared in
+       Log.Keeper.info ~keeper_name
+         "anchored compaction prepared epoch=%d covers=%s: it commits when the \
+          request sent instead is accepted or refused for size"
+         anchor.epoch_id
+         (Keeper_compaction_atom.coverage_to_string anchor.coverage)
+     | Ok None -> ()
+     | Error err ->
+       Log.Keeper.warn ~keeper_name "anchored compaction prepare failed: %s"
+         (Keeper_compaction.store_error_to_string err))
+;;
+
+(* What the answer to a request sent instead of a refused one says about the
+   front the refusal moved (RFC librarian-lifecycle §4.10, rules 1 and 8). *)
+type held_front_answer =
+  | Front_stays
+  | Front_given_back
+
+(* R3 and R4: the summary prepared for that request commits exactly when the
+   front stays, and is dropped when the front goes back, so the store's epoch
+   stays where it was for a refusal that was not about size (#57364). A
+   failed commit is logged and the next request carries [committed] again
+   (D3). *)
+let settle_refusal_anchor ~keeper_name ~committed ~pending answer =
+  match !pending with
+  | None -> ()
+  | Some prepared ->
+    pending := None;
+    (match answer with
+     | Front_stays ->
+       (match Keeper_compaction.commit_prepared_anchor prepared with
+        | Ok (Some (anchor : Keeper_compaction.compaction_anchor)) ->
+          committed := Some anchor;
+          Log.Keeper.info ~keeper_name
+            "anchored compaction committed epoch=%d covers=%s"
+            anchor.epoch_id
+            (Keeper_compaction_atom.coverage_to_string anchor.coverage)
+        | Ok None -> ()
+        | Error err ->
+          Log.Keeper.warn ~keeper_name "anchored compaction commit failed: %s"
+            (Keeper_compaction.store_error_to_string err))
+     | Front_given_back ->
+       Log.Keeper.info ~keeper_name
+         "anchored compaction prepared epoch=%d dropped: the request sent instead \
+          was refused for a reason not about size"
+         (Keeper_compaction.prepared_anchor prepared).epoch_id)
+;;
+
+(* An anchor folded while answering a size refusal rides ahead of the
    shorter range and is part of the request that has to fit. The provider
    just refused a request of [last_composed_bytes], so that size bounds the
    window it accepts; the anchor's budget is the one for the smaller of that
@@ -1108,6 +1214,8 @@ let new_attempt_state (ctx : try_provider_ctx) =
          | Keeper_history _ ->
            load_persisted_compaction_anchor
              ~base_path:ctx.base_path ~keeper_name:ctx.keeper_name)
+  ; pending_anchor = ref None
+  ; in_run_answer = ref None
   ; last_history_messages = ref None
   ; last_input_limit = ref None
   }
@@ -2539,7 +2647,7 @@ let bounded_model_input_projection
     let build_view () =
       request_view
         ?continuity:(input_continuity ctx.request_input)
-        ?compaction_anchor:!(state.compaction_anchor)
+        ?compaction_anchor:(carried_anchor state)
         ?completed_arguments
         ?past_max_context
         ?held_window
@@ -2688,7 +2796,7 @@ let bounded_model_input_projection
              let demoted =
                compose_carried_model_input
                  ?continuity:(input_continuity ctx.request_input)
-                 ?compaction_anchor:!(state.compaction_anchor)
+                 ?compaction_anchor:(carried_anchor state)
                  ?completed_arguments
                  ?past_max_context
                  ?held_window
@@ -3114,6 +3222,26 @@ let history_rungs (ctx : try_provider_ctx) ~(state : attempt_state) ~(continuity
              ~keeper_name:ctx.keeper_name ~reason
          | Keeper_carried_front.Turn_boundary _ -> ())
   in
+  (* The summary of what a moved front leaves out rides on the request sent
+     instead and commits only when that request's answer keeps the front
+     ([settle_refusal_anchor]). *)
+  let prepare_left_out (front : Keeper_carried_front.seed) =
+    Option.iter
+      (fun msgs ->
+         let trigger =
+           Keeper_compaction.Provider_context_overflow
+             { provider_limit_tokens = !(state.last_input_limit) }
+         in
+         prepare_refusal_anchor
+           ?max_anchor_bytes:(refusal_anchor_budget ~trigger state)
+           ~base_path:ctx.base_path
+           ~keeper_name:ctx.keeper_name
+           ~trigger
+           ~pending:state.pending_anchor
+           ~eviction:{ Keeper_compaction_atom.prefix = front.first_atom; later = [] }
+           msgs)
+      !(state.last_history_messages)
+  in
   { refused_range =
       (fun () ->
         Option.map
@@ -3141,23 +3269,7 @@ let history_rungs (ctx : try_provider_ctx) ~(state : attempt_state) ~(continuity
   ; on_turn_start =
       (fun error front ->
         on_boundary_front front;
-        Option.iter
-          (fun msgs ->
-             let trigger =
-               Keeper_compaction.Provider_context_overflow
-                 { provider_limit_tokens = !(state.last_input_limit) }
-             in
-             ignore
-               (commit_compaction_for_evicted
-                  ?max_anchor_bytes:(refusal_anchor_budget ~trigger state)
-                  ~base_path:ctx.base_path
-                  ~keeper_name:ctx.keeper_name
-                  ~trigger
-                  ~first_atom:front.first_atom
-                  ~state
-                  msgs
-                : bool))
-          !(state.last_history_messages);
+        prepare_left_out front;
         Log.Keeper.info
           ~keeper_name:ctx.keeper_name
           "model input carried range refused runtime=%s: the turn's front moves to \
@@ -3206,23 +3318,7 @@ let history_rungs (ctx : try_provider_ctx) ~(state : attempt_state) ~(continuity
               (sent.digest_at first_atom))))
   ; on_this_turn_start =
       (fun error front ->
-        Option.iter
-          (fun msgs ->
-             let trigger =
-               Keeper_compaction.Provider_context_overflow
-                 { provider_limit_tokens = !(state.last_input_limit) }
-             in
-             ignore
-               (commit_compaction_for_evicted
-                  ?max_anchor_bytes:(refusal_anchor_budget ~trigger state)
-                  ~base_path:ctx.base_path
-                  ~keeper_name:ctx.keeper_name
-                  ~trigger
-                  ~first_atom:front.first_atom
-                  ~state
-                  msgs
-                : bool))
-          !(state.last_history_messages);
+        prepare_left_out front;
         Log.Keeper.info
           ~keeper_name:ctx.keeper_name
           "model input carried range refused runtime=%s: the turn's front moves to \
@@ -3307,6 +3403,13 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
     let capture = { Agent_core.Hooks.empty with after_turn = Some (function
       | Agent_core.Hooks.AfterTurn { turn; _ } ->
         observed_provider_turn_ordinal := Some turn;
+        (* The provider accepted a request: one a refusal step sent instead
+           keeps the front it moved, and the summary it carried commits
+           (RFC a-refused-request-commits-no-summary-until-its-resend-is-accepted,
+           R3 and R5). *)
+        state.in_run_answer := None;
+        settle_refusal_anchor ~keeper_name:ctx.keeper_name
+          ~committed:state.compaction_anchor ~pending:state.pending_anchor Front_stays;
         Agent_core.Hooks.Continue
       (* A restored turn is a replay: it emits no new AfterTurn witness. *)
       | Agent_core.Hooks.AfterRestoredTurn _
@@ -3723,6 +3826,15 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
        the run. An in-run candidate sends nothing again, so the ladder's
        same-run authority does not gate its steps. *)
     let in_run_authorized () = true in
+    (* A front an in-run step held waits for the answer to the narrower
+       request it composed ([settle_in_run_answer]). *)
+    let held_in_run step refusal =
+      match step refusal with
+      | Front_held { before } as held ->
+        note_in_run_answer state (In_run_front_held { before });
+        held
+      | Front_kept -> Front_kept
+    in
     let reader_available = Result.is_ok (Keeper_recovery_transmission.require_reader ctx.tools) in
     let candidates rungs messages request =
       if Keeper_checkpoint_progress.same_run_retry_allowed ctx.checkpoint_progress
@@ -3763,17 +3875,16 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                   (fun atom -> atom >= first_atom)
                   (Message_indices.elements !(state.dropped_current_turn_atoms))
               in
-              ignore
-                (commit_compaction
-                   ~base_path:ctx.base_path
-                   ~keeper_name:ctx.keeper_name
-                   ~trigger:
-                     (Keeper_compaction.Provider_context_overflow
-                        { provider_limit_tokens = !(state.last_input_limit) })
-                   ~state
-                   ~eviction:{ Keeper_compaction_atom.prefix = first_atom; later }
-                   messages
-                 : bool);
+              prepare_refusal_anchor
+                ~base_path:ctx.base_path
+                ~keeper_name:ctx.keeper_name
+                ~trigger:
+                  (Keeper_compaction.Provider_context_overflow
+                     { provider_limit_tokens = !(state.last_input_limit) })
+                ~pending:state.pending_anchor
+                ~eviction:{ Keeper_compaction_atom.prefix = first_atom; later }
+                messages;
+              note_in_run_answer state In_run_rounds_dropped;
               Log.Keeper.info ~keeper_name:ctx.keeper_name
                 "model input oldest current-turn tool rounds dropped after overflow \
                  runtime=%s dropped_count=%d total_dropped_current_turn=%d error=%s"
@@ -3802,19 +3913,21 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                  | Ok (Keeper_memory_delivery_reprojection.Reprojected | Unchanged) -> ());
                 reduction)
               ~boundary:
-                (turn_boundary_step ~authorized:in_run_authorized
-                   ~refused_range:rungs.refused_range ~turn_start_front:rungs.turn_start_front
-                   ~held_front:ctx.carried_front_after_refusal ~hold_front:ctx.hold_carried_front
-                   ~on_turn_start:rungs.on_turn_start)
+                (held_in_run
+                   (turn_boundary_step ~authorized:in_run_authorized
+                      ~refused_range:rungs.refused_range ~turn_start_front:rungs.turn_start_front
+                      ~held_front:ctx.carried_front_after_refusal ~hold_front:ctx.hold_carried_front
+                      ~on_turn_start:rungs.on_turn_start))
               ~demotion:
                 (current_turn_demotion_step ~authorized:in_run_authorized
                    ~demotable:rungs.demotable ~demote:rungs.demote)
               ~this_turn:
-                (this_turn_start_step ~authorized:in_run_authorized
-                   ~refused_first_atom:rungs.refused_first_atom
-                   ~this_turn_front:rungs.this_turn_front
-                   ~held_front:ctx.carried_front_after_refusal ~hold_front:ctx.hold_carried_front
-                   ~on_this_turn_start:rungs.on_this_turn_start)
+                (held_in_run
+                   (this_turn_start_step ~authorized:in_run_authorized
+                      ~refused_first_atom:rungs.refused_first_atom
+                      ~this_turn_front:rungs.this_turn_front
+                      ~held_front:ctx.carried_front_after_refusal ~hold_front:ctx.hold_carried_front
+                      ~on_this_turn_start:rungs.on_this_turn_start))
               ~current_turn_tools_blob:(fun refusal ->
                 let current_atom_count =
                   snd (Runtime_model_input_tail_window.annotate messages)
@@ -4256,14 +4369,47 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
 let default_context_overflow_shrink_capacity = Keeper_context_overflow.default_shrink_capacity
 let context_overflow_shrink_sequence = Keeper_context_overflow.retry
 
+(* The front a refusal moved stays when the request sent instead was
+   accepted or refused for a typed size, and goes back for any other
+   refusal. *)
+let held_front_answer = function
+  | Ok _ -> Front_stays
+  | Error refusal -> if is_size_refusal refusal then Front_stays else Front_given_back
+;;
+
 (* The ladder's resend after a step held a front: a failure of it that is
-   not about size gives the front back. *)
-let resend_holding ~restore_front ~before attempt =
-  match attempt () with
-  | Ok _ as ok -> ok
-  | Error resent as refused ->
-    if not (is_size_refusal resent) then restore_front before;
-    refused
+   not about size gives the front back, and [settle_anchor] hears the same
+   answer, so the summary prepared for the resend commits only with a front
+   that stays. *)
+let resend_holding ~restore_front ~settle_anchor ~before attempt =
+  let result = attempt () in
+  let answer = held_front_answer result in
+  (match answer with
+   | Front_given_back -> restore_front before
+   | Front_stays -> ());
+  settle_anchor answer;
+  result
+;;
+
+(* The end of a run whose in-run step moved something for a narrower
+   request no AfterTurn accepted (RFC
+   a-refused-request-commits-no-summary-until-its-resend-is-accepted, R5).
+   The run's result answers that request as the ladder's resend answers its
+   own ([resend_holding]): a refusal not about size gives back the front the
+   first step of that request held and drops the prepared summary; any
+   other ending keeps both. *)
+let settle_in_run_answer (ctx : try_provider_ctx) ~(state : attempt_state) result =
+  match !(state.in_run_answer) with
+  | None -> ()
+  | Some moved ->
+    state.in_run_answer := None;
+    let answer = held_front_answer result in
+    (match answer, moved with
+     | Front_given_back, In_run_front_held { before } -> ctx.restore_carried_front before
+     | Front_given_back, In_run_rounds_dropped
+     | Front_stays, (In_run_front_held _ | In_run_rounds_dropped) -> ());
+    settle_refusal_anchor ~keeper_name:ctx.keeper_name ~committed:state.compaction_anchor
+      ~pending:state.pending_anchor answer
 ;;
 
 (* The lane's answer to a size refusal of a range that opened before this
@@ -4295,6 +4441,7 @@ let turn_boundary_resend_sequence
       ~turn_start_front
       ~held_front
       ~restore_front
+      ~settle_anchor
       ~hold_front
       ~on_turn_start
       ~(attempt : unit -> ('ok, Agent_core.Error.t) result)
@@ -4308,7 +4455,7 @@ let turn_boundary_resend_sequence
        turn_boundary_step ~authorized:same_run_retry_authorized ~refused_range
          ~turn_start_front ~held_front ~hold_front ~on_turn_start error
      with
-     | Front_held { before } -> resend_holding ~restore_front ~before attempt
+     | Front_held { before } -> resend_holding ~restore_front ~settle_anchor ~before attempt
      | Front_kept -> failed)
 ;;
 
@@ -4361,6 +4508,7 @@ let this_turn_start_resend_sequence
       ~this_turn_front
       ~held_front
       ~restore_front
+      ~settle_anchor
       ~hold_front
       ~on_this_turn_start
       ~(first : unit -> ('ok, Agent_core.Error.t) result)
@@ -4375,7 +4523,7 @@ let this_turn_start_resend_sequence
        this_turn_start_step ~authorized:same_run_retry_authorized ~refused_first_atom
          ~this_turn_front ~held_front ~hold_front ~on_this_turn_start error
      with
-     | Front_held { before } -> resend_holding ~restore_front ~before attempt
+     | Front_held { before } -> resend_holding ~restore_front ~settle_anchor ~before attempt
      | Front_kept -> failed)
 ;;
 
@@ -4421,6 +4569,7 @@ let run_try_provider_with_history_recovery
     let attempt_result, attempt_checkpoint_after, attempt_success_sample =
       run_try_provider_attempt ?continuation_checkpoint ~state ctx candidate
     in
+    settle_in_run_answer ctx ~state attempt_result;
     checkpoint_after := attempt_checkpoint_after;
     success_sample := attempt_success_sample;
     attempt_result
@@ -4434,6 +4583,10 @@ let run_try_provider_with_history_recovery
     ~on_projection_failure:(fun () -> projection_failed := true)
     ~attempt:attempt_once () in
   let rungs = history_rungs ctx ~state ~continuity in
+  let settle_anchor =
+    settle_refusal_anchor ~keeper_name:ctx.keeper_name ~committed:state.compaction_anchor
+      ~pending:state.pending_anchor
+  in
   (* The lane's own answer to a size refusal, which depends on where the
      range started; what is left after it is the current turn's demotion. *)
   let range_answer () =
@@ -4443,6 +4596,7 @@ let run_try_provider_with_history_recovery
       ~turn_start_front:rungs.turn_start_front
       ~held_front:ctx.carried_front_after_refusal
       ~restore_front:ctx.restore_carried_front
+      ~settle_anchor
       ~hold_front:ctx.hold_carried_front
       ~on_turn_start:rungs.on_turn_start
       ~attempt
@@ -4464,6 +4618,7 @@ let run_try_provider_with_history_recovery
       ~this_turn_front:rungs.this_turn_front
       ~held_front:ctx.carried_front_after_refusal
       ~restore_front:ctx.restore_carried_front
+      ~settle_anchor
       ~hold_front:ctx.hold_carried_front
       ~on_this_turn_start:rungs.on_this_turn_start
       ~first:demotion_ladder
@@ -4783,6 +4938,8 @@ module For_testing = struct
     | Demote_and_preview_closed_current_turn_tools of { refused_atom_count : int }
 
   let compaction_bytes_of_tokens = compaction_bytes_of_tokens
+  let prepare_refusal_anchor = prepare_refusal_anchor
+  let settle_refusal_anchor = settle_refusal_anchor
   let droppable_current_turn_tool_atoms = droppable_current_turn_tool_atoms
   let compose_carried_model_input = compose_carried_model_input
   let request_view = request_view

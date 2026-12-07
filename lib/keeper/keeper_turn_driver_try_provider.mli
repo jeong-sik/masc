@@ -652,12 +652,23 @@ val boundary_resend_on : Agent_core.Error.t -> bool
     it is given back, and no accepted start at the boundary is recorded; one
     that was leaves atoms the Librarian still reads. *)
 
+(** What the answer to a request sent instead of a refused one says about
+    the front the refusal moved: it stays when that request was accepted or
+    refused for a size {!is_size_refusal} names, and goes back for any other
+    refusal. The summary of what the moved front leaves out commits with a
+    front that stays and is dropped with one that goes back (RFC
+    a-refused-request-commits-no-summary-until-its-resend-is-accepted). *)
+type held_front_answer =
+  | Front_stays
+  | Front_given_back
+
 val turn_boundary_resend_sequence :
   same_run_retry_authorized:(unit -> bool) ->
   refused_range:(unit -> (Keeper_carried_front.origin * int) option) ->
   turn_start_front:(unit -> Keeper_carried_front.seed option) ->
   held_front:(unit -> Keeper_carried_front.seed option) ->
   restore_front:(Keeper_carried_front.seed option -> unit) ->
+  settle_anchor:(held_front_answer -> unit) ->
   hold_front:(Keeper_carried_front.seed -> unit) ->
   on_turn_start:(Agent_core.Error.t -> Keeper_carried_front.seed -> unit) ->
   attempt:(unit -> ('ok, Agent_core.Error.t) result) ->
@@ -676,7 +687,10 @@ val turn_boundary_resend_sequence :
     more; its result is returned as it is. When that second attempt is
     refused for a reason {!is_size_refusal} does not name, [restore_front]
     gets back what [held_front] reported before the hold, so a refusal that
-    was not about size leaves the turn's front where it was. Every other failure is returned
+    was not about size leaves the turn's front where it was. [settle_anchor]
+    hears the second attempt's {!held_front_answer}, so the summary
+    [on_turn_start] prepared commits only when the front stays (#57364).
+    Every other failure is returned
     at once, so a candidate that already opens at the held boundary is not
     asked twice. The range is never halved: an accepted boundary request is
     what the ledger records, so the next turn's seed is that boundary. *)
@@ -687,6 +701,7 @@ val this_turn_start_resend_sequence :
   this_turn_front:(unit -> Keeper_carried_front.seed option) ->
   held_front:(unit -> Keeper_carried_front.seed option) ->
   restore_front:(Keeper_carried_front.seed option -> unit) ->
+  settle_anchor:(held_front_answer -> unit) ->
   hold_front:(Keeper_carried_front.seed -> unit) ->
   on_this_turn_start:(Agent_core.Error.t -> Keeper_carried_front.seed -> unit) ->
   first:(unit -> ('ok, Agent_core.Error.t) result) ->
@@ -703,7 +718,8 @@ val this_turn_start_resend_sequence :
     runs once more;
     its result is returned as it is. When that attempt is refused for a reason
     {!is_size_refusal} does not name, [restore_front] gets back what
-    [held_front] reported before the hold. Every other failure of [first] is
+    [held_front] reported before the hold. [settle_anchor] hears that
+    attempt's {!held_front_answer}. Every other failure of [first] is
     returned at once. *)
 
 type current_turn_results =
@@ -1012,6 +1028,30 @@ module For_testing : sig
     | Demote_and_preview_closed_current_turn_tools of { refused_atom_count : int }
 
   val compaction_bytes_of_tokens : int -> int
+
+  (** What a refusal step does with the summary of what its move leaves
+      out: fold it into [pending] without writing the store. A later fold
+      for the same request replaces it. *)
+  val prepare_refusal_anchor :
+    ?max_anchor_bytes:int ->
+    base_path:string ->
+    keeper_name:string ->
+    trigger:Keeper_compaction.compaction_trigger ->
+    pending:Keeper_compaction.prepared_anchor option ref ->
+    eviction:Keeper_compaction_atom.eviction ->
+    Agent_core.Types.message list ->
+    unit
+
+  (** What the answer to the request sent instead does with it: on
+      {!Front_stays} the summary in [pending] commits and becomes
+      [committed]; on {!Front_given_back} it is dropped and the store keeps
+      its epoch. [pending] is empty afterwards either way. *)
+  val settle_refusal_anchor :
+    keeper_name:string ->
+    committed:Keeper_compaction.compaction_anchor option ref ->
+    pending:Keeper_compaction.prepared_anchor option ref ->
+    held_front_answer ->
+    unit
 
   val droppable_current_turn_tool_atoms :
     first_atom:int ->

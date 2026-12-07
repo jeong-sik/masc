@@ -660,16 +660,16 @@ let test_a_keeper_toml_naming_a_tag_does_not_load () =
       "[keeper]\ninstructions = \"x\"\nsandbox_profile = \"docker\"\nsandbox_image = %S\n"
       sandbox_image
   in
-  (match Keeper_types_profile_toml_io.inspect_keeper_toml_content ~path:"k.toml" (toml "ocaml") with
+  (match Keeper_types_profile_toml.inspect_keeper_toml_content ~path:"k.toml" (toml "ocaml") with
    | Ok _ -> ()
-   | Error e -> fail (Keeper_types_profile_toml_io.keeper_toml_load_error_to_string e));
+   | Error e -> fail (Keeper_types_profile_toml.keeper_toml_load_error_to_string e));
   match
-    Keeper_types_profile_toml_io.inspect_keeper_toml_content ~path:"k.toml"
+    Keeper_types_profile_toml.inspect_keeper_toml_content ~path:"k.toml"
       (toml "masc-keeper-sandbox:local")
   with
   | Ok _ -> fail "a Keeper TOML naming a tag loaded"
   | Error e ->
-    mentions "refusal" (Keeper_types_profile_toml_io.keeper_toml_load_error_to_string e)
+    mentions "refusal" (Keeper_types_profile_toml.keeper_toml_load_error_to_string e)
       "is not an image catalog name"
 
 let test_name_error_accepts_names_only () =

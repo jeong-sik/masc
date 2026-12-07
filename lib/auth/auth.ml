@@ -169,8 +169,8 @@ let unknown_tool_class tool_name =
 ;;
 
 let record_unknown_tool_denial ~agent_name ~tool_name =
-  Auth_metric_store.inc_counter
-    Auth_metric_store.metric_auth_unknown_tool_denials
+  Otel_metric_store_core.inc_counter
+    Otel_identity_metric_names.metric_auth_unknown_tool_denials
     ~labels:[ "agent_name", agent_name; "tool_class", unknown_tool_class tool_name ]
     ()
 ;;

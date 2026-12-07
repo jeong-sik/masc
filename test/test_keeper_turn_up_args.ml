@@ -2126,27 +2126,27 @@ let test_requested_sandbox_profile_wins_over_the_toml_fallback () =
     "an explicit request creates without a TOML default"
     true
     (A.resolve_sandbox_profile
-       ~requested:Keeper_types_profile_toml_io.Docker
+       ~requested:Keeper_types_profile_toml.Docker
        ~fallback:None
        ()
-     = Some Keeper_types_profile_toml_io.Docker);
+     = Some Keeper_types_profile_toml.Docker);
   check
     bool
     "an explicit request overrides the TOML default"
     true
     (A.resolve_sandbox_profile
-       ~requested:Keeper_types_profile_toml_io.Micro_vm
-       ~fallback:(Some Keeper_types_profile_toml_io.Docker)
+       ~requested:Keeper_types_profile_toml.Micro_vm
+       ~fallback:(Some Keeper_types_profile_toml.Docker)
        ()
-     = Some Keeper_types_profile_toml_io.Micro_vm);
+     = Some Keeper_types_profile_toml.Micro_vm);
   check
     bool
     "no request keeps the TOML default"
     true
     (A.resolve_sandbox_profile
-       ~fallback:(Some Keeper_types_profile_toml_io.Docker)
+       ~fallback:(Some Keeper_types_profile_toml.Docker)
        ()
-     = Some Keeper_types_profile_toml_io.Docker);
+     = Some Keeper_types_profile_toml.Docker);
   (* Nothing stated is not a profile: the caller reports the missing field. *)
   check
     bool
@@ -3071,7 +3071,7 @@ let test_parse_types_the_sandbox_profile () =
   (match parse (`String "docker") with
    | Ok parsed ->
      check bool "typed sandbox profile" true
-       (parsed.sandbox_profile_opt = Some Keeper_types_profile_toml_io.Docker)
+       (parsed.sandbox_profile_opt = Some Keeper_types_profile_toml.Docker)
    | Error result -> fail (Keeper_types_profile.tool_result_body result));
   List.iter
     (fun (value, refusal) ->

@@ -473,9 +473,10 @@ let schedule_effectively_active ~now (request : Schedule_domain.schedule_request
   && not (schedule_effectively_expired ~now request)
 ;;
 
-let schedule_attention_item action (request : Schedule_domain.schedule_request) =
+(* Every item is a due schedule that is ready to dispatch. *)
+let schedule_attention_item (request : Schedule_domain.schedule_request) =
   { schedule_id = request.schedule_id
-  ; action = Schedule_projection.attention_action_to_string action
+  ; action = "dispatch_ready"
   ; status = Schedule_domain.schedule_status_to_string request.status
   ; payload_kind = schedule_payload_kind request
   ; recurrence_summary = Schedule_domain.recurrence_summary request.recurrence
@@ -555,7 +556,7 @@ let read_scheduled_automation_observation
            0
     in
     let due_items =
-      List.map (schedule_attention_item Schedule_projection.Dispatch_ready) due_ready
+      List.map schedule_attention_item due_ready
     in
     { active_count
     ; due_ready_count = List.length due_ready

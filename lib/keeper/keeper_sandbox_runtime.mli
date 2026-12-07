@@ -300,11 +300,6 @@ val stop_containers
 (** Query a named container through Docker's machine-oriented state and name
     inventory projections. Human-readable stderr is retained only as
     diagnostics and never determines the returned state. *)
-val probe_container_state
-  :  container_name:string
-  -> timeout_sec:float
-  -> (docker_container_state, string) result
-
 val probe_container_state_optional
   :  container_name:string
   -> ?timeout_sec:float

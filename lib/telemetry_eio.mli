@@ -145,14 +145,6 @@ val track_task_completed :
   terminal:Task_outcome_measurement.terminal ->
   unit
 
-val track_error :
-  ?fs:'a ->
-  config ->
-  code:string ->
-  message:string ->
-  context:string ->
-  unit
-
 val track_tool_called :
   ?fs:'a ->
   config ->

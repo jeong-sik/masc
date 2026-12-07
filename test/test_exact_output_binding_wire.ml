@@ -105,25 +105,37 @@ thinking-control-format = "none"|}
 
 type publication = Boot_config | Explicit_file | Captured_observation
 
-let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
+(* What every case reads its runtime.toml under: no ambient base path,
+   config directory or model catalog, the embedded catalog published, and a
+   key for the binding's credential that no request carries off the
+   process. *)
+let with_fixture_root f =
   Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OLLAMA_CLOUD_API_KEY" (Some "synthetic-no-network")
   @@ fun () ->
   let root = Filename.temp_dir "exact-binding-wire-" "" in
-  let previous_runtime = Runtime.For_testing.snapshot () in
-  let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect
     ~finally:(fun () ->
-      Registry.unpublish () |> require_ok "unpublish fixture registry";
-      Runtime.For_testing.restore previous_runtime;
-      Runtime_startup_state.set previous_startup;
       (Llm_provider.Catalog_snapshot.publish previous_catalog);
       Fs_compat.remove_tree root)
     (fun () ->
        (Llm_provider.Catalog_snapshot.reset ());
+       f root)
+;;
+
+let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
+  with_fixture_root @@ fun root ->
+  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_startup = Runtime_startup_state.get () in
+  Fun.protect
+    ~finally:(fun () ->
+      Registry.unpublish () |> require_ok "unpublish fixture registry";
+      Runtime.For_testing.restore previous_runtime;
+      Runtime_startup_state.set previous_startup)
+    (fun () ->
        let load ~protocol ~endpoint ~stance =
          let path = Filename.concat root
              (match publication with Boot_config -> "runtime.toml"
@@ -269,34 +281,38 @@ let test_openai_compatible_binding_reaches_its_own_wire () =
 ;;
 
 (* The native binding of the same model. Its wire carries the thinking state
-   in a control with no effort ladder, so the same declared effort cannot be
-   sent and the slot is refused before dispatch — the outcome the
-   OpenAI-compatible binding above must not inherit. *)
-let test_native_binding_reaches_the_native_wire () =
-  with_runtime
-  @@ fun load ->
-  let keeper, admitted =
-    load ~protocol:"ollama-http" ~endpoint:"https://ollama.com" ~stance:declared_effort
-  in
-  let projected = exact_view keeper in
-  check_wire "native" ~keeper ~exact:projected.config;
-  check
-    string
-    "the binding's wire is the native one"
-    "ollama"
-    (PC.string_of_provider_kind projected.config.kind);
-  check string "the native surface" "/api/chat" projected.config.request_path;
-  (match preflight projected with
-   | Error (Plan.Provider_request_rejected (Llm_provider.Http_client.AcceptRejected _)) ->
-     ()
-   | Error _ -> fail "the native wire should refuse the request itself"
-   | Ok _ ->
-     fail "the native wire has no effort ladder, so this request cannot be built");
-  match EO.project_request_body ~target:admitted ~messages requirement with
-  | Ok (_ : EO.request_body_projection) ->
-    fail "the native wire has no effort ladder, so this request cannot be built"
-  | Error error ->
-    Printf.eprintf "native wire refusal: %s\n%!" (EO.admission_error_reason error)
+   in a control with no effort ladder, so the declared effort cannot be sent —
+   the outcome the OpenAI-compatible binding above must not inherit. Every
+   Keeper turn and every exact request on this binding would be refused
+   before dispatch, so the configuration is refused when it is read and names
+   the binding (#48276); no slot is ever built on it. *)
+let test_native_binding_cannot_load_the_effort_its_wire_lacks () =
+  with_fixture_root
+  @@ fun root ->
+  let path = Filename.concat root "runtime.toml" in
+  Fs_compat.save_file
+    path
+    (runtime_toml
+       ~provider_headers:[]
+       ~protocol:"ollama-http"
+       ~endpoint:"https://ollama.com"
+       ~stance:declared_effort
+       ~lane_slot:"ollama_cloud.deepseek-flash");
+  match Runtime.load_list ~config_path:path with
+  | Error (Runtime_config_error.Thinking_requests_inadmissible refusals) ->
+    check
+      (list string)
+      "the native binding is the refused runtime"
+      [ "ollama_cloud.deepseek-flash" ]
+      (List.map
+         (fun (refusal : Runtime_config_error.thinking_request_refusal) ->
+            refusal.runtime_id)
+         refusals)
+  | Error failure ->
+    failf
+      "refused for another reason: %s"
+      (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+  | Ok _ -> fail "the native wire has no effort ladder, so this binding cannot load"
 ;;
 
 (* The rows that ride the provider's default instead of naming a depth. The
@@ -400,9 +416,9 @@ let () =
             `Quick
             test_openai_compatible_binding_reaches_its_own_wire
         ; test_case
-            "a native binding of the same model runs on the native wire"
+            "a native binding of the same model cannot load an effort its wire lacks"
             `Quick
-            test_native_binding_reaches_the_native_wire
+            test_native_binding_cannot_load_the_effort_its_wire_lacks
         ; test_case
             "a row that rides the provider's reasoning default still projects"
             `Quick

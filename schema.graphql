@@ -398,6 +398,96 @@ type GoalsSnapshot {
   linkedTasksDone: Int!
 }
 
+type HarnessCalibrationStats {
+  totalVerdicts: Int!
+  approveCount: Int!
+  rejectCount: Int!
+  gateDistribution: [HarnessGateCount!]!
+  labeledCount: Int!
+  falsePositiveCount: Int!
+  falseNegativeCount: Int!
+  agreementRate: Float!
+  fallbackCount: Int!
+  verdictsWithGeneratorRuntime: Int!
+  distinctRuntimeCount: Int!
+  distinctRuntimeRate: Float
+  modelIdentityObservation: HarnessModelIdentityObservation!
+  recentFallbackReasons: [String!]!
+  unreadableRecordCount: Int!
+}
+
+enum HarnessEvaluationGate {
+  STRUCTURED_TOOL
+  INVALID_VERDICT
+  EVALUATOR_UNAVAILABLE
+}
+
+type HarnessGateCount {
+  gate: HarnessEvaluationGate!
+  count: Int!
+}
+
+type HarnessHealthOverview {
+  evaluatorStatus: HarnessRailStatus!
+  lastSignalAt: Float
+  staleAt: Float
+  evaluatorLastEventAt: Float
+  fallbackRatio: Float!
+  distinctRuntimeRate: Float
+  distinctRuntimeCount: Int!
+  verdictsWithGeneratorRuntime: Int!
+  modelIdentityObservation: HarnessModelIdentityObservation!
+}
+
+type HarnessHealthSnapshot {
+  generatedAt: Float!
+  scopeNote: String!
+  overview: HarnessHealthOverview!
+  calibration: HarnessCalibrationStats!
+  recentVerdicts: [HarnessVerdictRow!]!
+  recentVerdictsUnreadableCount: Int!
+}
+
+type HarnessModelIdentityObservation {
+  observedVerdictCount: Int!
+  unobservedVerdictCount: Int!
+  sameModelIdentityCount: Int!
+  distinctModelIdentityCount: Int!
+  distinctModelIdentityRate: Float
+  unobservedCauses: HarnessModelIdentityUnobservedCauses!
+}
+
+type HarnessModelIdentityUnobservedCauses {
+  producer: Int!
+  evaluator: Int!
+  both: Int!
+}
+
+enum HarnessRailStatus {
+  HEALTHY
+  WARNING
+  STALE
+  IDLE
+}
+
+enum HarnessVerdictDecision {
+  APPROVE
+  REJECT
+}
+
+type HarnessVerdictRow {
+  timestamp: Float!
+  taskId: String!
+  taskTitle: String!
+  agentName: String!
+  gate: HarnessEvaluationGate!
+  decision: HarnessVerdictDecision!
+  reason: String!
+  evaluatorRuntime: String!
+  fallbackReason: String
+  notesHash: String!
+}
+
 type KeeperGroup {
   name: String
   keepers: [String!]!
@@ -457,11 +547,34 @@ type Query {
   runtimeObservables: RuntimeObservablesSnapshot!
   mcpClients: McpClientsSnapshot!
   cacheStats: DashboardCacheStats!
+  runtimeDefaults: RuntimeDefaultsSnapshot!
+  taskLoop(window: TaskLoopWindow!): TaskLoopResult!
+  harnessHealth(since: String, until: String): HarnessHealthSnapshot!
 }
 
 type RuntimeConsoleSinkMetrics {
   queueDepth: Int
   droppedTotal: Int
+}
+
+type RuntimeDefaultEntry {
+  id: String!
+  provider: String!
+  model: String!
+  maxContext: Int!
+  isDefault: Boolean!
+  supportsImageInput: Boolean!
+  supportsImageOutput: Boolean!
+}
+
+type RuntimeDefaultsSnapshot {
+  generatedAt: String!
+  configPath: String
+  defaultRuntimeId: String
+  defaultModel: String
+  defaultMaxContext: Int
+  runtimes: [RuntimeDefaultEntry!]!
+  media: RuntimeMediaOverrides!
 }
 
 type RuntimeEventBusContract {
@@ -495,6 +608,11 @@ type RuntimeFdResourceErrorCount {
   kind: String!
   error: String!
   count: Int!
+}
+
+type RuntimeMediaOverrides {
+  visionReader: String
+  imageGenerator: String
 }
 
 type RuntimeObservablesSnapshot {
@@ -566,6 +684,49 @@ type TaskBacklogCounts {
   awaitingVerification: Int!
   done: Int!
   cancelled: Int!
+}
+
+type TaskLoopAfterRejection {
+  resubmitted: Int!
+  released: Int!
+  cancelled: Int!
+  completed: Int!
+  unanswered: Int!
+}
+
+type TaskLoopDurations {
+  samples: Int!
+  p50Seconds: Float!
+  p90Seconds: Float!
+}
+
+union TaskLoopResult = TaskLoopSnapshot | TaskLoopUnreadable
+
+type TaskLoopSnapshot {
+  windowDays: Int!
+  generatedAt: String!
+  windowStart: String!
+  windowEnd: String!
+  approved: Int!
+  rejected: Int!
+  submitToVerdict: TaskLoopDurations
+  verdictsWithoutSubmission: Int!
+  rejectionToNextMove: TaskLoopDurations
+  rejectionToResubmission: TaskLoopDurations
+  afterRejection: TaskLoopAfterRejection!
+  unreadableRows: Int!
+}
+
+type TaskLoopUnreadable {
+  windowDays: Int!
+  generatedAt: String!
+  error: String!
+}
+
+enum TaskLoopWindow {
+  DAY
+  WEEK
+  MONTH
 }
 
 enum TaskStatusKind {

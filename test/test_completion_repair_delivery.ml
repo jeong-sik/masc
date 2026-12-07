@@ -181,7 +181,7 @@ let test_the_event_log_measures_the_loop () =
     let now = Unix.gettimeofday () in
     let hour = 3600.0 in
     let read ~window_start ~window_end =
-      match Dashboard_task_loop.read config ~window_start ~window_end with
+      match Masc.Dashboard_task_loop.read config ~window_start ~window_end with
       | Ok { loop; unreadable_rows } ->
         Alcotest.(check int) "every row of the log read" 0 unreadable_rows;
         loop

@@ -61,6 +61,9 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "runtimeObservables", Masc_domain.CanReadState)
   ; ("Query", "mcpClients", Masc_domain.CanReadState)
   ; ("Query", "cacheStats", Masc_domain.CanReadState)
+  ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
+  ; ("Query", "taskLoop", Masc_domain.CanReadState)
+  ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ]
@@ -376,6 +379,65 @@ let cache_ready_state_name = function
   | Cache_fresh -> "FRESH"
   | Cache_stale -> "STALE"
   | Cache_expired -> "EXPIRED"
+
+type task_loop_window =
+  | Tlw_day
+  | Tlw_week
+  | Tlw_month
+[@@deriving enumerate]
+
+let task_loop_window_name = function
+  | Tlw_day -> "DAY"
+  | Tlw_week -> "WEEK"
+  | Tlw_month -> "MONTH"
+
+let days_of_task_loop_window = function
+  | Tlw_day -> 1
+  | Tlw_week -> 7
+  | Tlw_month -> 30
+
+type harness_rail_status =
+  | Hrs_healthy
+  | Hrs_warning
+  | Hrs_stale
+  | Hrs_idle
+[@@deriving enumerate]
+
+let harness_rail_status_name = function
+  | Hrs_healthy -> "HEALTHY"
+  | Hrs_warning -> "WARNING"
+  | Hrs_stale -> "STALE"
+  | Hrs_idle -> "IDLE"
+
+type harness_evaluation_gate =
+  | Heg_structured_tool
+  | Heg_invalid_verdict
+  | Heg_evaluator_unavailable
+[@@deriving enumerate]
+
+let harness_evaluation_gate_of = function
+  | Task.Anti_rationalization.Structured_tool -> Heg_structured_tool
+  | Task.Anti_rationalization.Invalid_verdict -> Heg_invalid_verdict
+  | Task.Anti_rationalization.Evaluator_unavailable ->
+      Heg_evaluator_unavailable
+
+let harness_evaluation_gate_name = function
+  | Heg_structured_tool -> "STRUCTURED_TOOL"
+  | Heg_invalid_verdict -> "INVALID_VERDICT"
+  | Heg_evaluator_unavailable -> "EVALUATOR_UNAVAILABLE"
+
+type harness_verdict_decision =
+  | Hvd_approve
+  | Hvd_reject
+[@@deriving enumerate]
+
+let harness_verdict_decision_and_reason = function
+  | Task.Anti_rationalization.Approve reason -> (Hvd_approve, reason)
+  | Task.Anti_rationalization.Reject reason -> (Hvd_reject, reason)
+
+let harness_verdict_decision_name = function
+  | Hvd_approve -> "APPROVE"
+  | Hvd_reject -> "REJECT"
 
 (* ------------------------------------------------------------------------- *)
 (* Internal projection records                                               *)
@@ -3587,6 +3649,992 @@ let dashboard_cache_stats_typ =
             List.map wrap_cache_entry s.entry_details)
       ]
 
+(* ------------------------------------------------------------------------- *)
+(* Runtime defaults                                                          *)
+(* ------------------------------------------------------------------------- *)
+
+type runtime_default_entry = {
+  rde_id : string;
+  rde_provider : string;
+  rde_model : string;
+  rde_max_context : int;
+  rde_is_default : bool;
+  rde_supports_image_input : bool;
+  rde_supports_image_output : bool;
+}
+
+type runtime_defaults_snapshot = {
+  rd_generated_at : string;
+  rd_config_path : string option;
+  rd_default_runtime_id : string option;
+  rd_default_model : string option;
+  rd_default_max_context : int option;
+  rd_runtimes : runtime_default_entry list;
+  rd_media : Runtime_schema.media_overrides;
+}
+
+(* Reads the immutable loaded-state snapshot directly; raising accessors such
+   as [Runtime.get_default_runtime_id] are avoided so uninitialized state
+   surfaces as [None] / [[]]. *)
+let load_runtime_defaults_snapshot () : runtime_defaults_snapshot =
+  let snapshot = Runtime.dashboard_runtime_defaults_snapshot () in
+  let default = snapshot.Runtime.default_runtime in
+  let entry (rt : Runtime_instance.t) : runtime_default_entry =
+    let media_caps = Runtime_instance.effective_media_capabilities rt in
+    {
+      rde_id = rt.id;
+      rde_provider = rt.provider.Runtime_schema.display_name;
+      rde_model = rt.model.Runtime_schema.api_name;
+      rde_max_context = Runtime_instance.max_context_of_runtime rt;
+      rde_is_default = rt.binding.Runtime_schema.is_default;
+      rde_supports_image_input =
+        Llm_provider.Capabilities.supports_image_input_of_media media_caps;
+      rde_supports_image_output =
+        Llm_provider.Capabilities.supports_image_output_of_media media_caps;
+    }
+  in
+  {
+    rd_generated_at = Masc_domain.now_iso ();
+    rd_config_path = snapshot.Runtime.config_path;
+    rd_default_runtime_id =
+      Option.map (fun (rt : Runtime_instance.t) -> rt.id) default;
+    rd_default_model =
+      Option.map
+        (fun (rt : Runtime_instance.t) -> rt.model.Runtime_schema.api_name)
+        default;
+    rd_default_max_context =
+      Option.map Runtime_instance.max_context_of_runtime default;
+    rd_runtimes = List.map entry snapshot.Runtime.runtimes;
+    rd_media = snapshot.Runtime.media;
+  }
+
+let runtime_media_overrides_typ =
+  Schema.obj "RuntimeMediaOverrides"
+    ~fields:
+      [ Schema.field "visionReader"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime_schema.media_overrides) ->
+            m.vision_reader)
+      ; Schema.field "imageGenerator"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime_schema.media_overrides) ->
+            m.image_generator)
+      ]
+
+let runtime_default_entry_typ =
+  Schema.obj "RuntimeDefaultEntry"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_id)
+      ; Schema.field "provider"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_provider)
+      ; Schema.field "model"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_model)
+      ; Schema.field "maxContext"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_max_context)
+      ; Schema.field "isDefault"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_is_default)
+      ; Schema.field "supportsImageInput"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : runtime_default_entry) ->
+            e.rde_supports_image_input)
+      ; Schema.field "supportsImageOutput"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : runtime_default_entry) ->
+            e.rde_supports_image_output)
+      ]
+
+let runtime_defaults_snapshot_typ =
+  Schema.obj "RuntimeDefaultsSnapshot"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_defaults_snapshot) -> s.rd_generated_at)
+      ; Schema.field "configPath"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_defaults_snapshot) -> s.rd_config_path)
+      ; Schema.field "defaultRuntimeId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_defaults_snapshot) ->
+            s.rd_default_runtime_id)
+      ; Schema.field "defaultModel"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_defaults_snapshot) -> s.rd_default_model)
+      ; Schema.field "defaultMaxContext"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_defaults_snapshot) ->
+            s.rd_default_max_context)
+      ; Schema.field "runtimes"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_default_entry_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_defaults_snapshot) -> s.rd_runtimes)
+      ; Schema.field "media"
+          ~typ:(Schema.non_null runtime_media_overrides_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_defaults_snapshot) -> s.rd_media)
+      ]
+
+(* ------------------------------------------------------------------------- *)
+(* Task loop                                                                 *)
+(* ------------------------------------------------------------------------- *)
+
+type task_loop_snapshot_view = {
+  tl_window_days : int;
+  tl_generated_at : string;
+  tl_loop : Dashboard_task_loop.t;
+  tl_unreadable_rows : int;
+}
+
+type task_loop_unreadable_view = {
+  tlu_window_days : int;
+  tlu_generated_at : string;
+  tlu_error : string;
+}
+
+let task_loop_window_arg_typ =
+  Arg.enum "TaskLoopWindow"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (task_loop_window_name v) ~value:v)
+         all_of_task_loop_window)
+
+let task_loop_durations_typ =
+  Schema.obj "TaskLoopDurations"
+    ~fields:
+      [ Schema.field "samples"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : Dashboard_task_loop.durations) -> d.samples)
+      ; Schema.field "p50Seconds"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : Dashboard_task_loop.durations) -> d.p50_s)
+      ; Schema.field "p90Seconds"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : Dashboard_task_loop.durations) -> d.p90_s)
+      ]
+
+let task_loop_after_rejection_typ =
+  Schema.obj "TaskLoopAfterRejection"
+    ~fields:
+      [ Schema.field "resubmitted"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Dashboard_task_loop.after_rejection) ->
+            a.resubmitted)
+      ; Schema.field "released"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Dashboard_task_loop.after_rejection) ->
+            a.released)
+      ; Schema.field "cancelled"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Dashboard_task_loop.after_rejection) ->
+            a.cancelled)
+      ; Schema.field "completed"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Dashboard_task_loop.after_rejection) ->
+            a.completed)
+      ; Schema.field "unanswered"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Dashboard_task_loop.after_rejection) ->
+            a.unanswered)
+      ]
+
+let task_loop_snapshot_typ =
+  Schema.obj "TaskLoopSnapshot"
+    ~fields:
+      [ Schema.field "windowDays"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) -> s.tl_window_days)
+      ; Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) -> s.tl_generated_at)
+      ; Schema.field "windowStart"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) ->
+            Masc_domain.iso8601_of_unix_seconds s.tl_loop.window_start)
+      ; Schema.field "windowEnd"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) ->
+            Masc_domain.iso8601_of_unix_seconds s.tl_loop.window_end)
+      ; Schema.field "approved"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) -> s.tl_loop.approved)
+      ; Schema.field "rejected"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) -> s.tl_loop.rejected)
+      ; Schema.field "submitToVerdict"
+          ~typ:task_loop_durations_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) ->
+            s.tl_loop.submit_to_verdict)
+      ; Schema.field "verdictsWithoutSubmission"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) ->
+            s.tl_loop.verdicts_without_submission)
+      ; Schema.field "rejectionToNextMove"
+          ~typ:task_loop_durations_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) ->
+            s.tl_loop.rejection_to_next_move)
+      ; Schema.field "rejectionToResubmission"
+          ~typ:task_loop_durations_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) ->
+            s.tl_loop.rejection_to_resubmission)
+      ; Schema.field "afterRejection"
+          ~typ:(Schema.non_null task_loop_after_rejection_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) ->
+            s.tl_loop.after_rejection)
+      ; Schema.field "unreadableRows"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : task_loop_snapshot_view) -> s.tl_unreadable_rows)
+      ]
+
+let task_loop_unreadable_typ =
+  Schema.obj "TaskLoopUnreadable"
+    ~fields:
+      [ Schema.field "windowDays"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : task_loop_unreadable_view) -> u.tlu_window_days)
+      ; Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : task_loop_unreadable_view) -> u.tlu_generated_at)
+      ; Schema.field "error"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : task_loop_unreadable_view) -> u.tlu_error)
+      ]
+
+let task_loop_result_typ : (ctx, [ `TaskLoopResult ]) Schema.abstract_typ =
+  Schema.union "TaskLoopResult"
+
+let task_loop_as_snapshot =
+  Schema.add_type task_loop_result_typ task_loop_snapshot_typ
+
+let task_loop_as_unreadable =
+  Schema.add_type task_loop_result_typ task_loop_unreadable_typ
+
+let load_task_loop_result (config : Workspace_utils.config)
+    (window : task_loop_window) =
+  let now = Unix.gettimeofday () in
+  let days = days_of_task_loop_window window in
+  let generated_at = Masc_domain.iso8601_of_unix_seconds now in
+  let window_start = now -. (Float.of_int days *. Masc_time_constants.day) in
+  match Dashboard_task_loop.read config ~window_start ~window_end:now with
+  | Ok { loop; unreadable_rows } ->
+      task_loop_as_snapshot
+        {
+          tl_window_days = days;
+          tl_generated_at = generated_at;
+          tl_loop = loop;
+          tl_unreadable_rows = unreadable_rows;
+        }
+  | Error error ->
+      task_loop_as_unreadable
+        {
+          tlu_window_days = days;
+          tlu_generated_at = generated_at;
+          tlu_error = Dated_jsonl.read_error_to_string error;
+        }
+
+(* ------------------------------------------------------------------------- *)
+(* Harness health                                                            *)
+(* ------------------------------------------------------------------------- *)
+
+let harness_max_recent_verdicts = 8
+let harness_max_signal_scan = 500
+let harness_calibration_scan_rows = 5000
+let harness_max_failure_reasons = 5
+let harness_evaluator_stale_after_s = 12. *. Masc_time_constants.hour
+let harness_evaluator_fallback_warning_ratio = 0.8
+
+let harness_scope_note =
+  "The safety harness tracks supporting evaluator and long-running continuity \
+   rails, so these signals are not a direct keep/discard judge for generator \
+   iterations."
+
+type harness_model_identity_unobserved_causes = {
+  hmi_producer : int;
+  hmi_evaluator : int;
+  hmi_both : int;
+}
+
+type harness_model_identity_observation = {
+  hmio_observed_verdict_count : int;
+  hmio_unobserved_verdict_count : int;
+  hmio_same_model_identity_count : int;
+  hmio_distinct_model_identity_count : int;
+  hmio_distinct_model_identity_rate : float option;
+  hmio_unobserved_causes : harness_model_identity_unobserved_causes;
+}
+
+type harness_gate_count = {
+  hgc_gate : harness_evaluation_gate;
+  hgc_count : int;
+}
+
+type harness_calibration_stats = {
+  hcs_total_verdicts : int;
+  hcs_approve_count : int;
+  hcs_reject_count : int;
+  hcs_gate_distribution : harness_gate_count list;
+  hcs_labeled_count : int;
+  hcs_false_positive_count : int;
+  hcs_false_negative_count : int;
+  hcs_agreement_rate : float;
+  hcs_fallback_count : int;
+  hcs_verdicts_with_generator_runtime : int;
+  hcs_distinct_runtime_count : int;
+  hcs_distinct_runtime_rate : float option;
+  hcs_model_identity_observation : harness_model_identity_observation;
+  hcs_recent_fallback_reasons : string list;
+  hcs_unreadable_record_count : int;
+}
+
+type harness_health_overview = {
+  hho_evaluator_status : harness_rail_status;
+  hho_last_signal_at : float option;
+  hho_stale_at : float option;
+  hho_evaluator_last_event_at : float option;
+  hho_fallback_ratio : float;
+  hho_distinct_runtime_rate : float option;
+  hho_distinct_runtime_count : int;
+  hho_verdicts_with_generator_runtime : int;
+  hho_model_identity_observation : harness_model_identity_observation;
+}
+
+type harness_verdict_row = {
+  hvr_timestamp : float;
+  hvr_task_id : string;
+  hvr_task_title : string;
+  hvr_agent_name : string;
+  hvr_gate : harness_evaluation_gate;
+  hvr_decision : harness_verdict_decision;
+  hvr_reason : string;
+  hvr_evaluator_runtime : string;
+  hvr_fallback_reason : string option;
+  hvr_notes_hash : string;
+}
+
+type harness_health_snapshot = {
+  hhs_generated_at : float;
+  hhs_scope_note : string;
+  hhs_overview : harness_health_overview;
+  hhs_calibration : harness_calibration_stats;
+  hhs_recent_verdicts : harness_verdict_row list;
+  hhs_recent_verdicts_unreadable_count : int;
+}
+
+let identity_matching predicate identity =
+  Option.bind identity (fun id -> if predicate id then Some id else None)
+
+let newest_by_hash hash_of records =
+  List.fold_left
+    (fun newest record -> StringMap.add (hash_of record) record newest)
+    StringMap.empty records
+
+let load_harness_calibration_stats ?since ?until ~base_path () :
+    harness_calibration_stats =
+  let window =
+    Eval_calibration.read_window ?since ?until ~base_path
+      ~max_rows:harness_calibration_scan_rows ()
+  in
+  let ( approve_count,
+        reject_count,
+        structured_count,
+        invalid_count,
+        unavailable_count,
+        fallback_count,
+        recent_fallback_reasons,
+        verdicts_with_generator,
+        distinct_runtime_count ) =
+    List.fold_left
+      (fun (ac, rc, sc, ic, uc, fc, fbr, vwg, drc)
+           (record : Eval_calibration.verdict_record) ->
+        let ac', rc' =
+          match record.verdict with
+          | Task.Anti_rationalization.Approve _ -> (ac + 1, rc)
+          | Task.Anti_rationalization.Reject _ -> (ac, rc + 1)
+        in
+        let sc', ic', uc', evaluator_failed =
+          match record.gate with
+          | Task.Anti_rationalization.Structured_tool ->
+              (sc + 1, ic, uc, false)
+          | Task.Anti_rationalization.Invalid_verdict ->
+              (sc, ic + 1, uc, true)
+          | Task.Anti_rationalization.Evaluator_unavailable ->
+              (sc, ic, uc + 1, true)
+        in
+        let vwg', drc' =
+          match record.generator_runtime with
+          | Some gen_runtime
+            when (not (String.equal gen_runtime ""))
+                 && not (String.equal record.evaluator_runtime "") ->
+              ( vwg + 1,
+                if not (String.equal gen_runtime record.evaluator_runtime) then
+                  drc + 1
+                else drc )
+          | Some _ | None -> (vwg, drc)
+        in
+        let fc' = if evaluator_failed then fc + 1 else fc in
+        let fbr' =
+          if evaluator_failed && List.length fbr < harness_max_failure_reasons
+          then
+            match record.fallback_reason with
+            | Some reason when not (String.equal reason "") -> reason :: fbr
+            | Some _ | None -> fbr
+          else fbr
+        in
+        (ac', rc', sc', ic', uc', fc', fbr', vwg', drc'))
+      (0, 0, 0, 0, 0, 0, [], 0, 0)
+      window.verdicts
+  in
+  let total_verdicts = List.length window.verdicts in
+  (* Matches StringMap.bindings order on Task.Anti_rationalization.gate_to_string:
+     evaluator_unavailable < invalid_verdict < structured_tool. *)
+  let gate_distribution =
+    [ (Heg_evaluator_unavailable, unavailable_count)
+    ; (Heg_invalid_verdict, invalid_count)
+    ; (Heg_structured_tool, structured_count)
+    ]
+    |> List.filter_map (fun (gate, count) ->
+           if count > 0 then Some { hgc_gate = gate; hgc_count = count }
+           else None)
+  in
+  let verdict_hashes =
+    newest_by_hash
+      (fun (record : Eval_calibration.verdict_record) -> record.notes_hash)
+      window.verdicts
+  in
+  let labeled_hashes =
+    newest_by_hash
+      (fun (record : Eval_calibration.label_record) -> record.notes_hash)
+      window.labels
+  in
+  let false_pos, false_neg, agree =
+    StringMap.fold
+      (fun hash (verdict : Eval_calibration.verdict_record) (fp, fn, ag) ->
+        match StringMap.find_opt hash labeled_hashes with
+        | None -> (fp, fn, ag)
+        | Some (label : Eval_calibration.label_record) -> (
+            match (verdict.verdict, label.human_verdict) with
+            | Task.Anti_rationalization.Approve _, Eval_calibration.Reject_label
+              ->
+                (fp + 1, fn, ag)
+            | Task.Anti_rationalization.Reject _, Eval_calibration.Approve_label
+              ->
+                (fp, fn + 1, ag)
+            | Task.Anti_rationalization.Approve _, Eval_calibration.Approve_label
+            | Task.Anti_rationalization.Reject _, Eval_calibration.Reject_label
+              ->
+                (fp, fn, ag + 1)))
+      verdict_hashes (0, 0, 0)
+  in
+  let labeled_total = false_pos + false_neg + agree in
+  let agreement_rate =
+    if labeled_total = 0 then 0.0
+    else float_of_int agree /. float_of_int labeled_total
+  in
+  let distinct_runtime_rate =
+    if verdicts_with_generator = 0 then None
+    else
+      Some
+        (float_of_int distinct_runtime_count
+        /. float_of_int verdicts_with_generator)
+  in
+  let pair_summary =
+    List.map
+      (fun (record : Eval_calibration.verdict_record) ->
+        let producer_identity =
+          identity_matching
+            (fun (identity : Runtime_response_identity.t) ->
+              String.equal identity.actor record.agent_name)
+            record.producer_execution
+        in
+        let evaluator_identity =
+          identity_matching
+            (fun (identity : Runtime_response_identity.t) ->
+              String.equal identity.runtime_id record.evaluator_runtime)
+            record.evaluator_execution
+        in
+        (producer_identity, evaluator_identity))
+      window.verdicts
+    |> Runtime_response_identity.summarize_pairs
+  in
+  let observed =
+    pair_summary.same_model_identity_count
+    + pair_summary.distinct_model_identity_count
+  in
+  let unobserved =
+    pair_summary.producer_unobserved_count
+    + pair_summary.evaluator_unobserved_count
+    + pair_summary.both_unobserved_count
+  in
+  let model_identity_observation =
+    {
+      hmio_observed_verdict_count = observed;
+      hmio_unobserved_verdict_count = unobserved;
+      hmio_same_model_identity_count = pair_summary.same_model_identity_count;
+      hmio_distinct_model_identity_count =
+        pair_summary.distinct_model_identity_count;
+      hmio_distinct_model_identity_rate =
+        (if observed = 0 then None
+         else
+           Some
+             (float_of_int pair_summary.distinct_model_identity_count
+             /. float_of_int observed));
+      hmio_unobserved_causes =
+        {
+          hmi_producer = pair_summary.producer_unobserved_count;
+          hmi_evaluator = pair_summary.evaluator_unobserved_count;
+          hmi_both = pair_summary.both_unobserved_count;
+        };
+    }
+  in
+  {
+    hcs_total_verdicts = total_verdicts;
+    hcs_approve_count = approve_count;
+    hcs_reject_count = reject_count;
+    hcs_gate_distribution = gate_distribution;
+    hcs_labeled_count = labeled_total;
+    hcs_false_positive_count = false_pos;
+    hcs_false_negative_count = false_neg;
+    hcs_agreement_rate = agreement_rate;
+    hcs_fallback_count = fallback_count;
+    hcs_verdicts_with_generator_runtime = verdicts_with_generator;
+    hcs_distinct_runtime_count = distinct_runtime_count;
+    hcs_distinct_runtime_rate = distinct_runtime_rate;
+    hcs_model_identity_observation = model_identity_observation;
+    hcs_recent_fallback_reasons = List.rev recent_fallback_reasons;
+    hcs_unreadable_record_count = window.unreadable_rows;
+  }
+
+let load_harness_health_snapshot ?since ?until ~base_path () :
+    harness_health_snapshot =
+  let calibration =
+    load_harness_calibration_stats ?since ?until ~base_path ()
+  in
+  let recent_window =
+    Eval_calibration.read_window ?since ?until ~base_path
+      ~max_rows:harness_max_signal_scan ()
+  in
+  let sorted_recent =
+    List.sort
+      (fun (left : Eval_calibration.verdict_record)
+           (right : Eval_calibration.verdict_record) ->
+        Float.compare right.timestamp left.timestamp)
+      recent_window.verdicts
+  in
+  let trimmed_recent =
+    if List.length sorted_recent <= harness_max_recent_verdicts then
+      sorted_recent
+    else
+      List.filteri
+        (fun idx _ -> idx < harness_max_recent_verdicts)
+        sorted_recent
+  in
+  let now = Time_compat.now () in
+  let verdict_last =
+    match trimmed_recent with
+    | (item : Eval_calibration.verdict_record) :: _ -> Some item.timestamp
+    | [] -> None
+  in
+  let fallback_ratio =
+    if calibration.hcs_total_verdicts = 0 then 0.0
+    else
+      float_of_int calibration.hcs_fallback_count
+      /. float_of_int calibration.hcs_total_verdicts
+  in
+  let evaluator_status =
+    if calibration.hcs_total_verdicts = 0 then Hrs_idle
+    else
+      match verdict_last with
+      | Some ts when now -. ts > harness_evaluator_stale_after_s -> Hrs_stale
+      | Some _ | None ->
+          if fallback_ratio > harness_evaluator_fallback_warning_ratio then
+            Hrs_warning
+          else Hrs_healthy
+  in
+  let overview =
+    {
+      hho_evaluator_status = evaluator_status;
+      hho_last_signal_at = verdict_last;
+      hho_stale_at =
+        Option.map
+          (fun ts -> ts +. harness_evaluator_stale_after_s)
+          verdict_last;
+      hho_evaluator_last_event_at = verdict_last;
+      hho_fallback_ratio = fallback_ratio;
+      hho_distinct_runtime_rate = calibration.hcs_distinct_runtime_rate;
+      hho_distinct_runtime_count = calibration.hcs_distinct_runtime_count;
+      hho_verdicts_with_generator_runtime =
+        calibration.hcs_verdicts_with_generator_runtime;
+      hho_model_identity_observation =
+        calibration.hcs_model_identity_observation;
+    }
+  in
+  let recent_verdicts =
+    List.map
+      (fun (item : Eval_calibration.verdict_record) ->
+        let hvr_decision, hvr_reason =
+          harness_verdict_decision_and_reason item.verdict
+        in
+        {
+          hvr_timestamp = item.timestamp;
+          hvr_task_id = item.task_id;
+          hvr_task_title = item.task_title;
+          hvr_agent_name = item.agent_name;
+          hvr_gate = harness_evaluation_gate_of item.gate;
+          hvr_decision;
+          hvr_reason;
+          hvr_evaluator_runtime = item.evaluator_runtime;
+          hvr_fallback_reason = item.fallback_reason;
+          hvr_notes_hash = item.notes_hash;
+        })
+      trimmed_recent
+  in
+  {
+    hhs_generated_at = now;
+    hhs_scope_note = harness_scope_note;
+    hhs_overview = overview;
+    hhs_calibration = calibration;
+    hhs_recent_verdicts = recent_verdicts;
+    hhs_recent_verdicts_unreadable_count = recent_window.unreadable_rows;
+  }
+
+let harness_rail_status_typ =
+  Schema.enum "HarnessRailStatus"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (harness_rail_status_name v) ~value:v)
+         all_of_harness_rail_status)
+
+let harness_evaluation_gate_typ =
+  Schema.enum "HarnessEvaluationGate"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (harness_evaluation_gate_name v) ~value:v)
+         all_of_harness_evaluation_gate)
+
+let harness_verdict_decision_typ =
+  Schema.enum "HarnessVerdictDecision"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (harness_verdict_decision_name v) ~value:v)
+         all_of_harness_verdict_decision)
+
+let harness_model_identity_unobserved_causes_typ =
+  Schema.obj "HarnessModelIdentityUnobservedCauses"
+    ~fields:
+      [ Schema.field "producer"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_model_identity_unobserved_causes) ->
+            c.hmi_producer)
+      ; Schema.field "evaluator"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_model_identity_unobserved_causes) ->
+            c.hmi_evaluator)
+      ; Schema.field "both"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_model_identity_unobserved_causes) ->
+            c.hmi_both)
+      ]
+
+let harness_model_identity_observation_typ =
+  Schema.obj "HarnessModelIdentityObservation"
+    ~fields:
+      [ Schema.field "observedVerdictCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_model_identity_observation) ->
+            o.hmio_observed_verdict_count)
+      ; Schema.field "unobservedVerdictCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_model_identity_observation) ->
+            o.hmio_unobserved_verdict_count)
+      ; Schema.field "sameModelIdentityCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_model_identity_observation) ->
+            o.hmio_same_model_identity_count)
+      ; Schema.field "distinctModelIdentityCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_model_identity_observation) ->
+            o.hmio_distinct_model_identity_count)
+      ; Schema.field "distinctModelIdentityRate"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_model_identity_observation) ->
+            o.hmio_distinct_model_identity_rate)
+      ; Schema.field "unobservedCauses"
+          ~typ:(Schema.non_null harness_model_identity_unobserved_causes_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_model_identity_observation) ->
+            o.hmio_unobserved_causes)
+      ]
+
+let harness_gate_count_typ =
+  Schema.obj "HarnessGateCount"
+    ~fields:
+      [ Schema.field "gate"
+          ~typ:(Schema.non_null harness_evaluation_gate_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : harness_gate_count) -> g.hgc_gate)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : harness_gate_count) -> g.hgc_count)
+      ]
+
+let harness_calibration_stats_typ =
+  Schema.obj "HarnessCalibrationStats"
+    ~fields:
+      [ Schema.field "totalVerdicts"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_total_verdicts)
+      ; Schema.field "approveCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_approve_count)
+      ; Schema.field "rejectCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) -> c.hcs_reject_count)
+      ; Schema.field "gateDistribution"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null harness_gate_count_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_gate_distribution)
+      ; Schema.field "labeledCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_labeled_count)
+      ; Schema.field "falsePositiveCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_false_positive_count)
+      ; Schema.field "falseNegativeCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_false_negative_count)
+      ; Schema.field "agreementRate"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_agreement_rate)
+      ; Schema.field "fallbackCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_fallback_count)
+      ; Schema.field "verdictsWithGeneratorRuntime"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_verdicts_with_generator_runtime)
+      ; Schema.field "distinctRuntimeCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_distinct_runtime_count)
+      ; Schema.field "distinctRuntimeRate"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_distinct_runtime_rate)
+      ; Schema.field "modelIdentityObservation"
+          ~typ:(Schema.non_null harness_model_identity_observation_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_model_identity_observation)
+      ; Schema.field "recentFallbackReasons"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_recent_fallback_reasons)
+      ; Schema.field "unreadableRecordCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : harness_calibration_stats) ->
+            c.hcs_unreadable_record_count)
+      ]
+
+let harness_health_overview_typ =
+  Schema.obj "HarnessHealthOverview"
+    ~fields:
+      [ Schema.field "evaluatorStatus"
+          ~typ:(Schema.non_null harness_rail_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_health_overview) ->
+            o.hho_evaluator_status)
+      ; Schema.field "lastSignalAt"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_health_overview) -> o.hho_last_signal_at)
+      ; Schema.field "staleAt"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_health_overview) -> o.hho_stale_at)
+      ; Schema.field "evaluatorLastEventAt"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_health_overview) ->
+            o.hho_evaluator_last_event_at)
+      ; Schema.field "fallbackRatio"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_health_overview) -> o.hho_fallback_ratio)
+      ; Schema.field "distinctRuntimeRate"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_health_overview) ->
+            o.hho_distinct_runtime_rate)
+      ; Schema.field "distinctRuntimeCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_health_overview) ->
+            o.hho_distinct_runtime_count)
+      ; Schema.field "verdictsWithGeneratorRuntime"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_health_overview) ->
+            o.hho_verdicts_with_generator_runtime)
+      ; Schema.field "modelIdentityObservation"
+          ~typ:(Schema.non_null harness_model_identity_observation_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : harness_health_overview) ->
+            o.hho_model_identity_observation)
+      ]
+
+let harness_verdict_row_typ =
+  Schema.obj "HarnessVerdictRow"
+    ~fields:
+      [ Schema.field "timestamp"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_timestamp)
+      ; Schema.field "taskId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_task_id)
+      ; Schema.field "taskTitle"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_task_title)
+      ; Schema.field "agentName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_agent_name)
+      ; Schema.field "gate"
+          ~typ:(Schema.non_null harness_evaluation_gate_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_gate)
+      ; Schema.field "decision"
+          ~typ:(Schema.non_null harness_verdict_decision_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_decision)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_reason)
+      ; Schema.field "evaluatorRuntime"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_evaluator_runtime)
+      ; Schema.field "fallbackReason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_fallback_reason)
+      ; Schema.field "notesHash"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_notes_hash)
+      ]
+
+let harness_health_snapshot_typ =
+  Schema.obj "HarnessHealthSnapshot"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : harness_health_snapshot) -> s.hhs_generated_at)
+      ; Schema.field "scopeNote"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : harness_health_snapshot) -> s.hhs_scope_note)
+      ; Schema.field "overview"
+          ~typ:(Schema.non_null harness_health_overview_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : harness_health_snapshot) -> s.hhs_overview)
+      ; Schema.field "calibration"
+          ~typ:(Schema.non_null harness_calibration_stats_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : harness_health_snapshot) -> s.hhs_calibration)
+      ; Schema.field "recentVerdicts"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null harness_verdict_row_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : harness_health_snapshot) ->
+            s.hhs_recent_verdicts)
+      ; Schema.field "recentVerdictsUnreadableCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : harness_health_snapshot) ->
+            s.hhs_recent_verdicts_unreadable_count)
+      ]
+
 let authorize_entry (ctx : ctx) ~parent ~field =
   match
     List.find_opt
@@ -3777,6 +4825,48 @@ let schema : ctx Schema.schema =
               (match live.read_cache_stats with
                | Some read -> Ok (read ())
                | None -> Error "Dashboard cache stats reader is not configured"))
+    ; Schema.io_field "runtimeDefaults"
+        ~typ:(Schema.non_null runtime_defaults_snapshot_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"runtimeDefaults"
+          with
+          | Error msg -> Error msg
+          | Ok _live ->
+              (* Reads the runtime snapshot held in memory: no file is read,
+                 so this does not go to the I/O pool as its neighbours do. *)
+              Ok (load_runtime_defaults_snapshot ()))
+    ; Schema.io_field "taskLoop"
+        ~typ:(Schema.non_null task_loop_result_typ)
+        ~args:
+          Arg.[ Arg.arg "window" ~typ:(Arg.non_null task_loop_window_arg_typ) ]
+        ~resolve:(fun info () window ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"taskLoop" with
+          | Error msg -> Error msg
+          | Ok live ->
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     load_task_loop_result live.workspace_config window)))
+    ; Schema.io_field "harnessHealth"
+        ~typ:(Schema.non_null harness_health_snapshot_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "since" ~typ:Arg.string
+            ; Arg.arg "until" ~typ:Arg.string
+            ]
+        ~resolve:(fun info () since until ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"harnessHealth"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     load_harness_health_snapshot ?since ?until
+                       ~base_path:live.workspace_config.base_path ())))
     ]
 
 (* ------------------------------------------------------------------------- *)
@@ -3976,7 +5066,14 @@ let parse_arg_meta json =
 
 let parse_field_meta json =
   let field_name = Option.value ~default:"" (basic_string "name" json) in
-  let field_args = List.map parse_arg_meta (basic_list "args" json) in
+  (* graphql 0.14.0's Introspection.args_to_list accumulates arguments without
+     List.rev, reversing multi-arg fields in __schema. Sorting by arg_name keeps
+     canonical SDL output independent of introspection list order. *)
+  let field_args =
+    List.map parse_arg_meta (basic_list "args" json)
+    |> List.sort (fun (a : arg_meta) (b : arg_meta) ->
+           String.compare a.arg_name b.arg_name)
+  in
   let field_type =
     match basic_member "type" json with
     | Some t -> parse_type_ref t

@@ -226,14 +226,14 @@ let check_stopped_after_the_edit label text change =
         (refusal = Edit.Uneditable_form Edit.Edited_text_does_not_parse
          || refusal = Edit.Uneditable_form Edit.Edited_text_reads_differently)
 
-(* These texts pass the four conditions. The line editor does not know an
-   entry's sub-tables, and here it writes a text that no longer says what was
-   asked; only the comparison after the edit stops it. Take that comparison
-   out of [Edit.edit] and the edits that leave a text that still parses are
-   answered [Ok]. *)
+let detached = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n"
+  ^ "\n[tool_hooks]\nx = 1\n\n[binding.sources.extra]\nk = 1\n"
+
+(* These texts pass the four conditions. Here the line editor writes a text
+   that parses but no longer says what was asked; only the comparison after
+   the edit stops it. Take that comparison out of [Edit.edit] and these edits
+   are answered [Ok]. *)
 let test_the_comparison_after_the_edit () =
-  let detached = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n"
-    ^ "\n[tool_hooks]\nx = 1\n\n[binding.sources.extra]\nk = 1\n" in
   (match Editor.upsert_table_array_entry detached ~path:"binding.sources" ~id_key:"source_id" ~id:"new"
            ~fields:(List.map (fun (key, value) -> key, Some value) lane_output_fields) with
    | Ok alone ->
@@ -242,21 +242,30 @@ let test_the_comparison_after_the_edit () =
             (source_entries alone))
    | Error _ -> fail "the line editor refused the detached sub-table; this fixture no longer shows the hazard");
   check_form "a sub-table that stands after another table: add" Edit.Edited_text_reads_differently detached (add "new");
-  check_stopped_after_the_edit "remove beside a detached sub-table" detached (remove "a");
-  let nested = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n\n[binding.sources.extra]\nk = 1\n" in
-  check_form "an entry with a sub-table: replace" Edit.Edited_text_reads_differently nested (replace "a");
-  check_stopped_after_the_edit "a field named as the entry's sub-table" nested
-    (Edit.Replace_source { source_id = "a"; fields = [ "kind", Editor.String "msx_capture"; "extra", Editor.String "x" ] });
-  let with_items = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n\n[[binding.sources.items]]\nk = 1\n" in
-  check_stopped_after_the_edit "an entry with a nested array of tables: replace" with_items (replace "a");
-  let dotted = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\nmeta.x = 1\n" in
-  check_stopped_after_the_edit "an entry with a dotted key: replace" dotted (replace "a");
   (* Not a sub-table: the line editor writes a control character as an escape,
      and the loader's parser reads that escape together with the hex digits
      after it. *)
   check_stopped_after_the_edit "a control character followed by four hex digits"
     (head ^ "\n[binding]\nsources = []\n")
     (Edit.Add_source { source_id = "c"; fields = [ "kind", Editor.String "\001abcd" ] })
+
+(* A key the request sets or drops is a table in the text: a header under it,
+   or a dotted key that starts with it. The line editor cannot write or drop
+   that key on one line, so it refuses before anything is changed. Before it
+   did, it wrote [sources = []] or [extra = "x"] beside the table, a text the
+   parser refuses, or dropped nothing and left the comparison to stop it. *)
+let test_a_key_held_as_a_table_is_refused_by_the_line_editor () =
+  (* Taking out the last entry leaves [binding.sources.extra] standing, so
+     binding.sources is a table there, and [sources = []] cannot be written. *)
+  check_form "remove beside a detached sub-table" Edit.Line_editor_refused detached (remove "a");
+  let nested = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n\n[binding.sources.extra]\nk = 1\n" in
+  check_form "an entry with a sub-table: replace" Edit.Line_editor_refused nested (replace "a");
+  check_form "a field named as the entry's sub-table" Edit.Line_editor_refused nested
+    (Edit.Replace_source { source_id = "a"; fields = [ "kind", Editor.String "msx_capture"; "extra", Editor.String "x" ] });
+  let with_items = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\n\n[[binding.sources.items]]\nk = 1\n" in
+  check_form "an entry with a nested array of tables: replace" Edit.Line_editor_refused with_items (replace "a");
+  let dotted = head ^ "\n[binding]\n\n" ^ toml_entry "a" "kind = \"msx_capture\"\nmeta.x = 1\n" in
+  check_form "an entry with a dotted key: replace" Edit.Line_editor_refused dotted (replace "a")
 
 let test_the_id_is_judged_after_the_form () =
   let text = head ^ "\n[binding]\n\n" ^ toml_entry "held" "kind = \"msx_capture\"\n" in
@@ -319,6 +328,8 @@ let () = run "lane_addon_binding_edit" [ "edit", [
   test_case "the four conditions refuse a text" `Quick test_the_four_conditions;
   test_case "the comparison after the edit refuses what the line editor gets wrong" `Quick
     test_the_comparison_after_the_edit;
+  test_case "a key held as a table is refused by the line editor" `Quick
+    test_a_key_held_as_a_table_is_refused_by_the_line_editor;
   test_case "the id is judged after the form" `Quick test_the_id_is_judged_after_the_form;
   test_case "the request" `Quick test_request;
 ]]

@@ -142,8 +142,8 @@ let edited ~existing ~table ~set text =
   let* () = editable ~existing text in
   let* text =
     edit_text ~table ~set text
-    |> Result.map_error (fun unclosed ->
-      Table_refused (Toml_line_editor.unclosed_value_message unclosed))
+    |> Result.map_error (fun refusal ->
+      Table_refused (Toml_line_editor.refusal_message refusal))
   in
   let* () = reads_back ~table text in
   Ok text

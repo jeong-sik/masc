@@ -329,7 +329,7 @@ let stage_contents ~path ~contents selection =
   let ( let* ) = Result.bind in
   let edit contents key value =
     Toml_line_editor.edit_table_scalar contents ~path:"keeper" ~key ~value
-    |> Result.map_error Toml_line_editor.unclosed_value_message
+    |> Result.map_error Toml_line_editor.refusal_message
   in
   let* next = edit contents "sandbox_profile" (Some (Keeper_sandbox_config.sandbox_profile_to_string (profile selection.backend))) in
   let* next = edit next "microvm_backend" (Option.map Keeper_microvm_backend.to_string (microvm_backend selection.backend)) in

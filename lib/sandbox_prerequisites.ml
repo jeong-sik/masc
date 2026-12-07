@@ -541,8 +541,8 @@ let write_build_without_rosetta user_config =
     | Error _ -> Error (target ^ " is not valid TOML, and Apple Container would refuse it too. Fix it, then retry.")
     | Ok _ ->
       match Toml_line_editor.edit_table_bool original ~path:"build" ~key:"rosetta" ~value:false with
-      | Error unclosed ->
-        Error (target ^ ": " ^ Toml_line_editor.unclosed_value_message unclosed)
+      | Error refusal ->
+        Error (target ^ ": " ^ Toml_line_editor.refusal_message refusal)
       | Ok edited ->
       let recorded = match Otoml.Parser.from_string_result edited with
         | Ok document -> Otoml.find_result document (fun value -> Otoml.get_boolean value) ["build"; "rosetta"]

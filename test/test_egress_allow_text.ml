@@ -44,7 +44,7 @@ let allow_of text ~keeper_name =
 module Edited = struct
   let edited = function
     | Ok text -> text
-    | Error (_ : Toml_line_editor.unclosed_value) -> fail "a writer refused a file whose values close"
+    | Error (_ : Toml_line_editor.refusal) -> fail "a writer refused a file whose values close"
   ;;
 
   let update_egress_allow_text text ~keeper_name ~allow =
@@ -375,8 +375,9 @@ let test_a_value_left_open_is_refused () =
   in
   let refused what = function
     | Ok produced -> failf "%s: a value left open must be refused, produced:\n%s" what produced
-    | Error (unclosed : Toml_line_editor.unclosed_value) ->
-      check int what 2 unclosed.line
+    | Error (Toml_line_editor.Unclosed unclosed) -> check int what 2 unclosed.line
+    | Error ((Toml_line_editor.Unparsable _ | Toml_line_editor.Key_held_as_table _) as other) ->
+      failf "%s: wrong refusal: %s" what (Toml_line_editor.refusal_message other)
   in
   refused "replacing the allowlist"
     (Runtime_config_text.update_egress_allow_text source ~keeper_name:"alpha" ~allow:[]);

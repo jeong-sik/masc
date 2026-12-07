@@ -2569,7 +2569,7 @@ let parse_target_json fields =
 ;;
 
 let apply_patch_op ~target text op =
-  let closed = Result.map_error Toml_line_editor.unclosed_value_message in
+  let closed = Result.map_error Toml_line_editor.refusal_message in
   let edit_string ~table ~key ~value =
     match target with
     | Target_runtime ->
@@ -2946,9 +2946,9 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                              ~path:"runtime.assignments"
                              ~key:keeper_name
                              ~value:assign_val
-                           |> Result.map_error (fun unclosed ->
+                           |> Result.map_error (fun refusal ->
                              "runtime assignment edit refused: "
-                             ^ Toml_line_editor.unclosed_value_message unclosed)
+                             ^ Toml_line_editor.refusal_message refusal)
                          in
                          let* () =
                            Runtime.validate_config_text
@@ -3158,10 +3158,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                                                      ~key:keeper_name
                                                      ~value:assign_val
                                                  with
-                                                 | Error unclosed ->
+                                                 | Error refusal ->
                                                    error_result
                                                      Env.Validation_failed
-                                                     (Toml_line_editor.unclosed_value_message unclosed)
+                                                     (Toml_line_editor.refusal_message refusal)
                                                  | Ok rt_after ->
                                                  match write_keeper () with
                                                  | Error _ as err -> err

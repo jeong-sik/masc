@@ -3441,7 +3441,7 @@ let set_api_concurrency_if_revision ?runtime_config_path ~runtime_id ~max_concur
             Toml_line_editor.edit_table_int text ~path:table ~key:"max-concurrent"
               ~value:max_concurrent
             |> Result.map_error (fun issue ->
-              Config_edit_failed (Toml_line_editor.unclosed_value_message issue)))
+              Config_edit_failed (Toml_line_editor.refusal_message issue)))
             (Ok observation.source_text) tables
         in
         let* parsed = Runtime_toml.parse_string text
@@ -3586,8 +3586,8 @@ let normalized_assignment = function
     else Ok (Assignment_present runtime_id)
 ;;
 
-(* A text writer refused a file with a value left open, and changed nothing. *)
-let closed_edit result = Result.map_error Toml_line_editor.unclosed_value_message result
+(* A text writer refused the file or the key, and changed nothing. *)
+let closed_edit result = Result.map_error Toml_line_editor.refusal_message result
 
 let commit_keeper_assignment_using ?egress_allow ~commit_text transaction ~runtime_id =
   let* requested = normalized_assignment runtime_id in

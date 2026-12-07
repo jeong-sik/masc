@@ -57,7 +57,7 @@ let save ~base_path ~port =
       let* _ = parse contents in
       let* updated =
         Toml_line_editor.edit_table_int contents ~path:"server" ~key:"http_port" ~value:port
-        |> Result.map_error (fun (_ : Toml_line_editor.unclosed_value) -> Invalid_configuration)
+        |> Result.map_error (fun (_ : Toml_line_editor.refusal) -> Invalid_configuration)
       in
       let* stored = parse updated in
       let* () = if stored = Some port then Ok () else Error Invalid_configuration in

@@ -41,7 +41,7 @@ type error =
   | Table_not_reachable
   | Not_read_back of key
   | Configuration_rejected of string
-  | Value_left_open of Toml_line_editor.unclosed_value
+  | Line_edit_refused of Toml_line_editor.refusal
 
 (* The keeper runtime settings own their table name through the registry rows
    ([web_search.searxng_url] ...); a test holds [key_name] to those rows. *)
@@ -80,14 +80,14 @@ let error_message = function
        was written: the line editor and the loader disagree about where it is"
       (dotted key)
   | Configuration_rejected detail -> "the commit was refused: " ^ detail
-  | Value_left_open unclosed -> Toml_line_editor.unclosed_value_message unclosed
+  | Line_edit_refused refusal -> Toml_line_editor.refusal_message refusal
 ;;
 
 exception Revision_changed
 exception Section_refused of string
 exception Not_visible of key
 exception Unreachable
-exception Value_unclosed of Toml_line_editor.unclosed_value
+exception Line_editor_refused of Toml_line_editor.refusal
 
 let change_key = function
   | Set_searxng_url _ -> Searxng_url
@@ -123,7 +123,7 @@ let providers_csv (first, rest) =
 
 let closed = function
   | Ok updated -> updated
-  | Error unclosed -> raise (Value_unclosed unclosed)
+  | Error refusal -> raise (Line_editor_refused refusal)
 ;;
 
 let edit_string contents key value =
@@ -325,7 +325,7 @@ let edit_text changes contents =
      | exception Section_refused message -> Error (Section_invalid message)
      | exception Unreachable -> Error Table_not_reachable
      | exception Not_visible key -> Error (Not_read_back key)
-     | exception Value_unclosed unclosed -> Error (Value_left_open unclosed))
+     | exception Line_editor_refused refusal -> Error (Line_edit_refused refusal))
 ;;
 
 exception Edit_refused of error

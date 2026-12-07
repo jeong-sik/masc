@@ -255,6 +255,7 @@
 
 - Remove 17 zero-caller backend exports and unpaired dead definitions across 15 OCaml modules, along with unused `previous_messages` state in `Keeper_official_client_text_stream` (#57769).
 - Remove orphaned `Durable_file_identity` module and 22 zero-caller homonym exports across 19 backend OCaml modules (#57770).
+- Remove 5 zero-caller backend exports (`Browser_source_context.label`, `Server_dashboard_http_keeper_items.permission`, `Server_dashboard_http_keeper_memory_personal.permission`, `Keeper_workspace_memory_host_recall.render`, and `Keeper_status_bridge.runtime_blocker_surface_of_heartbeat_failure` re-export) and align stale post-#57768/#57769 comments and PR template examples (#57777).
 
 ## [0.83.49] - 2026-12-06
 

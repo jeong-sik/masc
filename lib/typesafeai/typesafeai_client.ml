@@ -252,45 +252,11 @@ let note_outcome key update =
     Outcomes.update key (fun previous -> Some (update previous)) current)
 ;;
 
-(* Who hears a destination answer again after refusing. A listener runs on
-   the asking fiber's domain and must only signal. *)
-let recovery_listeners : (unit ref * (destination_id -> unit)) list Atomic.t = Atomic.make []
-
-let on_destination_recovered listener =
-  let token = ref () in
-  Atomic_util.update recovery_listeners (fun listeners -> (token, listener) :: listeners);
-  fun () ->
-    Atomic_util.update recovery_listeners
-      (List.filter (fun (other, _) -> not (other == token)))
-;;
-
-(* Whether an outcome still refuses whatever the destination is sent. *)
-let refuses_for_its_state = function
-  | Some (Refusing { last; _ }) ->
-    (match refusal_owner last with
-     | Destination_state -> true
-     | This_request -> false)
-  | Some (Answered _) | None -> false
-
-(* The update may run more than once under contention; the run that is
-   stored is the last one, so [recovered] tells whether the stored change
-   ended a refusal for the destination's state: an answer, or a refusal of
-   one request only. *)
-let note_changing key next =
-  let recovered = ref false in
-  note_outcome key (fun previous ->
-    let outcome = next previous in
-    recovered := refuses_for_its_state previous && not (refuses_for_its_state (Some outcome));
-    outcome);
-  if !recovered
-  then List.iter (fun (_, listener) -> listener key) (Atomic.get recovery_listeners)
-;;
-
-let note_answer key ~at = note_changing key (fun _ -> Answered { at })
+let note_answer key ~at = note_outcome key (fun _ -> Answered { at })
 
 let note_refusal key ~at refusal =
   let last = refusal_class refusal in
-  note_changing key (function
+  note_outcome key (function
     | None -> Refusing { since = at; last_at = at; last; last_answer_at = None }
     | Some (Answered { at = answered_at }) ->
       Refusing { since = at; last_at = at; last; last_answer_at = Some answered_at }

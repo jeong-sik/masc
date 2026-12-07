@@ -61,20 +61,6 @@ let required_nullable_string_field json key =
         (Printf.sprintf "field '%s' must be a string or null (received %s)" key
            (kind_name other))
 
-(* Like {!required_nullable_string_field}, but a missing member is [None]
-   rather than an error. For fields added to the status JSON after this
-   client shipped against an older server: the roster must still decode.
-   A present-but-wrong-typed member stays an error. *)
-let optional_nullable_string_field json key =
-  match assoc_member_opt key json with
-  | None -> Ok None
-  | Some `Null -> Ok None
-  | Some (`String value) -> Ok (Some value)
-  | Some other ->
-      Error
-        (Printf.sprintf "field '%s' must be a string or null (received %s)" key
-           (kind_name other))
-
 let required_nullable_bool_field json key =
   match assoc_member_opt key json with
   | None -> Error (Printf.sprintf "missing required field '%s'" key)
@@ -83,15 +69,6 @@ let required_nullable_bool_field json key =
   | Some other ->
       Error
         (Printf.sprintf "field '%s' must be a bool or null (received %s)" key
-           (kind_name other))
-
-let require_null_field json key =
-  match assoc_member_opt key json with
-  | None -> Error (Printf.sprintf "missing required field '%s'" key)
-  | Some `Null -> Ok ()
-  | Some other ->
-      Error
-        (Printf.sprintf "field '%s' must be null (received %s)" key
            (kind_name other))
 
 let required_bool_field json key =
@@ -238,15 +215,6 @@ let optional_int_field json key =
          "field '%s' must be an integer or null (received %s)"
          key
          (kind_name other))
-
-let decode_string_name_list json key =
-  let* items = optional_list_field json key in
-  decode_list key
-    (fun item ->
-       match item with
-       | `String value -> Ok value
-       | bad -> field_type_error key "a string" bad)
-    items
 
 let decode_bool_field_or json key ~default =
   match member key json with

@@ -137,16 +137,6 @@ let require_float json key : (float, string) result =
      | None -> missing_field key)
   | _ -> missing_field key
 
-let require_bool json key : (bool, string) result =
-  match json with
-  | `Assoc fields ->
-    (match List.assoc_opt key fields with
-     | Some (`Bool b) -> Ok b
-     | Some `Null -> null_field key
-     | Some _ -> Error (Printf.sprintf "field '%s' is not a bool" key)
-     | None -> missing_field key)
-  | _ -> missing_field key
-
 (** Value-level type discrimination — returns the JSON variant name as
     a lowercase string.  Used in parse-error diagnostics across 5+ modules. *)
 (* The mapping itself lives in [Json_kind], a yojson-only leaf, so the

@@ -63,9 +63,6 @@ type key = string * string
 let equal_key (id1, h1) (id2, h2) = String.equal id1 id2 && String.equal h1 h2
 let selected_keys batch = List.map source_key batch.selected
 let prepared_state batch = batch.state
-let batch_contract batch = match batch.state.building with
-  | Some building -> Ok building.contract
-  | None -> Error "briefing batch has no active pass"
 
 let validate_sources sources =
   let rec check seen = function

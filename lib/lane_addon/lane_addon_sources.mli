@@ -2,9 +2,6 @@
     packages decide what those observations mean. Files are explicitly bound by
     the installer, never dereferenced from package output. *)
 type browser_selection = Live of Browser_lane.client_id
-
-(** The lane name ({!Browser_lane.Lane_name.to_wire}) a selection reads from. *)
-val browser_selection_lane : browser_selection -> string
 type source =
   | Fusion_run of { id : string; run_id : string }
   | Snapshot_file of { id : string; path : string }

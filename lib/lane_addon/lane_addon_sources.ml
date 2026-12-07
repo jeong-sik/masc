@@ -1,7 +1,5 @@
 open Result.Syntax
 type browser_selection = Live of Browser_lane.client_id
-let browser_selection_lane = function
-  | Live _ -> Browser_lane.Lane_name.(to_wire Live)
 type lane_output = {
   installation_id : string;
   instance_id : string;

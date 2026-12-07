@@ -146,15 +146,6 @@ module Transport : sig
       applied, then the shipped config/runtime.toml. A server takes its bind
       address before that file is applied, so
       [Server_bootstrap_http.resolve_host] reads the workspace's key itself. *)
-
-  val max_connections_env : string
-  val max_connections_toml_key : string
-
-  val max_connections : unit -> int
-  (** Connections the HTTP listener serves at once:
-      [MASC_HTTP_MAX_CONNECTIONS], then TOML [transport.max_connections], then
-      the shipped config/runtime.toml. A malformed value or one below 1 raises
-      {!Env_config_core.Config_error}. *)
 end
 
 (** {1 Board persistence} *)

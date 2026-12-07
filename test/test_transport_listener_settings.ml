@@ -1,5 +1,5 @@
-(** The HTTP listener's address and connection ceiling, the HTTPS listener's
-    port, and the H2 listener limits come from runtime.toml.
+(** The HTTP listener's address, the HTTPS listener's port, and the H2
+    listener limits come from runtime.toml.
 
     Without --host, a server binds MASC_HOST, then [transport] host of the
     workspace's runtime.toml, then the runtime.toml this masc build carries
@@ -12,7 +12,6 @@
 open Alcotest
 
 let host_env = Env_config_core.host_env_key
-let connections_env = Env_config_runtime.Transport.max_connections_env
 
 let rec rm_rf path =
   if Sys.file_exists path
@@ -94,7 +93,7 @@ let test_without_the_key_the_shipped_host_binds () =
       @@ fun base_path ->
       check (result string string) label (Ok (shipped_host ())) (resolve base_path))
     [ "no runtime.toml", None
-    ; "no host key", Some "[transport]\nmax_connections = 64\n"
+    ; "no host key", Some "[transport]\nhttps_port = 0\n"
     ; "a blank host", Some "[transport]\nhost = \"  \"\n"
     ]
 ;;
@@ -137,9 +136,9 @@ let test_runtime_toml_refuses_what_the_listener_cannot_use () =
       | Error parse_error -> failf "%s: %s" label parse_error
       | Ok report ->
         check bool label valid (Keeper_runtime_config.validation_report_is_valid report))
-    [ "an address and a ceiling", "[transport]\nhost = \"::1\"\nmax_connections = 64\n", true
+    [ "an address", ipv6_loopback, true
     ; "a name is not an address", "[transport]\nhost = \"localhost\"\n", false
-    ; "no connections at all", "[transport]\nmax_connections = 0\n", false
+    ; "a removed connection ceiling is an unknown key", "[transport]\nmax_connections = 512\n", false
     ]
 ;;
 
@@ -260,14 +259,6 @@ let test_an_exported_host_stays_the_shells () =
   check string "MASC_HOST exported by the shell" "env" (host_source ())
 ;;
 
-let test_a_ceiling_below_one_refuses () =
-  with_env connections_env (Some "0")
-  @@ fun () ->
-  match Env_config_runtime.Transport.max_connections () with
-  | connections -> failf "MASC_HTTP_MAX_CONNECTIONS=0 gave a ceiling of %d" connections
-  | exception Env_config_core.Config_error (_ : string) -> ()
-;;
-
 (* The request rate limits take the variable, then the workspace's
    runtime.toml, then the value the runtime.toml of this build holds. The
    bucket table bound is file-owned: after the load, no variable changes it.
@@ -376,7 +367,6 @@ let () =
             "runtime.toml refuses what the listener cannot use"
             `Quick
             test_runtime_toml_refuses_what_the_listener_cannot_use
-        ; test_case "a ceiling below one refuses" `Quick test_a_ceiling_below_one_refuses
         ] )
     ; ( "rate limits"
       , [ test_case

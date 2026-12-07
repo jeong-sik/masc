@@ -296,29 +296,6 @@ module Transport = struct
     | Some host -> host
     | None -> Shipped_runtime_toml.string host_toml_key
   ;;
-
-  let max_connections_env = "MASC_HTTP_MAX_CONNECTIONS"
-  let max_connections_toml_key = "transport.max_connections"
-
-  (* Below 1 the listener would serve no one, so the value is refused rather
-     than reaching it. *)
-  let max_connections () =
-    let connections =
-      match Env_config_core.get_int_opt max_connections_env with
-      | Some connections -> connections
-      | None -> Shipped_runtime_toml.int max_connections_toml_key
-    in
-    if connections >= 1
-    then connections
-    else
-      raise
-        (Env_config_core.Config_error
-           (Printf.sprintf
-              "%s or %s of runtime.toml must be at least 1, not %d"
-              max_connections_env
-              max_connections_toml_key
-              connections))
-  ;;
 end
 
 (** {1 Board Configuration} *)

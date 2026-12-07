@@ -380,14 +380,11 @@ let test_frontend_canonical_root_dashboard_location_localhost () =
 let test_make_config () =
   let config = make_config ~port:9000 ~host:"0.0.0.0" in
   Alcotest.(check int) "the named port" 9000 config.port;
-  Alcotest.(check string) "the named host" "0.0.0.0" config.host;
-  Alcotest.(check int) "default max_connections" 512 config.max_connections
+  Alcotest.(check string) "the named host" "0.0.0.0" config.host
 ;;
 
 let test_custom_config () =
-  let config =
-    { port = 9000; host = "0.0.0.0"; max_connections = 64; listen_backlog = 32 }
-  in
+  let config = { port = 9000; host = "0.0.0.0"; listen_backlog = 32 } in
   Alcotest.(check int) "custom port" 9000 config.port;
   Alcotest.(check string) "custom host" "0.0.0.0" config.host
 ;;

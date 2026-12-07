@@ -43,7 +43,7 @@ type ConfigSection = 'toml' | 'params'
 
 function RuntimeConfiguration({ epoch }: { epoch: number }) {
   const route = currentRoute.value
-  const configIsActive = route.workspace === 'runtime' && route.subroute === 'config'
+  const configIsActive = route.workspace === 'observability' && route.subroute === 'config'
   const openParams = configIsActive && route.query.section === 'params'
   const [section, setSection] = useState<ConfigSection>(openParams ? 'params' : 'toml')
   const [opened, setOpened] = useState({ toml: !openParams, params: openParams })

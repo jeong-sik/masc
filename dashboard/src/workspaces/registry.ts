@@ -27,12 +27,16 @@ export type {
 }
 
 export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntry>> = Object.freeze({
-  pulse: {
-    id: 'pulse',
-    title: '1 Pulse',
+  lanes: {
+    id: 'lanes',
+    title: '1 Lanes',
+    preloadSubroute: async (subroute: string) => {
+      const mod = await import('./lanes/index')
+      await mod.preloadLanesSubroute(subroute)
+    },
     load: async () => {
-      const mod = await import('./pulse/index')
-      return { default: mod.PulseWorkspace }
+      const mod = await import('./lanes/index')
+      return { default: mod.LanesWorkspace }
     },
   },
   work: {
@@ -44,36 +48,32 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
       return { default: mod.WorkWorkspace }
     },
   },
-  knowledge: {
-    id: 'knowledge',
-    title: '3 Knowledge',
-    load: async () => {
-      const mod = await import('./knowledge/index')
-      return { default: mod.KnowledgeWorkspace }
-    },
-  },
   keepers: {
     id: 'keepers',
-    title: '4 Keepers',
+    title: '3 Keepers',
     load: async () => {
       const mod = await import('./keepers/index')
       return { default: mod.KeepersWorkspace }
     },
   },
-  runtime: {
-    id: 'runtime',
-    title: '5 Runtime',
+  knowledge: {
+    id: 'knowledge',
+    title: '4 Knowledge',
     load: async () => {
-      const mod = await import('./runtime/index')
-      return { default: mod.RuntimeWorkspace }
+      const mod = await import('./knowledge/index')
+      return { default: mod.KnowledgeWorkspace }
     },
   },
-  infra: {
-    id: 'infra',
-    title: '6 Infra',
+  observability: {
+    id: 'observability',
+    title: '5 Observability',
+    preloadSubroute: async (subroute: string) => {
+      const mod = await import('./observability/index')
+      await mod.preloadObservabilitySubroute(subroute)
+    },
     load: async () => {
-      const mod = await import('./infra/index')
-      return { default: mod.InfraWorkspace }
+      const mod = await import('./observability/index')
+      return { default: mod.ObservabilityWorkspace }
     },
   },
   settings: {
@@ -170,4 +170,9 @@ export function getWorkspaceComponent(id: WorkspaceId): WorkspaceComponent {
     lazyCache.set(id, cached)
   }
   return cached
+}
+
+export function resetWorkspaceRegistryForTests(): void {
+  lazyCache.clear()
+  pendingLoads.clear()
 }

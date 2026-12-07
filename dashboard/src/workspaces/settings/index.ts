@@ -37,6 +37,7 @@ import {
 } from '../../core'
 import { currentUiLang, tCommon } from '../../lib/copy'
 import { isImeComposing } from '../../lib/keyboard'
+import { ROUTE } from '../../routes/paths'
 import { currentRoute } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -953,8 +954,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}
         ${(target === 'runtime' && activeCategory?.id === 'voice' && !effectiveSearchQuery) && html`
           <nav className="flex flex-wrap gap-2" aria-label="연동 설정">
-            <a className="btn-ghost" href="#/runtime/tools?section=connectors">커넥터 및 바인딩</a>
-            <a className="btn-ghost" href="#/runtime/config?section=params">실시간 파라미터</a>
+            <a className="btn-ghost" href=${`#${ROUTE.runtimeTools}?section=connectors`}>커넥터 및 바인딩</a>
+            <a className="btn-ghost" href=${`#${ROUTE.runtimeConfig}?section=params`}>실시간 파라미터</a>
           </nav>
         `}
 

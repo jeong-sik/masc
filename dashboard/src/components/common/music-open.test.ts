@@ -75,7 +75,7 @@ describe('MusicOpenButton', () => {
   it('imports the score and opens the studio under the installation that holds the lane', async () => {
     addons.read.mockResolvedValue(observedValue(declared))
     await press()
-    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith('/runtime/addons/studio-a/studio?project=p1'))
+    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith('/lanes/addons/studio-a/studio?project=p1'))
     expect(music.command).toHaveBeenCalledWith({ op: 'import', name: 'song.mid', data: 'Ynl0ZXM=' })
     // A click reads the list as it is now, past any cached read.
     expect(addons.read).toHaveBeenCalledWith('manual')
@@ -110,7 +110,7 @@ describe('MusicOpenButton', () => {
   ])('joins the current read when its own answers %s, and opens the studio', async (_case, leftBehind) => {
     addons.read.mockResolvedValueOnce(leftBehind()).mockResolvedValueOnce(observedValue(declared))
     await press()
-    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith('/runtime/addons/studio-a/studio?project=p1'))
+    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith('/lanes/addons/studio-a/studio?project=p1'))
     expect(addons.read.mock.calls).toEqual([['manual'], ['mount']])
   })
 

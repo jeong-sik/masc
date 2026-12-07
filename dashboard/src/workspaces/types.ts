@@ -9,12 +9,11 @@
 import type { ReactNode, ComponentType } from 'react'
 
 export type WorkspaceId =
-  | 'pulse'
+  | 'lanes'
   | 'work'
-  | 'knowledge'
   | 'keepers'
-  | 'runtime'
-  | 'infra'
+  | 'knowledge'
+  | 'observability'
   | 'settings'
   | 'account'
 

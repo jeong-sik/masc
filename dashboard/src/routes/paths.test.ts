@@ -31,7 +31,7 @@ describe('routes/paths', () => {
     expect(resolved.path).toBe(path)
     expect(resolved.entityId).toBe('task 1/2')
     expect(resolveRoute(entityPath(ROUTE.knowledgeWiki, 'home')).entityId).toBe('home')
-    expect(resolveRoute(entityPath(ROUTE.runtimeAddons, 'install-1')).entityId).toBe('install-1')
+    expect(resolveRoute(entityPath(ROUTE.lanesAddons, 'install-1')).entityId).toBe('install-1')
   })
 
   it('builds a Keeper tab path the resolver reads back, for every tab', () => {

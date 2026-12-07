@@ -527,7 +527,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(pill.textContent).toContain('86%')
 
     fireEvent.click(pill)
-    expect(currentRoute.value.workspace).toBe('infra')
+    expect(currentRoute.value.workspace).toBe('observability')
     expect(currentRoute.value.subroute).toBe('sandboxes')
   })
 

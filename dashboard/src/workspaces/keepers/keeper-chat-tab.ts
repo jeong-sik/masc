@@ -348,6 +348,9 @@ function formatChatSpeakerLabel(msg: ChatTranscriptEntry, keeperName: string, au
     if (msg.speakerAuthority === 'external') {
       return actor ? `${actor} (외부)` : '외부 발신자'
     }
+    if (msg.speakerAuthority === 'agent_session') {
+      return actor ? `${actor} (에이전트 세션)` : '에이전트 세션'
+    }
     if (msg.speakerAuthority === 'owner') {
       return actor && actor.toLowerCase() !== 'operator' ? `Operator (${actor})` : 'Operator'
     }

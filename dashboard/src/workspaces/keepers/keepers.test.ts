@@ -1777,6 +1777,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       { id: 'owner', role: 'user', content: 'Operator message', ts: 3, speaker_authority: 'owner' },
       { id: 'named', role: 'user', content: 'Named legacy message', ts: 4, speaker_name: 'Mina', speaker_id: 'stable-id' },
       { id: 'unattributed', role: 'user', content: 'Older message', ts: 5 },
+      { id: 'agent', role: 'user', content: 'Agent session request', ts: 6, speaker_name: 'codex-session', speaker_id: 'codex-session', speaker_authority: 'agent_session' },
     ]
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const payload = String(input).includes('/chat/history/page')
@@ -1795,7 +1796,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         container.querySelectorAll('.kp-msg[data-role="user"] .kp-msg-head > span'),
         (heading) => heading.textContent?.trim(),
       )
-      expect(speakers).toEqual(['Minsu (외부)', 'Keeper · peer-keeper', 'Operator', 'Mina', '사용자'])
+      expect(speakers).toEqual([
+        'Minsu (외부)',
+        'Keeper · peer-keeper',
+        'Operator',
+        'Mina',
+        '사용자',
+        'codex-session (에이전트 세션)',
+      ])
     })
   })
 

@@ -280,11 +280,18 @@ let deliver_for_turn ~config ~(meta : Keeper_meta_contract.keeper_meta) ~turn_sa
 ;;
 
 (* The correction sentences are managed prompts under the
-   keeper.paste_delivery prefix. One that does not render is logged and the
-   paste data goes out without it, so the pasted text still reaches the turn. *)
+   keeper.paste_delivery prefix. Every value passed here must have its
+   placeholder in the effective template, so an operator override that leaves
+   one out does not render: like any other failure it is logged and the paste
+   data goes out without the sentence. The pasted text still reaches the turn. *)
 let render_correction key vars ~fallback =
-  match Prompt_registry.render_prompt_template key vars with
-  | Ok text -> String.trim text
+  match
+    Prompt_registry.resolve_and_render_prompt_template
+      ~required_variables:(List.map fst vars)
+      key
+      vars
+  with
+  | Ok (_resolution, text) -> String.trim text
   | Error detail ->
     Log.Keeper.error
       "paste delivery correction %s did not render, sending the bare data: %s"

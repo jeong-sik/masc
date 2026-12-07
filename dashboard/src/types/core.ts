@@ -1,28 +1,6 @@
-import type { KeeperCostCoverage } from '../lib/keeper-cost-coverage'
-import type { KeeperPortraitReading } from '../lib/keeper-portrait'
-import type { KeeperTurnPulseReading } from '../lib/keeper-turn-pulse'
-import type { KeeperActivationMode } from '../lib/keeper-activation-mode'
-import type { KeeperApprovalQueueState } from './gate'
-// MASC Dashboard — Core entity types (Agent, Task, Message, Board, Keeper)
+// MASC Dashboard — Core entity types (Task, Board, Keeper runtime, Goal proof, Chart)
 
 // --- Core entities ---
-
-export interface Agent {
-  name: string
-  agent_type?: string
-  keeper_name?: string | null
-  keeper_id?: string | null
-  status?: 'active' | 'busy' | 'listening' | 'idle' | 'inactive' | 'offline'
-  current_task: string | null
-  context_ratio?: number
-  session_bound_at?: string
-  last_seen?: string
-  capabilities?: string[]
-  emoji?: string
-  koreanName?: string
-  model?: string
-  synthetic?: boolean
-}
 
 export interface Task {
   /** Summary rows require a detail read before rendering complete task fields. */
@@ -79,25 +57,6 @@ interface TaskHandoffContext {
   updated_by?: string | null
 }
 
-// SSOT for mention-delivery status values. Consumers that decode this field
-// from the wire (api/dashboard-workspace.ts, store-normalizers.ts) derive
-// their guard from this array instead of repeating the literal set.
-export const MENTION_DELIVERY_STATUSES = ['passive', 'pending', 'accepted', 'rejected'] as const
-export type MentionDeliveryStatus = (typeof MENTION_DELIVERY_STATUSES)[number]
-
-export interface Message {
-  id?: string
-  requestId?: string
-  seq?: number
-  from?: string
-  content: string
-  timestamp?: string
-  type?: string
-  workspace?: string
-  mentionDelivery?: MentionDeliveryStatus
-  mentions?: string[]
-}
-
 // --- Board ---
 
 /** Decoded Board attachment written through the typed post argument. */
@@ -124,18 +83,6 @@ export type BoardAttachmentDecode =
   | { ok: true; attachment: BoardAttachment }
   | { ok: false; raw: unknown }
 
-/** Persisted Board write-boundary audience; never inferred from rendered prose. */
-export type BoardAudience =
-  | { kind: 'targets'; targets: string[] }
-  | { kind: 'broadcast' | 'thread_participants' | 'discoverable' }
-  | { kind: 'unavailable'; reason: 'not_recorded' | 'invalid_payload' }
-
-/** Current canonical addresses from the same effective configuration as routing. */
-export type KeeperBoardAddress =
-  | { state: 'ready'; target_ids: string[] }
-  | { state: 'unavailable'; reason:
-      | 'metadata_absent' | 'effective_metadata_unread'
-      | 'not_reported' | 'invalid_payload' }
 // --- Keeper runtime ---
 
 export const KEEPER_RUNTIME_BLOCKER_CLASSES = [
@@ -234,21 +181,6 @@ export interface KeeperTrustTerminalReason {
 export const TRUST_DISPOSITIONS = ['Pass', 'Alert', 'Blocked', 'Degraded'] as const
 
 export type TrustDisposition = (typeof TRUST_DISPOSITIONS)[number]
-
-export interface KeeperTrustSummary {
-  disposition?: TrustDisposition | null
-  disposition_reason?: string | null
-  operator_disposition?: string | null
-  operator_disposition_reason?: string | null
-  needs_attention?: boolean | null
-  attention_reason?: string | null
-  next_human_action?: string | null
-  latest_terminal_reason?: KeeperTrustTerminalReason | null
-  latest_next_action?: string | null
-  approval_state?: KeeperTrustApprovalState | null
-  execution_summary?: KeeperTrustExecutionSummary | null
-  latest_causal_event?: KeeperTrustLatestEvent | null
-}
 
 export interface GoalProofCriterion {
   revision: string
@@ -487,121 +419,6 @@ export function toSandboxProfile(raw: string | null | undefined): SandboxProfile
   const normalized = raw.trim().toLowerCase()
   if (!Object.prototype.hasOwnProperty.call(SANDBOX_PROFILE_COVERAGE, normalized)) return null
   return normalized as SandboxProfile
-}
-
-export interface Keeper {
-  cost_coverage?: KeeperCostCoverage | null
-  board_address?: KeeperBoardAddress
-  /** Required by the live wire; absent local fixtures are explicitly unavailable. */
-  portrait?: KeeperPortraitReading
-  candle_balance_milli?: string | null
-  candle_account_revision?: string | null
-  declaration_only?: boolean
-  preparation_requirements?: Array<'runtime_check_required' | 'sandbox_check_required' | 'declaration_invalid'>
-  name: string
-  keeper_id?: string | null
-  pipeline_stage?: PipelineStage
-  pipeline_stage_detail?: string | null
-  lifecycle_phase?: KeeperPhase | null
-  phase?: KeeperPhase | null
-  runtime_class?: 'keeper'
-  paused?: boolean
-  /** Autoboot exclusion reason mirrored from `Keeper_runtime`.
-   *  null when bootable. Surfaced from execution `keepers`. */
-  exclusion_reason?: KeeperAutobootExclusionReason | null
-  registered?: boolean
-  emoji?: string
-  koreanName?: string
-  trace_id?: string
-  model?: string
-  primary_model?: string
-  active_model?: string
-  active_model_label?: string | null
-  last_model_used?: string
-  next_model_hint?: string | null
-  runtime_id?: string | null
-  runtime_canonical?: string | null
-  selected_runtime_canonical?: string | null
-  status: string
-  keepalive_running?: boolean
-  keeper_keepalive_interval_s?: number | null
-  diagnostic?: KeeperDiagnostic | null
-  registry_state?: string | null
-  activation_mode?: KeeperActivationMode
-  pause_state?: KeeperPauseState | null
-  runtime_blocker_state?: KeeperRuntimeBlockerState | null
-  runtime_blocker_class?: KeeperRuntimeBlockerClass | null
-  runtime_blocker_summary?: string | null
-  stop_cause?: StopCause | null
-  needs_attention?: boolean | null
-  attention_reason?: string | null
-  next_human_action?: string | null
-  config_error?: KeeperProfileConfigError | null
-  // Normalized at the store boundary by `normalizeKeeperSandboxProfile`, so
-  // this is already the runtime's closed set — null means the row carried no
-  // readable profile, not that some profile is missing from the union.
-  sandbox_profile?: SandboxProfile | null
-  sandbox_target?: string | null
-  keeper_last_error?: string | null
-  created_at?: string
-  updated_at?: string
-  keeper_age_s?: number
-  last_turn_ago_s?: number
-  /** Turns per half-hour slot by outcome and cause; the server's turn pulse. */
-  recent_turns?: KeeperTurnPulseReading
-  last_proactive_ago_s?: number
-  last_proactive_reason?: string | null
-  last_proactive_preview?: string | null
-  drift_count_total?: number
-  trust?: KeeperTrustSummary | null
-  turn_count?: number
-  total_turns?: number
-  total_tokens?: number
-  last_latency_ms?: number
-  last_activity_ago_s?: number
-  last_activity_at?: string | null
-  approval_queue_state?: KeeperApprovalQueueState | null
-  context_ratio?: number | null
-  context_tokens?: number | null
-  context_max?: number | null
-  context_source?: string | null
-  context_metrics_unavailable?: KeeperContextMetricsUnavailable | null
-  last_turn_usage?: KeeperLastTurnUsage | null
-  context?: {
-    source?: string | null
-    context_ratio?: number | null
-    context_tokens?: number | null
-    context_max?: number | null
-    // Provenance of a turn_record-sourced measurement: which
-    // completed turn produced the numbers and its serialized request size.
-    observed_at?: string | null
-    turn_ref?: string | null
-    absolute_turn?: number | null
-    request_body_bytes?: number | null
-    message_count?: number
-    has_checkpoint?: boolean
-  }
-  recent_input_preview?: string | null
-  recent_output_preview?: string | null
-  recent_tool_names?: string[]
-  // Observed audit fallback from the shell summary; not authored tool policy.
-  latest_tool_names?: string[]
-  latest_tool_call_count?: number | null
-  tool_audit_source?: string | null
-  tool_audit_at?: string | null
-  inventory?: string[]
-  relationships?: Record<string, string>
-  conditions?: KeeperConditions
-}
-
-/** Observable conditions that drive the keeper FSM.
- *  Serialized by [Keeper_state_machine.conditions_to_json]. */
-export interface KeeperConditions {
-  launch_pending: boolean
-  fiber_alive: boolean
-  operator_paused: boolean
-  stop_requested: boolean
-  drain_complete: boolean
 }
 
 export type KeeperRuntimeAssignmentState =

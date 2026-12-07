@@ -144,7 +144,6 @@ const RestoreReportSchema = Schema.Struct({
 
 const PresetRestoredSchema = Schema.Struct({ ok: Schema.Literal(true), report: RestoreReportSchema })
 
-export type PresetManifest = Schema.Schema.Type<typeof ManifestSchema>
 export type PresetListing = Schema.Schema.Type<typeof PresetListingSchema>
 export type PresetSnapshot = Schema.Schema.Type<typeof SnapshotSchema>
 export type PresetShow = Schema.Schema.Type<typeof PresetShowSchema>

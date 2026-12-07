@@ -60,9 +60,6 @@ const RuntimeDefaultsResponseSchema = object({
   media: optional(nullable(RuntimeMediaOverridesSchema)),
 })
 
-export type RuntimeEntry = InferOutput<typeof RuntimeEntrySchema>
-export type RuntimeMediaOverrides = InferOutput<typeof RuntimeMediaOverridesSchema>
-export type ModelRouting = InferOutput<typeof ModelRoutingSchema>
 export type RuntimeDefaultsResponse = InferOutput<typeof RuntimeDefaultsResponseSchema>
 
 export class RuntimeDefaultsSchemaDriftError extends SchemaDriftError {

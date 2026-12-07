@@ -190,7 +190,7 @@ let check_actor_account ~surface ~external_message actor =
             && Surface_ref.equal surface message.surface
             && Connector_account_ref.matches_actor account ~surface ~actor_id:actor.actor_id ->
        Ok ()
-     | (External | Owner | Keeper), _ ->
+     | (External | Owner | Keeper | Agent_session), _ ->
        Error "external attention account requires a matching external actor and original message")
 
 let original_message_account item =

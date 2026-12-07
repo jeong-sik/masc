@@ -10,7 +10,8 @@ val of_admitted_input :
   t
 (** Keeper identity was already matched against the registry by the producer.
     Owner becomes [local_request], never an authenticated operator claim.
-    External retains its host-known channel and speaker fields; Host retains
+    External retains its host-known channel and speaker fields; an agent
+    session retains the name its caller gave, unverified; Host retains
     only its cue kind. The caller retains this original operation source when
     a host-authored cue resumes the operation. No registry I/O occurs. *)
 

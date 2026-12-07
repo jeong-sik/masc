@@ -161,7 +161,8 @@ let frame ~step ~args lines = String.concat "\n" ([
    so and the body does not run: where the script failed, not ego's words,
    tells the peer that nothing was done (ego gives this error no code). *)
 let script ?profile_id ~step ~space ~holder ~args body =
-  (* ego applies profileId only to a Space it creates; a Space that exists keeps its Profile. *)
+  (* ego takes profileId only for a Space it makes and refuses it for one
+     that exists, so [open_space] gives it only for a name ego does not list. *)
   let options = match profile_id with
     | None -> ""
     | Some profile -> ", {profileId: " ^ Yojson.Safe.to_string (str profile) ^ "}" in
@@ -227,23 +228,30 @@ let observe_space ~run ~by =
   | Ok (`List rows) -> matches [] false rows
   | Ok _ -> Listing_unavailable "ego did not list task spaces as an array"
 
-(* The Profile ego lists for a Space that is open. [taskSpace] applies a
-   declared Profile only to a Space it creates, so a Space that was already
-   there answers with the Profile it has. *)
-let space_profile ~run ~space_id =
-  let script = frame ~step:"space.profile" ~args:(obj ["spaceId", `Int space_id]) [
+(* The Profile of each Space ego lists that [by] names: every Space of a
+   name before it is opened ([space.named]), the one Space of a number once
+   it is open ([space.profile]). A Space listed without a Profile cannot be
+   compared with the declared one, so it is an error. *)
+let listed_profiles ~run ~by =
+  let step, args = match by with
+    | By_name name -> "space.named", obj ["name", str name]
+    | By_id id -> "space.profile", obj ["spaceId", `Int id] in
+  let script = frame ~step ~args [
     "  const spaces = await listTaskSpaces();";
     "  if (!Array.isArray(spaces)) throw new Error('task space listing is not an array');";
-    "  emit({ok: true, value: spaces.filter(row => row && row.id === args.spaceId).map(row => row.profileId === undefined ? null : row.profileId)});" ] in
+    "  const wanted = row => args.spaceId === undefined ? row.name === args.name : row.id === args.spaceId;";
+    "  emit({ok: true, value: spaces.filter(row => row && wanted(row)).map(row => row.profileId === undefined ? null : row.profileId)});" ] in
   match run ~window_s:read_window_s script with
   | Error failure -> Error (run_failure_message failure)
   | Ok output ->
     let* listed = Result.map_error step_failure_message (answer output) in
     (match listed with
-     | `List [`String profile_id] -> Ok profile_id
-     | `List [] -> Error "ego did not list the opened task space"
-     | `List [_] -> Error "ego listed the opened task space without its Profile"
-     | `List (_ :: _ :: _) -> Error "ego listed the opened task space more than once"
+     | `List rows ->
+       List.fold_right (fun row profiles ->
+         let* profiles = profiles in
+         match row with
+         | `String profile_id -> Ok (profile_id :: profiles)
+         | _ -> Error "ego listed the task space without its Profile") rows (Ok [])
      | _ -> Error "ego did not list task spaces as an array")
 
 (* SDK contract: only claimTaskSpace reclaims a Space whose task ended while
@@ -331,9 +339,27 @@ let ask t ~step ~args body =
 
 let open_space ~run ~run_native ~now ~admission ~version ~capture_directory ~downloads =
   let* () = Browser_configuration.validate_admission admission in
-  let reference,profile_id=match admission with
-    | Browser_configuration.Profiled_space {name; profile_id} -> str name, Some profile_id
-    | Agent_space id | Claim_operator_space id -> `Int id, None in
+  let other_profile ~name ~actual ~declared = Printf.sprintf
+    "ego task space %S is in Profile %S, not the declared Profile %S; no replacement or fallback is permitted"
+    name actual declared in
+  (* ego refuses a profileId for a Space that exists ("taskSpace profileId
+     only applies when creating a new task space", ego 0.6.4.31, 2026-12-07):
+     given every time, it failed every start of a worker whose Space was
+     already there. So ego's listing decides. A Space of the name that is
+     listed is opened by its name alone, once its Profile is the declared
+     one; only a name ego does not list is made, in the declared Profile.
+     When the listing cannot be read nothing is opened: without the Profile
+     ego would make a missing Space in whichever Profile is its default. *)
+  let* reference,profile_id=match admission with
+    | Browser_configuration.Profiled_space {name; profile_id} ->
+        let* listed = listed_profiles ~run ~by:(By_name name) in
+        (match listed with
+         | [] -> Ok (str name, Some profile_id)
+         | [actual] when String.equal actual profile_id -> Ok (str name, None)
+         | [actual] -> Error (other_profile ~name ~actual ~declared:profile_id)
+         | _ :: _ :: _ -> Error (Printf.sprintf
+             "ego lists more than one task space named %S, so the one to open is not known; nothing was opened" name))
+    | Agent_space id | Claim_operator_space id -> Ok (`Int id, None) in
   let* opened = asked ?profile_id run ~window_s:read_window_s ~step:"space.open" ~space:reference ~holder:Either_holds ~args:`Null
       "  emit({ok: true, value: {spaceId: task.spaceId, name: task.name, ownership: task.ownership}});"
     |> Result.map_error step_failure_message in
@@ -353,10 +379,15 @@ let open_space ~run ~run_native ~now ~admission ~version ~capture_directory ~dow
         Error "ego answered a different Space name; no replacement or fallback is permitted"
     | Agent_space _ | Claim_operator_space _ | Profiled_space _ -> Ok () in
   let* () = match admission with
+    (* Read back after the open as well: a Space ego just made is in the
+       Profile it was asked for only if ego says so. *)
     | Profiled_space {name; profile_id} ->
-        let* actual = space_profile ~run ~space_id:bound_space.id in
-        if String.equal actual profile_id then Ok ()
-        else Error (Printf.sprintf "ego task space %S is in Profile %S, not the declared Profile %S; no replacement or fallback is permitted" name actual profile_id)
+        let* listed = listed_profiles ~run ~by:(By_id bound_space.id) in
+        (match listed with
+         | [actual] when String.equal actual profile_id -> Ok ()
+         | [actual] -> Error (other_profile ~name ~actual ~declared:profile_id)
+         | [] -> Error "ego did not list the opened task space"
+         | _ :: _ :: _ -> Error "ego listed the opened task space more than once")
     | Agent_space _ | Claim_operator_space _ -> Ok () in
   let* observation=Browser_ego_space_observation.of_sdk ~expected_id:bound_space.id ~observed_at:(now ()) opened in
   match List.assoc_opt "ownership" fields with

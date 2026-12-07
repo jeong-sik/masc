@@ -77,11 +77,16 @@ type downloads = { root : string; publish : string -> (Yojson.Safe.t, string) re
 (** Opens the Space [admission] declares: [Profiled_space] by its name in its
     Profile, creating it there when ego has none, and [Agent_space] and
     [Claim_operator_space] by their number (the latter after the claim, when
-    the agent owns it). A missing ID is never retried by name or replaced with
-    another Space. A name requires the SDK response's exact name before a Peer
-    is constructed, and a Space that already lives in another Profile than the
-    declared one is refused; an SDK taskId alias or numeric-string fallback is
-    not name authority. Existing IDs retain the SDK's observed name. This
+    the agent owns it). For a [Profiled_space] ego's listing is read first,
+    because ego refuses a Profile for a Space that exists: a Space of the
+    name that is listed is opened by its name alone, one that lives in
+    another Profile than the declared one is refused before it is opened, and
+    only a name ego does not list is made, in the declared Profile. When that
+    listing cannot be read nothing is opened. A missing ID is never retried
+    by name or replaced with another Space. A name requires the SDK
+    response's exact name before a Peer is constructed, and the Profile ego
+    lists for the opened Space must be the declared one; an SDK taskId alias
+    or numeric-string fallback is not name authority. Existing IDs retain the SDK's observed name. This
     check follows the SDK factory and does not undo work that factory already
     performed. Holds the Space from then on by the number ego gave it. A Space
     the operator owns is refused here; the caller reads {!observe_space}

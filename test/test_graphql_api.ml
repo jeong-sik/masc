@@ -29,6 +29,7 @@ let with_workspace f =
   Fun.protect
     ~finally:(fun () ->
       Graphql_api.invalidate_planning_cache ~base_path ();
+      Graphql_api.invalidate_harness_health_cache ~base_path ();
       cleanup_dir base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
@@ -1935,6 +1936,7 @@ let test_harness_health_query () =
   Masc.Eval_calibration.record_human_label ~base_path ~notes_hash:hash1
     ~human_verdict:Masc.Eval_calibration.Reject_label ~labeler:"op-1"
     ~reason:"actually incomplete";
+  Graphql_api.invalidate_harness_health_cache ~base_path ();
   let snap =
     exec_ok ~config ~allow_mutations:false query
     |> member "data" |> member "harnessHealth"
@@ -2007,6 +2009,150 @@ let test_harness_health_query () =
   Alcotest.(check int) "out-of-range window has 0 verdicts" 0
     (empty_window |> member "calibration" |> member "totalVerdicts" |> to_int)
 
+let test_harness_health_validation_and_cache () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let query =
+    {|query HarnessHealthWindow($since: String, $until: String) {
+        harnessHealth(since: $since, until: $until) {
+          calibration {
+            totalVerdicts
+            labeledCount
+          }
+        }
+      }|}
+  in
+  let assert_graphql_error label variables_json =
+    let resp = exec_ok ~config ~allow_mutations:false ~variables_json query in
+    Alcotest.(check bool) (label ^ " returns errors") true
+      (List.length (resp |> member "errors" |> to_list) >= 1);
+    Alcotest.(check bool) (label ^ " sets data to null") true
+      (resp |> member "data" = `Null)
+  in
+  List.iter
+    (fun (label, bad_since) ->
+      assert_graphql_error label (`Assoc [ ("since", `String bad_since) ]))
+    [ ("non-date since", "not-a-date")
+    ; ("invalid Feb 30 since", "2026-02-30")
+    ; ("non-leap Feb 29 since", "2026-02-29")
+    ; ("slash-separated since", "2026/01/01")
+    ];
+  assert_graphql_error "month 13 until"
+    (`Assoc [ ("until", `String "2026-13-01") ]);
+  assert_graphql_error "reversed range"
+    (`Assoc
+       [ ("since", `String "2026-05-10")
+       ; ("until", `String "2026-05-01")
+       ]);
+  let leap_resp =
+    exec_ok ~config ~allow_mutations:false
+      ~variables_json:
+        (`Assoc
+           [ ("since", `String "2024-02-29")
+           ; ("until", `String "2024-02-29")
+           ])
+      query
+  in
+  Alcotest.(check bool) "leap day accepted without errors" true
+    (member "errors" leap_resp = `Null);
+  List.iter
+    (fun (label, vars) ->
+      let resp =
+        exec_ok ~config ~allow_mutations:false ~variables_json:vars query
+      in
+      Alcotest.(check bool) (label ^ " accepted without errors") true
+        (member "errors" resp = `Null);
+      Alcotest.(check int) (label ^ " returns 0 verdicts") 0
+        (resp |> member "data" |> member "harnessHealth" |> member "calibration"
+       |> member "totalVerdicts" |> to_int))
+    [ ("one-sided until before 2020-01-01", `Assoc [ ("until", `String "2019-12-31") ])
+    ; ("one-sided since after 2099-12-31", `Assoc [ ("since", `String "2100-01-01") ])
+    ];
+  let module Review = Masc.Task.Anti_rationalization in
+  let record_sample task_id notes =
+    let req : Review.review_request =
+      {
+        task_title = "title-" ^ task_id;
+        task_description = "desc";
+        task_id;
+        completion_notes = notes;
+        agent_name = "producer-a";
+        evidence_refs = [];
+        evidence_images = [];
+      }
+    in
+    let result : Review.review_result =
+      {
+        verdict = Some (Review.Approve "ok");
+        evaluator_runtime = "judge-rt";
+        generator_runtime = Some "prod-rt";
+        evaluator_execution = None;
+        gate = Review.Structured_tool;
+        fallback_reason = None;
+        retryable_runtimes = [];
+        model_absent_runtimes = [];
+      }
+    in
+    Masc.Eval_calibration.record_verdict ~base_path ~task_id ~req ~result ();
+    req
+  in
+  let req1 = record_sample "task-hh-c1" "notes-c1" in
+  ignore (record_sample "task-hh-c2" "notes-c2");
+  let read_counts ?variables_json () =
+    let resp =
+      exec_ok ~config ~allow_mutations:false ?variables_json query
+    in
+    Alcotest.(check bool) "no errors" true (member "errors" resp = `Null);
+    let cal =
+      resp |> member "data" |> member "harnessHealth" |> member "calibration"
+    in
+    (cal |> member "totalVerdicts" |> to_int, cal |> member "labeledCount" |> to_int)
+  in
+  Alcotest.(check (pair int int)) "initial unbounded read populates cache" (2, 0)
+    (read_counts ());
+  ignore (record_sample "task-hh-c3" "notes-c3");
+  Alcotest.(check (pair int int)) "cache hit serves previous count without invalidation"
+    (2, 0)
+    (read_counts ());
+  Alcotest.(check (pair int int)) "empty string bounds share unbounded cache key"
+    (2, 0)
+    (read_counts
+       ~variables_json:
+         (`Assoc [ ("since", `String ""); ("until", `String "") ])
+       ());
+  Alcotest.(check (pair int int)) "distinct window does not collide with unbounded key"
+    (0, 0)
+    (read_counts
+       ~variables_json:
+         (`Assoc
+            [ ("since", `String "2020-01-01")
+            ; ("until", `String "2020-01-02")
+            ])
+       ());
+  Graphql_api.invalidate_harness_health_cache ~base_path ();
+  Alcotest.(check (pair int int)) "explicit invalidation refreshes count" (3, 0)
+    (read_counts ());
+  Fun.protect
+    ~finally:(fun () ->
+      Masc.Eval_calibration.install_written_observer (fun ~base_path:_ -> ()))
+    (fun () ->
+      Masc.Eval_calibration.install_written_observer (fun ~base_path:seen ->
+        Graphql_api.invalidate_harness_health_cache ~base_path:seen ());
+      ignore (record_sample "task-hh-c4" "notes-c4");
+      Alcotest.(check (pair int int)) "written observer invalidates on record_verdict"
+        (4, 0)
+        (read_counts ());
+      let hash1 =
+        Masc.Eval_calibration.notes_hash ~task_title:req1.task_title
+          ~notes:req1.completion_notes
+      in
+      Masc.Eval_calibration.record_human_label ~base_path ~notes_hash:hash1
+        ~human_verdict:Masc.Eval_calibration.Approve_label ~labeler:"op-1"
+        ~reason:"confirmed";
+      Alcotest.(check (pair int int)) "written observer invalidates on record_human_label"
+        (4, 1)
+        (read_counts ()))
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -2061,6 +2207,8 @@ let () =
     ; ( "harnessHealth"
       , [ test_case "idle/healthy overview, calibration math, closed decision/reason, date window"
             `Quick test_harness_health_query
+        ; test_case "strict YYYY-MM-DD validation, one-sided bounds, TTL cache, observer invalidation"
+            `Quick test_harness_health_validation_and_cache
         ] )
     ; ( "auth"
       , [ test_case "permission set narrowing denies planning, goals, keeperGroups, and node"

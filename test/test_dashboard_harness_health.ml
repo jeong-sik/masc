@@ -40,7 +40,11 @@ let with_temp_dir prefix f =
         Unix.rmdir path)
       else Sys.remove path
   in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
+  Fun.protect
+    ~finally:(fun () ->
+      Masc.Graphql_api.invalidate_harness_health_cache ~base_path:dir ();
+      rm_rf dir)
+    (fun () -> f dir)
 
 let sample_hash = String.concat "" (List.init 8 (fun _ -> "0123abcd"))
 
@@ -100,6 +104,7 @@ let test_model_identity_gaps_reach_the_dashboard_without_a_zero_rate () =
     ; gate = Review.Structured_tool; fallback_reason = None
     ; retryable_runtimes = []; model_absent_runtimes = [] } in
   Calibration.record_verdict ~base_path:dir ~task_id:"task-model-gap" ~req ~result ();
+  Masc.Graphql_api.invalidate_harness_health_cache ~base_path:dir ();
   assert_observation ~verdict_count:1 ~runtime_rate:(`Float 1.0)
 
 (* The recent list goes through the store's one decoder: a row the current

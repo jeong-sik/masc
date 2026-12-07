@@ -99,6 +99,12 @@ val invalidate_planning_cache : ?base_path:string -> unit -> unit
     [Server_dashboard_http_core_cache.invalidate_planning_projections] on Goal
     and Task mutations. *)
 
+val invalidate_harness_health_cache : ?base_path:string -> unit -> unit
+(** Drop cached domain harness-health snapshots for [base_path], or for every
+    workspace when omitted. Called from
+    [Server_runtime_bootstrap] via {!Eval_calibration.install_written_observer}
+    when verdict or human-label records are appended. *)
+
 (** {1 Schema SDL & validation} *)
 
 val max_query_depth : int

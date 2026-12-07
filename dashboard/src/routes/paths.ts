@@ -66,6 +66,12 @@ export function musicStudioPath(installationId: string): string {
   return `${entityPath(ROUTE.runtimeAddons, installationId)}/${MUSIC_STUDIO_SEGMENT}`
 }
 
+/** A link to that studio, opened at one project when one is given. */
+export function musicStudioLink(installationId: string, project?: string): string {
+  const path = musicStudioPath(installationId)
+  return project === undefined ? path : `${path}?project=${encodeURIComponent(project)}`
+}
+
 /** The path of one Keeper's tab. */
 export function keeperPath(name: string, tab: KeeperEntityTab): string {
   return `${ROUTE.keepers}/${encodeURIComponent(name)}/${tab}`

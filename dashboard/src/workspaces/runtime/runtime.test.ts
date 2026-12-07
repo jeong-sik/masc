@@ -25,7 +25,9 @@ import {
 } from '../../core'
 import * as observer from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
-import { currentRoute, navigate as goTo } from '../../routes/router'
+import { currentRoute, navigate as goTo, resetRouterForTests } from '../../routes/router'
+import { refreshMusicInstallation } from '../../api/music'
+import { currentSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
@@ -1596,6 +1598,144 @@ describe('workspaces/runtime', () => {
     expect(navigate).toHaveBeenCalledWith('/runtime/addons/studio-a/studio')
   })
 
+  /** Puts back the route signal and the location hash a test found, for a test that moves them. */
+  function keepRoute(): () => void {
+    const hash = window.location.hash
+    const { path, query } = currentRoute.value
+    const search = new URLSearchParams(Object.entries(query)).toString()
+    return () => {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`)
+      resetRouterForTests(search === '' ? path : `${path}?${search}`)
+    }
+  }
+
+  /** A live Music lane worker, `music-worker` unless `worker` says otherwise, that the declaration `holder` holds. */
+  function musicLaneFetch(holder: string, requested: string[], worker: () => string = () => 'music-worker'): typeof fetch {
+    return vi.fn(async (input: RequestInfo | URL) => {
+      const id = worker()
+      const url = String(input)
+      requested.push(url)
+      if (url === '/api/v1/music/capabilities') return jsonResponse({
+        protocol: 1, installed: true, revision: 'a'.repeat(64), lanes: [{ instance_id: id, incarnation: id }],
+        companion_revision: { state: 'matches', revision: 'a'.repeat(64) },
+      })
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: {
+          directory: '/cfg/lane-addons', complete: true, issues: [],
+          declarations: [{ id: holder, source_path: `/cfg/lane-addons/${holder}.toml`, enabled: true, instance_id: id, source_revision: 'src', desired_revision: 'rev', application: { kind: 'applied', instance_id: id } }],
+        },
+        rows: [], coverage: [], instances: [{
+          instance_id: id, incarnation: id, addon_id: 'music-studio', run_id: 'music-studio',
+          title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1, action_schema: null,
+          runtime_presence: 'live', phase: { kind: 'attached' },
+        }],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+  }
+
+  const studioAssetLinks = () =>
+    Array.from(document.head.querySelectorAll('link')).filter((link) => link.href.includes('/api/v1/music/assets/'))
+
+  /** Counts every studio stylesheet the view appends, including ones it removes again. */
+  function watchStudioMounts(): { readonly count: () => number; readonly stop: () => void } {
+    const append = vi.spyOn(document.head, 'append')
+    return {
+      count: () => append.mock.calls.flat().filter(
+        (node) => node instanceof HTMLLinkElement && node.href.includes('/api/v1/music/assets/'),
+      ).length,
+      stop: () => append.mockRestore(),
+    }
+  }
+
+  it('mounts the Music Studio only at the address of the installation that holds the lane', async () => {
+    const requested: string[] = []
+    globalThis.fetch = musicLaneFetch('studio-a', requested)
+    const restore = keepRoute()
+    goTo('/runtime/addons/studio-a/studio')
+    try {
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await vi.waitFor(() => expect(studioAssetLinks()).toHaveLength(1), { timeout: 5000 })
+      expect(container.textContent).not.toContain('다른 Add-on 설치')
+      // The list is read once the lane is known, not also before it.
+      expect(requested.filter((url) => url === '/api/v1/lane-addons')).toHaveLength(1)
+    } finally {
+      render(null, container)
+      restore()
+    }
+    expect(studioAssetLinks()).toHaveLength(0)
+  })
+
+  it('reads the Add-on list again when the lane runs under a new worker', async () => {
+    const requested: string[] = []
+    let worker = 'music-worker'
+    globalThis.fetch = musicLaneFetch('studio-a', requested, () => worker)
+    const restore = keepRoute()
+    goTo('/runtime/addons/studio-a/studio')
+    try {
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await vi.waitFor(() => expect(studioAssetLinks()).toHaveLength(1), { timeout: 5000 })
+      const listReads = () => requested.filter((url) => url === '/api/v1/lane-addons').length
+      const before = listReads()
+      // The list read before the restart is still fresh, and it does not name the new worker.
+      worker = 'music-worker-2'
+      await act(() => refreshMusicInstallation(currentSessionEpoch(), 'manual'))
+      await vi.waitFor(() => expect(listReads()).toBe(before + 1))
+      await vi.waitFor(() => expect(studioAssetLinks()).toHaveLength(1))
+      expect(container.textContent).not.toContain('찾지 못했습니다')
+    } finally {
+      render(null, container)
+      restore()
+    }
+  })
+
+  it('does not mount the Music Studio when the Add-on list cannot be read', async () => {
+    const requested: string[] = []
+    const lane = musicLaneFetch('studio-a', requested)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/lane-addons') {
+        requested.push(String(input))
+        return jsonResponse({ error: 'lane add-ons store is down' }, 500)
+      }
+      return lane(input, init)
+    }) as typeof fetch
+    const restore = keepRoute()
+    const mounts = watchStudioMounts()
+    goTo('/runtime/addons/studio-a/studio')
+    try {
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('Add-on 목록을 읽지 못했습니다'), { timeout: 5000 })
+      expect(mounts.count()).toBe(0)
+    } finally {
+      mounts.stop()
+      render(null, container)
+      restore()
+    }
+  })
+
+  it('says where the Music Studio lives when its address names another installation', async () => {
+    const requested: string[] = []
+    globalThis.fetch = musicLaneFetch('studio-b', requested)
+    const restore = keepRoute()
+    const mounts = watchStudioMounts()
+    goTo('/runtime/addons/studio-a/studio?project=p1')
+    try {
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      const go = () => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === '그 설치의 Music Studio 열기')
+      await vi.waitFor(() => expect(go()).toBeDefined(), { timeout: 5000 })
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('다른 Add-on 설치(studio-b)')
+      // The studio of the lane never mounts under the wrong installation.
+      expect(mounts.count()).toBe(0)
+      await act(() => go()!.click())
+      expect(currentRoute.value.path).toBe('/runtime/addons/studio-b/studio')
+      expect(currentRoute.value.query.project).toBe('p1')
+    } finally {
+      mounts.stop()
+      render(null, container)
+      restore()
+    }
+  })
+
   it('shows the Music Studio at its Add-on address and leads back to that installation', async () => {
     const requested: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -1607,6 +1747,7 @@ describe('workspaces/runtime', () => {
       })
       return jsonResponse({})
     }) as typeof fetch
+    const restore = keepRoute()
     goTo('/runtime/addons/studio-a/studio')
     try {
       render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
@@ -1614,12 +1755,12 @@ describe('workspaces/runtime', () => {
       await vi.waitFor(() => expect(back()).toBeDefined(), { timeout: 5000 })
       expect(container.querySelector('.wk-music')).not.toBeNull()
       expect(container.querySelector('[data-testid="runtime-addons-tab"]')).toBeNull()
-      // The studio fills the Add-on read the top bar's Add-on menu lists.
-      expect(requested).toContain('/api/v1/lane-addons')
+      // The studio fills the Add-on read the top bar's Add-on menu lists, once the lane is known.
+      await vi.waitFor(() => expect(requested).toContain('/api/v1/lane-addons'))
       await act(() => back()!.click())
       expect(currentRoute.value.path).toBe('/runtime/addons/studio-a')
     } finally {
-      goTo('/runtime/quotas')
+      restore()
     }
   })
 

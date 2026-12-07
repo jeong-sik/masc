@@ -3,7 +3,7 @@ import './music-studio.css'
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
-import { ROUTE, entityPath } from '../../routes/paths'
+import { ROUTE, entityPath, musicStudioLink } from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
 import {
   activeMusicCapability,
@@ -25,9 +25,39 @@ import {
   WebAudioSynthOutput,
   type ScoreProfileChoice,
 } from '../../components/common/alphatab-score'
-import { readLaneAddons } from './addon-address'
+import { resourceCache, type Observed } from '../../core/resource-cache'
+import { installationAddressOf, readLaneAddons } from './addon-address'
+import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
 import { studioNotePreview, type NoteTiming } from './music-preview'
+
+/** Where the running Music lane's studio lives, as seen from one address. */
+type Placement =
+  | { readonly kind: 'here' }
+  | { readonly kind: 'checking' }
+  | { readonly kind: 'elsewhere'; readonly address: string }
+  | { readonly kind: 'nowhere' }
+  | { readonly kind: 'unread'; readonly reason: string }
+
+function placementOf(addons: Observed<LaneAddonsPayload>, instanceId: string, installationId: string): Placement {
+  switch (addons.kind) {
+    case 'loading':
+      return { kind: 'checking' }
+    case 'value': {
+      const address = installationAddressOf(addons.data, instanceId)
+      if (address === installationId) return { kind: 'here' }
+      // A stale list can predate the lane's current worker. It is read again
+      // before the address is called wrong.
+      if (addons.stale) return { kind: 'checking' }
+      return address === undefined ? { kind: 'nowhere' } : { kind: 'elsewhere', address }
+    }
+    case 'failed':
+      return { kind: 'unread', reason: `Add-on 목록을 읽지 못했습니다: ${addons.error.message}` }
+    case 'absent':
+    case 'unreported':
+      return { kind: 'unread', reason: addons.reason ?? '서버가 Add-on 목록을 알려 주지 않았습니다.' }
+  }
+}
 
 /**
  * What the studio says when the companion on the server's PATH is not the one
@@ -60,6 +90,11 @@ export function companionNotice(companion: CompanionRevision): string | null {
  * module; this view loads it into the host node and hands it the active Music
  * lane. The view follows the lane's lifecycle itself, so a restarted lane
  * remounts the studio while it is open.
+ *
+ * The studio mounts only at the address of the installation that holds the
+ * running lane. Another address, such as a bookmark kept after the lane moved,
+ * says where the studio is instead, so the Add-on menu never marks one
+ * installation while the studio edits another's lane.
  */
 export function MusicStudio({ installationId }: { installationId: string }) {
   const available = useMusicInstallation(true)
@@ -73,15 +108,24 @@ export function MusicStudio({ installationId }: { installationId: string }) {
   const revision = capability?.revision
   const incarnation = capability?.lane.incarnation
   const instance = capability?.lane.instance_id
-  // The top bar's Add-on menu lists the Add-on read and sends none of its own.
-  // A studio opened straight from its address fills that read, so the menu
-  // shows this installation as on the Add-ons tab.
+  const addons = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+  const placement = instance === undefined ? undefined : placementOf(addons, instance, installationId)
+  const placed = placement?.kind === 'here'
+  const checking = placement?.kind === 'checking'
+  // The Add-on list places the studio, and the top bar's Add-on menu lists
+  // the same read. It is read once the Music lane is known and again whenever
+  // the lane runs under a new worker, which a list read before it does not name.
+  const known = available !== 'loading'
   useEffect(() => {
-    void readLaneAddons('mount')
-  }, [epoch])
+    if (known) void readLaneAddons('manual')
+  }, [epoch, known, instance])
+  // An invalidated list stays stale until someone reads it again.
+  useEffect(() => {
+    if (checking) void readLaneAddons('mount')
+  }, [checking])
   useEffect(() => {
     const node = host.current
-    if (available !== 'active' || !revision || !node) return
+    if (available !== 'active' || !placed || !revision || !node) return
     const abort = new AbortController()
     let cleanup: (() => void) | undefined
     const style = document.createElement('link')
@@ -147,7 +191,7 @@ export function MusicStudio({ installationId }: { installationId: string }) {
       cleanup?.()
       style.remove()
     }
-  }, [available, project, epoch, revision, instance, incarnation])
+  }, [available, placed, project, epoch, revision, instance, incarnation])
   // The companion's studio.css sizes the host through `.wk-music > div:last-child`,
   // so the wrapper keeps that class name wherever the studio is mounted.
   return html`<div class="wk-music rt-music-studio">
@@ -169,6 +213,25 @@ export function MusicStudio({ installationId }: { installationId: string }) {
       </button>
     </p>`}
     ${notice && html`<p role="status" data-testid="music-companion-revision">${notice}</p>`}
+    ${available === 'active' && placement !== undefined && placement.kind !== 'here' && html`
+      ${placement.kind === 'checking'
+        ? html`<p role="status">Music Studio Lane 을 가진 Add-on 설치 확인 중…</p>`
+        : html`<p role="alert">
+            ${placement.kind === 'elsewhere'
+              ? `실행 중인 Music Studio Lane 은 다른 Add-on 설치(${placement.address})에 있습니다.`
+              : placement.kind === 'nowhere'
+                ? '실행 중인 Music Studio Lane 을 가진 Add-on 설치를 찾지 못했습니다. Runtime → Add-ons 에서 확인하세요.'
+                : placement.reason}
+            ${placement.kind === 'elsewhere' && html`
+              <button type="button" class="btn-ghost btn-compact" onClick=${() => navigate(musicStudioLink(placement.address, project))}>
+                그 설치의 Music Studio 열기
+              </button>
+            `}
+            <button type="button" class="btn-ghost btn-compact" onClick=${() => void readLaneAddons('manual')}>
+              다시 확인
+            </button>
+          </p>`}
+    `}
     ${error &&
     html`<p role="alert">
       ${error}

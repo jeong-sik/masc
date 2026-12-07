@@ -1784,6 +1784,13 @@ let verify_runtime_execution ~base_path runtime timeout_s =
   with
   | Error (first, rest) -> Error (first :: rest)
   | Ok () ->
+    (* The challenge is the managed prompt [runtime_verification.challenge]
+       (#57682), and the registry is filled only by a boot. A CLI does not
+       own the runtime prompt directory, so it loads the prompts the way the
+       probes do: this binary's embedded prompts unpacked into a private
+       directory, then the overrides saved under [base_path]. A prompt still
+       missing after that stays an Unavailable invalid_configuration. *)
+    Server_runtime_bootstrap.bootstrap_prompt_registry_from_binary ~base_path;
     Ok (Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
       (* macOS TMPDIR sits under the /var -> /private/var symlink, and an
          Antigravity runtime root must be its own realpath. *)

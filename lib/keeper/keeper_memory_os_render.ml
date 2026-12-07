@@ -221,16 +221,64 @@ let notify_molt_if_recommended ~keeper_id = function
 ;;
 
 (* A Recall sentence kept under config/prompts (the context.memory_os_recall
-   slots of keeper.md). When the fragment cannot be read or rendered, its line
-   carries the key, the reason and the values it was given: the wording can be
-   restored later, a count the keeper never saw cannot, and a dropped line
-   would read as an absent condition. *)
-let fragment key vars =
-  match Prompt_registry.render_prompt_template key vars with
-  | Ok text -> text
-  | Error detail ->
-    Log.Keeper.warn "memory recall fragment %s did not render: %s" key detail;
-    String.concat
-      " "
-      ((key ^ ": " ^ detail) :: List.map (fun (name, value) -> name ^ "=" ^ value) vars)
+   slots of keeper.md), as one reading of the registry found it. The digest
+   hashes the reading and renders from the same one, so its hash and its text
+   never come from two versions of a fragment.
+
+   Whatever stops the registry from answering becomes the reading's error, so
+   a fragment never raises into Recall's own failure branch, which renders
+   fragments too. Cancellation passes through. *)
+type resolved_fragment =
+  { fragment_key : string
+  ; reading : (Prompt_registry.prompt_resolution, string) result
+  }
+
+let resolve_fragment fragment_key =
+  { fragment_key
+  ; reading =
+      (match Prompt_registry.resolve_prompt fragment_key with
+       | resolution -> Ok resolution
+       | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+       | exception exn -> Error (Printexc.to_string exn))
+  }
 ;;
+
+let fragment_identity { reading; _ } =
+  match reading with
+  | Ok resolution -> "template:" ^ resolution.effective
+  | Error detail -> "unreadable:" ^ detail
+;;
+
+(* When the fragment cannot be read or rendered, its line carries the key, the
+   reason and the values it was given: the wording can be restored later, a
+   count the keeper never saw cannot, and a dropped line would read as an
+   absent condition. Nothing is logged here, so a caller may render a line
+   only to measure it. *)
+let resolved_fragment_line ?required_variables { fragment_key; reading } vars =
+  let rendered =
+    Result.bind reading (fun resolution ->
+      Prompt_registry.render_resolved_prompt_template
+        ?required_variables
+        fragment_key
+        resolution
+        vars)
+  in
+  Result.map_error
+    (fun detail ->
+       String.concat
+         " "
+         ((fragment_key ^ ": " ^ detail)
+          :: List.map (fun (name, value) -> name ^ "=" ^ value) vars))
+    rendered
+;;
+
+(* The line that goes to the keeper. One warning per failure line sent. *)
+let render_resolved_fragment ?required_variables resolved vars =
+  match resolved_fragment_line ?required_variables resolved vars with
+  | Ok text -> text
+  | Error failure_line ->
+    Log.Keeper.warn "memory recall fragment did not render: %s" failure_line;
+    failure_line
+;;
+
+let fragment key vars = render_resolved_fragment (resolve_fragment key) vars

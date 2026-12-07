@@ -7,10 +7,13 @@
     [memory_id] for lookup or revision.
 
     The header, the overflow pointer and the empty state are fragments under
-    [config/prompts] (the [context.memory_os_recall] slots of [keeper.md]),
-    read from the prompt registry on every compilation. A fragment that cannot
-    be read or rendered leaves the line {!Keeper_memory_os_render.fragment}
-    describes.
+    [config/prompts] (the [context.memory_os_recall] slots of [keeper.md]).
+    One compilation reads each once; what it read enters [digest_sha256] with
+    the snapshot, so two digests with the same key have the same bytes and a
+    wording change gives a new [digest_sha256]. The header must carry the
+    revision and the hash, and the overflow pointer its count: a fragment that
+    cannot be read, does not render or leaves one of those out leaves the line
+    {!Keeper_memory_os_render.render_resolved_fragment} describes.
 
     Disk reads and writes of the epoch cache file
     ([<keeper_id>.memory-digest.json]) run off the main Eio domain via

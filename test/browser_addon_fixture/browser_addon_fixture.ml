@@ -27,7 +27,7 @@ p=argparse.ArgumentParser()
 p.add_argument("root");p.add_argument("--socket");p.add_argument("--incarnation");p.add_argument("--max-message-bytes")
 p.add_argument("--backend",required=True)
 p.add_argument("--live-ego-command")
-space=p.add_mutually_exclusive_group();space.add_argument("--live-ego-space");space.add_argument("--live-ego-space-id")
+p.add_argument("--live-ego-space")
 a=p.parse_args()
 s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.bind(a.socket);s.listen()
 def control(conn):
@@ -160,7 +160,8 @@ max-context = 400000
 default = "codex.codex"
 [browser.live.ego]
 command = "/bin/false"
-space = 0
+[browser.live.ego.space]
+agent_space_id = 0
 |};
           require (Runtime.init_default ~config_path:path);
           run ~sw ~root ~settle:(fun () -> settled:=true)))))

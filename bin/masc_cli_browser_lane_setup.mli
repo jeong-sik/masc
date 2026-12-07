@@ -1,11 +1,11 @@
 (** [masc browser-lane-setup]: connect this workspace's browser lane to an
-    ego lite task space.
+    ego lite browser.
 
     Without a mode it writes nothing and says which task space runtime.toml
-    names. [--mode ego] writes the [\[browser.live.ego\]] table, so the
-    browser Add-on serves an ego lite task space
+    declares. [--mode ego] writes the [\[browser.live.ego\]] table's [command];
+    the operator declares the Space the browser Add-on serves
     ({!Masc.Browser_lane_ego_setup}). Besides asking [ego-browser] for its
-    versions and for ego lite's list of task spaces, it starts no browser.
+    versions, it starts no browser.
 
     [--mode addon] writes, for each browser source the workspace runs, the
     package this masc carries to [.masc/packages/browser-<source>] and
@@ -35,7 +35,6 @@ val run
   -> modes:mode list
   -> no_addon:bool
   -> ego_command:string option
-  -> ego_space:string option
   -> int
 (** The process exit code: [0] when it printed the state or finished the
     install, [1] when it refused and said why on stderr, and [3] when

@@ -1956,7 +1956,7 @@ let backend ~store ~artifact_store () = match !override with
                     | Browser_lane.Backend.Ego ->
                       let* default=table Browser_configuration.Live_ego in
                       let* target=Browser_ego_installation.target binding in
-                      let ego=Browser_ego_installation.resolve ~default target in
+                      let* ego=Browser_ego_installation.resolve ~default target in
                       Ok (Browser_addon_socket.Ego,Some ego) in
                   Browser_addon_socket.context ~instance_id ~source
                   |> Result.map (fun context -> Some context,live_ego))

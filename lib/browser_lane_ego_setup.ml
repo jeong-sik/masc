@@ -1,16 +1,12 @@
 type request =
   { store : Runtime_table_edit.store
   ; command : string option
-  ; space : string option
   }
 
-let default_space = "masc-keepers"
-
-type key = Command | Space
+type key = Command
 
 let key_name = function
   | Command -> "command"
-  | Space -> "space"
 
 type change =
   | Created
@@ -24,22 +20,12 @@ type error =
   | Ego_not_found
   | Ego_not_executable of string
   | Ego_unusable of { path : string; detail : string }
-  | Ego_unstartable of { path : string; detail : string }
   | Table_refused of string
-  | Space_held_by_operator of { space : Browser_configuration.ego_space; space_id : int }
-  | Existing_space_missing of int
-  | Spaces_unanswered of { path : string; space : Browser_configuration.ego_space; detail : string }
-  | Spaces_unreadable of { path : string; space : Browser_configuration.ego_space; detail : string }
   | Configuration_changed
   | Not_written of string
   | Outcome_unknown of string
 
 let table_path = "browser.live.ego"
-(* How a message names the configured Space: a name quoted, an exact ID as a
-   number, since a quoted number is a name (RFC-browser-live-ego). *)
-let space_label = function
-  | Browser_configuration.Named_space name -> Printf.sprintf "%S" name
-  | Existing_space id -> Printf.sprintf "id %d" id
 
 let error_message = function
   | Configuration_missing path ->
@@ -61,33 +47,9 @@ let error_message = function
       "The ego-browser at %s did not answer --version with ego lite's and Chromium's \
        versions: %s. Finish ego lite's onboarding, or name another with --ego-command."
       path detail
-  | Ego_unstartable { path; detail } ->
-    Printf.sprintf "The ego-browser at %s could not be started: %s. Name another with --ego-command."
-      path detail
   | Table_refused reason ->
     Printf.sprintf "The [%s] table would not load as written, so it was not written: %s." table_path
       reason
-  | Space_held_by_operator { space; space_id } ->
-    Printf.sprintf
-      "The ego task space %s (id %d) belongs to the operator, and masc does not take over a \
-       space the operator made. Name another with --ego-space."
-      (space_label space) space_id
-  | Existing_space_missing space_id ->
-    Printf.sprintf
-      "The configured ego task space id %d was not listed, so it cannot be resumed. \
-       Choose an existing ID in runtime.toml or name a new space with --ego-space."
-      space_id
-  | Spaces_unanswered { path; space; detail } ->
-    Printf.sprintf
-      "The ego-browser at %s did not list ego lite's task spaces, so whether the operator \
-       holds %s is unknown: %s. Open ego lite and run this again."
-      path (space_label space) detail
-  | Spaces_unreadable { path; space; detail } ->
-    Printf.sprintf
-      "The ego-browser at %s answered the task space list in a form masc does not read, so \
-       whether the operator holds %S is unknown: %s. Running this again will not help until \
-       masc and ego lite agree; update the one that is older."
-      path (space_label space) detail
   | Configuration_changed ->
     Printf.sprintf "runtime.toml changed while this ran, so [%s] was not written. Run this again."
       table_path
@@ -105,11 +67,6 @@ let configuration_of_text text =
 let set_key ~(table : Browser_configuration.live_ego) text = function
   | Command ->
     Toml_line_editor.edit_table_scalar text ~path:table_path ~key:"command" ~value:(Some table.command)
-  | Space ->
-    (match table.space with
-     | Browser_configuration.Named_space name ->
-       Toml_line_editor.edit_table_scalar text ~path:table_path ~key:"space" ~value:(Some name)
-     | Existing_space id -> Toml_line_editor.edit_table_int text ~path:table_path ~key:"space" ~value:id)
 
 let edit_text ~table ~set text =
   List.fold_left
@@ -176,55 +133,12 @@ let named path =
     | Browser_runtime_dependencies.Failed { detail; _ } -> Error (Ego_unusable { path; detail })
     | Browser_runtime_dependencies.Started { output; _ } -> versions_of ~path output
 
-(* The worker opens a name or resumes an existing ID, and ego refuses a space
-   the operator owns or an absent ID. Every plan checks the
-   space of the table it leaves, written or kept: a kept table may name a
-   space the operator made after it was written. The spaces are listed by
-   the ego-browser the table names; opening the space instead would make it. *)
-let space_is_free ~(table : Browser_configuration.live_ego) =
-  let unanswered detail = Error (Spaces_unanswered { path = table.command; space = table.space; detail }) in
-  let failed failure = unanswered (Browser_ego_peer.run_failure_message failure) in
-  match
-    Process_eio.run_argv_with_status_split_or_refusal
-      ~timeout_sec:Browser_ego_peer.read_window_s
-      ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-      [ table.command; "nodejs"; "-e"; Browser_ego_peer.task_spaces_script ]
-  with
-  | Error refusal ->
-    Error (Ego_unstartable { path = table.command; detail = Process_eio.spawn_refusal_to_string refusal })
-  | Ok (status, stdout, stderr) ->
-    let output = stdout ^ "\n" ^ stderr in
-    (match status with
-     (* [run_argv_with_status_split_or_refusal] synthesises 124 on its own timeout. *)
-     | Unix.WEXITED 124 -> failed Browser_ego_peer.Timed_out
-     | Unix.WEXITED 0 ->
-       (match Browser_ego_peer.matching_spaces ~space:table.space output with
-        | Error (Browser_ego_peer.Spaces_failed detail) -> unanswered detail
-        | Error (Browser_ego_peer.Spaces_malformed detail) ->
-          Error (Spaces_unreadable { path = table.command; space = table.space; detail })
-        | Ok [] ->
-          (match table.space with
-           | Browser_configuration.Existing_space id -> Error (Existing_space_missing id)
-           | Named_space _ -> Ok ())
-        | Ok (_ :: _ as spaces) ->
-          (match
-             List.find_map
-               (fun (space_id, owner) ->
-                  match owner with
-                  | Browser_ego_peer.Operator_owner -> Some space_id
-                  | Browser_ego_peer.Agent_owner | Browser_ego_peer.Handed_to_operator -> None)
-               spaces
-           with
-           | Some space_id -> Error (Space_held_by_operator { space = table.space; space_id })
-           | None -> Ok ()))
-     | Unix.WEXITED code -> failed (Browser_ego_peer.Exited { code; output })
-     | Unix.WSIGNALED signal | Unix.WSTOPPED signal -> failed (Browser_ego_peer.Signaled signal))
-
-(* A table that is not there is written whole, with the defaults for what was
-   not named. A table that is there keeps its values and changes only what was
-   named and differs from what it holds. The command written is started once
-   to read its versions; a command the table keeps is not started for them.
-   The space the table holds is checked against ego's spaces ([space_is_free]). *)
+(* A table that is not there is written with the command alone: the Space it
+   serves is the operator's to declare, with its Profile, and no name stands
+   in for it. A table that is there keeps its values and changes only
+   what was named and differs from what it holds. The command written is
+   started once to read its versions; a command the table keeps is not started
+   for them. *)
 let decide ~find_ego request = function
   | None ->
     let* command, versions =
@@ -232,21 +146,13 @@ let decide ~find_ego request = function
       | Some path -> let* versions = named path in Ok (path, versions)
       | None -> discovered ~find_ego
     in
-    let space = Browser_configuration.Named_space (Option.value request.space ~default:default_space) in
-    Ok ({ Browser_configuration.command; space }, [ Command; Space ], Created, Some versions)
+    Ok ({ Browser_configuration.command; space = None }, [ Command ], Created, Some versions)
   | Some (current : Browser_configuration.live_ego) ->
     let command = Option.value request.command ~default:current.command in
-    let space = match request.space with None -> current.space | Some name -> Browser_configuration.Named_space name in
-    let set =
-      List.filter_map
-        Fun.id
-        [ (if String.equal command current.command then None else Some Command)
-        ; (if Browser_configuration.equal_ego_space space current.space then None else Some Space)
-        ]
-    in
+    let set = if String.equal command current.command then [] else [ Command ] in
     let* versions = if List.mem Command set then Result.map Option.some (named command) else Ok None in
     let change = match set with [] -> Unchanged | keys -> Updated keys in
-    Ok ({ Browser_configuration.command; space }, set, change, versions)
+    Ok ({ current with Browser_configuration.command }, set, change, versions)
 
 type plan =
   { store : Runtime_table_edit.store
@@ -289,7 +195,6 @@ let plan ~find_ego (request : request) =
     let existing = configuration.Browser_configuration.live_ego in
     let* table, set, change, versions = decide ~find_ego request existing in
     let* () = validated ~path ~existing ~table ~set observation.source_text in
-    let* () = space_is_free ~table in
     Ok
       { store = request.store
       ; revision = Runtime_table_edit.revision_of_observation observation

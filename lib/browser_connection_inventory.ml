@@ -75,7 +75,7 @@ let issue_of_json value =
       let* ()=exact ["kind";"spaceId";"instances"] in
       let* space_id=match List.assoc_opt "spaceId" fields with
         | Some (`Int id) ->
-            Browser_configuration.validate_ego_space (Browser_configuration.Existing_space id) |> Result.map (fun () -> id)
+            Browser_configuration.validate_space_id id |> Result.map (fun () -> id)
         | None|Some _ -> Error "invalid inventory issue Space ID" in
       let* instances=instances () in
       (match instances with _::_ -> Ok (Duplicate_ego_space {space_id;instances})

@@ -146,15 +146,20 @@ ego 만의 읽기는 연결 방식 표의 기능 `accessibility_snapshot` 으로
 ```toml
 [browser.live.ego]
 command = "/절대/경로/ego-browser"
-space = "masc-keepers"
+
+[browser.live.ego.space]
+name = "masc-keepers"
+profile = "Default"
 ```
 
-이미 존재하는 같은 Space를 정확히 재개하려면 `space = 32`처럼 TOML 정수를 쓴다.
-`space = "32"`는 이름이다. 정수 ID가 없거나 SDK가 다른 ID를 답하면 연결을 거절하며,
-이름으로 재시도하거나 대체 Space를 만들지 않는다. 사용자 소유 Space를 claim하거나
-인계된 Space를 take over하지도 않는다. 숫자 ID 연결은 현재 한 설치의 연결 설정이며,
-Goal별 Space 자동 생성·저장·재개 관리와는 구분한다. `--ego-space`는 이름을 설정하고,
-그 옵션을 생략한 setup은 기존 숫자 ID를 그대로 보존한다.
+설치 하나가 Space 하나를 맡는다([RFC-browser-ego-spaces](RFC-browser-ego-spaces.md) §4.2).
+`name`과 `profile`은 그 Profile(`profiles()`의 `id`)에 Space를 만들거나 이어 연다.
+`agent_space_id = 32`는 이미 존재하는 agent Space를 번호로 정확히 재개한다.
+`operator_space_id = 0`은 운영자가 만든 Space이고, 선언이 Keeper의 claim 승인이다.
+번호가 없거나 SDK가 다른 ID를 답하면 연결을 거절하며, 이름으로 재시도하거나
+대체 Space를 만들지 않는다. 운영자가 소유한 Space는 `operator_space_id`로 선언하지 않으면
+열지 않는다. `masc browser-lane-setup --mode ego`는 `command`만 쓰고 Space는 쓰지 않는다.
+Goal별 Space 자동 생성·저장·재개 관리와는 구분한다.
 
 - 경로는 코드에 적지 않는다. 운영자가 적는다.
 - `masc browser-lane-setup --mode ego` 가 이 표를 쓴다. `ego-browser` 를 PATH, 그다음 `~/.local/bin`(ego lite 첫 실행이 링크를 두는 곳)에서 찾고, `--version` 이 ego lite 와 Chromium 버전을 답할 때만 쓴다. 답하지 않는 ego 를 적으면 browser Add-on worker 가 뜨지 못해서다.

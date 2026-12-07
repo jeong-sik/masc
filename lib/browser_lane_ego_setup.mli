@@ -1,6 +1,10 @@
-(** The [\[browser.live.ego\]] table of [runtime.toml]: the ego lite task
-    space the browser Add-on serves as a live connection (RFC-browser-live-ego
-    §7). [masc browser-lane-setup --mode ego] writes it.
+(** The [\[browser.live.ego\]] table of [runtime.toml]: the ego lite browser
+    the browser Add-on serves as live connections (RFC-browser-live-ego §7).
+    [masc browser-lane-setup --mode ego] writes its [command]. The Space is
+    the operator's to declare as the [\[browser.live.ego.space\]] table, with
+    the Profile it lives in (RFC-browser-ego-spaces §4.2): no name is written
+    for it, and an installation that declares none of its own does not start
+    until it is there.
 
     The table belongs to the operator. A table that is there keeps its values;
     a value changes only when the operator names it. An [ego-browser] this
@@ -19,15 +23,9 @@ type request =
         (** An absolute path. Without one, the first [ego-browser] that
             answers [--version]
             ({!Browser_runtime_dependencies.candidates}). *)
-  ; space : string option
-        (** A name when provided. Without one, keep the existing name or
-            numeric ID; a new table uses {!default_space}. *)
   }
 
-(** The task space a new table names. *)
-val default_space : string
-
-type key = Command | Space
+type key = Command
 
 val key_name : key -> string
 
@@ -48,26 +46,10 @@ type error =
       (** It did not answer [--version], or answered without ego lite's and
           Chromium's versions, as an ego lite whose onboarding is not
           finished does. *)
-  | Ego_unstartable of { path : string; detail : string }
-      (** The table's [ego-browser] could not be started to list the spaces,
-          as one that is gone; [detail] is why. *)
   | Table_refused of string
       (** The text with the table would not load, or loads as another table.
           The sentence is the loader's, or says the table is written in a form
           this command cannot edit. *)
-  | Space_held_by_operator of { space : Browser_configuration.ego_space; space_id : int }
-      (** A task space of the name the table would write is the
-          operator's: ego would refuse the worker that opens it by that
-          name, and masc does not take it over. *)
-  | Existing_space_missing of int
-      (** The successful native inventory contains no matching numeric ID.
-          The plan cannot resume it and leaves the configuration unchanged.
-          An absent name can still be created by the SDK. *)
-  | Spaces_unanswered of { path : string; space : Browser_configuration.ego_space; detail : string }
-      (** The ego-browser at [path] did not list ego's task spaces, so
-          whether the operator holds [space] is unknown. *)
-  | Spaces_unreadable of { path : string; space : Browser_configuration.ego_space; detail : string }
-      (** It listed them in a form masc does not read. *)
   | Configuration_changed
       (** [runtime.toml] changed after the plan was made, or, for a plan
           made again, this table changed. The table was not written. *)
@@ -97,14 +79,8 @@ val installed_ego : unit -> Browser_runtime_dependencies.check
 (** Reads [runtime.toml] and decides what the table holds, and refuses what
     can be refused without writing: a [runtime.toml] that does not load, no
     [ego-browser] to name, one that does not name its versions, a table that
-    would not load or would load as another one, a space the table would
-    hold that the operator holds, an existing numeric ID absent from the
-    successful inventory, and a space that cannot be checked.
-    Nothing is written.
-
-    The space the table holds once the plan is applied, written or kept, is
-    looked up in ego's task spaces with the [ego-browser] the table names,
-    which reads the list without opening a space.
+    would not load or would load as another one. Nothing is written. A table
+    it writes declares no Space; the operator adds it.
 
     [find_ego] is asked only when the table is not there and no command is
     named: a table that is there needs none, and asking starts a program. *)

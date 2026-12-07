@@ -1713,11 +1713,12 @@ describe('workspaces/runtime', () => {
     }
   })
 
-  it('does not mount the Music Studio when the Add-on list cannot be read', async () => {
+  it('does not mount the Music Studio when the Add-on list cannot be read, and mounts it once a check reads it', async () => {
     const requested: string[] = []
     const lane = musicLaneFetch('studio-a', requested)
+    let down = true
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/v1/lane-addons') {
+      if (String(input) === '/api/v1/lane-addons' && down) {
         requested.push(String(input))
         return jsonResponse({ error: 'lane add-ons store is down' }, 500)
       }
@@ -1730,6 +1731,10 @@ describe('workspaces/runtime', () => {
       render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
       await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('Add-on 목록을 읽지 못했습니다'), { timeout: 5000 })
       expect(mounts.count()).toBe(0)
+      down = false
+      const check = Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === '다시 확인')
+      await act(() => check!.click())
+      await vi.waitFor(() => expect(studioAssetLinks()).toHaveLength(1))
     } finally {
       mounts.stop()
       render(null, container)
@@ -1758,6 +1763,30 @@ describe('workspaces/runtime', () => {
       await vi.waitFor(() => expect(button('그 설치의 Music Studio 열기')).toBeDefined())
       expect(requested.filter((url) => url === '/api/v1/lane-addons')).toHaveLength(2)
     } finally {
+      render(null, container)
+      restore()
+    }
+  })
+
+  it('does not mount the Music Studio when no installation holds the lane', async () => {
+    const requested: string[] = []
+    const lane = musicLaneFetch('studio-a', requested)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/lane-addons') {
+        requested.push(String(input))
+        return jsonResponse({ configuration: null, rows: [], coverage: [], instances: [] })
+      }
+      return lane(input, init)
+    }) as typeof fetch
+    const restore = keepRoute()
+    const mounts = watchStudioMounts()
+    goTo('/runtime/addons/studio-a/studio')
+    try {
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('Add-on 설치를 찾지 못했습니다'), { timeout: 5000 })
+      expect(mounts.count()).toBe(0)
+    } finally {
+      mounts.stop()
       render(null, container)
       restore()
     }

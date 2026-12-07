@@ -755,11 +755,6 @@ let admitted_document ~base_path =
          }
      | None -> Ok (Some doc))
 
-let judge_file ~base_path =
-  Result.map
-    (fun (_ : Keeper_toml_loader.toml_doc option) -> ())
-    (admitted_document ~base_path)
-
 let load_and_apply_document ~base_path =
   match admitted_document ~base_path with
   | Result.Error failure -> Result.Error failure

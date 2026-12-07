@@ -49,8 +49,7 @@ let test_codec_round_trip_and_errors () =
   in
   List.iter
     (fun record ->
-       let line = Log.record_to_json_line record in
-       match Log.record_of_json_line line with
+       match Result.bind (Log.record_to_json_line record) Log.record_of_json_line with
        | Ok decoded ->
          Alcotest.(check bool)
            "round-trip record equality"
@@ -297,6 +296,69 @@ let test_file_crash_recovery_aborts_incomplete () =
      | Error err -> Alcotest.fail (Log.error_to_string err))
   )
 
+(* A curator claim, a conflict description or an abort reason may span lines.
+   The log keeps them and reads the file back whole. *)
+let test_free_text_line_breaks_read_back () =
+  with_temp_dir "wm-log-free-text" (fun dir ->
+    let path = Filename.concat dir "log.jsonl" in
+    let header : Log.batch_header =
+      { batch_id = "b-claim"
+      ; author = "curator"
+      ; started_at = "2026-12-07T03:00:00Z"
+      ; expected_changes = 1
+      }
+    in
+    let summary = "Created claim c1: first line\nsecond line" in
+    let change =
+      make_change ~seq:1 ~batch_id:"b-claim" ~fact_id:"claim:c1" ~summary
+    in
+    (match
+       Log.append_batch
+         ~path
+         ~header
+         ~changes:[ change ]
+         ~committed_at:"2026-12-07T03:00:01Z"
+     with
+     | Ok 1 -> ()
+     | Ok seq -> Alcotest.fail (Printf.sprintf "expected final_seq 1, got %d" seq)
+     | Error err -> Alcotest.fail (Log.error_to_string err));
+    let aborted : Log.batch_header =
+      { header with batch_id = "b-aborted"; expected_changes = 0 }
+    in
+    (match Log.prepare_batch ~path ~header:aborted with
+     | Ok _ -> ()
+     | Error err -> Alcotest.fail (Log.error_to_string err));
+    (match
+       Log.abort_prepared_batch
+         ~path
+         ~batch_id:"b-aborted"
+         ~aborted_at:"2026-12-07T03:00:02Z"
+         ~reason:"every slot refused\nthe tick asks again"
+     with
+     | Ok () -> ()
+     | Error err -> Alcotest.fail (Log.error_to_string err));
+    match Log.recover_file ~path with
+    | Error err -> Alcotest.fail (Log.error_to_string err)
+    | Ok report ->
+      Alcotest.(check (list string))
+        "the claim summary reads back whole"
+        [ summary ]
+        (List.map (fun (c : Log.change_entry) -> c.summary) report.committed_changes);
+      Alcotest.(check (list string))
+        "the aborted batch reads back"
+        [ "b-aborted" ]
+        report.aborted_batches)
+
+let test_a_record_the_reader_refuses_is_not_written () =
+  with_temp_dir "wm-log-refused" (fun dir ->
+    let path = Filename.concat dir "log.jsonl" in
+    let blank = make_change ~seq:1 ~batch_id:"b1" ~fact_id:"f1" ~summary:"  " in
+    (match Log.append_record ~path (Log.Change blank) with
+     | Error (Log.Invalid_field { field = "summary"; _ }) -> ()
+     | Ok () -> Alcotest.fail "a blank summary was written"
+     | Error err -> Alcotest.fail (Log.error_to_string err));
+    Alcotest.(check bool) "nothing reached the file" false (Sys.file_exists path))
+
 let () =
   Alcotest.run
     "Workspace_memory_log"
@@ -313,5 +375,13 @@ let () =
             "file crash recovery aborts incomplete batches"
             `Quick
             test_file_crash_recovery_aborts_incomplete
+        ; Alcotest.test_case
+            "free text with line breaks reads back"
+            `Quick
+            test_free_text_line_breaks_read_back
+        ; Alcotest.test_case
+            "a record the reader refuses is not written"
+            `Quick
+            test_a_record_the_reader_refuses_is_not_written
         ] )
     ]

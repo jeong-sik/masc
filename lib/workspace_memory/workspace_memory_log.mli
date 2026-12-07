@@ -47,7 +47,11 @@ type recovery_report = {
 val record_to_yojson : log_record -> Yojson.Safe.t
 val record_of_yojson : Yojson.Safe.t -> (log_record, error) result
 
-val record_to_json_line : log_record -> string
+val record_to_json_line : log_record -> (string, error) result
+(** The JSONL line of a record, without its newline, or the error
+    {!record_of_yojson} gives for it. Every append writes its lines through
+    this, so the log holds no line its reader refuses. [summary] and [reason]
+    may hold line breaks; identifiers and timestamps may not. *)
 val record_of_json_line : string -> (log_record, error) result
 
 val recover : log_record list -> recovery_report
@@ -62,7 +66,8 @@ val log_path : base_path:string -> string
 (** Default log path under [<base_path>/.masc/workspace-memory/log.jsonl]. *)
 
 val append_record : path:string -> log_record -> (unit, error) result
-(** Append a single JSONL record line to [path]. *)
+(** Append a single JSONL record line to [path]. A record
+    {!record_of_yojson} refuses is refused before anything is written. *)
 
 val append_batch
   :  path:string

@@ -171,6 +171,11 @@ let decode_prepared fields =
   in
   Ok (Prepared { batch_id; author; started_at; expected_changes })
 
+(* [summary] and [reason] are free text: a claim, a conflict description and
+   an exclusion reason come from a model answer, and an abort reason is an
+   error message. They may hold line breaks; the JSON string escapes them, so
+   the record stays one JSONL line. Identifiers and timestamps stay single
+   lines. *)
 let decode_change fields =
   let* seq = require_int ~min_value:1 "seq" fields in
   let* batch_id =
@@ -180,7 +185,7 @@ let decode_change fields =
     require_nonblank_string ~allow_newline:false "fact_id" fields
   in
   let* summary =
-    require_nonblank_string ~allow_newline:false "summary" fields
+    require_nonblank_string ~allow_newline:true "summary" fields
   in
   let* payload = require_field "payload" fields in
   let* recorded_at =
@@ -206,7 +211,7 @@ let decode_aborted fields =
     require_nonblank_string ~allow_newline:false "aborted_at" fields
   in
   let* reason =
-    require_nonblank_string ~allow_newline:false "reason" fields
+    require_nonblank_string ~allow_newline:true "reason" fields
   in
   Ok (Aborted { batch_id; aborted_at; reason })
 
@@ -222,8 +227,24 @@ let record_of_yojson json =
   | Kind_committed -> decode_committed fields
   | Kind_aborted -> decode_aborted fields
 
+(* The line is written only when [record_of_yojson] reads it back: a line the
+   reader refuses would stop every later [recover_file] of the log. *)
 let record_to_json_line record =
-  Yojson.Safe.to_string (record_to_yojson record)
+  let json = record_to_yojson record in
+  let* (_ : log_record) = record_of_yojson json in
+  Ok (Yojson.Safe.to_string json)
+
+let payload_of_records records =
+  let* rev_lines =
+    List.fold_left
+      (fun acc record ->
+         let* lines = acc in
+         let* line = record_to_json_line record in
+         Ok (line :: lines))
+      (Ok [])
+      records
+  in
+  Ok (String.concat "\n" (List.rev rev_lines) ^ "\n")
 
 let record_of_json_line line =
   let* json =
@@ -448,11 +469,11 @@ let truncate_incomplete_tail_unlocked ~path =
           (fun () -> fsync_fd fd))
 
 let append_record_unlocked ~path record =
+  let* payload = payload_of_records [ record ] in
   io (fun () ->
     Fs_compat.mkdir_p (Filename.dirname path);
     truncate_incomplete_tail_unlocked ~path;
-    let line = record_to_json_line record ^ "\n" in
-    append_durable_unlocked ~path line;
+    append_durable_unlocked ~path payload;
     Ok ())
 
 let append_record ~path record =
@@ -564,12 +585,10 @@ let append_batch
         :: List.map (fun entry -> Change entry) changes
         @ [ Committed { batch_id = header.batch_id; committed_at; final_seq } ]
       in
+      let* payload = payload_of_records records in
       io (fun () ->
         Fs_compat.mkdir_p (Filename.dirname path);
         truncate_incomplete_tail_unlocked ~path;
-        let payload =
-          String.concat "\n" (List.map record_to_json_line records) ^ "\n"
-        in
         append_durable_unlocked ~path payload;
         Ok final_seq))
 
@@ -639,12 +658,10 @@ let commit_prepared_batch ~path ~batch_id ~changes ~committed_at =
         List.map (fun entry -> Change entry) changes
         @ [ Committed { batch_id; committed_at; final_seq } ]
       in
+      let* payload = payload_of_records records in
       io (fun () ->
         Fs_compat.mkdir_p (Filename.dirname path);
         truncate_incomplete_tail_unlocked ~path;
-        let payload =
-          String.concat "\n" (List.map record_to_json_line records) ^ "\n"
-        in
         append_durable_unlocked ~path payload;
         Ok final_seq))
 

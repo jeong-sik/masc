@@ -60,6 +60,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiMcpClientsQuery",
         description="MCP client roster",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.ml",
+        operation_name="TuiHarnessHealthQuery",
+        description="harness health",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

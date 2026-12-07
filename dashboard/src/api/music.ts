@@ -59,21 +59,42 @@ export async function refreshMusicInstallation(epoch: number, reason: FetchReaso
   }), { topics: laneTopics, reason })
 }
 
+// Views that follow the Music lane's lifecycle share one subscription to the
+// observer. Each view retains it while mounted and the last release drops it,
+// so a page with many Music buttons still sends one read per reconnect.
+let lifecycleViews = 0
+let dropLifecycle: (() => void) | null = null
+
+function retainMusicLifecycle(): () => void {
+  lifecycleViews += 1
+  if (dropLifecycle === null) {
+    const refresh = (reason: FetchReason) => { void refreshMusicInstallation(currentSessionEpoch(), reason) }
+    const unsubscribe = subscribeObserverFrames((frame) => {
+      if (extractObserverTopics(frame).some((topic) => laneTopics.includes(topic))) refresh('sse')
+    })
+    const reconnect = subscribeObserverReconnect(() => refresh('manual'))
+    const resync = subscribeObserverResync(() => refresh('manual'))
+    dropLifecycle = () => { unsubscribe(); reconnect(); resync() }
+  }
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    lifecycleViews -= 1
+    if (lifecycleViews === 0 && dropLifecycle !== null) {
+      dropLifecycle()
+      dropLifecycle = null
+    }
+  }
+}
+
 export function useMusicInstallation(observeLifecycle = false): Installation {
   const epoch = sessionEpoch.value
   const local = canAccessAdmin(authSession.value) && isLocalMusicOrigin()
   useEffect(() => {
     if (!local) return
     void refreshMusicInstallation(epoch, 'mount')
-    if (!observeLifecycle) return
-    const refresh = () => { void refreshMusicInstallation(epoch, 'manual') }
-    const unsubscribe = subscribeObserverFrames((frame) => {
-      if (extractObserverTopics(frame).some((topic) => laneTopics.includes(topic)))
-        void refreshMusicInstallation(epoch, 'sse')
-    })
-    const reconnect = subscribeObserverReconnect(refresh)
-    const resync = subscribeObserverResync(refresh)
-    return () => { unsubscribe(); reconnect(); resync() }
+    return observeLifecycle ? retainMusicLifecycle() : undefined
   }, [epoch, local, observeLifecycle])
   const seen = resourceCache.observe<MusicCapability>(capabilityKey).value
   if (!local) return 'unavailable'

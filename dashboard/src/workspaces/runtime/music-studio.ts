@@ -24,6 +24,7 @@ import {
   WebAudioSynthOutput,
   type ScoreProfileChoice,
 } from '../../components/common/alphatab-score'
+import { readLaneAddons } from './addon-address'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
 import { studioNotePreview, type NoteTiming } from './music-preview'
 
@@ -45,6 +46,12 @@ export function MusicStudio({ installationId }: { installationId: string }) {
   const revision = capability?.revision
   const incarnation = capability?.lane.incarnation
   const instance = capability?.lane.instance_id
+  // The top bar's Add-on menu lists the Add-on read and sends none of its own.
+  // A studio opened straight from its address fills that read, so the menu
+  // shows this installation as on the Add-ons tab.
+  useEffect(() => {
+    void readLaneAddons('mount')
+  }, [epoch])
   useEffect(() => {
     const node = host.current
     if (available !== 'active' || !revision || !node) return

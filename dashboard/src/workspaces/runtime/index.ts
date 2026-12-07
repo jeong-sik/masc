@@ -31,7 +31,7 @@ export {
   type WorkspaceViewProps,
 }
 
-function renderRuntimeTab(active: RuntimeSubroute, props: WorkspaceViewProps, epoch: number) {
+function renderRuntimeTab(active: RuntimeSubroute, props: WorkspaceViewProps) {
   switch (active) {
     case 'quotas':
       return html`<${QuotasTab} ...${props} />`
@@ -49,7 +49,7 @@ function renderRuntimeTab(active: RuntimeSubroute, props: WorkspaceViewProps, ep
       return props.entityTab === MUSIC_STUDIO_SEGMENT && props.entityId !== undefined
         ? html`
           <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
-            <${MusicStudio.Component} key=${epoch} installationId=${props.entityId} />
+            <${MusicStudio.Component} installationId=${props.entityId} />
           <//>
         `
         : html`<${AddonsTab} ...${props} />`
@@ -65,7 +65,7 @@ export function RuntimeWorkspace(props: WorkspaceViewProps) {
   }, [active, epoch])
 
   return html`
-    ${renderRuntimeTab(active, props, epoch)}
+    ${renderRuntimeTab(active, props)}
     ${(configEpoch === epoch || active === 'config') && html`
       <div hidden=${active !== 'config'}><${RuntimeConfigTab} /></div>
     `}

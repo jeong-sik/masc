@@ -15,7 +15,7 @@ interface Props {
 }
 
 export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label = 'Music에서 열기' }: Props) {
-  const available = useMusicInstallation()
+  const available = useMusicInstallation(true)
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState('')
   const flight = useRef<AbortController | null>(null)
@@ -34,6 +34,19 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
     setError('')
     try {
       const command = await bindMusicCommands(owner.signal)
+      // The studio opens under the Add-on installation that holds the active
+      // Music lane. The address comes first, so a click that cannot open the
+      // studio imports nothing: every import creates a new project.
+      const lane = activeMusicCapability()?.lane
+      const addons = await readLaneAddons('mount')
+      const address = lane !== undefined && addons.kind === 'value'
+        ? installationAddressOf(addons.data, lane.instance_id)
+        : undefined
+      if (owner.signal.aborted || currentSessionEpoch() !== epoch) return
+      if (address === undefined) {
+        setError('Music Studio Add-on 주소를 찾지 못해 가져오지 않았습니다. Runtime → Add-ons 에서 Music Studio 를 확인하세요.')
+        return
+      }
       const source = await bytes(owner.signal)
       const clean = name.replace(/[\\/\u0000-\u001f]/g, '_').trim() || 'Score'
       const file =
@@ -47,18 +60,7 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
         name: file,
         data: musicBytesToBase64(source),
       })
-      // The studio opens under the Add-on installation that holds the active
-      // Music lane, so the address comes from the Add-on list.
-      const lane = activeMusicCapability()?.lane
-      const addons = await readLaneAddons('mount')
-      const address = lane !== undefined && addons.kind === 'value'
-        ? installationAddressOf(addons.data, lane.instance_id)
-        : undefined
       if (owner.signal.aborted || currentSessionEpoch() !== epoch) return
-      if (address === undefined) {
-        setError('프로젝트는 가져왔지만 Music Studio Add-on 주소를 찾지 못했습니다. Runtime → Add-ons 에서 여세요.')
-        return
-      }
       navigate(`${musicStudioPath(address)}?project=` + encodeURIComponent(result.id))
     } catch (e) {
       if (!owner.signal.aborted) setError(e instanceof Error ? e.message : String(e))

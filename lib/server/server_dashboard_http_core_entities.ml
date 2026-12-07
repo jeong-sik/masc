@@ -1,6 +1,6 @@
 let dashboard_shell_status_json (config : Workspace.config) : Yojson.Safe.t =
   let workspace_state = Workspace.read_state config in
-  let tempo = Tempo.get_tempo config in
+  let tempo = Tempo.get_tempo () in
   let build = Build_identity.current () in
   `Assoc
     [ "base_path", `String config.base_path

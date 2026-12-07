@@ -4,4 +4,4 @@
 
 type tempo_state = { current_interval_s : float }
 
-val get_tempo : Workspace_utils.config -> tempo_state
+val get_tempo : unit -> tempo_state

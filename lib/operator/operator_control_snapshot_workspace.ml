@@ -74,7 +74,7 @@ let workspace_observation config =
       ]; next_deadline_unix = None; completeness = Complete}
   else (
     let state = Workspace.read_state config in
-    let tempo = Tempo.get_tempo config in
+    let tempo = Tempo.get_tempo () in
     let backlog_observation = Workspace.read_backlog_observation_with_source_r config in
     let task_count, task_count_available, task_count_authoritative, task_count_error =
       match backlog_observation with

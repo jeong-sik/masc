@@ -479,7 +479,7 @@ let add_routes router =
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/status" (fun state request reqd ->
          let config = Mcp_server.workspace_config state in
          let workspace_state = Workspace.read_state config in
-         let tempo = Tempo.get_tempo config in
+         let tempo = Tempo.get_tempo () in
          let prepared =
            status_http_prepared ~project:workspace_state.project
              ~tempo_interval_s:tempo.current_interval_s

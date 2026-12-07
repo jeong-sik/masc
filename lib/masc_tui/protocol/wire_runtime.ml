@@ -2471,11 +2471,6 @@ let decode_fusion_run json =
       summary;
     }
 
-let decode_fusion_runs json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "runs" in
-  decode_list "runs" decode_fusion_run items
-
 let encode_fusion_launch req =
   `Assoc
     ([

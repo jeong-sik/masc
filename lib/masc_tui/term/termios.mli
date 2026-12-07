@@ -11,7 +11,6 @@ type reclaimed_key =
 val key_char : Unix.file_descr -> reclaimed_key -> int
 (** Current character in [0..255], or [-1] if [fd] is not a TTY or platform lacks the slot. *)
 
-val set_key_char : Unix.file_descr -> reclaimed_key -> int -> bool
 val disable_key : Unix.file_descr -> reclaimed_key -> bool
 
 type snapshot

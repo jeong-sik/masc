@@ -3,7 +3,6 @@ open Masc_tui_protocol
 
 let voice_config_path = "/api/v1/voice/config"
 let voice_transcribe_path = "/api/v1/voice/transcribe"
-let voice_probe_stt_path = "/api/v1/voice/probe/stt"
 
 type phase =
   | Voice_idle

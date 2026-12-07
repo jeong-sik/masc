@@ -54,13 +54,6 @@ type command_id =
   | Cmd_restart
   | Cmd_quit
 
-type category =
-  | Slash_navigation
-  | Slash_pickers
-  | Slash_interaction
-  | Slash_display
-  | Slash_session
-
 type tools_mode =
   | Tools_compact
   | Tools_results
@@ -252,14 +245,12 @@ type spec = {
   name : string;        (** Canonical slash token including leading ['/'], e.g. ["/pulse"]. *)
   arg_hint : Say.t option;
   description : Say.t;
-  category : category;
 }
 
 val all : spec list
-(** All 36 canonical slash command specifications in display order. *)
+(** All 45 canonical slash command specifications in display order. *)
 
 val equal_command_id : command_id -> command_id -> bool
-val equal_category : category -> category -> bool
 val equal_tools_mode : tools_mode -> tools_mode -> bool
 val equal_keeper_ctl_action : keeper_ctl_action -> keeper_ctl_action -> bool
 val equal_gate_action : gate_action -> gate_action -> bool

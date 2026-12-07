@@ -53,7 +53,6 @@ val is_attachment_store_path : string -> bool
     ([/rendition], [/pages/<n>], [/rendition.pdf], [/text]). Returns [false]
     for [/api/v1/media/<token>] flat blob paths and external URLs. *)
 val attachment_path : string -> string
-val attachment_meta_path : string -> string
 
 val canonical_attachment_base_path : string -> string
 (** Normalize either a raw attachment ID ([att_...]) or a canonical attachment
@@ -116,20 +115,13 @@ type document_format =
 
 val equal_document_format : document_format -> document_format -> bool
 
-val document_format_of_mime : string -> document_format option
-(** Resolve a normalized MIME type to its closed 9-format {!document_format},
-    or [None] for non-document MIME types. *)
-
 val is_document_mime : string -> bool
-(** [true] iff {!document_format_of_mime} recognizes the MIME type as one of
+(** [true] iff [document_format_of_mime] recognizes the MIME type as one of
     the 9 supported workspace document formats. *)
 
 val format_token_of_document_format : document_format -> string
 (** Canonical lowercase wire format token ([pdf], [hwp], [hwpx], [doc], [docx],
     [xls], [xlsx], [ppt], [pptx]) matching server [Document_renderer]. *)
-
-val document_format_of_token : string -> document_format option
-(** Inverse of {!format_token_of_document_format}; unknown tokens return [None]. *)
 
 val document_format_badge : string -> string
 (** Uppercase badge for a document MIME type (e.g. ["PDF"], ["DOCX"], ["HWPX"]),
@@ -278,11 +270,6 @@ type rendition_outcome =
 
 val equal_rendition_outcome : rendition_outcome -> rendition_outcome -> bool
 
-val decode_rendition_outcome : Yojson.Safe.t -> (rendition_outcome, string) result
-(** Strictly decode a server [Document_renderer.outcome_to_json] object. Rejects
-    unknown status/format/kind tags, non-positive page counts, and empty page
-    lists without silent defaults. *)
-
 val decode_rendition_response : Yojson.Safe.t -> (rendition_outcome, string) result
 (** Decode [GET /api/v1/attachments/<id>/rendition] [{ "ok": true, "data": <outcome> }]
-    or a bare outcome JSON object via {!decode_rendition_outcome}. *)
+    or a bare outcome JSON object via [decode_rendition_outcome]. *)

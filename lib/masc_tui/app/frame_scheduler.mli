@@ -20,8 +20,6 @@ val frame_interval_30fps_ns : int64
 val backpressure_retry_ns : int64
 (** [8_000_000L] ns (8 ms) retry delay when stdout output is backed up. *)
 
-val interval_ns : pace -> int64
-
 type decision =
   | Render_now
   | Skip_backpressure of { retry_at_ns : int64 }
@@ -67,7 +65,6 @@ val set_extra_deadline : int64 option -> t -> t
     [Next_deadline_ns None]. *)
 
 val is_dirty : t -> bool
-val current_pace : t -> pace
 
 val decide : ?input_ready:(unit -> bool) -> now_ns:int64 -> output_behind:bool -> t -> decision
 (** Pure scheduling decision at monotonic timestamp [now_ns] given whether the

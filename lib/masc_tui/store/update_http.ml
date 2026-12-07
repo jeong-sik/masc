@@ -4173,21 +4173,6 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with exact_lane_runs = settle_failed_read x.exact_lane_runs })))
         ~source:(Health.Source_runtime "exact") ~ko:"교차 검증 레인 조회"
         ~en:"Exact lanes fetch" err
-  | Msg.Reply_fusion_runs (Ok runs) ->
-      ( {
-          m with
-          runtime =
-            Runtime_store.apply_fusion_runs ~observed_at:now runs m.runtime;
-        }
-      , [] )
-  | Msg.Reply_fusion_runs (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               { x with fusion_runs = settle_failed_read x.fusion_runs })))
-        ~source:(Health.Source_runtime "fusion") ~ko:"퓨전 실행 조회"
-        ~en:"Fusion runs fetch" err
   | Msg.Reply_fusion_launch (Ok ()) ->
       let runtime = Runtime_store.clear_fusion_draft m.runtime in
       let next =

@@ -53,7 +53,6 @@ val turn_target_for_selected : t -> turn_target
     even while history is displayed. *)
 
 val turn_retry_draft : keeper_id:string -> t -> string option
-val selected_conversation_summary : t -> Wire_personal_keepers.conversation_summary option
 val delete_target_conversation_id : t -> string option
 val fallback_history_conversation_id : t -> string option
 (** When the selected keeper's conversation snapshot has no active conversation

@@ -95,7 +95,6 @@ let mark_observation t =
 
 let set_extra_deadline extra_deadline_ns t = { t with extra_deadline_ns }
 let is_dirty t = t.dirty
-let current_pace t = t.pace
 
 let add_saturating a b =
   let sum = Int64.add a b in

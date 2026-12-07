@@ -22,6 +22,10 @@ import {
   mapRelayGoalStoreUnavailable,
   relayGoalStoreUnavailableError,
 } from '../workspaces/work/planning-relay'
+import {
+  mapRelayCacheStats,
+  mapRelayMcpClientsSnapshot,
+} from '../workspaces/runtime/runtime-relay'
 import testAwaitingGoalFragment, {
   type ShellAwaitingGoal_goal$key,
 } from '../__generated__/ShellAwaitingGoal_goal.graphql'
@@ -61,6 +65,10 @@ describe('Relay schema, artifacts, and transport contract', () => {
     expect(schema.getType('VerificationRunsSnapshot')).toBeDefined()
     expect(schema.getType('GoalVerificationRunsSnapshot')).toBeDefined()
     expect(schema.getType('RuntimeObservablesSnapshot')).toBeDefined()
+    expect(schema.getType('McpClientsSnapshot')).toBeDefined()
+    expect(schema.getType('McpClient')).toBeDefined()
+    expect(schema.getType('DashboardCacheStats')).toBeDefined()
+    expect(schema.getType('DashboardCacheEntry')).toBeDefined()
     expect(schema.getType('Node')).toBeDefined()
 
     const bin = resolve(dashboardRoot, 'node_modules/.bin/relay-compiler')
@@ -441,5 +449,93 @@ describe('Relay schema, artifacts, and transport contract', () => {
         .filter((url) => !allowedPrefixes.some((prefix) => url.startsWith(prefix))),
     ).toEqual([])
     view.unmount()
+  })
+
+  it('maps Relay Runtime mcpClients & cacheStats snapshots and fails closed on unknown enums/unions', () => {
+    const clients = mapRelayMcpClientsSnapshot({
+      generatedAt: '2026-12-07T11:00:00Z',
+      readFailures: ['registry-err'],
+      clients: [
+        {
+          id: 'TWNwQ2xpZW50OmFscGhh',
+          name: 'alpha',
+          agentType: 'mcp',
+          keeperName: null,
+          keeperId: null,
+          status: 'LISTENING',
+          source: 'WORKSPACE_STATE',
+          currentTask: null,
+          sessionBoundAt: null,
+          lastSeen: null,
+          capabilities: ['read'],
+        },
+      ],
+    })
+    expect(clients.readFailures).toEqual(['registry-err'])
+    expect(clients.clients[0]).toMatchObject({ name: 'alpha', status: 'listening', last_seen: null })
+
+    expect(() =>
+      mapRelayMcpClientsSnapshot({
+        generatedAt: '2026-12-07T11:00:00Z',
+        readFailures: [],
+        clients: [
+          {
+            id: 'x',
+            name: 'bad',
+            agentType: 'mcp',
+            keeperName: null,
+            keeperId: null,
+            status: 'BOGUS',
+            source: 'AGENT_RECORD',
+            currentTask: null,
+            sessionBoundAt: null,
+            lastSeen: null,
+            capabilities: [],
+          },
+        ],
+      }),
+    ).toThrow(/AgentStatus/)
+
+    const cache = mapRelayCacheStats({
+      entries: 2,
+      fresh: 1,
+      stale: 0,
+      expired: 0,
+      computing: 1,
+      maxEntries: 64,
+      hitsTotal: 3,
+      missesTotal: 1,
+      hitRatio: 0.75,
+      timeoutCircuitOpen: 0,
+      timeoutCircuitTracked: 2,
+      entriesTruncatedTo: 50,
+      entryDetails: [
+        { __typename: 'DashboardCacheReadyEntry', key: 'k1', state: 'FRESH', ttlRemainingMs: 1000, staleRemainingMs: 5000 },
+        { __typename: 'DashboardCacheComputingEntry', key: 'k2', computingForMs: 250, hasStaleFallback: false },
+      ],
+    })
+    expect(cache.ready_fresh).toBe(1)
+    expect(cache.entry_details).toEqual([
+      { key: 'k1', kind: 'fresh', ttl_remaining_ms: 1000, stale_remaining_ms: 5000 },
+      { key: 'k2', kind: 'computing', computing_for_ms: 250, has_stale_fallback: false },
+    ])
+
+    expect(() =>
+      mapRelayCacheStats({
+        entries: 1,
+        fresh: 0,
+        stale: 0,
+        expired: 0,
+        computing: 0,
+        maxEntries: 64,
+        hitsTotal: 0,
+        missesTotal: 0,
+        hitRatio: 0,
+        timeoutCircuitOpen: 0,
+        timeoutCircuitTracked: 0,
+        entriesTruncatedTo: 50,
+        entryDetails: [{ __typename: 'FutureEntryVariant' }],
+      }),
+    ).toThrow(/DashboardCacheEntry/)
   })
 })

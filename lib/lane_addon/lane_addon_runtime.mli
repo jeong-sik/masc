@@ -366,15 +366,21 @@ val open_ego_space : replacing:string option -> config:Workspace.config -> acces
     first one's installation and waits for the same start. The lock is released
     before that wait, and before the wait for an installation that is being
     replaced to be cleaned up; the name is then looked for again.
-    - An installation that declares the name in the same Profile and serves or
-      comes up is returned with [attached = false].
+    - An installation that declares the name in the same Profile and serves,
+      comes up, or observes again after a failure a command reported is
+      returned with [attached = false] once it serves. It is never replaced
+      while its worker may serve: the caller that asks may not be the one
+      that uses it.
     - One that declares it in another Profile is refused: a Space stays in the
       Profile it was made in.
-    - One that is failed or being detached is replaced when a caller opened
+    - One that ended or is being detached is replaced when a caller opened
       it, and refused when the operator attached it. Asking for the Space is
-      how a caller replaces its failed installation, as the configuration
-      pass replaces a failed declaration; one whose worker lives and that
-      was about to recover is replaced all the same.
+      how a caller replaces its ended installation, as the configuration
+      pass replaces a failed declaration.
+
+    A name is not one caller's. Whoever reads the installation and asks for
+    its name is answered its connection: the runtime records that a caller
+    opened an installation, not which one.
     - One this caller does not read is refused. That the name is taken is
       what ego's own Space list says to every caller.
     - [replacing] names an installation the host found serving no connection:
@@ -402,7 +408,8 @@ val open_ego_space : replacing:string option -> config:Workspace.config -> acces
     the Space is opened again by its name. *)
 
 val await_ego_installations_settled : config:Workspace.config -> unit
-(** Returns once no ego installation is coming up or being detached. Until
+(** Returns once no ego installation is coming up, observing again after a
+    failure, or being detached. Until
     then a reading of the browser services cannot tell who controls which
     Space. An installation a caller opened that ended is detached here when
     its own watcher has not done so yet. An installation that is failed and

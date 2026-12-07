@@ -1783,10 +1783,15 @@ let run ~sw ~read_browser_document backend m e =
                         let* () = commit_output m e ~sources output in
                         e.last_committed_sources <- fingerprint;
                         Ok ()) in
-                    match result with Ok () -> () | Error message ->
+                    (match result with Ok () -> () | Error message ->
                       failed m e (Lifecycle.Worker_failed message);
-                      e.observation_failed <- true;
-                      Eio.Condition.broadcast e.changed);
+                      e.observation_failed <- true);
+                    (* A caller that waits on this installation reads it
+                       now: a failure a command reported is left behind, or
+                       this observation failed and nothing follows it. The
+                       failure may have landed while an observation ran, so
+                       every observation says it ended. *)
+                    Eio.Condition.broadcast e.changed);
                   loop ()))
             in loop ());
     with
@@ -4013,7 +4018,8 @@ let is_ego (e : entry) = match e.package.worker_service with
    failed, a worker that ended, a run loop that ended, an entry told to stop
    and an observation of the run loop's own that failed are followed by
    nothing: the entry serves again only when someone replaces it or asks it
-   to observe. *)
+   to observe. [e.changed] is signalled when the first kind observes again,
+   and when either kind ends. *)
 type standing =
   | Serving of owned_connection
   | Coming_up
@@ -4051,7 +4057,11 @@ let not_removed (e : entry) ~doing detail =
 (* Detaches an installation a caller opened and waits for its cleanup, or
    waits for a detach someone else began. [ended_only] leaves alone one that
    serves or may serve again. A failure is logged here; the error is what
-   any caller may read. *)
+   any caller may read.
+   An entry another path is already stopping ([Stopping], a cleanup that
+   runs) is detached here once more. That is harmless: [retire_admission]
+   only sets a flag again, [stop_entry] does nothing while a cleanup runs,
+   and a stop that runs twice announces its release once. *)
 let retire ~sw m (e : entry) ~ended_only =
   let detach () = match detach_entry ~sw m e with
     | Ok (_ : Yojson.Safe.t) -> Ok true
@@ -4215,11 +4225,14 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
              else refused (Printf.sprintf
                "ego Space %S is declared by an installation the operator attached, and it lists no connection for it; take_over with lane=live asks its worker to open the Space again"
                name)
-         | Serving _ | Coming_up -> Ok (Placed (e, false))
-         (* Asking for the Space again is how a failed installation of it is
+         (* One whose worker lives and that observes again after a failure is
+            waited for like one that comes up. It is never replaced: whoever
+            asks for the name may be another caller than the one that uses
+            it. *)
+         | Serving _ | Coming_up | Recovering _ -> Ok (Placed (e, false))
+         (* Asking for the Space again is how an ended installation of it is
             replaced, as the configuration pass replaces a failed
-            declaration. One that was about to recover is replaced too. *)
-         | Recovering reason -> if e.caller_opened then stop e ~was_live:true else operators e reason
+            declaration. *)
          | Ended reason -> if e.caller_opened then stop e ~was_live:false else operators e reason
          | Leaving ->
              if e.caller_opened then Ok (After { old = e; was_live = false })
@@ -4249,12 +4262,12 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
   | Error error -> Error error
   | Ok ((e : entry), attached) ->
   let rec answer () = match standing e with
-    | Coming_up -> Eio.Condition.await_no_mutex e.changed; answer ()
+    | Coming_up | Recovering _ -> Eio.Condition.await_no_mutex e.changed; answer ()
     | Serving connection ->
         (match browser_service_of e connection with
          | Some ego_service -> Ok { ego_service; attached }
          | None -> Error (Ego_space_start_failed "the installation opened for the ego Space is not a browser service"))
-    | Recovering _ | Ended _ | Leaving | Removed ->
+    | Ended _ | Leaving | Removed ->
         (* The watcher, or another caller's reading, may have begun the
            detach already. The failure is read before that detach is done. *)
         let cause = if has_failed e then "its installation failed"
@@ -4282,7 +4295,8 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
           retire ~sw m e ~ended_only:false));
       raise exn)
 
-(* Returns once no ego installation is coming up or being detached. An
+(* Returns once no ego installation is coming up, observing again after a
+   failure, or being detached. An
    installation a caller opened that ended is detached by its watcher; that
    is done here as well, so a reading does not find it between its end and
    its detach. One whose detach failed is not tried twice. *)
@@ -4296,9 +4310,9 @@ let await_ego_installations_settled ~config =
       | Some m ->
           let rec settle ~unretired =
             let unsettled (e : entry) = if not (is_ego e) then None else match standing e with
-              | Coming_up | Leaving -> Some (Awaited e)
+              | Coming_up | Recovering _ | Leaving -> Some (Awaited e)
               | Ended _ when e.caller_opened && not (List.mem e.instance_id unretired) -> Some (Retired_here e)
-              | Serving _ | Recovering _ | Ended _ | Removed -> None in
+              | Serving _ | Ended _ | Removed -> None in
             match List.find_map unsettled (entries m) with
             | None -> ()
             | Some (Awaited e) -> Eio.Condition.await_no_mutex e.changed; settle ~unretired

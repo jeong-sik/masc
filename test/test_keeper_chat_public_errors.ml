@@ -241,6 +241,10 @@ let test_autonomous_failure_redacts_log_with_captured_snapshot () =
     (List.exists (fun (row : L.journaled_event) -> match row.event with
       | E.Event_error {message} -> String.equal message E.public_error_message
       | _ -> false) persisted);
+  check bool "a turn that failed with no stream open records no stream error" false
+    (List.exists (fun (row : L.journaled_event) -> match row.event with
+      | E.Agent_core_stream_protocol_error _ -> true
+      | _ -> false) persisted);
   List.iter (fun row -> assert_private_absent
     (Yojson.Safe.to_string (L.journaled_event_to_json row))) persisted;
   check bool "finished autonomous identity released" true

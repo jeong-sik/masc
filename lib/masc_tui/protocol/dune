@@ -52,3 +52,15 @@
  (deps mcp_clients_graphql.atd)
  (action
   (run atdgen -j %{deps})))
+
+(rule
+ (targets harness_health_graphql_t.ml harness_health_graphql_t.mli)
+ (deps harness_health_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets harness_health_graphql_j.ml harness_health_graphql_j.mli)
+ (deps harness_health_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

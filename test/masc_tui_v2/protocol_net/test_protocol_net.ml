@@ -7538,18 +7538,26 @@ let test_wave3_live_wire_codecs () =
          (parse_json
             (Printf.sprintf
                {|{
-                 "generated_at": 1795254000.0,
-                 "scope_note": "last 7d",
-                 "overview": { "evaluator_status": "healthy", "fallback_ratio": 0.05, "last_signal_at": 1795253900.0 },
-                 "calibration": { "total_verdicts": 20, "approve_count": 16, "reject_count": 4, "labeled_count": 10, "false_positive_count": 1, "false_negative_count": 0, "agreement_rate": 0.90, "fallback_count": 1, "distinct_runtime_count": 2, "verdicts_with_generator_runtime": 18, "distinct_runtime_rate": 0.85, "recent_fallback_reasons": ["timeout"], "unreadable_record_count": 0 },
-                 "recent_verdicts": [
-                   { "timestamp": 1795253900.0, "task_id": "task-1", "task_title": "Ship Wave 3", "agent_name": "alpha", "gate": "completion", "verdict": "approve", "evaluator_runtime": "opus", "notes_hash": %S }
-                 ],
-                 "recent_verdicts_unreadable_count": 0
+                 "data": {
+                   "harnessHealth": {
+                     "generatedAt": 1795254000.0,
+                     "scopeNote": "last 7d",
+                     "overview": { "evaluatorStatus": "HEALTHY", "fallbackRatio": 0.05, "lastSignalAt": 1795253900.0 },
+                     "calibration": { "totalVerdicts": 20, "approveCount": 16, "rejectCount": 4, "labeledCount": 10, "falsePositiveCount": 1, "falseNegativeCount": 0, "agreementRate": 0.90, "fallbackCount": 1, "distinctRuntimeCount": 2, "verdictsWithGeneratorRuntime": 18, "distinctRuntimeRate": 0.85, "recentFallbackReasons": ["timeout"], "unreadableRecordCount": 0 },
+                     "recentVerdicts": [
+                       { "timestamp": 1795253900.0, "taskId": "task-1", "taskTitle": "Ship Wave 3", "agentName": "alpha", "gate": "STRUCTURED_TOOL", "decision": "APPROVE", "reason": "", "evaluatorRuntime": "opus", "fallbackReason": null, "notesHash": %S }
+                     ],
+                     "recentVerdictsUnreadableCount": 0
+                   }
+                 }
                }|}
                valid_hash)))
   in
   Alcotest.(check string) "harness evaluator_status" "healthy" hh.evaluator_status;
+  Alcotest.(check string) "harness gate" "structured_tool"
+    (List.hd hh.recent_verdicts).gate;
+  Alcotest.(check string) "harness verdict" "approve"
+    (List.hd hh.recent_verdicts).verdict;
   Alcotest.(check string) "harness notes_hash exact" valid_hash
     (List.hd hh.recent_verdicts).notes_hash;
   let vev =

@@ -2357,7 +2357,7 @@ let decode_candle_ledger json =
 
 (* --- Wave 3: Harness Health & Verification Evidence / Summary / Specs / TLC --- *)
 
-let harness_health_path = "/api/v1/dashboard/harness-health"
+let harness_health_path = Harness_health_graphql_query.get_path
 
 let verification_evidence_path ~task_id ~verification_id =
   Printf.sprintf "/api/v1/verification/evidence?task_id=%s&verification_id=%s"
@@ -2422,11 +2422,6 @@ let is_valid_notes_hash s =
 let int_or_0 json key =
   match optional_int_field json key with Ok (Some n) -> n | Ok None | Error _ -> 0
 
-let float_or_0 json key =
-  match optional_finite_float json key with
-  | Ok (Some f) -> f
-  | Ok None | Error _ -> 0.0
-
 type harness_verdict_kind =
   | Verdict_approve
   | Verdict_reject
@@ -2438,103 +2433,127 @@ let classify_harness_verdict v =
   | "reject" | "rejected" -> Verdict_reject
   | other -> Verdict_other other
 
-let decode_harness_verdict_row json =
-  let timestamp = float_or_0 json "timestamp" in
-  let* task_id = required_nonblank_string json "task_id" in
-  let task_title =
-    match optional_string_field json "task_title" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> task_id
-  in
-  let agent_name =
-    match optional_string_field json "agent_name" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let gate =
-    match optional_string_field json "gate" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let* verdict = required_nonblank_string json "verdict" in
-  let evaluator_runtime =
-    match optional_string_field json "evaluator_runtime" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let* fallback_reason = optional_nonblank_string json "fallback_reason" in
-  let notes_hash =
-    match optional_string_field json "notes_hash" with
-    | Ok (Some s) -> String.trim s
-    | Ok None | Error _ -> ""
-  in
-  Ok
-    {
-      timestamp;
-      task_id;
-      task_title;
-      agent_name;
-      gate;
-      verdict;
-      evaluator_runtime;
-      fallback_reason;
-      notes_hash;
-    }
+let harness_rail_status_to_string = function
+  | Harness_health_graphql_t.HEALTHY -> "healthy"
+  | Harness_health_graphql_t.WARNING -> "warning"
+  | Harness_health_graphql_t.STALE -> "stale"
+  | Harness_health_graphql_t.IDLE -> "idle"
+
+let harness_evaluation_gate_to_string = function
+  | Harness_health_graphql_t.STRUCTURED_TOOL -> "structured_tool"
+  | Harness_health_graphql_t.INVALID_VERDICT -> "invalid_verdict"
+  | Harness_health_graphql_t.EVALUATOR_UNAVAILABLE -> "evaluator_unavailable"
+
+let harness_verdict_to_string decision reason =
+  match decision, reason with
+  | Harness_health_graphql_t.APPROVE, "" -> "approve"
+  | Harness_health_graphql_t.APPROVE, r -> "approve:" ^ r
+  | Harness_health_graphql_t.REJECT, "" -> "reject"
+  | Harness_health_graphql_t.REJECT, r -> "reject:" ^ r
+
+let require_finite_float label f =
+  if Float.is_finite f then Ok f
+  else Error (Printf.sprintf "harnessHealth.%s must be finite" label)
+
+let require_optional_finite_float label = function
+  | None -> Ok None
+  | Some f ->
+      if Float.is_finite f then Ok (Some f)
+      else Error (Printf.sprintf "harnessHealth.%s must be finite" label)
+
+let decode_harness_verdict_row_graphql
+    (row : Harness_health_graphql_t.harness_verdict_row) :
+    (harness_verdict_row, string) result =
+  let* timestamp = require_finite_float "recentVerdicts[].timestamp" row.timestamp in
+  let task_id = String.trim row.task_id in
+  if String.equal task_id "" then
+    Error "harnessHealth.recentVerdicts[].taskId must not be blank"
+  else
+    let fallback_reason =
+      match row.fallback_reason with
+      | None -> None
+      | Some s ->
+          let trimmed = String.trim s in
+          if String.equal trimmed "" then None else Some trimmed
+    in
+    Ok
+      {
+        timestamp;
+        task_id;
+        task_title = row.task_title;
+        agent_name = row.agent_name;
+        gate = harness_evaluation_gate_to_string row.gate;
+        verdict = harness_verdict_to_string row.decision row.reason;
+        evaluator_runtime = row.evaluator_runtime;
+        fallback_reason;
+        notes_hash = String.trim row.notes_hash;
+      }
 
 let decode_harness_health json =
-  let* _, body = unwrap_v2_or_raw json in
-  let generated_at = float_or_0 body "generated_at" in
-  let scope_note =
-    match optional_string_field body "scope_note" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Harness_health_graphql_t.query_root) =
+    try
+      Ok
+        (Harness_health_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("harnessHealth GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("harnessHealth GraphQL JSON error: " ^ msg)
   in
-  let* overview = required_object_field body "overview" in
-  let* evaluator_status = required_nonblank_string overview "evaluator_status" in
-  let fallback_ratio = float_or_0 overview "fallback_ratio" in
-  let* last_signal_at = optional_finite_float overview "last_signal_at" in
-  let* cal = required_object_field body "calibration" in
+  let snap = root.Harness_health_graphql_t.harness_health in
+  let* generated_at = require_finite_float "generatedAt" snap.generated_at in
+  let ov = snap.overview in
+  let* fallback_ratio =
+    require_finite_float "overview.fallbackRatio" ov.fallback_ratio
+  in
+  let* last_signal_at =
+    require_optional_finite_float "overview.lastSignalAt" ov.last_signal_at
+  in
+  let cal = snap.calibration in
+  let* agreement_rate =
+    require_finite_float "calibration.agreementRate" cal.agreement_rate
+  in
   let* distinct_runtime_rate =
-    optional_finite_float cal "distinct_runtime_rate"
+    require_optional_finite_float "calibration.distinctRuntimeRate"
+      cal.distinct_runtime_rate
   in
-  let* recent_fallback_reasons =
-    optional_string_list cal "recent_fallback_reasons"
-  in
-  let calibration =
-    {
-      total_verdicts = int_or_0 cal "total_verdicts";
-      approve_count = int_or_0 cal "approve_count";
-      reject_count = int_or_0 cal "reject_count";
-      labeled_count = int_or_0 cal "labeled_count";
-      false_positive_count = int_or_0 cal "false_positive_count";
-      false_negative_count = int_or_0 cal "false_negative_count";
-      agreement_rate = float_or_0 cal "agreement_rate";
-      fallback_count = int_or_0 cal "fallback_count";
-      distinct_runtime_count = int_or_0 cal "distinct_runtime_count";
-      verdicts_with_generator_runtime =
-        int_or_0 cal "verdicts_with_generator_runtime";
-      distinct_runtime_rate;
-      recent_fallback_reasons;
-      unreadable_record_count = int_or_0 cal "unreadable_record_count";
-    }
-  in
-  let* verdict_items = optional_list_field body "recent_verdicts" in
   let* recent_verdicts =
-    decode_list "recent_verdicts" decode_harness_verdict_row verdict_items
-  in
-  let unreadable_verdicts_count =
-    int_or_0 body "recent_verdicts_unreadable_count"
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_harness_verdict_row_graphql row in
+        Ok (decoded :: xs))
+      (Ok []) snap.recent_verdicts
+    |> Result.map List.rev
   in
   Ok
     {
       generated_at;
-      scope_note;
-      evaluator_status;
+      scope_note = snap.scope_note;
+      evaluator_status = harness_rail_status_to_string ov.evaluator_status;
       fallback_ratio;
       last_signal_at;
-      calibration;
+      calibration =
+        {
+          total_verdicts = cal.total_verdicts;
+          approve_count = cal.approve_count;
+          reject_count = cal.reject_count;
+          labeled_count = cal.labeled_count;
+          false_positive_count = cal.false_positive_count;
+          false_negative_count = cal.false_negative_count;
+          agreement_rate;
+          fallback_count = cal.fallback_count;
+          distinct_runtime_count = cal.distinct_runtime_count;
+          verdicts_with_generator_runtime = cal.verdicts_with_generator_runtime;
+          distinct_runtime_rate;
+          recent_fallback_reasons = cal.recent_fallback_reasons;
+          unreadable_record_count = cal.unreadable_record_count;
+        };
       recent_verdicts;
-      unreadable_verdicts_count;
+      unreadable_verdicts_count = snap.recent_verdicts_unreadable_count;
     }
 
 type verification_evidence_item =

@@ -12,6 +12,7 @@
     "test_tui_graphql_planning",
     "test_tui_graphql_verification_runs",
     "test_tui_graphql_mcp_clients",
+    "test_tui_graphql_harness_health",
     "test_workspace_memory_ledger",
     "test_librarian_writer",
     "test_librarian_writers",

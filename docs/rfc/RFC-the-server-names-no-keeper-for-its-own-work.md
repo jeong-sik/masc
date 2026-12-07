@@ -24,7 +24,7 @@ related: ["keeper-world-state-shows-open-work", "operator-quiz-lane", "operator-
 
 1. 세 키를 지운다(hard cut). 옛 키를 읽거나 옮겨 주는 코드는 만들지 않는다.
 2. 서버는 GitHub 을 자기 토큰 파일로 읽는다. 파일은 `[repositories] github_token_file` 에 적는다(§3.1).
-3. Board 글은 글쓴이와 운영자만 닫고 다시 연다(§3.2).
+3. Board 글은 글쓴이만 닫고 다시 연다(§3.2).
 4. voice Gate 는 `always_allow` 하나로 켜고 끈다(§3.3).
 
 사용자 결정(2026-12-07): 「Keeper 가 무언가 해야 하는 설정은 다 지운다.」 이슈 #57721.
@@ -87,7 +87,16 @@ github_token_file = "/절대/경로/github-reader-token"
 - 서버가 부르는 GitHub API 는 이렇다.
   - GraphQL `pullRequests`: 리뷰와 head 커밋의 `statusCheckRollup` 까지 읽는다.
   - REST `GET /repos/{owner}/{repo}/actions/runs/{id}`, `GET /repos/{owner}/{repo}/actions/runs?head_sha=`
-  - fine-grained 토큰에 필요한 권한 이름은 확인이 필요하다. L1 PR 에서 실제 호출로 확인해 적는다.
+- 토큰 종류와 권한(GitHub 문서 기준, 2026-12-07 확인)
+  - classic 토큰: private 저장소가 있으면 `repo`, 모두 public 이면 `public_repo` 범위다.
+    근거: [Forming calls with GraphQL](https://docs.github.com/en/graphql/guides/forming-calls-with-graphql),
+    [Workflow runs](https://docs.github.com/en/rest/actions/workflow-runs)("need the repo scope … with a private repository").
+  - fine-grained 토큰: Actions, Contents, Commit statuses, Pull requests 를 읽기로 준다.
+    다만 fine-grained 토큰에는 Checks 권한이 없다.
+    GitHub 은 「fine-grained 토큰으로 Checks API 부르기」를 지원하지 않는 일로 적어 두었다
+    ([Managing your personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)).
+    그래서 `statusCheckRollup` 의 check run 을 못 읽을 수 있다. GraphQL 에서도 그런지는 문서에 없다.
+  - L1 의 Upgrade notes 는 classic 토큰을 권한다. fine-grained 토큰은 실제 호출로 check run 이 읽히는 것을 본 뒤에 권한다.
 
 reader 상태(`Repository_pulls.reader`)는 이렇게 바뀐다.
 
@@ -110,8 +119,10 @@ reader 상태(`Repository_pulls.reader`)는 이렇게 바뀐다.
 
 - `lib/board_tool_adapter/board_tool_handlers.ml` 의 moderators 읽기와 내장 기본값을 지운다.
 - 저장소 `config/runtime.toml` 의 `[board]` 표를 지운다. 그 표의 키는 `moderators` 하나다.
-- Board 글 닫기와 다시 열기는 글쓴이와 운영자(Dashboard 관리자 권한)만 한다.
-- Keeper 가 남의 글을 닫아야 할 때가 오면 권한 모델로 준다. 이름 목록으로 주지 않는다.
+- Board 글 닫기와 다시 열기는 글쓴이만 한다(`post_close_authorization`). 운영자가 닫는 길은 지금 없고, 이 RFC 도 만들지 않는다.
+- 잃는 것: 지금 moderator 인 `e-masc-the-leader` 가 남의 글을 닫던 길이 없어진다. 댓글 한도에 닿은 타래, 지워진 Keeper 의 글은 열린 채 남는다.
+- 남의 글을 닫아야 할 때가 오면 운영자 경로나 권한 모델로 준다. 이름 목록으로 주지 않는다.
+- 범위 밖: 글쓴이 판정도 이름 비교다(`same_agent_id post.author actor`). 같은 이름으로 다시 만든 Keeper 는 옛 Keeper 의 글을 닫을 수 있다. 이 RFC 는 이것을 고치지 않는다.
 - runtime.toml 은 모르는 표를 거절하지 않는다. 그래서 `[board]` 가 남은 설정은 그 표를 무시한다. 옛 키를 거절하는 코드는 만들지 않는다(헌법 legacy_residue).
 
 ### 3.3 `[voice.gate] exempt_agents` 를 지운다
@@ -131,6 +142,8 @@ reader 상태(`Repository_pulls.reader`)는 이렇게 바뀐다.
    - 옛 빌드는 `github_token_file` 을 모르는 키로 보고 PR 읽기만 멈춘다. 그래서 2와 3은 같은 재시작에 한다.
    - 새 빌드는 남은 `pr_reader` 를 모르는 키로 보고 PR 읽기만 멈춘다. 서버는 뜬다.
 
+L2 는 운영자가 할 일이 없다. `[board] moderators` 는 바이너리에 든 저장소 `config/runtime.toml` 에만 있다.
+
 각 층의 changelog `Upgrade notes` 에 위 순서를 적는다.
 
 ## 5. 층
@@ -138,7 +151,7 @@ reader 상태(`Repository_pulls.reader`)는 이렇게 바뀐다.
 | 층 | 바꾸는 것 | 확인 |
 |---|---|---|
 | L1 | GitHub 읽기 자격(§3.1): `Repository_pulls`, `Server_repository_pulls`, run reader 와 PR 도구의 match, TUI wire, Dashboard, 문서, 시험 | 파일이 없을 때, `0644` 일 때, 비었을 때, 옛 `pr_reader` 가 남았을 때, 정상일 때를 시험한다. 운영 기기에서 PR 목록이 읽히는 것을 화면으로 확인한다. |
-| L2 | `[board] moderators`(§3.2) | 글쓴이가 아닌 Keeper 의 닫기가 거절된다. 글쓴이와 운영자는 닫는다. |
+| L2 | `[board] moderators`(§3.2) | 글쓴이가 아닌 Keeper 의 닫기가 거절된다. 글쓴이는 닫는다. |
 | L3 | `[voice.gate] exempt_agents`(§3.3) | 남은 키가 이름과 함께 거절된다. `always_allow` 만으로 Gate 가 열리고 닫힌다. |
 
 - 세 층은 서로 기대지 않는다. 따로 병합한다.
@@ -152,5 +165,5 @@ reader 상태(`Repository_pulls.reader`)는 이렇게 바뀐다.
 
 - **다른 Keeper 를 `pr_reader` 로 바꿔 끼운다.** 그 Keeper 가 옮겨지면 같은 일이 생긴다.
 - **remote_ssh 원격에서 `gh auth token` 으로 토큰을 가져온다.** masc 가 일부러 막은 길이다. 원격의 자격을 호스트로 옮기면 원격에 둔 뜻이 없어진다.
-- **운영자 자신의 `gh` 로그인을 빌린다.** 서버가 사람 계정의 넓은 권한을 든다. 토큰 파일이면 운영자가 범위를 좁혀 줄 수 있다.
-- **서버용 GitHub App 을 쓴다.** 한 시간짜리 설치 토큰이라 더 좁다. 발급 코드(`Keeper_github_app_broker`)도 Keeper 용으로 이미 있다. 대신 App 등록과 비밀 키 관리가 더 든다. 필요해지면 같은 `[repositories]` 자리에 다른 자격 종류로 더한다.
+- **운영자 자신의 `gh` 로그인을 빌린다.** 서버가 사람 계정의 로그인을 든다. 토큰 파일이면 운영자가 사람 로그인과 떨어진 계정과 범위를 고른다.
+- **서버용 GitHub App 을 쓴다.** 한 시간짜리 설치 토큰이라 더 좁고, Checks 도 읽는다. 발급 코드(`Keeper_github_app_broker`)도 Keeper 용으로 이미 있다. 대신 App 등록과 비밀 키 관리가 더 든다. 필요해지면 같은 `[repositories]` 자리에 다른 자격 종류로 더한다.

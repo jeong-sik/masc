@@ -54,7 +54,7 @@ Keeper 는 ego lite 의 Space 하나를 다 같이 쓴다. 그 Space 가 운영�
 1. 운영자가 만든 Space 를 그대로 쓰고, 필요하면 새 Space 도 만들고, Keeper 가 알아서 고른다.
 2. 기존 Space 를 쓰는 길은 두 개를 다 구현한다. `claim`(소유를 agent 로 바꿔 열린 탭까지 쓴다)과
    `profile`(같은 Profile 에 새 agent Space 를 만들어 로그인만 쓴다). 실측(E2, E5)에서 둘 다 되어서 둘 다 남긴다.
-3. Keeper 는 충돌이나 점유를 이유로 멈추지 않는다. 쓰던 Space 를 못 쓰면 자기 Space 를 열어 계속한다.
+3. Keeper 는 충돌이나 점유를 이유로 멈추지 않는다. 쓰던 Space 를 못 쓰면 다른 Space 를 이름으로 열어 계속한다.
 4. Keeper 가 Profile 을 스스로 판단해 Space 를 직접 연다. Profile 허용 목록은 두지 않는다.
 
 같은 날 앞서 정한 "worker 하나가 Space 여러 개를 만들고 관리한다"는 결정 3, 4 로 바꾼다.
@@ -204,7 +204,7 @@ type live_ego = { command : string; space : admission option }
 - 이 목록을 연결 목록(`BrowserTabs` 의 `mode=connections`)에 싣지 않는다. 연결 목록은 worker 가 기억한 상태를 읽고 ego 를 부르지 않는다.
   Profile 과 Space 목록은 ego SDK 를 불러야 나오고, worker 마다 같은 답을 낸다. 그래서 물을 때 worker 하나가 한 번 읽는다.
   운영자가 Space 를 쥐고 있어도 읽힌다. 읽기만 하고 Space 를 건드리지 않는다(`space_status` 와 같다).
-- 운영자가 Space 를 쥐고 있을 때의 거절 문구가 나갈 길 둘을 말한다. 운영자를 기다리거나, 자기 Space 를 열어 계속한다.
+- 운영자가 Space 를 쥐고 있을 때의 거절 문구가 나갈 길 둘을 말한다. 운영자를 기다리거나, 다른 Space 를 열어 계속한다.
 - `skills/browser-lanes` 와 `addons/browser/ego/skills/browser-ego` 에 같은 내용을 적는다.
 - 코드는 문자열을 비교해 Space 를 고르지 않는다. 고르는 것은 Keeper 다.
 
@@ -256,7 +256,7 @@ PR 1 을 설치한 뒤 실제 ego 로 worker 둘 이상을 동시에 돌려 본�
 - 닫은 Space 의 worker 는 같은 이름을 다시 열거나 운영자가 뗄 때까지 연결 없이 떠 있다. 닫을 때 바로 뗄지는 worker 가 얼마나 쌓이는지 보고 정한다.
 - ego 가 worker 몇 개까지 버티는지 모른다. `nodejs` 프로세스 셋까지 돌려 봤다(E6).
 - Keeper 가 `open_space` 로 운영자 Space 를 claim 하게 할지. 지금은 운영자가 `operator_space_id` 로 선언한 Space 만 claim 한다.
-  같은 Profile 에 자기 Space 를 열면 로그인은 이미 쓴다(E5). claim 은 운영자가 쓰던 탭의 소유를 가져온다.
+  같은 Profile 에 Space 를 하나 더 열면 로그인은 이미 쓴다(E5). claim 은 운영자가 쓰던 탭의 소유를 가져온다.
 - Keeper 가 닫지 않은 Space 가 ego 에 쌓인다. 얼마나 쌓이는지 운영해 보고 판단한다.
 - 이름이 빈 Space(운영자가 Profile 창을 열면 생긴다)는 이름을 붙이기 전에는 쓰지 못한다.
 - Profile 단위 쿠키 공유는 같은 사이트에 다른 계정으로 로그인한 두 Space 를 같은 Profile 에 두면 서로 덮어쓴다는 뜻이다.

@@ -254,6 +254,20 @@ A Goal store path that cannot be read, including a dangling link, reports
 The Dashboard reads them, so it is updated with the server. An
 older build does not read them; installing one is its own fresh state.
 
+`reset_goal_store` is reported when `goals.json` is not JSON, or when it is
+missing while `goals.json.last-good` remains. If the mirror itself cannot be
+read or is not a regular file, the step is `inspect_path` instead. To reset:
+
+1. Stop the server.
+2. Move `goals.json` and `goals.json.last-good` to other names. Do not delete
+   them. When the report says the mirror decodes, that file is the only
+   readable copy of the Goals.
+3. Start the server.
+
+With neither file present the Goal store reads as empty. The first Goal write
+creates `goals.json` again. Moving only `goals.json` leaves the store
+unavailable, now as a missing file beside its mirror.
+
 ### Execution journals
 
 An execution journal is an `events.v1.wal` file. A Keeper request keeps one at

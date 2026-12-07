@@ -79,7 +79,7 @@ export function goalStoreResetStepLabel(resetStep: GoalStoreResetStep, field: st
         ? '거절된 위치를 확인하고 수정한 뒤 다시 조회하세요'
         : `파일의 ${goalStoreLocationLabel(field)} 위치를 확인하고 수정한 뒤 다시 조회하세요`
     case 'reset_goal_store':
-      return 'masc goals reset --base-path <p> 로 goal store 를 리셋합니다 (파일은 옮기고 지우지 않음)'
+      return '서버를 멈추고 goals.json과 goals.json.last-good을 지우지 말고 다른 이름으로 옮긴 뒤 다시 시작하세요'
     case 'restore_permission':
       return '파일 읽기 권한을 복구합니다'
     case 'inspect_path':

@@ -501,10 +501,11 @@ that shows numbers, type `0`).
   `masc browser-lane-setup --mode ego`. It uses the browser saved in
   `[browser.live.ego]` or discovers `ego-browser` for a new connection. If
   setup cannot connect, you can choose **Install or update ego lite**.
-  The browser Add-on then opens a task space named
-  `masc-keepers` in ego lite and serves it as a live connection. Setup refuses
-  that name when a task space you made in ego lite already has it, and writes
-  nothing when ego lite does not list its spaces, so keep ego lite open. `imp` sees only the
+  Setup writes the browser and no Space. Declare each Space the browser Add-on
+  serves as a `[[browser.live.ego.spaces]]` table in `runtime.toml`, with the
+  Profile it lives in (`name` and `profile`), or `agent_space_id` for an existing
+  agent Space, or `operator_space_id` for a Space you made, which the Keeper claims
+  when asked. The Add-on does not start until one is declared. `imp` sees only the
   tabs in that space, and clicks and types only on the pages it opened there.
   Those pages share the cookies of your ego lite profile, so `imp` reads and
   acts as you on the sites you are logged in to. The server reads the table when it starts, so a server that is

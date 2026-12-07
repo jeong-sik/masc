@@ -36,18 +36,28 @@ let misplaced ~modes options =
        else None)
     options
 
-let ego_plan ~modes ~store ~ego_command ~ego_space =
+let ego_plan ~modes ~store ~ego_command =
   if not (List.mem Ego modes)
   then Ok None
   else
     Ego_setup.plan
       ~find_ego:Ego_setup.installed_ego
-      { Ego_setup.store; command = ego_command; space = ego_space }
+      { Ego_setup.store; command = ego_command }
     |> Result.map Option.some
     |> Result.map_error Ego_setup.error_message
 
-(* Without a mode nothing is written: this says which ego lite task space
-   runtime.toml names. *)
+let describe_space = function
+  | Browser_configuration.Profiled_space { name; profile_id } ->
+    Printf.sprintf "%s, in Profile %s" name profile_id
+  | Agent_space id -> Printf.sprintf "#%d (existing agent Space)" id
+  | Claim_operator_space id -> Printf.sprintf "#%d (the operator's, claimed when the Keeper asks)" id
+
+let print_spaces = function
+  | [] -> print_endline "  spaces   none declared; add [[browser.live.ego.spaces]] tables to runtime.toml"
+  | spaces -> List.iter (fun space -> Printf.printf "  space    %s\n" (describe_space space)) spaces
+
+(* Without a mode nothing is written: this says which ego lite task spaces
+   runtime.toml declares. *)
 let show ~base_path ~(store : Masc.Runtime_table_edit.store) =
   Printf.printf "Browser lane for %s\n" base_path;
   (match store.observe () with
@@ -60,18 +70,16 @@ let show ~base_path ~(store : Masc.Runtime_table_edit.store) =
       | Error detail -> Printf.printf "%s does not parse: %s\n" store.path detail
       | Ok { Browser_configuration.live_ego = None } ->
         Printf.printf "%s has no [browser.live.ego] table; --mode ego writes it.\n" store.path
-      | Ok { Browser_configuration.live_ego = Some { command; space } } ->
+      | Ok { Browser_configuration.live_ego = Some { command; spaces } } ->
         Printf.printf "[browser.live.ego] in %s:\n" store.path;
         Printf.printf "  command  %s\n" command;
-        (match space with
-         | Browser_configuration.Named_space name -> Printf.printf "  space    %s\n" name
-         | Existing_space id -> Printf.printf "  space    #%d (existing ID)\n" id)));
+        print_spaces spaces));
   0
 
 let ego_key_names keys = String.concat ", " (List.map Ego_setup.key_name keys)
 
 let print_ego ~runtime_config_path plan =
-  let { Browser_configuration.command; space } = Ego_setup.table plan in
+  let { Browser_configuration.command; spaces } = Ego_setup.table plan in
   print_endline "";
   (match Ego_setup.change plan with
    | Ego_setup.Created -> Printf.printf "Wrote [browser.live.ego] to %s:\n" runtime_config_path
@@ -79,17 +87,15 @@ let print_ego ~runtime_config_path plan =
      Printf.printf "Changed %s in [browser.live.ego] of %s:\n" (ego_key_names keys) runtime_config_path
    | Ego_setup.Unchanged ->
      Printf.printf
-       "[browser.live.ego] in %s was already there and is left as it is. To change a value, \
-        name it with --ego-command or --ego-space:\n"
+       "[browser.live.ego] in %s was already there and is left as it is. To change the \
+        command, name it with --ego-command:\n"
        runtime_config_path);
   Printf.printf "  command  %s\n" command;
-  (match space with
-   | Browser_configuration.Named_space name -> Printf.printf "  space    %s\n" name
-   | Existing_space id -> Printf.printf "  space    #%d (existing ID)\n" id);
+  print_spaces spaces;
   Option.iter (fun (version, engine) -> Printf.printf "  answered ego lite %s, Chromium %s\n" version engine)
     (Ego_setup.versions plan);
   print_endline "";
-  print_endline "Next, for the ego lite task space:";
+  print_endline "Next, for the ego lite task spaces:";
   print_endline
     "  Restart the MASC server to load runtime.toml. A browser Add-on that was attached \
      before keeps its old settings until it is detached; the server attaches its declaration \
@@ -97,13 +103,12 @@ let print_ego ~runtime_config_path plan =
      ego lite among the live connections. Detaching stops the SDK session without finishing \
      the Space or discarding browser-backed files. Complete a successful task explicitly \
      with the finish_space browser action.";
-  let reference=match space with
-    | Browser_configuration.Named_space name -> Printf.sprintf "named %S" name
-    | Existing_space id -> Printf.sprintf "with ID %d" id in
-  Printf.printf
-    "  If ego lite holds a task space %s that you opened yourself, the Add-on does not \
-     start; name another with --ego-space.\n"
-    reference;
+  print_endline
+    "  Declare each Space the Add-on serves in runtime.toml, with the Profile it lives in \
+     (ego lite's profiles() id, not its name): name and profile for a Space the Add-on \
+     creates or resumes there, agent_space_id for an existing agent Space, operator_space_id \
+     for a Space you made, which the Keeper claims when asked. The Add-on refuses to start \
+     until one is declared.";
   print_endline
     "Keepers act only on the pages the space opens, with the cookies of your ego lite \
      profile: they can read and post as you on the sites you are logged in to there."
@@ -234,7 +239,6 @@ let install
       ~modes
       ~addon_choice
       ~ego_command
-      ~ego_space
   =
   (* Every refusal of the modes' own steps comes before the first write. The
      browser Add-on step refuses what it can there too, and the rest after it
@@ -242,7 +246,7 @@ let install
   let planned =
     let refused result = Result.map_error (fun message -> 1, message) result in
     let* addon = plan_addon ~base_path ~store ~modes addon_choice in
-    let* ego = refused (ego_plan ~modes ~store ~ego_command ~ego_space) in
+    let* ego = refused (ego_plan ~modes ~store ~ego_command) in
     Ok (addon, ego)
   in
   match planned with
@@ -311,14 +315,12 @@ let run
       ~modes:requested
       ~no_addon
       ~ego_command
-      ~ego_space
   =
   let modes = List.filter (fun mode -> List.mem mode requested) all_modes in
   match
     misplaced
       ~modes
       [ "--ego-command", Option.is_some ego_command, [ Ego ]
-      ; "--ego-space", Option.is_some ego_space, [ Ego ]
       ; "--no-addon", no_addon, [ Ego ]
       ]
   with
@@ -339,7 +341,6 @@ let run
               else if no_addon then Skip_addon
               else Offer_addon)
            ~ego_command
-           ~ego_space
        in
        let file = Masc.Runtime_table_edit.file_store ~runtime_config_path in
        if not (List.exists writes_a_table modes)

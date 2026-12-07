@@ -13,13 +13,6 @@ export type RosterMode = 'companies' | 'attention' | 'wall24h'
 
 export type DebugCompanionTab = 'trace' | 'context' | 'memory' | 'config-diff'
 
-export interface KeeperRosterTurnSlot {
-  readonly starts_at: number
-  readonly ok: number
-  readonly rested: number
-  readonly failed: number
-}
-
 export interface ChatRuntimeAttempt {
   readonly runtimeId: string | null
   readonly attemptIndex: number | null

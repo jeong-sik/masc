@@ -20,6 +20,7 @@ import {
   suggestedRecordIdForKind,
   suggestedSourceId,
   suggestedSourceIdForKind,
+  visibilityNarrowingNotice,
   type BoardVisibility,
   type InputCandidate,
   type InputChange,
@@ -30,13 +31,15 @@ import {
   type RecordSpec,
   type SourceSpec,
 } from './addon-inputs'
-import type { RackRecordKind } from './addon-rack'
+import type { RackRecordKind, RackVisibility } from './addon-rack'
 
 export interface AddonInputsSectionProps {
   /** null when the server's loader refuses the file: there is no reading of its inputs to show. */
   readonly rows: Result<readonly InputRow[], string> | null
   /** The outputs the file's run offers; empty when the file names no run this dashboard can read. */
   readonly candidates: readonly InputCandidate[]
+  /** Current worker read visibility, used to warn before saving a narrowing `lane_output` wire. */
+  readonly visibility?: RackVisibility | null
   /** Why nothing can be changed just now; null when it can. */
   readonly locked: string | null
   /** Makes the change, and answers whether it was saved. What was typed stays for another try when it was not. */
@@ -137,7 +140,7 @@ function buildSourceSpec(kind: NonLaneSourceKind, draft: SourceDraft): { readonl
   }
 }
 
-export function AddonInputsSection({ rows, candidates, locked, onChange }: AddonInputsSectionProps) {
+export function AddonInputsSection({ rows, candidates, visibility = null, locked, onChange }: AddonInputsSectionProps) {
   const [chosen, setChosen] = useState('')
   /**
    * What the admin typed into the id field, an emptied field included; null while they have typed nothing. The
@@ -165,6 +168,7 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
   const inFile = rows.value.filter((row) => row.standing !== 'worker_only')
   const taken = inFile.map((row) => row.input.sourceId)
   const candidate = candidates.find((known) => candidateKey(known) === chosen) ?? null
+  const narrowingNotice = visibilityNarrowingNotice(visibility, candidate)
   const shownId = typedId ?? (candidate === null ? '' : suggestedSourceId(candidate, taken))
   const sourceId = shownId.trim()
   const held = inFile.find((row) => row.input.sourceId === sourceId) ?? null
@@ -295,6 +299,12 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
                   : { kind: 'replace_source', sourceId, to: candidate, shown: held.entry })
               }}>${held === null ? '잇기' : '선 옮기기'}</button>
           </span>
+          ${narrowingNotice !== null && html`
+            <div className="rack-inputs-note" role="status" data-testid="addon-input-visibility-narrowing"
+              style=${{ color: 'var(--warn-fg, var(--err-fg))' }}>
+              ${narrowingNotice}
+            </div>
+          `}
         `}
       <details open=${sourceEditorOpen} data-testid="addon-source-editor"
         onToggle=${(event: SyntheticEvent) => setSourceEditorOpen((event.currentTarget as HTMLDetailsElement).open)}>

@@ -4,6 +4,7 @@ import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import {
+  candidateKey,
   candidateLabel,
   changeBody,
   fileEntryOf,
@@ -21,6 +22,7 @@ import {
   suggestedRecordIdForKind,
   suggestedSourceId,
   suggestedSourceIdForKind,
+  visibilityNarrowingNotice,
   type InputChange,
   type InputRow,
   type RecordRow,
@@ -845,5 +847,84 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
     await vi.waitFor(() => expect(saveCalls).toHaveLength(2))
     expect(runInput().value).toBe('')
     expect(container.querySelector('[data-testid="addon-declaration-run"]')?.textContent).toContain('study')
+  })
+})
+
+describe('visibilityNarrowingNotice (#57275)', () => {
+  afterEach(() => { cleanup() })
+
+  const cand = (producerVisibility?: { readonly kind: 'shared' } | { readonly kind: 'operator' } | { readonly kind: 'keeper'; readonly keeper: string }) => ({
+    installationId: 'upstream',
+    outputId: 'summary',
+    ...(producerVisibility === undefined ? {} : { producerVisibility }),
+  })
+
+  it('returns null when consumer/producer visibility is unknown or unchanged', () => {
+    expect(visibilityNarrowingNotice(null, cand({ kind: 'operator' }))).toBeNull()
+    expect(visibilityNarrowingNotice({ kind: 'shared' }, null)).toBeNull()
+    expect(visibilityNarrowingNotice({ kind: 'shared' }, cand())).toBeNull()
+    expect(visibilityNarrowingNotice({ kind: 'shared' }, cand({ kind: 'shared' }))).toBeNull()
+    expect(visibilityNarrowingNotice({ kind: 'operator' }, cand({ kind: 'shared' }))).toBeNull()
+    expect(visibilityNarrowingNotice({ kind: 'operator' }, cand({ kind: 'keeper', keeper: 'k1' }))).toBeNull()
+    expect(visibilityNarrowingNotice({ kind: 'operator' }, cand({ kind: 'operator' }))).toBeNull()
+    expect(visibilityNarrowingNotice({ kind: 'keeper', keeper: 'k1' }, cand({ kind: 'shared' }))).toBeNull()
+    expect(visibilityNarrowingNotice({ kind: 'keeper', keeper: 'k1' }, cand({ kind: 'keeper', keeper: 'k1' }))).toBeNull()
+  })
+
+  it('warns on every narrowing merge matching Lane_addon_runtime.binding_visibility', () => {
+    const sToOp = visibilityNarrowingNotice({ kind: 'shared' }, cand({ kind: 'operator' }))
+    expect(sToOp).toContain('shared')
+    expect(sToOp).toContain('operator')
+    expect(sToOp).toContain('operator_authority = true')
+
+    const sToK = visibilityNarrowingNotice({ kind: 'shared' }, cand({ kind: 'keeper', keeper: 'alpha' }))
+    expect(sToK).toContain('alpha')
+    expect(sToK).toContain('fusion_run')
+    expect(sToK).toContain('operator_authority = true')
+
+    const kToOp = visibilityNarrowingNotice({ kind: 'keeper', keeper: 'alpha' }, cand({ kind: 'operator' }))
+    expect(kToOp).toContain('alpha')
+    expect(kToOp).toContain('operator')
+    expect(kToOp).toContain('operator_authority = true')
+
+    const kToOtherK = visibilityNarrowingNotice({ kind: 'keeper', keeper: 'alpha' }, cand({ kind: 'keeper', keeper: 'beta' }))
+    expect(kToOtherK).toContain('alpha')
+    expect(kToOtherK).toContain('beta')
+    expect(kToOtherK).toContain('operator')
+    expect(kToOtherK).toContain('operator_authority = true')
+  })
+
+  it('populates producerVisibility in inputCandidatesOf and renders pre-save status notice in AddonInputsSection', () => {
+    const opWorker: LaneAddonInstanceRow = { ...worker('priv', 'world', ['runs']), visibility: { kind: 'operator' } }
+    const sharedWorker: LaneAddonInstanceRow = { ...worker('pub', 'world', ['runs']), visibility: { kind: 'shared' } }
+    const built = rack(
+      [declaration('consumer', null), declaration('priv', 'i-priv'), declaration('pub', 'i-pub')],
+      [opWorker, sharedWorker],
+    )
+    const candidates = inputCandidatesOf('consumer', 'world', built)
+    expect(candidates.find((c) => c.installationId === 'priv')?.producerVisibility).toEqual({ kind: 'operator' })
+    expect(candidates.find((c) => c.installationId === 'pub')?.producerVisibility).toEqual({ kind: 'shared' })
+
+    const { container } = render(html`
+      <${AddonInputsSection}
+        rows=${ok<readonly InputRow[]>([])}
+        candidates=${candidates}
+        visibility=${{ kind: 'shared' }}
+        locked=${null}
+        onChange=${async () => true}
+      />
+    `)
+    const notice = () => container.querySelector('[data-testid="addon-input-visibility-narrowing"]')
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="이을 출력"]')!
+    expect(notice()).toBeNull()
+
+    const pubCand = candidates.find((c) => c.installationId === 'pub' && c.outputId === 'runs')!
+    fireEvent.change(select, { target: { value: candidateKey(pubCand) } })
+    expect(notice()).toBeNull()
+
+    const privCand = candidates.find((c) => c.installationId === 'priv' && c.outputId === 'runs')!
+    fireEvent.change(select, { target: { value: candidateKey(privCand) } })
+    expect(notice()?.getAttribute('role')).toBe('status')
+    expect(notice()?.textContent).toContain('operator_authority = true')
   })
 })

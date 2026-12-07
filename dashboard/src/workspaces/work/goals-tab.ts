@@ -29,11 +29,7 @@ import { err, ok, type Result } from '../../lib/result'
 import type { GoalsTabCoreGoal_goal$key } from '../../__generated__/GoalsTabCoreGoal_goal.graphql'
 import type { GoalsTabWorkGoal_goal$key } from '../../__generated__/GoalsTabWorkGoal_goal.graphql'
 import type { GoalsTabGoalsQuery } from '../../__generated__/GoalsTabGoalsQuery.graphql'
-import {
-  mapRelayGoalToItem,
-  mapRelayWorkGoalToItem,
-  relayGoalStoreUnavailableError,
-} from './planning-relay'
+import { mapRelayGoalToItem, mapRelayWorkGoalToItem } from './planning-relay'
 import {
   fetchGoalVerificationRuns,
   type GoalVerificationRunRecord,
@@ -86,11 +82,14 @@ import { ROUTE, entityPath } from '../../routes/paths'
 import {
   goalListKey,
   goalTopics,
+  goalsAnswerWithoutListError,
   goalsTabOperation,
   refreshGoalList,
   refreshVerificationList,
   startGoalsTabReads,
+  unreadableGoalsAnswer,
   verificationListKey,
+  type GoalsAnswer,
   type GoalsQueryAnswer,
   type GoalsTabProps,
   type VerificationListRead,
@@ -426,24 +425,14 @@ const goalsTabGoalsQuery = graphql`
   }
 `
 
-type GoalsAnswer = GoalsTabGoalsQuery['response']['goals']
-
-function unreadableAnswer(code: string, message: string, cause?: unknown): ApiError {
-  return cause === undefined
-    ? { kind: 'decode', status: 200, code, message, retryable: false }
-    : { kind: 'decode', status: 200, code, message, retryable: false, cause }
-}
-
 /** The answer in the Relay store, as the list this tab shows. */
 function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError> {
   try {
     switch (answer.__typename) {
-      case 'GoalStoreUnavailable': {
-        const cause = relayGoalStoreUnavailableError(answer)
-        return err(unreadableAnswer('goal_store_unavailable', cause.message, cause))
-      }
+      case 'GoalStoreUnavailable':
       case 'ApprovalQueueUnavailable':
-        return err(unreadableAnswer('approval_queue_unavailable', `${answer.title}: ${answer.operatorDetail}`))
+      case '%other':
+        return err(goalsAnswerWithoutListError(answer))
       case 'GoalTaskLinksUnavailable': {
         const goals = answer.goals.map((ref) =>
           mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
@@ -467,13 +456,10 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
         )
         return ok({ goals, rejectedCount: 0, incompleteTaskLinks })
       }
-      // A member this build's query does not name.
-      case '%other':
-        return err(unreadableAnswer('invalid_goals_union', '응답에서 목표 목록을 확인할 수 없습니다.'))
     }
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : '응답에서 목표 목록을 확인할 수 없습니다.'
-    return err(unreadableAnswer('decode_failed', message, cause))
+    return err(unreadableGoalsAnswer('decode_failed', message, cause))
   }
 }
 
@@ -485,6 +471,9 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
 type StoredGoalList =
   | { readonly kind: 'incomplete' }
   | { readonly kind: 'read'; readonly read: Result<GoalListRead, ApiError> }
+
+/** Where the read stands that an incomplete store caused. */
+type IncompleteStoreReread = 'out' | 'ended'
 
 function storedGoalList(availability: OperationAvailability, answer: GoalsAnswer): StoredGoalList {
   switch (availability.status) {
@@ -500,7 +489,11 @@ function storedGoalList(availability: OperationAvailability, answer: GoalsAnswer
  * The Goal list as this tab shows it. `recorded` says whether the answer in
  * the Relay store is current; `stored` is that answer.
  */
-function observeGoalList(recorded: Observed<GoalsQueryAnswer>, stored: StoredGoalList): Observed<GoalListRead> {
+function observeGoalList(
+  recorded: Observed<GoalsQueryAnswer>,
+  stored: StoredGoalList,
+  reread: IncompleteStoreReread,
+): Observed<GoalListRead> {
   switch (recorded.kind) {
     case 'loading':
       return observedLoading()
@@ -512,9 +505,12 @@ function observeGoalList(recorded: Observed<GoalsQueryAnswer>, stored: StoredGoa
       return observedFailed(recorded.error)
     case 'value':
       switch (stored.kind) {
-        // The store is being answered again. Until then no list is current.
+        // The store is being answered again; until then no list is current.
+        // An answer that leaves it incomplete is one this tab cannot read.
         case 'incomplete':
-          return observedLoading()
+          return reread === 'out'
+            ? observedLoading()
+            : observedFailed(unreadableGoalsAnswer('incomplete_goals_answer', '응답에서 목표 목록을 확인할 수 없습니다.'))
         case 'read':
           return stored.read.ok
             ? observedValue(stored.read.value, recorded.updatedAt, recorded.stale)
@@ -620,12 +616,33 @@ export function GoalsTab(props: GoalsTabProps) {
     () => storedGoalList(relayEnvironment.check(goalsTabOperation), goalsAnswer),
     [relayEnvironment, goalsAnswer],
   )
-  const goalObservation = useMemo(() => observeGoalList(goalsRecorded, goalsStored), [goalsRecorded, goalsStored])
+  const [incompleteStoreReread, setIncompleteStoreReread] = useState<IncompleteStoreReread>('out')
+  const goalObservation = useMemo(
+    () => observeGoalList(goalsRecorded, goalsStored, incompleteStoreReread),
+    [goalsRecorded, goalsStored, incompleteStoreReread],
+  )
   const goalsStoredKind = goalsStored.kind
   useEffect(() => {
-    // The store stopped answering this query. Ask the server again.
-    if (goalsStoredKind === 'incomplete' && isEpochCurrent(epoch)) void refreshGoalList('manual')
-  }, [goalsStoredKind, epoch])
+    setIncompleteStoreReread('out')
+    if (goalsStoredKind !== 'incomplete' || !isEpochCurrent(epoch)) return undefined
+    // The store stopped answering this query, so the server is asked again.
+    let current = true
+    const askAgain = async () => {
+      // A read that is already out may bring a whole answer: it is waited
+      // for in place of a second request. It may also be the read whose
+      // answer left the store like this, so the store is asked afterwards.
+      if (resourceCache.isFetching(goalListKey)) {
+        await refreshGoalList('sse')
+        if (!current || relayEnvironment.check(goalsTabOperation).status !== 'missing') return
+      }
+      await refreshGoalList('manual')
+      if (current) setIncompleteStoreReread('ended')
+    }
+    void askAgain()
+    return () => {
+      current = false
+    }
+  }, [goalsStoredKind, epoch, relayEnvironment])
   const verificationObservation = resourceCache.observe<VerificationListRead>(verificationListKey).value
   const goalsLate = useLateRead(goalObservation)
   const verificationsLate = useLateRead(verificationObservation)

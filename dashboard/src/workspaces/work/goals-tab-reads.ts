@@ -31,7 +31,8 @@ import {
 import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, type ApiError } from '../../core/transport'
-import { ok, type Result } from '../../lib/result'
+import { err, ok, type Result } from '../../lib/result'
+import { relayGoalStoreUnavailableError } from './planning-relay'
 import {
   asNonEmptyString,
   asSafeInt,
@@ -49,6 +50,7 @@ const verificationTopics: readonly string[] = ['verification', 'verification_req
 const READ_TTL_MS = 10_000
 
 export type GoalsTabQueryRef = PreloadedQuery<GoalsTabGoalsQuery>
+export type GoalsAnswer = GoalsTabGoalsQuery['response']['goals']
 
 /** The tab's query as the Relay store is asked about it. */
 export const goalsTabOperation = createOperationDescriptor(getRequest(goalsTabGoalsQueryNode), {})
@@ -106,6 +108,48 @@ sessionEpoch.subscribe(() => {
   goalsQueryPreparation.value = { kind: 'unprepared' }
 })
 
+export function unreadableGoalsAnswer(code: string, message: string, cause?: unknown): ApiError {
+  return cause === undefined
+    ? { kind: 'decode', status: 200, code, message, retryable: false }
+    : { kind: 'decode', status: 200, code, message, retryable: false, cause }
+}
+
+/** An answer that holds no Goal list: the server said why, or it is a member this build does not name. */
+export type GoalsAnswerWithoutList = Extract<
+  GoalsAnswer,
+  { readonly __typename: 'GoalStoreUnavailable' | 'ApprovalQueueUnavailable' | '%other' }
+>
+
+export function goalsAnswerWithoutListError(answer: GoalsAnswerWithoutList): ApiError {
+  switch (answer.__typename) {
+    case 'GoalStoreUnavailable': {
+      const cause = relayGoalStoreUnavailableError(answer)
+      return unreadableGoalsAnswer('goal_store_unavailable', cause.message, cause)
+    }
+    case 'ApprovalQueueUnavailable':
+      return unreadableGoalsAnswer('approval_queue_unavailable', `${answer.title}: ${answer.operatorDetail}`)
+    case '%other':
+      return unreadableGoalsAnswer('invalid_goals_union', '응답에서 목표 목록을 확인할 수 없습니다.')
+  }
+}
+
+/**
+ * How `resourceCache` records an answer. One without a Goal list is in the
+ * store, but it is recorded as a read that failed, so the next opening reads
+ * again where a current list would be kept for its TTL.
+ */
+function recordGoalsAnswer(answer: GoalsAnswer, environment: Environment): Result<GoalsQueryAnswer, ApiError> {
+  switch (answer.__typename) {
+    case 'GoalStoreUnavailable':
+    case 'ApprovalQueueUnavailable':
+    case '%other':
+      return err(goalsAnswerWithoutListError(answer))
+    case 'GoalsSnapshot':
+    case 'GoalTaskLinksUnavailable':
+      return ok({ environment })
+  }
+}
+
 function prepareGoalsQuery(): PreparedGoalsQuery {
   const environment = getRelayEnvironment()
   const current = goalsQueryPreparation.peek()
@@ -131,7 +175,7 @@ async function readGoalsIntoStore(
   if (current.kind === 'awaiting_answer' && current.environment === environment) {
     goalsQueryPreparation.value = { kind: 'answered', environment, queryRef: current.queryRef }
   }
-  return ok({ environment })
+  return recordGoalsAnswer(res.value.goals, environment)
 }
 
 export function refreshGoalList(reason: FetchReason): Promise<Observed<GoalsQueryAnswer>> {

@@ -703,6 +703,52 @@ describe('workspaces/work', () => {
       expect(container.querySelector('[role="alert"]')).toBeNull()
     })
 
+    it('says the answer cannot be read when a reread leaves the store without the fields', async () => {
+      // A server that leaves out a field this tab selects.
+      const { procedure: _left_out, ...withoutProcedure } = gqlGoal({ id: 'g', title: 'Read once' })
+      goalsReply = () => gqlGoals([withoutProcedure])
+      openTab()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain('응답에서 목표 목록을 확인할 수 없습니다.')
+      })
+      // One read for the opening and one because the store did not answer the query. No more follow.
+      await flushUi()
+      expect(reads.goals).toBe(2)
+      expect(container.textContent).not.toContain('목표 목록 불러오는 중')
+    })
+
+    it('shows the last list again when the tab is reopened after a reread that failed', async () => {
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      goalsReply = () => jsonResponse({ errors: [{ message: 'Goal store offline' }] })
+      pressReread()
+      await vi.waitFor(() => expect(container.textContent).toContain('마지막 조회 표시 중 · Goal store offline'))
+
+      render(null, { container })
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('마지막 조회 표시 중 · Goal store offline'))
+      expect(container.textContent).toContain('Read once')
+    })
+
+    it('reads again on the next opening when the server answered that the list cannot be read', async () => {
+      goalsReply = () => jsonResponse({
+        data: { goals: { __typename: 'ApprovalQueueUnavailable', title: 'Approval queue', operatorDetail: 'ledger locked' } },
+      })
+      openTab()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain('목표 목록 조회 불가 · Approval queue: ledger locked')
+      })
+      expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'failed' })
+      expect(reads.goals).toBe(1)
+
+      // Within the time a current list would be kept.
+      render(null, { container })
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      expect(reads.goals).toBe(2)
+    })
+
     it('reads nothing when a pointer crosses the link of the open tab', async () => {
       openTab()
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))

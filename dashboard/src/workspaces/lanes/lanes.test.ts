@@ -765,6 +765,159 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     const chainCLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'chain-c'))!
     expect(new Set([chainALane.id, chainBLane.id, chainCLane.id]).size).toBe(3)
   })
+
+  it('keeps grouped↔ungrouped 1:1 directives and intra-group fan-out/fan-in hubs separate while preserving non-hub team grouping and 1-keeper-per-card invariant', () => {
+    const dir = (id: string, requester: string, target: string): ScheduleRow => ({
+      ...makeSchedule(id, {
+        kind: 'keeper',
+        keeper: target,
+        message: 'run',
+        title: `${requester} -> ${target}`,
+        urgency: null,
+        delivery: null,
+        watch: null,
+      }),
+      requestedBy: requester,
+      requestedByKind: 'automated_actor',
+    })
+
+    const inputKeepers = [
+      makeKeeper('grouped-lead', { group: 'team-x' }),
+      makeKeeper('ungrouped-worker'),
+      makeKeeper('ungrouped-lead'),
+      makeKeeper('grouped-worker', { group: 'team-y' }),
+      makeKeeper('rev-coord', { group: 'code-review' }),
+      makeKeeper('rev-sister', { group: 'code-review' }),
+      makeKeeper('rev-brother', { group: 'code-review' }),
+      makeKeeper('rev-mate-1', { group: 'code-review' }),
+      makeKeeper('rev-mate-2', { group: 'code-review' }),
+      makeKeeper('rev-idle', { group: 'code-review' }),
+      makeKeeper('ops-a', { group: 'ops' }),
+      makeKeeper('ops-b', { group: 'ops' }),
+      makeKeeper('ops-shared', { group: 'ops' }),
+      // Cross-group fan-in with sole liaisons keeps each liaison inside its own team card.
+      makeKeeper('fe-lead', { group: 'frontend' }),
+      makeKeeper('fe-dev', { group: 'frontend' }),
+      makeKeeper('be-lead', { group: 'backend' }),
+      makeKeeper('be-dev', { group: 'backend' }),
+      makeKeeper('global-shared'),
+      // Cross-group fan-out hitting 1 liaison per team keeps liaison in team card.
+      makeKeeper('global-coord'),
+      makeKeeper('mob-lead', { group: 'mobile' }),
+      makeKeeper('mob-dev', { group: 'mobile' }),
+      makeKeeper('web-lead', { group: 'web' }),
+      // External fan-out hitting >=2 distinct components in the same group keeps them separate.
+      makeKeeper('ext-coord'),
+      makeKeeper('qa-1', { group: 'qa' }),
+      makeKeeper('qa-2', { group: 'qa' }),
+      // Ungrouped fan-out with a 1:1 return directive stays separated in Step 4.5.
+      makeKeeper('u-hub'),
+      makeKeeper('u-w1'),
+      makeKeeper('u-w2'),
+    ]
+
+    const snap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [
+        // Grouped <-> ungrouped strictly 1:1 directives in both directions.
+        dir('s-gu', 'grouped-lead', 'ungrouped-worker'),
+        dir('s-ug', 'ungrouped-lead', 'grouped-worker'),
+        // Intra-group fan-out hub inside `code-review`.
+        dir('s-rev-1', 'rev-coord', 'rev-sister'),
+        dir('s-rev-2', 'rev-coord', 'rev-brother'),
+        // Intra-group fan-in shared worker inside `ops`.
+        dir('s-ops-1', 'ops-a', 'ops-shared'),
+        dir('s-ops-2', 'ops-b', 'ops-shared'),
+        // Cross-group fan-in with sole team liaisons.
+        dir('s-xfi-1', 'fe-lead', 'global-shared'),
+        dir('s-xfi-2', 'be-lead', 'global-shared'),
+        // Cross-group fan-out hitting 1 liaison per team.
+        dir('s-xfo-1', 'global-coord', 'mob-lead'),
+        dir('s-xfo-2', 'global-coord', 'web-lead'),
+        // External fan-out hitting 2 members of `qa`.
+        dir('s-qa-1', 'ext-coord', 'qa-1'),
+        dir('s-qa-2', 'ext-coord', 'qa-2'),
+        // Ungrouped fan-out + 1:1 return callback u-w1 -> u-hub.
+        dir('s-uh-1', 'u-hub', 'u-w1'),
+        dir('s-uh-2', 'u-hub', 'u-w2'),
+        dir('s-uh-ret', 'u-w1', 'u-hub'),
+      ],
+      keepers: inputKeepers,
+      goals: [],
+      tasks: [
+        makeTask('t-m1', 'Non-hub team task 1', 'InProgress', 'rev-mate-1', null),
+        makeTask('t-m2', 'Non-hub team task 2', 'Claimed', 'rev-mate-2', null),
+        makeTask('t-fe', 'FE dev task', 'InProgress', 'fe-dev', null),
+        makeTask('t-be', 'BE dev task', 'InProgress', 'be-dev', null),
+        makeTask('t-mob', 'Mobile dev task', 'InProgress', 'mob-dev', null),
+      ],
+    })
+
+    const laneOf = (name: string) => snap.lanes.find((l) => l.keepers.some((k) => k.name === name))!
+
+    // Grouped -> ungrouped 1:1 directive stays separate with directive links intact.
+    const gLeadLane = laneOf('grouped-lead')
+    const uWorkLane = laneOf('ungrouped-worker')
+    expect(gLeadLane.id).not.toBe(uWorkLane.id)
+    expect(gLeadLane.keepers[0]!.outboundDirectives.map((d) => d.toKeeper)).toEqual(['ungrouped-worker'])
+    expect(uWorkLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('grouped-lead')
+
+    // Ungrouped -> grouped 1:1 directive stays separate with directive links intact.
+    const uLeadLane = laneOf('ungrouped-lead')
+    const gWorkLane = laneOf('grouped-worker')
+    expect(uLeadLane.id).not.toBe(gWorkLane.id)
+    expect(uLeadLane.keepers[0]!.outboundDirectives.map((d) => d.toKeeper)).toEqual(['grouped-worker'])
+    expect(gWorkLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('ungrouped-lead')
+
+    // Intra-group fan-out hub & dispatched workers stay in 3 distinct `code-review` cards,
+    // while non-hub `code-review` teammates still merge into `code-review 팀 흐름`.
+    const revCoordLane = laneOf('rev-coord')
+    const revSisterLane = laneOf('rev-sister')
+    const revBrotherLane = laneOf('rev-brother')
+    const revTeamLane = laneOf('rev-mate-1')
+    expect(new Set([revCoordLane.id, revSisterLane.id, revBrotherLane.id, revTeamLane.id]).size).toBe(4)
+    expect(revCoordLane.groups).toEqual(['code-review'])
+    expect(revSisterLane.groups).toEqual(['code-review'])
+    expect(revBrotherLane.groups).toEqual(['code-review'])
+    expect(revCoordLane.keepers[0]!.outboundDirectives.map((d) => d.toKeeper)).toEqual(['rev-brother', 'rev-sister'])
+    expect(revSisterLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('rev-coord')
+    expect(revBrotherLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('rev-coord')
+    expect(revTeamLane.title).toBe('code-review 팀 흐름')
+    expect(revTeamLane.keepers.map((k) => k.name).sort()).toEqual(['rev-mate-1', 'rev-mate-2'])
+
+    // Intra-group fan-in callers & shared worker stay in 3 separate `ops` cards.
+    const opsALane = laneOf('ops-a')
+    const opsBLane = laneOf('ops-b')
+    const opsSharedLane = laneOf('ops-shared')
+    expect(new Set([opsALane.id, opsBLane.id, opsSharedLane.id]).size).toBe(3)
+    expect(opsSharedLane.keepers[0]!.inboundSchedules.map((inb) => inb.directedByKeeper).sort()).toEqual([
+      'ops-a',
+      'ops-b',
+    ])
+
+    // Cross-group fan-in/fan-out does not eject a sole team liaison from its own `<group> 팀 흐름`.
+    expect(laneOf('fe-lead').id).toBe(laneOf('fe-dev').id)
+    expect(laneOf('fe-lead').title).toBe('frontend 팀 흐름')
+    expect(laneOf('be-lead').id).toBe(laneOf('be-dev').id)
+    expect(laneOf('mob-lead').id).toBe(laneOf('mob-dev').id)
+    expect(laneOf('mob-lead').title).toBe('mobile 팀 흐름')
+
+    // External fan-out targeting >=2 distinct `qa` components still isolates them.
+    expect(new Set([laneOf('ext-coord').id, laneOf('qa-1').id, laneOf('qa-2').id]).size).toBe(3)
+
+    // Ungrouped fan-out with a 1:1 return directive stays separated in Step 4.5.
+    expect(new Set([laneOf('u-hub').id, laneOf('u-w1').id, laneOf('u-w2').id]).size).toBe(3)
+
+    // Partition invariant: every input Keeper appears exactly once across all lanes and idleKeepers.
+    const seenKeepers = [
+      ...snap.lanes.flatMap((l) => l.keepers.map((k) => k.name)),
+      ...snap.idleKeepers.map((k) => k.name),
+    ]
+    expect(seenKeepers.length).toBe(new Set(seenKeepers).size)
+    expect([...seenKeepers].sort()).toEqual(inputKeepers.map((k) => k.name).sort())
+    expect(snap.idleKeepers.map((k) => k.name)).toEqual(['rev-idle'])
+  })
 })
 
 describe('WorkflowsTab DOM integration', () => {
@@ -1594,5 +1747,198 @@ describe('WorkflowsTab DOM integration', () => {
     expect(jumpFromCoord.getAttribute('aria-label')).toBe('coord 흐름으로 이동')
     const revBCard = container.querySelector('[data-testid="lane-keeper-rev-b"]')?.closest('[data-testid="lane-workflow-card"]')
     expect(revBCard?.getAttribute('data-focused')).toBe('true')
+  })
+
+  it('summarizes folded awaiting-verification, active-task, queued, and resting Keepers without double-counting', async () => {
+    const names = [
+      'h-run-1',
+      'h-run-2',
+      'h-run-3',
+      'h-fail-1',
+      'h-verify-a',
+      'h-verify-b',
+      'h-active',
+      'h-queued',
+      'h-rest',
+    ]
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) {
+        return planningResponse({
+          __typename: 'PlanningSnapshot',
+          goals: [jsonGoal('g-hints', '접힘 힌트 목표', 'EXECUTING')],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [
+            { id: 'th-1', title: 'run 1', status: 'Todo', priority: 2, assignee: 'h-run-1', goal_id: 'g-hints' },
+            { id: 'th-2', title: 'run 2', status: 'Todo', priority: 2, assignee: 'h-run-2', goal_id: 'g-hints' },
+            { id: 'th-3', title: 'run 3', status: 'Todo', priority: 2, assignee: 'h-run-3', goal_id: 'g-hints' },
+            { id: 'th-4', title: 'fail 1', status: 'Todo', priority: 2, assignee: 'h-fail-1', goal_id: 'g-hints' },
+            { id: 'th-5a', title: 'verify top', status: 'AwaitingVerification', priority: 1, assignee: 'h-verify-a', goal_id: 'g-hints' },
+            { id: 'th-5b', title: 'verify top active', status: 'InProgress', priority: 2, assignee: 'h-verify-a', goal_id: 'g-hints' },
+            // h-verify-b has awaiting-verification + in-progress + queued items to verify single highest-priority count.
+            { id: 'th-6a', title: 'verify fold', status: 'AwaitingVerification', priority: 1, assignee: 'h-verify-b', goal_id: 'g-hints' },
+            { id: 'th-6b', title: 'active overlap', status: 'InProgress', priority: 2, assignee: 'h-verify-b', goal_id: 'g-hints' },
+            // h-active has in-progress + queued items to verify active > queued exclusivity.
+            { id: 'th-7', title: 'active fold', status: 'InProgress', priority: 2, assignee: 'h-active', goal_id: 'g-hints' },
+            { id: 'th-8', title: 'queued fold', status: 'Todo', priority: 2, assignee: 'h-queued', goal_id: 'g-hints' },
+            { id: 'th-9', title: 'resting fold', status: 'Todo', priority: 2, assignee: 'h-rest', goal_id: 'g-hints' },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: names.map((name) => ({
+            name,
+            status: 'active',
+            phase: 'ready',
+            health: name === 'h-fail-1' ? 'failing' : 'ok',
+            runtime_blocker_summary: name === 'h-fail-1' ? 'provider error' : null,
+            runtime_path_rest: name === 'h-rest'
+              ? { status: 'resting', runtime_id: 'openai.gpt-5.4' }
+              : null,
+            paused: false,
+            keepalive_running: true,
+            activation_mode: 'always',
+            runtime_id: 'openai.gpt-5.4',
+          })),
+        })
+      }
+      if (url.includes('/turns')) {
+        return jsonResponse({
+          keepers: [
+            ...['h-run-1', 'h-run-2', 'h-run-3'].map((name) => ({
+              name,
+              status: 'ok',
+              active_turn: { lane: 'main', started_at_unix: 100, preview: { status_text: '실행 중', activity: 'streaming', updated_at_unix: 101, preparation: null } },
+            })),
+            {
+              name: 'h-verify-a',
+              status: 'ok',
+              active_turn: null,
+              waiting: { state: 'waiting', waiting_count: 2, state_holding_count: 2, due_at: null, waiting_heads: [] },
+            },
+            {
+              name: 'h-verify-b',
+              status: 'ok',
+              active_turn: null,
+              waiting: { state: 'waiting', waiting_count: 2, state_holding_count: 2, due_at: null, waiting_heads: [] },
+            },
+            {
+              name: 'h-active',
+              status: 'ok',
+              active_turn: null,
+              waiting: { state: 'waiting', waiting_count: 1, state_holding_count: 1, due_at: null, waiting_heads: [] },
+            },
+            {
+              name: 'h-queued',
+              status: 'ok',
+              active_turn: null,
+              waiting: { state: 'waiting', waiting_count: 1, state_holding_count: 1, due_at: null, waiting_heads: [] },
+            },
+            {
+              name: 'h-rest',
+              status: 'ok',
+              active_turn: null,
+              waiting: { state: 'idle', waiting_count: 0, state_holding_count: 0, due_at: null, waiting_heads: [] },
+            },
+          ],
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    await waitFor(() => {
+      const moreBtn = container.querySelector('[data-testid="lane-keepers-more-lane:goal:g-hints"]')
+      expect(moreBtn?.textContent?.trim()).toBe(
+        '+4명 작업자 더 보기 (검증 대기 1명 · 작업 진행 1명 · 대기 큐 1명 · 휴식 1명)',
+      )
+    })
+
+    // 4 urgent + 1st awaiting-verification Keeper remain visible; remaining 4 are folded.
+    expect(container.querySelector('[data-testid="lane-keeper-h-verify-a"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-h-verify-b"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-h-active"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-h-queued"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-h-rest"]')).toBeNull()
+  })
+
+  it('surfaces waiting-read failure count on folded Keepers when /turns reports waiting_errors', async () => {
+    const names = ['w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6']
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) {
+        return planningResponse({
+          __typename: 'PlanningSnapshot',
+          goals: [jsonGoal('g-werr', '대기 조회 오류 목표', 'EXECUTING')],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: names.map((name, idx) => ({
+            id: `tw-${idx}`,
+            title: `task ${name}`,
+            status: 'Todo',
+            priority: 2,
+            assignee: name,
+            goal_id: 'g-werr',
+          })),
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: names.map((name) => ({
+            name,
+            status: 'active',
+            phase: 'ready',
+            health: 'ok',
+            paused: false,
+            keepalive_running: true,
+            activation_mode: 'always',
+            runtime_id: 'openai.gpt-5.4',
+          })),
+        })
+      }
+      if (url.includes('/turns')) {
+        return jsonResponse({
+          waiting_errors: [{ what: 'inventory locked' }],
+          keepers: names.map((name) => ({ name, status: 'ok', active_turn: null })),
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    await waitFor(() => {
+      const moreBtn = container.querySelector('[data-testid="lane-keepers-more-lane:goal:g-werr"]')
+      expect(moreBtn?.textContent?.trim()).toBe('+1명 작업자 더 보기 (대기 조회 실패 1명)')
+    })
   })
 })

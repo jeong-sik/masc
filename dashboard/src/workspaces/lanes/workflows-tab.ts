@@ -589,6 +589,8 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     [schedules, rack, subConfig, mergedKeepers, rosterKnown, goals, tasks],
   )
 
+  // Invariant: `buildWorkflowLanes` partitions Keepers via a single DisjointSet key (`keeper:<name>`),
+  // guaranteeing each participating Keeper belongs to at most one `WorkflowLaneCard` (single-valued many-to-one lookup).
   const laneIdByKeeper = useMemo(() => {
     const map = new Map<string, string>()
     for (const card of snapshot.lanes) {
@@ -1244,7 +1246,27 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     const keepersVisibleLimit = Math.max(KEEPERS_COLLAPSED_LIMIT, urgentKeeperCount)
     const keepersExpanded = keepersUserExpanded || hasSearch
     const visibleKeepers = keepersExpanded ? card.keepers : card.keepers.slice(0, keepersVisibleLimit)
-    const hiddenKeeperCount = card.keepers.length - visibleKeepers.length
+    const hiddenKeepers = keepersExpanded ? [] : card.keepers.slice(visibleKeepers.length)
+    const hiddenKeeperCount = hiddenKeepers.length
+    let hiddenVerifyCount = 0
+    let hiddenActiveCount = 0
+    let hiddenQueuedCount = 0
+    let hiddenWaitErrCount = 0
+    let hiddenRestingCount = 0
+    for (const hk of hiddenKeepers) {
+      if (hk.awaitingVerificationCount > 0) hiddenVerifyCount += 1
+      else if (hk.activeTaskCount > 0) hiddenActiveCount += 1
+      else if (hk.queuedHoldingCount > 0) hiddenQueuedCount += 1
+      else if (hk.waitingUnavailable !== null) hiddenWaitErrCount += 1
+      else if (hk.resting) hiddenRestingCount += 1
+    }
+    const hiddenKeeperHints: string[] = []
+    if (hiddenVerifyCount > 0) hiddenKeeperHints.push(`검증 대기 ${hiddenVerifyCount}명`)
+    if (hiddenActiveCount > 0) hiddenKeeperHints.push(`작업 진행 ${hiddenActiveCount}명`)
+    if (hiddenQueuedCount > 0) hiddenKeeperHints.push(`대기 큐 ${hiddenQueuedCount}명`)
+    if (hiddenWaitErrCount > 0) hiddenKeeperHints.push(`대기 조회 실패 ${hiddenWaitErrCount}명`)
+    if (hiddenRestingCount > 0) hiddenKeeperHints.push(`휴식 ${hiddenRestingCount}명`)
+    const hiddenKeeperSuffix = hiddenKeeperHints.length > 0 ? ` (${hiddenKeeperHints.join(' · ')})` : ''
 
     const unassignedKey = `unassigned:${card.id}`
     const unassignedExpanded = Boolean(expandedTaskBuckets[unassignedKey])
@@ -1314,11 +1336,11 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                 ${hiddenKeeperCount > 0 && html`
                   <button
                     type="button"
-                    className="btn-ghost ln-wake-btn ln-more-btn"
+                    className="btn-ghost ln-wake-btn ln-more-btn tnum"
                     data-testid=${`lane-keepers-more-${card.id}`}
                     onClick=${() => toggleTaskBucket(keepersKey)}
                   >
-                    +${hiddenKeeperCount}명 작업자 더 보기
+                    +${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}
                   </button>
                 `}
                 ${keepersUserExpanded && !hasSearch && card.keepers.length > keepersVisibleLimit && html`

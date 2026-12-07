@@ -146,6 +146,9 @@ export interface SpotlightActor {
   readonly queuedHoldingCount: number
 }
 
+/** Partition invariant: `buildWorkflowLanes` models each Keeper as a single
+ *  `DisjointSet` node (`keeper:<name>`), so every participating Keeper appears
+ *  in `keepers` of at most one `WorkflowLaneCard` and is disjoint from `idleKeepers`. */
 export interface WorkflowLanesSnapshot {
   readonly lanes: readonly WorkflowLaneCard[]
   readonly spotlight: readonly SpotlightActor[]
@@ -962,21 +965,44 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     }
   }
 
+  // Structural fan-out / fan-in directive hub participants (`out > 1` or `in > 1`).
+  // Step 4.5 skips ungrouped components containing any hub participant so return or
+  // adjacent 1:1 edges cannot pull a hub coordinator/worker into another card. Step 5
+  // computes same-group star collisions (`step5HubIsolatedRoots`) separately so a sole
+  // team liaison talking to an external hub still stays inside its `<group> 팀 흐름`.
+  const hubParticipantKeepers = new Set<string>()
+  for (const { requester, wakeTarget } of crossKeeperDirectives) {
+    const isFanOut = (distinctTargetsByRequester.get(requester)?.size ?? 0) > 1
+    const isFanIn = (distinctRequestersByTarget.get(wakeTarget)?.size ?? 0) > 1
+    if (isFanOut || isFanIn) {
+      hubParticipantKeepers.add(requester)
+      hubParticipantKeepers.add(wakeTarget)
+    }
+  }
+
   // 4.5 Join 1-to-1 ungrouped cross-Keeper directives without collapsing multi-target
   // fan-out hubs, different team groups, distinct open Goals, or distinct Add-on run_ids.
   // Same-group directives are deferred to Step 5 so the team's Goals/runs check applies uniformly.
   const inspectComponents = () => {
     const meta = new Map<
       string,
-      { readonly compGroups: Set<string>; readonly compOpenGoals: Set<string>; readonly compRuns: Set<string> }
+      {
+        readonly compGroups: Set<string>
+        readonly compOpenGoals: Set<string>
+        readonly compRuns: Set<string>
+        readonly compHasHubParticipant: boolean
+      }
     >()
     for (const [root, nodes] of ds.groups()) {
       const compGroups = new Set<string>()
       const compOpenGoals = new Set<string>()
       const compRuns = new Set<string>()
+      let compHasHubParticipant = false
       for (const node of nodes) {
         if (node.startsWith('keeper:')) {
-          const roster = rosterByName.get(node.slice(7))
+          const keeperName = node.slice(7)
+          if (hubParticipantKeepers.has(keeperName)) compHasHubParticipant = true
+          const roster = rosterByName.get(keeperName)
           const grp = roster ? keeperGroupName(roster.group) : null
           if (grp !== null) compGroups.add(grp)
         } else if (node.startsWith('goal:')) {
@@ -988,7 +1014,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
           if (mod?.runId !== null && mod?.runId !== undefined) compRuns.add(mod.runId)
         }
       }
-      meta.set(root, { compGroups, compOpenGoals, compRuns })
+      meta.set(root, { compGroups, compOpenGoals, compRuns, compHasHubParticipant })
     }
     return meta
   }
@@ -1007,6 +1033,8 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       if (!metaA || !metaB) continue
       // Any grouped component (including same-group directives) is handled uniformly in Step 5.
       if (metaA.compGroups.size > 0 || metaB.compGroups.size > 0) continue
+      // Keep ungrouped hub participants separated even when connected by a return or adjacent 1:1 edge.
+      if (metaA.compHasHubParticipant || metaB.compHasHubParticipant) continue
       tentative.union(rootA, rootB)
     }
     for (const roots of tentative.groups().values()) {
@@ -1029,12 +1057,42 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   }
 
   // 5. Join single-group participating components without collapsing distinct open Goals,
-  // distinct Add-on run_ids, or transitively snowballing across different team groups.
+  // distinct Add-on run_ids, fan-out/fan-in directive stars with >=2 distinct components
+  // in the same group, or transitively snowballing across different team groups. Non-hub
+  // teammates (including 1:1 same-group directives and sole team liaisons interacting with
+  // external hubs) still merge into `<group> 팀 흐름`.
+  const step5Meta = inspectComponents()
+  const step5HubIsolatedRoots = new Set<string>()
+  const markStarIntraGroupCollisions = (participants: readonly string[]) => {
+    const rootsByGroup = new Map<string, Set<string>>()
+    for (const name of participants) {
+      const root = ds.find(kKeeper(name))
+      const meta = step5Meta.get(root)
+      if (!meta || meta.compGroups.size !== 1) continue
+      const [soleGroup] = meta.compGroups
+      if (soleGroup === undefined) continue
+      const set = rootsByGroup.get(soleGroup) ?? new Set<string>()
+      set.add(root)
+      rootsByGroup.set(soleGroup, set)
+    }
+    for (const roots of rootsByGroup.values()) {
+      if (roots.size > 1) {
+        for (const root of roots) step5HubIsolatedRoots.add(root)
+      }
+    }
+  }
+  for (const [requester, targets] of distinctTargetsByRequester) {
+    if (targets.size > 1) markStarIntraGroupCollisions([requester, ...targets])
+  }
+  for (const [target, requesters] of distinctRequestersByTarget) {
+    if (requesters.size > 1) markStarIntraGroupCollisions([target, ...requesters])
+  }
+
   const compsByGroup = new Map<
     string,
     Array<{ readonly root: string; readonly compOpenGoals: Set<string>; readonly compRuns: Set<string> }>
   >()
-  for (const [root, { compGroups, compOpenGoals, compRuns }] of inspectComponents()) {
+  for (const [root, { compGroups, compOpenGoals, compRuns }] of step5Meta) {
     if (compGroups.size !== 1) continue
     const [soleGroup] = compGroups
     if (soleGroup === undefined) continue
@@ -1050,10 +1108,11 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       for (const g of comp.compOpenGoals) allGoals.add(g)
       for (const r of comp.compRuns) allRuns.add(r)
     }
+    const nonHubComps = comps.filter((c) => !step5HubIsolatedRoots.has(c.root))
     const toMerge =
       allGoals.size <= 1 && allRuns.size <= 1
-        ? comps
-        : comps.filter((c) => c.compOpenGoals.size === 0 && c.compRuns.size === 0)
+        ? nonHubComps
+        : nonHubComps.filter((c) => c.compOpenGoals.size === 0 && c.compRuns.size === 0)
     if (toMerge.length > 1) {
       const anchor = toMerge[0]!.root
       for (let i = 1; i < toMerge.length; i += 1) {

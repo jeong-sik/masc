@@ -1,3 +1,9 @@
+type ApprovalQueueUnavailable {
+  title: String!
+  operatorDetail: String!
+  severity: String!
+}
+
 enum CompletionAuthorityKind {
   SYSTEM_LLM_AGENT
   HUMAN_OPERATOR
@@ -19,6 +25,34 @@ type Goal implements Node {
   updatedAt: String!
   criterionReview: GoalCriterionReview!
   verification: GoalVerificationResult!
+  linkedTaskCount: Int!
+  linkedTaskSummary: GoalLinkedTaskSummary!
+  linkedTasks: [GoalLinkedTask!]!
+  pendingApprovalCount: Int!
+  linkedKeeperNames: [String!]!
+  activity: GoalActivity!
+}
+
+union GoalActivity = GoalActivityObserved | GoalActivityUnavailable
+
+type GoalActivityObserved {
+  source: GoalActivitySource!
+  lastActivityAt: String!
+  stagnationSeconds: Int!
+  latestKeeperRef: String
+  latestTurnRef: Int
+}
+
+enum GoalActivitySource {
+  TASK
+  APPROVAL
+  RUNTIME
+  GOAL_METADATA
+  MULTIPLE
+}
+
+type GoalActivityUnavailable {
+  unavailable: Boolean!
 }
 
 type GoalCompletionIdle {
@@ -83,6 +117,24 @@ type GoalHumanConfirmed {
   operatorId: String!
   confirmedAt: String!
   timing: GoalConfirmationTiming
+}
+
+type GoalLinkedTask {
+  taskId: String!
+  title: String!
+  status: TaskStatusKind!
+  assignee: String
+  priority: Int!
+}
+
+type GoalLinkedTaskSummary {
+  total: Int!
+  done: Int!
+  open: Int!
+  terminal: Int!
+  awaitingVerification: Int!
+  cancelled: Int!
+  unassigned: Int!
 }
 
 union GoalMeasure = GoalCountMeasure | GoalDoneWhenMeasure | GoalQuantityMeasure
@@ -187,6 +239,11 @@ type GoalStoreUnavailable {
   resetStep: GoalResetStepKind!
 }
 
+type GoalTaskLinksUnavailable {
+  detail: String!
+  goals: [Goal!]!
+}
+
 enum GoalUnavailableReasonKind {
   MISSING_AFTER_INIT
   UNREADABLE
@@ -208,6 +265,17 @@ type GoalVerificationRecord {
 
 union GoalVerificationResult = GoalVerificationLedgerError | GoalVerificationRecord
 
+union GoalsResult = ApprovalQueueUnavailable | GoalStoreUnavailable | GoalTaskLinksUnavailable | GoalsSnapshot
+
+type GoalsSnapshot {
+  generatedAt: String!
+  goals: [Goal!]!
+  pendingApprovalsTotal: Int!
+  rollup: GoalRollup!
+  linkedTasksTotal: Int!
+  linkedTasksDone: Int!
+}
+
 interface Node {
   id: ID!
 }
@@ -224,6 +292,7 @@ type PlanningSnapshot {
 type Query {
   node(id: ID!): Node
   planning: PlanningResult!
+  goals: GoalsResult!
 }
 
 type TaskBacklogCounts {
@@ -233,4 +302,13 @@ type TaskBacklogCounts {
   awaitingVerification: Int!
   done: Int!
   cancelled: Int!
+}
+
+enum TaskStatusKind {
+  TODO
+  CLAIMED
+  IN_PROGRESS
+  AWAITING_VERIFICATION
+  DONE
+  CANCELLED
 }

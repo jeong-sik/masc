@@ -56,3 +56,8 @@ jobs:
             python3 "${suite}" -v
             echo "::endgroup::"
           done
+          if [ -f scripts/gen_tui_graphql_query.py ]; then
+            echo "::group::scripts/gen_tui_graphql_query.py --check"
+            python3 scripts/gen_tui_graphql_query.py --check
+            echo "::endgroup::"
+          fi

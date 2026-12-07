@@ -113,8 +113,11 @@ let spawn_stream ?on_error t fn =
     if Eio.Promise.is_resolved abandoned then mark_stopped ()
     else
       match
+        (* [stopped] is resolved only in the arms below, never from a
+           switch release hook: a release hook runs while the exception is
+           still unwinding, so a waiter on another domain could observe the
+           stop before [on_error] had run. *)
         Eio.Switch.run (fun stream_sw ->
-            Eio.Switch.on_release stream_sw mark_stopped;
             Eio.Fiber.first
               (fun () -> fn ~sw:stream_sw)
               (fun () -> Eio.Promise.await abandoned))
@@ -125,9 +128,11 @@ let spawn_stream ?on_error t fn =
           raise cancelled
       | exception ex ->
           (* Isolate non-cancellation exceptions to this stream fiber so
-             [job_sw] and all sibling streams/requests continue undisturbed. *)
-          mark_stopped ();
-          Option.iter (fun cb -> cb ex) on_error
+             [job_sw] and all sibling streams/requests continue undisturbed.
+             [on_error] finishes before the stop is published, so a caller
+             that returns from [await_stream_stopped] sees its effects. *)
+          Fun.protect ~finally:mark_stopped (fun () ->
+              Option.iter (fun cb -> cb ex) on_error)
   in
   enqueue t { run = job_run; on_close = mark_stopped };
   { abandon; stopped }

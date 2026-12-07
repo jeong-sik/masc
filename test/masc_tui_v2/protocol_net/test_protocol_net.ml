@@ -2221,9 +2221,15 @@ let test_io_domain_isolation_and_shutdown () =
             Atomic.set sibling_alive true)
       in
       Eio.Promise.await sibling_ready;
+      (* [on_error] lingers before recording, so a stop published before
+         [on_error] returns is caught here every time rather than only when
+         the IO domain happens to lose the race. *)
+      let clock = Eio.Stdenv.clock env in
       let bad =
         Io_domain.spawn_stream
-          ~on_error:(fun _ -> Atomic.set captured_exn true)
+          ~on_error:(fun _ ->
+            Eio.Time.sleep clock 0.05;
+            Atomic.set captured_exn true)
           io
           (fun ~sw:_ -> raise (Invalid_argument "boom"))
       in

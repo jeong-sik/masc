@@ -327,36 +327,35 @@ let create ~base_path () =
     (fun _context _name arguments -> Eio.Mutex.use_ro mutex (fun () ->
       Machine_input_history.read history ~arguments:(Option.value ~default:`Null arguments)
       |> Result.map (fun data -> {S.content=[];is_error=Some false;structured_content=Some data;_meta=None}))) server in
-  (* The retained frame is a PNG: every observation keeps its screen as
-     evidence, and a raw 640x480 rgb8 frame was 1.2 MB of it (#49804). *)
+  (* Every observation keeps its screen as evidence. The screen leaves as a
+     PNG file of its own (#49804). *)
   let live_snapshot () =
     let open Result.Syntax in
-    let+ fields = match Machine.off_domain (fun () -> Dos_lane.live ~since:None) with
-      | Dos_lane.Nothing_loaded -> Ok ["state", `String "no_machine"]
-      | Dos_lane.Unchanged mark -> Ok ["state", `String "unchanged";
-          "change_count", `Int mark.count; "incarnation", `String mark.incarnation]
+    let+ fields, screen = match Machine.off_domain (fun () -> Dos_lane.live ~since:None) with
+      | Dos_lane.Nothing_loaded -> Ok (["state", `String "no_machine"], None)
+      | Dos_lane.Unchanged mark -> Ok (["state", `String "unchanged";
+          "change_count", `Int mark.count; "incarnation", `String mark.incarnation], None)
       | Dos_lane.Changed (mark, frame) ->
-          let+ png = Machine.off_domain (fun () ->
-            Rgb_png.encode ~width:frame.width ~height:frame.height ~rgb:frame.rgb)
+          let+ screen = Machine.off_domain (fun () ->
+            Result.bind (Rgb_png.encode ~width:frame.width ~height:frame.height ~rgb:frame.rgb)
+              Machine_observation_packet.Screen.of_png)
             |> Result.map_error (fun message -> "DOS screen PNG encoding failed: " ^ message) in
-          ["state", `String "changed";
-           "change_count", `Int mark.count; "incarnation", `String mark.incarnation;
-           "screen", `Assoc ["format", `String "png"; "width", `Int frame.width;
-             "height", `Int frame.height; "png_base64", `String (Base64.encode_string png)]] in
+          (["state", `String "changed";
+            "change_count", `Int mark.count; "incarnation", `String mark.incarnation], Some screen) in
     `Assoc (["source_kind", `String "dos_capture";
-      "activity", Machine_action_feed.to_json_list (Dos_lane.recent_activity ())] @ fields) in
+      "activity", Machine_action_feed.to_json_list (Dos_lane.recent_activity ())] @ fields), screen in
   guarded "lane_observe" ~description:"Read this worker's DOS screen without advancing the machine."
     ~input_schema:(`Assoc ["type", `String "object"; "properties", `Assoc [
       "binding", `Assoc ["type", `String "object"]; "sources", `Assoc ["type", `String "array"]]])
     (fun _context _name _arguments -> Eio.Mutex.use_ro mutex (fun () ->
       let observed = match Machine.off_domain Dos_lane.capture_with_identity with
       | Error Dos_lane.No_machine -> Machine_input_history.clear history;
-          Result.map (fun live -> json_response (`Assoc ["rows", `List [`Assoc [
+          Result.map (fun (live, screen) -> `Assoc ["rows", `List [`Assoc [
           "id", `String "screen"; "lane_id", `String "dos/screen"; "kind", `String "value";
           "title", `String "DOS machine"; "observed_at", `Float (Time_compat.now ());
           "subject_id", `String "dos"; "clock", `Null; "actor", `Null;
           "fields", `Assoc ["machine_loaded", `Bool false; "machine_live", live]; "evidence", `List []; "related_ids", `List []]];
-          "coverage", `List []])) (live_snapshot ())
+          "coverage", `List []], screen) (live_snapshot ())
       | Error
           (( Dos_lane.Activity_disabled
            | Dos_lane.Activity_unobserved
@@ -372,7 +371,7 @@ let create ~base_path () =
           let o = capture.Dos_lane.observation in
           let inputs = Machine_input_history.publish history ~incarnation:capture.incarnation
             ~entry_count:capture.input_count ~newest_first:capture.input_ledger in
-          Result.map (fun live -> json_response (`Assoc [
+          Result.map (fun (live, screen) -> `Assoc [
             "rows", `List [`Assoc ["id", `String "screen"; "lane_id", `String "dos/screen";
               "kind", `String "value"; "title", `String "DOS screen";
               "observed_at", `Float (Time_compat.now ()); "subject_id", `String capture.incarnation;
@@ -381,9 +380,6 @@ let create ~base_path () =
               "evidence", `List []; "related_ids", `List []]];
             "coverage", `List [`Assoc ["source_id", `String "machine";
               "incarnation", `String capture.incarnation; "cursor", `String (string_of_int capture.input_count);
-              "complete", `Bool true; "detail", `Null]]])) (live_snapshot ()) in
-      match observed with
-      | Error _ as error -> error
-      | Ok result ->
-          let packet = Option.value ~default:`Null result.S.structured_content in
-          Result.map json_response (Machine_observation_packet.encode packet))) server
+              "complete", `Bool true; "detail", `Null]]], screen) (live_snapshot ()) in
+      Result.bind observed (fun (packet, screen) ->
+        Result.map json_response (Machine_observation_packet.encode ~screen packet)))) server

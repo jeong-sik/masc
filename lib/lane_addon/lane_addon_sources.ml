@@ -451,14 +451,16 @@ let snapshot_file ~access ~store ~max_bytes ~id path =
             :: List.remove_assoc "snapshot_evidence" (List.remove_assoc "observations" fields)))
       | _ -> Error "source must include cursor, complete, detail and observations"
   with Yojson.Json_error message -> Error message
-let is_png_screen = function
-  | `Assoc screen ->
-      (match List.assoc_opt "format" screen, List.assoc_opt "width" screen,
-             List.assoc_opt "height" screen, List.assoc_opt "png_base64" screen with
-       | Some (`String "png"), Some (`Int width), Some (`Int height), Some (`String _) ->
-           width > 0 && height > 0
-       | _ -> false)
-  | _ -> false
+type machine_screen = { width : int; height : int; png : Lane_addon_types.evidence }
+let machine_screen_of_json json =
+  Result.map (fun { Machine_observation_packet.Screen_reference.width; height; uri; sha256 } ->
+    { width; height; png = { Lane_addon_types.uri; sha256 = Some sha256 } })
+    (Machine_observation_packet.Screen_reference.of_json json)
+let read_machine_screen ~store ~max_bytes screen =
+  let* png = Lane_addon_store.read_blob ~max_bytes store screen.png in
+  if Rgb_png.dimensions png = Some (screen.width, screen.height) && Rgb_png.has_complete_chunks png
+  then Ok png
+  else Error "machine screen blob is not the PNG its observation names"
 let machine_capture ~store ~resolve_machine_output ~machine ~id =
   let* captured = resolve_machine_output machine in
   let* row = match List.filter (fun (row : Lane_addon_types.row) ->
@@ -468,7 +470,7 @@ let machine_capture ~store ~resolve_machine_output ~machine ~id =
     let* reference = Lane_addon_types.evidence_of_json value in
     if List.mem reference row.evidence then Ok reference else Error "machine reference is not declared row evidence" in
   let* live_ref = declared_reference (List.assoc "machine_live" row.fields) in
-  (* The screen blob's digest check, parse and the re-encoded screen below
+  (* The machine_live blob's digest check and parse, and the PNG read below,
      run on the system-thread host, not on the calling domain (#46410). *)
   let* live = Systhread_host.run ~label:"machine-capture-screen-read" (fun () ->
     let* bytes = Lane_addon_store.read_blob ~max_bytes:captured.worker_max_bytes store live_ref in
@@ -480,9 +482,11 @@ let machine_capture ~store ~resolve_machine_output ~machine ~id =
     else Error "machine worker has no complete loaded screen" in
   let* incarnation = text live "incarnation" in
   let* () = if incarnation = row.subject_id then Ok () else Error "machine screen and input capture identities differ" in
-  let* image = match List.assoc_opt "screen" live with
-    | Some image when is_png_screen image -> Ok image
-    | Some _ | None -> Error "machine screen artifact has no PNG frame" in
+  let* screen = match List.assoc_opt "screen" live with
+    | Some json -> machine_screen_of_json json
+    | None -> Error "machine screen artifact has no PNG frame" in
+  let* () = if List.mem screen.png row.evidence then Ok ()
+    else Error "machine screen PNG is not declared row evidence" in
   let* ledger = match List.assoc_opt "input_ledger" row.fields with
     | Some (`Assoc fields) when List.assoc_opt "format" fields = Some (`String "machine-input-jsonl-sequence") -> Ok fields
     | _ -> Error "machine worker input history has not been retained" in
@@ -490,8 +494,10 @@ let machine_capture ~store ~resolve_machine_output ~machine ~id =
     | Some (`Int n) when n >= 0 -> Ok n | _ -> Error "invalid machine input count" in
   let* input_ledger = match List.assoc_opt "evidence" ledger with
     | Some value -> declared_reference value | None -> Error "machine input evidence missing" in
-  let* screen = Systhread_host.run ~label:"machine-capture-screen-write" (fun () ->
-    Lane_addon_store.write_blob store (Yojson.Safe.to_string image)) in
+  (* The capture names the PNG the worker retained, after reading it back:
+     a reference to a missing or foreign blob is refused here (#49804). *)
+  let* _png = Systhread_host.run ~label:"machine-capture-screen-png-read" (fun () ->
+    read_machine_screen ~store ~max_bytes:captured.worker_max_bytes screen) in
   let* current = resolve_machine_output machine in
   let* () = if current.worker_instance=captured.worker_instance && current.worker_seq=captured.worker_seq
     then Ok () else Error "machine observation changed during acquisition" in
@@ -506,7 +512,8 @@ let machine_capture ~store ~resolve_machine_output ~machine ~id =
     | Machine_lane.Dos -> List.filter (fun (key,_) -> key="program" || key="controller") row.fields in
   let observation = `Assoc (["id",`String row.id;"kind",`String "capture";
     "observed_at",`Float row.observed_at;"actor",`Null;
-    "evidence",`List [evidence_json screen;evidence_json input_ledger];"screen",evidence_json screen;
+    "evidence",`List [evidence_json screen.png;evidence_json input_ledger];"screen",evidence_json screen.png;
+    "screen_image",`Assoc ["format",`String "png";"width",`Int screen.width;"height",`Int screen.height];
     "machine_id",`String machine_id;"incarnation",`String incarnation;clock_field,clock;
     "input_cursor",cursor;"input_ledger",`Assoc ["format",`String format;
       "entry_count",`Int count;"evidence",evidence_json input_ledger]] @ extra) in

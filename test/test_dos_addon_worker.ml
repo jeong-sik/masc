@@ -25,6 +25,32 @@ let live_observation result =
   check string "context URI identifies the screen artifact" ("lane-evidence:" ^ digest) (reference |> member "uri" |> to_string);
   Yojson.Safe.from_string bytes
 
+(* The screen leaves as its own image/png artifact, declared as row evidence;
+   machine_live.screen keeps only its format, size and digest (#49804). *)
+let screen_png result =
+  let open Yojson.Safe.Util in
+  let packet = data result in
+  let row = packet |> member "rows" |> to_list |> List.hd in
+  let screen = live_observation result |> member "screen" in
+  check string "the screen format stays in the observation JSON" "png"
+    (screen |> member "format" |> to_string);
+  let digest = screen |> member "png" |> member "sha256" |> to_string in
+  check string "the screen reference names its retained blob" ("lane-evidence:" ^ digest)
+    (screen |> member "png" |> member "uri" |> to_string);
+  let bytes artifact = artifact |> member "data_base64" |> to_string |> Base64.decode_exn in
+  let artifact = packet |> member "artifacts" |> to_list
+    |> List.find (fun artifact -> Agent_core_sha256.(to_hex (digest_string (bytes artifact))) = digest) in
+  check string "the screen artifact is a PNG file" "image/png" (artifact |> member "mime_type" |> to_string);
+  check bool "the screen artifact is declared row evidence" true
+    (List.mem (artifact |> member "id")
+       (row |> member "evidence" |> to_list |> List.map (member "artifact_id")));
+  let png = bytes artifact in
+  check bool "the screen bytes start with the PNG signature" true
+    (String.starts_with ~prefix:"\137PNG\r\n\026\n" png);
+  check (pair int int) "the observation names the size in the PNG header"
+    (Int32.to_int (String.get_int32_be png 16), Int32.to_int (String.get_int32_be png 20))
+    (screen |> member "width" |> to_int, screen |> member "height" |> to_int)
+
 let rec remove_owned_tree path =
   match (Unix.lstat path).Unix.st_kind with
   | Unix.S_DIR ->
@@ -90,12 +116,7 @@ let test_stdio_controller () =
               check bool "host admitted load" false (loaded.is_error = Some true);
               check bool "verified caller owns controller" true (snapshot () = `String "fixture");
               let observed = raw "lane_observe" (`Assoc ["binding", `Assoc []; "sources", `List []]) in
-              let retained = Yojson.Safe.Util.(live_observation observed |> member "screen") in
-              check string "loaded observation retains its screen as a PNG" "png"
-                Yojson.Safe.Util.(retained |> member "format" |> to_string);
-              check bool "the retained screen bytes start with the PNG signature" true
-                (String.starts_with ~prefix:"\137PNG\r\n\026\n"
-                  Yojson.Safe.Util.(retained |> member "png_base64" |> to_string |> Base64.decode_exn));
+              screen_png observed;
               let screen = call ~principal:Lane_addon_call_context.Anonymous "masc_dos_screen" (`Assoc []) in
               check bool "pad detail remains opt-in" true (member "pad" screen = `Null);
               check bool "seat saves name comes from worker observation" true

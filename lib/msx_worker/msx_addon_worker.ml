@@ -103,31 +103,30 @@ let invoke ~base_path ~principal ~tool ~arguments =
   contain ~tool_name:(Msx_tool.name tool) ~start_time:(Tool_timing.start ())
     (fun () -> invoke_unguarded ~base_path ~principal ~tool ~arguments)
 
-(* The retained frame is a PNG, as the DOS worker's is: every observation
-   keeps its screen as evidence, and raw rgb8 pixels were most of it (#49804). *)
+(* Every observation keeps its screen as evidence. The screen leaves as a PNG
+   file of its own, as the DOS worker's does (#49804). *)
 let live_snapshot () =
   match Msx_lane.live ~since:None with
-  | Msx_lane.Nothing_loaded -> Ok (`Assoc ["source_kind", `String "msx_capture"; "state", `String "no_machine"])
+  | Msx_lane.Nothing_loaded ->
+      Ok (`Assoc ["source_kind", `String "msx_capture"; "state", `String "no_machine"], None)
   | Msx_lane.Unchanged mark -> Ok (`Assoc ["source_kind", `String "msx_capture";
-      "state", `String "unchanged"; "change_count", `Int mark.count; "incarnation", `String mark.incarnation])
+      "state", `String "unchanged"; "change_count", `Int mark.count; "incarnation", `String mark.incarnation], None)
   | Msx_lane.Changed (mark, frame) ->
-      Msx_worker_png.encode_frame frame
+      Result.bind (Msx_worker_png.encode_frame frame) Machine_observation_packet.Screen.of_png
       |> Result.map_error (fun message -> "MSX screen PNG encoding failed: " ^ message)
-      |> Result.map (fun png -> `Assoc ["source_kind", `String "msx_capture";
+      |> Result.map (fun screen -> `Assoc ["source_kind", `String "msx_capture";
         "state", `String "changed"; "change_count", `Int mark.count; "incarnation", `String mark.incarnation;
-        "frame_number", `Int frame.number; "screen", `Assoc ["format", `String "png";
-          "width", `Int frame.width; "height", `Int frame.height;
-          "png_base64", `String (Base64.encode_string png)]])
+        "frame_number", `Int frame.number], Some screen)
 
 let observation history () =
   match Msx_lane.capture_with_identity () with
   | Error Msx_lane.No_machine -> Machine_input_history.clear history;
-    Result.map (fun live -> `Assoc ["rows", `List [`Assoc [
+    Result.map (fun (live, screen) -> `Assoc ["rows", `List [`Assoc [
       "id", `String "screen"; "lane_id", `String "msx/screen"; "kind", `String "value";
       "title", `String "MSX machine"; "observed_at", `Float (Time_compat.now ());
       "subject_id", `String "msx"; "clock", `Null; "actor", `Null;
       "fields", `Assoc ["machine_loaded", `Bool false; "machine_live", live]; "evidence", `List []; "related_ids", `List []]];
-      "coverage", `List []]) (live_snapshot ())
+      "coverage", `List []], screen) (live_snapshot ())
   | Error
       (( Msx_lane.Activity_disabled | Msx_lane.Activity_unobserved
        | Msx_lane.Invalid_request _ | Msx_lane.Effect_unknown _ | Msx_lane.Unreadable _
@@ -137,7 +136,7 @@ let observation history () =
       let o = capture.Msx_lane.observation in
       let inputs = Machine_input_history.publish history ~incarnation:capture.incarnation
         ~entry_count:capture.input_count ~newest_first:capture.input_ledger in
-      Result.map (fun live -> `Assoc [
+      Result.map (fun (live, screen) -> `Assoc [
         "rows", `List [`Assoc [
           "id", `String "screen"; "lane_id", `String "msx/screen";
           "kind", `String "value"; "title", `String "MSX screen";
@@ -149,7 +148,7 @@ let observation history () =
         "coverage", `List [`Assoc [
           "source_id", `String "machine"; "incarnation", `String capture.incarnation;
           "cursor", `String (string_of_int capture.input_count);
-          "complete", `Bool true; "detail", `Null]]]) (live_snapshot ())
+          "complete", `Bool true; "detail", `Null]]], screen) (live_snapshot ())
 
 let schemas () =
   Msx_tool.all
@@ -215,7 +214,8 @@ let create ~base_path () =
       "sources", `Assoc ["type", `String "array"]]])
     (fun _context _name _arguments ->
       contain_message ~what:"Screen observation" (fun () ->
-        match Result.bind (observation history ()) Machine_observation_packet.encode with
+        match Result.bind (observation history ()) (fun (packet, screen) ->
+          Machine_observation_packet.encode ~screen packet) with
         | Error message -> Error message
         | Ok data ->
             Ok {S.content=[S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];

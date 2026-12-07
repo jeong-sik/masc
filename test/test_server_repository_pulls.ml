@@ -344,23 +344,10 @@ let test_reader_not_declared_reads_nothing () =
   in
   (match snapshot.reader with
    | Facts.Reader_not_declared -> ()
-   | _ -> failf "no [repositories] pr_reader must read as not declared");
+   | _ -> failf "no [repositories] github_token_file must read as not declared");
   match pulls_by_id snapshot with
   | [ ("masc", Facts.Pulls_not_read); ("mirror", Facts.Pulls_not_github) ] -> ()
   | _ -> failf "a GitHub repository stays unread and a non-GitHub one says so"
-
-let test_reader_keeper_missing () =
-  let base_path = temp_base_path () in
-  register base_path;
-  write_file
-    (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-    "[repositories]\npr_reader = \"nobody-here\"\n";
-  let snapshot =
-    Pulls.refresh ~now ~http_post:never_called ~config:(Masc.Workspace.default_config base_path) ~previous:Facts.initial
-  in
-  match snapshot.reader with
-  | Facts.Reader_keeper_missing { keeper = "nobody-here" } -> ()
-  | _ -> failf "a pr_reader naming no Keeper must say which Keeper is missing"
 
 let test_unknown_key_is_refused () =
   let base_path = temp_base_path () in
@@ -374,19 +361,21 @@ let test_unknown_key_is_refused () =
   | Facts.Reader_declaration_invalid _ -> ()
   | _ -> failf "a misspelt key must not read as no declaration"
 
-(* A workspace whose reader is ready: runtime.toml names [reader], the Keeper
-   is declared, and its GitHub CLI holds [token] for github.com. One GitHub
-   repository is registered. *)
-let reader_keeper = "pr-reader"
+(* A workspace whose reader is ready: runtime.toml names the token file in
+   the workspace, and the file holds [token] with no permission for group or
+   others. One GitHub repository is registered. *)
+let token_file_of base_path = Filename.concat base_path "github-reader-token"
 
-let write_reader_token ?(host = "github.com") base_path token =
-  match Masc.Keeper_github_identity.secret_files_of_base_path ~base_path ~keeper_name:reader_keeper with
-  | [ hosts ] ->
-    write_file
-      hosts
-      (Printf.sprintf "%s:\n  user: reader\n  oauth_token: %s\n" host token);
-    Unix.chmod hosts 0o600
-  | _ -> failf "expected one hosts.yml path for the reader"
+let write_reader_token base_path token =
+  let path = token_file_of base_path in
+  write_file path token;
+  Unix.chmod path 0o600
+
+(* [\[repositories\]] naming the workspace's token file, then [rest]. *)
+let declare_reader ?(rest = "") base_path =
+  write_file
+    (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+    (Printf.sprintf "[repositories]\ngithub_token_file = %S\n%s" (token_file_of base_path) rest)
 
 let ready_base_path ~token =
   let base_path = temp_base_path () in
@@ -397,14 +386,58 @@ let ready_base_path ~token =
    with
    | Ok () -> ()
    | Error message -> failf "save_all: %s" message);
-  write_file
-    (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-    (Printf.sprintf "[repositories]\npr_reader = %S\n" reader_keeper);
-  write_file
-    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path reader_keeper)
-    "[keeper]\n";
+  declare_reader base_path;
   write_reader_token base_path token;
   base_path
+
+(* Each check of the credential file is named, and GitHub is not asked with
+   anything else. *)
+let test_a_token_file_that_fails_its_check_is_named () =
+  let unreadable ~why ~expected prepare =
+    let base_path = temp_base_path () in
+    register base_path;
+    prepare base_path;
+    let snapshot =
+      Pulls.refresh ~now ~http_post:never_called ~config:(Masc.Workspace.default_config base_path)
+        ~previous:Facts.initial
+    in
+    match snapshot.reader with
+    | Facts.Reader_token_unreadable error when error = expected -> ()
+    | reader ->
+      failf "%s: got %s" why (Yojson.Safe.to_string (Facts.reader_to_yojson reader))
+  in
+  unreadable ~why:"no file at the path" ~expected:Runtime_api_key_file.Missing declare_reader;
+  unreadable ~why:"a file others can read" ~expected:Runtime_api_key_file.Not_private (fun base_path ->
+    declare_reader base_path;
+    write_reader_token base_path "gho_reader";
+    Unix.chmod (token_file_of base_path) 0o644);
+  unreadable ~why:"an empty file" ~expected:Runtime_api_key_file.Empty (fun base_path ->
+    declare_reader base_path;
+    write_reader_token base_path "\n");
+  unreadable ~why:"a relative path" ~expected:Runtime_api_key_file.Relative_path (fun base_path ->
+    write_file
+      (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+      "[repositories]\ngithub_token_file = \"github-reader-token\"\n");
+  Alcotest.(check string) "the JSON names the check, not the path"
+    {|{"state":"token_unreadable","error":"not_private"}|}
+    (Yojson.Safe.to_string
+       (Facts.reader_to_yojson (Facts.Reader_token_unreadable Runtime_api_key_file.Not_private)))
+
+(* The Keeper reader is gone (hard cut). A runtime.toml that still names one
+   is refused by the key's name, even beside a token file, so the operator
+   sees what to delete instead of a reader that quietly changed account. *)
+let test_the_removed_pr_reader_key_is_refused_by_name () =
+  let base_path = ready_base_path ~token:"gho_reader" in
+  declare_reader ~rest:"pr_reader = \"edgar\"\n" base_path;
+  let snapshot =
+    Pulls.refresh ~now ~http_post:never_called ~config:(Masc.Workspace.default_config base_path)
+      ~previous:Facts.initial
+  in
+  match snapshot.reader with
+  | Facts.Reader_declaration_invalid reason ->
+    Alcotest.(check string) "the refusal names pr_reader"
+      {|[repositories] has unknown key "pr_reader"|} reason
+  | _ -> failf "a leftover pr_reader must refuse the declaration"
 
 (* Answers every call with [answer] and counts the calls. *)
 let counting_stub answer =
@@ -423,7 +456,7 @@ let masc_pulls snapshot =
   | _ -> failf "expected the one registered repository"
 
 (* A workspace whose [repositories] table names a GitHub Enterprise endpoint:
-   the reader token is read from the hosts.yml section for that host. *)
+   the token file then holds a token of that host. *)
 let enterprise_host = "ghe.example"
 let enterprise_graphql_url = "https://ghe.example/api/graphql"
 
@@ -438,17 +471,10 @@ let enterprise_base_path ~token =
    with
    | Ok () -> ()
    | Error message -> failf "save_all: %s" message);
-  write_file
-    (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-    (Printf.sprintf
-       "[repositories]\npr_reader = %S\ngithub_host = %S\ngraphql_url = %S\n"
-       reader_keeper
-       enterprise_host
-       enterprise_graphql_url);
-  write_file
-    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path reader_keeper)
-    "[keeper]\n";
-  write_reader_token ~host:enterprise_host base_path token;
+  declare_reader
+    ~rest:(Printf.sprintf "github_host = %S\ngraphql_url = %S\n" enterprise_host enterprise_graphql_url)
+    base_path;
+  write_reader_token base_path token;
   base_path
 
 (* Answers every call with [answer] and records the URL each call was posted to. *)
@@ -469,8 +495,8 @@ let test_configured_endpoint_reads_its_own_host () =
     Pulls.refresh ~now ~http_post ~config:(Masc.Workspace.default_config base_path) ~previous:Facts.initial
   in
   (match snapshot.reader with
-   | Facts.Reader_ready { keeper } -> Alcotest.(check string) "reader" reader_keeper keeper
-   | _ -> failf "a declared Keeper with a hosts.yml token for the host must be ready");
+   | Facts.Reader_ready -> ()
+   | _ -> failf "a declared token file with the host's endpoint must be ready");
   Alcotest.(check (list string))
     "every page goes to the configured endpoint"
     [ enterprise_graphql_url ]
@@ -480,8 +506,8 @@ let test_configured_endpoint_reads_its_own_host () =
   | _ -> failf "the enterprise remote is read and the github.com one is not this endpoint's"
 
 (* DNS names are case-insensitive (RFC 4343): a host declared in other case
-   than the remote, or than the lower-case hosts.yml section gh writes, is
-   still the same host. The [owner/repo] path keeps the remote's case. *)
+   than the remote is still the same host. The [owner/repo] path keeps the
+   remote's case. *)
 let test_host_case_does_not_hide_the_remote () =
   let base_path = enterprise_base_path ~token:"ghe_reader_token" in
   (match
@@ -491,12 +517,9 @@ let test_host_case_does_not_hide_the_remote () =
    with
    | Ok () -> ()
    | Error message -> failf "save_all: %s" message);
-  write_file
-    (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-    (Printf.sprintf
-       "[repositories]\npr_reader = %S\ngithub_host = \"GHE.EXAMPLE\"\ngraphql_url = %S\n"
-       reader_keeper
-       enterprise_graphql_url);
+  declare_reader
+    ~rest:(Printf.sprintf "github_host = \"GHE.EXAMPLE\"\ngraphql_url = %S\n" enterprise_graphql_url)
+    base_path;
   let http_post, urls =
     url_recording_stub (ok_response (page ~has_next:false ~cursor:None []))
   in
@@ -505,7 +528,7 @@ let test_host_case_does_not_hide_the_remote () =
   in
   (match snapshot.reader with
    | Facts.Reader_ready _ -> ()
-   | _ -> failf "an upper-case host must find gh's lower-case hosts.yml section");
+   | _ -> failf "an upper-case host must still resolve");
   Alcotest.(check (list string)) "the remote is read" [ enterprise_graphql_url ] !urls;
   match snapshot.repositories with
   | [ { Facts.repository_id = "ghe"; slug; pulls = Facts.Pulls_read _; _ } ] ->
@@ -535,9 +558,7 @@ let test_absent_endpoint_keys_keep_the_github_defaults () =
 
 let test_explicit_default_host_needs_no_endpoint () =
   let base_path = ready_base_path ~token:"[REDACTED]" in
-  write_file
-    (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-    (Printf.sprintf "[repositories]\npr_reader = %S\ngithub_host = \"github.com\"\n" reader_keeper);
+  declare_reader ~rest:"github_host = \"github.com\"\n" base_path;
   let http_post, urls =
     url_recording_stub (ok_response (page ~has_next:false ~cursor:None []))
   in
@@ -555,9 +576,7 @@ let test_explicit_default_host_needs_no_endpoint () =
 let test_lone_endpoint_is_a_proxy_for_the_default_host () =
   let proxy_url = "https://proxy.example/github-graphql" in
   let base_path = ready_base_path ~token:"[REDACTED]" in
-  write_file
-    (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-    (Printf.sprintf "[repositories]\npr_reader = %S\ngraphql_url = %S\n" reader_keeper proxy_url);
+  declare_reader ~rest:(Printf.sprintf "graphql_url = %S\n" proxy_url) base_path;
   let http_post, urls =
     url_recording_stub (ok_response (page ~has_next:false ~cursor:None []))
   in
@@ -591,7 +610,7 @@ let test_bad_endpoint_keys_are_invalid () =
       let base_path = temp_base_path () in
       write_file
         (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-        (Printf.sprintf "[repositories]\npr_reader = \"edgar\"\n%s\n" declaration);
+        (Printf.sprintf "[repositories]\ngithub_token_file = \"/nonexistent/token\"\n%s\n" declaration);
       let snapshot =
         Pulls.refresh
           ~now
@@ -604,17 +623,17 @@ let test_bad_endpoint_keys_are_invalid () =
       | _ -> failf "%s: %s" declaration why)
     cases
 
-let test_reader_ready_reads_with_the_keeper_token () =
-  let base_path = ready_base_path ~token:"gho_from_hosts" in
+let test_reader_ready_reads_with_the_token_file () =
+  let base_path = ready_base_path ~token:"gho_from_file" in
   let http_post, calls, tokens =
     counting_stub (ok_response (page ~has_next:false ~cursor:None []))
   in
   let snapshot = Pulls.refresh ~now ~http_post ~config:(Masc.Workspace.default_config base_path) ~previous:Facts.initial in
   (match snapshot.reader with
-   | Facts.Reader_ready { keeper } -> Alcotest.(check string) "reader" reader_keeper keeper
-   | _ -> failf "a declared Keeper with a hosts.yml token must be ready");
+   | Facts.Reader_ready -> ()
+   | _ -> failf "a declared token file that passes its check must be ready");
   Alcotest.(check int) "one call" 1 !calls;
-  Alcotest.(check (list string)) "the hosts.yml token is sent" [ "gho_from_hosts" ] !tokens;
+  Alcotest.(check (list string)) "the file's token is sent" [ "gho_from_file" ] !tokens;
   match masc_pulls snapshot with
   | Facts.Pulls_read { pulls = []; undecodable = 0; _ } -> ()
   | _ -> failf "an empty page reads as no open pull requests"
@@ -622,7 +641,7 @@ let test_reader_ready_reads_with_the_keeper_token () =
 (* A refresh that raises keeps the last rows but marks them; the next
    refresh that returns clears the mark from its own reading. *)
 let test_a_raised_refresh_marks_the_rows_until_the_next_one_returns () =
-  let base_path = ready_base_path ~token:"gho_from_hosts" in
+  let base_path = ready_base_path ~token:"gho_from_file" in
   let config = Masc.Workspace.default_config base_path in
   let http_post, _, _ = counting_stub (ok_response (page ~has_next:false ~cursor:None [])) in
   let first = Pulls.refresh ~now ~http_post ~config ~previous:Facts.initial in
@@ -640,63 +659,6 @@ let test_a_raised_refresh_marks_the_rows_until_the_next_one_returns () =
   let next = Pulls.refresh ~now ~http_post ~config ~previous:raised in
   Alcotest.(check bool) "the next returned refresh clears the mark" true
     (Option.is_none next.repositories_error)
-
-(* A Remote_ssh Keeper's GitHub login lives on its endpoint. A hosts.yml in
-   this host's directory for that Keeper was not written by its login, so the
-   reader refuses it instead of sending it (no other credential). *)
-let remote_endpoint_name = "pr-reader-box"
-
-let test_remote_ssh_reader_is_refused () =
-  Eio_main.run
-  @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let base_path = ready_base_path ~token:"gho_host_copy" in
-  write_file
-    (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-    (Exec_ssh_endpoint.to_toml
-       Exec_ssh_endpoint.
-         { name = remote_endpoint_name
-         ; host = "fixture.invalid"
-         ; user = "masc"
-         ; port = default_port
-         ; identity_file = default_identity_file ~name:remote_endpoint_name
-         ; known_hosts_file = default_known_hosts_file ~name:remote_endpoint_name
-         ; remote_root = "/srv/masc/playground"
-         ; connect_timeout_sec = 1
-         ; max_concurrent_sessions = 2
-         ; env_allowlist = []
-         ; capabilities = []
-         ; private_home = false
-         ; allowed_paths = []
-         }
-     ^ Printf.sprintf "\n[repositories]\npr_reader = %S\n" reader_keeper);
-  write_file
-    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path reader_keeper)
-    (Printf.sprintf
-       "[keeper]\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = %S\n"
-       remote_endpoint_name);
-  let config = Masc.Workspace.default_config base_path in
-  let meta =
-    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String reader_keeper ]) with
-    | Ok fixture ->
-      { fixture with
-        Masc.Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh
-      }
-    | Error detail -> failf "meta fixture: %s" detail
-  in
-  (match Masc.Keeper_meta_store.replace_snapshot config meta with
-   | Ok () -> ()
-   | Error detail -> failf "keeper meta persistence failed: %s" detail);
-  let http_post, calls, _ =
-    counting_stub (ok_response (page ~has_next:false ~cursor:None []))
-  in
-  let snapshot = Pulls.refresh ~now ~http_post ~config ~previous:Facts.initial in
-  (match snapshot.reader with
-   | Facts.Reader_token_unavailable { keeper; reason = _ } ->
-     Alcotest.(check string) "the refusal names the reader" reader_keeper keeper
-   | Facts.Reader_ready _ -> failf "a Remote_ssh reader was answered from this host's hosts.yml"
-   | _ -> failf "a Remote_ssh reader must be refused as token unavailable");
-  Alcotest.(check int) "GitHub is not called" 0 !calls
 
 let test_rejected_token_is_not_sent_again () =
   let base_path = ready_base_path ~token:"gho_revoked" in
@@ -728,9 +690,7 @@ let test_a_new_endpoint_asks_about_a_refused_token () =
   let refusing_url = "https://wrong.example/graphql" in
   let base_path = ready_base_path ~token:"gho_reader" in
   let declare graphql_url =
-    write_file
-      (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-      (Printf.sprintf "[repositories]\npr_reader = %S\ngraphql_url = %S\n" reader_keeper graphql_url)
+    declare_reader ~rest:(Printf.sprintf "graphql_url = %S\n" graphql_url) base_path
   in
   let urls = ref [] in
   let http_post ~url ~token:_ ~body:_ =
@@ -1203,8 +1163,7 @@ let test_unlisted_keepers_join_nothing () =
     Alcotest.(check bool) "no keeper while unlisted" true (Yojson.Safe.Util.member "keeper" row = `Null)
   | _ -> failf "expected one pull request"
 
-(* The authoring Keeper is not the reader: persisting the reader's meta
-   would make its token lookup read its full declaration. *)
+(* A Keeper whose name GitHub reports as a pull request's author. *)
 let authoring_keeper = "edgar"
 
 let test_persisted_keeper_is_joined () =
@@ -1274,7 +1233,7 @@ let test_github_slug () =
    reader Keeper's token, the configured endpoint, and the [owner/repo] of
    the registered remote. *)
 let test_lane_addon_github_posts_as_the_reader () =
-  let base_path = ready_base_path ~token:"gho_from_hosts" in
+  let base_path = ready_base_path ~token:"gho_from_file" in
   let config = Masc.Workspace.default_config base_path in
   let http_post, calls, tokens = counting_stub (ok_response {|{"data":{"viewer":{"login":"reader"}}}|}) in
   (match Pulls.lane_addon_github ~now ~http_post ~config ~repository_id:"masc" with
@@ -1287,7 +1246,7 @@ let test_lane_addon_github_posts_as_the_reader () =
         Alcotest.(check bool) "the answer is the response JSON" true (Yojson.Safe.Util.member "data" json <> `Null)
       | Error detail -> failf "a 200 answer must be read: %s" detail);
      Alcotest.(check int) "one call" 1 !calls;
-     Alcotest.(check (list string)) "with the reader's token" [ "gho_from_hosts" ] !tokens
+     Alcotest.(check (list string)) "with the reader's token" [ "gho_from_file" ] !tokens
    | Error detail -> failf "a ready reader must give a session: %s" detail);
   let refused answer =
     match Pulls.lane_addon_github ~now ~http_post:(fun ~url:_ ~token:_ ~body:_ -> answer) ~config ~repository_id:"masc" with
@@ -1306,7 +1265,7 @@ let test_lane_addon_github_posts_as_the_reader () =
 let test_lane_addon_github_without_a_reader_has_no_session () =
   let base_path = temp_base_path () in
   register base_path;
-  Alcotest.(check bool) "no pr_reader, no session" true
+  Alcotest.(check bool) "no token file, no session" true
     (Result.is_error
        (Pulls.lane_addon_github ~now ~http_post:never_called ~config:(Masc.Workspace.default_config base_path)
           ~repository_id:"masc"))
@@ -1513,7 +1472,14 @@ let () =
             "not declared reads nothing"
             `Quick
             test_reader_not_declared_reads_nothing
-        ; Alcotest.test_case "keeper missing" `Quick test_reader_keeper_missing
+        ; Alcotest.test_case
+            "a token file that fails its check is named"
+            `Quick
+            test_a_token_file_that_fails_its_check_is_named
+        ; Alcotest.test_case
+            "the removed pr_reader key is refused by name"
+            `Quick
+            test_the_removed_pr_reader_key_is_refused_by_name
         ; Alcotest.test_case "unknown key refused" `Quick test_unknown_key_is_refused
         ; Alcotest.test_case
             "configured endpoint reads its own host"
@@ -1541,17 +1507,13 @@ let () =
             test_host_case_does_not_hide_the_remote
         ; Alcotest.test_case "github slug" `Quick test_github_slug
         ; Alcotest.test_case
-            "ready reader reads with the keeper token"
+            "ready reader reads with the token file"
             `Quick
-            test_reader_ready_reads_with_the_keeper_token
+            test_reader_ready_reads_with_the_token_file
         ; Alcotest.test_case
             "a raised refresh marks the rows until the next one returns"
             `Quick
             test_a_raised_refresh_marks_the_rows_until_the_next_one_returns
-        ; Alcotest.test_case
-            "remote_ssh reader is refused"
-            `Quick
-            test_remote_ssh_reader_is_refused
         ] )
     ; ( "provider limits"
       , [ Alcotest.test_case

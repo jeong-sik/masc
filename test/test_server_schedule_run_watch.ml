@@ -69,23 +69,17 @@ let rec rm_rf path =
     else Sys.remove path
 ;;
 
-let reader_keeper = "pr-reader"
+(* runtime.toml names the server's token file in the workspace, and the file
+   holds [token] with no permission for group or others. *)
+let token_file_of config = Filename.concat config.Workspace.base_path "github-reader-token"
 
-(* runtime.toml names the reader, the Keeper is declared and its GitHub CLI
-   holds [token] for [host]. *)
-let declare_reader ?(host = "github.com") ?(declaration = "") config token =
+let declare_reader ?(declaration = "") config token =
   let base_path = config.Workspace.base_path in
   write_file
     (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-    (Printf.sprintf "[repositories]\npr_reader = %S\n%s" reader_keeper declaration);
-  write_file
-    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path reader_keeper)
-    "[keeper]\n";
-  match Keeper_github_identity.secret_files_of_base_path ~base_path ~keeper_name:reader_keeper with
-  | [ hosts ] ->
-    write_file hosts (Printf.sprintf "%s:\n  user: reader\n  oauth_token: %s\n" host token);
-    Unix.chmod hosts 0o600
-  | _ -> fail "expected one hosts.yml path for the reader"
+    (Printf.sprintf "[repositories]\ngithub_token_file = %S\n%s" (token_file_of config) declaration);
+  write_file (token_file_of config) token;
+  Unix.chmod (token_file_of config) 0o600
 ;;
 
 let with_workspace f =

@@ -202,6 +202,7 @@ let test_non_boolean_paused_is_unreadable () =
 let declared_row =
   Masc.Keeper_declared_roster.to_json
     { Masc.Keeper_declared_roster.name = "imp"
+    ; group = Masc.Keeper_declared_roster.Group_unread
     ; requirements = [ Masc.Keeper_declared_roster.Runtime_check_required ]
     }
 

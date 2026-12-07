@@ -610,7 +610,7 @@ let test_execution_lifecycle_patch_preserves_typed_namespace_outcome () =
         (Attempt.publish_execution_attempt_success old_attempt (payload row))) completeness;
     let read = Attempt.begin_execution_attempt ~owner () in
     let declaration = Keeper_declared_roster.to_json {
-      name = "patched-keeper"; requirements = [Runtime_check_required]} in
+      name = "patched-keeper"; group = Group_unread; requirements = [Runtime_check_required]} in
     check bool "declaration snapshot is admitted" true
       (Attempt.publish_execution_attempt_success read (payload declaration));
     Execution.patch_keeper_dependent_caches ~keeper_name:"patched-keeper"

@@ -2,7 +2,11 @@
     is created or probed while listing Keepers. *)
 type requirement = Runtime_check_required | Sandbox_check_required | Declaration_invalid
 
-type t = { name : string; requirements : requirement list }
+(** The group a declaration names. [Group_unread] when the declaration did
+    not parse, so no group can be read from it. *)
+type group = Group_unread | Group_declared of string option
+
+type t = { name : string; group : group; requirements : requirement list }
 
 val missing : base_path:string -> persisted_names:string list -> t list
 val to_json : t -> Yojson.Safe.t

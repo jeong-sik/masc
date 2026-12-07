@@ -5596,6 +5596,7 @@ let test_running_keeper_reconciliation_skips_declaration_rows () =
        let declared_row =
          Masc.Keeper_declared_roster.to_json
            { Masc.Keeper_declared_roster.name = "imp"
+           ; group = Masc.Keeper_declared_roster.Group_unread
            ; requirements = [ Masc.Keeper_declared_roster.Runtime_check_required ]
            }
        in
@@ -5624,6 +5625,7 @@ let test_running_keeper_reconciliation_skips_declaration_rows () =
 let declared_keeper_row name =
   Masc.Keeper_declared_roster.to_json
     { Masc.Keeper_declared_roster.name
+    ; group = Masc.Keeper_declared_roster.Group_unread
     ; requirements = [ Masc.Keeper_declared_roster.Runtime_check_required ]
     }
 

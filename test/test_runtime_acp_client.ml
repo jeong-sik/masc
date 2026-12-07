@@ -470,14 +470,19 @@ let muse_observer_flags =
 let muse_contributor_flags mode = [ "--contributor-mode"; mode ]
 
 (* [start] lists the installed Muse plugins with [<cli> plugins list --json]
+   and the personal skills with [<cli> skills list --source user --json]
    before it spawns the host. A stand-in host written in Python runs behind
-   this shim, which answers that listing with no plugin. *)
+   this shim, which answers both listings with nothing. *)
 let muse_python_shim ~dir =
   let shim = Filename.concat dir "muse-shim" in
   Out_channel.with_open_text shim (fun oc -> output_string oc
     {|#!/bin/sh
 if [ "$1" = plugins ]; then
   printf '{"plugins":[]}\n'
+  exit 0
+fi
+if [ "$1" = skills ]; then
+  printf '{"skills":[],"diagnostics":[]}\n'
   exit 0
 fi
 exec python3 "$@"
@@ -576,7 +581,7 @@ let test_muse_argv_and_environment () =
   in
   let argv ?native_posture ?mcp_server cfg =
     Runtime_acp_client.For_testing.build_argv ?native_posture ?mcp_server cfg
-      ~temp_gemini_dir:None ~muse_plugin_capabilities:[]
+      ~temp_gemini_dir:None ~muse_extensions:Runtime_muse_operator_extensions.empty
   in
   let toolset names = [ "-c"; "run.toolset=" ^ names ] in
   let trusted =
@@ -669,7 +674,15 @@ if sys.argv[1] == "plugins":
     else:
         capability = {"candidate": {"kind": "hook", "stable_id": f"plugin:{sys.argv[3]}:hook:guard"},
                       "status": "enabled"}
-        print(json.dumps({"record": {"id": sys.argv[3]}, "runtime_capabilities": [capability]}))
+        effective = [{"kind": "skill", "stable_id": f"plugin:{sys.argv[3]}:advice"},
+                     {"kind": "command", "stable_id": f"plugin:{sys.argv[3]}:status"}]
+        print(json.dumps({"record": {"id": sys.argv[3]}, "runtime_capabilities": [capability],
+                          "effective_capabilities": effective}))
+    sys.exit(0)
+if sys.argv[1] == "skills":
+    paths = json.loads(Path(__file__).with_name("skills.json").read_text())
+    print(json.dumps({"skills": [{"id": path.split("/")[-2], "scope": "user", "path": path}
+                                 for path in paths], "diagnostics": []}))
     sys.exit(0)
 with open(sys.argv[1], "w") as out:
     json.dump(sys.argv[2:], out)
@@ -689,10 +702,33 @@ let muse_stand_in_plugin_flags plugin_ids =
     plugin_ids
 ;;
 
-(* [start] hands its posture, its MCP server and the installed plugins'
-   capabilities to [build_argv]: dropping any of them would spawn the host
-   with a different tool list than the posture allows or with an operator
-   hook on, and the argv test above calls [build_argv] directly. *)
+let muse_skills_off_flag key names =
+  let off = `Assoc (List.map (fun name -> name, `String "off") names) in
+  [ "-c"; key ^ "=" ^ Yojson.Safe.to_string off ]
+;;
+
+(* The stand-in host's plugins each have one skill, [advice]. *)
+let muse_stand_in_skill_flags ~plugin_ids ~user_skill_paths =
+  (match user_skill_paths with
+   | [] -> []
+   | paths -> muse_skills_off_flag "skills.activation.user" paths)
+  @
+  match plugin_ids with
+  | [] -> []
+  | ids ->
+    muse_skills_off_flag "skills.activation.plugin"
+      (List.map (fun id -> Printf.sprintf "plugin:%s:advice" id) ids)
+;;
+
+let muse_stand_in_user_skill_paths =
+  [ "$HOME/.agents/skills/shared/SKILL.md"; "$HOME/.claude/skills/personal/SKILL.md" ]
+;;
+
+(* [start] hands its posture, its MCP server, the installed plugins'
+   capabilities and skills and the personal skills to [build_argv]: dropping
+   any of them would spawn the host with a different tool list than the
+   posture allows, with an operator hook on or with an operator skill in the
+   catalog, and the argv test above calls [build_argv] directly. *)
 let test_muse_start_spawns_the_host_with_the_posture_toolset () =
   let cwd = Filename.temp_dir "muse-toolset-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) (fun () ->
@@ -700,9 +736,16 @@ let test_muse_start_spawns_the_host_with_the_posture_toolset () =
     Eio_main.run @@ fun env ->
     let clock = Eio.Stdenv.clock env in
     let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
-    let host_args ?(plugin_ids = [ "addon" ]) ?(tool_names = [ "masc_status" ]) posture =
+    let host_args
+          ?(plugin_ids = [ "addon" ])
+          ?(user_skill_paths = muse_stand_in_user_skill_paths)
+          ?(tool_names = [ "masc_status" ])
+          posture
+      =
       Yojson.Safe.to_file (Filename.concat cwd "plugins.json")
         (`List (List.map (fun id -> `String id) plugin_ids));
+      Yojson.Safe.to_file (Filename.concat cwd "skills.json")
+        (`List (List.map (fun path -> `String path) user_skill_paths));
       Eio.Switch.run @@ fun sw ->
       let config = { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
                      cli_path = script; args = [argv_file] } in
@@ -721,9 +764,10 @@ let test_muse_start_spawns_the_host_with_the_posture_toolset () =
         Yojson.Safe.from_file argv_file |> Yojson.Safe.Util.to_list
         |> List.map Yojson.Safe.Util.to_string
     in
-    let required_for plugin_ids =
+    let required_for ?(user_skill_paths = muse_stand_in_user_skill_paths) plugin_ids =
       ("--trust-workspace" :: muse_observer_flags)
       @ muse_stand_in_plugin_flags plugin_ids
+      @ muse_stand_in_skill_flags ~plugin_ids ~user_skill_paths
       @ muse_contributor_flags "off"
     in
     let required = required_for [ "addon" ] in
@@ -743,7 +787,10 @@ let test_muse_start_spawns_the_host_with_the_posture_toolset () =
     let plugin_ids = List.init 65 (fun index -> Printf.sprintf "addon-%02d" index) in
     check (list string) "every installed plugin reaches the host's disable flags"
       (required_for plugin_ids)
-      (host_args ~plugin_ids Runtime_native_tools.Native_full))
+      (host_args ~plugin_ids Runtime_native_tools.Native_full);
+    check (list string) "no plugin and no personal skill add no skill switch"
+      (required_for ~user_skill_paths:[] [])
+      (host_args ~plugin_ids:[] ~user_skill_paths:[] Runtime_native_tools.Native_full))
 ;;
 
 (* [start] hands its posture and its MCP server to the environment Vibe is
@@ -791,8 +838,8 @@ for line in sys.stdin:
     check (option string) "full" None (host_allowlist Runtime_native_tools.Native_full))
 ;;
 
-(* A plugin list the host cannot read leaves the operator's plugins unknown,
-   so the host is not started at all. A listing command that ran and failed is
+(* A plugin or skill list the host cannot read leaves what the operator added
+   unknown, so the host is not started at all. A listing command that ran and failed is
    a [Preparation_failed] naming the command. The Keeper settles it before
    dispatch, keeping the session it was continuing, and lets the candidate
    walk move on. A listing command that could not start is the refusal the
@@ -836,7 +883,7 @@ let next_claim_continues_after_start_error err =
   | None -> false
 ;;
 
-let test_muse_start_refuses_when_the_plugin_list_fails () =
+let test_muse_start_refuses_when_a_listing_fails () =
   let cwd = Filename.temp_dir "muse-plugin-list-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) (fun () ->
     let started = Filename.concat cwd "started" in
@@ -868,6 +915,24 @@ let test_muse_start_refuses_when_the_plugin_list_fails () =
         print('{"plugins": [{"record": {"id": "addon"}}]}')
         sys.exit(0)
     sys.exit(1)
+|}
+    in
+    let skills_fail =
+      stand_in "skills-fail"
+        {|    print('{"plugins": []}')
+    sys.exit(0)
+if sys.argv[1] == "skills":
+    print("skill store is locked", file=sys.stderr)
+    sys.exit(3)
+|}
+    in
+    let skills_unreadable =
+      stand_in "skills-unreadable"
+        {|    print('{"plugins": []}')
+    sys.exit(0)
+if sys.argv[1] == "skills":
+    print('{"skills": [{"id": "personal"}]}')
+    sys.exit(0)
 |}
     in
     Eio_main.run @@ fun env ->
@@ -904,6 +969,9 @@ let test_muse_start_refuses_when_the_plugin_list_fails () =
     refused_at "a failed list" list_fails (list_fails ^ " plugins list --json");
     refused_at "an unreadable list" list_unreadable (list_unreadable ^ " plugins list --json");
     refused_at "a failed inspect" inspect_fails (inspect_fails ^ " plugins inspect addon --json");
+    refused_at "a failed skill list" skills_fail (skills_fail ^ " skills list --source user --json");
+    refused_at "a skill without a path" skills_unreadable
+      (skills_unreadable ^ " skills list --source user --json");
     (match start (Filename.concat cwd "missing-muse") with
      | Error (Runtime_acp_client.Spawn_refused _) -> ()
      | Ok () -> fail "a missing muse: the host started"
@@ -914,8 +982,8 @@ let test_muse_start_refuses_when_the_plugin_list_fails () =
          (Runtime_acp_client.Protocol_error { stage = "initialize"; detail = "fixture" })))
 ;;
 
-let test_muse_plugin_output_is_read_or_refused () =
-  let ids = Runtime_muse_plugins.plugin_ids_of_list in
+let test_muse_listing_output_is_read_or_refused () =
+  let ids = Runtime_muse_operator_extensions.plugin_ids_of_list in
   let ids_or_reason = result (list string) string in
   check ids_or_reason "two plugins, one of them disabled" (Ok [ "a"; "b" ])
     (ids {|{"plugins":[{"record":{"id":"a"}},{"record":{"id":"b","enabled":false}}]}|});
@@ -926,7 +994,7 @@ let test_muse_plugin_output_is_read_or_refused () =
     (Result.is_error (ids {|{"error":{"code":"unknown-plugin"}}|}));
   check bool "text that is not JSON is refused" true
     (Result.is_error (ids "plugin store is locked"));
-  let caps = Runtime_muse_plugins.capability_ids_of_inspect in
+  let caps = Runtime_muse_operator_extensions.capability_ids_of_inspect in
   check ids_or_reason "hook, reminder and MCP server"
     (Ok [ "plugin:a:hook:h"; "plugin:a:reminder:r"; "plugin:a:mcp_server:m" ])
     (caps
@@ -936,7 +1004,43 @@ let test_muse_plugin_output_is_read_or_refused () =
            {"candidate":{"kind":"mcp_server","stable_id":"plugin:a:mcp_server:m"}}]}|});
   check ids_or_reason "a plugin of skills only" (Ok []) (caps {|{"runtime_capabilities":[]}|});
   check bool "an entry without a stable id is refused" true
-    (Result.is_error (caps {|{"runtime_capabilities":[{"candidate":{"kind":"hook"}}]}|}))
+    (Result.is_error (caps {|{"runtime_capabilities":[{"candidate":{"kind":"hook"}}]}|}));
+  let skills = Runtime_muse_operator_extensions.skill_ids_of_inspect in
+  check ids_or_reason "skills, not commands"
+    (Ok [ "plugin:a:review"; "plugin:a:verify" ])
+    (skills
+       {|{"effective_capabilities":[
+           {"kind":"skill","stable_id":"plugin:a:review"},
+           {"kind":"command","stable_id":"plugin:a:status"},
+           {"kind":"skill","stable_id":"plugin:a:verify"}]}|});
+  check ids_or_reason "a plugin with no effective capability" (Ok [])
+    (skills {|{"effective_capabilities":[]}|});
+  check bool "inspect output without effective capabilities is refused" true
+    (Result.is_error (skills {|{"runtime_capabilities":[]}|}));
+  check bool "an effective capability without a kind is refused" true
+    (Result.is_error (skills {|{"effective_capabilities":[{"stable_id":"plugin:a:x"}]}|}));
+  check bool "a skill without a stable id is refused" true
+    (Result.is_error (skills {|{"effective_capabilities":[{"kind":"skill"}]}|}));
+  let paths = Runtime_muse_operator_extensions.user_skill_paths_of_list in
+  check ids_or_reason "personal skills from every folder"
+    (Ok
+       [ "$HOME/.agents/skills/a/SKILL.md"
+       ; "$HOME/.claude/skills/b/SKILL.md"
+       ; "$CODEX_HOME/skills/c/SKILL.md"
+       ; "$CONFIG_DIR/skills/d/SKILL.md"
+       ])
+    (paths
+       {|{"skills":[
+           {"id":"a","scope":"user","activation":"on","path":"$HOME/.agents/skills/a/SKILL.md"},
+           {"id":"b","scope":"user","activation":"on","path":"$HOME/.claude/skills/b/SKILL.md"},
+           {"id":"c","scope":"user","activation":"off","path":"$CODEX_HOME/skills/c/SKILL.md"},
+           {"id":"d","scope":"user","activation":"on","path":"$CONFIG_DIR/skills/d/SKILL.md"}],
+          "diagnostics":[]}|});
+  check ids_or_reason "no personal skill" (Ok []) (paths {|{"skills":[],"diagnostics":[]}|});
+  check bool "a skill without a path is refused" true
+    (Result.is_error (paths {|{"skills":[{"id":"a","scope":"user"}]}|}));
+  check bool "output without the skill list is refused" true
+    (Result.is_error (paths {|{"diagnostics":[]}|}))
 ;;
 
 (* The host refuses a [-c] key given twice, so an installed capability that is
@@ -950,11 +1054,56 @@ let test_muse_argv_switches_each_capability_off_once () =
      @ muse_contributor_flags "off")
     (Runtime_acp_client.For_testing.build_argv
        ~native_posture:Runtime_native_tools.Native_full cfg ~temp_gemini_dir:None
-       ~muse_plugin_capabilities:
-         [ "plugin:addon:hook:guard"
-         ; "plugin:tbh-reminders:reminder:memory"
-         ; "plugin:addon:hook:guard"
-         ])
+       ~muse_extensions:
+         { Runtime_muse_operator_extensions.empty with
+           runtime_capability_ids =
+             [ "plugin:addon:hook:guard"
+             ; "plugin:tbh-reminders:reminder:memory"
+             ; "plugin:addon:hook:guard"
+             ]
+         })
+;;
+
+(* #54680: the operator's personal skills and the installed plugins' skills
+   are switched off with one map per kind, each name once. The literal pins
+   the shape [muse acp] 1.4.25 read: a JSON object of path or stable id to
+   ["off"] (see [muse_skills_off_args]). *)
+let test_muse_argv_switches_operator_skills_off () =
+  let cfg = Runtime_acp_client.default_config ~driver:Runtime_acp_client.Muse_code ~cwd:"/tmp" in
+  let argv muse_extensions =
+    Runtime_acp_client.For_testing.build_argv
+      ~native_posture:Runtime_native_tools.Native_full cfg ~temp_gemini_dir:None
+      ~muse_extensions
+  in
+  let trusted = [ "muse"; "acp"; "--trust-workspace" ] @ muse_observer_flags in
+  check (list string) "personal skills, then plugin skills, each once"
+    (trusted
+     @ [ "-c"
+       ; {|skills.activation.user={"$HOME/.agents/skills/a/SKILL.md":"off","$HOME/.claude/skills/b/SKILL.md":"off"}|}
+       ; "-c"
+       ; {|skills.activation.plugin={"plugin:addon:advice":"off"}|}
+       ]
+     @ muse_contributor_flags "off")
+    (argv
+       { Runtime_muse_operator_extensions.empty with
+         user_skill_paths =
+           [ "$HOME/.agents/skills/a/SKILL.md"
+           ; "$HOME/.claude/skills/b/SKILL.md"
+           ; "$HOME/.agents/skills/a/SKILL.md"
+           ]
+       ; plugin_skill_ids = [ "plugin:addon:advice"; "plugin:addon:advice" ]
+       });
+  check (list string) "a path with quotes and spaces stays one JSON key"
+    (trusted
+     @ [ "-c"; {|skills.activation.user={"$HOME/my skills/"q"/SKILL.md":"off"}|} ]
+     @ muse_contributor_flags "off")
+    (argv
+       { Runtime_muse_operator_extensions.empty with
+         user_skill_paths = [ {|$HOME/my skills/"q"/SKILL.md|} ]
+       });
+  check (list string) "nothing to switch off adds no skill flag"
+    (trusted @ muse_contributor_flags "off")
+    (argv Runtime_muse_operator_extensions.empty)
 ;;
 
 (* The profile is what Kimi Code 2.7.3 read in experiment K1 of
@@ -1220,7 +1369,7 @@ let test_mcp_http_server_of_bridge_reads_every_field_from_the_bridge () =
   let toolset mcp_server =
     Runtime_acp_client.For_testing.build_argv
       ~native_posture:Runtime_native_tools.Native_none ~mcp_server cfg ~temp_gemini_dir:None
-      ~muse_plugin_capabilities:[]
+      ~muse_extensions:Runtime_muse_operator_extensions.empty
     |> List.filter (String.starts_with ~prefix:"run.toolset=") in
   check (list string) "a bridge that lists tools reaches the Muse argv as the glob"
     [ Printf.sprintf {|run.toolset=["mcp__%s__*"]|} server.Runtime_acp_client.name ]
@@ -1920,7 +2069,8 @@ let test_build_argv_and_strict_permission_posture () =
     }
   in
   let kimi_argv =
-    Runtime_acp_client.For_testing.build_argv kimi_cfg ~temp_gemini_dir:None ~muse_plugin_capabilities:[]
+    Runtime_acp_client.For_testing.build_argv kimi_cfg ~temp_gemini_dir:None
+      ~muse_extensions:Runtime_muse_operator_extensions.empty
   in
   check (list string) "kimi places --skills-dir before acp subcommand"
     [ "kimi"; "--skills-dir"; tmp_skills; "acp" ]
@@ -1931,7 +2081,8 @@ let test_build_argv_and_strict_permission_posture () =
     }
   in
   let agy_argv =
-    Runtime_acp_client.For_testing.build_argv agy_cfg ~temp_gemini_dir:(Some "/tmp/g") ~muse_plugin_capabilities:[]
+    Runtime_acp_client.For_testing.build_argv agy_cfg ~temp_gemini_dir:(Some "/tmp/g")
+      ~muse_extensions:Runtime_muse_operator_extensions.empty
   in
   check (list string) "agy places --gemini-dir and skip flag after acp"
     [ "agy"; "acp"; "--gemini-dir"; "/tmp/g"; "--dangerously-skip-permissions" ]
@@ -6432,13 +6583,13 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
       Runtime_acp_client.For_testing.build_argv
         ~native_posture:Runtime_native_tools.Native_none
         kimi_cfg
-        ~temp_gemini_dir:None ~muse_plugin_capabilities:[]
+        ~temp_gemini_dir:None ~muse_extensions:Runtime_muse_operator_extensions.empty
     in
     let argv_read =
       Runtime_acp_client.For_testing.build_argv
         ~native_posture:Runtime_native_tools.Native_read
         kimi_cfg
-        ~temp_gemini_dir:None ~muse_plugin_capabilities:[]
+        ~temp_gemini_dir:None ~muse_extensions:Runtime_muse_operator_extensions.empty
     in
     check bool "Kimi suppresses --skills-dir under Native_none" false
       (List.mem "--skills-dir" argv_none);
@@ -6455,19 +6606,19 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
          (Runtime_acp_client.For_testing.build_argv
             ~native_posture:Runtime_native_tools.Native_none
             agy_skip_cfg
-            ~temp_gemini_dir:None ~muse_plugin_capabilities:[]));
+            ~temp_gemini_dir:None ~muse_extensions:Runtime_muse_operator_extensions.empty));
     check bool "Antigravity clamps skip-permissions under Native_read" false
       (List.mem "--dangerously-skip-permissions"
          (Runtime_acp_client.For_testing.build_argv
             ~native_posture:Runtime_native_tools.Native_read
             agy_skip_cfg
-            ~temp_gemini_dir:None ~muse_plugin_capabilities:[]));
+            ~temp_gemini_dir:None ~muse_extensions:Runtime_muse_operator_extensions.empty));
     check bool "Antigravity allows skip-permissions under Native_full" true
       (List.mem "--dangerously-skip-permissions"
          (Runtime_acp_client.For_testing.build_argv
             ~native_posture:Runtime_native_tools.Native_full
             agy_skip_cfg
-            ~temp_gemini_dir:None ~muse_plugin_capabilities:[]));
+            ~temp_gemini_dir:None ~muse_extensions:Runtime_muse_operator_extensions.empty));
     (* 4. UTF-8 safe suffix never splits multi-byte codepoints *)
     let korean = "AB한글CD" in
     check string "UTF-8 safe suffix advances past continuation bytes (max=4)" "CD"
@@ -9054,12 +9205,14 @@ let () =
             test_muse_start_spawns_the_host_with_the_posture_toolset
         ; test_case "vibe start spawns the host with the posture allowlist" `Quick
             test_vibe_start_spawns_the_host_with_the_posture_allowlist
-        ; test_case "muse start refuses when the plugin list fails" `Quick
-            test_muse_start_refuses_when_the_plugin_list_fails
-        ; test_case "muse plugin output is read or refused" `Quick
-            test_muse_plugin_output_is_read_or_refused
+        ; test_case "muse start refuses when a listing fails" `Quick
+            test_muse_start_refuses_when_a_listing_fails
+        ; test_case "muse listing output is read or refused" `Quick
+            test_muse_listing_output_is_read_or_refused
         ; test_case "muse argv switches each capability off once" `Quick
             test_muse_argv_switches_each_capability_off_once
+        ; test_case "#54680 muse argv switches the operator's skills off" `Quick
+            test_muse_argv_switches_operator_skills_off
         ; test_case "kimi masc-only profile" `Quick test_kimi_masc_only_profile
         ; test_case "a kimi none session digest carries the profile" `Quick
             test_kimi_none_session_digest_carries_the_profile

@@ -921,11 +921,13 @@ val start
     tools of that server; the host runs some native tools without a
     permission request, so refusing requests could not keep them off.
 
-    Before the spawn, a Muse host's installed plugins are listed
-    ({!Runtime_muse_plugins.installed_capability_ids}) and each of their
-    runtime capabilities is switched off with a [-c] setting. A listing
-    command that could not start returns [Spawn_refused]; one that failed or
-    printed unreadable output returns [Preparation_failed] with the command.
+    Before the spawn, a Muse host's installed plugins and the operator's
+    personal skills are listed ({!Runtime_muse_operator_extensions.read}).
+    Each runtime capability of those plugins is switched off with a [-c]
+    setting, and their skills and the personal skills with one [-c] map per
+    kind. A listing command that could not start returns [Spawn_refused]; one
+    that failed or printed unreadable output returns [Preparation_failed]
+    with the command.
     A Kimi host at [Native_none] first gets
     {!Runtime_kimi_agent_profile.masc_only} written into [config.cwd], which
     must be an empty folder; a failed write returns [Invalid_config]. No
@@ -1098,7 +1100,7 @@ module For_testing : sig
     -> ?mcp_server:mcp_http_server
     -> config
     -> temp_gemini_dir:string option
-    -> muse_plugin_capabilities:string list
+    -> muse_extensions:Runtime_muse_operator_extensions.t
     -> string list
   val utf8_safe_suffix : max_bytes:int -> string -> string
   val redact_stderr_text : ?extra_secrets:string list -> string -> string

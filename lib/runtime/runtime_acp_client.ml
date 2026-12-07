@@ -3360,6 +3360,54 @@ let muse_observer_capability_ids =
     ]
 ;;
 
+let unique_in_order names =
+  let seen = Hashtbl.create 16 in
+  List.filter
+    (fun name ->
+       if Hashtbl.mem seen name
+       then false
+       else (
+         Hashtbl.add seen name ();
+         true))
+    names
+;;
+
+(* muse acp 1.4.25 puts every skill it finds in each run's skill catalog:
+   the operator's personal skills ([~/.agents/skills], [~/.claude/skills],
+   [$CODEX_HOME/skills], Muse's own user folder) and the skills of the plugins
+   they installed. One operator machine listed 62 personal skills and 35
+   skills of one installed plugin (2026-12-07). A Keeper carries its own
+   skills through MASC ([keeper_skill]), so the host switches the operator's
+   off. Measured on 2026-12-07 with the echo provider, one run per setting,
+   counting the skills of the run's catalog, in a scratch HOME and settings
+   folder holding one probe skill per personal folder:
+   - [-c skills.activation.user={<path>:"off",...}] left out each skill
+     named by the path [muse skills list] prints, in all four folders. The
+     selectors ["*"], a folder and a skill id left all four in.
+   - [-c skills.activation.plugin={<stable id>:"off"}] left out that plugin
+     skill.
+   - The map joins the entries of the operator's settings.json, and for the
+     same path the [-c] entry wins; a second [-c] with the same key makes the
+     host refuse to run.
+   - [-c context.foreign_personal_skills=false] was accepted and changed
+     nothing (two runs), although the same member in settings.json left out
+     the [~/.claude] and [$CODEX_HOME] skills. Those settings are the
+     operator's own, so MASC does not write them.
+   - [-c skills.activation.default] is refused as an unknown key; in
+     settings.json it switches off Muse's bundled skills as well.
+   The bundled skills and the bundled plugins' skills stay on: they are part
+   of Muse, not the operator's. *)
+let muse_user_skills_key = "skills.activation.user"
+let muse_plugin_skills_key = "skills.activation.plugin"
+
+let muse_skills_off_args ~key names =
+  match unique_in_order names with
+  | [] -> []
+  | names ->
+    let off = `Assoc (List.map (fun name -> name, `String "off") names) in
+    [ "-c"; key ^ "=" ^ Yojson.Safe.to_string off ]
+;;
+
 (* [--trust-workspace] is what makes the host connect the MCP servers that
    session/new carries; without it the session starts with none (muse acp
    1.4.25, live-verified). It also loads the workspace's own skills, rules and
@@ -3374,23 +3422,19 @@ let muse_observer_capability_ids =
    [read] the toolset below leaves its tools out, under [full] the host
    offers them. A repeated [-c] key makes the host refuse to run ("one
    setting, one occurrence"), so an operator [args] must not repeat the
-   observer keys below or the keys of installed plugin capabilities.
-   [installed] are the runtime capabilities of the plugins the operator
-   installed ({!Runtime_muse_plugins}). They are switched off the same way,
-   after the bundled observers, each id once. *)
-let muse_required_args ~installed =
-  let seen = Hashtbl.create 16 in
-  let first_time id =
-    if Hashtbl.mem seen id
-    then false
-    else (
-      Hashtbl.add seen id ();
-      true)
-  in
+   observer keys below, the keys of installed plugin capabilities or the two
+   skill keys of [muse_skills_off_args].
+   [installed] is what the operator added to Muse
+   ({!Runtime_muse_operator_extensions}). The runtime capabilities of their
+   plugins are switched off the same way, after the bundled observers, each
+   id once; their skills and the personal skills follow. *)
+let muse_required_args ~(installed : Runtime_muse_operator_extensions.t) =
   "--trust-workspace"
   :: List.concat_map
        (fun id -> [ "-c"; Printf.sprintf "runtime_capabilities.%s.enabled=false" id ])
-       (List.filter first_time (muse_observer_capability_ids @ installed))
+       (unique_in_order (muse_observer_capability_ids @ installed.runtime_capability_ids))
+  @ muse_skills_off_args ~key:muse_user_skills_key installed.user_skill_paths
+  @ muse_skills_off_args ~key:muse_plugin_skills_key installed.plugin_skill_ids
 ;;
 
 (* muse acp 1.4.25 reads [contributor_mode_enabled] from the operator's
@@ -3477,7 +3521,7 @@ let build_argv
       ?mcp_server
       (config : config)
       ~temp_gemini_dir
-      ~muse_plugin_capabilities
+      ~muse_extensions
   =
   let profile = profile_of_driver config.driver in
   let base_args = if config.args <> [] then config.args else profile.default_args in
@@ -3518,7 +3562,7 @@ let build_argv
   | Mistral_vibe | Grok_build -> config.cli_path :: base_args
   | Muse_code ->
     (config.cli_path :: base_args)
-    @ muse_required_args ~installed:muse_plugin_capabilities
+    @ muse_required_args ~installed:muse_extensions
     @ muse_contributor_args config.contributor_mode
     @ compaction_point_args profile config.agent_compaction
     @ muse_toolset_args ?mcp_server native_posture
@@ -3662,33 +3706,36 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
       | Some _, (Some _ | None) -> Ok resolved
     in
     (* The host loads only what the Keeper may use: a Muse host every
-       installed plugin's runtime capabilities off, a Kimi [none] host the
-       MASC tools alone. Either preparation failing refuses the start, since
-       starting anyway would load what it leaves out.
+       installed plugin's runtime capabilities and skills off, and the
+       operator's personal skills off; a Kimi [none] host the MASC tools
+       alone. Either preparation failing refuses the start, since starting
+       anyway would load what it leaves out.
        A listing command that could not start is the same refusal the host
        spawn would meet. One that ran and failed, or printed what cannot be
        read, is a [Preparation_failed]: the host never started and nothing
-       reached the vendor, and a timeout or a locked plugin store may clear by
-       the next start. A Kimi profile that could not be written is an
+       reached the vendor, and a timeout or a locked plugin or skill store may
+       clear by the next start. A Kimi profile that could not be written is an
        [Invalid_config]: the next spawn gets a new empty folder. *)
-    let* muse_plugin_capabilities =
+    let* muse_extensions =
       match config.driver with
       | Muse_code ->
-        Runtime_muse_plugins.installed_capability_ids
+        Runtime_muse_operator_extensions.read
           ~proc_mgr
           ~clock
           ?cwd:cwd_path
           ~env
           ~cli_path:resolved_cli_path
           ()
-        |> Result.map_error (fun { Runtime_muse_plugins.argv; failure } ->
+        |> Result.map_error (fun { Runtime_muse_operator_extensions.argv; failure } ->
           cleanup_gemini_dir ();
           match failure with
-          | Runtime_muse_plugins.Did_not_start refusal -> Spawn_refused refusal
-          | Runtime_muse_plugins.Command_failed _ | Runtime_muse_plugins.Unreadable_output _ ->
+          | Runtime_muse_operator_extensions.Did_not_start refusal -> Spawn_refused refusal
+          | Runtime_muse_operator_extensions.Command_failed _
+          | Runtime_muse_operator_extensions.Unreadable_output _ ->
             Preparation_failed
-              { argv; detail = Runtime_muse_plugins.failure_to_string failure })
-      | Antigravity | Kimi_code | Mistral_vibe | Grok_build -> Ok []
+              { argv; detail = Runtime_muse_operator_extensions.failure_to_string failure })
+      | Antigravity | Kimi_code | Mistral_vibe | Grok_build ->
+        Ok Runtime_muse_operator_extensions.empty
     in
     let* () =
       match config.driver, native_posture with
@@ -3706,7 +3753,7 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
         ?mcp_server
         { config with cli_path = resolved_cli_path; args = host_args }
         ~temp_gemini_dir
-        ~muse_plugin_capabilities
+        ~muse_extensions
     in
     let started_at = Time_compat.now () in
     let close_promise, resolve_close = Eio.Promise.create () in

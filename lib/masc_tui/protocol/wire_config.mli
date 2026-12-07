@@ -55,7 +55,6 @@ type config_category =
 
 val category_of_settings_tab : Nav.settings_tab -> config_category
 val settings_tab_of_category : config_category -> Nav.settings_tab
-val config_category_of_string : string -> config_category option
 val config_category_to_string : config_category -> string
 
 type provenance =

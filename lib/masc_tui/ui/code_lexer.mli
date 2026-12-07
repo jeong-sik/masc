@@ -61,9 +61,6 @@ val language_of_path : string -> language option
 val lex : language -> string -> segment list
 (** Tokenize a full document preserving multi-line string/comment state. *)
 
-val rows_of_segments : segment list -> segment list list
-(** Split token segments into logical rows on ['\n'] while preserving order. *)
-
 val rows_of_source : language:language option -> string -> segment list list
 (** Normalize CRLF to LF, tokenize with [language] (or emit plain text when
     [None]), and split into rows. *)

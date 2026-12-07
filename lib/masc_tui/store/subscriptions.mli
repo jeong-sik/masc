@@ -12,14 +12,8 @@ type stream_id =
   | Stream_logs of { since_seq : int option }
   | Stream_machine of Masc_tui_protocol.Wire_machine_stream.subscription
 
-val max_persistent_streams : int
-(** [2]. *)
-
-val max_view_scoped_streams : int
-(** [1]. *)
-
 val max_streams : int
-(** [3] ([max_persistent_streams + max_view_scoped_streams]). *)
+(** [3] (2 persistent + 1 view-scoped). *)
 
 val is_persistent : stream_id -> bool
 val route_access_of_stream_id : stream_id -> Masc_tui_core.Rbac.route_access

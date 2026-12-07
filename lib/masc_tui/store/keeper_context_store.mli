@@ -25,9 +25,6 @@ type tool_result_page_error =
   | Page_continuation_failed of { reason : string; retryable : bool }
   | Page_source_changed of string
 
-val tool_result_page_size : int
-(** Standard 16KB page window for [/api/v1/keepers/:name/tool-result]. *)
-
 val is_binary_encoding : string -> bool
 (** True when a [/tool-result] page encoding is [base64] (case-insensitive). *)
 
@@ -188,8 +185,6 @@ val get_keeper : keeper:string -> t -> keeper_state
 val equal_trace_section : trace_section -> trace_section -> bool
 val all_trace_sections : trace_section list
 val trace_section_label : trace_section -> Say.t
-val next_trace_section : trace_section -> trace_section
-val prev_trace_section : trace_section -> trace_section
 val set_trace_section : keeper:string -> trace_section -> t -> t
 val cycle_trace_section : keeper:string -> delta:int -> t -> t
 val move_runtime_trace_scroll :
@@ -198,11 +193,9 @@ val move_runtime_trace_scroll :
 val equal_context_subtab : context_subtab -> context_subtab -> bool
 val all_context_subtabs : context_subtab list
 val context_subtab_label : context_subtab -> Say.t
-val next_context_subtab : context_subtab -> context_subtab
 
 val equal_prompt_blocks_mode : prompt_blocks_mode -> prompt_blocks_mode -> bool
 val prompt_blocks_mode_label : prompt_blocks_mode -> Say.t
-val next_prompt_blocks_mode : prompt_blocks_mode -> prompt_blocks_mode
 
 val selected_turn_entry :
   keeper_state -> Wire_keeper_context.turn_record_entry option

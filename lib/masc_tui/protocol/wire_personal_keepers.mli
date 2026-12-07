@@ -19,9 +19,6 @@ val conversation_path : string
 val conversation_read_path : keeper_id:string -> ?conversation_id:string -> unit -> string
 val conversation_delete_path : conversation_id:string -> string
 
-val max_keeper_id_length : int
-val max_authz_id_length : int
-val max_message_bytes : int
 val turn_timeout_sec : float
 val delete_timeout_sec : float
 

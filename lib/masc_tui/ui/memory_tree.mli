@@ -89,13 +89,6 @@ val render_merge_lines :
 (** Render a chronological multi-event Merge & Consolidation Formation Tree
     covering every event in {!Memory_lineage.merge_graph}. *)
 
-val render_world_lines :
-  ko:bool ->
-  max_width:int ->
-  Memory_lineage.world_graph ->
-  line list
-(** Render a World Memory category cluster, synthesis, and conflict tree. *)
-
 val render_multi_lines :
   ?tz_offset_sec:int ->
   ko:bool ->

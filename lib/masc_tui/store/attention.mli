@@ -37,10 +37,6 @@ type t = {
 
 val empty : t
 
-val urgency_rank : Health.attention_kind -> int
-(** Higher values indicate higher operator urgency:
-    [Held_tool_approval] > [Pending_ask] > [Goal_confirmation]. *)
-
 val rebuild :
   asks:Wire_work.ask_row list ->
   tool_approvals:Wire_work.held_tool_approval list ->

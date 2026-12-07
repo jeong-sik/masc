@@ -8,12 +8,6 @@
 type rgb = int
 (** Packed 24-bit RGB [0x00RRGGBB] (immediate unboxed int in OCaml 5). *)
 
-type oklab = {
-  l : float;
-  a : float;
-  b : float;
-}
-
 type preset =
   | Midnight
   | Arcade_hi
@@ -88,14 +82,6 @@ val blue : rgb -> int
 
 val contrast_ratio : rgb -> rgb -> float
 (** WCAG 2 contrast ratio in [[1.0, 21.0]]. *)
-
-val oklab_lightness : rgb -> float
-
-val lift_for_contrast : background:rgb -> floor:float -> rgb -> rgb
-(** Move [rgb] along Oklab lightness away from [background] until
-    [contrast_ratio result background >= floor] (or the gamut boundary). *)
-
-val lerp_oklab : background:rgb -> floor:float -> t:float -> rgb -> rgb -> rgb
 
 val min_text_contrast : float
 (** Hard WCAG AA floor: [4.5]. *)

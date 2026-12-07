@@ -17,9 +17,7 @@ type source =
 
 val all_sources : source list
 val equal_source : source -> source -> bool
-val bit_of_source : source -> int
 val mask_of_source : source -> int
-val sources_of_mask : int -> source list
 
 type t
 

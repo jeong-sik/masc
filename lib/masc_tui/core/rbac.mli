@@ -129,7 +129,6 @@ type access_verdict =
 (** {1 Strict Parsers (Parse, Don't Validate)} *)
 
 val role_of_string : string -> (role, string) result
-val role_to_string : role -> string
 val principal_kind_of_string : string -> (principal_kind, string) result
 val principal_kind_to_string : principal_kind -> string
 val binding_kind_of_string : string -> (binding_kind, string) result

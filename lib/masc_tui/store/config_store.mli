@@ -99,7 +99,6 @@ val is_two_pane_width : cols:int -> bool
 val set_tab : Nav.settings_tab -> t -> t
 val cycle_tab : Keymap.cycle_dir -> t -> t
 val set_target : Wire_config.config_target -> t -> t
-val set_new_keeper_name : string -> t -> t
 val set_search_query : string -> t -> t
 
 val set_pane : settings_pane -> t -> t
@@ -109,7 +108,6 @@ val toggle_pane : t -> t
 val enter_inspector : t -> t
 (** Focus [Pane_inspector] while preserving [selected_field_index] (clamped to
     the current section's field count). *)
-val leave_inspector : t -> t
 val move_tree_selection : ?viewport_rows:int -> delta:int -> t -> t
 val toggle_tree_node : t -> t
 val collapse_or_leave : t -> t
@@ -172,11 +170,7 @@ val tree_sections : t -> settings_tree_section list
 val visible_tree_rows : t -> settings_tree_row list
 (** Flattened Left-Pane tree rows for 2-pane Settings rendering & navigation. *)
 
-val selected_tree_row : t -> settings_tree_row option
 val selected_section : t -> settings_tree_section option
-val selected_section_fields : t -> Wire_config.schema_field list
-(** Clean leaf fields of the currently active entity section for the Right-Pane
-    Inspector. *)
 
 val field_label : lang:Say.lang -> Wire_config.schema_field -> string
 (** Localized human-readable leaf label for a property row (never raw dotted
@@ -236,10 +230,6 @@ val step_keeper_field :
 val build_patch_request :
   dry_run:bool -> t -> (Wire_config.patch_request, string) result
 
-val new_keeper_name_field_key : string
-(** Sentinel [editing_field_key] used while typing [new_keeper_name] for
-    {!Wire_config.Target_keeper_create}. *)
-
 val is_editing_field : t -> bool
 val is_editing_new_keeper_name : t -> bool
 val begin_edit_new_keeper_name : t -> t
@@ -252,7 +242,6 @@ val begin_edit_field :
 
 val begin_edit_selected : t -> (t, string) result
 val begin_edit_keeper_selected : ?lang:Say.lang -> t -> (t, string) result
-val stage_remove_field : Wire_config.schema_field -> t -> (t, string) result
 val stage_remove_selected : t -> (t, string) result
 (** Stage (or unstage if already staged) a {!Wire_config.Remove_key} patch op
     for the currently selected writable field. *)

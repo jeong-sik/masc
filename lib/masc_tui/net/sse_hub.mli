@@ -48,12 +48,6 @@ type sync_diff = {
   kept : Stream_spec.kind list;
 }
 
-val max_persistent_streams : int
-(** [2] (one observer and [Fleet]). *)
-
-val max_view_scoped_streams : int
-(** [1]. *)
-
 val validate_desired : Stream_spec.t list -> (Stream_spec.t list, string) result
 (** Deduplicate desired stream specs and enforce at most one observer,
     at most 2 persistent streams, and at most 1 view-scoped stream. *)

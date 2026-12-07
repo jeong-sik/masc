@@ -72,7 +72,6 @@ val observe :
   t
 (** Applies only to the view that waits for this generation. *)
 
-val facts : view -> Wire_personal_memory.fact list
 val selection_index : view -> int option
 val selected : view -> Wire_personal_memory.fact option
 

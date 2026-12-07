@@ -41,15 +41,8 @@ val mark_updated_frame :
 (** Schedule a changed model. A settled Keepers row must have been applied by
     this transition. *)
 
-val drain_budget_ns : int64
-(** Per-frame UI bus batch-drain cap: [3_000_000L] ns (3 ms). *)
-
 val voice_tick_interval_ns : int64
 (** Voice recording elapsed-time tick cadence: [100_000_000L] ns (100 ms / 10 Hz). *)
-
-val probe_timeout_s : float
-(** Bounded non-blocking startup terminal probe deadline ([0.15] seconds) so
-    non-responding terminals never hang TUI startup. *)
 
 val probe_grace_s : float
 (** Post-startup grace window ([2.0] seconds) before expiring an incomplete

@@ -36,7 +36,6 @@ val push :
 (** Append a new incident at the head of the ledger, evicting entries past
     {!max_entries}. *)
 
-val dismiss : id:int -> t -> t
 val dismiss_selected : t -> t
 val clear_all : t -> t
 val arm_clear_confirm : t -> t

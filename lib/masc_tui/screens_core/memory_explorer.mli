@@ -14,9 +14,6 @@ open Masc_tui_term
 open Masc_tui_ui
 open Masc_tui_store
 
-val wrap_lines : max_width:int -> string -> string list
-(** Grapheme-aware UTF-8/CJK multi-line text wrapping for memory claims. *)
-
 val diff_viewport_skip :
   total_rows:int ->
   avail_h:int ->
@@ -26,21 +23,6 @@ val diff_viewport_skip :
 (** Pure viewport skip projection for multi-row diff entries: keeps the
     selected item's visual row block [[sel_start, min sel_end (sel_start + vis_h - 1)]]
     within [[skip, skip + vis_h - 1]] and clamped to [[0, max_skip]]. *)
-
-val render_full_reading :
-  grid:Cell_grid.t ->
-  rect:Rect.t ->
-  theme:Theme.t ->
-  lang:Say.lang ->
-  now_unix:float ->
-  entry:Knowledge_store.memory_reading_entry ->
-  scroll:int ->
-  unit
-
-val active_diagram_body_rect : Model.t -> Rect.t option
-(** Pure layout projection returning the exact terminal-grid [Rect.t] of the
-    open Memory Diagram's inner body area across [3 -> 기억] and
-    [4 -> Keeper -> 기억] (including zoomed mode), or [None] when inactive. *)
 
 val render_memory_diagram :
   grid:Cell_grid.t ->

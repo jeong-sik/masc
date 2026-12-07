@@ -10,7 +10,6 @@ type role =
   | Io
   | Worker
 
-val minor_heap : role -> Minor_heap.t
 val use_ui_heap : unit -> unit
 (** Apply the [Ui] minor-heap configuration on the calling (main UI) domain. *)
 

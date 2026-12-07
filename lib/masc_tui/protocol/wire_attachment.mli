@@ -26,8 +26,6 @@ type t = {
 val equal_kind : kind -> kind -> bool
 val equal : t -> t -> bool
 
-val kind_to_string : kind -> string
-val kind_of_string : string -> kind option
 val kind_of_mime : string -> kind
 
 val attachments_upload_path : string

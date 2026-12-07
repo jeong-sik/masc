@@ -350,7 +350,6 @@ val verification_read_notices : t -> Say.t list
 val verification_notice_rows : max_rows:int -> t -> int
 val filtered_verifications : t -> Wire_work.verification_request list
 val schedules_list : t -> Wire_work.schedule_row list
-val schedule_rows : t -> Wire_work.schedule_row list
 val update_schedule_scope : active_only:bool -> keeper:string option -> t -> t
 val step_schedule_page : [ `Next | `Previous ] -> t -> t option
 val start_schedule_history :

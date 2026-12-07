@@ -8,9 +8,6 @@ open Masc_tui_core
 open Masc_tui_term
 open Masc_tui_store
 
-val block_name : Prompt_block_id.t -> Say.t
-(** The operator's name for an injection site. *)
-
 val draw :
   Cell_grid.t ->
   rect:Rect.t ->

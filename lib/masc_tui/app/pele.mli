@@ -44,18 +44,9 @@ type ending =
 
 type runner = input:string -> output:string -> errors:string -> ending
 
-val protocol_version : int
-(** Supported helper protocol version ([2]). Version 2 is the first protocol
-    whose contract includes [Chart]. A helper that knows only version 1 rejects
-    the request without a receipt, so {!render} answers with the reinstall
-    hint. *)
-
 val protocol_receipt : string
 (** Exact confirmation line prefix expected from [masc-pele]:
     ["masc-pele-protocol:2"]. *)
-
-val default_timeout_s : float
-(** Default bounded subprocess execution timeout ([10.0] seconds). *)
 
 val colors_of_palette : Masc_tui_term.Palette.t -> string * string
 (** Format observed terminal [(foreground, background)] colors as lowercase

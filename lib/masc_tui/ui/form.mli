@@ -120,7 +120,6 @@ val validate_all : state -> state * bool
     fields pass. *)
 
 val is_dirty : state -> bool
-val dirty_fields : state -> field list
 val visible_indices : state -> int list
 (** Indices of fields matching {!state.filter} across key and bilingual labels. *)
 
@@ -129,7 +128,6 @@ val set_filter : string -> state -> state
     onto the first visible field so hidden fields can never remain focused. *)
 
 val set_value : key:string -> field_value -> state -> state
-val step_enum : dir:[ `Prev | `Next ] -> state -> state
 val handle_key : Input.key_event -> state -> state
 
 val diff_preview : state -> Diff.numbered list

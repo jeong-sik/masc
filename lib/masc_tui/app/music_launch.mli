@@ -17,9 +17,6 @@ type launch =
           alphaTex sources. [index] counts from 1. [cell_pixels] is the
           measured width and height of one terminal cell. *)
 
-val executable_name : string
-(** The viewer's file name, looked up on [PATH]. *)
-
 val executable : unit -> (string, string) result
 (** The viewer's absolute path. [Error] says it is not installed. *)
 

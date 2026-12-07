@@ -15,9 +15,6 @@
 
 open Masc_tui_core
 
-val default_host : string
-val default_port : int
-
 type config = {
   scheme : string;
   host : string;
@@ -45,12 +42,6 @@ type parse_outcome =
   | Run of config
   | Info of info_action
   | Parse_error of string
-
-val help_text : string
-(** Complete usage text documenting all supported CLI flags. *)
-
-val parse_port : string -> (int, string) result
-(** Strict parser accepting integers in [[1; 65535]]. *)
 
 val parse :
   ?version:string ->

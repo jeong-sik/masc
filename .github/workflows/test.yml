@@ -207,7 +207,7 @@ jobs:
       # pr-check.yml and release.yml build the SPA with.
       - name: Make pnpm available to the suites that read a dashboard PATH
         if: inputs.minimal == false
-        run: corepack enable && corepack prepare pnpm@10.31.0 --activate
+        run: corepack enable && corepack prepare pnpm@12.26.0 --activate
 
       - name: Prepare static shim compiler outside the test workers
         if: inputs.minimal == false && inputs.suite == ''

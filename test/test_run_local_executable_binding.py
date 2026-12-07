@@ -56,11 +56,14 @@ class RunLocalExecutableBindingTest(unittest.TestCase):
         tools = root / "tools"
         tools.mkdir()
         node = tools / "node"
+        # Real node cannot read a pnpm that is a shell launcher or a native
+        # binary, so this one refuses any script it is handed. A binding that
+        # runs pnpm through node fails here as it does on such a machine.
         node.write_text(
             "#!/bin/sh\n"
             'if [ "$1" = "--version" ]; then echo v26.3.0; '
             'elif [ "$1" = "-p" ]; then printf \'darwin\\narm64\\n\'; '
-            'else exec "$@"; fi\n'
+            "else echo 'SyntaxError: Invalid or unexpected token' >&2; exit 1; fi\n"
         )
         node.chmod(0o700)
         pnpm = tools / "pnpm"
@@ -558,6 +561,20 @@ class RunLocalExecutableBindingTest(unittest.TestCase):
                     environment_path=build_path,
                 )
             self.assertFalse((replacement / "dashboard" / "node_modules").exists())
+
+    def test_package_manager_command_runs_pnpm_directly_and_corepack_through_node(self):
+        # The dashboard fixture's node refuses every script, so the corepack
+        # argv is pinned here rather than through a build.
+        self.assertEqual(
+            ["/bin/pnpm"],
+            binding.package_manager_command("/bin/node", "/bin/pnpm", "pnpm"),
+        )
+        self.assertEqual(
+            ["/bin/node", "/lib/corepack.js", "pnpm"],
+            binding.package_manager_command("/bin/node", "/lib/corepack.js", "corepack"),
+        )
+        with self.assertRaises(binding.BindingError):
+            binding.package_manager_command("/bin/node", "/bin/pnpm", "npm")
 
     def test_cli_rejects_multiple_actions(self):
         result = subprocess.run(

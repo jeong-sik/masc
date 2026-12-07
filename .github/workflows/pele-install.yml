@@ -34,7 +34,7 @@ jobs:
         with:
           node-version: "24"
       - name: Set up pnpm
-        run: corepack enable && corepack prepare pnpm@10.31.0 --activate
+        run: corepack enable && corepack prepare pnpm@12.26.0 --activate
       - name: Install Pele into a scratch prefix
         run: sh scripts/install-pele.sh --prefix "$RUNNER_TEMP/bin"
       - name: Run the Pele tests

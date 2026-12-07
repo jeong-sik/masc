@@ -245,6 +245,7 @@
   (sandbox always)
   ../../tools/alphatex/package.json
   ../../tools/alphatex/pnpm-lock.yaml
+  ../../tools/alphatex/pnpm-workspace.yaml
   ../../tools/alphatex/native/Info.plist
   ../../tools/alphatex/studio-web/studio.css
   (glob_files ../../tools/alphatex/*.mjs)

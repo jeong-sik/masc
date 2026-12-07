@@ -1,0 +1,5 @@
+# pnpm 11 and later stop an install when a dependency with a build script is
+# not listed here. pnpm 10 skipped esbuild's postinstall and bundle-studio.mjs
+# ran without it, so esbuild stays unbuilt.
+allowBuilds:
+  esbuild: false

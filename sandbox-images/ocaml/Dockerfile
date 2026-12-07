@@ -70,7 +70,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # Commands Keepers were measured invoking (README.md: Measured tool usage).
-RUN npm install --global --no-fund --no-audit pnpm@10.31.0 \
+RUN npm install --global --no-fund --no-audit pnpm@12.26.0 \
  && ln -s "$(command -v timeout)" /usr/local/bin/gtimeout \
  && ln -s "$(command -v fdfind)" /usr/local/bin/fd
 

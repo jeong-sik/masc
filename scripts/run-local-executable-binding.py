@@ -534,6 +534,23 @@ def path_executable_surface(
     return canonical_json_digest(inventory), len(inventory)
 
 
+def package_manager_command(
+    node_executable: str, package_manager_executable: str, package_manager_kind: str
+) -> list[str]:
+    """The argv prefix that runs pnpm for one invocation kind.
+
+    A pnpm executable runs as it is: a standalone pnpm launcher is a shell
+    script and pnpm 12's bin is a native binary, so node cannot read either.
+    corepack is a node script, so the bound node runs it and it runs pnpm.
+    build-dashboard-if-needed.sh follows the same rule.
+    """
+    if package_manager_kind == "pnpm":
+        return [package_manager_executable]
+    if package_manager_kind == "corepack":
+        return [node_executable, package_manager_executable, "pnpm"]
+    raise BindingError("dashboard package-manager invocation kind is invalid")
+
+
 def dashboard_runtime_selection(
     *,
     package_manager_executable: Path | None = None,
@@ -614,9 +631,9 @@ def dashboard_runtime_selection(
     ).stdout.splitlines()
     if len(node_platform_arch) != 2:
         raise BindingError("Node platform identity is unavailable")
-    package_manager = [str(node_path), str(package_manager_path)]
-    if package_manager_kind == "corepack":
-        package_manager.append("pnpm")
+    package_manager = package_manager_command(
+        str(node_path), str(package_manager_path), package_manager_kind
+    )
     pnpm_version = subprocess.run(
         [*package_manager, "--version"],
         check=True,
@@ -664,12 +681,11 @@ def dashboard_runtime_identity(
         node_executable=node_executable,
         environment_path=environment_path,
     )
-    package_manager = [
+    package_manager = package_manager_command(
         str(selection["node_executable"]),
         str(selection["package_manager_executable"]),
-    ]
-    if selection["package_manager_kind"] == "corepack":
-        package_manager.append("pnpm")
+        str(selection["package_manager_kind"]),
+    )
     build_environment = os.environ.copy()
     for name in tuple(build_environment):
         if name.startswith("VITE_") or name in DASHBOARD_BUILD_UNSET_ENVIRONMENT:

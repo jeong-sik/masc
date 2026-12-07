@@ -27,7 +27,7 @@ done
 # native/ except the test-* harnesses that alphatex-native.yml runs. A
 # hand-kept list leaves a new module behind, as install-pele.sh did with
 # chart.mjs (#55344, #55516).
-runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.css'
+runtime_files='package.json pnpm-lock.yaml pnpm-workspace.yaml native/Info.plist studio-web/studio.css'
 # The files are taken in byte order, whatever the locale, so the build and
 # every install list them alike. The case patterns open with a parenthesis:
 # bash 3.2, the sh of macOS, otherwise ends the command substitution at the

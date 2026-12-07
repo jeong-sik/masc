@@ -6,6 +6,7 @@
  (wrapped false)
  (private_modules
   browser_sse_source
+  music_companion_expected
   server_dashboard_json_cache_state
   server_full_health_observation
   keeper_stream_media_state
@@ -232,3 +233,31 @@
     (echo "let module_source = {browser_sse|")
     (cat %{dep:../../dashboard/src/lib/sse-wire.mjs})
     (echo "|browser_sse}")))))
+
+; The Music companion revision this build was made from (#57537).
+; scripts/install-alphatex.sh names each installed bundle by the same value,
+; so the Studio capability can say when the companion on PATH is another
+; revision. The sandbox holds only the files the script fingerprints, so a
+; file it starts to read without being listed here stops the build.
+(rule
+ (target music_companion_expected.ml)
+ (deps
+  (sandbox always)
+  ../../tools/alphatex/package.json
+  ../../tools/alphatex/pnpm-lock.yaml
+  ../../tools/alphatex/native/Info.plist
+  ../../tools/alphatex/studio-web/studio.css
+  (glob_files ../../tools/alphatex/*.mjs)
+  (glob_files ../../tools/alphatex/*.py)
+  (glob_files ../../tools/alphatex/native/*.swift)
+  (glob_files ../../tools/alphatex/studio-web/*.mjs)
+  ../../tools/vst/host.py
+  ../../tools/vst/requirements.lock
+  ../../dashboard/src/lib/sse-wire.mjs)
+ (action
+  (with-stdout-to
+   %{target}
+   (progn
+    (echo "let revision = Stdlib.String.trim {revision|")
+    (run sh %{dep:../../scripts/install-alphatex.sh} --revision)
+    (echo "|revision}\n")))))

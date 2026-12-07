@@ -67,18 +67,64 @@ let assets = [
 let studio_file dir = Filename.concat dir "studio-command.mjs"
 let asset_file dir name = Filename.concat (Filename.concat dir "studio-web") name
 
-let installation () =
+(* Why the revision of the installed companion cannot be read. *)
+type unread =
+  | Not_on_path
+  | Unresolved of string
+  | Not_revisioned of string
+
+(* The installed companion against the one this build was made from
+   (#57537). Studio runs either way: the state reports which music code it
+   runs, and blocks nothing. *)
+type companion_revision =
+  | Matches of string
+  | Differs of { expected : string; actual : string }
+  | Unknown of { expected : string; reason : unread }
+
+(* The bundle the masc-alphatex on PATH links into. scripts/install-alphatex.sh
+   names each bundle by its revision. *)
+let bundle_of_viewer = function
+  | None -> Error Not_on_path
+  | Some viewer ->
+      match Unix.realpath viewer with
+      | exception Unix.Unix_error (error, _, _) -> Error (Unresolved (Unix.error_message error))
+      | path ->
+          let dir = Filename.dirname path in
+          if String_util.is_lowercase_sha256_hex (Filename.basename dir) then Ok dir
+          else Error (Not_revisioned dir)
+
+let companion_revision ~expected = function
+  | Error reason -> Unknown { expected; reason }
+  | Ok dir ->
+      let actual = Filename.basename dir in
+      if String.equal actual expected then Matches actual else Differs { expected; actual }
+
+let companion_revision_json = function
+  | Matches revision -> `Assoc ["state", `String "matches"; "revision", `String revision]
+  | Differs { expected; actual } ->
+      `Assoc ["state", `String "differs"; "expected", `String expected; "actual", `String actual]
+  | Unknown { expected; reason } ->
+      let reason = match reason with
+        | Not_on_path -> ["reason", `String "not_on_path"]
+        | Unresolved error -> ["reason", `String "unresolved"; "detail", `String error]
+        | Not_revisioned dir -> ["reason", `String "not_revisioned"; "detail", `String dir] in
+      `Assoc (("state", `String "unknown") :: ("expected", `String expected) :: reason)
+
+let serves_studio dir =
+  try Sys.is_regular_file (studio_file dir)
+      && List.for_all (fun (name, _) -> Sys.is_regular_file (asset_file dir name)) assets
+  with Sys_error _ -> false
+
+(* The served files and the revision reported come from one resolution. *)
+let resolve () =
   Eio_unix.run_in_systhread (fun () ->
-    match Executable_path.absolute_on_path "masc-alphatex", Executable_path.absolute_on_path "node" with
-    | Some viewer, Some node ->
-        (try
-           let dir = Filename.dirname (Unix.realpath viewer) in
-           if String_util.is_lowercase_sha256_hex (Filename.basename dir) && Sys.is_regular_file (studio_file dir)
-              && List.for_all (fun (name, _) -> Sys.is_regular_file (asset_file dir name)) assets
-           then Some (node, dir)
-           else None
-         with Sys_error _ | Unix.Unix_error _ -> None)
-    | _ -> None)
+    let bundle = bundle_of_viewer (Executable_path.absolute_on_path "masc-alphatex") in
+    let installation = match bundle, Executable_path.absolute_on_path "node" with
+      | Ok dir, Some node when serves_studio dir -> Some (node, dir)
+      | Ok _, _ | Error _, _ -> None in
+    installation, bundle)
+
+let installation () = fst (resolve ())
 
 let headers = ["cache-control", "no-store"; "x-content-type-options", "nosniff"]
 
@@ -129,15 +175,18 @@ let command state _actor request reqd =
 let capabilities state _actor request reqd =
   let config = Mcp_server.workspace_config state in
   let base_path, masc_root = workspace_paths config in
-  let fields, lane = match installation () with
+  let installation, bundle = resolve () in
+  let fields, lane = match installation with
     | None -> ["installed", `Bool false], None
     | Some (_, dir) ->
         let revision = Filename.basename dir in
         ["installed", `Bool true; "revision", `String revision], active_lane ~config ~masc_root ~companion:dir in
   let lanes = Option.to_list lane |> List.map (fun (instance : Lane.inventory_instance) ->
     `Assoc ["instance_id", `String instance.instance_id; "incarnation", `String instance.incarnation]) in
+  let companion = companion_revision ~expected:Music_companion_expected.revision bundle in
   json request reqd (`Assoc (("protocol", `Int 1) :: ("lanes", `List lanes)
-    :: ("workspace", `Assoc ["base_path", `String base_path; "masc_root", `String masc_root]) :: fields))
+    :: ("workspace", `Assoc ["base_path", `String base_path; "masc_root", `String masc_root])
+    :: ("companion_revision", companion_revision_json companion) :: fields))
 
 let asset _state request reqd =
   let prefix = "/api/v1/music/assets/" in
@@ -166,4 +215,5 @@ let add_routes router =
 module For_testing = struct
   let matches_workspace_manifest = matches_workspace_manifest
   let active_lane = select_active_lane
+  let expected_companion_revision = Music_companion_expected.revision
 end

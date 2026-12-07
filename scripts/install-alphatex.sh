@@ -5,6 +5,7 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 prefix=${HOME}/.local/bin
 python=python3
 base_paths=''
+print_revision=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --prefix) [ "$#" -ge 2 ] || exit 2; prefix=$2; shift 2 ;;
@@ -15,39 +16,65 @@ while [ "$#" -gt 0 ]; do
 "}$2
       shift 2
       ;;
-    *) printf '%s\n' 'usage: scripts/install-alphatex.sh [--prefix /path/to/bin] [--python python3] [--base-path /path/to/workspace]' >&2; exit 2 ;;
+    # Print this checkout's revision and install nothing. masc builds the
+    # same value in (lib/server/dune) to tell an installed bundle of another
+    # revision apart (#57537).
+    --revision) print_revision=yes; shift ;;
+    *) printf '%s\n' 'usage: scripts/install-alphatex.sh [--prefix /path/to/bin] [--python python3] [--base-path /path/to/workspace] [--revision]' >&2; exit 2 ;;
   esac
 done
-command -v node >/dev/null 2>&1 || { printf '%s\n' 'Node.js 22 or newer is required' >&2; exit 1; }
-command -v pnpm >/dev/null 2>&1 || { printf '%s\n' 'pnpm is required to install the locked viewer dependencies' >&2; exit 1; }
-node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)'
-mkdir -p "$prefix"
-prefix=$(CDPATH= cd -- "$prefix" && pwd)
 # Every module at the top of tools/alphatex ships, with every Swift source in
 # native/ except the test-* harnesses that alphatex-native.yml runs. A
 # hand-kept list leaves a new module behind, as install-pele.sh did with
 # chart.mjs (#55344, #55516).
 runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.css'
-for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift "$repo_root"/tools/alphatex/studio-web/*.mjs; do
-  name=${path#"$repo_root/tools/alphatex/"}
-  case $name in
-    native/test-*) ;;
-    *) runtime_files="$runtime_files $name" ;;
-  esac
-done
+# The files are taken in byte order, whatever the locale, so the build and
+# every install list them alike. The case patterns open with a parenthesis:
+# bash 3.2, the sh of macOS, otherwise ends the command substitution at the
+# first closing one.
+runtime_files="$runtime_files$(LC_ALL=C; export LC_ALL
+  for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift "$repo_root"/tools/alphatex/studio-web/*.mjs; do
+    name=${path#"$repo_root/tools/alphatex/"}
+    case $name in
+      (native/test-*) ;;
+      (*) printf ' %s' "$name" ;;
+    esac
+  done)"
 # The VST host is part of this runtime, so its source and lock enter the revision.
 vst_files='../vst/host.py ../vst/requirements.lock'
-revision=$(node --input-type=module - "$repo_root/tools/alphatex" $runtime_files $vst_files ../../dashboard/src/lib/sse-wire.mjs <<'FINGERPRINT'
-import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-const hash = createHash('sha256')
-for (const name of process.argv.slice(3)) {
-  hash.update(name).update('\0').update(readFileSync(join(process.argv[2], name))).update('\0')
+# The revision names the installed bundle: the SHA-256 of each file's name, a
+# NUL, its bytes and a NUL, in the order above. It needs no Node.js, so a
+# build computes it with this script too.
+sha256_hex() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d ' ' -f 1
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 | cut -d ' ' -f 1
+  else printf '%s\n' 'sha256sum or shasum is required to compute the revision' >&2; return 1
+  fi
 }
-console.log(hash.digest('hex'))
-FINGERPRINT
+revision=$(
+  cd "$repo_root/tools/alphatex"
+  for name in $runtime_files $vst_files ../../dashboard/src/lib/sse-wire.mjs; do
+    [ -f "$name" ] || { printf '%s\n' "tools/alphatex/$name is missing" >&2; exit 1; }
+  done
+  for name in $runtime_files $vst_files ../../dashboard/src/lib/sse-wire.mjs; do
+    printf '%s\000' "$name"
+    cat -- "$name"
+    printf '\000'
+  done | sha256_hex
 )
+case $revision in
+  *[!0-9a-f]*|'') printf '%s\n' "the revision is not a SHA-256: $revision" >&2; exit 1 ;;
+esac
+[ "${#revision}" -eq 64 ] || { printf '%s\n' "the revision is not a SHA-256: $revision" >&2; exit 1; }
+if [ "$print_revision" = yes ]; then
+  printf '%s\n' "$revision"
+  exit 0
+fi
+command -v node >/dev/null 2>&1 || { printf '%s\n' 'Node.js 22 or newer is required' >&2; exit 1; }
+command -v pnpm >/dev/null 2>&1 || { printf '%s\n' 'pnpm is required to install the locked viewer dependencies' >&2; exit 1; }
+node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)'
+mkdir -p "$prefix"
+prefix=$(CDPATH= cd -- "$prefix" && pwd)
 support_dir="$prefix/../share/masc/alphatex/$revision"
 if [ ! -f "$support_dir/.installed" ]; then
   mkdir -p "$support_dir"

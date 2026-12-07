@@ -10,10 +10,6 @@ open Keeper_tool_descriptor
    plumbing.  Default = [None]; callers without Eio context (AGENT_CORE handler,
    tests) leave them unset and the Eio-bound descriptor handlers return
    a typed "Eio context not provided" failure instead of crashing. *)
-type capability_authority =
-  | Frozen_surface of Keeper_capability_surface.t
-  | Compatibility_meta
-
 type context =
   { config : Workspace.config
   ; meta : Keeper_meta_contract.keeper_meta
@@ -59,7 +55,7 @@ type context =
        resolved for the lane running the call. [None] when the caller did not
        resolve a lane (composition sub-calls, tests); see
        [result_projection_for]. *)
-  ; capability_authority : capability_authority
+  ; capability_surface : Keeper_capability_surface.t
   }
 
 (* A caller that resolved the lane says which projection applies. Without it
@@ -284,42 +280,30 @@ let handle_in_process ctx descriptor args =
   let name = descriptor.Keeper_tool_descriptor.internal_name in
   match descriptor.Keeper_tool_descriptor.runtime_handler with
   | Tool_lane_addon export ->
-    Some (match ctx.capability_authority with
-      | Frozen_surface surface when Keeper_capability_surface.admits surface descriptor ->
-          Keeper_lane_addon_runtime.call ~config:ctx.config ~keeper_name:ctx.meta.name ~export ~arguments:args
-      | Frozen_surface _ | Compatibility_meta ->
-          Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
-            ~effect_disposition:Tool_result.Proven_pre_effect
-            "Lane Add-on invocation requires frozen installation authority")
+    Some
+      (if Keeper_capability_surface.admits ctx.capability_surface descriptor
+       then
+         Keeper_lane_addon_runtime.call ~config:ctx.config ~keeper_name:ctx.meta.name ~export ~arguments:args
+       else
+         Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
+           ~effect_disposition:Tool_result.Proven_pre_effect
+           "Lane Add-on export is outside the frozen capability surface")
   | Tool_lane_status ->
     Some
       (Keeper_tool_execution.success_data
          (Keeper_tool_lane_status.handle ~config:ctx.config ~meta:ctx.meta ~args))
   | Tool_tools_list ->
     Some
-      (match ctx.capability_authority with
-       | Frozen_surface capability_surface ->
-         Keeper_tool_in_process_runtime.handle_tools_list
-           ~capability_surface
-           ~args
-           ()
-       | Compatibility_meta ->
-         Keeper_tool_in_process_runtime.handle_tools_list_from_meta
-           ~meta:ctx.meta
-           ~args
-           ())
+      (Keeper_tool_in_process_runtime.handle_tools_list
+         ~capability_surface:ctx.capability_surface
+         ~args
+         ())
   | Tool_capability_search ->
     Some
-      (match ctx.capability_authority with
-       | Frozen_surface capability_surface ->
-         Keeper_tool_in_process_runtime.handle_capability_search
-           ~capability_surface
-           ~args
-           ()
-       | Compatibility_meta ->
-         Keeper_tool_in_process_runtime.handle_capability_search_from_meta
-           ~args
-           ())
+      (Keeper_tool_in_process_runtime.handle_capability_search
+         ~capability_surface:ctx.capability_surface
+         ~args
+         ())
   | Tool_context_status ->
     Some
       (Keeper_tool_execution.success
@@ -343,15 +327,11 @@ let handle_in_process ctx descriptor args =
          ~args)
   | Tool_skill_validate ->
     Some
-      (match ctx.capability_authority with
-       | Frozen_surface surface ->
-           Keeper_skill_validate.handle
-             ~descriptors:(Keeper_capability_surface.descriptors surface)
-             ~draft_context:(Some (surface, ctx.meta.name)) ~config:ctx.config ~args
-       | Compatibility_meta ->
-           Keeper_skill_validate.handle
-             ~descriptors:(Keeper_tool_descriptor.all_descriptors ())
-             ~draft_context:None ~config:ctx.config ~args)
+      (Keeper_skill_validate.handle
+         ~descriptors:(Keeper_capability_surface.descriptors ctx.capability_surface)
+         ~draft_context:(Some (ctx.capability_surface, ctx.meta.name))
+         ~config:ctx.config
+         ~args)
   | Tool_artifact_draft ->
     Some (Keeper_artifact_draft.handle ~base_path:ctx.config.base_path ~keeper:ctx.meta.name ~args ())
   | Tool_artifact_publish ->
@@ -360,10 +340,8 @@ let handle_in_process ctx descriptor args =
   | Tool_skill_publish ->
     Some
       (Keeper_skill_publish.handle
-         ~capability_surface:(match ctx.capability_authority with Frozen_surface surface -> Some surface | Compatibility_meta -> None)
-         ~descriptors:(match ctx.capability_authority with
-           | Frozen_surface surface -> Keeper_capability_surface.descriptors surface
-           | Compatibility_meta -> Keeper_tool_descriptor.all_descriptors ())
+         ~capability_surface:(Some ctx.capability_surface)
+         ~descriptors:(Keeper_capability_surface.descriptors ctx.capability_surface)
          ~config:ctx.config
          ~keeper_name:ctx.meta.name
          ~args)

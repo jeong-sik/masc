@@ -73,7 +73,7 @@ let test_runtime_record_and_read () = with_fixture (fun config task_id goal_id -
     turn_sandbox_factory=None; sw=None; clock=None; proc_mgr=None; net=None; mcp_session_id=None;
     continuation_channel=None; gate_context=None; turn_ref=Some turn_ref;
     gate_grant=None; tool_use_id=None; trace_id=None; result_projection=None;
-    capability_authority=Keeper_tool_runtime.Compatibility_meta} in
+    capability_surface=Masc_test_deps.keeper_capability_surface ()} in
   let descriptor = match Keeper_tool_runtime.descriptor_for_internal "masc_fusion_decision" with
     | Some descriptor -> descriptor | None -> fail "missing descriptor" in
   check bool "tool is model visible" true

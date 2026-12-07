@@ -104,46 +104,27 @@ let prepare_model_input_for_descriptor ~tool_name
     Result.map translate (validate input)
 ;;
 
-type call_name_resolution =
-  | Model_name of Keeper_tool_descriptor.t
-  | Registered_name_not_shown_to_model of Keeper_tool_descriptor.t
-  | No_descriptor
-
-let resolve_call_name ~tool_name =
+(* The descriptor the model is offered under [tool_name], matched after
+   [Tool_transport_prefix.strip]. A name only registered for a descriptor is
+   not one. *)
+let model_name_descriptor ~tool_name =
   let stripped = Tool_transport_prefix.strip tool_name in
-  let descriptors = Keeper_tool_descriptor.all_descriptors () in
-  let has_name names = List.exists (String.equal stripped) names in
-  match
-    List.find_opt
-      (fun descriptor ->
-         has_name (Keeper_tool_descriptor.keeper_model_names descriptor))
-      descriptors
-  with
-  | Some descriptor -> Model_name descriptor
-  | None ->
-    (match
-       List.find_opt
-         (fun descriptor ->
-            has_name (Keeper_tool_descriptor.registered_names descriptor))
-         descriptors
-     with
-     | Some descriptor -> Registered_name_not_shown_to_model descriptor
-     | None -> No_descriptor)
-;;
-
-let prepare_model_name_call ~tool_name descriptor ~input =
-  prepare_model_input_for_descriptor
-    ~tool_name:(Tool_transport_prefix.strip tool_name)
-    descriptor
-    ~input
-  |> Result.map (fun prepared_input -> descriptor, prepared_input)
+  List.find_opt
+    (fun descriptor ->
+       Keeper_tool_descriptor.keeper_model_names descriptor
+       |> List.exists (String.equal stripped))
+    (Keeper_tool_descriptor.all_descriptors ())
 ;;
 
 let validated_descriptor_and_input_for_tool_call ~tool_name ~input =
-  match resolve_call_name ~tool_name with
-  | Model_name descriptor ->
-    Some (prepare_model_name_call ~tool_name descriptor ~input)
-  | Registered_name_not_shown_to_model _ | No_descriptor -> None
+  Option.map
+    (fun descriptor ->
+       prepare_model_input_for_descriptor
+         ~tool_name:(Tool_transport_prefix.strip tool_name)
+         descriptor
+         ~input
+       |> Result.map (fun prepared_input -> descriptor, prepared_input))
+    (model_name_descriptor ~tool_name)
 ;;
 
 let readonly_for_tool_call ~tool_name ~input =

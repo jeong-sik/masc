@@ -191,17 +191,11 @@ val find_registry_meta
   -> source_layer:string
   -> Keeper_meta_contract.keeper_meta option
 
-(** Render the keeper-tools-list JSON envelope: tool names grouped
-    by category plus descriptor_surface metadata for executor/policy/schema
-    discovery. *)
-val keeper_tools_list_json : meta:Keeper_meta_contract.keeper_meta -> string
-
 val keeper_tools_list_json_for_surface
   :  capability_surface:Keeper_capability_surface.t
   -> string
-(** Render the complete Tool and Skill inventory frozen for one real Keeper
-    turn. Unlike the compatibility projection above, this function never
-    reads Keeper metadata or either catalog again. *)
+(** Render the complete Tool and Skill inventory frozen for one Keeper turn.
+    This function never reads Keeper metadata or either catalog again. *)
 
 val keeper_capability_search_json_for_surface
   :  capability_surface:Keeper_capability_surface.t

@@ -198,6 +198,27 @@ let init_unified_tool_registry () =
     (Masc.Unified_tool_registry.register_all ();
      Masc.Unified_tool_registry.enforce_visible_tag_coverage ())
 
+(** The frozen Tool authority a Keeper turn hands dispatch, built for a test.
+    With no [tool_deny] and the Docker profile, which refuses no Tool, it holds
+    every model-visible descriptor. It has no Skill sources. Built per call, so
+    it reads the descriptors registered by then. *)
+let keeper_capability_surface
+      ?(tool_deny = [])
+      ?(sandbox_profile = Masc.Keeper_types_profile.Docker)
+      ()
+  =
+  let snapshot =
+    Skill_catalog_snapshot.config_unreadable
+      ~detail:"test capability surface has no Skill sources"
+  in
+  Masc.Keeper_capability_surface.create
+    ~tool_deny
+    ~sandbox_profile
+    ~skill_names:None
+    ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
+    ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot snapshot)
+;;
+
 (** Test fixture parser for current-schema [keeper_meta] JSON. Focused fixtures
     may specify only the fields relevant to a test; every omitted persisted
     field is completed from one deterministic current-schema object before the

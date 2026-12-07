@@ -24,6 +24,7 @@ let test_discovery_bundle () = with_base (fun base_path ->
       let ctx = Keeper_tool_call_log.create_turn_ctx_cell () in
       Keeper_tool_call_log.set_turn_context ~cell:ctx ~agent_name:meta.name ~trace_id:"discovery-trace" ~turn:0 ~keeper_turn_id:17 ();
       let bundle = Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~config:(Workspace.default_config base_path) ~meta
           ~publication_recovery:{ provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name = meta.name }
           ~ctx_snapshot:(Keeper_context_runtime.create ~eio:true ~system_prompt:"artifact discovery fixture") ~turn_ctx_cell:ctx () in

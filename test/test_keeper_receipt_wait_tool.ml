@@ -386,6 +386,7 @@ let test_a_receipt_under_the_schedule_id_is_not_the_schedules () =
    the terminal state the turn reads, and a refused call leaves it open. *)
 let bundle_for ?(execution_scope = Some chat_scope) config =
   Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+    ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ?execution_scope
     ~config
     ~meta:(meta ())

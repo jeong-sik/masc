@@ -54,7 +54,7 @@ let keeper_matrix_guard_fragments =
   [
     "tool_not_allowed";
     "tool_not_supported_in_keeper";
-    "unknown_tool";
+    "tool_outside_frozen_capability_surface";
     "unregistered_masc_tool";
   ]
 
@@ -202,6 +202,7 @@ let make_fixture
     ~agent_name:meta.name ~turn:0 ~keeper_turn_id:1 ();
   let bundle =
     KTO.For_testing.make_tool_bundle
+      ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~config
       ~meta
       ~publication_recovery

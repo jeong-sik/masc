@@ -316,7 +316,8 @@ let test_ask_producer_keeps_frozen_source_through_answer () =
   set_source "producer-trace" 17;
   let publication_recovery : Keeper_publication_recovery_availability.turn_context =
     {provider=Keeper_publication_recovery_availability.non_runtime_provider;keeper_name="alpha"} in
-  let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler_from_meta
+  let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler
+      ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:"masc_ask" ~input_schema:Tool_schemas_operator_surface.ask.Masc_domain.input_schema
       ~config ~meta ~publication_recovery
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"Ask source fixture")

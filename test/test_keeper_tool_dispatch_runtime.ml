@@ -18,10 +18,22 @@ let () =
   Masc.Prompt_defaults.init ()
 ;;
 
-module KET = struct
-  include Masc.Keeper_tool_dispatch_runtime
-  include Masc.Keeper_tool_dispatch_runtime.Compatibility
-end
+module KET = Masc.Keeper_tool_dispatch_runtime
+
+(* Calls that do not name a surface run under the one a Keeper with no
+   [tool_deny] and the Docker profile is handed: every model-visible Tool. *)
+let execute_call_on_full_surface ~config =
+  KET.execute_keeper_tool_call_for_capability_surface_with_outcome
+    ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
+    ~config
+;;
+
+let execute_descriptor_on_full_surface ~config =
+  KET.execute_keeper_tool_descriptor_for_capability_surface_with_outcome
+    ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
+    ~config
+;;
+
 module KTE = Masc.Keeper_tool_execution
 module KES = Masc.Keeper_tool_shared_runtime
 module KTD = Masc.Keeper_tool_descriptor
@@ -444,11 +456,6 @@ let json_list_contains name = function
         values
   | _ -> false
 
-let json_contains_tool name = function
-  | `Assoc fields ->
-      List.exists (fun (_, value) -> json_list_contains name value) fields
-  | _ -> false
-
 let json_bool_field ~default field json =
   Yojson.Safe.Util.(member field json |> to_bool_option)
   |> Option.value ~default
@@ -498,7 +505,7 @@ let test_tasks_list_refuses_an_undeclared_owner () =
          (Workspace.add_task config ~created_by:"dispatch-observation-test"
             ~title:"listed task" ~priority:3 ~description:"");
        let invoke input =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config ~meta ~publication_recovery ~ctx_work
            ~name:"keeper_tasks_list" ~input ()
        in
@@ -518,7 +525,7 @@ let test_write_refuses_an_undeclared_mode () =
        let original = "original line\n" in
        write_file path original;
        let result =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config ~meta ~publication_recovery ~ctx_work
            ~name:"Write"
            ~input:
@@ -538,7 +545,7 @@ let test_public_read_rejects_unsupported_range_fields () =
     "keeper_tool_dispatch_runtime_read_rejects_range_fields"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let result =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -587,7 +594,7 @@ let test_public_read_accepts_offset_without_enrichment () =
       mkdir_p playground;
       write_file file_path "one\ntwo\nthree\n";
       let result =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -609,7 +616,7 @@ let test_surface_read_rejects_duplicate_dispatch_fields () =
     "keeper_tool_dispatch_runtime_surface_read_rejects_duplicates"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let run input =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -846,14 +853,21 @@ let test_board_runtime_rejects_unknown_route () =
    constant key. Absence is checked against the whole payload, not against a
    group that no longer exists, because a lookup on a missing key answers
    "not there" for every name and proves nothing. *)
-let test_keeper_tools_list_json_names_the_model_visible_tools () =
-  let meta = make_meta () in
-  let json = Yojson.Safe.from_string (KES.keeper_tools_list_json ~meta) in
+let test_keeper_tools_list_names_the_model_visible_tools () =
+  let capability_surface = Masc_test_deps.keeper_capability_surface () in
+  let list_result =
+    Masc.Keeper_tool_in_process_runtime.handle_tools_list
+      ~capability_surface
+      ~args:(`Assoc [])
+      ()
+  in
   let active_names =
-    Yojson.Safe.Util.(member "descriptor_surface" json |> to_list)
-    |> List.concat_map (fun descriptor ->
-      Yojson.Safe.Util.(member "active_names" descriptor |> to_list)
-      |> List.map Yojson.Safe.Util.to_string)
+    Yojson.Safe.Util.(
+      parse_json list_result.KTE.raw_output
+      |> member "tools"
+      |> member "active"
+      |> to_list)
+    |> List.map (fun row -> Yojson.Safe.Util.(row |> member "name" |> to_string))
   in
   let names name = List.mem name active_names in
   let is_model_visible name =
@@ -874,56 +888,41 @@ let test_keeper_tools_list_json_names_the_model_visible_tools () =
   check bool "MASC plan tool tracks the model schemas"
     (is_model_visible "masc_plan_get_task") (names "masc_plan_get_task");
   check bool "a board-looking name nobody registered is absent" false
-    (json_contains_tool "masc_board_fake" json);
+    (String_util.contains_substring list_result.KTE.raw_output "masc_board_fake");
   check bool "the internal Grep route is not a model name" false
     (names "tool_search_files");
-  let descriptor_surface =
-    Yojson.Safe.Util.(member "descriptor_surface" json |> to_list)
-  in
   let string_member field obj =
     Yojson.Safe.Util.(member field obj |> to_string)
   in
   let list_member_contains field expected obj =
     json_list_contains expected Yojson.Safe.Util.(member field obj)
   in
-  let find_descriptor_in descriptor_surface internal_name =
-    match
-      List.find_opt
-        (fun descriptor ->
-           String.equal internal_name (string_member "internal_name" descriptor))
-        descriptor_surface
-    with
-    | Some descriptor -> descriptor
-    | None -> fail ("missing descriptor_surface entry for " ^ internal_name)
-  in
-  let find_descriptor = find_descriptor_in descriptor_surface in
-  let tools_list = find_descriptor "keeper_tools_list" in
-  check string
-    "tools_list schema authority is the TOML registry"
-    "canonical_registry"
-    (string_member "input_schema_source" tools_list);
   let descriptor_for_internal internal_name =
     match KTD.descriptors_for_internal internal_name with
     | descriptor :: _ -> descriptor
     | [] -> fail ("missing registered descriptor for " ^ internal_name)
   in
+  let find_descriptor internal_name =
+    `Assoc (KTD.discovery_fields (descriptor_for_internal internal_name))
+  in
+  let tools_list = find_descriptor "keeper_tools_list" in
+  check string
+    "tools_list schema authority is the TOML registry"
+    "canonical_registry"
+    (string_member "input_schema_source" tools_list);
   let execute_descriptor = descriptor_for_internal "tool_execute" in
   let execute_fields = KTD.discovery_fields execute_descriptor in
   check string "discovery_fields internal name" "tool_execute"
     (match List.assoc_opt "internal_name" execute_fields with
      | Some (`String internal_name) -> internal_name
      | _ -> fail "discovery_fields missing internal_name");
-  check bool "discovery_fields leaves active_names to shared runtime" true
-    (Option.is_none (List.assoc_opt "active_names" execute_fields));
-  let execute = find_descriptor "tool_execute" in
+  let execute = `Assoc execute_fields in
   check string "Execute public name" "Execute"
     (string_member "public_name" execute);
   check string "Execute executor" "shell_ir"
     (string_member "executor" execute);
-  check bool "Execute internal route is not a model name" false
-    (list_member_contains "active_names" "tool_execute" execute);
-  check bool "Execute active public name listed" true
-    (list_member_contains "active_names" "Execute" execute);
+  check (list string) "Execute is offered only under its public name"
+    [ "Execute" ] (KTD.keeper_model_names execute_descriptor);
   check string "Execute model projection" "preferred_public_name"
     (string_member "keeper_model_projection" execute);
   let policy = Yojson.Safe.Util.member "policy" execute in
@@ -981,10 +980,8 @@ let test_keeper_tools_list_json_names_the_model_visible_tools () =
   let grep_policy = Yojson.Safe.Util.member "policy" grep in
   check bool "Grep policy group omitted" true
     (Yojson.Safe.Util.member "policy_group" grep_policy = `Null);
-  check bool "Grep internal route is not a model name" false
-    (list_member_contains "active_names" "tool_search_files" grep);
-  check bool "Grep preferred model name listed" true
-    (list_member_contains "active_names" "Grep" grep);
+  check (list string) "Grep is offered only under its public name"
+    [ "Grep" ] (KTD.keeper_model_names (descriptor_for_internal "tool_search_files"));
   let malformed_execute =
     { (descriptor_for_internal "tool_execute") with
       KTD.input_schema =
@@ -1068,8 +1065,8 @@ let test_keeper_tools_list_json_names_the_model_visible_tools () =
   check bool "empty schema has no shape errors" true
     (Yojson.Safe.Util.member "schema_errors" empty_shape = `Null);
   let old_search =
-    Masc.Keeper_tool_in_process_runtime.handle_tools_list_from_meta
-      ~meta
+    Masc.Keeper_tool_in_process_runtime.handle_tools_list
+      ~capability_surface
       ~args:(`Assoc [ "query", `String "time" ])
       ()
   in
@@ -1087,20 +1084,7 @@ let test_keeper_tools_list_json_names_the_model_visible_tools () =
     (match old_search.data with
      | Some data ->
        Yojson.Safe.Util.(data |> member "error" |> member "kind" |> to_string)
-     | None -> fail "list query omitted typed rejection data");
-  let compatibility_search =
-    Masc.Keeper_tool_in_process_runtime.handle_capability_search_from_meta
-      ~args:(`Assoc [ "query", `String "time" ])
-      ()
-  in
-  check string
-    "compatibility search requires frozen authority"
-    "frozen_surface_required"
-    (match compatibility_search.data with
-     | Some data ->
-       Yojson.Safe.Util.(data |> member "error" |> member "kind" |> to_string)
-     | None -> fail "compatibility search omitted typed rejection data");
-  ()
+     | None -> fail "list query omitted typed rejection data")
 
 let test_execute_with_outcome_missing_file_is_failure () =
   with_exec_fixture ~require_sandbox:true "keeper_tool_dispatch_runtime_missing_file"
@@ -1112,7 +1096,7 @@ let test_execute_with_outcome_missing_file_is_failure () =
       in
       mkdir_p (Filename.concat repo_dir ".git");
       let result =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config ~meta ~publication_recovery ~ctx_work
           ~name:"Read"
           ~input:(`Assoc [ ("file_path", `String "config/runtime.toml") ])
@@ -1251,7 +1235,7 @@ let test_initializing_recovery_isolates_only_publication_writes () =
        let untouched = "original bytes" in
        write_file existing_path untouched;
        let execute ~name ~input =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -1268,7 +1252,7 @@ let test_initializing_recovery_isolates_only_publication_writes () =
          | None -> fail "Write descriptor missing"
        in
        let execute_write_handler_input ~input =
-         KET.Compatibility.execute_keeper_tool_descriptor_with_outcome
+         execute_descriptor_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -1402,6 +1386,7 @@ let test_identical_keeper_invocations_join_across_production_boundaries () =
          ();
        let bundle =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -1690,7 +1675,7 @@ let test_manual_gate_does_not_defer_internal_memory_write () =
            ~base_path:config.base_path
        in
        let result =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -1748,7 +1733,7 @@ let test_publication_initialization_crash_is_redacted () =
        in
        let path = playground_file ~config ~meta "crash-must-not-write.txt" in
        let result =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -1878,7 +1863,7 @@ let test_publication_reconciliation_evidence_is_redacted () =
           fail (Recovery_test.fixture_error_to_string error));
        let target = playground_file ~config ~meta "must-not-write.txt" in
        let result =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -1940,7 +1925,7 @@ let test_publication_registry_evidence_is_redacted () =
        in
        let target = playground_file ~config ~meta "registry-must-not-write.txt" in
        let result =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -1989,7 +1974,7 @@ let test_publication_write_rereads_live_provider_after_initialization () =
        in
        let path = playground_file ~config ~meta "after-initialization.txt" in
        let execute () =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -2015,7 +2000,7 @@ let test_publication_write_rereads_live_provider_after_initialization () =
        check int "provider was reread once for each Write" 2
          (Atomic.get provider_reads);
        let edit =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -2194,7 +2179,7 @@ let test_real_publication_release_failure_preserves_effect_truth () =
        in
        let target = playground_file ~config ~meta "release-effect.txt" in
        let execute_at target content =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -2461,7 +2446,7 @@ let test_real_directory_release_failure_preserves_effect_truth () =
          }
        in
        let execute target content =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -2607,7 +2592,7 @@ let test_constitution_tools_dispatch_by_name () =
     "keeper_tool_dispatch_runtime_constitution"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let run name input =
-        KET.execute_keeper_tool_call_with_outcome ~config ~meta
+        execute_call_on_full_surface ~config ~meta
           ~publication_recovery ~ctx_work ~name ~input ()
       in
       let written =
@@ -2654,7 +2639,7 @@ let test_constitution_remove_leaves_a_reasoned_digest () =
     "keeper_tool_dispatch_runtime_constitution_digest"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let run name input =
-        KET.execute_keeper_tool_call_with_outcome ~config ~meta
+        execute_call_on_full_surface ~config ~meta
           ~publication_recovery ~ctx_work ~name ~input ()
       in
       let written =
@@ -2713,7 +2698,7 @@ let test_constitution_history_is_visible_to_later_keeper () =
   with_exec_fixture "keeper_constitution_history_reader"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let run ~meta name input =
-        KET.execute_keeper_tool_call_with_outcome ~config ~meta
+        execute_call_on_full_surface ~config ~meta
           ~publication_recovery ~ctx_work ~name ~input ()
         |> check_success_result name in
       let path = Masc.World_constitution_store.ledger_path ~base_path:config.Workspace.base_path in
@@ -2767,7 +2752,7 @@ let test_constitution_history_is_visible_to_later_keeper () =
         (In_channel.with_open_bin path In_channel.input_all);
       Unix.unlink path;
       Unix.mkdir path 0o700;
-      let unavailable = KET.execute_keeper_tool_call_with_outcome ~config ~meta:later
+      let unavailable = execute_call_on_full_surface ~config ~meta:later
         ~publication_recovery ~ctx_work ~name:"keeper_constitution_read" ~input:(`Assoc []) () in
       (match unavailable.KTE.disposition with
        | Tool_result.Failed Tool_result.Runtime_failure -> ()
@@ -2785,7 +2770,7 @@ let test_model_visible_local_tools_dispatch_to_runtime_handlers () =
       let visible_file_path = "model-visible.txt" in
       let file_path = Filename.concat playground visible_file_path in
       let run name input =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -2898,7 +2883,7 @@ let test_grep_resolves_relative_path_against_cwd () =
         (Filename.concat (Filename.concat playground sub_dir) file_name)
         "sub-token-beta\n";
       let grep_result =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -2930,7 +2915,7 @@ let test_keeper_task_claim_accepts_specific_task_id () =
         (Workspace.add_task config ~title:"requested task" ~priority:3
            ~description:"must be claimed by explicit task_id");
       let result =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -3013,7 +2998,7 @@ let test_keeper_task_claim_explicit_unclaimable_rejects_without_auto_claim () =
         | _ -> fail (Printf.sprintf "%s: P1 task-001 was silently auto-claimed" label)
       in
       let run_claim input =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -3055,7 +3040,7 @@ let test_keeper_task_claim_omitted_task_id_auto_claims_highest_priority () =
         (Workspace.add_task config ~title:"lower priority task" ~priority:3
            ~description:"must remain todo");
       let result =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -3088,11 +3073,13 @@ let test_keeper_task_claim_omitted_task_id_auto_claims_highest_priority () =
       | Masc_domain.Todo -> ()
       | _ -> fail "lower priority task should remain todo")
 
+(* A name no descriptor offers the model is outside every surface. The answer
+   says so in one typed error and guesses nothing. *)
 let test_unknown_tool_returns_exact_error () =
   with_exec_fixture "keeper_tool_dispatch_runtime_unknown_tool"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let result =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -3102,9 +3089,13 @@ let test_unknown_tool_returns_exact_error () =
           ()
       in
       check string "runtime outcome" "failure" (outcome_label result.disposition);
+      check bool "an unknown name is a policy rejection" true
+        (result.disposition = Tool_result.Failed Tool_result.Policy_rejection);
       let json = Yojson.Safe.from_string result.raw_output in
-      check string "exact unknown tool error" "unknown_tool"
+      check string "exact unknown tool error" "tool_outside_frozen_capability_surface"
         Yojson.Safe.Util.(member "error" json |> to_string);
+      check string "an unknown name has no inventory row" "outside_tool_surface"
+        Yojson.Safe.Util.(member "availability" json |> to_string);
       check string "requested tool preserved" "Glob"
         Yojson.Safe.Util.(member "tool" json |> to_string);
       check bool "no guessed suggestions" true
@@ -3129,7 +3120,7 @@ let test_model_visible_web_search_dispatches_to_misc_runtime () =
           ]
         (fun () ->
           let result =
-            KET.execute_keeper_tool_call_with_outcome
+            execute_call_on_full_surface
               ~config
               ~meta
               ~publication_recovery
@@ -3197,7 +3188,7 @@ let test_model_visible_web_fetch_dispatches_to_misc_runtime () =
           Ok (Some 200, html))
         (fun () ->
           let result =
-            KET.execute_keeper_tool_call_with_outcome
+            execute_call_on_full_surface
               ~config
               ~meta
               ~publication_recovery
@@ -3248,7 +3239,7 @@ let test_model_visible_masc_ask_records_the_question () =
   with_exec_fixture "keeper_tool_dispatch_masc_ask"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let result =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -3322,7 +3313,7 @@ let test_public_masc_web_fetch_rejects_localhost_after_gate () =
           Ok (Some 200, "healthy"))
         (fun () ->
           let result =
-            KET.execute_keeper_tool_call_with_outcome
+            execute_call_on_full_surface
               ~config
               ~meta
               ~publication_recovery
@@ -3367,7 +3358,7 @@ let test_manual_gate_defers_web_tools_before_network () =
               Ok (Some 200, "unexpected"))
             (fun () ->
               let search =
-                KET.execute_keeper_tool_call_with_outcome
+                execute_call_on_full_surface
                   ~config
                   ~meta
                   ~publication_recovery
@@ -3377,7 +3368,7 @@ let test_manual_gate_defers_web_tools_before_network () =
                   ()
               in
               let fetch =
-                KET.execute_keeper_tool_call_with_outcome
+                execute_call_on_full_surface
                   ~config
                   ~meta
                   ~publication_recovery
@@ -3410,7 +3401,7 @@ let test_approved_web_search_grant_executes_exact_request () =
        | Error detail -> fail ("failed to select Manual Gate mode: " ^ detail));
       let input = `Assoc [ "query", `String "hourly scheduled search" ] in
       let first =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -3470,7 +3461,7 @@ let test_approved_web_search_grant_executes_exact_request () =
           ]
         (fun () ->
           let second =
-            KET.execute_keeper_tool_call_with_outcome
+            execute_call_on_full_surface
               ~config
               ~meta
               ~publication_recovery
@@ -3511,7 +3502,7 @@ let test_approved_web_search_replays_without_model_resubmission () =
           ]
       in
       let deferred =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -3574,6 +3565,7 @@ let test_approved_web_search_replays_without_model_resubmission () =
         (fun () ->
           let bundle =
             Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+              ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
               ~config
               ~meta
               ~publication_recovery
@@ -3795,6 +3787,7 @@ let test_durable_connector_replay_settles_terminal_turn () =
        in
        let bundle =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -3832,7 +3825,7 @@ let approved_web_search_resolution
       ]
   in
   let deferred =
-    KET.execute_keeper_tool_call_with_outcome
+    execute_call_on_full_surface
       ~config
       ~meta
       ~publication_recovery
@@ -3951,6 +3944,7 @@ let test_fresh_approval_cohort_replays_each_exact_grant () =
         ~outcomes:[ "searxng", `Hits [ "cohort result", "https://example.com/cohort", "exact replay" ] ]
         (fun () ->
           let bundle = Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+            ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
             ~config ~meta ~publication_recovery ~ctx_snapshot:ctx_work ~hitl_resolutions:batch () in
           Fun.protect ~finally:bundle.cleanup (fun () ->
             let model inputs = Replay.compose_model_message ~base_path:config.base_path
@@ -4529,7 +4523,7 @@ let execute_descriptor_raw
       ~config ~meta ~publication_recovery ~ctx_work ~descriptor ~input
   =
   let result =
-    KET.Compatibility.execute_keeper_tool_descriptor_with_outcome
+    execute_descriptor_on_full_surface
       ~config ~meta ~publication_recovery ~ctx_work ~descriptor ~input ()
   in
   result.KTE.raw_output
@@ -4549,7 +4543,7 @@ let test_manual_gate_defers_tool_execute_before_process () =
        | Error detail -> fail ("failed to select Manual Gate mode: " ^ detail));
       let marker = playground_file ~config ~meta "must-not-execute" in
       let result =
-        KET.execute_keeper_tool_call_with_outcome
+        execute_call_on_full_surface
           ~config
           ~meta
           ~publication_recovery
@@ -4618,10 +4612,11 @@ let test_tool_execute_command_form_is_admitted_and_runs () =
         `Assoc [ "command", `String "printf begin- && printf end" ]
       in
       let raw =
-        KET.Compatibility.execute_keeper_tool_call
-          ~config ~meta ~publication_recovery ~ctx_work
-          ?turn_sandbox_factory:(Masc_test_deps.fixture_turn_sandbox_factory ~config ~meta)
-          ~name:"Execute" ~input ()
+        (execute_call_on_full_surface
+           ~config ~meta ~publication_recovery ~ctx_work
+           ?turn_sandbox_factory:(Masc_test_deps.fixture_turn_sandbox_factory ~config ~meta)
+           ~name:"Execute" ~input ())
+          .KTE.raw_output
       in
       let json = Yojson.Safe.from_string raw in
       check bool "command form executes" true
@@ -4708,7 +4703,8 @@ let test_agent_core_handler_threads_eio_context_to_keeper_dispatch () =
                    ~data:delegated_data
                    ()));
           let handler =
-            Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler_from_meta
+            Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler
+              ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
               ~name:"masc_keeper_delegate"
               ~descriptor:(keeper_delegate_descriptor ())
               ~model_name:"masc_keeper_delegate"
@@ -4754,7 +4750,8 @@ let test_agent_core_handler_broadcasts_the_keeper_turn_asked_per_call () =
       let meta = make_meta () in
       let keeper_turn_id = ref None in
       let handler =
-        Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler_from_meta
+        Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler
+          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~name:"test_keeper_turn_probe"
           ~input_schema:
             (`Assoc
@@ -4838,18 +4835,21 @@ let register_typed_outcome_probe name make_result =
     ~handler:(fun ~name ~args:_ -> make_result name)
 ;;
 
+(* The registered backend keeps the producer's typed outcome. Wiki tools
+   reach their handlers through it. *)
 let execute_registered_probe ~fixture ~name ~make_result =
   register_typed_outcome_probe name make_result;
   with_exec_fixture fixture
-    (fun ~config ~meta ~publication_recovery ~ctx_work ->
-    KET.execute_keeper_tool_call_with_outcome
-      ~config
-      ~meta
-      ~publication_recovery
-      ~ctx_work
-      ~name
-      ~input:(`Assoc [])
-      ())
+    (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
+    match
+      Masc.Keeper_tool_registered_runtime.handle_registered_tool_with_outcome
+        ~config
+        ~keeper_name:meta.name
+        ~name
+        ~args:(`Assoc [])
+    with
+    | Some execution -> execution
+    | None -> fail ("registered probe " ^ name ^ " did not dispatch"))
 ;;
 
 let test_success_payload_with_error_data_stays_success () =
@@ -4993,8 +4993,8 @@ let test_descriptor_route_miss_payload_is_typed_runtime_failure () =
      KET.For_testing.descriptor_route_kind ~descriptor ~output:None
    with
    | KET.For_testing.Invariant -> ()
-   | KET.For_testing.Output | KET.For_testing.Registered_only ->
-     fail "resolved descriptor without output must not reach registered fallback");
+   | KET.For_testing.Output ->
+     fail "resolved descriptor without output must be a route invariant failure");
   check bool "descriptor route miss is not ok" false
     Yojson.Safe.Util.(member "ok" payload |> to_bool);
   check string
@@ -5047,6 +5047,7 @@ let test_model_visible_tools_keep_canonical_agent_core_descriptors () =
     (fun ~config ~meta ~publication_recovery ~ctx_work:_ ->
        let tools =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tools
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -5071,6 +5072,7 @@ let test_surface_post_bundle_names_reader_and_repeat_cost () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        let bundle =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -5113,6 +5115,7 @@ let test_invalid_surface_post_input_stays_correction_capable () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        let bundle =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -5204,6 +5207,7 @@ let test_memory_calls_in_a_mixed_batch_answer_the_model_whatever_they_committed 
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        let bundle =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -5593,6 +5597,7 @@ let test_deferred_web_search_keeps_the_turn_going () =
         | Error detail -> fail ("failed to select Manual Gate mode: " ^ detail));
        let bundle =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -5716,6 +5721,7 @@ let test_surface_post_append_failure_does_not_complete_terminal_effect () =
        Unix.mkdir chat_path 0o755;
        let bundle =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -5848,6 +5854,7 @@ let test_surface_post_append_failure_does_not_complete_terminal_effect () =
             Unix.mkdir chat_path 0o755;
             let runtime_bundle =
               Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+                ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
                 ~config
                 ~meta
                 ~publication_recovery
@@ -6054,25 +6061,8 @@ let composition_invocation_at ~turn ~completion =
 
 let composition_invocation = composition_invocation_at ~turn:7
 
-let frozen_capability_surface
-      ?(tool_deny = [])
-      ?(sandbox_profile = Masc.Keeper_types_profile.Docker)
-      ()
-  =
-  let snapshot =
-    Skill_catalog_snapshot.config_unreadable
-      ~detail:"dispatch boundary test has no Skill sources"
-  in
-  Masc.Keeper_capability_surface.create
-    ~tool_deny
-    ~sandbox_profile
-    ~skill_names:None
-    ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
-    ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot snapshot)
-;;
-
 let test_frozen_surface_lists_and_searches_operator_only_tool () =
-  let capability_surface = frozen_capability_surface () in
+  let capability_surface = Masc_test_deps.keeper_capability_surface () in
   let list_result =
     Masc.Keeper_tool_in_process_runtime.handle_tools_list
       ~capability_surface
@@ -6153,7 +6143,7 @@ let check_frozen_surface_rejection label (result : KET.executed_tool_result) =
 let test_frozen_surface_direct_dispatch_rejects_registered_only_tool () =
   with_exec_fixture "frozen-surface-direct-excluded"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
-  let capability_surface = frozen_capability_surface () in
+  let capability_surface = Masc_test_deps.keeper_capability_surface () in
   register_registered_dispatch_probe ();
   let registered_result =
     KET.execute_keeper_tool_call_for_capability_surface_with_outcome
@@ -6177,9 +6167,10 @@ let test_frozen_surface_direct_dispatch_rejects_registered_only_tool () =
       |> to_string)
 ;;
 
-(* When masc_tools_enabled is false (e.g. person Keepers), both frozen
-   capability-surface dispatch and Compatibility dispatch fail closed with
-   masc_tools_disabled Policy_rejection before any execution effect. *)
+(* MASC tools are off when the surface was frozen without them or when the
+   Keeper's meta sets masc_tools_enabled to false (e.g. person Keepers). Either
+   way dispatch fails closed with a masc_tools_disabled Policy_rejection before
+   any execution effect. *)
 let test_masc_tools_disabled_rejects_dispatch () =
   with_exec_fixture "masc-tools-disabled"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
@@ -6230,8 +6221,8 @@ let test_masc_tools_disabled_rejects_dispatch () =
        ~input:(`Assoc [])
        ());
   let disabled_meta = { meta with masc_tools_enabled = Some false } in
-  check_disabled "compat call"
-    (KET.Compatibility.execute_keeper_tool_call_with_outcome
+  check_disabled "meta-disabled call"
+    (execute_call_on_full_surface
        ~config
        ~meta:disabled_meta
        ~publication_recovery
@@ -6260,7 +6251,7 @@ let test_frozen_surface_rejection_names_the_inventory_reason () =
   in
   let denied =
     call
-      ~capability_surface:(frozen_capability_surface ~tool_deny:[ "keeper_lane_status" ] ())
+      ~capability_surface:(Masc_test_deps.keeper_capability_surface ~tool_deny:[ "keeper_lane_status" ] ())
       "keeper_lane_status"
   in
   check_frozen_surface_rejection "denied Tool" denied;
@@ -6270,7 +6261,7 @@ let test_frozen_surface_rejection_names_the_inventory_reason () =
   let refused =
     call
       ~capability_surface:
-        (frozen_capability_surface ~sandbox_profile:Masc.Keeper_types_profile.Micro_vm ())
+        (Masc_test_deps.keeper_capability_surface ~sandbox_profile:Masc.Keeper_types_profile.Micro_vm ())
       "keeper_job_start"
   in
   check_frozen_surface_rejection "sandbox-refused Tool" refused;
@@ -6282,16 +6273,15 @@ let test_frozen_surface_rejection_names_the_inventory_reason () =
        Yojson.Safe.Util.(refused_data |> member "sandbox_refusal" |> to_string_option))
 ;;
 
-(* The Compatibility name entry resolves a call name by the names the model is
-   offered, as the frozen entry does. A model-visible tool that is not one of
-   the public Execute/Read/Edit names is checked against its declared schema
-   before its handler can run. *)
-let test_compat_name_entry_checks_an_internal_model_name () =
-  with_exec_fixture ~always_allow:true "compat-name-entry-internal-name"
+(* The name entry resolves a call name by the names the model is offered. A
+   model-visible tool that is not one of the public Execute/Read/Edit names is
+   checked against its declared schema before its handler can run. *)
+let test_name_entry_checks_an_internal_model_name () =
+  with_exec_fixture ~always_allow:true "name-entry-internal-name"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        ignore (Workspace.init config ~agent_name:None);
        let result =
-         KET.Compatibility.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config
            ~meta
            ~publication_recovery
@@ -6314,14 +6304,15 @@ let test_compat_name_entry_checks_an_internal_model_name () =
 
 (* A name that belongs to a descriptor but is not what the model sees: the
    internal name behind a public one, an operator-only name and a transport
-   alias. The entry refuses each before any handler runs. *)
-let test_compat_name_entry_refuses_names_the_model_never_sees () =
-  with_exec_fixture ~always_allow:true "compat-name-entry-not-shown"
+   alias. The surface holds none of them as a model name, so the entry refuses
+   each before any handler runs. *)
+let test_name_entry_refuses_names_the_model_never_sees () =
+  with_exec_fixture ~always_allow:true "name-entry-not-shown"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        List.iter
-         (fun (name, expected_model_names) ->
+         (fun name ->
             let result =
-              KET.Compatibility.execute_keeper_tool_call_with_outcome
+              execute_call_on_full_surface
                 ~config
                 ~meta
                 ~publication_recovery
@@ -6330,22 +6321,11 @@ let test_compat_name_entry_refuses_names_the_model_never_sees () =
                 ~input:(`Assoc [])
                 ()
             in
-            check bool (name ^ " is a policy rejection") true
-              (result.disposition = Tool_result.Failed Tool_result.Policy_rejection);
-            check bool (name ^ " is proven pre-effect") true
-              (result.failure_effect_disposition = Tool_result.Proven_pre_effect);
-            let data = execution_data_exn name result in
-            let open Yojson.Safe.Util in
-            check string (name ^ " typed error") "tool_name_not_shown_to_model"
-              (data |> member "error" |> to_string);
+            check_frozen_surface_rejection name result;
             check string (name ^ " names the tool") name
-              (data |> member "tool" |> to_string);
-            check bool (name ^ " names its descriptor") true
-              (String.length (data |> member "descriptor_id" |> to_string) > 0);
-            check (list string) (name ^ " lists the names the model is offered")
-              expected_model_names
-              (data |> member "model_names" |> to_list |> List.map to_string))
-         [ "tool_read_file", [ "Read" ]; "masc_status", []; "masc_tasks", [] ])
+              Yojson.Safe.Util.(
+                execution_data_exn name result |> member "tool" |> to_string))
+         [ "tool_read_file"; "masc_status"; "masc_tasks" ])
 
 let validation_passes ~tool =
   List.fold_left
@@ -6364,13 +6344,13 @@ let check_one_more_validation_pass ~tool ~before =
     (before +. 1.0)
     (validation_passes ~tool)
 
-let test_compat_name_entry_checks_a_call_once () =
-  with_exec_fixture ~always_allow:true "compat-name-entry-checks-once"
+let test_name_entry_checks_a_call_once () =
+  with_exec_fixture ~always_allow:true "name-entry-checks-once"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        ignore (Workspace.init config ~agent_name:None);
        let before = validation_passes ~tool:"keeper_tasks_list" in
        ignore
-         (KET.Compatibility.execute_keeper_tool_call_with_outcome
+         (execute_call_on_full_surface
             ~config
             ~meta
             ~publication_recovery
@@ -6380,12 +6360,12 @@ let test_compat_name_entry_checks_a_call_once () =
             ());
        check_one_more_validation_pass ~tool:"keeper_tasks_list" ~before)
 
-let test_compat_bundle_checks_a_call_once () =
+let test_bundle_checks_a_call_once () =
   with_exec_fixture
     ~require_sandbox:true
     ~always_allow:true
     ~bind_eio_context:true
-    "compat-bundle-checks-once"
+    "bundle-checks-once"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        let path = playground_file ~config ~meta "checked-once.txt" in
        let file_text = "one check" in
@@ -6396,13 +6376,14 @@ let test_compat_bundle_checks_a_call_once () =
            ~meta
            ~publication_recovery
            ~ctx_snapshot:ctx_work
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ()
        in
        Fun.protect ~finally:bundle.cleanup @@ fun () ->
        let read =
          match find_tool_by_name bundle.tools "Read" with
          | Some tool -> tool
-         | None -> fail "Read missing from the Compatibility bundle"
+         | None -> fail "Read missing from the bundle"
        in
        let before = validation_passes ~tool:"tool_read_file" in
        (match Agent_core.Tool.execute read (`Assoc [ "file_path", `String path ]) with
@@ -6416,7 +6397,7 @@ let test_compat_bundle_checks_a_call_once () =
 let test_frozen_surface_direct_dispatch_accepts_included_exact_descriptor () =
   with_exec_fixture "frozen-surface-direct-included"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
-  let capability_surface = frozen_capability_surface () in
+  let capability_surface = Masc_test_deps.keeper_capability_surface () in
   let descriptor = composition_descriptor "keeper_lane_status" in
   let result =
     KET.execute_keeper_tool_descriptor_for_capability_surface_with_outcome
@@ -6452,7 +6433,7 @@ let test_frozen_surface_direct_dispatch_accepts_included_exact_descriptor () =
 let test_frozen_surface_rejects_same_id_counterfeit_descriptor () =
   with_exec_fixture "frozen-surface-counterfeit-descriptor"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
-  let capability_surface = frozen_capability_surface () in
+  let capability_surface = Masc_test_deps.keeper_capability_surface () in
   let canonical = composition_descriptor "keeper_lane_status" in
   let counterfeit =
     { canonical with description = canonical.description ^ " (counterfeit)" }
@@ -6481,7 +6462,7 @@ let test_frozen_surface_production_bundle_executes_public_read () =
   let expected_content = "canonical frozen bundle content\n" in
   mkdir_p playground;
   write_file (Filename.concat playground relative_path) expected_content;
-  let capability_surface = frozen_capability_surface () in
+  let capability_surface = Masc_test_deps.keeper_capability_surface () in
   let bundle =
     Masc.Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface
       ~config
@@ -6519,7 +6500,7 @@ let test_frozen_surface_production_bundle_executes_public_read () =
 let test_frozen_surface_name_dispatch_rejects_non_exposed_alias () =
   with_exec_fixture "frozen-surface-name-alias"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
-  let capability_surface = frozen_capability_surface () in
+  let capability_surface = Masc_test_deps.keeper_capability_surface () in
   check bool
     "Read descriptor is active in the fixture"
     true
@@ -6547,6 +6528,7 @@ let test_tools_search_error_reaches_agent_core_as_typed_payload () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        let tools =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tools
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -6582,7 +6564,7 @@ let test_tools_search_error_reaches_agent_core_as_typed_payload () =
        let empty = reject (`Assoc [ "query", `String "  " ]) in
        check string
          "Agent Core receives the typed search error kind"
-         "frozen_surface_required"
+         "empty_query"
          Yojson.Safe.Util.(empty |> member "error" |> member "kind" |> to_string);
        let wrong_type = reject (`Assoc [ "query", `Int 3 ]) in
        check string
@@ -6601,6 +6583,7 @@ let test_direct_execute_artifact_manifest_survives_maintenance () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        let execute =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tools
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -6713,6 +6696,7 @@ let test_direct_execute_post_effect_artifact_failure_closes_official_client_loop
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        let bundle =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -6810,6 +6794,7 @@ let test_direct_pre_effect_and_readonly_failures_remain_correction_capable () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        let bundle =
          Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+           ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
            ~config
            ~meta
            ~publication_recovery
@@ -6916,7 +6901,7 @@ let test_lane_status_observation_per_profile () =
          (fun (sandbox_profile, observation_field) ->
             let meta = { meta with sandbox_profile } in
             let result =
-              KET.execute_keeper_tool_call_with_outcome
+              execute_call_on_full_surface
                 ~config ~meta ~publication_recovery ~ctx_work
                 ~name:"keeper_lane_status" ~input:(`Assoc []) ()
             in
@@ -6945,7 +6930,7 @@ let test_tasks_list_pages_through_dispatch () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        ignore (Workspace.init config ~agent_name:None);
        let invoke input =
-         let result = KET.execute_keeper_tool_call_with_outcome
+         let result = execute_call_on_full_surface
            ~config ~meta ~publication_recovery ~ctx_work
            ~name:"keeper_tasks_list" ~input () in
          check string "tasks producer succeeds" "success" (outcome_label result.KTE.disposition);
@@ -6984,7 +6969,7 @@ let test_metric_observation_through_dispatch () =
        let name = "exact-unobserved-metric-agent" in
        let input = `Assoc [ "agent_name", `String name ] in
        let invoke tool_name =
-         KET.execute_keeper_tool_call_with_outcome
+         execute_call_on_full_surface
            ~config ~meta ~publication_recovery ~ctx_work ~name:tool_name ~input () in
        let success_data tool_name =
          let result = invoke tool_name in
@@ -7030,7 +7015,7 @@ let test_native_filesystem_approval_preserves_producer_boundary () =
            ~tool_name:name ~input with
          | Masc.Keeper_tool_approval_policy.Run -> ()
          | Masc.Keeper_tool_approval_policy.Ask _ -> fail "duplicate native approval intercepted filesystem call");
-        KET.execute_keeper_tool_call_with_outcome ~config ~meta ~publication_recovery
+        execute_call_on_full_surface ~config ~meta ~publication_recovery
           ~ctx_work ~name ~input () in
       let target = playground_file ~config ~meta "result.txt" in
       let write = invoke "Write" (`Assoc ["file_path", `String target; "content", `String "first"]) in
@@ -7062,7 +7047,7 @@ let test_workspace_memory_read_dispatch () =
   with_exec_fixture "keeper-workspace-memory-read"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let invoke input =
-        KET.execute_keeper_tool_call_with_outcome ~config ~meta
+        execute_call_on_full_surface ~config ~meta
           ~publication_recovery ~ctx_work ~name:"keeper_workspace_memory_read" ~input () in
       let empty = invoke (`Assoc []) |> check_success_result "empty workspace" in
       check string "missing ledger is explicit" "missing"
@@ -7245,7 +7230,7 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
           Masc.Keeper_tool_execution.deferred_external_effect_data ~approval_id
             (Masc.Keeper_gate.decision_to_yojson decision)
         | _ -> fail "one-shot fixture did not defer")
-        else KET.execute_keeper_tool_call_with_outcome ~config ~meta ~publication_recovery ~ctx_work
+        else execute_call_on_full_surface ~config ~meta ~publication_recovery ~ctx_work
           ~gate_context:(fun () -> {Masc.Keeper_gate.turn_id=Some 18; origin=Keeper_approval_origin.unavailable; snapshot=`Assoc []})
           ~name:"WebSearch" ~input:(`Assoc ["query", `String "original research evidence"; "limit", `Int 1]) () in
       let approval_id = match deferred.deferred_kind with
@@ -7759,6 +7744,7 @@ let test_edit_manifest_through_model_projection () =
     with_exec_fixture ~always_allow:true "edit-model-manifest"
       (fun ~config ~meta ~publication_recovery ~ctx_work ->
         let bundle = Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
           ~config ~meta ~publication_recovery ~ctx_snapshot:ctx_work () in
         Fun.protect ~finally:bundle.cleanup @@ fun () ->
         let edit = List.find (fun (tool : Agent_core.Tool.t) -> String.equal tool.schema.name "Edit") bundle.tools in
@@ -7909,6 +7895,7 @@ let test_peer_artifact_materializes_exact_binary () =
       Unix.putenv "PATH" previous_path;
       Unix.putenv "MASC_TEST_FAKE_DOCKER_PATH" (Option.value ~default:"" previous_fake)) (fun () ->
     let bundle = Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+        ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
         ~config ~meta:sender ~publication_recovery ~ctx_snapshot:ctx_work () in
     Fun.protect ~finally:bundle.cleanup @@ fun () ->
     let transfer = List.find (fun (tool : Agent_core.Tool.t) ->
@@ -7962,6 +7949,7 @@ let test_peer_artifact_materializes_exact_binary () =
           (`Assoc ["action", `String "materialize"; "path", `String path;
                    "artifact", Masc.Keeper_peer_artifact_ref.to_json reference])) in
     let recipient_bundle = Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+        ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
         ~config ~meta:peer ~publication_recovery:recovery ~ctx_snapshot:ctx_work () in
     Fun.protect ~finally:recipient_bundle.cleanup @@ fun () ->
     let recipient_transfer = List.find (fun (tool : Agent_core.Tool.t) ->
@@ -8032,6 +8020,7 @@ let test_peer_delegate_schema_reaches_model_wires () =
     check bool "target is declared as the Keeper name string" true
       (target_is_keeper_name expected);
     let bundle = Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+        ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
         ~config ~meta ~publication_recovery ~ctx_snapshot:ctx_work () in
     Fun.protect ~finally:bundle.cleanup @@ fun () ->
     let bundled = List.find (fun (tool : Agent_core.Tool.t) ->
@@ -8235,7 +8224,7 @@ let () =
       test_case "denied Gate resumes same input with authoritative denial" `Quick
         (test_direct_gate_current_history_resume (Keeper_approval_queue_rules_types.Decision.Reject "declined by authority"));
     ]);
-    ("execute_keeper_tool_call_with_outcome", [
+    ("execute_keeper_tool_call_for_capability_surface_with_outcome", [
       test_case "public Read rejects unsupported range fields" `Quick
         test_public_read_rejects_unsupported_range_fields;
       test_case "keeper_tasks_list refuses an undeclared owner" `Quick
@@ -8340,14 +8329,14 @@ let () =
         test_tool_execute_command_form_is_admitted_and_runs;
       test_case "tool_execute empty input names all three forms" `Quick
         test_tool_execute_empty_input_names_both_forms;
-      test_case "Compatibility name entry checks an internal model name" `Quick
-        test_compat_name_entry_checks_an_internal_model_name;
-      test_case "Compatibility name entry refuses names the model never sees" `Quick
-        test_compat_name_entry_refuses_names_the_model_never_sees;
-      test_case "Compatibility name entry checks a call once" `Quick
-        test_compat_name_entry_checks_a_call_once;
-      test_case "Compatibility bundle checks a call once" `Quick
-        test_compat_bundle_checks_a_call_once;
+      test_case "name entry checks an internal model name" `Quick
+        test_name_entry_checks_an_internal_model_name;
+      test_case "name entry refuses names the model never sees" `Quick
+        test_name_entry_refuses_names_the_model_never_sees;
+      test_case "name entry checks a call once" `Quick
+        test_name_entry_checks_a_call_once;
+      test_case "bundle checks a call once" `Quick
+        test_bundle_checks_a_call_once;
       test_case "Agent Core handler threads Eio context to keeper dispatch" `Quick
         test_agent_core_handler_threads_eio_context_to_keeper_dispatch;
       test_case "Agent Core handler broadcasts the keeper turn asked per call" `Quick
@@ -8401,16 +8390,16 @@ let () =
       test_case "raw Board runtime respects typed projection" `Quick
         test_board_runtime_rejects_unknown_route;
     ]);
-    ("keeper_tools_list_json", [
+    ("keeper_tools_list", [
       test_case "names the model visible tools" `Quick
-        test_keeper_tools_list_json_names_the_model_visible_tools;
+        test_keeper_tools_list_names_the_model_visible_tools;
       test_case "lists and searches operator-only Tools" `Quick
         test_frozen_surface_lists_and_searches_operator_only_tool;
       test_case "Agent Core receives typed search failures" `Quick
         test_tools_search_error_reaches_agent_core_as_typed_payload;
       test_case "descriptor route miss is typed runtime failure" `Quick
         test_descriptor_route_miss_payload_is_typed_runtime_failure;
-      test_case "masc_tools_enabled false fails closed across frozen and compat dispatch" `Quick
+      test_case "masc_tools_enabled false fails closed from the surface and from meta" `Quick
         test_masc_tools_disabled_rejects_dispatch;
     ]);
     ("tool_observations_through_dispatch", [

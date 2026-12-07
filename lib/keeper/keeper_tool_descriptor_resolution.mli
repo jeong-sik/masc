@@ -25,37 +25,17 @@ val prepare_model_input_for_descriptor :
   input:Yojson.Safe.t ->
   (Yojson.Safe.t, Tool_result.result) result
 
-(** How a call name relates to the descriptors. A name the model is offered
-    ([Keeper_tool_descriptor.keeper_model_names]) is [Model_name]. A name only
-    registered for a descriptor is [Registered_name_not_shown_to_model]: an
-    internal name behind a public one, an operator-only name, a transport
-    alias, or a name of a descriptor whose model schema has errors. Any other
-    name has no descriptor. *)
-type call_name_resolution =
-  | Model_name of Keeper_tool_descriptor.t
-  | Registered_name_not_shown_to_model of Keeper_tool_descriptor.t
-  | No_descriptor
-
-val resolve_call_name : tool_name:string -> call_name_resolution
-(** Exact membership after [Tool_transport_prefix.strip]. A model name wins
-    over a registered name of another descriptor. *)
-
-val prepare_model_name_call :
-  tool_name:string ->
-  Keeper_tool_descriptor.t ->
-  input:Yojson.Safe.t ->
-  ((Keeper_tool_descriptor.t * Yojson.Safe.t), Tool_result.result) result
-(** Check [input] once against a descriptor that [resolve_call_name] found as
-    a [Model_name], then translate it to the handler shape. [tool_name] is the
-    call name; the check labels it without its transport prefix. The
-    Compatibility name entry runs exactly these steps. *)
-
 val validated_descriptor_and_input_for_tool_call :
   tool_name:string ->
   input:Yojson.Safe.t ->
   ((Keeper_tool_descriptor.t * Yojson.Safe.t), Tool_result.result) result option
-(** [Some] only for a [Model_name], through [prepare_model_name_call]. [None]
-    for the other two cases. *)
+(** [Some] only for a name the model is offered
+    ([Keeper_tool_descriptor.keeper_model_names]), matched after
+    [Tool_transport_prefix.strip]: [input] is checked once and translated to
+    the handler shape. [None] for a name only registered for a descriptor (an
+    internal name behind a public one, an operator-only name, a transport
+    alias, or a name of a descriptor whose model schema has errors) and for a
+    name with no descriptor. *)
 
 val readonly_for_tool_call : tool_name:string -> input:Yojson.Safe.t -> bool option
 

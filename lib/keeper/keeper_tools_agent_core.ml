@@ -1,6 +1,6 @@
 (** Keeper_tools_agent_core — Wrap keeper tools as AGENT_CORE Tool.t for Agent.run().
 
-    Bridges [Keeper_tool_dispatch_runtime.execute_keeper_tool_call_with_outcome] dispatch
+    Bridges [Keeper_tool_dispatch_runtime.execute_keeper_tool_call_for_capability_surface_with_outcome] dispatch
     to [Agent_core.Tool.t] list via [Tool_bridge.agent_core_tool_of_masc].
 
     Tool execution reads current context from [ctx_snapshot] (immutable),
@@ -156,7 +156,7 @@ let record_keeper_internal_tool_call ~tool_name ~disposition ~duration_ms =
 
 (* Build AGENT_CORE Tool.t list from keeper's allowed tools.
 
-   Each tool delegates to [execute_keeper_tool_call_with_outcome] with the current
+   Each tool delegates to [execute_keeper_tool_call_for_capability_surface_with_outcome] with the current
    [ctx_snapshot] value. Tools that raise exceptions return error results
    instead of crashing the agent loop.
 

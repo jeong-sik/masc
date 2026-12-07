@@ -225,11 +225,11 @@ let test_literal_and_expression_search () =
     ["OR";"preparation-stdout"] (found (Search.Fts5 "\"preparation-stdout\" OR \"OR\""));
   (match Search.search ~query:(Search.Fts5 "preparation-stdout") documents with
    | Error (Search.Invalid_query _) -> ()
-   | Ok _ | Error (Search.Empty_query | Search.Frozen_surface_required | Search.Index_unavailable _) ->
+   | Ok _ | Error (Search.Empty_query | Search.Index_unavailable _) ->
      fail "invalid explicit FTS must not silently become literal search");
   match Search.search ~query:(Search.Literal " \n\t") documents with
   | Error Search.Empty_query -> ()
-  | Ok _ | Error (Search.Frozen_surface_required | Search.Invalid_query _ | Search.Index_unavailable _) ->
+  | Ok _ | Error (Search.Invalid_query _ | Search.Index_unavailable _) ->
     fail "empty literal query was not rejected"
 ;;
 

@@ -1,6 +1,6 @@
 (** Keeper_tools_agent_core — Wrap keeper tools as [Agent_core.Tool.t] for [Agent.run].
 
-    Bridges [Keeper_tool_dispatch_runtime.execute_keeper_tool_call_with_outcome] dispatch
+    Bridges [Keeper_tool_dispatch_runtime.execute_keeper_tool_call_for_capability_surface_with_outcome] dispatch
     to [Agent_core.Tool.t list] via [Tool_bridge.agent_core_tool_of_masc]. Tool
     execution reads the current context from [ctx_snapshot]
     (immutable), enabling [Agent.run] to manage messages while
@@ -182,7 +182,7 @@ val record_keeper_internal_tool_call
 
 (** Build the per-tool handler closure used by both internal and
     alias tool entries. The closure dispatches via
-    [execute_keeper_tool_call_with_outcome] using [~name] as the
+    [execute_keeper_tool_call_for_capability_surface_with_outcome] using [~name] as the
     INTERNAL tool name (telemetry SSOT). [~input_schema] is the
     internal tool schema used for pre-execution validation. Public aliases
     validate their LLM-facing payload before translation to the internal

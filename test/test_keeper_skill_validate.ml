@@ -155,7 +155,7 @@ let with_fixture ?(tool_deny = []) ?(damage_exports = false) f =
         ; net = None; mcp_session_id = None; continuation_channel = None
         ; gate_context = None; turn_ref = None; gate_grant = None; tool_use_id = None; trace_id = None
         ; result_projection = None
-        ; capability_authority = Keeper_tool_runtime.Frozen_surface surface }
+        ; capability_surface = surface }
       in
       let descriptor =
         match Keeper_tool_runtime.descriptor_for_internal "keeper_skill_validate" with

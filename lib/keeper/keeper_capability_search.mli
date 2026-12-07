@@ -16,7 +16,6 @@ type 'a hit =
 
 type error =
   | Empty_query
-  | Frozen_surface_required
   | Index_unavailable of string
   | Invalid_query of string
 

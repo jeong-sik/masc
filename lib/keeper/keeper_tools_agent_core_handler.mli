@@ -16,10 +16,12 @@ type prepared_file =
     authorization or replay evidence. *)
 
 (** Build the per-tool handler closure used by both internal and
-    alias tool entries. The closure dispatches via
-    [execute_keeper_tool_call_with_outcome] using [~name] as the
-    INTERNAL tool name (telemetry SSOT). Descriptor-backed callers pass the
-    process-owned canonical [?descriptor] and its model-visible [?model_name].
+    alias tool entries. The closure dispatches on [capability_surface], the
+    Tool authority frozen for the turn, via
+    [execute_keeper_tool_call_for_capability_surface_with_outcome] using
+    [~name] as the INTERNAL tool name (telemetry SSOT). Descriptor-backed
+    callers pass the surface's canonical [?descriptor] and its model-visible
+    [?model_name].
     The handler takes the canonical input schema and derives validation and
     translation from the descriptor's typed policy before dispatch; a supplied
     [?prepare_input] is ignored on this path.
@@ -84,43 +86,3 @@ val make_keeper_tool_handler
   -> ?result_projection:Tool_output.model_projection
   -> Yojson.Safe.t
   -> Tool_result.result
-
-val make_keeper_tool_handler_from_meta
-  :  name:string
-  -> ?descriptor:Keeper_tool_descriptor.t
-  -> ?model_name:string
-  -> input_schema:Yojson.Safe.t
-  -> config:Workspace.config
-  -> meta:Keeper_meta_contract.keeper_meta
-  -> publication_recovery:
-       Keeper_publication_recovery_availability.turn_context
-  -> ctx_snapshot:Keeper_types.working_context
-  -> keeper_turn_id:(unit -> int option)
-  -> ?source_context:(unit -> Keeper_tool_call_log_context.turn_context option)
-  -> ?prepared_file:prepared_file
-  -> ?turn_sandbox_factory:Keeper_sandbox_factory.t
-  -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
-  -> ?continuation_channel:Keeper_continuation_channel.t
-  -> ?gate_context:(unit -> Keeper_gate.causal_context)
-  -> ?gate_grant:Keeper_gate.cycle_grant
-  -> ?execution_scope:Keeper_execution_scope_id.t
-  -> ?record_gate_result:
-       (operation:string -> input:Yojson.Safe.t -> Tool_result.result -> unit)
-  -> ?observe_execution_evidence:
-       (failure_effect_disposition:Tool_result.failure_effect_disposition option
-        -> deferred_kind:Keeper_tool_execution.deferred_kind option
-        -> unit)
-  -> ?on_completed:
-       (Keeper_tool_execution.terminal_effect_receipt option -> unit)
-  -> ?on_deferred:(unit -> unit)
-  -> ?on_external_effect_deferred:(approval_id:string option -> unit)
-  -> ?on_failed:(Keeper_tools_agent_core.terminal_effect_failure -> unit)
-  -> ?prepare_input:
-       (Yojson.Safe.t -> (Yojson.Safe.t, Tool_result.result) result)
-  -> unit
-  -> ?agent_core_invocation:Agent_core.Tool_contract.Invocation.t
-  -> ?result_projection:Tool_output.model_projection
-  -> Yojson.Safe.t
-  -> Tool_result.result
-(** Explicit compatibility path for tests and callers without an enclosing
-    Keeper turn. It may project introspection from metadata. *)

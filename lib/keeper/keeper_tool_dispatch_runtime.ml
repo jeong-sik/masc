@@ -8,19 +8,15 @@ include Keeper_tool_policy
 
 type executed_tool_result = Keeper_tool_execution.t
 
-(* Descriptor and registered-only routes are distinct dispatch sources.
-   The selected producer supplies the authoritative typed outcome. *)
+(* The descriptor's producer supplies the authoritative typed outcome. *)
 
 type descriptor_dispatch =
   | Descriptor_route of Keeper_tool_descriptor.t * Keeper_tool_execution.t option
   | Validation_rejected of Keeper_tool_execution.t
-  | Name_refused of Keeper_tool_execution.t
-  | Undescribed_route
 
 type descriptor_dispatch_resolution =
   | Return_output of Keeper_tool_execution.t
   | Return_descriptor_invariant of Keeper_tool_descriptor.t
-  | Try_registered_only_route
 
 (* Why the call is outside the surface. A tool the profile denies or the
    sandbox refuses keeps an inventory row that names the reason, and the
@@ -80,93 +76,51 @@ let frozen_surface_admission_error_to_execution error =
     data
 ;;
 
-(* A name that belongs to a descriptor but that the model is not offered: the
-   internal name behind a public one, an operator-only name, a transport
-   alias, or a name of a descriptor whose model schema has errors. The
-   Compatibility name entry refuses it, as the frozen entry refuses a name
-   outside its surface. [model_names] are the names under which the model is
-   offered this descriptor; the list is empty when it is never offered. *)
-type model_name_refusal =
-  | Descriptor_name_not_shown_to_model of
-      { requested_tool : string
-      ; descriptor_id : string
-      ; model_names : string list
-      }
+let admit_descriptor capability_surface ~requested_tool descriptor =
+  if Keeper_capability_surface.admits capability_surface descriptor
+  then Ok ()
+  else
+    Error
+      (Descriptor_outside_frozen_surface
+         { requested_tool
+         ; descriptor_id = descriptor.Keeper_tool_descriptor.id
+         ; absence =
+             absence_of_row
+               (Keeper_capability_surface.tool_row_availability
+                  capability_surface
+                  descriptor)
+         })
+;;
 
-let model_name_refusal_to_execution
-      (Descriptor_name_not_shown_to_model
-         { requested_tool; descriptor_id; model_names })
-  =
-  let data =
-    `Assoc
-      [ "ok", `Bool false
-      ; "error", `String "tool_name_not_shown_to_model"
-      ; "tool", `String requested_tool
-      ; "descriptor_id", `String descriptor_id
-      ; "model_names", `List (List.map (fun name -> `String name) model_names)
-      ; ( "detail"
-        , `String
-            "This name belongs to a Keeper tool descriptor, but the model is not \
-             offered the descriptor under this name. model_names lists the names \
-             it is offered under, and is empty when it is never offered." )
-      ]
+(* A call name enters only as a name the model is offered on this surface.
+   The internal name behind a public one, an operator-only name and a
+   transport alias are refused here, before any handler runs. *)
+let admit_tool_name capability_surface requested_tool =
+  let is_exposed_name descriptor =
+    Keeper_tool_descriptor.keeper_model_names descriptor
+    |> List.exists (String.equal requested_tool)
   in
-  Keeper_tool_execution.failure_data
-    ~class_:Tool_result.Policy_rejection
-    ~effect_disposition:Tool_result.Proven_pre_effect
-    ~message:(Yojson.Safe.to_string data)
-    data
-;;
-
-let admit_descriptor capability_authority ~requested_tool descriptor =
-  match capability_authority with
-  | Keeper_tool_runtime.Compatibility_meta -> Ok ()
-  | Keeper_tool_runtime.Frozen_surface capability_surface ->
-    if Keeper_capability_surface.admits capability_surface descriptor
-    then Ok ()
-    else
-      Error
-        (Descriptor_outside_frozen_surface
-           { requested_tool
-           ; descriptor_id = descriptor.Keeper_tool_descriptor.id
-           ; absence =
-               absence_of_row
-                 (Keeper_capability_surface.tool_row_availability
-                    capability_surface
-                    descriptor)
-           })
-;;
-
-let admit_tool_name capability_authority requested_tool =
-  match capability_authority with
-  | Keeper_tool_runtime.Compatibility_meta -> Ok ()
-  | Keeper_tool_runtime.Frozen_surface capability_surface ->
-    let is_exposed_name descriptor =
-      Keeper_tool_descriptor.keeper_model_names descriptor
-      |> List.exists (String.equal requested_tool)
-    in
-    if
-      Keeper_capability_surface.descriptors capability_surface
-      |> List.exists is_exposed_name
-    then Ok ()
-    else
-      Error
-        (Tool_name_absent_from_frozen_surface
-           { requested_tool
-           ; absence =
-               absence_of_row
-                 (Keeper_capability_surface.tool_row_availability_for_name
-                    capability_surface
-                    requested_tool)
-           })
+  match
+    Keeper_capability_surface.descriptors capability_surface
+    |> List.find_opt is_exposed_name
+  with
+  | Some descriptor -> Ok descriptor
+  | None ->
+    Error
+      (Tool_name_absent_from_frozen_surface
+         { requested_tool
+         ; absence =
+             absence_of_row
+               (Keeper_capability_surface.tool_row_availability_for_name
+                  capability_surface
+                  requested_tool)
+         })
 ;;
 
 let resolve_descriptor_dispatch = function
   | Descriptor_route (_, Some raw_output)
-  | Validation_rejected raw_output
-  | Name_refused raw_output -> Return_output raw_output
+  | Validation_rejected raw_output -> Return_output raw_output
   | Descriptor_route (descriptor, None) -> Return_descriptor_invariant descriptor
-  | Undescribed_route -> Try_registered_only_route
 ;;
 
 (* The class the invariant break is reported as. #28895 already derived the
@@ -261,7 +215,7 @@ let runtime_context
       ?trace_id
       ?result_projection
       ?execution_scope
-      ~capability_authority
+      ~capability_surface
       ()
   =
   Keeper_tool_runtime.
@@ -284,7 +238,7 @@ let runtime_context
     ; tool_use_id
     ; trace_id
     ; result_projection
-    ; capability_authority
+    ; capability_surface
     }
 ;;
 
@@ -305,17 +259,13 @@ let masc_tools_disabled_error ~requested_tool =
     data
 ;;
 
-let masc_tools_enabled_for_authority ~capability_authority ~meta =
+let masc_tools_enabled ~capability_surface ~meta =
   Keeper_meta_contract.effective_masc_tools_enabled meta
-  &&
-  match capability_authority with
-  | Keeper_tool_runtime.Frozen_surface surface ->
-    Keeper_capability_surface.masc_enabled surface
-  | Keeper_tool_runtime.Compatibility_meta -> true
+  && Keeper_capability_surface.masc_enabled capability_surface
 ;;
 
-let execute_keeper_tool_descriptor_with_authority
-      ~capability_authority
+let execute_keeper_tool_descriptor_for_capability_surface_with_outcome
+      ~capability_surface
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~(publication_recovery :
@@ -342,22 +292,18 @@ let execute_keeper_tool_descriptor_with_authority
       ~(input : Yojson.Safe.t)
       ()
   =
-  if not (masc_tools_enabled_for_authority ~capability_authority ~meta)
+  if not (masc_tools_enabled ~capability_surface ~meta)
   then masc_tools_disabled_error ~requested_tool:descriptor.internal_name
   else
   match
     admit_descriptor
-      capability_authority
+      capability_surface
       ~requested_tool:descriptor.internal_name
       descriptor
   with
   | Error error -> frozen_surface_admission_error_to_execution error
   | Ok () ->
-  let canonical = match capability_authority with
-    | Keeper_tool_runtime.Frozen_surface surface ->
-        Keeper_capability_surface.find_descriptor_by_id surface descriptor.id
-    | Keeper_tool_runtime.Compatibility_meta -> Keeper_tool_descriptor.find_id descriptor.id in
-  match canonical with
+  match Keeper_capability_surface.find_descriptor_by_id capability_surface descriptor.id with
   | Some canonical when canonical == descriptor ->
     let context =
       runtime_context
@@ -380,7 +326,7 @@ let execute_keeper_tool_descriptor_with_authority
         ?trace_id
         ?result_projection
         ?execution_scope
-        ~capability_authority
+        ~capability_surface
         ()
     in
     (match Keeper_tool_runtime.handle ?prepared_edit ?prepared_write context ~descriptor ~args:input with
@@ -404,56 +350,8 @@ let execute_keeper_tool_descriptor_with_authority
       data
 ;;
 
-let execute_keeper_tool_descriptor_for_capability_surface_with_outcome
+let execute_keeper_tool_call_for_capability_surface_with_outcome
       ~capability_surface
-  =
-  execute_keeper_tool_descriptor_with_authority
-    ~capability_authority:
-      (Keeper_tool_runtime.Frozen_surface capability_surface)
-;;
-
-(* How a call name reaches a descriptor. Compatibility resolves it by the
-   names the model is offered, as the frozen surface does, and checks the
-   input once. *)
-type name_entry_call =
-  | Descriptor_call of
-      (Keeper_tool_descriptor.t * Yojson.Safe.t, Tool_result.result) result
-  | Name_not_shown_to_model of model_name_refusal
-  | No_descriptor_call
-
-let resolve_name_entry_call capability_authority ~name ~args =
-  match capability_authority with
-  | Keeper_tool_runtime.Compatibility_meta ->
-    (match Keeper_tool_descriptor_resolution.resolve_call_name ~tool_name:name with
-     | Keeper_tool_descriptor_resolution.Model_name descriptor ->
-       Descriptor_call
-         (Keeper_tool_descriptor_resolution.prepare_model_name_call
-            ~tool_name:name
-            descriptor
-            ~input:args)
-     | Keeper_tool_descriptor_resolution.Registered_name_not_shown_to_model
-         descriptor ->
-       Name_not_shown_to_model
-         (Descriptor_name_not_shown_to_model
-            { requested_tool = name
-            ; descriptor_id = descriptor.Keeper_tool_descriptor.id
-            ; model_names = Keeper_tool_descriptor.keeper_model_names descriptor
-            })
-     | Keeper_tool_descriptor_resolution.No_descriptor -> No_descriptor_call)
-  | Keeper_tool_runtime.Frozen_surface surface ->
-    (match Keeper_capability_surface.find_descriptor_by_name surface name with
-     | Some descriptor ->
-       Descriptor_call
-         (Keeper_tool_descriptor_resolution.prepare_model_input_for_descriptor
-            ~tool_name:name
-            descriptor
-            ~input:args
-          |> Result.map (fun input -> descriptor, input))
-     | None -> No_descriptor_call)
-;;
-
-let execute_keeper_tool_call_with_authority
-      ~capability_authority
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~(publication_recovery :
@@ -483,14 +381,12 @@ let execute_keeper_tool_call_with_authority
       ()
   : executed_tool_result
   =
-  if not (masc_tools_enabled_for_authority ~capability_authority ~meta)
+  if not (masc_tools_enabled ~capability_surface ~meta)
   then masc_tools_disabled_error ~requested_tool:name
   else
-  let args = input in
-  let surface_admission = admit_tool_name capability_authority name in
-  match surface_admission with
+  match admit_tool_name capability_surface name with
   | Error error -> frozen_surface_admission_error_to_execution error
-  | Ok () ->
+  | Ok descriptor ->
        let keeper_tool_runtime_context =
          runtime_context
            ~config
@@ -512,12 +408,17 @@ let execute_keeper_tool_call_with_authority
            ?trace_id
            ?result_projection
            ?execution_scope
-           ~capability_authority
+           ~capability_surface
            ()
        in
        let descriptor_dispatch =
-         match resolve_name_entry_call capability_authority ~name ~args with
-         | Descriptor_call (Ok (descriptor, translated_args)) ->
+         match
+           Keeper_tool_descriptor_resolution.prepare_model_input_for_descriptor
+             ~tool_name:name
+             descriptor
+             ~input
+         with
+         | Ok translated_args ->
            Descriptor_route
              ( descriptor
              , Keeper_tool_runtime.handle
@@ -526,11 +427,8 @@ let execute_keeper_tool_call_with_authority
                  keeper_tool_runtime_context
                  ~descriptor
                  ~args:translated_args )
-         | Descriptor_call (Error validation_result) ->
+         | Error validation_result ->
            Validation_rejected (Keeper_tool_execution.of_tool_result validation_result)
-         | Name_not_shown_to_model refusal ->
-           Name_refused (model_name_refusal_to_execution refusal)
-         | No_descriptor_call -> Undescribed_route
        in
        match resolve_descriptor_dispatch descriptor_dispatch with
        | Return_output execution -> execution
@@ -539,86 +437,12 @@ let execute_keeper_tool_call_with_authority
            ~keeper_name:meta.name
            ~tool_name:name
            descriptor
-       | Try_registered_only_route ->
-         (* Registered-only tools are a separate dispatch source. A descriptor
-            route that resolves but returns [None] is handled above as a typed
-            invariant failure and can never fall through to this backend. *)
-         let unknown_name = name in
-         (match
-            Keeper_tool_registered_runtime.handle_registered_tool_with_outcome
-              ~config
-              ~keeper_name:meta.name
-              ~name:unknown_name
-              ~args
-          with
-          | Some execution -> execution
-          | None ->
-            let fields =
-              [ "ok", `Bool false
-              ; "error", `String "unknown_tool"
-              ; "tool", `String unknown_name
-              ]
-            in
-            let data = `Assoc fields in
-            Keeper_tool_execution.failure_data
-              ~class_:Tool_result.Runtime_failure
-              ~message:(Yojson.Safe.to_string data)
-              data)
 ;;
-
-let execute_keeper_tool_call_for_capability_surface_with_outcome
-      ~capability_surface
-  =
-  execute_keeper_tool_call_with_authority
-    ~capability_authority:
-      (Keeper_tool_runtime.Frozen_surface capability_surface)
-;;
-
-module Compatibility = struct
-  let execute_keeper_tool_descriptor_with_outcome =
-    execute_keeper_tool_descriptor_with_authority
-      ~capability_authority:Keeper_tool_runtime.Compatibility_meta
-  ;;
-
-  let execute_keeper_tool_call_with_outcome =
-    execute_keeper_tool_call_with_authority
-      ~capability_authority:Keeper_tool_runtime.Compatibility_meta
-  ;;
-
-  let execute_keeper_tool_call
-        ~(config : Workspace.config)
-        ~(meta : keeper_meta)
-        ~(publication_recovery :
-            Keeper_publication_recovery_availability.turn_context)
-        ~(ctx_work : working_context)
-        ?source_context
-        ?turn_sandbox_factory
-        ~(name : string)
-        ~(input : Yojson.Safe.t)
-        ()
-    : string
-    =
-    let result =
-      execute_keeper_tool_call_with_outcome
-        ~config
-        ~meta
-        ~publication_recovery
-        ~ctx_work
-        ?source_context
-        ?turn_sandbox_factory
-        ~name
-        ~input
-        ()
-    in
-    result.Keeper_tool_execution.raw_output
-  ;;
-end
 
 module For_testing = struct
   type descriptor_route_kind =
     | Output
     | Invariant
-    | Registered_only
 
   let descriptor_route_invariant_payload = descriptor_route_invariant_payload
 
@@ -627,6 +451,5 @@ module For_testing = struct
     match resolve_descriptor_dispatch (Descriptor_route (descriptor, output)) with
     | Return_output _ -> Output
     | Return_descriptor_invariant _ -> Invariant
-    | Try_registered_only_route -> Registered_only
   ;;
 end

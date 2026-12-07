@@ -862,6 +862,49 @@
   word-break: break-word;
 }
 
+.ln-inbound-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ln-outbound-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ln-inbound-item > .ln-peer-jump {
+  align-self: flex-start;
+}
+
+.ln-peer-jump {
+  display: inline-block;
+  flex: none;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--info-border, var(--line-2));
+  border-radius: var(--radius-pill);
+  background: var(--info-soft, var(--bg-3));
+  color: var(--info-fg, var(--fg-1));
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ln-peer-jump:hover {
+  text-decoration: underline;
+  filter: brightness(1.06);
+}
+
 .ln-outbound-chip {
   display: inline-flex;
   align-items: center;

@@ -10,7 +10,7 @@ import type { KeeperRosterItem } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
 import { decodeSubscriptionConfig, SUBSCRIPTIONS_PATH } from '../runtime/addon-subscriptions'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/types'
-import type { ScheduleRow } from '../work/schedule-observation'
+import { decodeSchedulesResponse, type ScheduleRow } from '../work/schedule-observation'
 import type { GoalItem, TaskItem } from '../work/types'
 import { buildWorkflowLanes, matchesLaneLens, shortRuntimeLabel } from './lanes-model'
 import { WorkflowsTab } from './workflows-tab'
@@ -586,6 +586,184 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
       tasks: [makeTask('t-load', '로딩 중 작업', 'InProgress', 'real-keeper', null)],
     })
     expect(unknownSnap.lanes[0]!.keepers[0]!.actorKind).toBe('unknown')
+  })
+
+  it('requires explicit automated_actor requestedByKind and keeps hub, cross-team, and cross-Goal directives from collapsing into mega-cards', () => {
+    const decoded = decodeSchedulesResponse({
+      status: 'ok',
+      schedule_store_known: true,
+      requests: [
+        {
+          schedule_id: 's-human',
+          status: 'scheduled',
+          requested_by: { id: 'leader', kind: 'human_operator' },
+          payload: { kind: 'masc.keeper_wake', body: { keeper_name: 'w1', message: 'go' } },
+        },
+        {
+          schedule_id: 's-auto',
+          status: 'scheduled',
+          requested_by: { id: 'leader', kind: 'automated_actor' },
+          payload: { kind: 'masc.keeper_wake', body: { keeper_name: 'w1', message: 'go' } },
+        },
+        {
+          schedule_id: 's-sys',
+          status: 'scheduled',
+          requested_by: { id: 'leader', kind: 'system' },
+          payload: { kind: 'masc.keeper_wake', body: { keeper_name: 'w1', message: 'go' } },
+        },
+        {
+          schedule_id: 's-unknown',
+          status: 'scheduled',
+          requested_by: { id: 'leader', kind: 'rogue_kind' },
+          payload: { kind: 'masc.keeper_wake', body: { keeper_name: 'w1', message: 'go' } },
+        },
+        {
+          schedule_id: 's-legacy',
+          status: 'scheduled',
+          requested_by: { id: 'leader' },
+          payload: { kind: 'masc.keeper_wake', body: { keeper_name: 'w1', message: 'go' } },
+        },
+      ],
+    })
+    expect(decoded.state).toBe('available')
+    if (decoded.state === 'available') {
+      expect(decoded.rows.map((r) => [r.scheduleId, r.requestedByKind])).toEqual([
+        ['s-human', 'human_operator'],
+        ['s-auto', 'automated_actor'],
+        ['s-sys', 'system'],
+        ['s-unknown', null],
+        ['s-legacy', null],
+      ])
+    }
+
+    const mkDir = (
+      id: string,
+      from: string,
+      to: string,
+      kind: ScheduleRow['requestedByKind'],
+      status = 'scheduled',
+    ): ScheduleRow => ({
+      ...makeSchedule(
+        id,
+        { kind: 'keeper', keeper: to, message: 'run', title: `${from}->${to}`, urgency: null, delivery: null, watch: null },
+        status,
+      ),
+      requestedBy: from,
+      requestedByKind: kind,
+    })
+
+    const snap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [
+        // Legacy null, system, and human_operator rows must NOT register as directives.
+        mkDir('s-null', 'legacy-keeper', 'target-non-dir', null),
+        mkDir('s-sys-dir', 'sys-keeper', 'target-non-dir', 'system'),
+        mkDir('s-human-dir', 'human-keeper', 'target-non-dir', 'human_operator'),
+        // Hub leader fanning out to 3 ungrouped reviewers -> stays separate coordinator card.
+        mkDir('s-hub-1', 'hub-leader', 'rev-1', 'automated_actor', 'scheduled'),
+        mkDir('s-hub-2', 'hub-leader', 'rev-2', 'automated_actor', 'scheduled'),
+        mkDir('s-hub-3', 'hub-leader', 'rev-3', 'automated_actor', 'scheduled'),
+        // Active hub leader (one due directive) -> triggerActive + attention pulse.
+        mkDir('s-ahub-1', 'active-hub', 'arev-1', 'automated_actor', 'due'),
+        mkDir('s-ahub-2', 'active-hub', 'arev-2', 'automated_actor', 'scheduled'),
+        // Cross-team 1:1 directive -> stays separate.
+        mkDir('s-xteam', 'alpha-lead', 'beta-work', 'automated_actor'),
+        // Cross-Goal 1:1 ungrouped directive -> stays separate.
+        mkDir('s-xgoal', 'goal-lead', 'goal-work', 'automated_actor'),
+        // True 1:1 ungrouped delegation (no conflicting goals/runs) -> joins into 1 card.
+        mkDir('s-pair', 'pair-lead', 'pair-work', 'automated_actor'),
+        // Fan-in to a shared ungrouped worker -> stays separate (in-degree > 1).
+        mkDir('s-fanin-1', 'caller-1', 'shared-bot', 'automated_actor'),
+        mkDir('s-fanin-2', 'caller-2', 'shared-bot', 'automated_actor'),
+        // Conflicting 1:1 chain a(g3) -> b() -> c(g4) -> stays completely separate (order-independent).
+        mkDir('s-chain-1', 'chain-a', 'chain-b', 'automated_actor'),
+        mkDir('s-chain-2', 'chain-b', 'chain-c', 'automated_actor'),
+      ],
+      keepers: [
+        makeKeeper('legacy-keeper'),
+        makeKeeper('sys-keeper'),
+        makeKeeper('human-keeper'),
+        makeKeeper('target-non-dir'),
+        makeKeeper('hub-leader'),
+        makeKeeper('rev-1'),
+        makeKeeper('rev-2'),
+        makeKeeper('rev-3'),
+        makeKeeper('active-hub'),
+        makeKeeper('arev-1'),
+        makeKeeper('arev-2'),
+        makeKeeper('alpha-lead', { group: 'alpha' }),
+        makeKeeper('beta-work', { group: 'beta' }),
+        makeKeeper('goal-lead'),
+        makeKeeper('goal-work'),
+        makeKeeper('pair-lead'),
+        makeKeeper('pair-work'),
+        makeKeeper('caller-1'),
+        makeKeeper('caller-2'),
+        makeKeeper('shared-bot'),
+        makeKeeper('chain-a'),
+        makeKeeper('chain-b'),
+        makeKeeper('chain-c'),
+      ],
+      goals: [
+        makeGoal('g-1', 'Goal One', 'Executing'),
+        makeGoal('g-2', 'Goal Two', 'Executing'),
+        makeGoal('g-3', 'Chain Goal A', 'Executing'),
+        makeGoal('g-4', 'Chain Goal C', 'Executing'),
+      ],
+      tasks: [
+        makeTask('t-g1', 'Lead task', 'InProgress', 'goal-lead', 'g-1'),
+        makeTask('t-g2', 'Work task', 'InProgress', 'goal-work', 'g-2'),
+        makeTask('t-g3', 'Chain A task', 'InProgress', 'chain-a', 'g-3'),
+        makeTask('t-g4', 'Chain C task', 'InProgress', 'chain-c', 'g-4'),
+      ],
+    })
+
+    // Non-automated_actor requesters stay in idleKeepers and do not tag inbound schedules.
+    expect(snap.idleKeepers.map((k) => k.name)).toEqual(['human-keeper', 'legacy-keeper', 'sys-keeper'])
+    const targetNonDir = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'target-non-dir'))!
+    expect(targetNonDir.keepers[0]!.inboundSchedules.every((inb) => inb.directedByKeeper === null)).toBe(true)
+
+    // Hub leader stays separated from all 3 reviewers with standby pulse (not dormant).
+    const hubLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'hub-leader'))!
+    expect(hubLane.keepers.map((k) => k.name)).toEqual(['hub-leader'])
+    expect(hubLane.flowPulse).toBe('standby')
+    expect(hubLane.keepers[0]!.outboundDirectives.map((d) => d.toKeeper)).toEqual(['rev-1', 'rev-2', 'rev-3'])
+    for (const r of ['rev-1', 'rev-2', 'rev-3']) {
+      const rLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === r))!
+      expect(rLane.id).not.toBe(hubLane.id)
+      expect(rLane.keepers.map((k) => k.name)).toEqual([r])
+      expect(rLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('hub-leader')
+    }
+
+    // Active hub with a `due` outbound directive gets triggerActive + attention pulse.
+    const activeHubLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'active-hub'))!
+    expect(activeHubLane.stageActivity.triggerActive).toBe(true)
+    expect(activeHubLane.flowPulse).toBe('attention')
+
+    // Cross-team & cross-Goal 1:1 directives stay separate.
+    const alphaLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'alpha-lead'))!
+    const betaLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'beta-work'))!
+    expect(alphaLane.id).not.toBe(betaLane.id)
+    const g1Lane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'goal-lead'))!
+    const g2Lane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'goal-work'))!
+    expect(g1Lane.id).not.toBe(g2Lane.id)
+
+    // 1:1 ungrouped delegation without conflicting goals/runs joins into one card.
+    const pairLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'pair-lead'))!
+    expect(pairLane.keepers.map((k) => k.name).sort()).toEqual(['pair-lead', 'pair-work'])
+
+    // Fan-in (multiple requesters targeting one shared worker) stays separate.
+    const sharedLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'shared-bot'))!
+    expect(sharedLane.keepers.map((k) => k.name)).toEqual(['shared-bot'])
+    expect(snap.lanes.find((l) => l.keepers.some((k) => k.name === 'caller-1'))!.id).not.toBe(sharedLane.id)
+    expect(snap.lanes.find((l) => l.keepers.some((k) => k.name === 'caller-2'))!.id).not.toBe(sharedLane.id)
+
+    // Conflicting 1:1 chain a(g3) -> b() -> c(g4) leaves bridge b separate (order-independent).
+    const chainALane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'chain-a'))!
+    const chainBLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'chain-b'))!
+    const chainCLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'chain-c'))!
+    expect(new Set([chainALane.id, chainBLane.id, chainCLane.id]).size).toBe(3)
   })
 })
 
@@ -1268,5 +1446,153 @@ describe('WorkflowsTab DOM integration', () => {
       expect(container.querySelector('[data-testid="lane-keeper-busy-q"]')).not.toBeNull()
     })
     expect(container.textContent).toContain('대기 큐 2건')
+  })
+
+  it('renders cross-card directive jump chips without nested buttons and folds large Keeper tables while keeping urgent Keepers visible', async () => {
+    const teamNames = ['k-run', 'k-fail', 'k-idle-1', 'k-idle-2', 'k-idle-3', 'k-idle-4', 'k-idle-5']
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) {
+        return planningResponse({
+          __typename: 'PlanningSnapshot',
+          goals: [jsonGoal('g-big', '대규모 팀 목표', 'EXECUTING')],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: teamNames.map((name, idx) => ({
+            id: `t-big-${idx}`,
+            title: `작업 ${name}`,
+            status: 'Todo',
+            priority: 2,
+            assignee: name,
+            goal_id: 'g-big',
+          })),
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({
+          status: 'ok',
+          schedule_store_known: true,
+          requests: [
+            {
+              schedule_id: 's-h1',
+              status: 'due',
+              requested_by: { id: 'coord', kind: 'automated_actor' },
+              payload: { kind: 'masc.keeper_wake', body: { keeper_name: 'rev-a', title: '리뷰 A', message: 'go' } },
+            },
+            {
+              schedule_id: 's-h2',
+              status: 'scheduled',
+              requested_by: { id: 'coord', kind: 'automated_actor' },
+              payload: { kind: 'masc.keeper_wake', body: { keeper_name: 'rev-b', title: '리뷰 B', message: 'go' } },
+            },
+          ],
+          total_count: 2,
+          truncated: false,
+          next_cursor: null,
+          keeper_targets: ['rev-a', 'rev-b'],
+          counts: { active: 2, due: 1, delivered: 0, terminal_without_success: 0 },
+        })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [
+            ...teamNames.map((name) => ({
+              name,
+              status: 'active',
+              phase: 'ready',
+              health: name === 'k-fail' ? 'failing' : 'ok',
+              runtime_blocker_summary: name === 'k-fail' ? 'auth error' : null,
+              paused: false,
+              keepalive_running: true,
+              activation_mode: 'always',
+              runtime_id: 'openai.gpt-5.4',
+            })),
+            { name: 'coord', status: 'active', phase: 'ready', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'rev-a', status: 'active', phase: 'ready', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+            { name: 'rev-b', status: 'active', phase: 'ready', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'openai.gpt-5.4' },
+          ],
+        })
+      }
+      if (url.includes('/turns')) {
+        return jsonResponse({
+          keepers: [
+            {
+              name: 'k-run',
+              status: 'ok',
+              active_turn: { lane: 'main', started_at_unix: 100, preview: { status_text: '실행 중', activity: 'streaming', updated_at_unix: 101, preparation: null } },
+            },
+          ],
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-keeper-k-run"]')).not.toBeNull()
+    })
+
+    // Zero nested buttons anywhere in the rendered tree.
+    expect(container.querySelectorAll('button button')).toHaveLength(0)
+
+    // Large 7-keeper lane folds 2 excess standby rows while keeping k-run and k-fail visible.
+    expect(container.querySelector('[data-testid="lane-keeper-k-run"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-k-fail"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lane-keeper-k-idle-5"]')).toBeNull()
+    const moreBtn = container.querySelector('[data-testid="lane-keepers-more-lane:goal:g-big"]') as HTMLButtonElement
+    expect(moreBtn.textContent).toContain('+2명 작업자 더 보기')
+
+    // Searching a folded Keeper auto-expands the lane so it is visible immediately.
+    const search = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
+    await act(async () => {
+      fireEvent.change(search, { target: { value: 'k-idle-5' } })
+    })
+    expect(container.querySelector('[data-testid="lane-keeper-k-idle-5"]')).not.toBeNull()
+
+    await act(async () => {
+      fireEvent.change(search, { target: { value: '' } })
+    })
+    expect(container.querySelector('[data-testid="lane-keeper-k-idle-5"]')).toBeNull()
+
+    // Explicit expand + collapse toggle works.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lane-keepers-more-lane:goal:g-big"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lane-keeper-k-idle-5"]')).not.toBeNull()
+    const collapseBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '작업자 접기',
+    ) as HTMLButtonElement
+    expect(collapseBtn).toBeDefined()
+    await act(async () => {
+      fireEvent.click(collapseBtn)
+    })
+    expect(container.querySelector('[data-testid="lane-keeper-k-idle-5"]')).toBeNull()
+
+    // While still on `active` lens, rev-b (standby) is hidden; clicking coord's outbound jump chip
+    // has a distinct accessible name, switches to `all` lens, and focuses rev-b's card.
+    expect(container.querySelector('[data-testid="lane-keeper-rev-b"]')).toBeNull()
+    const jumpToRevB = container.querySelector('[data-testid="lane-directive-to-coord-rev-b"]') as HTMLButtonElement
+    expect(jumpToRevB).not.toBeNull()
+    expect(jumpToRevB.getAttribute('aria-label')).toBe('rev-b 흐름으로 이동')
+
+    await act(async () => {
+      fireEvent.click(jumpToRevB)
+    })
+    const jumpFromCoord = container.querySelector('[data-testid="lane-directive-from-rev-b-coord"]') as HTMLButtonElement
+    expect(jumpFromCoord).not.toBeNull()
+    expect(jumpFromCoord.getAttribute('aria-label')).toBe('coord 흐름으로 이동')
+    const revBCard = container.querySelector('[data-testid="lane-keeper-rev-b"]')?.closest('[data-testid="lane-workflow-card"]')
+    expect(revBCard?.getAttribute('data-focused')).toBe('true')
   })
 })

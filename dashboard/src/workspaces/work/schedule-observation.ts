@@ -82,6 +82,20 @@ export type ScheduleDefinition =
       readonly watch: { readonly field: 'until_github_run' | 'until_github_checks'; readonly url: string } | null }
   | { readonly kind: 'lane'; readonly installation: string; readonly action: Record<string, unknown> }
 
+/** Mirrors `Schedule_contract_values.actor_kind_to_string`. */
+export type ScheduleActorKind = 'human_operator' | 'automated_actor' | 'system'
+
+function parseActorKind(raw: unknown): ScheduleActorKind | null {
+  switch (raw) {
+    case 'human_operator':
+    case 'automated_actor':
+    case 'system':
+      return raw
+    default:
+      return null
+  }
+}
+
 export interface ScheduleRow {
   readonly scheduleId: string
   readonly scheduleInstanceId: string | null
@@ -91,7 +105,7 @@ export interface ScheduleRow {
   readonly nextDueUnix: number | null
   readonly requestedAt: string | null
   readonly requestedBy: string | null
-  readonly requestedByKind?: string | null
+  readonly requestedByKind?: ScheduleActorKind | null
   readonly createdAt: string | null
   readonly editedAt: string | null
   readonly expiresAt: string | null
@@ -245,7 +259,7 @@ function readSchedule(r: unknown): ScheduleRow | null {
     nextDueUnix: unixInstant(r.next_due_at),
     requestedAt: timestamp(r.requested_at_iso, r.requested_at),
     requestedBy: asNonEmptyString(actor?.id),
-    requestedByKind: asNonEmptyString(actor?.kind),
+    requestedByKind: parseActorKind(actor?.kind),
     createdAt: timestamp(r.created_at_iso, r.created_at),
     editedAt: timestamp(r.edited_at_iso, r.edited_at),
     expiresAt: timestamp(r.expires_at_iso, r.expires_at),

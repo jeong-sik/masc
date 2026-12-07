@@ -25,7 +25,7 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
   - 입력 탓일 수 있으면 판단 실패다. 그 사실이 그 Keeper 에게 한 번 간다. 그 글을 읽을지는 Keeper 가 정한다.
   - masc 기록이 고장 났으면 파티션이 `Blocked` 로 남는다. 운영자가 읽기 전용 보기로 본다.
 - 운영자가 다시 넣는 명령은 지운다. 서버는 실패한 후보를 다시 판단하지 않는다. 숫자 상한이나 cooldown 없이 상태로 멈춘다.
-- 이 RFC 는 #57726·#57728 위에 선다(§1.4). 두 변경이 자리가 찬 slot 을 lane 사정으로 다룬다.
+- 이 RFC 는 #57726 과 main 에 병합된 #57728 위에 선다(§1.4). 두 변경이 자리가 찬 slot 을 lane 사정으로 다룬다.
 - Board 판단 lane 을 공용 walker(`Exact_lane_walk`)로 옮기는 일을 이 RFC 의 구현과 같은 stack 에서 한다. 두 저장 모양 변경은 hard cut 한 번으로 한다(D4, §5).
 
 ## 1. 일어난 일
@@ -123,9 +123,9 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
   - 그래서 typed 값으로는 173 걸음이 입력 갈래에 든다.
 - 세 가지 일이 따로 있다.
   - 판단 lane 설정: 돈·한도가 다 된 slot 을 고치는 일이다. 운영자가 한다. 이 RFC 밖이다.
-  - 진행 중인 변경 둘(12-07 결정, 둘 다 Draft):
-    - #57726: 자리가 차서 지나친 slot(`Passed_over_while_full`)을 쉬는 중으로 센다. 계정 한도나 자리 참만 만난 걸음은 격리 대신 `Execution_deferred` 가 된다. 그 후보는 `Ready` 에서 기다린다.
-    - #57728: walker 에서 쉬라는 말을 들은 slot 은 자기 자리가 비어도 바쁜 slot 의 자리를 먼저 기다린다. 다른 slot 이 모두 실제로 실패했을 때만 불린다.
+  - 12-07 에 정한 변경 둘:
+    - #57726(Draft): Agent Core flow 에서 자리가 차서 지나친 slot(`Passed_over_while_full`)을 쉬는 중으로 센다. 계정 한도나 자리 참만 만난 걸음은 격리 대신 `Execution_deferred` 가 된다. 그 후보는 `Ready` 에서 기다린다.
+    - #57728(main 에 병합, `1c74cea7a8a`): walker 에서 쉬라는 말을 들은 slot 은 자기 자리가 비어도 바쁜 slot 의 자리를 먼저 기다린다. 다른 slot 이 모두 실제로 실패했을 때만 불린다. walker 의 `standing` 도 자리 찬 slot 을 쉼으로 센다(main `exact_lane_walk.ml:138` 의 `Held { … } | Seats_full _ -> true`).
   - 이 RFC: 그래도 남는 실패를 typed 로 나눈다. 입력 탓일 수 있는 것만 Keeper 에게 넘긴다. 운영자 대기를 지운다.
 - 지금 Board 는 walker 가 아니라 Agent Core 의 후보 여럿짜리 flow 로 걷는다.
   - 그 flow 의 자리 고르기(`exact_output.ml:1345` `seat_for_candidate`)는 쉬는 slot 이라도 자리가 먼저 나면 그 slot 을 고른다.
@@ -188,7 +188,7 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
 
 | 갈래 | typed 값 | 후보 | 파티션 | Keeper 에게 |
 |---|---|---|---|---|
-| lane 사정 | `Exhausted { standing = Every_slot_resting }`. 지나친 slot 이 모두 쉼(`Exact_lane_slots.rests`)이거나 provider 가 말한 시각 전(`Held`)이다. 자리만 찬 slot 도 쉼이다(#57726, §5 의 2층) | `Pending` | `Ready` (`Execution_deferred`) | 가지 않는다 |
+| lane 사정 | `Exhausted { standing = Every_slot_resting }`. 지나친 slot 이 모두 쉼(`Exact_lane_slots.rests`)이거나 provider 가 말한 시각 전(`Held`)이다. 자리만 찬 slot 도 쉼이다. walker 는 #57728 로 이미 그렇다 | `Pending` | `Ready` (`Execution_deferred`) | 가지 않는다 |
 | 입력 탓일 수 있음 | `Exhausted { standing = Not_every_slot_resting }`. 쉬지 않는 slot 의 실패가 하나 이상 있다 | `Judgment_failed` → `Consumed` | `Failed` → `Settled` | 실패 사실이 한 번 간다(R4) |
 | masc 기록 고장 | `Stopped _`(방문 전 bind, 넘김 기록, flow id 실패)와 걷기 밖의 기록 실패(`Candidate_membership_conflict`, `Durable_partition_invariant`, `Exact_completion_failed`, `Unexpected_worker_failure`) | `Pending` | `Blocked` | 가지 않는다. 운영자가 본다(D6) |
 
@@ -469,11 +469,9 @@ type state =
 **권하는 답: (가) walker 의 걷기 결과와 공용 쉼 판정을 그대로 쓴다.** 새 분류기를 만들지 않는다.
 
 - slot 하나의 쉼은 `Exact_lane_slots.rests`(`exact_lane_slots.ml:141`)가 정한다. 그 안에서 HTTP 는 `flow_execution_binding_standing`, CLI 는 `refused_for_binding_rest` 를 읽는다. 지금 `lane_disposition` 이 읽는 것과 같은 함수다.
-- 걷기 전체의 쉼은 walker 의 `standing`(`exact_lane_walk.ml:128`)이 정한다. lib 에서 이 값을 읽는 곳은 지금 Curator 하나다(`server_workspace_memory_curator.ml:691`).
-- walker 의 `standing` 은 지금 `Seats_full` 을 쉼으로 세지 않는다(`exact_lane_walk.ml:131`). #57726 은 Agent Core flow 쪽만 고친다. 그대로 Board 를 옮기면 #57726 이 막은 격리가 판단 실패로 돌아온다.
-  - 그래서 walker 층(§5 의 2층)이 walker 의 `standing` 에도 같은 규칙을 넣는다.
-  - Curator 도 이 값을 읽는다. `Every_slot_resting` 이면 그 pass 를 멈추고 lane 이 쉰다고 적는다. 그 밖이면 다음 묶음을 묻는다.
-  - 규칙을 넣으면 자리 참과 쉼만 만난 Curator 걸음도 멈춘다. 그 층의 PR 본문에 이 변화를 적고 Curator 시험으로 확인한다.
+- 걷기 전체의 쉼은 walker 의 `standing` 이 정한다. lib 에서 이 값을 읽는 곳은 Curator 하나다(`server_workspace_memory_curator.ml:691`).
+- walker 의 `standing` 은 자리 찬 slot 을 쉼으로 센다. #57728 이 이미 했다(main `1c74cea7a8a`, `exact_lane_walk.ml:138`). 이 stack 이 더할 일은 없다.
+- #57726 은 Agent Core flow 쪽에 같은 규칙을 넣는다. Board 가 walker 로 옮기기 전까지 격리를 막는다.
 - 입력 갈래는 `Exhausted { standing = Not_every_slot_resting }` 하나다.
 - 기록 고장은 판단 lane 의 답과 무관하다. masc 가 자기 원장을 믿지 못하는 경우다.
   - Keeper 는 고칠 수 없다.
@@ -535,7 +533,7 @@ type keeper_status =
 
 ## 5. 단계
 
-- 먼저 들어갈 것: #57726, #57728(§1.4). #57726 없이 이 stack 이 들어가면 표 4 의 185 걸음 같은 lane 사정이 입력 갈래에 든다. #57728 없이 2층이 들어가면 Board 가 「쉬는 slot 은 바쁜 slot 의 자리를 먼저 기다린다」를 받지 못한다.
+- 앞선 변경: #57728 은 main 에 있다(`1c74cea7a8a`). 이 stack 이 나가면 Board 는 walker 로 걷고, 자리 참과 쉼만 만난 걸음은 #57728 의 규칙으로 기다린다. #57726 은 이 stack 이 나가기 전까지 지금 flow 에서 같은 걸음의 격리를 막는다(§1.4).
 - stack 으로 올린다. 맨 위 PR 하나로 같이 병합한다. 그래서 두 저장 모양 변경이 한 배포에 같이 나간다(D4).
 - walker 층의 자리는 1a·1b 뒤, 상태를 바꾸는 3층 앞이다.
   - 1a·1b 뒤인 까닭: 다시 넣는 명령이 옛 진행 기록을 읽는다(`requeue_blocked`, `Restored_candidate_quarantine`). 먼저 지우면 walker 층이 `visit` 으로 바꿀 곳이 준다.
@@ -548,10 +546,10 @@ type keeper_status =
 3. **2층. Board 판단 lane 을 walker 로 옮긴다.** `RFC-exact-lane-walks-one-slot-list` 5장 3층의 Board 단계다.
    - `keeper_board_attention_exact_flow.ml(i)` 가 `Exact_lane_slots.walk` 로 걷는다. Agent Core 의 후보 여럿짜리 flow 와 `cli_tail_standing` 을 쓰지 않는다.
    - 파티션 진행 기록을 walker RFC 3.8 의 `visit` 합타입으로 바꾼다. 전이 표는 `_ -> false` 없이 모든 쌍을 적는다. 파티션 schema 를 7 → 8 로 올린다.
-   - walker 의 `standing` 이 `Seats_full` 을 쉼으로 센다(D5). #57726 의 규칙을 walker 에도 넣는다.
+   - walker 의 `standing` 은 #57728 로 이미 자리 찬 slot 을 쉼으로 센다(D5). 이 층은 그 값을 읽기만 한다.
    - walker RFC 의 Q6 문장을 이 RFC 의 D4 로 고친다. 다시 넣기는 옛 빌드에서 하고, 새 빌드에는 다시 넣는 명령이 없다.
    - 이 층에서는 지금 격리 상태를 그대로 쓴다. 바뀌는 것은 걷는 길과 진행 기록뿐이다.
-   → 확인: `test_keeper_board_attention_exact_flow`, `test_keeper_board_attention_partition`, `test_keeper_board_attention_worker`, `test_exact_lane_walk`, `test_exact_lane_slots`, `test_workspace_memory_curator_lane`.
+   → 확인: `test_keeper_board_attention_exact_flow`, `test_keeper_board_attention_partition`, `test_keeper_board_attention_worker`.
 4. **3층. 상태와 세 갈래.** `keeper_board_attention_candidate.ml(i)`, `_candidate_wire.ml`, `_partition_types.ml(i)`, `_partition_wire.ml(i)`, `_partition.ml(i)`, `keeper_board_attention_worker_disposition.ml`, `keeper_board_attention_worker.ml`, `keeper_world_observation.ml`(후보의 `author`). constitution diff(D3)와 후보 schema 8 → 9 를 같이 한다. 파티션 schema 는 2층이 올린 8 위에서 고친다. stack 이 한 번에 나가므로 8 의 모양은 하나다.
    → 확인: `test_keeper_board_attention_candidate`, `test_keeper_board_attention_partition`, `test_keeper_board_attention_worker`.
 5. **4층. 실패 사실을 전달한다.** `consume_failed` 를 `consume_judged` 옆에 둔다. `Keeper_event_queue.board_attention` 에 `admission` 을 더하고 wire·identity 를 고친다. 깨우기는 laws 를 거친다(D2).
@@ -577,13 +575,9 @@ type keeper_status =
   - 같은 신호를 다시 기록하면 `Duplicate` 다. 워커는 다시 걷지 않는다. 판단 호출은 0번이다.
   - 큐 넣기가 `Storage_error` 면 후보는 `Judgment_failed` 에 `last_delivery_failure` 를 남긴다. 다음 drain 이 넣고 `Consumed` 로 쓴다.
   - 부모가 `Unlisted` 인 댓글 후보가 실패하면 `Parent_not_discoverable` 로 끝나고 사건을 넣지 않는다.
-- `test_exact_lane_walk`, `test_exact_lane_slots` (2층)
-  - 지나친 slot 이 `Seats_full` 과 쉼뿐이면 `standing` 은 `Every_slot_resting` 이다. 쉬지 않는 실패가 하나 섞이면 `Not_every_slot_resting` 이다.
 - `test_keeper_board_attention_exact_flow` (2층)
   - Board 가 walker 로 걷는다. HTTP 실패 뒤 CLI slot 을 bind 할 수 있다. 진행 기록이 `visit` 으로 남는다.
   - 지금 시험은 걷는 길이 바뀌는 단언 말고는 그대로 초록이다(walker RFC 5장 3층의 하네스).
-- `test_workspace_memory_curator_lane` (2층)
-  - 자리 참과 쉼만 만난 Curator 걸음은 lane 이 쉰다고 적는다.
 - `test_keeper_board_attention_candidate`
   - `Judgment_failed`·`Consumed` 후보에 `record_judgment` 를 부르면 `Error` 다.
   - `author` 칸이 없는 줄과 schema 8 줄은 rejected row 다(hard cut).
@@ -600,7 +594,7 @@ type keeper_status =
   - `Judgment_failed` 사건이 Board Activity 행이 되고 그 행의 표지가 `Unjudged` 다.
 - `test_dashboard_http_core`, `test_server_dashboard_operator_snapshot_flow`
   - GET `/board-attention/status` 와 snapshot `board_attention_status` 가 같은 수를 보인다. POST `.../recovery` 는 없다.
-- `test_keeper_heartbeat_laws`, `test_keeper_keepalive_helpers`
+- `test_keeper_heartbeat_laws`, `test_keeper_keepalive_helpers`, `test_exact_lane_walk`, `test_exact_lane_slots`
   - 바뀌지 않는다. 회귀 확인으로 돈다.
 - 지우는 시험
   - `test_operator_control_actions`, `test_mcp_server_eio`, `test_keeper_structured_output_schema` 의 격리·다시 넣기 항목.
@@ -611,7 +605,7 @@ type keeper_status =
 ## 7. 하지 않는 것
 
 - 판단 lane 설정을 고치지 않는다. 운영자 일이다.
-- slot 하나의 쉼 판정(`Exact_lane_slots.rests`, AGENT_CORE binding standing)을 바꾸지 않는다. 바꾸는 것은 walker 의 `standing` 이 `Seats_full` 을 세는 방식 하나다(D5). #57726 과 같은 규칙이다.
+- slot 하나의 쉼 판정(`Exact_lane_slots.rests`, AGENT_CORE binding standing)과 walker 의 `standing` 을 바꾸지 않는다. 자리 참은 #57726(flow)과 #57728(walker)이 다룬다.
 - 400 거절 문장을 읽어 사용 한도를 가려내지 않는다.
 - Keeper 에게 「다시 판단해 달라」 도구를 주지 않는다. Keeper 가 글을 읽는 것이 판단이다.
 - 실패 수나 비율로 무엇을 막거나 알리는 장치를 넣지 않는다.
@@ -631,4 +625,4 @@ type keeper_status =
 - 걸음 중간의 400 `invalid_request` 172건은 본문이 없다. 걸음 끝의 한 건과 같은 문장인지 확인하지 못했다.
 - 표 4 의 「계정 사정뿐」 2 걸음은 지금 코드라면 기다렸어야 한다. `detail` 만으로는 왜 격리됐는지 나누지 못했다.
 - `Consumed` 줄은 cursor 뒤에서 지워진다. 같은 기간 판단에 성공한 수를 원장으로 셀 수 없어 실패율은 적지 않았다.
-- #57726·#57728 과 2층이 표 4 의 걸음 중 몇 개를 기다림으로 바꿀지는 재지 않았다. 그 변경들이 잰다.
+- #57726·#57728 과 2층이 표 4 의 걸음 중 몇 개를 기다림으로 바꿀지는 재지 않았다.

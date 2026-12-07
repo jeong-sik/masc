@@ -20,5 +20,13 @@
     "noUncheckedIndexedAccess": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src", "design-system/headless-core"]
+  "include": [
+    "src",
+    "design-system",
+    "dev",
+    "fixtures",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "vitest-setup.ts"
+  ]
 }

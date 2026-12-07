@@ -44,6 +44,7 @@ type get_request =
   | Get_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option }
   | Get_memory_scene of Wire_wardrobe.scene_request
   | Get_memory_scene_image of Wire_wardrobe.scene_request * string
+  | Get_machine_screen of Wire_machine_stream.subscription
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
   | Get_board_feed of {
@@ -819,6 +820,7 @@ let get_request_path = function
   | Get_shop_receipts { target; before_seq; _ } -> Wire_wardrobe.receipts_path ?before_seq target
   | Get_memory_scene request -> Wire_wardrobe.scene_path request
   | Get_memory_scene_image (request, revision) -> Wire_wardrobe.scene_image_path request revision
+  | Get_machine_screen { source; _ } -> Wire_machine_stream.screen_path source
   | Get_keeper_items { target; _ } -> Wire_wardrobe.path target
   | Get_candle_ledger { limit } -> Wire_work.candle_ledger_path ?limit ()
   | Get_board_feed { sort_by; hearth; signal_only; limit; offset } ->
@@ -1675,7 +1677,8 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_lane_addon_declaration _
   | Get_lane_addon_action_status _
   | Get_lane_addon_slice _
-  | Get_lane_addon_asks _ ->
+  | Get_lane_addon_asks _
+  | Get_machine_screen _ ->
       standard_timeout_sec
   (* Heavy tier: dashboard/analytics aggregates, disk/git/ripgrep scans,
      memory/keeper context & history reads, probes, and published artifacts *)

@@ -119,10 +119,25 @@ type tool_domain_group = {
   total_calls : int;
 }
 
+(* The picture the screen route last answered for a machine view (#49804).
+   The stream announces frames; the picture is read after each announcement. *)
+type machine_screen =
+  | Screen_waiting
+  | Screen_shown of Masc_tui_term.Png_decode.rgba_image
+  | Screen_failed of string
+
+(* One screen read runs at a time. A frame announced while it runs asks for
+   one more read when it returns, so the last announcement is always read. *)
+type machine_screen_read =
+  | Screen_idle
+  | Screen_reading of { again : bool }
+
 type machine_view = {
   subscription : Wire_machine_stream.subscription;
   instance_id : string;
   publication : Wire_machine_stream.publication option;
+  screen : machine_screen;
+  screen_read : machine_screen_read;
 }
 
 (* A setup login the TUI started or polled, with whose login it is: its
@@ -2764,7 +2779,8 @@ let open_machine_view ~instance_id source t =
   let subscription = { Wire_machine_stream.source; id = t.next_machine_view_id } in
   {
     t with
-    machine_view = Some { subscription; instance_id; publication = None };
+    machine_view = Some { subscription; instance_id; publication = None;
+                          screen = Screen_waiting; screen_read = Screen_idle };
     next_machine_view_id = t.next_machine_view_id + 1;
   }
 
@@ -2784,8 +2800,40 @@ let close_machine_view ?(restore_selection = false) t =
 let apply_machine_publication ~subscription publication t =
   match t.machine_view with
   | Some view when Wire_machine_stream.equal_subscription subscription view.subscription ->
-      { t with machine_view = Some { view with publication = Some publication } }
-  | Some _ | None -> t
+      (* A new frame keeps the last picture on screen until its own arrives. *)
+      let screen, screen_read, read =
+        match publication, view.screen_read with
+        | Wire_machine_stream.Frame _, Screen_idle ->
+            view.screen, Screen_reading { again = false }, Some subscription
+        | Wire_machine_stream.Frame _, Screen_reading _ ->
+            view.screen, Screen_reading { again = true }, None
+        | (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable), Screen_idle ->
+            Screen_waiting, Screen_idle, None
+        | (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable), Screen_reading _ ->
+            Screen_waiting, Screen_reading { again = false }, None
+      in
+      ( { t with machine_view = Some { view with publication = Some publication; screen; screen_read } },
+        read )
+  | Some _ | None -> t, None
+
+let apply_machine_screen ~subscription result t =
+  match t.machine_view with
+  | Some view when Wire_machine_stream.equal_subscription subscription view.subscription ->
+      (* A picture that returns after the machine stopped is not shown. *)
+      let screen =
+        match view.publication, result with
+        | Some (Wire_machine_stream.Frame _), Ok picture -> Screen_shown picture
+        | Some (Wire_machine_stream.Frame _), Error reason -> Screen_failed reason
+        | Some (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable), (Ok _ | Error _)
+        | None, (Ok _ | Error _) -> view.screen
+      in
+      let screen_read, read =
+        match view.screen_read with
+        | Screen_reading { again = true } -> Screen_reading { again = false }, Some subscription
+        | Screen_reading { again = false } | Screen_idle -> Screen_idle, None
+      in
+      ({ t with machine_view = Some { view with screen; screen_read } }, read)
+  | Some _ | None -> t, None
 
 let filtered_browser_clients t =
   let items =

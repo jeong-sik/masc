@@ -50,6 +50,8 @@ type get_request =
   | Get_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option }
   | Get_memory_scene of Wire_wardrobe.scene_request
   | Get_memory_scene_image of Wire_wardrobe.scene_request * string
+  | Get_machine_screen of Wire_machine_stream.subscription
+      (** The PNG a machine view draws after its stream announced a frame. *)
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
   | Get_board_feed of {

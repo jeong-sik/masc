@@ -2146,6 +2146,18 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_work.shop_receipts ~now ~target ~generation ~before_seq result m
   | Msg.Reply_memory_scene (request, result) -> Memory_scene_view.metadata ~now m request result
   | Msg.Reply_memory_scene_image (request, revision, result) -> Memory_scene_view.image m request revision result
+  | Msg.Reply_machine_screen (subscription, result) ->
+      let runtime, read =
+        Runtime_store.apply_machine_screen ~subscription
+          (Result.map_error Msg.http_error_detail result) m.runtime
+      in
+      if runtime == m.runtime then (m, [])
+      else
+        ( { m with runtime },
+          match read with
+          | Some subscription ->
+              [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_machine_screen subscription } ]
+          | None -> [] )
   | Msg.Reply_keeper_items { target; generation; result } ->
       Update_http_work.keeper_items ~now ~target ~generation result m
   | Msg.Reply_candle_ledger result ->

@@ -4861,27 +4861,72 @@ let test_pillar2_scroll_bounds_all_surfaces () =
     | Some view -> view
     | None -> Alcotest.fail "the selected live DOS stream did not open"
   in
-  let publish ~epoch ~subscription model publication =
+  let publish_with_cmds ~epoch ~subscription model publication =
     Update.step ~now:t0 model
       (Msg.Sse_event { epoch; event = Msg.Sse_machine_publication (subscription, publication) })
-    |> fst
+  in
+  let publish ~epoch ~subscription model publication =
+    fst (publish_with_cmds ~epoch ~subscription model publication)
   in
   let receive model publication =
     publish ~epoch:model.Model.epoch ~subscription:original_view.subscription model publication
   in
-  let image change_count rgba =
-    Wire_machine_stream.Frame
-      { change_count; incarnation = "worker"; pixels = { width = 1; height = 1; rgba } }
+  let image change_count =
+    Wire_machine_stream.Frame { change_count; incarnation = "worker" }
   in
-  let latest =
-    receive opened (image 1 (Bytes.of_string "\255\000\000\255"))
-    |> fun model -> receive model (image 2 (Bytes.of_string "\000\255\000\255"))
+  (* #49804: a frame names its screen; the view reads the PNG after it, one
+     read at a time, and the last announcement is always read. *)
+  let screen_reads cmds =
+    List.length
+      (List.filter
+         (function
+           | Cmd.Http_get { req = Cmd.Get_machine_screen subscription; _ } ->
+               Wire_machine_stream.equal_subscription subscription original_view.subscription
+           | _ -> false)
+         (Cmd.flatten cmds))
   in
+  let screen_reply model result =
+    Update.step ~now:t0 model
+      (Msg.Http_reply
+         { epoch = model.Model.epoch;
+           reply = Msg.Reply_machine_screen (original_view.subscription, result) })
+  in
+  let picture rgba = Ok { Masc_tui_term.Png_decode.width = 1; height = 1; rgba = Bytes.of_string rgba } in
+  let shown model =
+    match Model.active_machine_view model with
+    | Some { screen = Runtime_store.Screen_shown { rgba; _ }; _ } -> Some (Bytes.to_string rgba)
+    | Some _ | None -> None
+  in
+  let first, first_reads =
+    publish_with_cmds ~epoch:opened.epoch ~subscription:original_view.subscription opened (image 1)
+  in
+  let latest, second_reads =
+    publish_with_cmds ~epoch:first.epoch ~subscription:original_view.subscription first (image 2)
+  in
+  Alcotest.(check (pair int int)) "a frame starts one screen read; a frame during it waits" (1, 0)
+    (screen_reads first_reads, screen_reads second_reads);
   Alcotest.(check (option int)) "successive publications replace the currently viewed frame" (Some 2)
     (match Model.active_machine_view latest with
     | Some { publication = Some (Wire_machine_stream.Frame { change_count; _ }); _ } ->
         Some change_count
     | Some _ | None -> None);
+  let drawn, again = screen_reply latest (picture "\255\000\000\255") in
+  Alcotest.(check (pair (option string) int)) "the answer is drawn and the waiting frame is read next"
+    (Some "\255\000\000\255", 1) (shown drawn, screen_reads again);
+  let redrawn, settled = screen_reply drawn (picture "\000\255\000\255") in
+  Alcotest.(check (pair (option string) int)) "the last read replaces the picture and starts no other"
+    (Some "\000\255\000\255", 0) (shown redrawn, screen_reads settled);
+  let reading, _ = publish_with_cmds ~epoch:redrawn.epoch ~subscription:original_view.subscription redrawn (image 3) in
+  let failed, _ = screen_reply reading (Error (Msg.Decode_error "not a PNG")) in
+  Alcotest.(check bool) "a failed read is shown as a failure" true
+    (match Model.active_machine_view failed with
+    | Some { screen = Runtime_store.Screen_failed _; screen_read = Runtime_store.Screen_idle; _ } -> true
+    | Some _ | None -> false);
+  let stopped = receive (fst (publish_with_cmds ~epoch:redrawn.epoch
+    ~subscription:original_view.subscription redrawn (image 4))) Wire_machine_stream.No_machine in
+  let late, late_reads = screen_reply stopped (picture "\255\000\000\255") in
+  Alcotest.(check (pair (option string) int)) "a picture read before the machine stopped is not drawn"
+    (None, 0) (shown late, screen_reads late_reads);
   let unavailable = receive latest Wire_machine_stream.Unavailable in
   Alcotest.(check bool) "unavailable clears the previously visible frame" true
     (match Model.active_machine_view unavailable with
@@ -4957,7 +5002,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             | _ -> false)
           unsubscribe);
   let reopened, _ = step closed (mk_key Keymap.Input.Enter) in
-  let delayed = receive reopened (image 3 (Bytes.of_string "\255\000\000\255")) in
+  let delayed = receive reopened (image 3) in
   Alcotest.(check bool) "reopening a machine rejects queued frames from its closed subscription" true
     (match Model.active_machine_view delayed with
     | Some { publication = None; _ } -> true

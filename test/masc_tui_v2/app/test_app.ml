@@ -3327,29 +3327,37 @@ let test_bus_key_hash_and_stream_frames () =
     publish_machine (Sse_hub.Raw_frame
        { stream; name = Some "machine_frame"; frame = { Sse_wire.id = None; data } })
   in
-  let publish_frame count rgb =
+  (* #49804: a frame names its PNG blob; the picture is read from the screen
+     route. *)
+  let publish_frame count =
     let data =
       Printf.sprintf
-        {|{"source_kind":"dos_capture","state":"changed","incarnation":"worker","change_count":%d,"screen":{"format":"png","width":1,"height":1,"png_base64":"%s"}}|}
-        count rgb
+        {|{"source_kind":"dos_capture","state":"changed","incarnation":"worker","change_count":%d,"screen":{"format":"png","width":1,"height":1,"png":{"uri":"lane-evidence:%d","sha256":"%d"}}}|}
+        count count count
     in
     publish_frame_data data
   in
-  publish_frame 1 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
-  publish_frame 2 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC";
+  publish_frame 1;
+  publish_frame 2;
   let latest_frames =
     Ui_bus.drain bus
     |> List.filter_map (function
       | Ui_bus.Snapshot (_, Msg.Sse_event
           { event = Msg.Sse_machine_publication (_, Machine.Frame frame); _ }) ->
-          Some (frame.change_count, Bytes.to_string frame.pixels.rgba)
+          Some frame.change_count
       | _ -> None)
   in
-  Alcotest.(check (list (pair int string)))
-    "queued machine frames coalesce to the most recent RGBA raster"
-    [ (2, "\000\255\000\255") ] latest_frames;
+  Alcotest.(check (list int))
+    "queued machine frames coalesce to the most recent announcement" [ 2 ] latest_frames;
+  Alcotest.(check string) "the screen route path names the capture source"
+    "/api/v1/lane-addons/live/screen.png?source_kind=dos_capture" (Machine.screen_path Machine.Dos);
+  let green_png = "\137\080\078\071\013\010\026\010\000\000\000\013\073\072\068\082\000\000\000\001\000\000\000\001\008\002\000\000\000\144\119\083\222\000\000\000\012\073\068\065\084\120\156\099\096\248\207\000\000\002\002\001\000\123\009\129\120\000\000\000\000\073\069\078\068\174\066\096\130" in
+  Alcotest.(check (result string string)) "the screen route's PNG decodes to its RGBA pixels"
+    (Ok "\000\255\000\255")
+    (Result.map (fun (image : Masc_tui_term.Png_decode.rgba_image) -> Bytes.to_string image.rgba)
+       (Machine.decode_screen green_png));
   let check_unavailable message invalidate =
-    publish_frame 3 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+    publish_frame 3;
     invalidate ();
     let pending_machine_states =
       Ui_bus.drain bus
@@ -3360,16 +3368,19 @@ let test_bus_key_hash_and_stream_frames () =
     in
     Alcotest.(check bool) message true (pending_machine_states = [Machine.Unavailable])
   in
-  check_unavailable "a reconnect refusal clears an undrained raster" (fun () ->
+  check_unavailable "a reconnect refusal clears an undrained frame" (fun () ->
     publish_machine (Sse_hub.Freshness
       { stream; freshness = Health.Reconnecting
           { last_live_ns = None; attempt = 1; reason = Health.Http_status 403 } }));
-  check_unavailable "a scope conflict clears an undrained raster" (fun () ->
+  check_unavailable "a scope conflict clears an undrained frame" (fun () ->
     publish_machine (Sse_hub.Freshness
       { stream; freshness = Health.Disconnected
           { since_ns = Clock.Mono.zero; reason = Health.Http_status 409 } }));
-  check_unavailable "a malformed refreshed frame clears an undrained raster" (fun () ->
+  check_unavailable "a malformed refreshed frame clears an undrained frame" (fun () ->
     publish_frame_data {|{"state":"changed"}|});
+  check_unavailable "a frame that carries pixels instead of naming its PNG is refused" (fun () ->
+    publish_frame_data
+      {|{"source_kind":"dos_capture","state":"changed","incarnation":"worker","change_count":4,"screen":{"format":"png","width":1,"height":1,"png_base64":"iVBORw0KGgo="}}|});
 
   (* /api/v1/dashboard/logs/stream sends newest-first batch frames
      {"reset": true, "entries": [seq=2, seq=1]}; the frame reaches the store

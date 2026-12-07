@@ -1709,12 +1709,19 @@ let apply_sse_event ~now (m : Model.t) = function
   | Msg.Sse_log_frame frame ->
       ({ m with infra = Infra_store.apply_log_frame frame m.infra }, [])
   | Msg.Sse_machine_publication (subscription, publication) ->
-      let runtime =
-        if Option.is_some (Model.active_machine_view m) then
+      if Option.is_none (Model.active_machine_view m) then (m, [])
+      else
+        let runtime, read =
           Runtime_store.apply_machine_publication ~subscription publication m.runtime
-        else m.runtime
-      in
-      (if runtime == m.runtime then (m, []) else ({ m with runtime }, []))
+        in
+        if runtime == m.runtime then (m, [])
+        else
+          (* The frame names its screen; the picture is read from the screen
+             route (#49804). *)
+          ( { m with runtime },
+            match read with
+            | Some subscription -> [ get_cmd m.epoch (Cmd.Get_machine_screen subscription) ]
+            | None -> [] )
   | Msg.Sse_models_metrics_snapshot snap ->
       ( {
           m with
@@ -1763,8 +1770,9 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
           let runtime =
             match stream with
             | Subscriptions.Stream_machine subscription when machine_view_refused ->
-                Runtime_store.apply_machine_publication
-                  ~subscription Wire_machine_stream.Unavailable m.runtime
+                (* An unavailable stream starts no screen read. *)
+                fst (Runtime_store.apply_machine_publication
+                  ~subscription Wire_machine_stream.Unavailable m.runtime)
             | Subscriptions.Stream_observer
             | Subscriptions.Stream_fleet
             | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series

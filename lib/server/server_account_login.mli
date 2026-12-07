@@ -167,6 +167,45 @@ val redirects_on_the_server
   -> clients
   -> (redirect_check, refusal) result
 
+(** {!redirects_on_the_server} with the base URL as the boot holds it:
+    [operator_base_url] is the value the operator set, read before
+    {!Server_bootstrap_http.make_http_config} writes the bound address into
+    its variable, and [trust_policy] is the policy built over it. With a
+    base URL, the redirects are compared with the identity the policy
+    projects from it ({!Server_request_authority.projection_context}). *)
+val redirects_on_the_operator_base_url
+  :  operator_base_url:string option
+  -> trust_policy:Server_request_authority.trust_policy
+  -> clients
+  -> (redirect_check, refusal) result
+
+(** Why the login clients of a workspace stop its boot. *)
+type boot_refusal =
+  | Config_refused of Authz_boot_mode.refusal
+      (** [config.json] is not one the boot reads
+          ({!Authz_boot_mode_read.read_login_clients}). *)
+  | Login_refused of refusal
+  | Trust_policy_refused of Server_request_authority.trust_policy_error
+      (** The base URL, or the address the server binds, is not an
+          authority ({!Server_request_authority.make_trust_policy}). *)
+
+(** The login clients of the workspace at [base_path], judged as its boot
+    judges them, by the same functions: built from [config.json] with
+    [getenv] ({!clients_of_config}), then compared with [operator_base_url]
+    over a policy of [bind_host] and [bind_port]
+    ({!redirects_on_the_operator_base_url}). The built clients are dropped.
+    A process asks this before it replaces a server, so a replacement that
+    would stop on its login clients is not started. The policy has no TLS
+    listener: the boot builds its own with the port of the listener that
+    bound, and an explicit base URL wins over both. *)
+val judge_boot
+  :  base_path:string
+  -> getenv:(string -> string option)
+  -> operator_base_url:string option
+  -> bind_host:string
+  -> bind_port:int
+  -> (unit, boot_refusal) result
+
 (** The shared value of the routes over [zone]: a new key that seals the
     logins in flight ({!Oidc_login_transaction.create}), the transport of
     {!Server_login_http.get} and {!Server_login_http.post} on [clock], the

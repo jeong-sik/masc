@@ -61,6 +61,8 @@ let secret_file_error_sentence = function
   | Runtime_api_key_file.Not_private ->
     "must be owned by the user of the server, with no permission for its group or others"
   | Runtime_api_key_file.Empty -> "is empty"
+  | Runtime_api_key_file.Control_character ->
+    "holds more than one line: a control character is in it"
   | Runtime_api_key_file.Json_document -> "holds a JSON document, not the secret alone"
 ;;
 
@@ -290,8 +292,13 @@ let client ~getenv provider (configured : Masc_domain.login_client) =
       |> Result.map_error (fun error -> Client_secret_file_refused { provider; path; error })
     in
     Login_client.make ~client_id ~client_secret ~redirect_uri
-    |> Result.map_error (fun error ->
-      client_refusal provider configured (Login_client.Client_refused error))
+    |> Result.map_error (function
+      | Login_client.Client_secret_empty ->
+        (* [read_file] refuses an empty file before this. Were it to pass
+           one, the refusal still names the file, where the remedy is. *)
+        Client_secret_file_refused { provider; path; error = Runtime_api_key_file.Empty }
+      | (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https) as error ->
+        client_refusal provider configured (Login_client.Client_refused error))
 ;;
 
 let redirect_of provider client =
@@ -369,6 +376,44 @@ let redirects_on_the_server ~base_url { google; github } =
       | Some client -> on_the_base_url authority Login_routes.Github client
     in
     Ok Compared_with_the_base_url
+;;
+
+let redirects_on_the_operator_base_url ~operator_base_url ~trust_policy clients =
+  redirects_on_the_server
+    ~base_url:
+      (* [Server_bootstrap_http.make_http_config] keeps a base URL that is
+         set, so the identity the policy projects is the operator's. *)
+      (Option.map
+         (fun (_ : string) -> Server_request_authority.projection_context trust_policy)
+         operator_base_url)
+    clients
+;;
+
+type boot_refusal =
+  | Config_refused of Authz_boot_mode.refusal
+  | Login_refused of refusal
+  | Trust_policy_refused of Server_request_authority.trust_policy_error
+
+let judge_boot ~base_path ~getenv ~operator_base_url ~bind_host ~bind_port =
+  let* login_clients =
+    Authz_boot_mode_read.read_login_clients ~base_path
+    |> Result.map_error (fun refusal -> Config_refused refusal)
+  in
+  let* clients =
+    clients_of_config ~getenv login_clients
+    |> Result.map_error (fun refusal -> Login_refused refusal)
+  in
+  let* trust_policy =
+    Server_request_authority.make_trust_policy
+      ~bind_host
+      ~bind_port
+      ~https_port:None
+      ~explicit_base_url:operator_base_url
+    |> Result.map_error (fun error -> Trust_policy_refused error)
+  in
+  redirects_on_the_operator_base_url ~operator_base_url ~trust_policy clients
+  |> Result.map (fun (_ : redirect_check) -> ())
+  |> Result.map_error (fun refusal -> Login_refused refusal)
 ;;
 
 type provider_preflight =

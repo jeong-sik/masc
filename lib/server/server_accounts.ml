@@ -575,13 +575,9 @@ let run
     in
     let* () =
       match
-        Server_account_login.redirects_on_the_server
-          ~base_url:
-            (* [make_http_config] keeps a base URL that is set, so the
-               identity the policy projects is the operator's. *)
-            (Option.map
-               (fun (_ : string) -> Server_request_authority.projection_context trust_policy)
-               operator_base_url)
+        Server_account_login.redirects_on_the_operator_base_url
+          ~operator_base_url
+          ~trust_policy
           login_clients
       with
       | Error refusal ->

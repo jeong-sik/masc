@@ -42,6 +42,7 @@ type file_error =
   | Missing
   | Not_private
   | Empty
+  | Control_character
   | Json_document
 
 let read_file path =
@@ -63,6 +64,8 @@ let read_file path =
         let value = String.trim content in
         if String.equal value ""
         then Error Empty
+        else if String.exists is_control value
+        then Error Control_character
         else if holds_json value
         then Error Json_document
         else Ok value))
@@ -88,7 +91,7 @@ let read path =
   | Error Relative_path -> Error (Key_unreadable Path_not_absolute)
   | Error Not_an_owned_regular_file -> Error (Key_unreadable Not_a_regular_file)
   | Error Not_private -> Error (Key_unreadable Open_to_others)
-  | Error (Empty | Json_document) -> Error (Key_unreadable Not_a_key)
+  | Error (Empty | Control_character | Json_document) -> Error (Key_unreadable Not_a_key)
 ;;
 
 let read_error_code = function

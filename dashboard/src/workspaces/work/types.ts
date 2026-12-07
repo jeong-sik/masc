@@ -649,6 +649,22 @@ export function goalPhaseLabel(phase: GoalPhase): string {
   }
 }
 
+/** Whether a Goal in this phase is not finished yet. Completed and Dropped
+ * are finished; a reopen starts it again. */
+export function goalPhaseIsOpen(phase: GoalPhase): boolean {
+  switch (phase) {
+    case 'Executing':
+    case 'Verifying':
+    case 'Awaiting_confirmation':
+    case 'Blocked':
+    case 'Paused':
+      return true
+    case 'Completed':
+    case 'Dropped':
+      return false
+  }
+}
+
 export function goalPhaseTone(phase: GoalPhase): 'ok' | 'info' | 'warn' | 'err' | 'stalled' | 'idle' {
   return goalPhaseSemanticTone(phase)
 }

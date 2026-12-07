@@ -4,6 +4,7 @@
  * - `MasterDetail` + `VirtualList` (bounded DOM even with hundreds of tasks).
  * - 8 status filter chips (`All | Active | AwaitingVerify | Todo | Unlinked | Done | Cancelled | Schedules`)
  *   with exact reconciled counts (`Active = Claimed + InProgress`, fixing `#7`!).
+ *   The tab opens on `Active`, the tasks someone is working on, unless the route names a filter.
  * - Full CRUD: Create Task (`masc_add_task`), Claim/Transition (`masc_transition`),
  *   Goal-link (`POST /api/v1/tasks/:id/link-goal` — strictly goalless tasks only per `constitution.xml`),
  *   Cancel (`POST /api/v1/dashboard/tasks/cancel`), Delete (`POST /api/v1/dashboard/tasks/delete`).
@@ -223,7 +224,7 @@ export function TasksTab(props: TasksTabProps) {
   const epoch = sessionEpoch.value
   const schedulePayloadRef = useRef<HTMLDivElement>(null)
   const routeViewParam = currentRoute.value.query.view
-  const [chip, setChip] = useState<TaskFilterChip>(() => routedTaskFilter(routeViewParam) ?? 'all')
+  const [chip, setChip] = useState<TaskFilterChip>(() => routedTaskFilter(routeViewParam) ?? 'active')
   const [scheduleScope, setScheduleScope] = useState({
     epoch, activeOnly: true, keeper: '', cursors: [null] as readonly (string | null)[],
   })
@@ -475,9 +476,12 @@ export function TasksTab(props: TasksTabProps) {
     )
   }, [tasks, chip, query])
 
+  // With nothing chosen the detail shows the first row the list shows. A
+  // chosen task is looked up among all tasks, so a link opens it even when
+  // the chip leaves it out of the list.
   const listedTask = useMemo(
-    () => tasks.find((t) => t.id === selectedTaskId) ?? (selectedTaskId === null ? tasks[0] ?? null : null),
-    [tasks, selectedTaskId],
+    () => tasks.find((t) => t.id === selectedTaskId) ?? (selectedTaskId === null ? filteredTasks[0] ?? null : null),
+    [tasks, filteredTasks, selectedTaskId],
   )
   // The task a link names, once both sources of the list were read without it.
   // The list leaves out finished rows past its window and the archive pass

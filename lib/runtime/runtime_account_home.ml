@@ -39,5 +39,3 @@ let of_inherited home =
       if Filename.is_relative expanded then Filename.concat (Sys.getcwd ()) expanded else expanded
     in
     of_string absolute
-
-let is_valid home = Result.is_ok (of_string home)

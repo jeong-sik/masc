@@ -401,9 +401,5 @@ type protocol_message =
 
 (** {1 Serialization} *)
 
-val request_to_json : request -> Yojson.Safe.t
-val request_of_json : Yojson.Safe.t -> (request, string) result
-val response_to_json : response -> Yojson.Safe.t
-val response_of_json : Yojson.Safe.t -> (response, string) result
 val protocol_version : string
 

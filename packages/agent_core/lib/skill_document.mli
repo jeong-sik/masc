@@ -92,10 +92,6 @@ type load_outcome =
   | Loaded of t
   | Unloadable of diagnostic list
 
-val canonical_name : string -> (string, name_violation list) result
-(** Parse one Agent Skills name with the same normalization and grammar used by
-    {!decode}. The returned value is the canonical NFKC spelling. *)
-
 val decode : directory_name:string -> string -> load_outcome
 (** Decode one complete [SKILL.md] using the Agent Skills specification as its
     admission contract. Both required fields, the name-directory equality,

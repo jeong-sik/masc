@@ -64,9 +64,6 @@ val submit :
     Propagates [Eio.Cancel.Cancelled] if the calling fiber is cancelled while
     waiting. *)
 
-val pending_count : t -> lane:lane -> int
-(** Current queued (not yet started) jobs on [lane]. *)
-
 val capacity : t -> int option
 (** Declared per-lane backpressure depth, or [None] when created without
     [?config]. *)

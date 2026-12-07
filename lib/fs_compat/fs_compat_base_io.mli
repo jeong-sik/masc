@@ -11,8 +11,6 @@ val remove_owned_tree : cleanup_directory list -> (unit, string) result
 
 module Atomic_orphan_size_class = Atomic_orphan_size_class
 
-module Durable_file_identity = Durable_file_identity
-
 val set_fs : Eio.Fs.dir_ty Eio.Path.t -> unit
 
 val clear_fs : unit -> unit

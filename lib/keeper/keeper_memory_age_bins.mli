@@ -55,8 +55,6 @@ val edge_bin : edge -> bin
 type t
 (** {!bin_count} counts, none below zero. *)
 
-val zero : t
-
 val classify : now:float -> float -> bin
 
 val of_first_seen : now:float -> float list -> t

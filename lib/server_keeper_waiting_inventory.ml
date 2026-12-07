@@ -13,7 +13,6 @@ type waiting_source =
   | Runtime_quota_spent
   | Read_error
   | Observation_unavailable
-[@@deriving enumerate]
 
 type keeper_state =
   | Idle
@@ -78,12 +77,6 @@ let source_to_string = function
   | Runtime_quota_spent -> "runtime_quota_spent"
   | Read_error -> "read_error"
   | Observation_unavailable -> "observation_unavailable"
-;;
-
-let source_of_string value =
-  match List.find_opt (fun v -> String.equal (source_to_string v) value) all_of_waiting_source with
-  | Some v -> Ok v
-  | None -> Error (Printf.sprintf "Unknown Keeper inventory source: %S" value)
 ;;
 
 let all_waiting_sources =

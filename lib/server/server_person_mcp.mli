@@ -86,12 +86,6 @@ type caller =
   ; gate : Auth_gate.request
   }
 
-(** Judges the request as [Read_auth], which every method needs, before its
-    body is read. A request that does not pass gets the answer to write: the
-    JSON [{"error": ...}] with a 401 or a 403 that the who-am-I route
-    gives. *)
-val admitted : caller -> (unit, Login_routes.answer) result
-
 type answer =
   { status : Httpun.Status.t
   ; headers : (string * string) list  (** Lowercase names, with [cache-control: no-store]. *)

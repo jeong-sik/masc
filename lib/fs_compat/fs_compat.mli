@@ -6,7 +6,6 @@
 open Fs_compat_internal
 
 module Atomic_orphan_size_class = Atomic_orphan_size_class
-module Durable_file_identity = Durable_file_identity
 
 module Input : sig
   (** Own one channel across chunk reads and callbacks. Admission and final

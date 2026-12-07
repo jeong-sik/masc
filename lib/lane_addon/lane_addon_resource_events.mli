@@ -36,11 +36,6 @@ type resource = {
       (** Failure reason for the failed/incomplete variants. *)
 }
 
-val all : lifecycle list
-(** Every lifecycle, once each. A reader of the wire recognises an event by
-    walking this list through {!wire_name} rather than by holding its own copy
-    of the four names. *)
-
 val wire_name : lifecycle -> string
 (** Closed mapping to the four [masc.lane.resource.*] wire names. Subscribers
     rely on the exact strings; tests pin them. *)

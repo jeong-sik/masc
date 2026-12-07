@@ -23,23 +23,6 @@ let lifecycle_to_string = function
   | Molted_to_archive -> "molted_to_archive"
 ;;
 
-let lifecycle_of_string raw =
-  match raw with
-  | "ephemeral" -> Some Ephemeral
-  | "working" -> Some Working
-  | "consolidated" -> Some Consolidated
-  | "canonical" -> Some Canonical
-  | "molted_to_archive" -> Some Molted_to_archive
-  | _ ->
-    let prefix = "superseded_by:" in
-    let plen = String.length prefix in
-    if String.length raw > plen && String.equal (String.sub raw 0 plen) prefix
-    then (
-      let target = String.sub raw plen (String.length raw - plen) in
-      if String.equal (String.trim target) "" then None else Some (Superseded_by target))
-    else None
-;;
-
 let invalid_transition_to_string { from; to_; reason } =
   Printf.sprintf "invalid lifecycle transition %s -> %s: %s"
     (lifecycle_to_string from) (lifecycle_to_string to_) reason

@@ -11,11 +11,6 @@ val handle :
   tool_use_id:string option -> turn_ref:Ids.Turn_ref.t option -> trace_id:string option ->
   name:string -> args:Yojson.Safe.t -> Keeper_tool_execution.t
 
-val reconcile : Keeper_owned_job_store.record ->
-  (Keeper_owned_job_store.record, Keeper_owned_job_store.error) result
-(** Uses only the original frozen backend and durable intents. A completion
-    recovery pulse has no authority to prepare a replacement or replay launch. *)
-
 type held_absent
 (** Process-local evidence returned only by a full recovery that held the
     exact original record with [Backend_absent]. Not execution authority. *)

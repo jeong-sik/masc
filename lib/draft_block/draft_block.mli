@@ -102,7 +102,6 @@ type kind =
   | K_divider
 
 val equal_kind : kind -> kind -> bool
-val kind_to_string : kind -> string
 
 type body = private
   | Heading of { level : heading_level; text : inline }

@@ -95,7 +95,6 @@ val repair :
 (** [helper] is [Error] when no helper image could be resolved. A build
     volume calls only [teardown]. *)
 
-val outcome_to_string : outcome -> string
 val outcome_to_yojson : outcome -> Yojson.Safe.t
 val receipt_to_yojson : receipt -> Yojson.Safe.t
 

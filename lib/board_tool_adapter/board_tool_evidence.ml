@@ -142,17 +142,6 @@ let of_yojson = function
 
 let metadata evidence = `Assoc [ metadata_key, to_yojson evidence ]
 
-let with_metadata evidence previous =
-  let fields = match previous with
-    | Some (`Assoc fields) ->
-      List.filter (fun (key, _) -> not (String.equal key metadata_key)) fields
-    | Some value -> [ "producer", value ]
-    | None -> [] in
-  let value = match evidence with
-    | Ok evidence -> to_yojson evidence
-    | Error _ -> `Assoc [ "schema", `String schema; "kind", `String "invalid" ] in
-  `Assoc ((metadata_key, value) :: fields)
-
 let of_metadata metadata =
   let rec find = function
     | `Assoc fields ->

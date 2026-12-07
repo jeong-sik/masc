@@ -66,8 +66,6 @@ let lower_edges =
    after construction. *)
 type t = int array
 
-let zero = Array.make bin_count 0
-
 let classify ~now ts =
   let age = if ts > now then 0.0 else now -. ts in
   (* The oldest bin whose lower edge the age reaches. *)

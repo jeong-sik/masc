@@ -70,8 +70,10 @@ val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
     installation that declares the Space and lists no connection, as one
     whose Space was finished does, is replaced by a new one when a caller
     opened it. An anonymous [principal] is refused before anything starts.
-    A caller cancelled while it waits leaves nothing it attached: the server
-    detaches it. *)
+    A Space another installation declares by its number is refused as that
+    installation's, whether or not this caller reads it. The call is
+    answered within the reply window of a take_over; past it, and when the
+    caller is cancelled, the server detaches what the call attached. *)
 val act_route : Browser_selection.preference -> Browser_lane.Action.t -> (unit, string) result
 (** Whether a Page action may run on [preference]. Control actions name their
     observed client, and so does open_tab on lane=live; open_tab without a

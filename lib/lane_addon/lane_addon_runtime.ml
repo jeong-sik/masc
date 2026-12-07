@@ -4030,34 +4030,48 @@ let standing (e : entry) = match readiness e with
   | Unready (Lane_addon_unready.Stopping as reason) -> Ended reason
   | Unready Lane_addon_unready.Detaching -> Leaving
   | Gone -> Removed
-(* Why an installation failed. A detach keeps the failure until its cleanup
-   is done; a detached entry no longer says. *)
-let failure_cause (e : entry) = match e.state with
-  | Lifecycle.Failed failed | Lifecycle.Detaching (Some failed) -> Some (Lifecycle.failed_to_string failed)
-  | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching None | Lifecycle.Detached _ -> None
+(* Whether an installation failed. A detach keeps the failure until its
+   cleanup is done; a detached entry no longer says. *)
+let has_failed (e : entry) = match e.state with
+  | Lifecycle.Failed _ | Lifecycle.Detaching (Some _) -> true
+  | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching None | Lifecycle.Detached _ -> false
 
-(* Detaches an installation and waits for its cleanup, or waits for a detach
-   someone else began. [ended_only] leaves alone one that serves or may
-   serve again. *)
+(* Why something went wrong with an installation a caller opened holds host
+   facts (paths, worker errors) that are the operator's to read, and what a
+   caller is told travels to its model provider ([Lane_addon_unready.message]).
+   The reason goes to the server log; the caller reads that it happened. *)
+let operator_reads (e : entry) ~doing detail =
+  Log.Misc.error "Lane Add-on instance %s, an ego Space a caller opened: %s failed: %s"
+    e.instance_id doing detail
+let not_removed (e : entry) ~doing detail =
+  operator_reads e ~doing detail;
+  Printf.sprintf "ego installation %s was not removed; the operator reads why in the server log and can detach it"
+    e.instance_id
+
+(* Detaches an installation a caller opened and waits for its cleanup, or
+   waits for a detach someone else began. [ended_only] leaves alone one that
+   serves or may serve again. A failure is logged here; the error is what
+   any caller may read. *)
 let retire ~sw m (e : entry) ~ended_only =
-  let detach () = Result.map (fun (_ : Yojson.Safe.t) -> true) (detach_entry ~sw m e) in
+  let detach () = match detach_entry ~sw m e with
+    | Ok (_ : Yojson.Safe.t) -> Ok true
+    | Error detail -> Error (not_removed e ~doing:"recording its detach" detail) in
   let* detaching = Eio.Mutex.use_ro m.configuration_mutex (fun () -> match standing e with
     | Removed -> Ok false
     | Leaving -> Ok true
     | Ended _ -> detach ()
     | Serving _ | Coming_up | Recovering _ -> if ended_only then Ok false else detach ()) in
-  if detaching then await_settled e else Ok ()
+  if not detaching then Ok () else match await_settled e with
+    | Ok () -> Ok ()
+    | Error detail -> Error (not_removed e ~doing:"its cleanup" detail)
 
 (* Work on an installation a caller opened that outlives the call. It runs
    on the server's root switch, where an exception that escapes would end
-   the server, so a failure is logged. *)
+   the server, so one is logged. [retire] logs its own failure. *)
 let for_caller_opened ~sw (e : entry) ~doing work =
   Eio.Fiber.fork_daemon ~sw (fun () ->
     (match work () with
-     | Ok () -> ()
-     | Error detail ->
-         Log.Misc.error "Lane Add-on instance %s, an ego Space a caller opened: %s failed: %s"
-           e.instance_id doing detail
+     | Ok () | Error (_ : string) -> ()
      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
      | exception exn ->
          Log.Misc.error "Lane Add-on instance %s, an ego Space a caller opened: %s raised %s"
@@ -4077,6 +4091,14 @@ let retire_when_ended ~sw m (e : entry) =
   for_caller_opened ~sw e ~doing:"the detach after it ended" (fun () ->
     serving ();
     retire ~sw m e ~ended_only:true)
+
+(* What the lock decided for a name: an installation to wait for, or one a
+   caller opened that goes first. [was_live] says this call stopped an
+   installation that served or was about to: from then on a failure is no
+   longer one that changed nothing. *)
+type ego_space_step =
+  | Placed of entry * bool
+  | After of { old : entry; was_live : bool }
 
 let open_ego_space ~replacing ~config ~access ~name ~profile =
   let requested = { Browser_configuration.name; profile_id = profile } in
@@ -4098,7 +4120,7 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
   (* The mutex every Attach and Detach holds. Two callers that ask for one
      name at once are served one after the other: the second finds the
      installation the first attached and waits for the same start. *)
-  let started = Eio.Mutex.use_ro m.configuration_mutex (fun () ->
+  let step () = Eio.Mutex.use_ro m.configuration_mutex (fun () ->
     let egos = List.filter (fun (e : entry) -> is_ego e && match standing e with
       | Serving _ | Coming_up | Recovering _ | Ended _ | Leaving -> true
       | Removed -> false) (entries m) in
@@ -4137,25 +4159,32 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
                 ~max_exact_in_flight:source.max_exact_in_flight ~caller_opened:true in
             retire_when_ended ~sw m e;
             Ok e)
-            |> Result.map_error (fun detail -> Ego_space_not_started (Runtime_failed detail)) in
-          Ok (e, true) in
-    (* Opens the Space on a new installation once [old], which a caller
-       opened, is gone. From here this call has stopped something, so a
-       failure is no longer one that changed nothing. *)
-    let replace (old : entry) ~detach =
-      let stopped =
-        let* () = if detach then Result.map (fun (_ : Yojson.Safe.t) -> ()) (detach_entry ~sw m old) else Ok () in
-        await_settled old in
-      match stopped with
-      | Error detail -> Error (Ego_space_start_failed (Printf.sprintf
-          "the installation that served ego Space %S did not stop cleanly, so no new one was started: %s" name detail))
-      | Ok () ->
-          (match attach () with
-           | Ok _ as attached -> attached
-           | Error (Ego_space_not_started error) -> Error (Ego_space_start_failed (Printf.sprintf
-               "the installation that served ego Space %S was stopped, and a new one was not started: %s"
-               name (error_to_string error)))
-           | Error (Ego_space_start_failed _) as failed -> failed) in
+            |> Result.map_error (fun detail ->
+              Log.Misc.error "An ego Space a caller asked for was not attached with the package of instance %s: %s"
+                source.instance_id detail;
+              Ego_space_not_started (Runtime_failed
+                "the installation for the ego Space could not be attached; the operator reads why in the server log")) in
+          Ok (Placed (e, true)) in
+    (* [old], which a caller opened, goes before a new installation is
+       attached. Its detach begins under the lock; the cleanup is waited for
+       outside it, so no Attach or Detach waits behind this call's. A detach
+       that was not recorded has begun all the same, and the next call finds
+       it leaving. *)
+    let stop (old : entry) ~was_live = match detach_entry ~sw m old with
+      | Ok (_ : Yojson.Safe.t) -> Ok (After { old; was_live })
+      | Error detail ->
+          operator_reads old ~doing:"recording its detach" detail;
+          Error (Ego_space_start_failed (Printf.sprintf
+            "the detach of ego installation %s, which a caller opened, was not recorded, so no Space was opened; the operator reads why in the server log"
+            old.instance_id)) in
+    (* An installation a caller opened that ended is detached by its
+       watcher. One that is still here holds back every ego command of the
+       callers that read it, this Space's too, so it goes before a worker is
+       started. *)
+    let leftover = List.find_opt (fun (e : entry) -> e.caller_opened && can_read access e.visibility
+      && match standing e with
+         | Ended _ -> true
+         | Serving _ | Coming_up | Recovering _ | Leaving | Removed -> false) egos in
     (* An installation the operator attached is the operator's to replace:
        the configuration pass for a declaration, Detach for the rest. *)
     let operators (e : entry) reason = refused (Printf.sprintf
@@ -4164,34 +4193,59 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
     let named = List.filter_map (fun (e : entry) -> match ego_space_of e with
       | Some (Browser_configuration.Profiled_space declared) when String.equal declared.name name -> Some (e, declared)
       | Some (Browser_configuration.Profiled_space _ | Agent_space _ | Claim_operator_space _) | None -> None) egos in
-    match named with
-    | [] -> attach ()
-    | ((e : entry), _) :: _ when not (can_read access e.visibility) -> refused (Printf.sprintf
+    match leftover, named with
+    | Some old, _ -> stop old ~was_live:false
+    | None, [] -> attach ()
+    (* A second worker for the name would be a second controller of that
+       Space. That the name is taken is no more than ego's own Space list
+       says, which every caller may read (RFC-browser-ego-spaces 4.4). *)
+    | None, ((e : entry), _) :: _ when not (can_read access e.visibility) -> refused (Printf.sprintf
         "ego Space %S is served by an installation this caller cannot use; choose another name" name)
-    | (_, (declared : Browser_configuration.profiled)) :: _ when not (String.equal declared.profile_id profile) ->
+    | None, (_, (declared : Browser_configuration.profiled)) :: _ when not (String.equal declared.profile_id profile) ->
         refused (Printf.sprintf
           "ego Space %S is declared in Profile %S, and a Space stays in the Profile it was made in; open it with that Profile or choose another name"
           name declared.profile_id)
-    | (e, _) :: _ ->
+    | None, (e, _) :: _ ->
         (match standing e with
          (* The host found this installation serving no connection: its Space
             was finished or is gone, and its worker does not make it again by
             itself. *)
          | Serving _ when Option.equal String.equal replacing (Some e.instance_id) ->
-             if e.caller_opened then replace e ~detach:true
+             if e.caller_opened then stop e ~was_live:true
              else refused (Printf.sprintf
                "ego Space %S is declared by an installation the operator attached, and it lists no connection for it; take_over with lane=live asks its worker to open the Space again"
                name)
-         | Serving _ | Coming_up -> Ok (e, false)
+         | Serving _ | Coming_up -> Ok (Placed (e, false))
          (* Asking for the Space again is how a failed installation of it is
             replaced, as the configuration pass replaces a failed
             declaration. One that was about to recover is replaced too. *)
-         | Recovering reason | Ended reason ->
-             if e.caller_opened then replace e ~detach:true else operators e reason
+         | Recovering reason -> if e.caller_opened then stop e ~was_live:true else operators e reason
+         | Ended reason -> if e.caller_opened then stop e ~was_live:false else operators e reason
          | Leaving ->
-             if e.caller_opened then replace e ~detach:false else operators e Lane_addon_unready.Detaching
+             if e.caller_opened then Ok (After { old = e; was_live = false })
+             else operators e Lane_addon_unready.Detaching
          | Removed -> attach ())) in
-  match started with
+  (* The name is looked for again once an installation that went first is
+     gone. [stopped] says an earlier round stopped a live one. *)
+  let rec place ~stopped = match step () with
+    | Ok (Placed (e, attached)) -> Ok (e, attached)
+    | Ok (After { old; was_live }) ->
+        let stopped = stopped || was_live in
+        (match await_settled old with
+         | Ok () -> place ~stopped
+         | Error detail ->
+             let detail = Printf.sprintf
+               "%s, so no Space was opened. No ego command is served while it stays; asking again tries its removal again"
+               (not_removed old ~doing:"its cleanup" detail) in
+             if stopped then Error (Ego_space_start_failed detail)
+             else Error (Ego_space_not_started (Runtime_failed detail)))
+    | Error (Ego_space_not_started error as unchanged) ->
+        if stopped then Error (Ego_space_start_failed (Printf.sprintf
+          "the installation that served ego Space %S was stopped, and a new one was not started: %s"
+          name (error_to_string error)))
+        else Error unchanged
+    | Error (Ego_space_start_failed _ as failure) -> Error failure in
+  match place ~stopped:false with
   | Error error -> Error error
   | Ok ((e : entry), attached) ->
   let rec answer () = match standing e with
@@ -4203,7 +4257,8 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
     | Recovering _ | Ended _ | Leaving | Removed ->
         (* The watcher, or another caller's reading, may have begun the
            detach already. The failure is read before that detach is done. *)
-        let cause = Option.value (failure_cause e) ~default:"its installation was detached before it served" in
+        let cause = if has_failed e then "its installation failed"
+          else "its installation was detached before it served" in
         if not attached then
           Error (Ego_space_start_failed (Printf.sprintf "ego Space %S did not open: %s" name cause))
         else
@@ -4211,7 +4266,7 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
            call returns. *)
         let removal = match retire ~sw m e ~ended_only:false with
           | Ok () -> "The installation started for it was removed"
-          | Error detail -> "The installation started for it was not removed: " ^ detail in
+          | Error unremoved -> unremoved in
         Error (Ego_space_start_failed (Printf.sprintf
           "ego Space %S did not open in Profile %S: %s. %s. A worker that started says why in the server log under instance %s. ego does not open a Space whose name a Space the operator made holds, one that already lives in another Profile, or one in a Profile id it does not list"
           name profile cause removal e.instance_id)) in
@@ -4252,6 +4307,22 @@ let await_ego_installations_settled ~config =
                  | Ok () -> settle ~unretired
                  | Error (_ : string) -> settle ~unretired:(e.instance_id :: unretired)) in
           settle ~unretired:[])
+
+(* Whether another ego installation is told to serve this Space by its
+   number. The runtime does not know such a Space's name, and its worker
+   lists the Space only to callers that read that installation, so a caller
+   that opened the Space by name may not see its second controller. *)
+let ego_space_declared_by_number ~config ~except id = Eio_context.run_on_owner_domain (fun () ->
+  match Hashtbl.find_opt managers (store_directory config) with
+  | None -> false
+  | Some m -> List.exists (fun (e : entry) ->
+      is_ego e && not (String.equal e.instance_id except)
+      && (match standing e with
+          | Serving _ | Coming_up | Recovering _ | Ended _ | Leaving -> true
+          | Removed -> false)
+      && (match ego_space_of e with
+          | Some (Browser_configuration.Agent_space declared | Claim_operator_space declared) -> declared = id
+          | Some (Browser_configuration.Profiled_space _) | None -> false)) (entries m))
 
 let abandon_ego_space ~config (opened : opened_ego_space) =
   match Eio_context.get_root_switch_opt () with

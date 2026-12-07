@@ -271,8 +271,16 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
                   ^ "; BrowserTabs mode=connections lists the connection of the installation that keeps the Space")
              | None ->
                match Browser_addon_observation.check_ego_identity gathered.ego_identities client with
-               | Ok () -> Ok {client;already_open=not opened.attached}
-               | Error detail -> again (fun () -> dropped ~second_controller:false detail))
+               | Error detail -> again (fun () -> dropped ~second_controller:false detail)
+               | Ok () ->
+                 (* An installation this caller does not read lists its Space
+                    to others only, so it is not among the conflicts above. *)
+                 match client.space with
+                 | Some {Browser_lane.id;_}
+                   when R.ego_space_declared_by_number ~config ~except:opened.ego_service.instance_id id ->
+                     dropped ~second_controller:true (Printf.sprintf
+                       "ego Space %d is declared by its number by another installation, and a Space has one controller; open a Space of another name" id)
+                 | Some _|None -> Ok {client;already_open=not opened.attached})
         (* A Space that was finished, or that is gone from ego, leaves its
            installation serving no connection. The runtime replaces one a
            caller opened; asked once, so a new one that lists nothing either
@@ -287,7 +295,21 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
   match confirm () with
   | answer -> answer
   | exception exn -> (if opened.attached then R.discard_ego_space ~config opened); raise exn in
-  attempt ~replacing:None
+  (* Neither a worker's start nor another installation's has a time limit of
+     its own. The call is answered within the window a take_over is, the
+     control that has a worker open its Space; past it the wait is cancelled,
+     and the cancelled wait detaches what this call attached. *)
+  let window=Browser_lane.reply_timeout_sec
+    (Browser_lane.Page_act (Browser_lane.Action.Control Browser_lane.Action.Take_over)) in
+  match Eio_context.get_clock_opt () with
+  (* No scheduler runs, so no server does: the runtime refuses before it waits. *)
+  | None -> attempt ~replacing:None
+  | Some clock ->
+    match Eio.Time.with_timeout clock window (fun () -> Ok (attempt ~replacing:None)) with
+    | Ok answer -> answer
+    | Error `Timeout -> Error (Space_failed (Printf.sprintf
+        "ego Space %s did not open within %.0f seconds, the window a take_over is answered in. What this call attached, if anything, is being detached. An ego installation that has not answered its start holds the others back; BrowserTabs mode=connections lists it"
+        (quoted name) window))
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
   raw_result:Mcp_protocol.Mcp_types.tool_result}
 let goal_space t ~goal_id = Browser_goal_space.find t.config ~goal_id

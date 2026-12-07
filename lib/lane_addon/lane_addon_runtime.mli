@@ -331,10 +331,16 @@ type opened_ego_space = private { ego_service : browser_service; attached : bool
     Space was already there. *)
 
 type ego_space_error = Ego_space_not_started of error | Ego_space_start_failed of string
-(** [Ego_space_not_started] is a call that changed nothing: the request was
-    refused, or the runtime could not attach. [Ego_space_start_failed] is a
-    call that started or stopped an installation and has no serving one to
-    answer; ego may have made the Space before its worker failed. *)
+(** [Ego_space_not_started] is a call that changed nothing a caller could
+    use: the request was refused, or the runtime could not attach.
+    [Ego_space_start_failed] is a call that started an installation, or
+    stopped one that served or was about to, and has no serving one to
+    answer; ego may have made the Space before its worker failed.
+
+    The text is what any caller may read. Why an installation failed, was
+    not attached or was not removed holds host facts (paths, worker errors)
+    that are the operator's ({!Lane_addon_unready.message}); it goes to the
+    server log under the instance the text names. *)
 
 val open_ego_space : replacing:string option -> config:Workspace.config -> access:Lane_addon_sources.access ->
   name:string -> profile:string -> (opened_ego_space, ego_space_error) result
@@ -358,7 +364,8 @@ val open_ego_space : replacing:string option -> config:Workspace.config -> acces
     One name is one installation. Calls are served one at a time under the
     lock every Attach and Detach holds, so a second call for a name finds the
     first one's installation and waits for the same start. The lock is released
-    before that wait.
+    before that wait, and before the wait for an installation that is being
+    replaced to be cleaned up; the name is then looked for again.
     - An installation that declares the name in the same Profile and serves or
       comes up is returned with [attached = false].
     - One that declares it in another Profile is refused: a Space stays in the
@@ -368,6 +375,8 @@ val open_ego_space : replacing:string option -> config:Workspace.config -> acces
       how a caller replaces its failed installation, as the configuration
       pass replaces a failed declaration; one whose worker lives and that
       was about to recover is replaced all the same.
+    - One this caller does not read is refused. That the name is taken is
+      what ego's own Space list says to every caller.
     - [replacing] names an installation the host found serving no connection:
       its Space was finished or is gone. If it still declares the name it is
       replaced when a caller opened it, and refused when the operator
@@ -380,8 +389,17 @@ val open_ego_space : replacing:string option -> config:Workspace.config -> acces
     failure a command reports while the worker lives, an outcome it could
     not learn, is not an end: the observation that follows it leaves it
     behind, or fails and ends the installation. A worker that never answers
-    its start is waited for until the caller is cancelled. Nothing is stored beyond the installation itself:
-    after a server restart the Space is opened again by its name. *)
+    its start is waited for until the caller is cancelled; the host bounds
+    that wait ([Browser_addon_host.open_space]).
+
+    An installation opened here that ended and is still attached, under any
+    name, is detached before a worker is started: while it stays the host
+    refuses every ego command of the callers that read it. When its cleanup
+    cannot be confirmed the call answers that and starts nothing; each later
+    call tries the removal again, and the operator can detach it.
+
+    Nothing is stored beyond the installation itself: after a server restart
+    the Space is opened again by its name. *)
 
 val await_ego_installations_settled : config:Workspace.config -> unit
 (** Returns once no ego installation is coming up or being detached. Until
@@ -389,6 +407,12 @@ val await_ego_installations_settled : config:Workspace.config -> unit
     Space. An installation a caller opened that ended is detached here when
     its own watcher has not done so yet. An installation that is failed and
     stays is not waited for. The caller's cancellation reaches the wait. *)
+
+val ego_space_declared_by_number : config:Workspace.config -> except:string -> int -> bool
+(** Whether an ego installation other than [except] is told to serve the
+    Space of this number ([agent_space_id], [operator_space_id]), in its
+    binding or by [runtime.toml]. Every installation is looked at, whoever
+    reads it. *)
 
 val abandon_ego_space : config:Workspace.config -> opened_ego_space -> (bool, error) result
 (** Detaches the installation when a caller opened it, waits for its cleanup

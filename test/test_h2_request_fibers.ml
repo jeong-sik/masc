@@ -1313,11 +1313,12 @@ let log_stream_query : Server_logs_query.t =
 
 (* The stream's loop runs in [outside], a switch that outlives the HTTP/2
    stream, as the router's switch does. A frame is its entries' messages.
-   The workspace of these streams is never replaced. *)
-let log_stream_handler ~clock ~outside ~stream_end _ h2_reqd =
+   The workspace of these streams is never replaced: [current] answers
+   true, and a test may count the loop's questions with it. *)
+let log_stream_handler ~clock ~outside ~current ~stream_end _ h2_reqd =
   Log_stream.serve ~sw:(Eio.Promise.await outside) ~clock
     ~instance:log_stream_module
-    ~current:(fun () -> true)
+    ~current
     ~replaced:Eio.Fiber.await_cancel
     ~encode:(fun (frame : Log_stream.frame) ->
       Printf.sprintf "data: %s\n\n"
@@ -1345,12 +1346,15 @@ let collect reader into =
   read ()
 
 (* The clock a log stream's response is given: the mock clock, counting the
-   sleeps started on it. The response's keepalive starts a sleep each time it
-   goes back to wait, so a test moves the time once [sleeps] grew. *)
+   sleeps started on it and keeping the time the last one waits for. The
+   response's keepalive starts a sleep each time it goes back to wait, so a
+   test moves the time once [sleeps] grew or [waits_until] names the time it
+   expects. *)
 module Loop_clock = struct
   type t =
     { clock : Eio_mock.Clock.t
     ; mutable sleeps : int
+    ; mutable waits_until : float option
     }
 
   type time = float
@@ -1359,27 +1363,41 @@ module Loop_clock = struct
 
   let sleep_until t time =
     t.sleeps <- t.sleeps + 1;
+    t.waits_until <- Some time;
     Eio.Time.sleep_until t.clock time
 end
 
 let loop_clock_of clock =
-  let loop = { Loop_clock.clock; sleeps = 0 } in
+  let loop = { Loop_clock.clock; sleeps = 0; waits_until = None } in
   let resource : float Eio.Time.clock_ty Eio.Resource.t =
     Eio.Resource.T (loop, Eio.Time.Pi.clock (module Loop_clock)) in
   loop, resource
 
 let left_out () = Log.emit Log.Warn ~module_name:"h2-request-fibers-left-out" "left out"
 
-(* A log stream on [loop_clock] whose client holds the first frame and whose
-   keepalive is at its wait. [run] gets the count of keepalives received.
-   Once it returns the client goes. The response ends the loop and the
-   keepalive: the connection's end ends the stream, and no keepalive has to
-   come due for that, so [sw] can end with the clock where it is. *)
+(* A log stream on [loop_clock] whose client holds the first frame, whose
+   send of that frame has ended, and whose keepalive is at its wait.
+   [run] gets the count of keepalives received. Once it returns the client
+   goes. The response ends the loop and the keepalive: the connection's end
+   ends the stream, and no keepalive has to come due for that, so [sw] can
+   end with the clock where it is.
+
+   The keepalive counts its interval from the end of a send as well as
+   from its start, and a send ends when its fiber is back from the flush,
+   which can be after the client already holds the bytes. A time moved
+   before that end would put the first keepalive off. So the ring gets an
+   entry the query leaves out, and the time stays until the loop asks
+   [current] again. The loop asks before each read of the ring and before
+   each send, and the frame the client holds was sent after both. The
+   next question comes from the read that the entry woke, which starts
+   only after the send returned. *)
 let with_waiting_log_stream ~clock ~loop ~loop_clock run =
   let outside, set_outside = Eio.Promise.create () in
+  let asked = ref 0 in
+  let current () = incr asked; true in
   with_log_capture @@ fun _ ->
   with_connection ~streams:(registry ~clock ()) ~resources:(stalled_ledger ()) Request_fibers
-    (log_stream_handler ~clock:loop_clock ~outside)
+    (log_stream_handler ~clock:loop_clock ~outside ~current)
     (fun ~env:_ ~client ~client_flow:_ ~release:_ ~close_client ~server ->
     Eio.Switch.run @@ fun sw ->
     Eio.Promise.resolve set_outside sw;
@@ -1390,6 +1408,9 @@ let with_waiting_log_stream ~clock ~loop ~loop_clock run =
     let keepalives () = frames_in (Buffer.contents received) Server_sse_response.keepalive_frame in
     ping_until client (fun () -> Buffer.length received > 0 && loop.Loop_clock.sleeps > 0);
     check int "the first frame is no keepalive" 0 (keepalives ());
+    let asked_before = !asked in
+    left_out ();
+    ping_until client (fun () -> !asked > asked_before);
     run ~client ~keepalives;
     close_client ();
     Eio.Promise.await_exn server)
@@ -1418,9 +1439,14 @@ let test_log_stream_pings_past_entries_its_query_leaves_out () =
       left_out_at (start +. third);
       left_out_at (start +. (2.0 *. third));
       check int "no keepalive before a ping interval went by" (interval - 1) (keepalives ());
-      let slept = loop.Loop_clock.sleeps in
       left_out_at (start +. ping_interval_s);
-      ping_until client (fun () -> keepalives () >= interval && loop.Loop_clock.sleeps > slept);
+      (* The keepalive waits for the next interval only once its own send
+         ended, at this time. The client can hold the keepalive before
+         that, and moving the time then would put the next one off. *)
+      let next_keepalive_at = start +. (2.0 *. ping_interval_s) in
+      ping_until client (fun () ->
+        keepalives () >= interval
+        && Option.equal Float.equal loop.Loop_clock.waits_until (Some next_keepalive_at));
       check int "one keepalive each ping interval" interval (keepalives ())
     done)
 
@@ -1437,7 +1463,8 @@ let test_unread_log_stream_is_reset_at_the_bound () =
   with_log_capture @@ fun logged ->
   with_connection ~streams ~resources ~client_window:(Int32.of_int stalled_window)
     Request_fibers
-    (log_stream_handler ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t) ~outside)
+    (log_stream_handler ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t) ~outside
+      ~current:(fun () -> true))
     (fun ~env:_ ~client ~client_flow:_ ~release:_ ~close_client:_ ~server:_ ->
     Eio.Switch.run @@ fun sw ->
     Eio.Promise.resolve set_outside sw;
@@ -1475,7 +1502,7 @@ let test_reset_log_stream_ends_its_loop () =
   let outside, set_outside = Eio.Promise.create () in
   with_log_capture @@ fun _ ->
   with_connection ~streams ~resources:(stalled_ledger ()) Request_fibers
-    (log_stream_handler ~clock:loop_clock ~outside)
+    (log_stream_handler ~clock:loop_clock ~outside ~current:(fun () -> true))
     (fun ~env:_ ~client ~client_flow ~release:_ ~close_client:_ ~server:_ ->
     Eio.Switch.run (fun sw ->
       Eio.Promise.resolve set_outside sw;

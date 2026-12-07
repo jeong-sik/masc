@@ -270,3 +270,18 @@ let agent_key_of_token_or_name ?token ?agent_name () =
 let start_global_cleanup_loop ~sw ~clock =
   start_cleanup_loop ~sw ~clock ~label:"ip" (Eio.Lazy.force global);
   start_cleanup_loop ~sw ~clock ~label:"agent" (Eio.Lazy.force agent_global)
+
+(** {1 Testing} *)
+
+module For_testing = struct
+  type stored_bucket = { tokens : float; last_update : float }
+
+  let stored_bucket limiter ~key =
+    with_lock limiter (fun () ->
+      match StringMap.find_opt key !(limiter.buckets) with
+      | Some (b : bucket) -> Some { tokens = b.tokens; last_update = b.last_update }
+      | None -> None)
+
+  let stored_agent_global_bucket ~key =
+    stored_bucket (Eio.Lazy.force agent_global) ~key
+end

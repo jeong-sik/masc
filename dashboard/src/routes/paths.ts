@@ -37,8 +37,6 @@ export const ROUTE = {
   accountAllowlist: '/account/allowlist',
 } as const
 
-export type StaticRoutePath = (typeof ROUTE)[keyof typeof ROUTE]
-
 /** The tabs of one Keeper's page, in the order the page shows them. */
 export const KEEPER_ENTITY_TABS = [
   'chat',

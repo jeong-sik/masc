@@ -57,10 +57,6 @@ export type PublishedArtifact = typeof PublishedArtifactSchema.Type
 export type ArtifactDocument = typeof DocumentSchema.Type
 export type ArtifactList = typeof ListSchema.Type
 export type ArtifactPublication = typeof ArtifactPublicationSchema.Type
-export function latestArtifactRevision(doc: ArtifactDocument): typeof ArtifactRevisionSchema.Type | undefined {
-  return doc.revisions.reduce<typeof ArtifactRevisionSchema.Type | undefined>(
-    (latest, revision) => !latest || revision.revision > latest.revision ? revision : latest, undefined)
-}
 export type ArtifactDraft = {
   title: string; summary: string; format: 'markdown' | 'html'; content: string;
   task_id?: string | null; goal_id?: string | null;
@@ -99,11 +95,6 @@ export function artifactWorkspaceBody(workspace: ArtifactWorkspace) {
 export function artifactWorkspaceQuery(workspace: ArtifactWorkspace): URLSearchParams {
   return new URLSearchParams({ expected_base_path: workspace.basePath, expected_masc_root: workspace.mascRoot })
 }
-export function requireArtifactWorkspaceRead(headers: Headers): void {
-  if (headers.get('x-masc-workspace-read') !== 'matched-v1') {
-    throw new Error('작업 공간 확인 응답이 없어 원본을 사용할 수 없습니다.')
-  }
-}
 
 // A member-session request returns a Result. A refused one throws the
 // transport's error unchanged, as the unbound request path does.
@@ -127,16 +118,6 @@ export async function publishArtifact(request: ArtifactPublicationRequest, works
     throw new Error('저장 응답의 문서 또는 버전이 요청과 다릅니다. 적용 여부를 확인해 주세요.')
   }
   return result
-}
-
-export async function readPublishedDraft(publication: ArtifactPublication, sent: ArtifactDraft, workspace: ArtifactWorkspace): Promise<ArtifactDocument> {
-  const doc = await fetchWorkspacePublishedArtifact(publication.artifact.id, String(publication.artifact.revision), workspace)
-  if (doc.content !== sent.content || doc.artifact.title !== sent.title
-    || doc.artifact.summary !== sent.summary || doc.artifact.format !== sent.format
-    || doc.artifact.body._blob.sha256 !== publication.artifact.body._blob.sha256) {
-    throw new Error('저장된 문서가 보낸 내용과 다릅니다. 원고를 보관하고 적용 여부를 확인해 주세요.')
-  }
-  return doc
 }
 
 export async function setPublishedArtifactShared(operation: ArtifactShareOperation, workspace: ArtifactWorkspace): Promise<ArtifactShareResult> {

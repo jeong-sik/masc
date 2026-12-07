@@ -17,7 +17,6 @@ const managedUnverifiedTokenRevision = signal<number | null>(null)
 const managedAuthRevision = signal(0)
 let managedRefusalObservation = 0
 export const managedDashboardRefusal: ReadonlySignal<number | null> = managedRefusalTokenRevision
-export const managedDashboardUnverified: ReadonlySignal<number | null> = managedUnverifiedTokenRevision
 export const managedDashboardAuthRevision: ReadonlySignal<number> = managedAuthRevision
 
 export function currentManagedRefusalObservation(): number { return managedRefusalObservation }

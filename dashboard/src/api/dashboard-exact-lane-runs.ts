@@ -21,9 +21,6 @@ export type ExactLane = typeof EXACT_LANE_IDS[number]
 // keeps no run records, so it is absent and no run link opens for it.
 export const LANE_RUN_IDENTITIES = [...EXACT_LANE_IDS, 'verifier_exact'] as const
 export type LaneRunIdentity = typeof LANE_RUN_IDENTITIES[number]
-export function isLaneRunIdentity(value: unknown): value is LaneRunIdentity {
-  return LANE_RUN_IDENTITIES.some(lane => lane === value)
-}
 
 export type ExactLaneRunStatus =
   | 'running'

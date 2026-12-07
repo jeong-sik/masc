@@ -75,10 +75,6 @@ export interface V2Envelope<T> {
   readonly data: T
 }
 
-export type OkDataEnvelope<T> =
-  | { readonly ok: true; readonly data: T }
-  | { readonly ok: false; readonly error: string; readonly code?: string }
-
 const UNSAFE_METHODS: ReadonlySet<HttpMethod> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 interface EtagCacheEntry {

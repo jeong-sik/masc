@@ -75,7 +75,6 @@ export const CHAT_MEASURE_PREFS: readonly ChatMeasurePref[] = ['standard', 'wide
 export const REDUCE_MOTION_PREFS: readonly ReduceMotionPref[] = ['system', 'on', 'off'] as const
 export const UI_FONT_PREFS: readonly UiFontPref[] = ['system', 'mono', 'serif'] as const
 export const CODE_FONT_PREFS: readonly CodeFontPref[] = ['mono', 'sans'] as const
-export const LANGUAGE_PREFS: readonly LanguagePref[] = ['ko', 'en'] as const
 
 export const DENSITY_SCALE_MAP: Readonly<Record<DensityPref, number>> = {
   compact: 0.82,

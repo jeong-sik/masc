@@ -130,7 +130,7 @@
 |-----------------------|-----------------------------------------------|------|
 | `--bg-0` / `--bg-1` / `--bg-2` / `--bg-4` | `surface_0` / `surface_1` / `surface_2` / `selection_bg` | 4단계 표면 고도 |
 | `--line-1` / `--line-2` / `--focus` | `border_subtle` / `border_inactive` / `border_focused` | 3단계 구조 경계 및 포커스 |
-| `--fg-1` (bold) / `--fg-1` / `--fg-2` / `--fg-3` | `Tier_anchor` (`text_bright`) / `Tier_primary` / `Tier_structure` / `Tier_whisper` (`text_muted` + italic) | 4단계 타이포그래피 위계 (SGR dim 금지) |
+| `--fg-1` (bold) / `--fg-1` / `--fg-2` / `--fg-3` | `Typography.anchor` (`text_bright` + bold) / `Typography.primary` (`text_primary`) / `Typography.structure` (`text_secondary`) / `Typography.whisper` (`text_muted` + italic) | 4단계 타이포그래피 위계 (SGR dim 금지) |
 | `--ok` / `--info` / `--warn` / `--err` / `--brass-1` / `--idle` | `Status_ok` / `Status_active` / `Status_attention` / `Status_critical` / `Status_ai` / `Status_historical` | 6종 시맨틱 상태 (모든 표면 대비 ≥ 4.5:1) |
 
 ---
@@ -186,7 +186,7 @@
 | `overflow-tabs` | `<OverflowTabs>` (`components/primitives/overflow-tabs.ts`, `.ap-otabs`) | `chrome.ml` `‹`/`›` 오버플로 탭 윈도우 | 수평 스크롤 그림자, 좌우 스텝 버튼, dirty dot, 선택적 닫기, `tablist` 키보드 내비게이션 |
 | `segmented-control` | `<SegmentedControl>` (`components/primitives/segmented-control.ts`, `.ap-seg`) | `Form.draw` 2–3개 짧은 enum 인라인 세그먼트 | `role="radiogroup"` + roving tabindex, 44px 모바일 터치 타깃 |
 | `inline-validation` | `.ap-field-error`, `.ap-field-hint`, `[aria-invalid="true"]` + `--focus-ring-err` | `Form.validate_field` 실시간 행 오류 + 헤더 오류 카운트(`✕ N`) | 제출 전 실시간 인라인 피드백, 스크린리더 `role="alert"` |
-| `empty-state` / `error-state` | `<EmptyState>`, `<LoadingState>`, `<ErrorState>`, `<ErrorRecoverable>`, `<ErrorFatal>` (`common/feedback-state.ts`) | `Render_util.draw_empty_state`, `Render_util.draw_error_state`, `Table` `?empty_label` | OKLCH 시맨틱 토큰 + 복구 액션 슬롯 |
+| `empty-state` / `error-state` | `<EmptyState>`, `<LoadingState>`, `<ErrorState>`, `<ErrorRecoverable>`, `<ErrorFatal>` (`common/feedback-state.ts`) | `Ops_common.draw_observed_empty`, `Table` `?empty_label` | OKLCH 시맨틱 토큰 + 복구 액션 슬롯 |
 | `slash-command-menu` | `<SlashCommandMenu>` (`components/primitives/slash-command-menu.ts`, `.ap-slash-menu`) | `Composer.draw_popup` (`/`·`@` 팝업) | `createCommandSearcher` 하이라이트, 카테고리 그룹, `ArrowUp/Down/Enter/Tab/Esc` |
 | `reduced-motion` | `@media (prefers-reduced-motion: reduce)` + `:root[data-reduce-motion="on"]` | `tui.reduce_motion` | 모든 전환·애니메이션 즉시 비활성화 |
 

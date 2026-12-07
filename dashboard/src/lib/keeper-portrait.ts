@@ -72,6 +72,3 @@ export function readKeeperPortrait(value: unknown): KeeperPortraitReading {
     ? Object.freeze({ state: 'ready', equipment: Object.freeze({ ...value.equipment }) })
     : Object.freeze({ state: 'unavailable', reason: value.reason })
 }
-export function keeperEquipmentKey(equipment: KeeperEquipment): string {
-  return JSON.stringify(PORTRAIT_SLOTS.map(slot => equipment[slot]))
-}

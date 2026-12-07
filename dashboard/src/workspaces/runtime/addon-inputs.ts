@@ -13,7 +13,7 @@
 import { apiMutate } from '../../core'
 import { err, ok, type Result } from '../../lib/result'
 import { expectRequiredStringField, expectWireRecord, isJsonRecord } from '../../lib/wire-decode'
-import { decodeInput, modulesOf, type Rack, type RackInput, type RackSourceKind } from './addon-rack'
+import { decodeInput, decodeRecord, modulesOf, RECORD_KINDS, type Rack, type RackInput, type RackRecord, type RackRecordKind, type RackSourceKind } from './addon-rack'
 
 export const DECLARATION_EDIT_PATH = '/api/v1/lane-addons/declaration/edit'
 
@@ -74,6 +74,56 @@ export function fileEntryOf(fileBinding: unknown, sourceId: string): string | nu
   const sources = sourcesOf('the file\'s', fileBinding)
   if (!sources.ok) return null
   const held = sources.value.find((raw) => isJsonRecord(raw) && raw.source_id === sourceId)
+  return held === undefined ? null : entryOf(held)
+}
+
+export interface RecordRow {
+  readonly standing: InputStanding
+  readonly record: RackRecord
+  /** The whole entry as it was read. A change names it so concurrent edits under the same id are refused. */
+  readonly entry: string
+}
+
+function recordsOf(what: string, binding: unknown): Result<readonly unknown[], string> {
+  if (!isJsonRecord(binding)) return err(`${what} binding is not an object`)
+  // Mirrors `Lane_addon_records.grants_of_binding`: absent `records` key is no grant.
+  if (binding.records === undefined) return ok([])
+  return Array.isArray(binding.records) ? ok(binding.records) : err(`${what} binding.records is not a list`)
+}
+
+/**
+ * The file's record grants in file order, then any grants only the worker still holds.
+ * An omitted `binding.records` key is read as an empty list.
+ */
+export function recordRowsOf(fileBinding: unknown, workerBinding: unknown): Result<readonly RecordRow[], string> {
+  const fileRecords = recordsOf('the file\'s', fileBinding)
+  if (!fileRecords.ok) return fileRecords
+  const workerRecords = workerBinding === null ? ok<readonly unknown[]>([]) : recordsOf('the worker\'s', workerBinding)
+  if (!workerRecords.ok) return workerRecords
+  const inFile = new Set(fileRecords.value.map(entryOf))
+  const inWorker = new Set(workerRecords.value.map(entryOf))
+  const rows: RecordRow[] = []
+  for (const raw of fileRecords.value) {
+    const record = decodeRecord(raw)
+    if (!record.ok) return record
+    const entry = entryOf(raw)
+    rows.push({ standing: inWorker.has(entry) ? 'applied' : 'file_only', record: record.value, entry })
+  }
+  for (const raw of workerRecords.value) {
+    const entry = entryOf(raw)
+    if (inFile.has(entry)) continue
+    const record = decodeRecord(raw)
+    if (!record.ok) return record
+    rows.push({ standing: 'worker_only', record: record.value, entry })
+  }
+  return ok(rows)
+}
+
+/** The whole record grant entry the file holds under this source id; null when absent or unreadable. */
+export function fileRecordEntryOf(fileBinding: unknown, sourceId: string): string | null {
+  const records = recordsOf('the file\'s', fileBinding)
+  if (!records.ok) return null
+  const held = records.value.find((raw) => isJsonRecord(raw) && raw.source_id === sourceId)
   return held === undefined ? null : entryOf(held)
 }
 
@@ -223,6 +273,97 @@ export function sourceSpecFromEntry(entry: string): SourceSpec | null {
   }
 }
 
+/** Mirrors `Board_core_classify.visibility_of_string`. */
+export const BOARD_VISIBILITIES = ['public', 'unlisted', 'internal', 'direct'] as const
+export type BoardVisibility = (typeof BOARD_VISIBILITIES)[number]
+export { RECORD_KINDS }
+
+const RECORD_KIND_DEFAULT_BASE: Readonly<Record<RackRecordKind, string>> = {
+  board: 'board',
+  repository: 'repo',
+  wiki: 'wiki',
+  github_pulls: 'pulls',
+}
+
+/** A source id for a new `[[binding.records]]` grant that no grant of the file has. */
+export function suggestedRecordIdForKind(kind: RackRecordKind, taken: readonly string[]): string {
+  return uniqueSourceId(RECORD_KIND_DEFAULT_BASE[kind], taken)
+}
+
+/** Mirrors `Lane_addon_records.valid_path`: relative to repository root, no `.` or `..` segments. */
+export function isValidRecordPath(path: string): boolean {
+  if (path === '' || path.startsWith('/')) return false
+  return path.split('/').filter((segment) => segment !== '').every((segment) => segment !== '.' && segment !== '..')
+}
+
+/** Parse newline- or comma-separated repository paths into a non-empty unique relative path list. */
+export function parseRecordPaths(raw: string): Result<readonly string[], string> {
+  const paths = raw.split(/[\r\n,]+/).map((part) => part.trim()).filter((part) => part !== '')
+  if (paths.length === 0) return err('저장소 경로를 하나 이상 적어 주세요.')
+  if (new Set(paths).size !== paths.length) return err('같은 경로를 두 번 적을 수 없어요.')
+  const invalid = paths.find((path) => !isValidRecordPath(path))
+  if (invalid !== undefined) return err(`저장소 안의 상대 경로만 적을 수 있어요: ${invalid}`)
+  return ok(paths)
+}
+
+/** Editable `[[binding.records]]` grant fields matching `Lane_addon_records.grant_of_json`. */
+export type RecordSpec =
+  | { readonly kind: 'board'; readonly visibilities: readonly BoardVisibility[] }
+  | { readonly kind: 'repository'; readonly repositoryId: string; readonly paths: readonly string[] }
+  | { readonly kind: 'wiki' }
+  | { readonly kind: 'github_pulls'; readonly repositoryId: string }
+
+function hasOnlyKeys(record: Readonly<Record<string, unknown>>, allowed: readonly string[]): boolean {
+  return Object.keys(record).every((key) => allowed.includes(key))
+}
+
+function isTrimmedNonBlank(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '' && value.trim() === value
+}
+
+/** Decode editable fields from a canonical `RecordRow.entry` JSON string; null when unreadable or non-standard. */
+export function recordSpecFromEntry(entry: string): RecordSpec | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(entry)
+  } catch {
+    return null
+  }
+  if (!isJsonRecord(raw) || typeof raw.kind !== 'string') return null
+  switch (raw.kind) {
+    case 'board': {
+      if (!hasOnlyKeys(raw, ['source_id', 'kind', 'visibilities'])) return null
+      if (!Array.isArray(raw.visibilities) || raw.visibilities.length === 0) return null
+      const visibilities: BoardVisibility[] = []
+      for (const item of raw.visibilities) {
+        if (typeof item !== 'string' || !(BOARD_VISIBILITIES as readonly string[]).includes(item)) return null
+        visibilities.push(item as BoardVisibility)
+      }
+      if (new Set(visibilities).size !== visibilities.length) return null
+      return { kind: 'board', visibilities }
+    }
+    case 'repository': {
+      if (!hasOnlyKeys(raw, ['source_id', 'kind', 'repository_id', 'paths'])) return null
+      if (!isTrimmedNonBlank(raw.repository_id)) return null
+      if (!Array.isArray(raw.paths) || raw.paths.length === 0) return null
+      const paths: string[] = []
+      for (const item of raw.paths) {
+        if (typeof item !== 'string' || !isValidRecordPath(item)) return null
+        paths.push(item)
+      }
+      if (new Set(paths).size !== paths.length) return null
+      return { kind: 'repository', repositoryId: raw.repository_id, paths }
+    }
+    case 'wiki':
+      return hasOnlyKeys(raw, ['source_id', 'kind']) ? { kind: 'wiki' } : null
+    case 'github_pulls':
+      if (!hasOnlyKeys(raw, ['source_id', 'kind', 'repository_id'])) return null
+      return isTrimmedNonBlank(raw.repository_id) ? { kind: 'github_pulls', repositoryId: raw.repository_id } : null
+    default:
+      return null
+  }
+}
+
 export type InputChange =
   /** A new `lane_output` input; the server refuses an id the file holds. */
   | { readonly kind: 'add_source'; readonly sourceId: string; readonly to: InputCandidate }
@@ -235,6 +376,31 @@ export type InputChange =
   | { readonly kind: 'replace_source'; readonly sourceId: string; readonly to: InputCandidate; readonly shown: string }
   | { readonly kind: 'replace_source'; readonly sourceId: string; readonly source: SourceSpec; readonly shown: string }
   | { readonly kind: 'remove_source'; readonly sourceId: string; readonly shown: string }
+  /** A new `[[binding.records]]` grant; keyed by `source_id`. */
+  | { readonly kind: 'add_record'; readonly sourceId: string; readonly record: RecordSpec }
+  | { readonly kind: 'replace_record'; readonly sourceId: string; readonly record: RecordSpec; readonly shown: string }
+  | { readonly kind: 'remove_record'; readonly sourceId: string; readonly shown: string }
+
+export const isRecordChange = (change: InputChange): boolean =>
+  change.kind === 'add_record' || change.kind === 'replace_record' || change.kind === 'remove_record'
+
+export const isLaneOutputChange = (change: InputChange): boolean =>
+  (change.kind === 'add_source' || change.kind === 'replace_source')
+  && ('to' in change || change.source.kind === 'lane_output')
+
+/** Wire fields of a `[[binding.records]]` entry, as `Lane_addon_records` and `Lane_addon_binding_edit` read them. */
+function recordFields(spec: RecordSpec): Record<string, string | string[]> {
+  switch (spec.kind) {
+    case 'board':
+      return { kind: 'board', visibilities: [...spec.visibilities] }
+    case 'repository':
+      return { kind: 'repository', repository_id: spec.repositoryId, paths: [...spec.paths] }
+    case 'wiki':
+      return { kind: 'wiki' }
+    case 'github_pulls':
+      return { kind: 'github_pulls', repository_id: spec.repositoryId }
+  }
+}
 
 /** Wire fields of a `[[binding.sources]]` entry, as `Lane_addon_sources` and `Lane_addon_binding_edit` read them. */
 function sourceFields(spec: SourceSpec): Record<string, string | number> {
@@ -269,8 +435,11 @@ function sourceFields(spec: SourceSpec): Record<string, string | number> {
 }
 
 export function changeBody(change: InputChange): Record<string, unknown> {
-  if (change.kind === 'remove_source') {
+  if (change.kind === 'remove_source' || change.kind === 'remove_record') {
     return { kind: change.kind, source_id: change.sourceId }
+  }
+  if (change.kind === 'add_record' || change.kind === 'replace_record') {
+    return { kind: change.kind, source_id: change.sourceId, fields: recordFields(change.record) }
   }
   const spec: SourceSpec = 'to' in change ? { kind: 'lane_output', to: change.to } : change.source
   return { kind: change.kind, source_id: change.sourceId, fields: sourceFields(spec) }

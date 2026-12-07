@@ -27,8 +27,18 @@ import {
   type DeclarationDocument,
   type DeclarationReceipt,
 } from './addon-declaration'
-import { fileEntryOf, inputRowsOf, requestEditedText, type InputCandidate, type InputChange } from './addon-inputs'
-import { AddonInputsSection } from './addon-inputs-section'
+import {
+  fileEntryOf,
+  fileRecordEntryOf,
+  inputRowsOf,
+  isLaneOutputChange,
+  isRecordChange,
+  recordRowsOf,
+  requestEditedText,
+  type InputCandidate,
+  type InputChange,
+} from './addon-inputs'
+import { AddonInputsSection, AddonRecordsSection } from './addon-inputs-section'
 import type { RunMove } from './addon-rack'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
@@ -226,9 +236,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했어요(${next.error}). 아래 글에서 직접 고쳐 주세요.` })
   })
 
-  // What the file says of its inputs, once this card has read the file. The worker's own inputs come from the rack.
+  // What the file says of its inputs and record grants, once this card has read the file. The worker's come from the rack.
   const fileBinding = seen === null ? null : seen.document.binding
   const inputRows = seen === null ? null : fileBinding === null ? null : inputRowsOf(fileBinding, props.inputs.workerBinding)
+  const recordRows = seen === null || fileBinding === null ? null : recordRowsOf(fileBinding, props.inputs.workerBinding)
   const fileRunId = seen === null ? null : seen.document.runId
   const inputCandidates = fileRunId === null ? [] : props.inputs.candidatesOf(fileRunId)
   const inputsLocked = busy ? '요청을 처리하는 중이에요.' : dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : null
@@ -254,15 +265,22 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       const document = await fetchDocument()
       if (document === null) return
       follow(document)
+      const recordChange = isRecordChange(change)
+      const subject = recordChange ? '기록 권한' : '입력'
       if (document.binding === null) {
-        setNotice({ tone: 'err', text: '서버가 지금 파일을 읽지 못해서 입력을 고치지 않았어요. 「열기」로 글을 고쳐 주세요.' })
+        setNotice({ tone: 'err', text: `서버가 지금 파일을 읽지 못해서 ${subject}을 고치지 않았어요. 「열기」로 글을 고쳐 주세요.` })
         return
       }
-      const entryMoved = change.kind !== 'add_source' && fileEntryOf(document.binding, change.sourceId) !== change.shown
-      // An output is offered for the run the file named. In another run the wire would join nothing.
-      const runMoved = change.kind !== 'remove_source' && document.runId !== shownRun
+      const entryMoved = (change.kind === 'replace_source' || change.kind === 'remove_source')
+        ? fileEntryOf(document.binding, change.sourceId) !== change.shown
+        : (change.kind === 'replace_record' || change.kind === 'remove_record')
+          ? fileRecordEntryOf(document.binding, change.sourceId) !== change.shown
+          : false
+      // An output wire is offered for the run the file named. In another run it would join nothing.
+      // Record grants and non-lane_output sources are not scoped to the run's live output candidates.
+      const runMoved = isLaneOutputChange(change) && document.runId !== shownRun
       if (entryMoved || runMoved) {
-        setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 입력 ${change.sourceId} 를 고치지 않았어요. 바뀐 내용을 확인하고 다시 눌러 주세요.` })
+        setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 ${subject} ${change.sourceId} 를 고치지 않았어요. 바뀐 내용을 확인하고 다시 눌러 주세요.` })
         return
       }
       const edited = await requestEditedText(document.sourceText, change)
@@ -270,10 +288,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         if (edited.error.stale) return
         if (edited.error.uneditableForm) {
           show(document)
-          setNotice({ tone: 'err', text: `이 선언의 입력은 여기서 대신 고치지 못해요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+          setNotice({ tone: 'err', text: `이 선언의 ${subject}은 여기서 대신 고치지 못해요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
           return
         }
-        setNotice({ tone: 'err', text: `입력을 고치지 못했어요: ${edited.error.message}` })
+        setNotice({ tone: 'err', text: `${subject}을 고치지 못했어요: ${edited.error.message}` })
         return
       }
       saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았어요.')
@@ -345,6 +363,9 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       `}
       ${seen !== null && html`
         <${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} locked=${inputsLocked} onChange=${changeInput} />
+      `}
+      ${recordRows !== null && html`
+        <${AddonRecordsSection} rows=${recordRows} locked=${inputsLocked} onChange=${changeInput} />
       `}
       ${open && read !== null && html`
         <textarea className="rack-declaration-text mono" aria-label="선언 TOML" spellCheck=${false} rows=${rows} readOnly=${busy}

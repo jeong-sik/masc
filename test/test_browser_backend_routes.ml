@@ -397,9 +397,12 @@ let a_lost_reply_does_not_end_the_installation () =
              (failure.effect_disposition=Tool_result.Effect_outcome_unknown)
        | Error (Tool_result.Completed _|Deferred _)|Ok _ ->
            fail "a command whose reply the worker lost must fail");
-      eventually "the installation serves again" (fun () -> Result.is_ok (issue_on ~config mine));
+      (* Asked for while it is failed and owes its observation, the name is
+         waited for and answered by the installation that was there. Read as
+         ended here, a caller-opened installation would be replaced. *)
+      check bool "its Space, asked for meanwhile, is answered as already open" true (opened ()).already_open;
       check (list string) "it is the installation that was there" before (installations ~config);
-      check bool "and its Space is answered as already open" true (opened ()).already_open)
+      eventually "the installation serves again" (fun () -> Result.is_ok (issue_on ~config mine)))
 
 (* A caller cancelled while its worker comes up would leave an installation
    nobody waits for, and a worker that never answers its start would stand as

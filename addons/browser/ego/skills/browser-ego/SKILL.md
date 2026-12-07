@@ -105,7 +105,8 @@ already open answers that connection with `alreadyOpen`. Names are shared
 between Keepers, so that Space may be one another Keeper opened: put your own
 Keeper name in the name of a Space only you use, and when a Space you were
 answered as `alreadyOpen` is not yours, close only the tabs you opened and do
-not finish it. A Space stays in the
+not finish it. A name served by an installation you cannot use is refused;
+choose another name. A Space stays in the
 Profile it was made in and shares that Profile's sign-ins, so another Profile
 id does not open it. A name an operator-made Space holds does not open, and
 neither does the name of a Space another installation serves by its number:

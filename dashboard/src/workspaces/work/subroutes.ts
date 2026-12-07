@@ -1,6 +1,6 @@
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { WorkspaceViewProps } from '../types'
-import { startGoalsTabReads, type GoalsTabProps } from './goals-tab-reads'
+import { preloadGoalsTabReads, type GoalsTabProps } from './goals-tab-reads'
 import type { TasksTabProps } from './tasks-tab'
 
 export type WorkSubroute = 'goals' | 'tasks' | 'inbox' | 'candle'
@@ -24,6 +24,6 @@ export function preloadWorkSubroute(subroute: string): Promise<void> {
   const tab = normalizeWorkSubroute(subroute)
   // The Goals tab's reads start with its code, so neither waits for the
   // other. A session that may not read the member workspace starts no read.
-  if (tab === 'goals') void startGoalsTabReads('route')
+  if (tab === 'goals') preloadGoalsTabReads()
   return workTabs[tab].preload()
 }

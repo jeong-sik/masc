@@ -13,6 +13,7 @@ import { observerConnected } from '../../core/observer'
 import { currentRoute } from '../../routes/router'
 import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import { READ_LATE_AFTER_MS, useStayedTrue } from '../../core/late-read'
 import { WorkspaceLoading } from '../workspace-loading'
 import { startGoalsTabReads, useGoalsTabReads, type UnansweredRead } from './goals-tab-reads'
 import { useWorkTaskSources } from './task-sources'
@@ -52,11 +53,33 @@ function GoalsUnreadable(props: { readonly read: UnansweredRead }) {
   `
 }
 
+/**
+ * The tab has no answer yet. A first read that stays out is offered again:
+ * it has no time limit of its own.
+ */
+function GoalsReading(props: { readonly firstRead: 'not_started' | 'out' }) {
+  const late = useStayedTrue(props.firstRead === 'out', READ_LATE_AFTER_MS)
+  return html`
+    <${WorkspaceLoading} />
+    ${late ? html`
+      <div className="wk-detail-pad">
+        <${RefreshButton} onRefresh=${() => startGoalsTabReads('manual')} />
+      </div>
+    ` : null}
+  `
+}
+
 export function GoalsTab(props: WorkspaceViewProps) {
   const opening = useGoalsTabReads()
   switch (opening.kind) {
     case 'reading':
-      return html`<${WorkspaceLoading} />`
+      return html`<${GoalsReading} firstRead=${opening.firstRead} />`
+    case 'not_permitted':
+      return html`
+        <div className="wk-detail-pad">
+          <div className="wk-notice wk-notice--err" role="alert">이 계정은 목표 목록을 읽을 수 없습니다.</div>
+        </div>
+      `
     case 'unreadable':
       return html`<${GoalsUnreadable} read=${opening.read} />`
     // The query reference reads the Relay store it was prepared on, so the

@@ -1,6 +1,6 @@
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -29,7 +29,7 @@ import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import {
   observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream, subscribeObserverFrames,
 } from '../../core/observer'
-import { getRelayEnvironment } from '../../core/relay-environment'
+import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { shellToasts } from '../../shell/shell-state'
@@ -147,6 +147,8 @@ describe('workspaces/work', () => {
     resetObserverStateForTests()
     resetPortraitCacheForTests()
     resourceCache.clearAll()
+    // The Goals tab reads the Relay store, so no test starts on another's.
+    resetRelayEnvironmentForTest()
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(480)
@@ -589,6 +591,17 @@ describe('workspaces/work', () => {
       render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     }
 
+    // The button's text changes while a read is out; its label attribute does not.
+    function rereadButton(): HTMLButtonElement | null {
+      return container.querySelector<HTMLButtonElement>('button.refresh-btn[data-label="새로고침"]')
+    }
+
+    function pressReread() {
+      const again = rereadButton()
+      if (again === null) throw new Error('there is no reread button')
+      again.click()
+    }
+
     it('starts both reads on the event that opens the tab, and mounting reads nothing more', async () => {
       // What a pointer or focus on the tab's link, and the route, call.
       await preloadWorkSubroute('goals')
@@ -609,9 +622,7 @@ describe('workspaces/work', () => {
       expect(container.querySelector('.wk-goal-row')).toBeNull()
 
       goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
-      const again = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('새로고침'))
-      expect(again).toBeDefined()
-      again!.click()
+      pressReread()
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
       expect(container.querySelector('[role="alert"]')).toBeNull()
     })
@@ -621,12 +632,95 @@ describe('workspaces/work', () => {
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
 
       goalsReply = () => jsonResponse({ errors: [{ message: 'Goal store offline' }] })
-      const again = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('새로고침'))
-      again!.click()
+      pressReread()
       await vi.waitFor(() => {
         expect(container.textContent).toContain('목표 목록 조회 불가 · 마지막 조회 표시 중 · Goal store offline')
       })
       expect(container.textContent).toContain('Read once')
+    })
+
+    it('keeps the tab, its list and what was typed while a reread follows one that failed', async () => {
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      const search = container.querySelector<HTMLInputElement>('input[aria-label="목표 검색"]')
+      if (search === null) throw new Error('the Goals tab has no search box')
+      fireEvent.input(search, { target: { value: 'Read' } })
+
+      goalsReply = () => jsonResponse({ errors: [{ message: 'Goal store offline' }] })
+      pressReread()
+      await vi.waitFor(() => expect(container.textContent).toContain('마지막 조회 표시 중 · Goal store offline'))
+
+      let answer!: (response: Response) => void
+      const held = new Promise<Response>((resolve) => { answer = resolve })
+      goalsReply = () => held as unknown as Response
+      pressReread()
+      await vi.waitFor(() => expect(reads.goals).toBe(3))
+      await flushUi()
+      // The read is out: the tab is still up with its list and the search text.
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="목표 검색"]')?.value).toBe('Read')
+      expect(container.querySelector('.wk-goal-row')).not.toBeNull()
+      expect(container.textContent).not.toContain('워크스페이스 불러오는 중')
+
+      answer(gqlGoals([gqlGoal({ id: 'g', title: 'Read again' })]))
+      await vi.waitFor(() => expect(container.textContent).toContain('Read again'))
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="목표 검색"]')?.value).toBe('Read')
+    })
+
+    it('offers the first read again when it stays out', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const held = new Promise<Response>(() => {})
+      goalsReply = () => held as unknown as Response
+      openTab()
+      await vi.waitFor(() => expect(reads.goals).toBe(1))
+      expect(rereadButton()).toBeNull()
+
+      await vi.advanceTimersByTimeAsync(READ_LATE_AFTER_MS)
+      await vi.waitFor(() => expect(rereadButton()).not.toBeNull())
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
+      pressReread()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      expect(reads.goals).toBe(2)
+    })
+
+    it('reads again when another answer leaves the store without the fields this tab reads', async () => {
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' }), gqlGoal({ id: 'late', title: 'Came later' })])
+      // What a query that selects fewer Goal fields writes for a Goal this tab has not read.
+      commitLocalUpdate(getRelayEnvironment(), (store) => {
+        const list = store.getRoot().getLinkedRecord('goals')
+        if (list === null || list === undefined) throw new Error('the Goal list is not in the Relay store')
+        const partial = store.create(btoa('Goal:late'), 'Goal')
+        partial.setValue(btoa('Goal:late'), 'id')
+        partial.setValue('Came later', 'title')
+        list.setLinkedRecords([...(list.getLinkedRecords('goals') ?? []), partial], 'goals')
+      })
+      await vi.waitFor(() => expect(container.querySelectorAll('.wk-goal-row')).toHaveLength(2))
+      expect(reads.goals).toBe(2)
+      expect(container.textContent).toContain('Came later')
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+    })
+
+    it('reads nothing when a pointer crosses the link of the open tab', async () => {
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      const opened = Date.now()
+      // Past the time an answer is taken as current.
+      vi.spyOn(Date, 'now').mockReturnValue(opened + 60_000)
+      await preloadWorkSubroute('goals')
+      await flushUi()
+      expect(reads).toEqual({ goals: 1, verification: 1 })
+      expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'value', stale: false })
+    })
+
+    it('starts no read for a session that may not read the member workspace', async () => {
+      authSession.value = { kind: 'probing' }
+      await preloadWorkSubroute('goals')
+      openTab()
+      await flushUi()
+      expect(reads).toEqual({ goals: 0, verification: 0 })
+      expect(container.textContent).toContain('워크스페이스 불러오는 중')
     })
 
     it('shows a Goal as the Relay store holds it, without a read of its own', async () => {
@@ -965,9 +1059,10 @@ describe('workspaces/work', () => {
       { container },
     )
     await flushUi()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('이 계정은 목표 목록을 읽을 수 없습니다.')
     expect(container.querySelector('[aria-label="목표 단계 전환"]')).toBeNull()
     expect(container.textContent).not.toContain('+ 새 목표')
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
+    expect(fetchedUrls).toEqual([])
   })
 
   it.each(['admin', 'worker'] as const)(

@@ -23,8 +23,8 @@ import {
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { WorkMaterials } from './work-materials'
 import { copyToClipboard } from '../../components/common/copyable-code'
-import { usePreloadedQuery } from 'react-relay'
-import { graphql, readInlineData } from 'relay-runtime'
+import { usePreloadedQuery, useRelayEnvironment } from 'react-relay'
+import { graphql, readInlineData, type OperationAvailability } from 'relay-runtime'
 import { err, ok, type Result } from '../../lib/result'
 import type { GoalsTabCoreGoal_goal$key } from '../../__generated__/GoalsTabCoreGoal_goal.graphql'
 import type { GoalsTabWorkGoal_goal$key } from '../../__generated__/GoalsTabWorkGoal_goal.graphql'
@@ -86,6 +86,8 @@ import { ROUTE, entityPath } from '../../routes/paths'
 import {
   goalListKey,
   goalTopics,
+  goalsTabOperation,
+  refreshGoalList,
   refreshVerificationList,
   startGoalsTabReads,
   verificationListKey,
@@ -476,10 +478,29 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
 }
 
 /**
- * The Goal list as this tab shows it. `recorded` says whether the answer in
- * the Relay store is current; `answer` is that answer.
+ * What the Relay store holds for this tab's query. Another query that reads
+ * the same list with fewer fields can leave Goals in it without the fields
+ * this tab reads; the store then no longer answers this query.
  */
-function observeGoalList(recorded: Observed<GoalsQueryAnswer>, answer: GoalsAnswer): Observed<GoalListRead> {
+type StoredGoalList =
+  | { readonly kind: 'incomplete' }
+  | { readonly kind: 'read'; readonly read: Result<GoalListRead, ApiError> }
+
+function storedGoalList(availability: OperationAvailability, answer: GoalsAnswer): StoredGoalList {
+  switch (availability.status) {
+    case 'missing':
+      return { kind: 'incomplete' }
+    case 'available':
+    case 'stale':
+      return { kind: 'read', read: goalListFromAnswer(answer) }
+  }
+}
+
+/**
+ * The Goal list as this tab shows it. `recorded` says whether the answer in
+ * the Relay store is current; `stored` is that answer.
+ */
+function observeGoalList(recorded: Observed<GoalsQueryAnswer>, stored: StoredGoalList): Observed<GoalListRead> {
   switch (recorded.kind) {
     case 'loading':
       return observedLoading()
@@ -489,10 +510,16 @@ function observeGoalList(recorded: Observed<GoalsQueryAnswer>, answer: GoalsAnsw
       return observedUnreported(recorded.reason)
     case 'failed':
       return observedFailed(recorded.error)
-    case 'value': {
-      const read = goalListFromAnswer(answer)
-      return read.ok ? observedValue(read.value, recorded.updatedAt, recorded.stale) : observedFailed(read.error)
-    }
+    case 'value':
+      switch (stored.kind) {
+        // The store is being answered again. Until then no list is current.
+        case 'incomplete':
+          return observedLoading()
+        case 'read':
+          return stored.read.ok
+            ? observedValue(stored.read.value, recorded.updatedAt, recorded.stale)
+            : observedFailed(stored.read.error)
+      }
   }
 }
 
@@ -586,13 +613,26 @@ export function GoalsTab(props: GoalsTabProps) {
   const canReadVerificationList = canReadMember && !sharedReadOnly
   // The answer is read from the Relay store and follows it. `resourceCache`
   // holds only whether that answer is current.
+  const relayEnvironment = useRelayEnvironment()
   const goalsAnswer = usePreloadedQuery<GoalsTabGoalsQuery>(goalsTabGoalsQuery, props.queryRef).goals
   const goalsRecorded = resourceCache.observe<GoalsQueryAnswer>(goalListKey).value
-  const goalObservation = useMemo(() => observeGoalList(goalsRecorded, goalsAnswer), [goalsRecorded, goalsAnswer])
+  const goalsStored = useMemo(
+    () => storedGoalList(relayEnvironment.check(goalsTabOperation), goalsAnswer),
+    [relayEnvironment, goalsAnswer],
+  )
+  const goalObservation = useMemo(() => observeGoalList(goalsRecorded, goalsStored), [goalsRecorded, goalsStored])
+  const goalsStoredKind = goalsStored.kind
+  useEffect(() => {
+    // The store stopped answering this query. Ask the server again.
+    if (goalsStoredKind === 'incomplete' && isEpochCurrent(epoch)) void refreshGoalList('manual')
+  }, [goalsStoredKind, epoch])
   const verificationObservation = resourceCache.observe<VerificationListRead>(verificationListKey).value
   const goalsLate = useLateRead(goalObservation)
   const verificationsLate = useLateRead(verificationObservation)
-  const goalRead = useLastRead(goalObservation)
+  const lastGoalRead = useLastRead(goalObservation)
+  // The store's answer is shown whatever the record says of it: a reread that
+  // failed, or one that is out, leaves the earlier answer in the store.
+  const goalRead = goalsStored.kind === 'read' && goalsStored.read.ok ? goalsStored.read.value : lastGoalRead
   const verificationRead = useLastRead(verificationObservation)
   const goals = goalRead?.goals ?? emptyRows
   const verificationRows = verificationRead?.rows ?? emptyRows

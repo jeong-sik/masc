@@ -15,7 +15,7 @@
 
 import { useLayoutEffect } from 'react'
 import { loadQuery, type PreloadedQuery } from 'react-relay'
-import type { Environment } from 'relay-runtime'
+import { createOperationDescriptor, getRequest, type Environment } from 'relay-runtime'
 import { signal } from '@preact/signals-react'
 import goalsTabGoalsQueryNode, {
   type GoalsTabGoalsQuery,
@@ -23,6 +23,7 @@ import goalsTabGoalsQueryNode, {
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import {
   authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
+  sessionEpoch, type AuthSession,
 } from '../../core/auth'
 import {
   extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync,
@@ -48,6 +49,9 @@ const verificationTopics: readonly string[] = ['verification', 'verification_req
 const READ_TTL_MS = 10_000
 
 export type GoalsTabQueryRef = PreloadedQuery<GoalsTabGoalsQuery>
+
+/** The tab's query as the Relay store is asked about it. */
+export const goalsTabOperation = createOperationDescriptor(getRequest(goalsTabGoalsQueryNode), {})
 
 /** What `resourceCache` keeps for the Goal list: which Relay store its answer was written to. */
 export interface GoalsQueryAnswer {
@@ -79,11 +83,28 @@ const goalsQueryPreparation = signal<GoalsQueryPreparation>({ kind: 'unprepared'
 /** A read that did not answer, as `resourceCache` records it. */
 export type UnansweredRead = Extract<Observed<GoalsQueryAnswer>, { readonly kind: 'failed' | 'absent' | 'unreported' }>
 
-/** What the tab can show when it is open. */
+/**
+ * What the tab can show when it is open.
+ * - `reading`: no answer yet. `firstRead` says whether a read is out, so that
+ *   one that does not answer can be asked for again.
+ * - `not_permitted`: the signed-in session may not read the member workspace.
+ * - `unreadable`: the first read did not answer.
+ * - `readable`: the store holds an answer, current or not.
+ */
 export type GoalsTabOpening =
-  | { readonly kind: 'reading' }
+  | { readonly kind: 'reading'; readonly firstRead: 'not_started' | 'out' }
+  | { readonly kind: 'not_permitted' }
   | { readonly kind: 'unreadable'; readonly read: UnansweredRead }
   | { readonly kind: 'readable'; readonly environment: Environment; readonly queryRef: GoalsTabQueryRef }
+
+// A reference belongs to one session epoch's Relay store. Once the epoch has
+// moved on nothing reads that store again, so the reference lets it go.
+sessionEpoch.subscribe(() => {
+  const current = goalsQueryPreparation.peek()
+  if (current.kind === 'unprepared' || current.environment === getRelayEnvironment()) return
+  current.queryRef.dispose()
+  goalsQueryPreparation.value = { kind: 'unprepared' }
+})
 
 function prepareGoalsQuery(): PreparedGoalsQuery {
   const environment = getRelayEnvironment()
@@ -165,6 +186,18 @@ export function startGoalsTabReads(reason: FetchReason): Promise<unknown> {
   return Promise.all([refreshGoalList(reason), refreshVerificationList(reason)])
 }
 
+let openGoalsTabs = 0
+
+/**
+ * The reads of the event that opens the tab. An open tab keeps its own reads
+ * current, and a reread marks its answer stale while it is out: a pointer
+ * crossing the link of the open tab starts none.
+ */
+export function preloadGoalsTabReads(): void {
+  if (openGoalsTabs > 0) return
+  void startGoalsTabReads('route')
+}
+
 function coalescedRead(key: string, epoch: number, refresh: (reason: FetchReason) => Promise<unknown>) {
   let active = true
   let queued = false
@@ -212,7 +245,7 @@ function openingBeforeAnswer(recorded: Observed<GoalsQueryAnswer>): GoalsTabOpen
   switch (recorded.kind) {
     case 'loading':
     case 'value':
-      return { kind: 'reading' }
+      return { kind: 'reading', firstRead: 'out' }
     case 'failed':
     case 'absent':
     case 'unreported':
@@ -220,33 +253,27 @@ function openingBeforeAnswer(recorded: Observed<GoalsQueryAnswer>): GoalsTabOpen
   }
 }
 
-/**
- * The store holds an answer. A reread that did not answer leaves it there:
- * the tab shows it and says the reread failed.
- */
-function openingAfterAnswer(
-  answered: Extract<GoalsQueryPreparation, { readonly kind: 'answered' }>,
+function goalsTabOpening(
+  session: AuthSession,
+  environment: Environment,
+  preparation: GoalsQueryPreparation,
   recorded: Observed<GoalsQueryAnswer>,
 ): GoalsTabOpening {
-  switch (recorded.kind) {
-    case 'loading':
-      return { kind: 'reading' }
-    case 'value':
-    case 'failed':
-    case 'absent':
-    case 'unreported':
-      return { kind: 'readable', environment: answered.environment, queryRef: answered.queryRef }
+  if (!canAccessMemberWorkspace(session)) {
+    return session.kind === 'signed_in' ? { kind: 'not_permitted' } : { kind: 'reading', firstRead: 'not_started' }
   }
-}
-
-function goalsTabOpening(preparation: GoalsQueryPreparation, recorded: Observed<GoalsQueryAnswer>): GoalsTabOpening {
   switch (preparation.kind) {
     case 'unprepared':
-      return { kind: 'reading' }
+      return { kind: 'reading', firstRead: 'not_started' }
     case 'awaiting_answer':
-      return openingBeforeAnswer(recorded)
     case 'answered':
-      return openingAfterAnswer(preparation, recorded)
+      // A reference prepared on an earlier epoch's store is not read.
+      if (preparation.environment !== environment) return { kind: 'reading', firstRead: 'not_started' }
+      // Once the store holds an answer the tab stays up whatever a later read
+      // does: it shows that answer and says what became of the reread.
+      return preparation.kind === 'answered'
+        ? { kind: 'readable', environment: preparation.environment, queryRef: preparation.queryRef }
+        : openingBeforeAnswer(recorded)
   }
 }
 
@@ -257,12 +284,14 @@ function goalsTabOpening(preparation: GoalsQueryPreparation, recorded: Observed<
  */
 export function useGoalsTabReads(): GoalsTabOpening {
   const epoch = currentSessionEpoch()
-  const canReadMember = canAccessMemberWorkspace(authSession.value)
+  const session = authSession.value
+  const canReadMember = canAccessMemberWorkspace(session)
   const preparation = goalsQueryPreparation.value
   const recorded = resourceCache.observe<GoalsQueryAnswer>(goalListKey).value
 
   useLayoutEffect(() => {
     if (!canReadMember) return undefined
+    openGoalsTabs += 1
     const goalUpdates = coalescedRead(goalListKey, epoch, refreshGoalList)
     const verificationUpdates = coalescedRead(verificationListKey, epoch, refreshVerificationList)
     const refreshBoth = () => {
@@ -288,6 +317,7 @@ export function useGoalsTabReads(): GoalsTabOpening {
     // the opening event already started is joined or, within its TTL, kept.
     if (isEpochCurrent(epoch)) void startGoalsTabReads('mount')
     return () => {
+      openGoalsTabs -= 1
       unsubscribe()
       unsubscribeReconnect()
       unsubscribeResync()
@@ -296,5 +326,5 @@ export function useGoalsTabReads(): GoalsTabOpening {
     }
   }, [epoch, canReadMember])
 
-  return goalsTabOpening(preparation, recorded)
+  return goalsTabOpening(session, getRelayEnvironment(), preparation, recorded)
 }

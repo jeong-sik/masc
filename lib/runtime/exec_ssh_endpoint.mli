@@ -7,11 +7,6 @@
     task 6) resolves a keeper TOML [remote_endpoint] name against it and an
     unknown name is a config-load error. *)
 
-val known_capabilities : string list
-(** Capability strings the registry recognizes (Phase 2 reservations).
-    Unknown values are warned about and ignored at parse time, per the
-    spec table. *)
-
 val default_identity_file : name:string -> string
 (** [.masc/ssh/<name>.key] — relative to the workspace base path.
     [Runtime_toml] is base-agnostic, so the default is stored in this
@@ -63,9 +58,6 @@ type t =
         {!default_max_concurrent_sessions}. *)
   ; env_allowlist : string list
     (** Request env names allowed to cross the wire. Default [[]]. *)
-  ; capabilities : string list
-    (** Reserved Phase 2 markers ({!known_capabilities}); unknown values are
-        warned about and ignored at parse time. Default [[]]. *)
   ; private_home : bool
     (** The operator's declaration that this account is the keeper's alone:
         nothing of another keeper reads or writes there. Required before a

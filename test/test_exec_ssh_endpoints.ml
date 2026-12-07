@@ -1,7 +1,7 @@
 (* Phase 1 task 2: the [exec.ssh.endpoints.<name>] registry in runtime config
    parses into typed Exec_ssh_endpoint records, applies the spec defaults
    (port 22, connect_timeout_sec 10, max_concurrent_sessions 8,
-   env_allowlist [], capabilities [], and name-derived base-relative
+   env_allowlist [], and name-derived base-relative
    identity_file / known_hosts_file paths), and fails closed on unknown keys,
    missing required keys, and invalid endpoint names — an endpoint that did not
    parse cleanly must never reach dispatch half-populated. *)
@@ -61,8 +61,6 @@ let test_parse_minimal_endpoint () =
       endpoint.Exec_ssh_endpoint.max_concurrent_sessions;
     check (list string) "env_allowlist default" []
       endpoint.Exec_ssh_endpoint.env_allowlist;
-    check (list string) "capabilities default" []
-      endpoint.Exec_ssh_endpoint.capabilities;
     check (list string) "allowed_paths default" []
       endpoint.Exec_ssh_endpoint.allowed_paths;
     check bool "unknown name absent" true
@@ -77,7 +75,6 @@ known_hosts_file = "/keys/dev.known_hosts"
 connect_timeout_sec = 3
 max_concurrent_sessions = 2
 env_allowlist = ["PATH", "HOME"]
-capabilities = ["kvm"]
 |}
   in
   match parse_cfg (endpoint_toml "dev" extra) with
@@ -94,9 +91,7 @@ capabilities = ["kvm"]
     check int "max_concurrent_sessions" 2
       endpoint.Exec_ssh_endpoint.max_concurrent_sessions;
     check (list string) "env_allowlist" [ "PATH"; "HOME" ]
-      endpoint.Exec_ssh_endpoint.env_allowlist;
-    check (list string) "capabilities" [ "kvm" ]
-      endpoint.Exec_ssh_endpoint.capabilities
+      endpoint.Exec_ssh_endpoint.env_allowlist
 
 (* --- R00 encoder roundtrip (task-888) ----------------------------------
 
@@ -135,7 +130,6 @@ let test_roundtrip_full_fields () =
       ; connect_timeout_sec = 3
       ; max_concurrent_sessions = 2
       ; env_allowlist = [ "PATH"; "HOME" ]
-      ; capabilities = [ "kvm" ]
       ; private_home = true
       ; allowed_paths = [ "/app"; "/srv/data" ]
       }
@@ -160,7 +154,6 @@ let test_roundtrip_defaults () =
       ; connect_timeout_sec = default_connect_timeout_sec
       ; max_concurrent_sessions = default_max_concurrent_sessions
       ; env_allowlist = []
-      ; capabilities = []
       ; private_home = false
       ; allowed_paths = []
       }
@@ -187,7 +180,6 @@ let test_roundtrip_no_stray_name_field () =
       ; connect_timeout_sec = default_connect_timeout_sec
       ; max_concurrent_sessions = default_max_concurrent_sessions
       ; env_allowlist = []
-      ; capabilities = []
       ; private_home = false
       ; allowed_paths = []
       }
@@ -195,15 +187,6 @@ let test_roundtrip_no_stray_name_field () =
   let text = Exec_ssh_endpoint.to_toml endpoint in
   check bool "no name body field" false (contains "name = " text);
   check bool "header names the endpoint" true (contains "endpoints.dev]" text)
-
-let test_unknown_capability_warn_and_ignore () =
-  let extra = "capabilities = [\"kvm\", \"time-travel\"]" in
-  match parse_cfg (endpoint_toml "dev" extra) with
-  | Error errors -> fail (render_errors errors)
-  | Ok cfg ->
-    let endpoint = endpoint_exn cfg "dev" in
-    check (list string) "unknown capability dropped" [ "kvm" ]
-      endpoint.Exec_ssh_endpoint.capabilities
 
 (* [note] is the operator's words for whoever picks an endpoint. It is read
    as written and kept beside the endpoint, so the declaration that
@@ -314,14 +297,6 @@ let test_port_bounds () =
   in
   reject "port = 0" "positive integer";
   reject "port = 70000" "65535"
-
-let test_capabilities_non_string_rejected () =
-  let extra = "capabilities = [1]" in
-  match parse_cfg (endpoint_toml "dev" extra) with
-  | Ok _ -> fail "non-string capability must be rejected"
-  | Error errors ->
-    check bool "names the key" true
-      (contains "capabilities" (render_errors errors))
 
 let test_padded_host_rejected () =
   let toml =
@@ -466,11 +441,5 @@ let () =
             test_relative_remote_root_rejected
         ; test_case "port bounds" `Quick test_port_bounds
         ; test_case "allowed_paths parse" `Quick test_allowed_paths_parse
-        ] )
-    ; ( "capabilities"
-      , [ test_case "unknown warn-and-ignore" `Quick
-            test_unknown_capability_warn_and_ignore
-        ; test_case "non-string rejected" `Quick
-            test_capabilities_non_string_rejected
         ] )
     ]

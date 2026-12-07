@@ -138,9 +138,3 @@ val runs_in_disposable_guest : sandbox_profile -> bool
     profile's wire string. Adding a [sandbox_profile] constructor fails the
     build here until the new profile's answer is decided. *)
 
-val backend_unimplemented_message : sandbox_profile -> string
-(** The refusal a caller must surface when the declared profile has no
-    runtime in this build. One sentence, shared by every dispatch surface,
-    so an operator greps one string regardless of which entrypoint refused
-    (typed Shell IR target, docker shell entrypoints, factory consumers). *)
-

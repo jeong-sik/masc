@@ -14,7 +14,6 @@ let exec_ssh_endpoint_keys =
   ; "connect_timeout_sec"
   ; "max_concurrent_sessions"
   ; "env_allowlist"
-  ; "capabilities"
   ; "private_home"
   ; "allowed_paths"
   ; "note"
@@ -158,10 +157,9 @@ let exec_ssh_allowed_paths_field ~(path : string) (tbl : Otoml.t)
     the shim's path mapping is defined against it. [port] must be in
     1..65535; every other key carries the spec default. The two file defaults
     resolve here, where the endpoint name is in scope, to base-relative paths
-    with the name substituted (see {!Exec_ssh_endpoint}). Unknown
-    [capabilities] values warn-and-ignore per the spec table — they are
-    Phase 2 reservations, not Phase 1 knobs. Each [allowed_paths] entry must
-    be absolute and normalized and not [/]; any other entry fails the load. *)
+    with the name substituted (see {!Exec_ssh_endpoint}). Each [allowed_paths]
+    entry must be absolute and normalized and not [/]; any other entry fails
+    the load. *)
 let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
   : (Exec_ssh_endpoint.t, parse_error list) result
   =
@@ -218,7 +216,6 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
          (Otoml.get_array Otoml.get_string))
   in
   let env_allowlist_result = string_array_field "env_allowlist" in
-  let capabilities_result = string_array_field "capabilities" in
   (* The operator's declaration that the account home is the
      keeper's alone. Absent is [false], so a shared account keeps the judge
      for every write until someone says otherwise in this file. *)
@@ -261,7 +258,6 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
     @ errs connect_timeout_sec_result
     @ errs max_concurrent_sessions_result
     @ errs env_allowlist_result
-    @ errs capabilities_result
     @ errs private_home_result
     @ errs allowed_paths_result
     @ errs allowed_paths_cover_result
@@ -280,7 +276,6 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
        , connect_timeout_sec_result
        , max_concurrent_sessions_result
        , env_allowlist_result
-       , capabilities_result
        , private_home_result
        , allowed_paths_result
        , allowed_paths_cover_result )
@@ -295,23 +290,9 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
        , Ok connect_timeout_sec
        , Ok max_concurrent_sessions
        , Ok env_allowlist
-       , Ok declared_capabilities
        , Ok private_home
        , Ok allowed_paths
        , Ok () ) ->
-       let capabilities =
-         List.filter
-           (fun capability ->
-              if List.mem capability Exec_ssh_endpoint.known_capabilities
-              then true
-              else (
-                Log.Runtime.warn
-                  "runtime_toml: %s.capabilities — unknown capability %S, ignoring"
-                  path
-                  capability;
-                false))
-           declared_capabilities
-       in
        Ok
          { Exec_ssh_endpoint.name
          ; host
@@ -335,14 +316,12 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
                ~default:Exec_ssh_endpoint.default_max_concurrent_sessions
                max_concurrent_sessions
          ; env_allowlist
-         ; capabilities
          ; private_home
          ; allowed_paths
          }
      (* [field_errors] is non-empty exactly when some field result is [Error],
         so this arm always carries at least one error. *)
      | ( (Ok _ | Error _)
-       , (Ok _ | Error _)
        , (Ok _ | Error _)
        , (Ok _ | Error _)
        , (Ok _ | Error _)

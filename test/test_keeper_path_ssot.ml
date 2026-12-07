@@ -28,7 +28,6 @@
 module Workspace = Masc.Workspace
 module Keeper_types = Keeper_types
 module Keeper_sandbox = Masc.Keeper_sandbox
-module Keeper_sandbox_docker = Masc.Keeper_sandbox_docker
 
 let temp_dir () =
   let path = Filename.temp_file "masc-path-ssot-" "" in

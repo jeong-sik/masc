@@ -9,6 +9,10 @@
     Retention is enforced opportunistically on persist via generated-media age and
     directory-size caps. *)
 
+(** Directory name under [<masc_dir>/] holding legacy read-compatible generated
+    media files served by [GET /api/v1/media/<token>]. *)
+val media_subdir : string
+
 type persist_error =
   | Unsupported_source_type of Agent_core.Types.media_source_kind
   | Invalid_base64 of string

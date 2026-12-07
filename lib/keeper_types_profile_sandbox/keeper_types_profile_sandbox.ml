@@ -242,13 +242,6 @@ let runs_in_disposable_guest profile =
   Laws.runs_in_disposable_guest (profile_to_laws profile)
 ;;
 
-let backend_unimplemented_message profile =
-  Printf.sprintf
-    "sandbox_profile=%s has no runtime in this build; the call is refused \
-     rather than dispatched to another backend"
-    (sandbox_profile_to_string profile)
-;;
-
 type tree_location =
   | Shared_mount
   | Endpoint_owned

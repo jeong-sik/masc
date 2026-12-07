@@ -7,11 +7,6 @@
     task 6) resolves a keeper TOML [remote_endpoint] name against it and an
     unknown name is a config-load error. *)
 
-(** Capability strings the registry recognizes (Phase 2 reservations).
-    Unknown values are warned about and ignored at parse time, per the
-    spec table. *)
-let known_capabilities = [ "kvm"; "firecracker" ]
-
 (* The two file defaults are resolved at parse time (where the endpoint name
    is in scope) as paths RELATIVE to the workspace base path, with the name
    substituted. [Runtime_toml] is deliberately base-agnostic — credential
@@ -86,9 +81,6 @@ type t =
         {!default_max_concurrent_sessions}. *)
   ; env_allowlist : string list
     (** Request env names allowed to cross the wire. Default [[]]. *)
-  ; capabilities : string list
-    (** Reserved Phase 2 markers ({!known_capabilities}); unknown values are
-        warned about and ignored at parse time. Default [[]]. *)
   ; private_home : bool
     (** The operator's declaration that this account's home is the keeper's
         alone. Default [false]. *)
@@ -119,7 +111,6 @@ let toml_of_endpoint (endpoint : t) : Otoml.t =
     ; ("connect_timeout_sec", Otoml.integer endpoint.connect_timeout_sec)
     ; ("max_concurrent_sessions", Otoml.integer endpoint.max_concurrent_sessions)
     ; ("env_allowlist", string_array endpoint.env_allowlist)
-    ; ("capabilities", string_array endpoint.capabilities)
     ; ("private_home", Otoml.boolean endpoint.private_home)
     ; ("allowed_paths", string_array endpoint.allowed_paths)
     ]

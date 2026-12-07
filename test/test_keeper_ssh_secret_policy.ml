@@ -80,7 +80,6 @@ remote_endpoint = "fixture"
            ; connect_timeout_sec = 1
            ; max_concurrent_sessions = 2
            ; env_allowlist = [ "LANG" ]
-           ; capabilities = []
            ; private_home = false
            ; allowed_paths = []
            });

@@ -100,9 +100,9 @@ type pipeline_runner =
 (* A standalone copy of the keeper-side endpoint identity plus the Keeper's
    own root on it, NOT [Exec_ssh_endpoint.t]: [lib/exec] cannot depend on
    [lib/runtime], so the keeper layer converts its config record into this
-   one at target construction.  [max_concurrent_sessions] and [capabilities]
-   are consumed by the keeper-side runner/preflight, not by the dispatch
-   path, so they stay out of this record. *)
+   one at target construction.  [max_concurrent_sessions] is consumed by the
+   keeper-side runner/preflight, not by the dispatch path, so it stays out of
+   this record. *)
 type ssh_endpoint = {
   name : string;
   host : string;

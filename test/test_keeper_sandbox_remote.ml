@@ -401,7 +401,7 @@ let build_box : Exec_ssh_endpoint.t =
   ; identity_file = ".masc/ssh/build-box.key"
   ; known_hosts_file = ".masc/ssh/known_hosts.d/build-box"
   ; remote_root = "/srv/masc/playground"; connect_timeout_sec = 1
-  ; max_concurrent_sessions = 1; env_allowlist = []; capabilities = []; private_home = false
+  ; max_concurrent_sessions = 1; env_allowlist = []; private_home = false
   ; allowed_paths = [] }
 ;;
 
@@ -1613,7 +1613,7 @@ let test_openssh_observation_reads_the_dispatch_cache () =
     { name = "observed-box"; host = "fleet.invalid"; user = "masc"; port = 22
     ; identity_file = "key"; known_hosts_file = "hosts"
     ; remote_root = "/srv/masc"; connect_timeout_sec = 1
-    ; max_concurrent_sessions = 1; env_allowlist = [ "LANG" ]; capabilities = []
+    ; max_concurrent_sessions = 1; env_allowlist = [ "LANG" ]
     ; private_home = false; allowed_paths = [] }
   in
   let openssh : Keeper_sandbox_remote.openssh =
@@ -1665,7 +1665,6 @@ let test_openssh_observation_reads_the_dispatch_cache () =
     ; "allowlist", { openssh with endpoint = { endpoint with env_allowlist = [ "TERM" ] } }
     ; "paths", { openssh with endpoint = { endpoint with allowed_paths = [ "/app" ] } }
     ; "home policy", { openssh with endpoint = { endpoint with private_home = true } }
-    ; "capabilities", { openssh with endpoint = { endpoint with capabilities = [ "observe" ] } }
     ; "SSH binary", { openssh with ssh_bin = "another-ssh" }
     ];
   (match (Keeper_sandbox_remote.report_openssh
@@ -1684,7 +1683,7 @@ let test_shared_openssh_dispatches_belong_to_their_keepers () =
         { name = "shared-box"; host = "fleet.invalid"; user = "masc"; port = 22
         ; identity_file = "key"; known_hosts_file = "hosts"
         ; remote_root = "/srv/masc"; connect_timeout_sec = 1
-        ; max_concurrent_sessions = 2; env_allowlist = [ "LANG" ]; capabilities = []
+        ; max_concurrent_sessions = 2; env_allowlist = [ "LANG" ]
         ; private_home = false; allowed_paths = [] }
     ; ssh_bin = cli; identity_file = "key"; known_hosts_file = "hosts" }
   in

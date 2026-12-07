@@ -2,7 +2,6 @@ module String_set = Set_util.StringSet
 
 let dirname = "attachments"
 let renditions_dirname = "renditions"
-let legacy_media_dirname = "media"
 let id_prefix = "att_"
 let url_prefix = "/api/v1/attachments/"
 let default_max_bytes = 20 * 1024 * 1024

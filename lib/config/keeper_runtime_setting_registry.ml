@@ -1092,8 +1092,7 @@ let all =
       ~toml_key:Env_config_sandbox.Hardening.pids_limit_toml_key
       ~value_kind:Integer
       ~consumers:
-        [ "Keeper_sandbox_docker"
-        ; "Keeper_turn_sandbox_runtime_start"
+        [ "Keeper_turn_sandbox_runtime_start"
         ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
@@ -1115,8 +1114,7 @@ let all =
       ~toml_key:Env_config_sandbox.Hardening.memory_toml_key
       ~value_kind:String
       ~consumers:
-        [ "Keeper_sandbox_docker"
-        ; "Keeper_turn_sandbox_runtime_start"
+        [ "Keeper_turn_sandbox_runtime_start"
         ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
@@ -1129,8 +1127,7 @@ let all =
       ~toml_key:Env_config_sandbox.Hardening.tmpfs_size_toml_key
       ~value_kind:String
       ~consumers:
-        [ "Keeper_sandbox_docker"
-        ; "Keeper_turn_sandbox_runtime_start"
+        [ "Keeper_turn_sandbox_runtime_start"
         ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"

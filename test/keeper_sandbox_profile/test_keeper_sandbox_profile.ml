@@ -146,26 +146,13 @@ let test_observation_run_rejection_matrix () =
 
 let test_disposable_guest_tree_location_and_strings () =
   List.iter
-    (fun (profile, exp_guest, exp_loc, exp_msg) ->
+    (fun (profile, exp_guest, exp_loc) ->
       let name = S.sandbox_profile_to_string profile in
       check bool (name ^ " runs_in_disposable_guest") exp_guest (S.runs_in_disposable_guest profile);
-      check bool (name ^ " tree_location") true (S.tree_location_of_profile profile = exp_loc);
-      check string (name ^ " backend_unimplemented_message") exp_msg (S.backend_unimplemented_message profile))
-    [ ( S.Docker
-      , true
-      , S.Shared_mount
-      , "sandbox_profile=docker has no runtime in this build; the call is refused \
-         rather than dispatched to another backend" )
-    ; ( S.Micro_vm
-      , true
-      , S.Endpoint_owned
-      , "sandbox_profile=microvm has no runtime in this build; the call is refused \
-         rather than dispatched to another backend" )
-    ; ( S.Remote_ssh
-      , false
-      , S.Endpoint_owned
-      , "sandbox_profile=remote_ssh has no runtime in this build; the call is refused \
-         rather than dispatched to another backend" )
+      check bool (name ^ " tree_location") true (S.tree_location_of_profile profile = exp_loc))
+    [ S.Docker, true, S.Shared_mount
+    ; S.Micro_vm, true, S.Endpoint_owned
+    ; S.Remote_ssh, false, S.Endpoint_owned
     ];
   (* Case-insensitive & whitespace-trimmed string parsing *)
   check bool "parse NONE" true (S.network_mode_of_string "  NONE \n" = Some S.Network_none);

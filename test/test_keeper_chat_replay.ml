@@ -19,10 +19,10 @@ module Sse = Server_sse_response
 let events : E.keeper_chat_event list =
   [ E.Run_started { run_id = "run-replay"; thread_id = "keeper:replay" }
   ; E.Text_message_start { message_id = "msg-replay"; role = E.Assistant }
-  ; E.Text_delta {text="alpha "; response=Unobserved_scope (None)}
+  ; E.Text_delta {text="alpha "; response=Server_text}
   ; E.Status_block { kind = Blocks.Continuation_checkpoint }
-  ; E.Text_delta {text="beta "; response=Unobserved_scope (None)}
-  ; E.Text_delta {text="gamma"; response=Unobserved_scope (None)}
+  ; E.Text_delta {text="beta "; response=Server_text}
+  ; E.Text_delta {text="gamma"; response=Server_text}
   ; E.Reply_details
       { terminal_stream_scope = None; reply = "alpha beta gamma"
       ; turn_outcome = Keeper_turn_outcome.Visible_reply
@@ -165,7 +165,7 @@ let test_a_tool_event_with_no_open_turn_drops_only_its_frame () =
   let orphan : E.keeper_chat_event list =
     [ E.Run_started { run_id = "run-orphan"; thread_id = "keeper:orphan" }
     ; E.Text_message_start { message_id = "msg-orphan"; role = E.Assistant }
-    ; E.Text_delta { text = "before"; response = Unobserved_scope None }
+    ; E.Text_delta { text = "before"; response = Server_text }
     ; E.Text_message_end
     ; E.Run_finished { run_id = "run-orphan" }
     ; E.Tool_call_start
@@ -174,7 +174,7 @@ let test_a_tool_event_with_no_open_turn_drops_only_its_frame () =
         ; tool_call_name = "Read"
         }
     ; E.Text_message_start { message_id = "msg-orphan-2"; role = E.Assistant }
-    ; E.Text_delta { text = "after"; response = Unobserved_scope None }
+    ; E.Text_delta { text = "after"; response = Server_text }
     ; E.Text_message_end
     ; E.Run_finished { run_id = "run-orphan" }
     ]

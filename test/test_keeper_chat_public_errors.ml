@@ -101,7 +101,7 @@ let test_public_journal_copy_redacts_captured_exact_secret () =
   let bus = E.create ~on_publish:(fun ~seq ~ts event ->
       L.append journal ~seq ~ts (E.public_content ~redact_text event)) () in
   List.iter (E.publish bus)
-    [started; E.Text_delta {text="answer " ^ private_secret;response=Unobserved_scope None};
+    [started; E.Text_delta {text="answer " ^ private_secret;response=Server_text};
      E.Event_error {message=private_detail}];
   let path = L.journal_path ~base_dir:base_path ~keeper_name:"public" ~operation_id:"public-operation" in
   let persisted = read_journal path in

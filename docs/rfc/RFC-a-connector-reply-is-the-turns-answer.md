@@ -68,7 +68,7 @@ Keeper 는 「답은 `keeper_surface_post` 로 보내고, 글은 운영자에게
    - `Visible_reply` 이고 글이 있으면 그 `reply` 가 남는다.
    - `No_visible_reply`·`Terminal_effect_settled` 이면 답이 남지 않는다.
    - `Continuation_checkpoint`·`Awaiting_gate_approval` 은 상태 글이 남는다. Discord 는 지금까지 checkpoint 에서 쌓인 글을 보냈는데, 이제 상태 글을 보낸다.
-   - `Reply_details` 없이 run 이 끝나면 서버가 직접 쓴 글(`Unobserved_scope None`)만 남는다. 이런 글은 재조정이 필요한 끝의 안내뿐이다(`server_routes_http_keeper_stream.ml` 의 `Stream_reconciliation_required`). 그 밖에(취소) 답이 남지 않는다.
+   - `Reply_details` 없이 run 이 끝나면 서버가 직접 쓴 글(`Server_text`)만 남는다. 이런 글은 재조정이 필요한 끝의 안내뿐이다(`server_routes_http_keeper_stream.ml` 의 `Stream_reconciliation_required`). 그 밖에(취소) 답이 남지 않는다.
 2. 진행 중 미리보기는 지금 열린 provider 응답의 글이다.
    - 새 provider 응답의 글이 오면 미리보기를 그 글로 바꾼다.
    - `Tool_call_start`·`Native_tool_start` 가 오면 미리보기 글을 비운다. 그 응답은 도구 호출로 이어졌다.
@@ -102,7 +102,7 @@ val final : t -> Keeper_chat_blocks.connector_projection option
 - `Tool_call_start`·`Native_tool_start`: `Nothing_open`.
 - `Agent_core_runtime_attempt_started`: `Nothing_open`. 정해진 답은 그대로 둔다. `Run_started` 는 처음 상태다.
 - `Reply_details`: `settled` 에 `connector_projection` 결과를 둔다.
-- `final`: `settled` 가 있으면 그것이다. 없으면 열린 `Unobserved_scope None` 글만 답이고, 나머지는 `None` 이다.
+- `final`: `settled` 가 있으면 그것이다. 없으면 열린 `Server_text` 글만 답이고, 나머지는 `None` 이다.
 
 ### 4.2 Discord
 

@@ -185,7 +185,7 @@ let terminal outcome text=Keeper_chat_events.Reply_details{reply=text;turn_outco
   turn_ref=Ids.Turn_ref.make ~trace_id:"telegram-fixture" ~absolute_turn:1;terminal_stream_scope=None}
 let test_adapter_requires_terminal_and_actual_send () = Eio_main.run(fun _ ->
   let bus=Keeper_chat_events.create () in
-  Keeper_chat_events.publish bus (Keeper_chat_events.Text_delta{text="uncommitted";response=Unobserved_scope None});
+  Keeper_chat_events.publish bus (Keeper_chat_events.Text_delta{text="uncommitted";response=Server_text});
   Keeper_chat_events.publish bus (terminal Keeper_turn_outcome.Visible_reply "canonical terminal");
   Keeper_chat_events.publish bus (Run_finished{run_id="r"});
   let sent=ref [] in

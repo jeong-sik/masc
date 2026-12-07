@@ -778,7 +778,7 @@ let test_record_terminal_error_cuts_a_torn_tail () =
     | Ok () -> ()
     | Error detail -> fail detail in
   append 0 (Events.Run_started { run_id = "run-torn"; thread_id = "keeper:terminal-torn" });
-  append 1 (Events.Text_delta {text="partial"; response=Unobserved_scope (None)});
+  append 1 (Events.Text_delta {text="partial"; response=Server_text});
   let path = Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id in
   let oc = open_out_gen [ Open_append; Open_wronly; Open_binary ] 0o600 path in
   output_string oc "{\"v\":2,\"seq\":2,\"ts\":1.5,\"event\":{\"type\":\"text_del";
@@ -860,7 +860,7 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
       check bool "malformed restart provenance is refused" true (Result.is_error (Journal.journaled_event_of_json envelope)))
       [ Events.Event_error {message}, ["operation_settlement",`String "unknown"]
       ; Events.Event_error {message}, ["operation_settlement",metadata;"operation_settlement",metadata]
-      ; Events.Text_delta {text="not terminal"; response=Unobserved_scope (None)}, ["operation_settlement",metadata] ])
+      ; Events.Text_delta {text="not terminal"; response=Server_text}, ["operation_settlement",metadata] ])
 
 let journal_past_the_tail_window = 256 * 1024 (* the tail reads 64 KiB *)
 
@@ -885,7 +885,7 @@ let with_terminal_behind_a_corrupt_row ~name segment ask =
   let delta = String.make 200 'x' in
   let deltas = 1 + (journal_past_the_tail_window / String.length delta) in
   for seq = 1 to deltas do
-    append seq (Events.Text_delta {text=delta; response=Unobserved_scope (None)})
+    append seq (Events.Text_delta {text=delta; response=Server_text})
   done;
   let message = "cut by restart" in
   (match Journal.record_terminal_error ~segment journal ~ts:3. ~message with
@@ -1162,7 +1162,10 @@ let test_a_cancel_after_a_cut_turn_closes_its_items_first () =
     (fun seq event -> Journal.append journal ~seq ~ts:(1. +. Float.of_int seq) event)
     [ Events.Run_started
         { run_id = "keeper-operation-run-" ^ operation_id; thread_id = "keeper:" ^ keeper_name }
-    ; Events.Text_delta { text = "Reading"; response = Events.Unobserved_scope (Some 1) }
+    ; Events.Text_delta
+        { text = "Reading"
+        ; response = Events.Observed_response { response_generation = 0; response_scope = 1 }
+        }
     ; Events.Tool_call_start
         { occurrence; tool_call_id = Some "toolu_cat"; tool_call_name = "shell" }
     ];
@@ -1235,7 +1238,10 @@ let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
   List.iteri
     (fun seq event -> Journal.append journal ~seq ~ts:(1. +. Float.of_int seq) event)
     [ Events.Run_started { run_id; thread_id }
-    ; Events.Text_delta { text = "Reading"; response = Events.Unobserved_scope (Some 1) }
+    ; Events.Text_delta
+        { text = "Reading"
+        ; response = Events.Observed_response { response_generation = 0; response_scope = 1 }
+        }
     ; Events.Tool_call_start
         { occurrence; tool_call_id = Some "toolu_cat"; tool_call_name = "shell" }
     ];
@@ -1340,7 +1346,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
        ; tool_call_name = "Read"
        });
   Events.publish events
-    (Events.Text_delta { text = "answer " ^ secret; response = Events.Unobserved_scope None });
+    (Events.Text_delta { text = "answer " ^ secret; response = Events.Server_text });
   (* Connector-only block: persisted to journal, omitted from AG-UI observer stream. *)
   Events.publish events
     (Events.Status_block { kind = Keeper_chat_blocks.Continuation_checkpoint });
@@ -1388,7 +1394,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     in
     Events.reader_gone events;
     Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
-    Events.publish events (Events.Text_delta { text = "hi"; response = Events.Unobserved_scope None });
+    Events.publish events (Events.Text_delta { text = "hi"; response = Events.Server_text });
     Events.publish events (Events.Run_finished { run_id = "r" });
     (* The turn's start, the text's message start and content, then the
        message's end and the turn's end. *)
@@ -1427,7 +1433,7 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
   Events.publish events
     (Events.Batch_bound { operation_id = op_a; execution_id = op_a });
   Events.publish events
-    (Events.Text_delta { text = "partial"; response = Events.Unobserved_scope None });
+    (Events.Text_delta { text = "partial"; response = Events.Server_text });
   let frames = observer_op_events ~keeper_name !sse_received in
   let open Yojson.Safe.Util in
   let frames_for op_id frames =
@@ -1492,7 +1498,7 @@ let test_dashboard_and_unrouted_buses_skip_on_publish_projection () =
     in
     Events.reader_gone events;
     Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
-    Events.publish events (Events.Text_delta { text = "hello"; response = Events.Unobserved_scope None });
+    Events.publish events (Events.Text_delta { text = "hello"; response = Events.Server_text });
     check int (label ^ " emits no on_publish observer frames") 0
       (List.length (observer_op_events ~keeper_name !sse_received));
     check int (label ^ " still journals every event") 2
@@ -1565,7 +1571,7 @@ let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
   in
   Events.reader_gone events;
   Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
-  Events.publish events (Events.Text_delta { text = "answer"; response = Events.Unobserved_scope None });
+  Events.publish events (Events.Text_delta { text = "answer"; response = Events.Server_text });
   Events.publish events (Events.Run_finished { run_id = "r" });
   let operation = failed_operation ~kind:Delivery_failed keeper_name op_id in
   settle ~execution:(Keeper_owner.Operation_failed

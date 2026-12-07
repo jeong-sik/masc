@@ -269,9 +269,8 @@ related: []
     - 턴은 그 턴의 `Run_started` 에서 열리고 `Run_finished`·`Event_error` 에서 닫힌다. 열린 턴이 없을 때 온 tool 이벤트는 거절한다. id 를 지어내지 않는다.
     - journal 쓰기가 실패해도 bus 는 이벤트를 계속 보낸다(`Keeper_chat_events.publish_with_sequence`). 그래서 continuation 턴의 `Run_started` 만 journal 에서 빠질 수 있다.
     - 그 경우 재생은 그 턴의 tool 이벤트를 닫힌 턴 뒤에서 만나 거절한다. live 에는 있고 재생에는 없는 frame 이 된다. 앞 턴의 seq 로 다른 id 를 내지는 않는다.
-  - 서버가 쓴 글(`Unobserved_scope None`)에는 provider response 가 없다. 그 message 는 `keeper-message-<runId>-<turn>-server` 다.
+  - 서버가 쓴 글(`Server_text`)에는 provider response 가 없다. 그 message 는 `keeper-message-<runId>-<turn>-server` 다.
     - 접수를 다시 맞춰야 하는 갈래의 안내(`Stream_reconciliation_required`, `server_routes_http_keeper_stream.ml:2694`)와 fallback 글(`:2736`)이 이 경우다.
-    - live 는 `Unobserved_scope (Some n)` 을 내지 않는다. journal 읽기만 그 값을 받는다. 그 경우의 id 는 2-b 에서 정한다.
   - 겹치지 않는 근거.
     - run id 는 thread 안에서 하나뿐이다. `<turn>` 은 journal seq 라 run 안의 턴마다 다르다.
     - runtime attempt 가 바뀌면(fallback, 바깥 재시도) stream scope 가 새 값이 된다. 「later attempt advances to a fresh scope」(`lib/keeper/keeper_stream_tool_accum.mli:36-37`).
@@ -317,8 +316,7 @@ related: []
 - thinking: `KEEPER_THINKING_DELTA` 를 `REASONING_*` 로 보낸다. provider content block 하나가 reasoning 하나다. block 이 열릴 때 `REASONING_START`·`REASONING_MESSAGE_START` 를, 닫힐 때 `_END` 둘을 보낸다. thinking 의 응답과 block 은 `metadata.masc` 의 `reasoningResponse`·`thinkingBlockIndex` 로 간다.
   - `KEEPER_THINKING_SNAPSHOT`·`_SIGNATURE_DELTA` 는 CUSTOM 으로 남는다.
 - `messageId`: provider 응답 하나가 text message 하나다. turn 은 `toolCallId` 와 같은 `Run_started` 의 seq 다.
-  - text: `keeper-message-<runId>-<turn>-<scope>`. 서버가 쓴 글(`Unobserved_scope None`)은 `keeper-message-<runId>-<turn>-server` 다.
-  - journal 에만 있는 `Unobserved_scope (Some n)` 은 scope `n` 을 쓴다. 한 턴 안에서 그 글은 scope `n` 으로 관측된 응답과 같은 응답이다.
+  - text: `keeper-message-<runId>-<turn>-<scope>`. 서버가 쓴 글(`Server_text`)은 `keeper-message-<runId>-<turn>-server` 다.
   - reasoning: `keeper-reasoning-<runId>-<turn>-<scope>-<thinkingBlockIndex>`. 응답 하나에 thinking block 이 여럿일 수 있어 block 번호를 넣는다. 머리말이 달라 같은 scope 의 text message 와 겹치지 않는다.
   - frame 을 내지 않는 이벤트: route 가 턴마다 쓰는 `Text_message_start`(`keeper-operation-message-<operation>`), 응답이 없는 thinking(옛 journal 줄에만 있다), 열린 턴 밖의 글·thinking(tool 이벤트와 같은 규칙).
 - usage: 첫 버전은 run 끝에 싣지 않는다(Q8). 1.0 에서 `usage` 는 선택 필드다(`RunFinishedEvent`·`RunErrorEvent` 의 required 에 없음). masc 클라이언트는 지금처럼 `masc.KEEPER_STREAM_MESSAGE_*` 에서 provider 메시지의 usage 를 받는다.

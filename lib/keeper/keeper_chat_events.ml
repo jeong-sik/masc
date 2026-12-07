@@ -9,7 +9,7 @@ type generated_media =
   }
 
 type text_response = Ag_ui.text_response =
-  | Unobserved_scope of int option
+  | Server_text
   | Observed_response of response_identity
 
 type role = User | Assistant
@@ -737,17 +737,8 @@ let text_response_of_fields ~owner_field ~scope_field fields =
   let owners = List.filter (fun (key, _) -> key = owner_field) fields in
   let scopes = List.filter (fun (key, _) -> key = scope_field) fields in
   match owners, scopes with
-  | [], [] -> Ok (Unobserved_scope None)
+  | [], [] -> Ok Server_text
   | [(_, value)], [] -> Result.map (fun owner -> Observed_response owner) (response_identity_of_json value)
-  | [], [(_, value)] ->
-    (* A scope is a JSON integer on the wire; an integral float is malformed
-       here even when it names a safe value, so it must not downgrade to an
-       unknown or accepted scope. The integer decoder still enforces the
-       safe-integer range once the shape is established. *)
-    (match value with
-     | `Int _ ->
-       (match Shared_types.Json_safe_integer.of_json value with
-        | Ok scope when scope >= 0 -> Ok (Unobserved_scope (Some scope))
-        | Ok _ | Error _ -> Error "text scope must be a nonnegative safe integer")
-     | _ -> Error "text scope must be a nonnegative safe integer")
-  | _ -> Error "text response has conflicting or duplicate ownership fields"
+  | _ :: _ :: _, [] -> Error "text response has duplicate ownership fields"
+  | ([] | _ :: _), _ :: _ ->
+    Error (Printf.sprintf "text with a bare %s is an older format" scope_field)

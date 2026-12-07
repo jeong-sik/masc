@@ -22,7 +22,7 @@ let test_operation_event_has_singular_identity () =
       ~timestamp:13.0
       ~thread_id:"keeper:fixture-keeper"
       ~message_id:"keeper-message-run-1-1-server"
-      ~delta:"live" ()
+      ~text_response:Server_text ~delta:"live" ()
   in
   let fields =
     B.operation_event_to_json
@@ -97,7 +97,7 @@ let test_projection_opens_a_message_per_response () =
   Alcotest.(check (list string)) "the route's per-turn message has no frame" []
     (frame_summary (state, message_started));
   let server = "keeper-message-run-1-0-server" in
-  let state, first = project ~seq:2 state (E.Text_delta {text="hello"; response=Unobserved_scope (None)}) in
+  let state, first = project ~seq:2 state (E.Text_delta {text="hello"; response=Server_text}) in
   Alcotest.(check (list string)) "the first text opens the message"
     [ "2:0 TEXT_MESSAGE_START " ^ server; "2:1 TEXT_MESSAGE_CONTENT " ^ server ]
     (frame_summary (state, first));
@@ -106,7 +106,7 @@ let test_projection_opens_a_message_per_response () =
     (masc_str "runId" content);
   Alcotest.(check (option string)) "no runId at the top" None (str "runId" content);
   Alcotest.(check (option string)) "text delta" (Some "hello") (str "delta" content);
-  let state, more = project ~seq:3 state (E.Text_delta {text=" again"; response=Unobserved_scope (None)}) in
+  let state, more = project ~seq:3 state (E.Text_delta {text=" again"; response=Server_text}) in
   Alcotest.(check (list string)) "more text of the open message"
     [ "3:0 TEXT_MESSAGE_CONTENT " ^ server ] (frame_summary (state, more));
   let observed : Ag_ui.text_response =
@@ -117,9 +117,6 @@ let test_projection_opens_a_message_per_response () =
     [ "4:0 TEXT_MESSAGE_END " ^ server; "4:1 TEXT_MESSAGE_START " ^ scoped
     ; "4:2 TEXT_MESSAGE_CONTENT " ^ scoped ]
     (frame_summary (state, next));
-  let _, unobserved = project ~seq:5 state (E.Text_delta {text="!"; response=Unobserved_scope (Some 4)}) in
-  Alcotest.(check (list string)) "a journal line with the scope alone names the same response"
-    [ "5:0 TEXT_MESSAGE_CONTENT " ^ scoped ] (frame_summary (state, unobserved));
   let _, ended = project ~seq:5 state E.Text_message_end in
   Alcotest.(check (list string)) "the journal's message end closes the open message"
     [ "5:0 TEXT_MESSAGE_END " ^ scoped ] (frame_summary (state, ended));
@@ -212,7 +209,7 @@ let test_projection_closes_open_items () =
       (E.Tool_call_start { occurrence = call 1; tool_call_id = None; tool_call_name = "Grep" }) in
   let state, _ =
     project ~seq:3 state (E.Tool_call_end { occurrence = call 0; tool_call_id = None }) in
-  let state, _ = project ~seq:4 state (E.Text_delta {text="hi"; response=Unobserved_scope (None)}) in
+  let state, _ = project ~seq:4 state (E.Text_delta {text="hi"; response=Server_text}) in
   let state, reasoning_opened = project ~seq:5 state (thinking "why") in
   Alcotest.(check (list string)) "another response's thinking closes the open message first"
     [ "5:0 TEXT_MESSAGE_END keeper-message-run-6-0-server"
@@ -384,7 +381,7 @@ let test_operation_event_carries_position_when_given () =
       ~timestamp:13.0
       ~thread_id:"keeper:fixture-keeper"
       ~message_id:"keeper-message-run-1-1-server"
-      ~delta:"live" ()
+      ~text_response:Server_text ~delta:"live" ()
   in
   let fields =
     B.operation_event_to_json

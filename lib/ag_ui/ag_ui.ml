@@ -22,7 +22,7 @@ module Wire_json = Keeper_chat_wire.Keeper_chat_wire_j
 type response_identity = { response_generation : int; response_scope : int }
 
 type text_response =
-  | Unobserved_scope of int option
+  | Server_text
   | Observed_response of response_identity
 
 type role = Wire.role = Developer | System | Assistant | User
@@ -144,21 +144,21 @@ let text_message_start ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~mes
   let timestamp = timestamp_ms timestamp in
   Text_message_start { timestamp; message_id; role; metadata = frame_metadata ~thread_id ?run_id () }
 
-(* textResponse names the observed provider response; without one the frame
-   carries at most textStreamScope. The wire names the two numbers
-   content_generation and stream_scope; Ag_ui.response_identity calls them
-   response_generation and response_scope. *)
+(* textResponse names the observed provider response; server text carries
+   none. The wire names the two numbers content_generation and stream_scope;
+   Ag_ui.response_identity calls them response_generation and
+   response_scope. *)
 let text_message_content ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~message_id
-    ?(text_response = Unobserved_scope None) ~delta () : event =
+    ~text_response ~delta () : event =
   let timestamp = timestamp_ms timestamp in
-  let text_stream_scope, response =
+  let response =
     match text_response with
-    | Unobserved_scope scope -> scope, None
+    | Server_text -> None
     | Observed_response { response_generation; response_scope } ->
-      None, Some { Wire.content_generation = response_generation; stream_scope = response_scope }
+      Some { Wire.content_generation = response_generation; stream_scope = response_scope }
   in
   let metadata : Wire.text_content_metadata =
-    { masc = { thread_id; run_id; text_stream_scope; text_response = response } }
+    { masc = { thread_id; run_id; text_stream_scope = None; text_response = response } }
   in
   Text_message_content { timestamp; message_id; delta; metadata }
 

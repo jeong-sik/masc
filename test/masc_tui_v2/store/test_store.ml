@@ -1016,7 +1016,7 @@ let test_settled_head_keeps_the_stream_open_until_the_run_end () =
   let replayed =
     apply
       (Wire_fleet.Chunk_text_delta
-         { operation_id = Some "op-s"; delta = "Build passed."; owner = Wire_chat_journal.Unobserved_scope None })
+         { operation_id = Some "op-s"; delta = "Build passed."; owner = Wire_chat_journal.Server_text })
       after_head
   in
   Alcotest.(check string) "the replayed text" "Build passed." (buffer replayed).text;
@@ -1980,7 +1980,7 @@ let test_cancelled_run_settles_without_an_error () =
     chunk m_btw2 ~request_id:btw2_id ~is_btw:true
       (Wire_fleet.Chunk_text_delta
          { operation_id = Some "op-b2"; delta = "checking";
-           owner = Wire_chat_journal.Unobserved_scope None })
+           owner = Wire_chat_journal.Server_text })
   in
   (match m_streamed.drafts.btw with
    | Drafts.Btw_streaming _ -> ()
@@ -5385,7 +5385,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
               {
                 operation_id = Some "op-old";
                 delta = "Stale previous stream text";
-                owner = Wire_chat_journal.Unobserved_scope None;
+                owner = Wire_chat_journal.Server_text;
               })
       |> Fleet_store.finish_chat_stream ~keeper:"alpha" ~request_id:"old-req"
            ~error:None
@@ -8516,7 +8516,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
                {
                  operation_id = None;
                  delta = "OK";
-                 owner = Wire_chat_journal.Unobserved_scope None;
+                 owner = Wire_chat_journal.Server_text;
                };
          })
   in
@@ -8695,7 +8695,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
                {
                  operation_id = None;
                  delta = "응답 B";
-                 owner = Wire_chat_journal.Unobserved_scope None;
+                 owner = Wire_chat_journal.Server_text;
                };
          })
   in
@@ -12137,7 +12137,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
          {
            operation_id = Some a.request_id;
            delta = "partial reply";
-           owner = Wire_chat_journal.Unobserved_scope None;
+           owner = Wire_chat_journal.Server_text;
          })
   in
   let m2 = with_turn ~interrupt_token:"turn-of-a" m2 in
@@ -13329,7 +13329,7 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
 
 let unowned text =
   Wire_chat_journal.Text_delta
-    { text; owner = Wire_chat_journal.Unobserved_scope None }
+    { text; owner = Wire_chat_journal.Server_text }
 
 let owned ~generation ~scope text =
   Wire_chat_journal.Text_delta
@@ -13373,16 +13373,6 @@ let test_cut_reply_follows_the_connector_fold () =
          owned ~generation:1 ~scope:4 "A";
          owned ~generation:1 ~scope:3 "B";
          owned ~generation:1 ~scope:5 "C";
-       ]);
-  Alcotest.(check (option string))
-    "a bare scope ahead of the admitted response drops older scopes"
-    (Some "AUC")
-    (rebuilt
-       [
-         owned ~generation:1 ~scope:4 "A";
-         Text_delta { text = "U"; owner = Unobserved_scope (Some 6) };
-         owned ~generation:1 ~scope:5 "B";
-         owned ~generation:1 ~scope:6 "C";
        ]);
   Alcotest.(check (option string)) "the first terminal event ends the reply"
     (Some "kept")
@@ -14908,11 +14898,11 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
     |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 2 0) "Attempt 2 ")
     |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
-         (delta ~owner:(Wire_chat_journal.Unobserved_scope (Some 2)) "scope ")
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
-         (delta ~owner:(obs 2 1) "PRECEDING_SCOPE_DROPPED")
+         (delta ~owner:Wire_chat_journal.Server_text "scope ")
     |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 2 2) "final.")
+    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+         (delta ~owner:(obs 2 1) "PRECEDING_SCOPE_DROPPED")
   in
   let buf2 = Fleet_store.String_map.find keeper f2.chat_streams in
   Alcotest.(check string)
@@ -17095,7 +17085,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
          {
            operation_id = None;
            delta = "\nline2\nline3";
-           owner = Wire_chat_journal.Unobserved_scope None;
+           owner = Wire_chat_journal.Server_text;
          })
       f_chat
   in
@@ -18323,7 +18313,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
       events =
         [
           Wire_chat_journal.Text_delta
-            { text = "hi"; owner = Wire_chat_journal.Unobserved_scope None };
+            { text = "hi"; owner = Wire_chat_journal.Server_text };
         ];
       next = Some c1;
     }
@@ -20240,10 +20230,10 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
     Phase_streaming (apply_json text_open_then_tool_closed (text_delta "more"));
   check_phase "an empty delta is no output after the close"
     (Phase_tool_waiting "Read") (apply_json text_open_then_tool_closed (text_delta ""));
-  check_phase "text of a bare scope cannot be ranked against the pending result"
+  check_phase "server text cannot be ranked against the pending result"
     (Phase_tool_waiting "Read")
     (apply_json text_open_then_tool_closed
-       {|{"type":"TEXT_MESSAGE_CONTENT","delta":"more","metadata":{"masc":{"textStreamScope":2}}}|});
+       {|{"type":"TEXT_MESSAGE_CONTENT","delta":"more","metadata":{"masc":{}}}|});
   check_phase "a reasoning snapshot after the tool closed ranks above the pending result"
     Phase_thinking
     (custom same_response "masc.KEEPER_THINKING_SNAPSHOT"
@@ -21508,7 +21498,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
                {
                  operation_id = Some request_id;
                  delta = "response in transit";
-                 owner = Wire_chat_journal.Unobserved_scope None;
+                 owner = Wire_chat_journal.Server_text;
                };
          })
   in
@@ -36940,7 +36930,7 @@ let () =
                         {
                           operation_id = None;
                           delta = "Hel";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         }))
               in
               (* Duplicate seq = 4 MUST NOT double-append text. *)
@@ -36951,7 +36941,7 @@ let () =
                         {
                           operation_id = None;
                           delta = "Hel";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         }))
               in
               let m5, _ =
@@ -36961,7 +36951,7 @@ let () =
                         {
                           operation_id = None;
                           delta = "lo";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         }))
               in
               let obs_buf = Fleet_store.String_map.find keeper m5.fleet.chat_streams in
@@ -37070,7 +37060,7 @@ let () =
                            {
                              operation_id = Some "op-dir-1";
                              delta = "Direct";
-                             owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                             owner = Wire_chat_journal.Server_text;
                            };
                      })
               in
@@ -37081,7 +37071,7 @@ let () =
                         {
                           operation_id = Some "op-dir-1";
                           delta = "Direct";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         }))
               in
               let m_dir3, cmds_dir_done =
@@ -37109,7 +37099,7 @@ let () =
                         {
                           operation_id = None;
                           delta = "Raced";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         }))
               in
               let race_row =
@@ -37236,7 +37226,7 @@ let () =
                      {
                        operation_id = Some op_eof;
                        delta = "Hel";
-                       owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                       owner = Wire_chat_journal.Server_text;
                      })
               in
               let buf_d1 = Fleet_store.String_map.find keeper m_d1.fleet.chat_streams in
@@ -37255,7 +37245,7 @@ let () =
                   {
                     operation_id = Some op_eof;
                     delta = "lo";
-                    owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                    owner = Wire_chat_journal.Server_text;
                   }
               in
               let with_second =
@@ -37293,7 +37283,7 @@ let () =
                      {
                        operation_id = Some op_eof;
                        delta = "Hel";
-                       owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                       owner = Wire_chat_journal.Server_text;
                      })
               in
               let buf_obs_dup =
@@ -37310,7 +37300,7 @@ let () =
                      {
                        operation_id = Some op_eof;
                        delta = "lo";
-                       owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                       owner = Wire_chat_journal.Server_text;
                      })
               in
               let buf_obs2 = Fleet_store.String_map.find keeper m_obs2.fleet.chat_streams in
@@ -37398,7 +37388,7 @@ let () =
                      {
                        operation_id = Some op_eof;
                        delta = "LATE";
-                       owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                       owner = Wire_chat_journal.Server_text;
                      })
               in
               let buf_obs_late =
@@ -37429,7 +37419,7 @@ let () =
                         {
                           operation_id = Some "op-err-eof";
                           delta = "Recovered";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         })
               in
               let buf_err_takeover =
@@ -37460,7 +37450,7 @@ let () =
                         {
                           operation_id = Some "op-det-1";
                           delta = "Before ";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         })
                 |> Fleet_store.detach_chat_streams
               in
@@ -37481,7 +37471,7 @@ let () =
                         {
                           operation_id = Some "op-det-1";
                           delta = "Before ";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-det-1" ~position:(Some (Chat_frame_position.first ~seq:2))
@@ -37489,7 +37479,7 @@ let () =
                         {
                           operation_id = Some "op-det-1";
                           delta = "After";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         })
               in
               let buf_det1 =
@@ -37529,7 +37519,7 @@ let () =
                      {
                        operation_id = Some "op-term-1";
                        delta = "Direct done";
-                       owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                       owner = Wire_chat_journal.Server_text;
                      })
               in
               let m_term3, _ =
@@ -37552,7 +37542,7 @@ let () =
                      {
                        operation_id = Some "op-term-1";
                        delta = "SHOULD_IGNORE";
-                       owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                       owner = Wire_chat_journal.Server_text;
                      })
               in
               let buf_term_obs =
@@ -37596,7 +37586,7 @@ let () =
                         {
                           operation_id = Some "op-err-term";
                           delta = "NOPE";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         })
               in
               let buf_err_term =
@@ -37613,7 +37603,7 @@ let () =
                      {
                        operation_id = Some "op-new-2";
                        delta = "New op";
-                       owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                       owner = Wire_chat_journal.Server_text;
                      })
               in
               let buf_new_op =
@@ -37657,7 +37647,7 @@ let () =
                         {
                           operation_id = Some op_eof;
                           delta = "STALE";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         })
               in
               let buf_eof_hist =
@@ -37740,7 +37730,7 @@ let () =
                         {
                           operation_id = Some "op-batch-3";
                           delta = "Batch reply";
-                          owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                          owner = Wire_chat_journal.Server_text;
                         })
                 |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:4))
@@ -37855,7 +37845,7 @@ let () =
                            {
                              operation_id = Some "op-bounded";
                              delta = "";
-                             owner = Wire_chat_journal.Unobserved_scope (Some 0);
+                             owner = Wire_chat_journal.Server_text;
                            })
                         fl
                     in

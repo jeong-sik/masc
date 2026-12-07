@@ -1871,7 +1871,7 @@ let test_wire_observer_keeper_chat_operation_event () =
   in
   (match
      (decode_op ~seq:1
-        {|{"type":"TEXT_MESSAGE_CONTENT","delta":"Hello","metadata":{"masc":{"textStreamScope":0}}}|})
+        {|{"type":"TEXT_MESSAGE_CONTENT","delta":"Hello","metadata":{"masc":{"textResponse":{"content_generation":0,"stream_scope":0}}}}|})
        .decoded
    with
   | Wire_observer.Event
@@ -4143,7 +4143,7 @@ let test_agui_chat_stream_and_history_provenance () =
       {
         operation_id = Some "tui-99-1";
         delta = "안녕하세요";
-        owner = Wire_chat_journal.Unobserved_scope None;
+        owner = Wire_chat_journal.Server_text;
       } ->
       ()
   | _ -> Alcotest.fail "expected Chunk_text_delta");
@@ -4158,7 +4158,7 @@ let test_agui_chat_stream_and_history_provenance () =
       {
         operation_id = None;
         delta = "!";
-        owner = Wire_chat_journal.Unobserved_scope None;
+        owner = Wire_chat_journal.Server_text;
       } ->
       ()
   | _ -> Alcotest.fail "expected Chunk_text_delta with None operation_id");
@@ -4223,31 +4223,45 @@ let test_agui_chat_stream_and_history_provenance () =
       } ->
       ()
   | _ -> Alcotest.fail "expected Observed_response on TEXT_MESSAGE_CONTENT");
-  let text_delta_scoped =
-    expect_ok "TEXT_MESSAGE_CONTENT decodes textStreamScope"
+  let server_text =
+    expect_ok "TEXT_MESSAGE_CONTENT without textResponse is server text"
       (Wire_fleet.decode_chat_stream_chunk
          (parse_json
             {|{
               "type": "TEXT_MESSAGE_CONTENT",
               "timestamp": 1795252002.3,
-              "delta": "scoped",
+              "delta": "reconcile",
               "metadata": {
                 "masc": {
-                  "threadId": "keeper:alpha-leader",
-                  "textStreamScope": 4
+                  "threadId": "keeper:alpha-leader"
                 }
               }
             }|}))
   in
-  (match text_delta_scoped with
+  (match server_text with
   | Wire_fleet.Chunk_text_delta
       {
         operation_id = None;
-        delta = "scoped";
-        owner = Wire_chat_journal.Unobserved_scope (Some 4);
+        delta = "reconcile";
+        owner = Wire_chat_journal.Server_text;
       } ->
       ()
-  | _ -> Alcotest.fail "expected Unobserved_scope (Some 4) on TEXT_MESSAGE_CONTENT");
+  | _ -> Alcotest.fail "expected Server_text on TEXT_MESSAGE_CONTENT");
+  ignore
+    (expect_err "TEXT_MESSAGE_CONTENT rejects a bare textStreamScope, an older format"
+       (Wire_fleet.decode_chat_stream_chunk
+          (parse_json
+             {|{
+               "type": "TEXT_MESSAGE_CONTENT",
+               "timestamp": 1795252002.3,
+               "delta": "scoped",
+               "metadata": {
+                 "masc": {
+                   "threadId": "keeper:alpha-leader",
+                   "textStreamScope": 4
+                 }
+               }
+             }|})));
   ignore
     (expect_err "TEXT_MESSAGE_CONTENT rejects conflicting textResponse + textStreamScope"
        (Wire_fleet.decode_chat_stream_chunk
@@ -6168,23 +6182,23 @@ let test_wire_chat_journal_refusals () =
              ])));
   ignore
     (expect_err "more pages without a seq" (decode (page ~has_more:true [])));
+  (* Only the older format wrote a bare scope, on model text: it is not
+     server text. *)
+  ignore
+    (expect_err "a bare scope"
+       (decode (page [ text_delta [ ("stream_scope", `Int 3) ] ])));
   match
-    decode
-      (page ~has_more:true ~next_since_seq:(`Int 4)
-         [ text_delta [ ("stream_scope", `Int 3) ] ])
+    decode (page ~has_more:true ~next_since_seq:(`Int 4) [ text_delta [] ])
   with
   | Ok
       {
         events =
-          [
-            Wire_chat_journal.Text_delta
-              { owner = Wire_chat_journal.Unobserved_scope (Some 3); _ };
-          ];
+          [ Wire_chat_journal.Text_delta { owner = Wire_chat_journal.Server_text; _ } ];
         next = Some { last_seq = 4; next_offset = 0 };
       } ->
       ()
-  | Ok _ -> Alcotest.fail "a bare scope and the cursor pair were misread"
-  | Error detail -> Alcotest.failf "a bare scope page was refused: %s" detail
+  | Ok _ -> Alcotest.fail "server text and the cursor pair were misread"
+  | Error detail -> Alcotest.failf "a server text page was refused: %s" detail
 
 let test_wave2_live_wire_codecs () =
   (* 1. Turn records (reusing live Turn_record.of_json) *)

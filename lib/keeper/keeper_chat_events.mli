@@ -21,7 +21,7 @@ type generated_media =
   }
 
 type text_response = Ag_ui.text_response =
-  | Unobserved_scope of int option
+  | Server_text
   | Observed_response of response_identity
 
 type role = User | Assistant
@@ -137,8 +137,8 @@ type keeper_chat_event =
   | Text_message_start of { message_id : string; role : role }
   | Text_delta of { text : string; response : text_response }
       (** An observed response retains its complete captured generation/scope.
-          [Unobserved_scope] preserves only the partial evidence supplied by
-          the producer; it never grants known generation ownership. *)
+          [Server_text] is text the server writes itself, such as a terminal
+          message; it names no provider response. *)
   | Text_message_end
   | External_effect_completed of
       { target : Keeper_surface_post.delivery_target }
@@ -477,6 +477,8 @@ val generated_media_of_json : Yojson.Safe.t -> (generated_media, string) result
     or malformed field rejects. *)
 val response_identity_of_fields : (string * Yojson.Safe.t) list -> (response_identity, string) result
 
-(** A complete observed response or an explicitly unobserved scope. Simultaneous
-    owner/scope wire fields, duplicate fields and invalid numeric identities reject. *)
+(** A complete observed response, or server text when [owner_field] is
+    absent. A [scope_field], which only an older format wrote, rejects, so
+    model text of that format is not read as server text. Duplicate fields
+    and invalid identities reject. *)
 val text_response_of_fields : owner_field:string -> scope_field:string -> (string * Yojson.Safe.t) list -> (text_response, string) result

@@ -54,5 +54,6 @@ val tools : t -> tool list
 val run_end : t -> run_end option
 
 val unreadable : t -> string list
-(** CUSTOM values that did not read as their type, in arrival order: the
-    decoder's messages. *)
+(** CUSTOM values that did not read as their type, and text frames in the
+    older [textStreamScope] format, in arrival order: the decoder's
+    messages. *)

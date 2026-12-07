@@ -46,7 +46,7 @@ val final : t -> Keeper_chat_blocks.connector_projection option
 (** What the channel keeps when the run finishes.
 
     After {!settle}, the server's projection of that reply. Before it, text
-    the server wrote itself ([Unobserved_scope None]) that is still open is
+    the server wrote itself ([Server_text]) that is still open is
     the reply: the server writes such text only as a terminal message, as
     when a run ends needing reconciliation. Otherwise [None]: the run ended
     without an answer, such as a cancelled stream. *)

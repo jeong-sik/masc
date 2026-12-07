@@ -1861,7 +1861,7 @@ let admit_model_bytes b owner =
   match owner, model_response_owner b.model_activity with
   | Wire_chat_journal.Observed_response incoming, Some current
     when Wire_chat_journal.compare_response_owner incoming current < 0 -> Cut_reply.Drop
-  | (Wire_chat_journal.Observed_response _ | Unobserved_scope _), _ ->
+  | (Wire_chat_journal.Observed_response _ | Server_text), _ ->
       Cut_reply.admit b.text_ownership owner
 
 let close_tool_block tool =
@@ -2443,7 +2443,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                     let response_owner =
                       match owner with
                       | Wire_chat_journal.Observed_response response -> Some response
-                      | Wire_chat_journal.Unobserved_scope _ -> None
+                      | Wire_chat_journal.Server_text -> None
                     in
                     {
                       prev with

@@ -212,7 +212,7 @@ let keeper_chat_event_to_json event =
       [ "message_id", `String message_id; "role", role_to_json role ]
   | Text_delta {text; response} -> type_tag "text_delta"
       (["delta", `String text] @ (match response with
-       | Unobserved_scope scope -> json_opt "stream_scope" (Option.map (fun scope -> `Int scope) scope)
+       | Server_text -> []
        | Observed_response owner -> ["response", response_identity_to_json owner]))
   | Text_message_end -> type_tag "text_message_end" []
   | External_effect_completed { target } ->

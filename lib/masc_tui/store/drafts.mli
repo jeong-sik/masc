@@ -308,7 +308,7 @@ val btw_already_applied : request_id:string -> position:Chat_frame_position.t op
     applied for [request_id]; resume re-sends from the seq it names. *)
 val record_btw_position : request_id:string -> position:Chat_frame_position.t option -> t -> t
 val append_btw_delta :
-  ?owner:Wire_chat_journal.text_owner ->
+  owner:Wire_chat_journal.text_owner ->
   request_id:string ->
   delta:string ->
   t ->

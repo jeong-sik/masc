@@ -715,7 +715,7 @@ let adapter_loop_with_transport
     | Text_delta {text; response} ->
         (match Keeper_chat_response_ownership.admit ownership response with
          | Keeper_chat_response_ownership.Stale -> continue ~ownership ()
-         | Admitted ownership | Preserved_unobserved ownership ->
+         | Admitted ownership | Server_written ownership ->
            show ~ownership
              ~draft:(Keeper_chat_reply_draft.append_text draft ~response text)
              ())

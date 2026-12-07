@@ -505,7 +505,7 @@ let test_live_thinking_stays_out_and_text_arrives () =
       ; Ag_ui.text_message_start ~thread_id ~run_id:thinking_run_id ~message_id:text_id
           ~role:Assistant ()
       ; Ag_ui.text_message_content ~thread_id ~run_id:thinking_run_id ~message_id:text_id
-          ~delta:"visible answer" ()
+          ~text_response:Server_text ~delta:"visible answer" ()
       ; Ag_ui.text_message_end ~thread_id ~run_id:thinking_run_id ~message_id:text_id ()
       ];
     await server wire "the text's end" (fun () -> List.length (frames wire) >= 5);

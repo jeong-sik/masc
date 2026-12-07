@@ -51,10 +51,8 @@ let tool_call state occurrence provider_tool_call_id :
     Some { run_id = turn_run_id; turn; occurrence; provider_tool_call_id }
   | None -> None
 
-(* One provider response is one message. Unobserved_scope (Some n), read
-   only from journal lines, names scope n of the open turn, the same response
-   an observed delta of that scope names. Like tool events, text outside an
-   open turn has no frame. *)
+(* One provider response is one message, and the server's own text is one
+   more. Like tool events, text outside an open turn has no frame. *)
 let text_message state (response : Ag_ui.text_response) : Ag_ui.text_message option =
   match state.open_turn with
   | None -> None
@@ -62,8 +60,7 @@ let text_message state (response : Ag_ui.text_response) : Ag_ui.text_message opt
     let author : Ag_ui.message_author =
       match response with
       | Observed_response { response_scope; _ } -> Provider_scope response_scope
-      | Unobserved_scope (Some scope) -> Provider_scope scope
-      | Unobserved_scope None -> Server_written
+      | Server_text -> Server_written
     in
     Some { message_run_id = turn_run_id; message_turn = turn; author }
 

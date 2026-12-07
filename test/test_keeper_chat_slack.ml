@@ -296,8 +296,8 @@ let test_adapter_streams_one_edited_reply () =
         }
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-stream"; thread_id = "thread-stream" }
-      ; Masc.Keeper_chat_events.Text_delta {text="hello "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Text_delta {text="world "; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="hello "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="world "; response=Server_text}
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-stream" }
       ]
@@ -338,7 +338,7 @@ let test_adapter_stream_error_edits_accepted_reply () =
         }
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-error"; thread_id = "thread-error" }
-      ; Masc.Keeper_chat_events.Text_delta {text="partial "; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="partial "; response=Server_text}
       ; Masc.Keeper_chat_events.Event_error { message = "tool failed" }
       ]
       ~send_plain:(fun ~content:_ ->
@@ -358,7 +358,7 @@ let test_adapter_terminal_success_once () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-1"; thread_id = "thread-1" }
-      ; Masc.Keeper_chat_events.Text_delta {text="done"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="done"; response=Server_text}
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-1" }
       ]
       ~send_plain:(fun ~content ->
@@ -379,7 +379,7 @@ let test_runtime_attempt_discards_unfinished_text_and_keeps_tool_trail () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-retry"; thread_id = "thread-retry" }
-      ; Masc.Keeper_chat_events.Text_delta {text="stale"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="stale"; response=Server_text}
       ; Masc.Keeper_chat_events.Tool_call_start
           { occurrence =
               { stream_scope = 0; provider_message_id = None; block_index = 0 }
@@ -388,7 +388,7 @@ let test_runtime_attempt_discards_unfinished_text_and_keeps_tool_trail () =
           }
       ; Masc.Keeper_chat_events.Agent_core_runtime_attempt_started
           { runtime_id = Some "claude-3-7-sonnet"; attempt_index = Some 1 }
-      ; Masc.Keeper_chat_events.Text_delta {text="fresh"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="fresh"; response=Server_text}
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-retry" }
       ]
       ~send_plain:(fun ~content:_ -> fail "terminal reply uses block delivery")
@@ -452,8 +452,6 @@ let test_response_owner_survives_stream_and_retry () =
       ; Masc.Keeper_chat_events.Text_delta {text="A";response=response 1 1}
       ; Masc.Keeper_chat_events.Text_delta {text="B";response=response 1 2}
       ; Masc.Keeper_chat_events.Text_delta {text="stale";response=response 1 1}
-      ; Masc.Keeper_chat_events.Text_delta {text="U";response=Unobserved_scope (Some 4)}
-      ; Masc.Keeper_chat_events.Text_delta {text="old";response=response 1 3}
       ; Masc.Keeper_chat_events.Text_delta {text="C";response=response 1 4}
       ; reply_details "C"
       ; Masc.Keeper_chat_events.Run_finished {run_id="run-buffered"}
@@ -479,7 +477,7 @@ let test_protocol_diagnostic_cannot_mask_final_failure () =
   let outcomes =
     run_adapter
       [ Masc.Keeper_chat_events.Agent_core_stream_protocol_error protocol_error
-      ; Masc.Keeper_chat_events.Text_delta {text="final"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="final"; response=Server_text}
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-2" }
       ]
       ~send_plain:(fun ~content:_ -> Ok ())
@@ -532,10 +530,10 @@ let test_a_settled_adapter_delivers_nothing_the_turn_publishes_after_it () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-late"; thread_id = "thread-late" }
-      ; Masc.Keeper_chat_events.Text_delta {text="final answer"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="final answer"; response=Server_text}
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-late" }
-      ; Masc.Keeper_chat_events.Text_delta {text="published after the terminal"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="published after the terminal"; response=Server_text}
       ; Masc.Keeper_chat_events.Event_error
           { message = "published after the terminal" }
       ]
@@ -566,13 +564,13 @@ let test_publisher_is_not_wedged_behind_the_settled_adapter () =
     List.iter (Masc.Keeper_chat_events.publish stream)
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-wedge"; thread_id = "thread-wedge" }
-      ; Masc.Keeper_chat_events.Text_delta {text="final answer"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="final answer"; response=Server_text}
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-wedge" }
       ];
     for _ = 1 to events_past_the_terminal do
       Masc.Keeper_chat_events.publish stream
-        (Masc.Keeper_chat_events.Text_delta {text="published after the terminal"; response=Unobserved_scope (None)})
+        (Masc.Keeper_chat_events.Text_delta {text="published after the terminal"; response=Server_text})
     done;
     Masc.Keeper_chat_events.close stream;
     publisher_finished := true;
@@ -598,7 +596,7 @@ let test_adapter_settles_when_the_bus_closes_without_a_terminal () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-cut"; thread_id = "thread-cut" }
-      ; Masc.Keeper_chat_events.Text_delta {text="half an "; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="half an "; response=Server_text}
       ]
       ~send_plain:(fun ~content:_ -> fail "no terminal event, no send")
       ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "no terminal event, no send")
@@ -644,7 +642,7 @@ let test_runtime_attempt_discards_failed_attempt_blocks_and_run_started_cleans_s
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-prior"; thread_id = "thread-prior" }
       ; Masc.Keeper_chat_events.Text_delta
-          { text = "abandoned "; response = Unobserved_scope None }
+          { text = "abandoned "; response = Server_text }
       ; Masc.Keeper_chat_events.Run_started
           { run_id = "run-current"; thread_id = "thread-current" }
       ; Masc.Keeper_chat_events.Link_block
@@ -656,7 +654,7 @@ let test_runtime_attempt_discards_failed_attempt_blocks_and_run_started_cleans_s
       ; Masc.Keeper_chat_events.Agent_core_runtime_attempt_started
           { runtime_id = Some "failover-runtime"; attempt_index = Some 1 }
       ; Masc.Keeper_chat_events.Text_delta
-          { text = "clean failover"; response = Unobserved_scope None }
+          { text = "clean failover"; response = Server_text }
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-current" }
       ]
       ~send_plain:(fun ~content:_ -> fail "final reply uses block delivery")
@@ -763,8 +761,8 @@ let test_terminal_edit_waits_for_slack_interval () =
             (fun ~message_id:_ ->
               fail "successful streaming reply must not be deleted")
         }
-      [ Masc.Keeper_chat_events.Text_delta {text="hello "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Text_delta {text="world"; response=Unobserved_scope (None)}
+      [ Masc.Keeper_chat_events.Text_delta {text="hello "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="world"; response=Server_text}
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-paced" }
       ]
@@ -791,7 +789,7 @@ let test_adapter_external_effect_status_is_terminal_success () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-status"; thread_id = "thread-status" }
-      ; Masc.Keeper_chat_events.Text_delta {text="assistant preface that must not survive"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="assistant preface that must not survive"; response=Server_text}
       ; reply_details
           ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
           "assistant preface that must not survive"
@@ -867,7 +865,7 @@ let test_native_activity_failure_does_not_affect_delivery () =
               { stream_scope = 0; provider_message_id = None; block_index = 0 }
           ; tool_call_id = Some "call-activity"
           }
-      ; Masc.Keeper_chat_events.Text_delta {text="final"; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="final"; response=Server_text}
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-activity" }
       ]
       ~send_plain:(fun ~content:_ -> fail "final reply uses blocks sender")
@@ -955,10 +953,10 @@ let test_failed_stream_edit_rearms_the_throttle () =
         }
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-throttle"; thread_id = "thread-throttle" }
-      ; Masc.Keeper_chat_events.Text_delta {text="a "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Text_delta {text="b "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Text_delta {text="c "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Text_delta {text="d "; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="a "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="b "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="c "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="d "; response=Server_text}
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-throttle" }
       ]
       ~send_plain:(fun ~content:_ ->
@@ -992,7 +990,7 @@ let test_checkpoint_outcome_delivers_its_status () =
         }
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-ckpt"; thread_id = "thread-ckpt" }
-      ; Masc.Keeper_chat_events.Text_delta {text="hello "; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="hello "; response=Server_text}
       ; reply_details
           ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint "hello "
       ; Masc.Keeper_chat_events.Status_block
@@ -1038,9 +1036,9 @@ let test_unknown_outcome_post_retries_once_then_degrades () =
         }
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-post"; thread_id = "thread-post" }
-      ; Masc.Keeper_chat_events.Text_delta {text="a "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Text_delta {text="b "; response=Unobserved_scope (None)}
-      ; Masc.Keeper_chat_events.Text_delta {text="c "; response=Unobserved_scope (None)}
+      ; Masc.Keeper_chat_events.Text_delta {text="a "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="b "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="c "; response=Server_text}
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-post" }
       ]
       ~send_plain:(fun ~content:_ ->

@@ -425,7 +425,7 @@ let test_a_hand_off_is_checked_before_any_browser () =
 (* open_space names a Space and a Profile and nothing else. In a workspace
    with no server behind it nothing can be attached, so a request the tool
    accepts fails before any installation starts. *)
-let test_an_own_space_is_checked_before_any_browser () =
+let test_open_space_is_checked_before_any_browser () =
   let module Cap = Masc.Browser_capabilities in
   let open_space fields = addon_tool Cap.Act (("action",`String "open_space") :: fields) in
   let named = ["name",`String "Mine";"profile",`String "Default"] in
@@ -483,7 +483,7 @@ let () = run "browser surface" ["behavior",[
   test_case "a snapshot read is checked before any browser" `Quick test_a_snapshot_read_is_checked_before_any_browser;
   test_case "a snapshot target is checked before any browser" `Quick test_a_snapshot_target_is_checked_before_any_browser;
   test_case "a hand-off is checked before any browser" `Quick test_a_hand_off_is_checked_before_any_browser;
-  test_case "an own Space is checked before any browser" `Quick test_an_own_space_is_checked_before_any_browser;
+  test_case "open_space is checked before any browser" `Quick test_open_space_is_checked_before_any_browser;
   test_case "an exact inventory source never substitutes ambiguous or unreadable Pages" `Quick test_exact_inventory_tab;
   test_case "unreadable tabs do not block the requested readable tab" `Quick test_partial_inventory_preserves_requested_work;
   test_case "partial inventories remain incomplete without unavailable tabs" `Quick test_partial_inventory_without_unavailable_tabs;

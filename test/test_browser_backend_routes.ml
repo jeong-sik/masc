@@ -167,7 +167,7 @@ let unreadable_live_controller_never_authorizes_ego_input () =
       reaches_instance "Goal re-resolves its own Space after client reconnect" attached second_worker (live reconnected) B.Tabs_list
         (goal second_goal B.Tabs_list))
 
-(* RFC-browser-ego-spaces 4.3: a caller opens an ego Space of its own, served
+(* RFC-browser-ego-spaces 4.3: a caller opens an ego Space by name, served
    by one more installation of the ego package that already runs. *)
 let opened_client n name={(client n B.Ego_lite B.Ego_task_space) with space=Some {B.id=70+n;name}}
 let host_actor=Lane_addon_call_context.Host_actor "backend-routes"
@@ -298,7 +298,7 @@ let two_spaces_open_at_once () =
       (fun () -> open_space ~config ~name:"First space" ~profile:"Default")
       (fun () -> open_space ~config ~name:"Second space" ~profile:"Profile 1") in
     let one=opened_or_fail one and other=opened_or_fail other in
-    check bool "each caller holds its own Space's connection" true
+    check bool "each caller holds the connection of the Space it asked for" true
       (one.client.client_id=first.client_id && other.client.client_id=second.client_id);
     check bool "and attached it" true (not one.already_open && not other.already_open);
     check int "two installations serve the two Spaces" (List.length own+2) (List.length (installations ~config));
@@ -536,7 +536,7 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "a user-owned refusal routes its reclaim" `Slow a_user_owned_refusal_routes_its_reclaim;
   test_case "independent Ego Spaces route exact clients and reject duplicate controllers" `Slow independent_ego_spaces_route_exact_clients;
   test_case "unknown live controllers refuse Ego input and reads before dispatch" `Slow unreadable_live_controller_never_authorizes_ego_input];
-  "a caller opens its own ego Space",[
+  "a caller opens an ego Space by name",[
   test_case "a Space opens once, is answered again, and stays in its Profile" `Slow a_caller_opens_its_own_space;
   test_case "a Space that does not open leaves no installation" `Slow a_space_that_does_not_open_leaves_nothing;
   test_case "a caller with no Keeper opens nothing" `Slow a_caller_with_no_keeper_opens_nothing;

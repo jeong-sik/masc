@@ -562,6 +562,20 @@ class RunLocalExecutableBindingTest(unittest.TestCase):
                 )
             self.assertFalse((replacement / "dashboard" / "node_modules").exists())
 
+    def test_package_manager_command_runs_pnpm_directly_and_corepack_through_node(self):
+        # The dashboard fixture's node refuses every script, so the corepack
+        # argv is pinned here rather than through a build.
+        self.assertEqual(
+            ["/bin/pnpm"],
+            binding.package_manager_command("/bin/node", "/bin/pnpm", "pnpm"),
+        )
+        self.assertEqual(
+            ["/bin/node", "/lib/corepack.js", "pnpm"],
+            binding.package_manager_command("/bin/node", "/lib/corepack.js", "corepack"),
+        )
+        with self.assertRaises(binding.BindingError):
+            binding.package_manager_command("/bin/node", "/bin/pnpm", "npm")
+
     def test_cli_rejects_multiple_actions(self):
         result = subprocess.run(
             [

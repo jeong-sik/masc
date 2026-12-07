@@ -457,7 +457,7 @@ let machine_screen_of_json json =
     { width; height; png = { Lane_addon_types.uri; sha256 = Some sha256 } })
     (Machine_observation_packet.Screen_reference.of_json json)
 let read_machine_screen ~store ~max_bytes screen =
-  let* png = Lane_addon_store.read_blob ~max_bytes store screen.png in
+  let* png = Lane_addon_store.read_png_blob ~max_bytes store screen.png in
   if Rgb_png.dimensions png = Some (screen.width, screen.height) && Rgb_png.has_complete_chunks png
   then Ok png
   else Error "machine screen blob is not the PNG its observation names"

@@ -38,8 +38,9 @@ val machine_screen_of_json : Yojson.Safe.t -> (machine_screen, string) result
     than convert it. *)
 val read_machine_screen :
   store:Lane_addon_store.t -> max_bytes:int -> machine_screen -> (string, string) result
-(** The PNG bytes of the screen's blob. Bytes that are not a complete PNG of
-    the size the observation names are an error. *)
+(** The PNG bytes of the screen's [lane-png:] blob. Any other reference, or
+    bytes that are not a complete PNG of the size the observation names, is an
+    error. *)
 val offers : Lane_id.builtin -> kind list
 (** The source kinds a built-in lane offers a binding. [parse] accepts a
     [browser_document] source only from a Browser Lane backend listed here. *)

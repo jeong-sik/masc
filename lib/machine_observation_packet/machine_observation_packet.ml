@@ -40,9 +40,9 @@ let artifact ~id ~mime_type bytes =
   `Assoc ["id", `String id; "mime_type", `String mime_type;
     "data_base64", `String (Base64.encode_string bytes)]
 
-(* The screen's PNG is its own artifact, so its retained blob is the PNG file.
-   The machine_live artifact keeps the screen's format and size and names the
-   PNG by digest. *)
+(* The screen's PNG is its own image/png artifact. The host retains it as
+   [evidence/<sha256>.png] and names it [lane-png:<sha256>]; the machine_live
+   artifact keeps the screen's format and size and that name. *)
 let with_screen ~row_id ~screen live =
   match screen, live with
   | None, _ -> Ok (live, [], [])
@@ -53,7 +53,7 @@ let with_screen ~row_id ~screen live =
       let sha256, _ = reference_of screen.Screen.png in
       let reference = Screen_reference.to_json
           { Screen_reference.width = screen.Screen.width; height = screen.Screen.height;
-            uri = "lane-evidence:" ^ sha256; sha256 } in
+            uri = "lane-png:" ^ sha256; sha256 } in
       Ok (`Assoc (fields @ ["screen", reference]),
           [`Assoc ["artifact_id", `String id]],
           [artifact ~id ~mime_type:"image/png" screen.Screen.png])

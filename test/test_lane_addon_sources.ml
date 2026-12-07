@@ -294,10 +294,10 @@ let test_named_port_uses_exact_instance_and_keeps_coverage () = with_store (fun 
 
 (* Source fixtures provide already retained worker rows. Emulator setup below
    produces test data only; the source adapter cannot call an emulator. *)
-(* A worker's PNG is its own retained blob, declared as row evidence;
+(* A worker's PNG is its own retained PNG blob, declared as row evidence;
    machine_live.screen keeps its format, size and reference (#49804). *)
 let png_screen ~store ~width ~height ~rgb =
-  let reference = require (Store.write_blob store (require (Rgb_png.encode ~width ~height ~rgb))) in
+  let reference = require (Store.write_png_blob store (require (Rgb_png.encode ~width ~height ~rgb))) in
   `Assoc ["format",`String "png";"width",`Int width;"height",`Int height;
     "png",Types.evidence_to_json reference], [reference]
 
@@ -332,9 +332,12 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
   let source = acquire (fun _ -> Ok snapshot) in
   check bool "completed worker capture supplies context" true (member "complete" source = `Bool true);
   let capture = member "observations" source |> list |> List.hd in
-  check bool "the stored screen blob starts with the PNG signature" true
-    (String.starts_with ~prefix:Rgb_png.signature
-       (member "screen" capture |> own_reference |> Store.read_blob store |> require));
+  let screen_ref = member "screen" capture |> own_reference in
+  let sha256 = Option.get screen_ref.sha256 in
+  check string "the capture names the screen as a PNG blob" ("lane-png:" ^ sha256) screen_ref.uri;
+  let stored = Filename.concat (Filename.concat (Store.root store) "evidence") (sha256 ^ ".png") in
+  check bool "the stored screen blob is a .png file that starts with the PNG signature" true
+    (String.starts_with ~prefix:Rgb_png.signature (In_channel.with_open_bin stored In_channel.input_all));
   check bool "the screen's format and size stay in the observation JSON" true
     (member "screen_image" capture = `Assoc ["format",`String "png";"width",`Int 1;"height",`Int 1]);
   let refuse message image detail =
@@ -353,10 +356,16 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
   let screen, _ = png_screen ~store ~width:1 ~height:1 ~rgb:"\000\001\002" in
   refuse "a screen PNG the row does not declare is not retained" (screen, [])
     "machine screen PNG is not declared row evidence";
-  let text_blob = require (Store.write_blob store "not a picture") in
-  refuse "a screen reference to bytes that are not a PNG is refused"
+  let png_as_json = require (Store.write_blob store (require (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\001\002"))) in
+  refuse "a PNG kept under the JSON blob name is refused"
     (`Assoc ["format",`String "png";"width",`Int 1;"height",`Int 1;
-      "png",Types.evidence_to_json text_blob], [text_blob])
+      "png",Types.evidence_to_json png_as_json], [png_as_json])
+    "evidence is not a retained PNG blob";
+  let other_size, other_refs = png_screen ~store ~width:1 ~height:1 ~rgb:"\000\001\002" in
+  refuse "a PNG of another size than the observation names is refused"
+    ((match other_size with
+      | `Assoc fields -> `Assoc (List.map (fun (key, value) -> key, if key = "width" then `Int 2 else value) fields)
+      | json -> json), other_refs)
     "machine screen blob is not the PNG its observation names";
   List.iter (fun replacement ->
     let reads = ref 0 in
@@ -366,6 +375,30 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
   let wrong = {snapshot with worker_output={snapshot.worker_output with
     rows=List.map (fun (row : Types.row) -> {row with subject_id="different-load"}) snapshot.worker_output.rows}} in
   assert_unavailable "screen and input history must share an incarnation" (acquire (fun _ -> Ok wrong)))
+
+(* A PNG blob is the PNG file evidence/<sha256>.png, named lane-png:<sha256>.
+   The .json name and lane-evidence: stay with JSON blobs (#49804). *)
+let test_png_blob_is_a_png_file () = with_store (fun _dir store ->
+  let png = require (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\001\002") in
+  let sha256 = Store.digest png in
+  let reference = require (Store.write_png_blob store png) in
+  check string "a PNG blob is named lane-png" ("lane-png:" ^ sha256) reference.Types.uri;
+  check bool "the name is the one computed without writing" true (Store.png_blob_reference png = reference);
+  let evidence = Filename.concat (Store.root store) "evidence" in
+  let stored = Sys.readdir evidence |> Array.to_list
+    |> List.filter (String.starts_with ~prefix:sha256) in
+  check Alcotest.(list string) "the stored PNG blob path ends with .png" [sha256 ^ ".png"] stored;
+  check bool "the stored file starts with the PNG signature" true
+    (String.starts_with ~prefix:Rgb_png.signature
+       (In_channel.with_open_bin (Filename.concat evidence (sha256 ^ ".png")) In_channel.input_all));
+  check bool "the PNG reads back by its name" true (Store.read_png_blob store reference = Ok png);
+  check bool "bytes that are not a complete PNG are not a PNG blob" true
+    (Result.is_error (Store.write_png_blob store "not a picture"));
+  let json = require (Store.write_blob store "{}") in
+  check string "a JSON blob keeps lane-evidence" ("lane-evidence:" ^ Store.digest "{}") json.Types.uri;
+  check bool "a JSON blob keeps the .json name" true
+    (Sys.file_exists (Filename.concat evidence (Store.digest "{}" ^ ".json")));
+  check bool "a JSON blob is not read as a PNG" true (Result.is_error (Store.read_png_blob store json)))
 
 let test_native_input_history_is_frozen_with_capture () = with_store (fun dir store ->
   let msx = function Ok value -> value | Error error -> fail (Msx_lane.error_to_string error) in
@@ -812,6 +845,7 @@ let test_fusion_envelope_overflow_does_not_retain_or_remove_blobs () =
 
 let () = run "Lane source provenance" ["acquisition", [
   test_case "machine sources require a current attached worker" `Quick test_machine_source_requires_current_worker;
+  test_case "a PNG blob is a .png file named lane-png" `Quick test_png_blob_is_a_png_file;
   test_case "completed input identity preserves output, mapping and failure" `Quick
     test_completed_port_refresh_identity_preserves_status_and_output;
   test_case "Fusion envelope overflow creates no orphan and preserves existing evidence" `Quick

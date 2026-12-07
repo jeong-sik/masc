@@ -123,47 +123,68 @@ let write_with ~sync_parent t relative bytes = protect (fun () ->
   durable_directory t ~sync_parent (Filename.dirname path);
   Fs_compat.save_file_atomic_strict path bytes)
 let write = write_with ~sync_parent:sync_parent_directory
-let blob_path hash = Filename.concat "evidence" (hash ^ ".json")
-let canonical_blob_kind t hash = protect (fun () ->
+(* A retained blob is JSON or one PNG file. The format names the file and the
+   URI, so a PNG is never kept under a .json name (#49804). *)
+type blob_format = Json | Png
+type retained_kind = Blob of blob_format | Sequence
+let retained_kinds = [Blob Json; Blob Png; Sequence]
+let retained_scheme = function
+  | Blob Json -> "lane-evidence"
+  | Blob Png -> "lane-png"
+  | Sequence -> "lane-sequence"
+let retained_uri kind hash = retained_scheme kind ^ ":" ^ hash
+let retained_kind_of_uri uri =
+  match String.index_opt uri ':' with
+  | None -> None
+  | Some colon ->
+      let scheme = String.sub uri 0 colon in
+      List.find_opt (fun kind -> String.equal (retained_scheme kind) scheme) retained_kinds
+let blob_extension = function Json -> ".json" | Png -> ".png"
+let blob_path format hash = Filename.concat "evidence" (hash ^ blob_extension format)
+let canonical_blob_kind t format hash = protect (fun () ->
   let* _ = Fs_compat.inspect_owned_directory_chain
       ~ownership_root:t.root (Filename.concat t.root "evidence")
     |> Result.map_error Fs_compat.owned_directory_chain_rejection_to_string in
-  Ok (Fs_compat.exact_path_kind ~follow:false (Filename.concat t.root (blob_path hash))))
-let blob_reference_of_hash hash =
-  { uri = "lane-evidence:" ^ hash; sha256 = Some hash }
-let blob_reference bytes = blob_reference_of_hash (digest bytes)
-let write_blob t bytes =
+  Ok (Fs_compat.exact_path_kind ~follow:false (Filename.concat t.root (blob_path format hash))))
+let blob_reference_of_hash format hash =
+  { uri = retained_uri (Blob format) hash; sha256 = Some hash }
+let blob_reference bytes = blob_reference_of_hash Json (digest bytes)
+let png_blob_reference bytes = blob_reference_of_hash Png (digest bytes)
+let write_blob_as format t bytes =
   let hash = digest bytes in
-  let* () = write t (blob_path hash) bytes in
-  Ok (blob_reference_of_hash hash)
-let recovery_blob_path hash = Filename.concat "sampling-evidence" (hash ^ ".json")
+  let* () = write t (blob_path format hash) bytes in
+  Ok (blob_reference_of_hash format hash)
+let write_blob = write_blob_as Json
+let write_png_blob t bytes =
+  match Rgb_png.dimensions bytes with
+  | Some _ when Rgb_png.has_complete_chunks bytes -> write_blob_as Png t bytes
+  | Some _ | None -> Error "a PNG blob must hold one complete PNG file"
+let recovery_blob_path format hash =
+  Filename.concat "sampling-evidence" (hash ^ blob_extension format)
 let write_sampling_blob t bytes =
   let hash = digest bytes in
-  match write t (blob_path hash) bytes with
-  | Ok () -> Ok (blob_reference_of_hash hash)
+  match write t (blob_path Json hash) bytes with
+  | Ok () -> Ok (blob_reference_of_hash Json hash)
   | Error detail -> protect (fun () ->
       (* A missing leaf under a symlinked parent is not an owned missing
          canonical blob and cannot authorize fallback publication. *)
-      let* kind = canonical_blob_kind t hash
+      let* kind = canonical_blob_kind t Json hash
         |> Result.map_error (fun _ -> detail) in
       (* The immutable address is readable from recovery only for these
          canonical states. Do not advertise a blob behind an unreadable parent. *)
       match kind with
       | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR ->
-          let* () = write t (recovery_blob_path hash) bytes in
-          Ok (blob_reference_of_hash hash)
+          let* () = write t (recovery_blob_path Json hash) bytes in
+          Ok (blob_reference_of_hash Json hash)
       | Fs_compat.Exact_kind (Unix.S_REG) | Fs_compat.Exact_unknown
       | Fs_compat.Exact_kind (Unix.S_CHR) | Fs_compat.Exact_kind (Unix.S_BLK)
       | Fs_compat.Exact_kind (Unix.S_LNK) | Fs_compat.Exact_kind (Unix.S_FIFO)
       | Fs_compat.Exact_kind (Unix.S_SOCK) -> Error detail)
-type retained_kind = Blob | Sequence
 let retained_address (reference : evidence) =
-  match reference.sha256 with
-  | Some hash when String.length hash = 64
-      && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) hash ->
-      if reference.uri = "lane-evidence:" ^ hash then Ok (Blob, hash)
-      else if reference.uri = "lane-sequence:" ^ hash then Ok (Sequence, hash)
-      else Error "evidence is not retained in this Lane store"
+  match reference.sha256, retained_kind_of_uri reference.uri with
+  | Some hash, Some kind when String.length hash = 64
+      && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) hash
+      && reference.uri = retained_uri kind hash -> Ok (kind, hash)
   | _ -> Error "evidence is not retained in this Lane store"
 let sequences_directory = "sequences"
 let sequence_path hash = Filename.concat sequences_directory (hash ^ ".json")
@@ -207,13 +228,13 @@ let read_blob_bounded ~budget t reference =
     if digest bytes = hash then Ok bytes else Error (Read_failed "evidence digest mismatch") in
   match kind with
   | Sequence -> read (sequence_path hash)
-  | Blob ->
-      let canonical = blob_path hash in
-      let* kind = canonical_blob_kind t hash
+  | Blob format ->
+      let canonical = blob_path format hash in
+      let* kind = canonical_blob_kind t format hash
         |> Result.map_error (fun detail -> Read_failed detail) in
       (match kind with
        | Fs_compat.Exact_kind Unix.S_REG -> read canonical
-       | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR -> read (recovery_blob_path hash)
+       | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR -> read (recovery_blob_path format hash)
        | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR)
        | Fs_compat.Exact_kind (Unix.S_BLK) | Fs_compat.Exact_kind (Unix.S_LNK)
        | Fs_compat.Exact_kind (Unix.S_FIFO) | Fs_compat.Exact_kind (Unix.S_SOCK) ->
@@ -223,6 +244,11 @@ let read_blob ?(max_bytes=max_int) t reference =
   |> Result.map_error (function
     | Read_limit_exceeded -> "retained evidence exceeds the source envelope"
     | Read_failed detail -> detail)
+let read_png_blob ?max_bytes t reference =
+  let* kind, _ = retained_address reference in
+  match kind with
+  | Blob Png -> read_blob ?max_bytes t reference
+  | Blob Json | Sequence -> Error "evidence is not a retained PNG blob"
 
 type blob_slice = { content : string; snapshot : Fs_compat.owned_regular_file_snapshot }
 let read_blob_slice ?snapshot t reference ~offset ~max_bytes = protect (fun () ->
@@ -231,11 +257,11 @@ let read_blob_slice ?snapshot t reference ~offset ~max_bytes = protect (fun () -
     let* kind, hash = retained_address reference in
     let* relative = match kind with
       | Sequence -> Error "a retained host result must be a blob"
-      | Blob ->
-        let* kind = canonical_blob_kind t hash in
+      | Blob format ->
+        let* kind = canonical_blob_kind t format hash in
         (match kind with
-         | Fs_compat.Exact_kind Unix.S_REG -> Ok (blob_path hash)
-         | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR -> Ok (recovery_blob_path hash)
+         | Fs_compat.Exact_kind Unix.S_REG -> Ok (blob_path format hash)
+         | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR -> Ok (recovery_blob_path format hash)
          | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR | Unix.S_BLK | Unix.S_LNK
              | Unix.S_FIFO | Unix.S_SOCK) -> Error "retained result is not a regular file") in
     let path = Filename.concat t.root relative in
@@ -293,7 +319,7 @@ let write_sequence_node t node =
   let bytes = Yojson.Safe.to_string (`Assoc ["schema", `String sequence_schema;
     "entry_count", `Int count; "previous", previous; "record", record]) in
   let hash = digest bytes in
-  let reference = { uri = "lane-sequence:" ^ hash; sha256 = Some hash } in
+  let reference = { uri = retained_uri Sequence hash; sha256 = Some hash } in
   if Sys.file_exists (Filename.concat t.root (sequence_path hash)) then
     let* _ = read_blob t reference in Ok reference
   else let* () = write t (sequence_path hash) bytes in Ok reference
@@ -1509,11 +1535,13 @@ let retained_reference = function
 let rec source_references ?(declared_evidence=false) json =
   match json with
   | `Assoc fields ->
-      (match List.assoc_opt "uri" fields with
-       | Some (`String uri) when String.starts_with ~prefix:"lane-evidence:" uri
-           || (declared_evidence && String.starts_with ~prefix:"lane-sequence:" uri) ->
-           let* reference = retained_reference json in Ok [reference]
-       | _ -> List.fold_left (fun acc (key, value) ->
+      let retained = match List.assoc_opt "uri" fields with
+        | Some (`String uri) -> retained_kind_of_uri uri
+        | Some _ | None -> None in
+      (match retained with
+       | Some (Blob (Json | Png)) -> let* reference = retained_reference json in Ok [reference]
+       | Some Sequence when declared_evidence -> let* reference = retained_reference json in Ok [reference]
+       | Some Sequence | None -> List.fold_left (fun acc (key, value) ->
            let* acc = acc in
            let* references = match key, value with
              | "evidence", `List values -> references_in_values ~declared_evidence:true values
@@ -1572,15 +1600,15 @@ let freeze t ~instance_id ~binding ~row_ids =
           let* () = List.fold_left (fun result reference ->
             let* () = result in
             let* kind, _ = retained_address reference in
-            match kind with Blob -> Ok ()
+            match kind with Blob (Json | Png) -> Ok ()
             | Sequence -> fold_sequence ~seen:validated_sequences t reference ~init:()
                 ~f:(fun () _ _ -> Ok ())) (Ok ()) references in
           let matching = List.filter (fun (row : row) -> Row_ids.mem row.id requested) output.rows in
           let found = List.fold_left (fun ids (row : row) -> Row_ids.add row.id ids) found matching in
           let hash = digest bytes in
           let retained = `Assoc ["sequence", `Int seq;
-            "uri", `String ("lane-evidence:" ^ hash); "sha256", `String hash;
-            "path", `String (Filename.concat t.root (blob_path hash))] in
+            "uri", `String (retained_uri (Blob Json) hash); "sha256", `String hash;
+            "path", `String (Filename.concat t.root (blob_path Json hash))] in
           let size = String.length (Yojson.Safe.to_string retained) + (if acc = [] then 0 else 1) in
           if size > remaining then Error "selected evidence manifest exceeds package byte envelope; select fewer rows"
           else
@@ -1595,7 +1623,7 @@ let freeze t ~instance_id ~binding ~row_ids =
          history or assembling multiple full bodies in one memory buffer. *)
       let bytes = Yojson.Safe.to_string (base_bundle observations) in
       let* reference = write_blob t bytes in
-      let path = Filename.concat t.root (blob_path (digest bytes)) in
+      let path = Filename.concat t.root (blob_path Json (digest bytes)) in
       Ok (`Assoc ["instance_id", `String instance_id;
         "row_ids", `List (List.map (fun id -> `String id) row_ids);
         "evidence", `Assoc ["uri", `String reference.uri;
@@ -1627,7 +1655,7 @@ let publish_for_keeper ~base_path t frozen = protect (fun () ->
   let publish ~mime published reference =
     let* kind, _ = retained_address reference in
     match kind with
-    | Blob -> publish_one ~mime published reference
+    | Blob (Json | Png) -> publish_one ~mime published reference
     | Sequence ->
         let* published = fold_sequence ~seen:published_sequences t reference ~init:published
           ~f:(fun published reference _ ->

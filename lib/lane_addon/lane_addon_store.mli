@@ -25,8 +25,14 @@ val blob_reference : string -> Lane_addon_types.evidence
 (** Content-addressed reference without writing. It may be used to measure a
     complete acquisition envelope; publish it only after [write_blob] succeeds. *)
 val write_blob : t -> string -> (Lane_addon_types.evidence, string) result
-(** Publish every original byte durably; the returned address uses the digest
-    already computed for the published leaf. *)
+(** Publish every original byte durably as [evidence/<sha256>.json], named
+    [lane-evidence:<sha256>]; the returned address uses the digest already
+    computed for the published leaf. *)
+val png_blob_reference : string -> Lane_addon_types.evidence
+(** [lane-png:<sha256>] of a PNG file, without writing. *)
+val write_png_blob : t -> string -> (Lane_addon_types.evidence, string) result
+(** Publish one complete PNG file as [evidence/<sha256>.png], named
+    [lane-png:<sha256>]. Bytes that are not a complete PNG are refused. *)
 val write_sampling_blob : t -> string -> (Lane_addon_types.evidence, string) result
 (** Publish a terminal sampling blob, using an independently writable recovery
     directory if the ordinary blob location fails. Both readers resolve the
@@ -34,6 +40,8 @@ val write_sampling_blob : t -> string -> (Lane_addon_types.evidence, string) res
     recovery publication use the same digest of this call's original bytes. *)
 val read_blob : ?max_bytes:int -> t -> Lane_addon_types.evidence -> (string, string) result
 (** [max_bytes] rejects a retained file before allocating its complete body. *)
+val read_png_blob : ?max_bytes:int -> t -> Lane_addon_types.evidence -> (string, string) result
+(** [read_blob] of a [lane-png:] reference; any other reference is refused. *)
 type blob_slice = { content : string; snapshot : Fs_compat.owned_regular_file_snapshot }
 val read_blob_slice : ?snapshot:Fs_compat.owned_regular_file_snapshot ->
   t -> Lane_addon_types.evidence -> offset:int -> max_bytes:int ->

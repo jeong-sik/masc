@@ -10,8 +10,8 @@ end
 
 (** The [screen] field of a retained [machine_live] payload:
     [{"format": "png", "width": w, "height": h, "png": {"uri": ..., "sha256": ...}}].
-    The size and format stay in this JSON; [png] names the retained blob,
-    which holds only the PNG file (#49804). *)
+    The size and format stay in this JSON; [png] names the retained blob
+    [lane-png:<sha256>], which holds only the PNG file (#49804). *)
 module Screen_reference : sig
   type t = { width : int; height : int; uri : string; sha256 : string }
   val to_json : t -> Yojson.Safe.t

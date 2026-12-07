@@ -740,14 +740,16 @@ let scenario mode =
        | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing" | "exists"), None -> ()
        | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing" | "exists"), Some detail -> failf "the connection failed: %s" detail
        | ("no-version" | "in-use" | "inspect-fails-by-name" | "wrong-profile" | "exists-elsewhere" | "user-owned" | "inspect-fails-by-number" | "inspect-fails-operator"), Some detail ->
-         check bool "says why" true
-           (String_util.contains_substring detail
-              (match mode with
-               | "no-version" -> "not signed in"
-               | "wrong-profile" | "exists-elsewhere" -> "declared Profile"
-               | "user-owned" -> "operator_space_id"
-               | "inspect-fails-by-name" | "inspect-fails-by-number" | "inspect-fails-operator" -> "listing could not be read"
-               | _ -> "EGO_TASK_SPACE_NAME_IN_USE"))
+         let why = match mode with
+           | "no-version" -> "not signed in"
+           | "wrong-profile" | "exists-elsewhere" -> "declared Profile"
+           | "user-owned" -> "operator_space_id"
+           | "inspect-fails-by-name" | "inspect-fails-by-number" | "inspect-fails-operator" -> "listing could not be read"
+           | _ -> "EGO_TASK_SPACE_NAME_IN_USE" in
+         (* The refusal is printed: a start that ended for another reason,
+            such as a version probe that timed out, reads differently. *)
+         if not (String_util.contains_substring detail why) then
+           failf "%s was refused without saying %S: %s" mode why detail
        | _, None -> failf "%s started" mode
        | _, Some detail -> failf "%s: %s" mode detail);
       check bool "owner input is fenced at the end" true (Owner.is_retired owner));

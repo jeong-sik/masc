@@ -379,6 +379,8 @@ let open_space ~run ~run_native ~now ~admission ~version ~capture_directory ~dow
      read would be made again in whichever Profile is ego's default, and
      that Space would then hold the name. A Space of the name the operator
      owns is refused here: opening one by its number ends the nodejs process.
+     That is also how ego lists a Space an agent made and finished with
+     Pages kept: its name stays and its owner is the operator (E7).
      When the listing cannot be read nothing is opened. [listed_id] is the
      number ego must answer. *)
   let* reference,profile_id,listed_id=match admission with
@@ -391,7 +393,7 @@ let open_space ~run ~run_native ~now ~admission ~version ~capture_directory ~dow
          | [space] ->
            (match space.listed_owner with
             | Operator_owner -> Error (Printf.sprintf
-                "ego task space %S belongs to the operator; declare it with operator_space_id so the Keeper can claim it" name)
+                "ego task space %S belongs to the operator, so it is not opened by its name; an installation declares it with operator_space_id so the Keeper can claim it, and a Space a Keeper opens takes another name" name)
             | Agent_owner | Handed_to_operator ->
               if String.equal space.listed_profile profile_id then Ok (`Int space.listed_id, None, Some space.listed_id)
               else Error (other_profile ~name ~actual:space.listed_profile ~declared:profile_id))

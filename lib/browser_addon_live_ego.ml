@@ -276,7 +276,8 @@ let end_session t = match t.current with
 
 let version ~env ~command =
   let* output = run_command ~env ~timeout_s:version_timeout_s ~stdin:"" ~command ["--version"]
-    |> Result.map_error Peer.run_failure_message in
+    (* Named, so that a slow version probe is not read as a slow script. *)
+    |> Result.map_error (fun failure -> "ego-browser --version: " ^ Peer.run_failure_message failure) in
   Browser_runtime_dependencies.ego_versions output
 
 let capture_directory () = Eio_unix.run_in_systhread (fun () ->

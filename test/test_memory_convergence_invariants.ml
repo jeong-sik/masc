@@ -61,7 +61,8 @@ let test_join_laws () =
 ;;
 
 let test_compaction_and_growth_are_both_kept () =
-  (* #54391 review: a later request must not replace a held one. *)
+  (* #54391 review: a request of one kind never replaces a held request of
+     the other kind. *)
   let held = Lattice.latch (Lattice.latch Lattice.bottom (compaction 7)) (growth 900 200) in
   check bool "both reasons are held" true
     (Lattice.triggers held = [ compaction 7; growth 900 200 ]);
@@ -83,8 +84,8 @@ let test_stopped_machine_keeps_both_reasons () =
     }
   in
   let m0 = Machine.stopped ~lane:None ~last_ask:2 Masc.Librarian_store.Store_unwritable in
-  let m1 = Machine.decide place m0 ~at:10.0 (Machine.Compaction_epoch_advanced { epoch_id = 7 }) in
-  let m2 = Machine.decide place m1 ~at:11.0 (Machine.Molt_requested (growth 900 200)) in
+  let m1 = Machine.decide place m0 ~at:10.0 (Machine.Molts_requested (Lattice.of_trigger (compaction 7))) in
+  let m2 = Machine.decide place m1 ~at:11.0 (Machine.Molts_requested (Lattice.of_trigger (growth 900 200))) in
   check bool "Stopped after epoch 7 and a growth request keeps both" true
     (Lattice.triggers m2.pending_molt = [ compaction 7; growth 900 200 ]);
   let m3 =

@@ -86,10 +86,4 @@ let primary t =
 
 let without_growth t = { t with growth = None }
 
-let has_structural t =
-  match t.compaction_epoch with
-  | Some (_ : int) -> true
-  | None -> false
-;;
-
 let to_json t = `List (List.map Librarian_lifecycle.molt_trigger_to_json (triggers t))

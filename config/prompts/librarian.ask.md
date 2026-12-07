@@ -107,7 +107,7 @@ template_variables: []
    {"op": "synthesize", "refs": ["m1", "m3"], "claim": "...", "category": "lesson", "rule_id": "cross_category_synthesis", "from": ["u1"]}
    ```
    - `merge`와 달리 전제 기억(`m1`, `m3`)을 삭제하지 않고 보존하며, 새 fact의 `basis`를 `Derived` 증명 경로로 자동 연결합니다.
-7. **`molt`** — **구조적 생애주기 경계(압축 에포크 전진 또는 합성 주기 완료)에서 대체되었거나 일시적 잡음인 기억을 능동적으로 차가운 아카이브로 탈피(Ship-of-Theseus Molting)** (필드: `op`, `refs`, `reason`)
+7. **`molt`** — **정리 라운드(압축 에포크 전진, 또는 커밋이 기억 크기를 기준 너머로 키움)에서 대체되었거나 일시적 잡음인 기억을 능동적으로 차가운 아카이브로 탈피(Ship-of-Theseus Molting)** (필드: `op`, `refs`, `reason`)
    ```json
    {"op": "molt", "refs": ["m6", "m7"], "reason": "압축 에포크 전진 시 이미 통합 완료된 일시적 작업 상태 정리"}
    ```

@@ -3,8 +3,8 @@
 
     A molt request arrives while an ask is in flight, while no lane is
     declared or while the writer is stopped, and is held until the Librarian
-    can ask. This value keeps every held reason, so a later request never
-    replaces an earlier one (#54391 review).
+    can ask. A request of one kind never replaces a held request of the
+    other kind (#54391 review); within a kind the larger value is kept.
 
     {b Components.} The latest compaction epoch (the larger [epoch_id]
     wins) and the largest growth measurement (by [current_bytes], then
@@ -55,9 +55,6 @@ val primary : t -> Librarian_lifecycle.molt_trigger option
     kept. Used when a held growth request is no longer needed because Memory
     shrank below its threshold. *)
 val without_growth : t -> t
-
-(** Whether a structural reason (a compaction) is held. *)
-val has_structural : t -> bool
 
 (** The held reasons as a JSON list of {!Librarian_lifecycle.molt_trigger_to_json}
     values, in {!triggers} order. *)

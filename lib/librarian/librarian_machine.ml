@@ -215,9 +215,8 @@ let growth_molt_trigger ~keeper_id ~before_facts ~after_facts =
 ;;
 
 (* Held molt requests join in a semilattice (#54391 review): a growth request
-   never displaces a structural trigger, and two structural triggers are both
-   kept instead of the newer overwriting the older. The writer's coalescing
-   mailbox merges with the same join. *)
+   never displaces a held compaction, and a later epoch keeps the larger id.
+   The writer's coalescing mailbox merges with the same join. *)
 let latch_pending_molt = Pending_molt_lattice.latch
 
 let pending_molt_still_needed place store = function
@@ -398,8 +397,6 @@ type event =
       ; result : ended
       }
   | Declaration_changed of declared option
-  | Compaction_epoch_advanced of { epoch_id : int }
-  | Molt_requested of Librarian_lifecycle.molt_trigger
   | Molts_requested of Pending_molt_lattice.t
 
 (* The answer of an ask that is not the current one is dropped; only one
@@ -1016,39 +1013,9 @@ let table place t ~at event =
      currently in flight or no lane is declared yet so requests are never
      silently dropped. Never driven by wall-clock TTL or numeric score weights. *)
   | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
-    , Compaction_epoch_advanced { epoch_id } ) ->
-    let trigger = Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } in
-    molts_requested_open t ~at store (Pending_molt_lattice.of_trigger trigger)
-  | Asking _, Compaction_epoch_advanced { epoch_id } ->
-    let trigger = Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } in
-    { t with pending_molt = latch_pending_molt t.pending_molt trigger }
-  | Stopped stop, Compaction_epoch_advanced { epoch_id } ->
-    let trigger = Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } in
-    let stop_kind =
-      match stop with
-      | Store.Log_diverged _ -> "log_diverged"
-      | Store.Memory_unreadable -> "memory_unreadable"
-      | Store.Log_unreadable -> "log_unreadable"
-      | Store.Store_unwritable -> "store_unwritable"
-      | Store.Raised _ -> "raised"
-    in
-    Log.Keeper.warn
-      ~keeper_name:place.keeper_id
-      "librarian memory writer is stopped (%s); latching compaction molt trigger epoch=%d until resume"
-      stop_kind
-      epoch_id;
-    { t with pending_molt = latch_pending_molt t.pending_molt trigger }
-  | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
-    , Molt_requested trigger ) ->
-    molts_requested_open t ~at store (Pending_molt_lattice.of_trigger trigger)
-  | ( (Idle { store; seen_length = (_ : int option) } | Resting store | Refused_at_bottom store)
     , Molts_requested incoming ) -> molts_requested_open t ~at store incoming
-  | Asking _, Molt_requested trigger ->
-    { t with pending_molt = latch_pending_molt t.pending_molt trigger }
   | Asking _, Molts_requested incoming ->
     { t with pending_molt = Pending_molt_lattice.join t.pending_molt incoming }
-  | Stopped stop, Molt_requested trigger ->
-    molts_requested_stopped place t stop (Pending_molt_lattice.of_trigger trigger)
   | Stopped stop, Molts_requested incoming -> molts_requested_stopped place t stop incoming
 
 ;;
@@ -1063,8 +1030,7 @@ let decide place t ~at event =
   | Declaration_changed lane when same_lane t.lane lane -> { t with lane }
   | Declaration_changed (_ : declared option) ->
     table place { t with narrowing = Librarian_width.empty } ~at event
-  | Turn_closed | Pulse | Ask_ended _ | Compaction_epoch_advanced _ | Molt_requested _
-  | Molts_requested _ ->
+  | Turn_closed | Pulse | Ask_ended _ | Molts_requested _ ->
     table place t ~at event
 ;;
 

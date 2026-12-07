@@ -25,6 +25,14 @@ module Backpressure = Runtime_candidate_backpressure
 module EO = Agent_core.Exact_output
 module Digest = Agent_core.Checkpoint_objects
 
+(* The writer's mailbox delivers a committed compaction epoch as one coalesced
+   molt request. *)
+let compaction_molt epoch_id =
+  Machine.Molts_requested
+    (Masc.Pending_molt_lattice.of_trigger
+       (Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id }))
+;;
+
 let keeper_id = "keeper-a"
 
 let turn_log =
@@ -1823,7 +1831,7 @@ let test_fits_none_triggers_per_category_chunked_molt () =
   let v = add_fact v ~at:103.0 ~category:Types.Lesson "batch tool reads in parallel" in
   (* Trigger a full-memory structural molt *)
   let molting =
-    Machine.decide place v ~at:200.0 (Compaction_epoch_advanced { epoch_id = 1 })
+    Machine.decide place v ~at:200.0 (compaction_molt 1)
   in
   let ask_num, q =
     match molting.state with
@@ -1920,7 +1928,7 @@ let test_per_keeper_secret_redaction_and_pending_molt_categories_reset () =
             }))
   in
   let molting =
-    Machine.decide place v ~at:110.0 (Compaction_epoch_advanced { epoch_id = 1 })
+    Machine.decide place v ~at:110.0 (compaction_molt 1)
   in
   let ask_num =
     match molting.state with
@@ -1965,7 +1973,7 @@ let test_per_keeper_secret_redaction_and_pending_molt_categories_reset () =
   let v2 = add_f v2 ~at:101.0 ~category:Types.Constraint "rule-a" in
   let v2 = add_f v2 ~at:102.0 ~category:Types.Fact "fact-b" in
   let v2 = add_f v2 ~at:103.0 ~category:Types.Lesson "lesson-c" in
-  let m2 = Machine.decide p2 v2 ~at:200.0 (Compaction_epoch_advanced { epoch_id = 1 }) in
+  let m2 = Machine.decide p2 v2 ~at:200.0 (compaction_molt 1) in
   let ask_m2 =
     match m2.state with
     | Asking { asking = { ask; _ }; _ } -> ask
@@ -2014,7 +2022,7 @@ let test_per_keeper_secret_redaction_and_pending_molt_categories_reset () =
     }
   in
   let fresh_molt =
-    Machine.decide p2 stale_idle ~at:206.0 (Compaction_epoch_advanced { epoch_id = 2 })
+    Machine.decide p2 stale_idle ~at:206.0 (compaction_molt 2)
   in
   check bool "start_molt clears stale pending_molt_categories" true
     (Option.is_none fresh_molt.pending_molt_categories);

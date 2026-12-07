@@ -584,7 +584,7 @@ let test_live_librarian_writers_molt_latch_and_wire_protocol () =
         ]
       | 2 ->
         (* Second molt (Compaction_epoch_advanced): pause on gate so a concurrent
-           Molt_requested arrives while machine is in Asking _, then return ops = []
+           Molts_requested arrives while machine is in Asking _, then return ops = []
            (Unchanged) to prove both Asking-state latching AND zero spin! *)
         ignore (Eio.Promise.try_resolve resolve_latch_entered () : bool);
         Eio.Promise.await latch_gate;
@@ -1055,7 +1055,7 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
         | Render.Within_threshold _ -> ()
         | Render.Molt_recommended _ | Render.Backstop_exceeded _ ->
           fail "retraction must never be blocked by Stopped backstop"));
-  (* (d) Librarian_machine: Stopped _, Molt_requested preserves pending_molt across resume! *)
+  (* (d) Librarian_machine: Stopped _, Molts_requested preserves pending_molt across resume! *)
   let stopped_kid = "keeper-stopped-resume" in
   let place : Masc.Librarian_machine.place =
     { memory_dir = keepers_dir; turns_dir; keeper_id = stopped_kid }
@@ -1098,24 +1098,27 @@ let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
       place
       m0
       ~at:10.0
-      (Masc.Librarian_machine.Molt_requested
-         (Lifecycle.Memory_growth_molt_requested { current_bytes = 900; threshold_bytes = 200 }))
+      (Masc.Librarian_machine.Molts_requested
+         (Masc.Pending_molt_lattice.of_trigger
+            (Lifecycle.Memory_growth_molt_requested { current_bytes = 900; threshold_bytes = 200 })))
   in
   let m2 =
     Masc.Librarian_machine.decide
       place
       m1
       ~at:11.0
-      (Masc.Librarian_machine.Molt_requested
-         (Lifecycle.Compaction_epoch_advanced { epoch_id = 5 }))
+      (Masc.Librarian_machine.Molts_requested
+         (Masc.Pending_molt_lattice.of_trigger
+            (Lifecycle.Compaction_epoch_advanced { epoch_id = 5 })))
   in
   let m3 =
     Masc.Librarian_machine.decide
       place
       m2
       ~at:12.0
-      (Masc.Librarian_machine.Molt_requested
-         (Lifecycle.Memory_growth_molt_requested { current_bytes = 950; threshold_bytes = 200 }))
+      (Masc.Librarian_machine.Molts_requested
+         (Masc.Pending_molt_lattice.of_trigger
+            (Lifecycle.Memory_growth_molt_requested { current_bytes = 950; threshold_bytes = 200 })))
   in
   check bool "Stopped state latched the compaction with precedence over growth molt" true
     (Masc.Pending_molt_lattice.primary m3.pending_molt

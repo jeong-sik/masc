@@ -236,17 +236,11 @@ type event =
       ; result : ended
       }
   | Declaration_changed of declared option
-  | Compaction_epoch_advanced of { epoch_id : int }
-  (** Structural lifecycle boundary: the Keeper's anchored compaction epoch
-      advanced, triggering proactive declarative molting and cross-category
-      synthesis when the store is open and idle/resting. *)
-  | Molt_requested of Librarian_lifecycle.molt_trigger
   | Molts_requested of Pending_molt_lattice.t
-      (** Every request the writer's mailbox coalesced since its last wake,
-          delivered as one event so one molt ask discharges them all. *)
-  (** Non-blocking molt request: a committed compaction epoch, or a commit
-      that grew the rendered current facts past
-      [memory_os.facts_max_bytes]. *)
+      (** Every molt request the writer's mailbox coalesced since its last
+          wake: a committed compaction epoch, or a commit that grew the
+          rendered current facts past [memory_os.facts_max_bytes]. Delivered
+          as one event so one molt ask discharges them all. *)
 
 (** One event (§9.3). A [Declaration_changed] whose lane value is the one
     held does not reach the table: the registry and the runtime table send

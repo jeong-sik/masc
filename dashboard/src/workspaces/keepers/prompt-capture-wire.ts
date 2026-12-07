@@ -239,11 +239,9 @@ const PromptDiffSchema = Schema.Struct({
 })
 
 export type PromptCapture = Schema.Schema.Type<typeof PromptCaptureSchema>
-export type PromptBlock = PromptCapture['blocks'][number]
 export type PromptCaptureIndexBlock = Schema.Schema.Type<typeof PromptCaptureIndexBlockSchema>
 export type PromptCaptureIndexEntry = Schema.Schema.Type<typeof PromptCaptureIndexEntrySchema>
 export type PromptCaptureIndexPage = Schema.Schema.Type<typeof PromptCaptureIndexPageSchema>
-export type DiffLine = Schema.Schema.Type<typeof DiffLineSchema>
 export type DiffHunk = Schema.Schema.Type<typeof DiffHunkSchema>
 export type BlockDiff = Schema.Schema.Type<typeof BlockDiffSchema>
 export type CarrierDiff = Schema.Schema.Type<typeof CarrierDiffSchema>

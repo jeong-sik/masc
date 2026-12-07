@@ -188,8 +188,6 @@ export const RELOAD_SCOPE_COPY = Object.freeze({
   },
 })
 
-export type ReloadScopeCopyKey = keyof typeof RELOAD_SCOPE_COPY
-
 /** Closed 16 `Prompt_block_id` labels matching `prompt-capture-wire.ts` and `SPEC.md` §7.3. */
 export const PROMPT_BLOCK_COPY = Object.freeze({
   keeper_instructions: { ko: '키퍼 지침', en: 'Keeper Instructions' },

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { observedAbsent } from '../../core/resource-cache'
@@ -253,6 +254,7 @@ describe('WorkflowsTab DOM integration', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     sessionEpoch.value += 1
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-1' })
@@ -365,17 +367,33 @@ describe('WorkflowsTab DOM integration', () => {
         })
       }
 
-      if (url.startsWith('/api/v1/dashboard/planning')) {
+      if (url.startsWith('/graphql')) {
         return jsonResponse({
-          goals: [{
-            id: 'g-1',
-            title: '문서 검증 완료',
-            phase: 'awaiting_confirmation',
-            priority: 1,
-            measure: { kind: 'boolean', label: '검증 통과' },
-            procedure: '리뷰',
-          }],
-          tasks: [],
+          data: {
+            planning: {
+              __typename: 'PlanningSnapshot',
+              goals: [{
+                id: 'Goal:g-1',
+                goalId: 'g-1',
+                criterionRevision: 'rev-1',
+                title: '문서 검증 완료',
+                measure: { __typename: 'GoalDoneWhenMeasure', condition: '검증 통과' },
+                procedure: '리뷰',
+                dueDate: null,
+                priority: 1,
+                phase: { kind: 'AWAITING_CONFIRMATION', resumePhase: null },
+                lastReviewNote: null,
+                createdAt: '2026-12-07T00:00:00Z',
+                updatedAt: '2026-12-07T07:00:00Z',
+                criterionReview: { state: 'VIABLE', reason: '확인됨', detail: null },
+                verification: {
+                  __typename: 'GoalVerificationRecord',
+                  goalId: 'g-1',
+                  completion: { __typename: 'GoalCompletionIdle', idle: true },
+                },
+              }],
+            },
+          },
         })
       }
 
@@ -497,7 +515,9 @@ describe('WorkflowsTab DOM integration', () => {
           coverage: [],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [] })
+      if (url.startsWith('/graphql')) {
+        return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+      }
       if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({
@@ -523,6 +543,8 @@ describe('WorkflowsTab DOM integration', () => {
       expect(requestedUrls).toContain('/api/v1/lane-addons')
     })
     expect(requestedUrls).not.toContain(SUBSCRIPTIONS_PATH)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/planning'))).toBe(false)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql'))).toBe(true)
   })
 
   it('disambiguates lane IDs across entity kinds, trims assignees, ignores serving rest state, and isolates Done tasks', () => {
@@ -553,7 +575,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(snap.idleKeepers.map((k) => k.name)).toEqual(['done-only'])
   })
 
-  it('surfaces a strict parse alert when /api/v1/dashboard/planning returns a malformed payload', async () => {
+  it('surfaces a strict parse alert when GraphQL planning returns an error payload', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/api/v1/lane-addons') {
@@ -562,7 +584,7 @@ describe('WorkflowsTab DOM integration', () => {
       if (url === SUBSCRIPTIONS_PATH) {
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: null, subscriptions: [], reader_states: [] })
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ ok: false, reason: 'ledger unavailable' })
+      if (url.startsWith('/graphql')) return jsonResponse({ errors: [{ message: 'ledger unavailable' }] })
       if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
@@ -578,5 +600,88 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('ledger unavailable')
     })
+  })
+
+  it('isolates a malformed Relay Goal row without dropping valid Goal cards', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: null, subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) {
+        return jsonResponse({
+          data: {
+            planning: {
+              __typename: 'PlanningSnapshot',
+              goals: [
+                {
+                  id: 'Goal:g-ok',
+                  goalId: 'g-ok',
+                  criterionRevision: 'rev-1',
+                  title: '정상 목표',
+                  measure: { __typename: 'GoalDoneWhenMeasure', condition: '통과' },
+                  procedure: '검증',
+                  dueDate: null,
+                  priority: 1,
+                  phase: { kind: 'EXECUTING', resumePhase: null },
+                  lastReviewNote: null,
+                  createdAt: '2026-12-07T00:00:00Z',
+                  updatedAt: '2026-12-07T07:00:00Z',
+                  criterionReview: { state: 'VIABLE', reason: 'ok', detail: null },
+                  verification: {
+                    __typename: 'GoalVerificationRecord',
+                    goalId: 'g-ok',
+                    completion: { __typename: 'GoalCompletionIdle', idle: true },
+                  },
+                },
+                {
+                  id: 'Goal:g-bad',
+                  goalId: 'g-bad',
+                  criterionRevision: 'rev-1',
+                  title: '깨진 목표',
+                  measure: { __typename: 'GoalDoneWhenMeasure', condition: '통과' },
+                  procedure: '검증',
+                  dueDate: null,
+                  priority: 2,
+                  // PAUSED without resumePhase violates mapRelayGoalToItem invariant
+                  phase: { kind: 'PAUSED', resumePhase: null },
+                  lastReviewNote: null,
+                  createdAt: '2026-12-07T00:00:00Z',
+                  updatedAt: '2026-12-07T07:00:00Z',
+                  criterionReview: { state: 'VIABLE', reason: 'ok', detail: null },
+                  verification: {
+                    __typename: 'GoalVerificationRecord',
+                    goalId: 'g-bad',
+                    completion: { __typename: 'GoalCompletionIdle', idle: true },
+                  },
+                },
+              ],
+            },
+          },
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [{ id: 't-ok', title: '작업', status: 'InProgress', priority: 1, assignee: 'alpha', goal_id: 'g-ok' }],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('Goal 1건을 형식 불일치로 제외했습니다.')
+    })
+    expect(container.querySelector('[data-testid="lane-goal-g-ok"]')?.textContent).toContain('정상 목표')
   })
 })

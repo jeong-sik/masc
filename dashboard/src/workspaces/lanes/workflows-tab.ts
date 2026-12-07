@@ -1,7 +1,9 @@
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { graphql, readInlineData } from 'relay-runtime'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { WORK_PLANNING_PATH } from '../../config/constants'
+import type { WorkflowsTabGoal_goal$key } from '../../__generated__/WorkflowsTabGoal_goal.graphql'
+import type { WorkflowsTabPlanningQuery } from '../../__generated__/WorkflowsTabPlanningQuery.graphql'
 import {
   authSession,
   canAccessAdmin,
@@ -18,8 +20,10 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core/observer'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
-import { apiGet, apiMutate } from '../../core/transport'
+import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
 import {
   expectOptionalArrayField,
   expectOptionalRecordArrayField,
@@ -65,13 +69,11 @@ import {
   type ScheduleProjection,
   type ScheduleRow,
 } from '../work/schedule-observation'
+import { mapRelayGoalToItem, relayGoalStoreUnavailableError } from '../work/planning-relay'
 import { executionKey, loadTaskSources, type ExecutionTasks } from '../work/task-sources'
 import {
-  asNonEmptyString,
-  decodeGoalItem,
   goalPhaseLabel,
   goalPhaseTone,
-  isRecord,
   type GoalItem,
   type TaskItem,
 } from '../work/types'
@@ -150,25 +152,301 @@ interface DecodedGoalsPayload {
   readonly rejectedCount: number
 }
 
-function decodeGoalsPayload(raw: unknown): DecodedGoalsPayload {
-  const ctx = `GET ${WORK_PLANNING_PATH}`
-  if (!isRecord(raw)) {
-    throw new Error(`${ctx}: 목표 응답은 JSON 객체여야 합니다.`)
+const workflowsTabGoalFragment = graphql`
+  fragment WorkflowsTabGoal_goal on Goal @inline {
+    goalId
+    criterionRevision
+    title
+    measure {
+      __typename
+      ... on GoalCountMeasure {
+        noun
+        total
+      }
+      ... on GoalQuantityMeasure {
+        unit
+        direction
+        target
+      }
+      ... on GoalDoneWhenMeasure {
+        condition
+      }
+    }
+    procedure
+    dueDate
+    priority
+    phase {
+      kind
+      resumePhase
+    }
+    lastReviewNote
+    createdAt
+    updatedAt
+    criterionReview {
+      state
+      reason
+      detail
+    }
+    verification {
+      __typename
+      ... on GoalVerificationLedgerError {
+        detail
+      }
+      ... on GoalVerificationRecord {
+        goalId
+        completion {
+          __typename
+          ... on GoalCompletionIdle {
+            idle
+          }
+          ... on GoalProofPending {
+            requestId
+            requestedAt
+            criterion {
+              revision
+              title
+              procedure
+              measure {
+                __typename
+                ... on GoalCountMeasure { noun total }
+                ... on GoalQuantityMeasure { unit direction target }
+                ... on GoalDoneWhenMeasure { condition }
+              }
+            }
+          }
+          ... on GoalProofProven {
+            verdict {
+              requestId
+              verificationRunId
+              actor
+              evidence
+              recordedAt
+              criterion {
+                revision
+                title
+                procedure
+                measure {
+                  __typename
+                  ... on GoalCountMeasure { noun total }
+                  ... on GoalQuantityMeasure { unit direction target }
+                  ... on GoalDoneWhenMeasure { condition }
+                }
+              }
+            }
+            timing {
+              stage
+              creationToProofSeconds
+              proofToConfirmationSeconds
+              provenAt
+            }
+          }
+          ... on GoalProofRefuted {
+            reason
+            verdict {
+              requestId
+              verificationRunId
+              actor
+              evidence
+              recordedAt
+              criterion {
+                revision
+                title
+                procedure
+                measure {
+                  __typename
+                  ... on GoalCountMeasure { noun total }
+                  ... on GoalQuantityMeasure { unit direction target }
+                  ... on GoalDoneWhenMeasure { condition }
+                }
+              }
+            }
+          }
+          ... on GoalHumanConfirmed {
+            operatorId
+            confirmedAt
+            verdict {
+              requestId
+              verificationRunId
+              actor
+              evidence
+              recordedAt
+              criterion {
+                revision
+                title
+                procedure
+                measure {
+                  __typename
+                  ... on GoalCountMeasure { noun total }
+                  ... on GoalQuantityMeasure { unit direction target }
+                  ... on GoalDoneWhenMeasure { condition }
+                }
+              }
+            }
+            timing {
+              stage
+              creationToProofSeconds
+              proofToConfirmationSeconds
+              provenAt
+            }
+          }
+          ... on GoalStaleCriterion {
+            historicalCompletion {
+              __typename
+              ... on GoalProofPending {
+                requestId
+                requestedAt
+                criterion {
+                  revision
+                  title
+                  procedure
+                  measure {
+                    __typename
+                    ... on GoalCountMeasure { noun total }
+                    ... on GoalQuantityMeasure { unit direction target }
+                    ... on GoalDoneWhenMeasure { condition }
+                  }
+                }
+              }
+              ... on GoalProofProven {
+                verdict {
+                  requestId
+                  verificationRunId
+                  actor
+                  evidence
+                  recordedAt
+                  criterion {
+                    revision
+                    title
+                    procedure
+                    measure {
+                      __typename
+                      ... on GoalCountMeasure { noun total }
+                      ... on GoalQuantityMeasure { unit direction target }
+                      ... on GoalDoneWhenMeasure { condition }
+                    }
+                  }
+                }
+              }
+              ... on GoalProofRefuted {
+                reason
+                verdict {
+                  requestId
+                  verificationRunId
+                  actor
+                  evidence
+                  recordedAt
+                  criterion {
+                    revision
+                    title
+                    procedure
+                    measure {
+                      __typename
+                      ... on GoalCountMeasure { noun total }
+                      ... on GoalQuantityMeasure { unit direction target }
+                      ... on GoalDoneWhenMeasure { condition }
+                    }
+                  }
+                }
+              }
+              ... on GoalHumanConfirmed {
+                operatorId
+                confirmedAt
+                verdict {
+                  requestId
+                  verificationRunId
+                  actor
+                  evidence
+                  recordedAt
+                  criterion {
+                    revision
+                    title
+                    procedure
+                    measure {
+                      __typename
+                      ... on GoalCountMeasure { noun total }
+                      ... on GoalQuantityMeasure { unit direction target }
+                      ... on GoalDoneWhenMeasure { condition }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
-  if (raw.ok === false) {
-    throw new Error(asNonEmptyString(raw.reason) ?? asNonEmptyString(raw.message) ?? `${ctx}: 목표 목록을 읽지 못했습니다.`)
+`
+
+const workflowsTabPlanningQuery = graphql`
+  query WorkflowsTabPlanningQuery {
+    planning {
+      __typename
+      ... on PlanningSnapshot {
+        goals {
+          ...WorkflowsTabGoal_goal
+        }
+      }
+      ... on GoalStoreUnavailable {
+        reason
+        field
+        file
+        mirror {
+          status
+          goalCount
+        }
+        resetStep
+      }
+    }
   }
-  if (!Array.isArray(raw.goals)) {
-    throw new Error(`${ctx}: goals 배열 필드가 없습니다.`)
+`
+
+async function fetchWorkflowsGoals(signal: AbortSignal): Promise<Result<DecodedGoalsPayload, ApiError>> {
+  const res = await fetchRelayQuery<WorkflowsTabPlanningQuery>(workflowsTabPlanningQuery, {}, { signal })
+  if (!res.ok) return res
+  const planning = res.value.planning
+  try {
+    if (planning.__typename === 'GoalStoreUnavailable') {
+      const cause = relayGoalStoreUnavailableError(planning)
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'goal_store_unavailable',
+        message: cause.message,
+        retryable: false,
+        cause,
+      })
+    }
+    if (planning.__typename !== 'PlanningSnapshot') {
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_planning_union',
+        message: '응답에서 목표 목록을 확인할 수 없습니다.',
+        retryable: false,
+      })
+    }
+    const goals: GoalItem[] = []
+    let rejectedCount = 0
+    for (const ref of planning.goals) {
+      try {
+        goals.push(mapRelayGoalToItem(readInlineData<WorkflowsTabGoal_goal$key>(workflowsTabGoalFragment, ref)))
+      } catch {
+        rejectedCount += 1
+      }
+    }
+    return ok({ goals, rejectedCount })
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : '응답에서 목표 목록을 확인할 수 없습니다.'
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message,
+      retryable: false,
+      cause,
+    })
   }
-  const goals: GoalItem[] = []
-  let rejectedCount = 0
-  for (const row of raw.goals) {
-    const decoded = decodeGoalItem(row)
-    if (decoded.ok) goals.push(decoded.value)
-    else rejectedCount += 1
-  }
-  return { goals, rejectedCount }
 }
 
 function scheduleTitle(row: ScheduleRow): string {
@@ -269,7 +547,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       ),
       resourceCache.fetch<DecodedGoalsPayload>(
         GOALS_CACHE_KEY,
-        (signal) => apiGet<DecodedGoalsPayload>(WORK_PLANNING_PATH, { signal, decode: decodeGoalsPayload }),
+        (signal) => fetchWorkflowsGoals(signal),
         { ttlMs: 10_000, topics: ['goal', 'goals', 'goal_updated', 'goal_projection_changed', 'planning'], reason },
       ),
       loadTaskSources(reason),

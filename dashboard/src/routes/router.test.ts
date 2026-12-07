@@ -20,26 +20,32 @@ const AUTH_METHODS = { google: true, github: true, local_operator: false } as co
 describe('Proposal A+ declarative router & RBAC manifest', () => {
   beforeEach(() => {
     window.location.hash = ''
-    resetRouterForTests('/pulse')
+    resetRouterForTests('/lanes')
   })
 
-  it('locks exactly 6 L0 trunks and 2 rail footer anchors', () => {
+  it('locks exactly 5 L0 trunks and 2 rail footer anchors', () => {
     expect(TRUNK_NAV.map((t) => t.id)).toEqual([
-      'pulse',
+      'lanes',
       'work',
-      'knowledge',
       'keepers',
-      'runtime',
-      'infra',
+      'knowledge',
+      'observability',
     ])
     expect(FOOTER_NAV.map((f) => f.id)).toEqual(['settings', 'account'])
     expect(ROUTE_MANIFEST.length).toBeGreaterThanOrEqual(22)
   })
 
-  it('resolves canonical A+ routes, Keeper entity tabs, and legacy aliases cleanly', () => {
+  it('resolves canonical routes, Keeper entity tabs, and legacy aliases cleanly', () => {
+    expect(resolveRoute('/')).toMatchObject({
+      path: '/lanes',
+      workspace: 'lanes',
+      subroute: 'workflows',
+      defaultProvenance: 'LIVE SSE',
+    })
     expect(resolveRoute('/pulse')).toMatchObject({
-      workspace: 'pulse',
-      subroute: 'overview',
+      path: '/observability/pulse',
+      workspace: 'observability',
+      subroute: 'pulse',
       supportsTimeWindow: true,
       defaultProvenance: 'LIVE SSE',
     })
@@ -66,33 +72,42 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       defaultProvenance: 'LIVE SSE',
     })
     expect(resolveRoute('/runtime/lanes?mode=exact')).toMatchObject({
-      workspace: 'runtime',
-      subroute: 'lanes',
+      path: '/observability/model-lanes',
+      workspace: 'observability',
+      subroute: 'model-lanes',
       query: { mode: 'exact' },
       supportsTimeWindow: true,
     })
     expect(resolveRoute('/runtime/prompts')).toMatchObject({
-      workspace: 'runtime',
+      path: '/observability/prompts',
+      workspace: 'observability',
       subroute: 'prompts',
       access: 'member',
     })
-    // An attached Lane Add-on has its own address under the Add-ons tab (#56660).
+    // An attached Lane Add-on has its own address under Lanes -> Add-ons (#56660).
+    expect(resolveRoute('/lanes/addons/music-studio')).toMatchObject({
+      path: '/lanes/addons/music-studio',
+      workspace: 'lanes',
+      subroute: 'addons',
+      entityId: 'music-studio',
+      access: 'member',
+    })
     expect(resolveRoute('/runtime/addons/music-studio')).toMatchObject({
-      path: '/runtime/addons/music-studio',
-      workspace: 'runtime',
+      path: '/lanes/addons/music-studio',
+      workspace: 'lanes',
       subroute: 'addons',
       entityId: 'music-studio',
       access: 'member',
     })
     expect(resolveRoute('/runtime/addons/music%20studio/')).toMatchObject({
-      path: '/runtime/addons/music%20studio',
+      path: '/lanes/addons/music%20studio',
       entityId: 'music studio',
     })
     expect(resolveRoute('/runtime/addons/music-studio').entityTab).toBeUndefined()
     // The Music Studio opens under its installation and asks for the admin role.
     expect(resolveRoute('/runtime/addons/music%20studio/studio?project=p1')).toMatchObject({
-      path: '/runtime/addons/music%20studio/studio',
-      workspace: 'runtime',
+      path: '/lanes/addons/music%20studio/studio',
+      workspace: 'lanes',
       subroute: 'addons',
       entityId: 'music studio',
       entityTab: 'studio',
@@ -101,38 +116,41 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       supportsTimeWindow: false,
     })
     // Another segment after the installation keeps the installation's own view.
-    expect(resolveRoute('/runtime/addons/music-studio/rows')).toMatchObject({
-      path: '/runtime/addons/music-studio',
+    expect(resolveRoute('/lanes/addons/music-studio/rows')).toMatchObject({
+      path: '/lanes/addons/music-studio',
       entityId: 'music-studio',
       access: 'member',
     })
     // Only the Add-ons tab owns an entity segment.
-    expect(resolveRoute('/runtime/quotas/music-studio')).toMatchObject({
-      path: '/runtime/quotas',
+    expect(resolveRoute('/observability/quotas/music-studio')).toMatchObject({
+      path: '/observability/quotas',
       subroute: 'quotas',
       entityId: undefined,
     })
-    expect(resolveRoute('/runtime/unknown/music-studio')).toMatchObject({
-      path: '/runtime/quotas',
-      subroute: 'quotas',
+    expect(resolveRoute('/observability/unknown/music-studio')).toMatchObject({
+      path: '/observability/pulse',
+      subroute: 'pulse',
       entityId: undefined,
     })
     expect(resolveRoute('/infra/repos')).toMatchObject({
-      workspace: 'infra',
+      path: '/observability/repos',
+      workspace: 'observability',
       subroute: 'repos',
       access: 'member',
       defaultProvenance: 'SNAPSHOT',
     })
     expect(resolveRoute('/infra/logs')).toMatchObject({
-      workspace: 'infra',
+      path: '/observability/logs',
+      workspace: 'observability',
       subroute: 'logs',
       access: 'admin',
       defaultProvenance: 'LIVE SSE',
     })
     expect(resolveRoute('/infra/sandboxes').access).toBe('admin')
-    expect(resolveRoute('#overview').path).toBe('/pulse')
+    expect(resolveRoute('#overview').path).toBe('/observability/pulse')
+    expect(resolveRoute('#/pulse/overview').path).toBe('/observability/pulse')
     expect(resolveRoute('#account').workspace).toBe('account')
-    expect(resolveRoute('#logs').path).toBe('/infra/logs')
+    expect(resolveRoute('#logs').path).toBe('/observability/logs')
     expect(resolveRoute('#board').path).toBe('/knowledge/board')
     expect(resolveRoute('#board?post=post%2F42&comment=reply')).toMatchObject({
       path: '/knowledge/board/post%2F42',
@@ -197,12 +215,12 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     // Unified D1 purge: Knowledge Memory and Runtime Prompts are always offered in command palette
     const offered = buildPaletteCommands(adminSession).map((c) => c.id)
     expect(offered).toContain('route:knowledge-memory')
-    expect(offered).toContain('route:runtime-prompts')
+    expect(offered).toContain('route:obs-prompts')
   })
 
   it('syncs navigate() into currentRoute and window.location.hash', () => {
-    navigate('/runtime/quotas')
-    expect(currentRoute.value.path).toBe('/runtime/quotas')
-    expect(window.location.hash).toBe('#/runtime/quotas')
+    navigate('/observability/quotas')
+    expect(currentRoute.value.path).toBe('/observability/quotas')
+    expect(window.location.hash).toBe('#/observability/quotas')
   })
 })

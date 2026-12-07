@@ -173,13 +173,13 @@ describe('Proposal A+ Shell components', () => {
 
     const rail = container.querySelector('.ap-rail')
     expect(rail?.getAttribute('data-expanded')).toBe('true')
-    expect(container.querySelectorAll('.ap-rail-trunks .ap-rail-item')).toHaveLength(6)
+    expect(container.querySelectorAll('.ap-rail-trunks .ap-rail-item')).toHaveLength(5)
     expect(container.querySelectorAll('.ap-rail-footer .ap-rail-item')).toHaveLength(2)
 
-    // Worker sees explicit RBAC lock signifiers on Infra & Settings
-    expect(container.querySelector('[data-nav-id="infra"]')?.getAttribute('data-rbac-locked')).toBe('true')
+    // Worker sees explicit RBAC lock signifier on Settings; member trunks stay unlocked
     expect(container.querySelector('[data-nav-id="settings"]')?.getAttribute('data-rbac-locked')).toBe('true')
-    expect(container.querySelector('[data-nav-id="pulse"]')?.hasAttribute('data-rbac-locked')).toBe(false)
+    expect(container.querySelector('[data-nav-id="lanes"]')?.hasAttribute('data-rbac-locked')).toBe(false)
+    expect(container.querySelector('[data-nav-id="observability"]')?.hasAttribute('data-rbac-locked')).toBe(false)
 
     // Opening Quick-Peek at <=1440px auto-collapses rail to 56px
     await act(async () => {
@@ -327,14 +327,14 @@ describe('Proposal A+ Shell components', () => {
       pendingAsks.value = [ask]
       render(h(FastApprovalStrip, {}), { container })
     })
-    navigate('/pulse')
+    navigate('/observability/pulse')
     const shortcut = new KeyboardEvent('keydown', { key: 'j', cancelable: true })
     await act(async () => {
       bumpSessionEpoch()
       pendingAsks.value = []
       window.dispatchEvent(shortcut)
     })
-    expect(currentRoute.value.path).toBe('/pulse')
+    expect(currentRoute.value.path).toBe('/observability/pulse')
     expect(shortcut.defaultPrevented).toBe(false)
   })
 
@@ -1223,7 +1223,7 @@ describe('Proposal A+ Shell components', () => {
       .toEqual(['memory_judgment', 'browser', 'uncategorized'])
     expect(menu.querySelector('[data-addon-category="memory_judgment"] .ap-addon-group-label')?.textContent).toBe('기억 · 판정')
     const librarian = menu.querySelector('[data-subtab="addon:librarian"]') as HTMLAnchorElement
-    expect(librarian.getAttribute('href')).toBe('#/runtime/addons/librarian')
+    expect(librarian.getAttribute('href')).toBe('#/lanes/addons/librarian')
     expect(librarian.getAttribute('data-addon-instance')).toBe('worker-a')
     expect(librarian.querySelector('.is-live')).not.toBeNull()
     const plain = menu.querySelector('[data-subtab="addon:plain"]') as HTMLAnchorElement
@@ -1231,13 +1231,12 @@ describe('Proposal A+ Shell components', () => {
     // No entry is current until an installation address is open.
     expect(menu.querySelector('[aria-current="page"]')).toBeNull()
 
-    // Opening the address marks that entry current and keeps the others available.
+    // Opening the address (including legacy /runtime/addons/* alias) marks that entry current.
     navigate('/runtime/addons/librarian')
     await waitFor(() => {
       expect(container.querySelector('[data-subtab="addon:librarian"]')?.getAttribute('aria-current')).toBe('page')
     })
-    // The model-failover subtab is labelled distinctly from Lane Add-ons.
-    expect(container.querySelector('[data-subtab="lanes"]')?.textContent).toContain('Model Lanes')
+    expect(container.querySelector('[data-subtab="workflows"]')?.textContent).toContain('Workflows')
   })
 
   it('renders no Lane Add-on menu on other subtabs or while none is declared', async () => {
@@ -1307,27 +1306,27 @@ describe('Proposal A+ Shell components', () => {
 
   it('renders scrollable .ap-mobile-subtabs and compact PopoverMenu time-window picker on mobile (<768px)', async () => {
     viewportWidth.value = 375
-    navigate('/runtime/quotas')
+    navigate('/observability/quotas')
 
     await act(async () => {
       render(h(TopBar, {}), { container })
     })
 
-    // Desktop .ap-subtabs hidden; mobile .ap-mobile-subtabs exposes every Runtime L1 sub-tab
+    // Desktop .ap-subtabs hidden; mobile .ap-mobile-subtabs exposes every Observability L1 sub-tab
     expect(container.querySelector('.ap-subtabs')).toBeNull()
     const mobileBar = container.querySelector('[data-testid="mobile-subtabs"]')
     expect(mobileBar).not.toBeNull()
     expect(mobileBar?.classList.contains('ap-mobile-subtabs')).toBe(true)
     expect(Array.from(mobileBar?.querySelectorAll('.ap-subtab') ?? []).map(tab => tab.getAttribute('data-subtab')))
-      .toEqual(WORKSPACE_NAV.find(nav => nav.id === 'runtime')?.subtabs.map(tab => tab.id))
+      .toEqual(WORKSPACE_NAV.find(nav => nav.id === 'observability')?.subtabs.map(tab => tab.id))
     expect(mobileBar?.querySelector('[data-subtab="quotas"]')?.getAttribute('aria-current')).toBe('page')
 
-    // 1-tap navigation to another L1 sub-tab (/runtime/lanes)
-    const lanesLink = mobileBar?.querySelector('[data-subtab="lanes"]') as HTMLAnchorElement
+    // 1-tap navigation to another L1 sub-tab (/observability/model-lanes)
+    const lanesLink = mobileBar?.querySelector('[data-subtab="model-lanes"]') as HTMLAnchorElement
     await act(async () => {
       fireEvent.click(lanesLink)
     })
-    expect(container.querySelector('[data-subtab="lanes"]')?.getAttribute('aria-current')).toBe('page')
+    expect(container.querySelector('[data-subtab="model-lanes"]')?.getAttribute('aria-current')).toBe('page')
 
     // Mobile time-window selector uses compact PopoverMenu trigger with data-testid="time-window-pill"
     const winTrigger = container.querySelector('[data-testid="time-window-pill"]') as HTMLButtonElement
@@ -1343,9 +1342,9 @@ describe('Proposal A+ Shell components', () => {
     })
     expect(timeWindow.value).toBe('30d')
 
-    // Routes without L1 sub-tabs (/pulse) omit .ap-mobile-subtabs
+    // Routes without L1 sub-tabs (/keepers) omit .ap-mobile-subtabs
     await act(async () => {
-      navigate('/pulse')
+      navigate('/keepers')
     })
     expect(container.querySelector('[data-testid="mobile-subtabs"]')).toBeNull()
   })
@@ -1408,13 +1407,13 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
     })
-    const playerPulse = container.querySelector('[data-nav-id="pulse"]') as HTMLAnchorElement
-    const playerInfra = container.querySelector('[data-nav-id="infra"]') as HTMLAnchorElement
-    expect(playerPulse.getAttribute('data-rbac-locked')).toBe('true')
-    expect(playerPulse.getAttribute('aria-label')).toContain('(멤버 전용)')
-    expect(playerPulse.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('멤버 전용')
-    expect(playerInfra.getAttribute('aria-label')).toContain('(관리자 전용)')
-    expect(playerInfra.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('관리자 전용')
+    const playerLanes = container.querySelector('[data-nav-id="lanes"]') as HTMLAnchorElement
+    const playerSettings = container.querySelector('[data-nav-id="settings"]') as HTMLAnchorElement
+    expect(playerLanes.getAttribute('data-rbac-locked')).toBe('true')
+    expect(playerLanes.getAttribute('aria-label')).toContain('(멤버 전용)')
+    expect(playerLanes.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('멤버 전용')
+    expect(playerSettings.getAttribute('aria-label')).toContain('(관리자 전용)')
+    expect(playerSettings.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('관리자 전용')
 
     const playerPats = container.querySelector('[data-subtab="pats"]') as HTMLAnchorElement
     const playerMembers = container.querySelector('[data-subtab="members"]') as HTMLAnchorElement
@@ -1612,10 +1611,11 @@ describe('Proposal A+ Shell components', () => {
     expect(window.location.hash).not.toContain('/settings')
     expect(shellToasts.value.some((t) => t.tone === 'info' && t.message === '설정은 관리자 전용입니다.')).toBe(true)
 
+    // Key '6' is unbound in the 5-trunk rail; key '5' opens member-accessible Observability.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: '6', bubbles: true }))
     expect(currentRoute.value.path).toBe('/work/inbox')
-    expect(window.location.hash).not.toContain('/infra')
-    expect(shellToasts.value.some((t) => t.tone === 'info' && t.message.includes('Infra') && t.message.includes('관리자 전용'))).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true }))
+    expect(currentRoute.value.path).toBe('/observability/pulse')
 
     // Admin unlocks GET /api/v1/operator/digest
     seenUrls.length = 0

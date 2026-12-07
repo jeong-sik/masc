@@ -37,8 +37,8 @@ import {
   unreadIncidentCount,
 } from './shell-state'
 
-const MOBILE_PRIMARY_TABS: readonly WorkspaceId[] = ['pulse', 'work', 'keepers', 'runtime']
-const MOBILE_MORE_WORKSPACES: readonly WorkspaceId[] = ['knowledge', 'infra', 'settings', 'account']
+const MOBILE_PRIMARY_TABS: readonly WorkspaceId[] = ['lanes', 'work', 'keepers', 'knowledge']
+const MOBILE_MORE_WORKSPACES: readonly WorkspaceId[] = ['observability', 'settings', 'account']
 
 export function MobileNav(): ReactElement {
   const route = currentRoute.value

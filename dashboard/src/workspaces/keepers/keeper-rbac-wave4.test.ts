@@ -305,7 +305,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       })
       const runtimeSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
       expect(runtimeSubtabs).toContain('prompts')
-      expect(buildPaletteCommands(maSession).some((c) => c.id === 'route:runtime-prompts')).toBe(true)
+      expect(buildPaletteCommands(maSession).some((c) => c.id === 'route:obs-prompts')).toBe(true)
     },
   )
 })

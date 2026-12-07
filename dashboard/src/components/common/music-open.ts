@@ -24,7 +24,7 @@ function studioAddressOf(addons: Observed<LaneAddonsPayload>, instanceId: string
     case 'value': {
       const address = installationAddressOf(addons.data, instanceId)
       return address === undefined
-        ? { ok: false, reason: 'Music Studio Lane 을 가진 Add-on 설치를 찾지 못해 가져오지 않았습니다. Runtime → Add-ons 에서 확인하세요.' }
+        ? { ok: false, reason: 'Music Studio Lane 을 가진 Add-on 설치를 찾지 못해 가져오지 않았습니다. Lanes → Add-ons 에서 확인하세요.' }
         : { ok: true, address }
     }
     case 'failed':

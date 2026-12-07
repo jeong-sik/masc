@@ -101,7 +101,11 @@ To work while the operator holds a Space, or in another browser Profile, open
 a Space of your own: BrowserAct `{"action":"open_space","name":"<name>",
 "profile":"<Profile id>"}` with no lane, `clientId` or `tabId`. The answer
 carries the new connection's `clientId`. One name is one Space: a name that is
-already open answers that connection with `alreadyOpen`. A Space stays in the
+already open answers that connection with `alreadyOpen`. Names are shared
+between Keepers, so that Space may be one another Keeper opened: put your own
+Keeper name in the name of a Space only you use, and when a Space you were
+answered as `alreadyOpen` is not yours, close only the tabs you opened and do
+not finish it. A Space stays in the
 Profile it was made in and shares that Profile's sign-ins, so another Profile
 id does not open it. A name an operator-made Space holds does not open, and
 neither does the name of a Space another installation serves by its number:

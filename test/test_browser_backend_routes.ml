@@ -238,6 +238,22 @@ let a_caller_opens_its_own_space () =
     answers ~config mine;
     answers ~config ego)
 
+(* A name is not one Keeper's: the runtime records that a caller opened an
+   installation, not which one. *)
+let another_keeper_that_asks_for_the_name_shares_the_space () =
+  let shared=opened_client 6 "Shared space" in
+  run_opening ~opened:[{F.name="Shared space";profile="Default";client=shared}] [one Ego [ego]]
+    (fun ~config ~own ~attached:_ ->
+      let open_as keeper=opened_or_fail (Browser_addon_host.open_space ~config
+        ~access:(Lane_addon_sources.Keeper keeper) ~principal:host_actor ~reserved:[]
+        ~name:"Shared space" ~profile:"Default") in
+      let first=open_as "first-keeper" in
+      let second=open_as "second-keeper" in
+      check bool "the second Keeper is answered the connection the first one opened" true
+        (first.client.client_id=shared.client_id && not first.already_open
+         && second.client.client_id=shared.client_id && second.already_open);
+      check int "on the one installation" (List.length own+1) (List.length (installations ~config)))
+
 let a_caller_with_no_keeper_opens_nothing () =
   run_opening ~opened:[{F.name="Keeper space";profile="Default";client=opened_client 6 "Keeper space"}] [one Ego [ego]]
     (fun ~config ~own ~attached:_ ->
@@ -512,6 +528,8 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "a Space opens once, is answered again, and stays in its Profile" `Slow a_caller_opens_its_own_space;
   test_case "a Space that does not open leaves no installation" `Slow a_space_that_does_not_open_leaves_nothing;
   test_case "a caller with no Keeper opens nothing" `Slow a_caller_with_no_keeper_opens_nothing;
+  test_case "another Keeper that asks for the name shares the Space" `Slow
+    another_keeper_that_asks_for_the_name_shares_the_space;
   test_case "two callers at once share one installation" `Slow two_callers_at_once_share_one_installation;
   test_case "two Spaces open at once" `Slow two_spaces_open_at_once;
   test_case "a Space whose worker ends is detached" `Slow a_space_whose_worker_ends_is_detached;

@@ -4473,6 +4473,105 @@ let test_host_recorded_failure_is_a_provider_error () =
       (Agent_core.Error.to_string err)
 ;;
 
+(* A host relays whatever its upstream answered, here an HTML error page that
+   names the caller's address. The server log keeps the page whole. The Keeper
+   row copies the core error's text, which keeps the code and the page's
+   length (#57370). *)
+let test_an_acp_error_message_stays_in_the_server_log () =
+  let module Rt = Keeper_acp_runtime.For_testing in
+  let caller_address = "203.0.113.7" in
+  let page =
+    Printf.sprintf
+      "<!DOCTYPE html><html><head><title>520</title></head><body><p>Your IP: %s</p></body></html>"
+      caller_address
+  in
+  let page_length = Printf.sprintf "message of %d bytes" (String.length page) in
+  let contains = String_util.contains_substring in
+  let row_keeps_code_and_length label ~code core =
+    let row = Agent_core.Error.to_string core in
+    check bool (label ^ ": no caller address in " ^ row) false (contains row caller_address);
+    check bool (label ^ ": no markup in " ^ row) false (contains row "<");
+    check bool (label ^ ": the code in " ^ row) true (contains row code);
+    check bool (label ^ ": the page's length in " ^ row) true (contains row page_length)
+  in
+  let cwd = Filename.temp_dir "acp-error-page-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) (fun () ->
+    let script = Filename.concat cwd "host.py" in
+    Out_channel.with_open_text script (fun oc -> output_string oc
+      {|import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        continue
+    if request["method"] == "session/set_mode":
+        error = {"code": -32603, "message": sys.argv[1]}
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": error}), flush=True)
+    else:
+        result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+|});
+    Eio_main.run @@ fun env ->
+    let clock = Eio.Stdenv.clock env in
+    let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+    Eio.Switch.run @@ fun sw ->
+    let config = { (Runtime_acp_client.default_config ~driver:Mistral_vibe ~cwd) with
+                   cli_path = "python3"; args = [ script; page ] } in
+    let mcp_server =
+      { Runtime_acp_client.name = "masc"
+      ; url = "http://127.0.0.1:9/mcp"
+      ; headers = []
+      ; tool_names = [ "masc_status" ]
+      }
+    in
+    match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
+            ~mcp_server ~native_posture:Runtime_native_tools.Native_none () with
+    | Error err -> fail (Runtime_acp_client.error_to_string err)
+    | Ok client ->
+      let before = (Log.Ring.bounds ()).total - 1 in
+      let answer = Runtime_acp_client.set_mode client ~session_id:"s-1" ~mode_id:"default" in
+      Runtime_acp_client.close client;
+      let logged =
+        Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq:before ()
+        |> List.exists (fun (entry : Log.Ring.entry) ->
+          contains entry.message caller_address && contains entry.message "<!DOCTYPE html>")
+      in
+      check bool "the server log keeps the page whole" true logged;
+      (match answer with
+       | Error (Runtime_acp_client.Rpc_error { code = -32603; _ } as err) ->
+         row_keeps_code_and_length "an RPC error" ~code:"-32603" (Rt.acp_error_to_core_error err)
+       | Error err -> fail ("expected an RPC error, got " ^ Runtime_acp_client.error_to_string err)
+       | Ok () -> fail "the host refused set_mode, yet it passed"));
+  let overflow_data = Some (`Assoc [ "code", `String "context_length_exceeded" ]) in
+  let rpc_overflow =
+    Runtime_acp_client.rpc_error ~method_name:"session/prompt" ~code:(-32000) ~message:page
+      ~data:overflow_data
+  in
+  let host_failed refusal =
+    Runtime_acp_client.Host_turn_failed { code = "provider.api_error"; message = page; refusal }
+  in
+  let host_overflow =
+    host_failed
+      (Some (Llm_provider.Retry.Signal_context_overflow { message = page; limit = None }))
+  in
+  row_keeps_code_and_length "a host-recorded failure" ~code:"provider.api_error"
+    (Rt.acp_error_to_core_error (host_failed None));
+  List.iter
+    (fun (label, code, err) ->
+       List.iter
+         (fun (is_gate_continuation, activity_observed) ->
+            let _, core =
+              Rt.classify_prompt_error ~is_gate_continuation ~activity_observed err
+            in
+            row_keeps_code_and_length
+              (Printf.sprintf "%s (Gate %b, activity %b)" label is_gate_continuation
+                 activity_observed)
+              ~code core)
+         [ true, false; true, true; false, true; false, false ])
+    [ "an RPC overflow", "-32000", rpc_overflow
+    ; "a host-recorded overflow", "provider.api_error", host_overflow
+    ]
+;;
+
 let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
   let module Retry = Llm_provider.Retry in
   let rpc ?(code = -32000) ?data message =
@@ -9104,6 +9203,8 @@ let () =
             test_acp_rpc_error_classification_pool_preservation_and_scopes
         ; test_case "a host-recorded prompt failure is a provider error" `Quick
             test_host_recorded_failure_is_a_provider_error
+        ; test_case "an ACP error message stays in the server log, the row keeps its length" `Quick
+            test_an_acp_error_message_stays_in_the_server_log
         ; test_case "ACP v1 image negotiation & pre-RPC validation" `Quick
             test_acp_v1_image_negotiation_and_validation
         ; test_case "a message agy would cut is refused before session/prompt" `Quick

@@ -388,8 +388,6 @@ let docker_meta ~name =
   ; microvm_backend = None
   }
 
-let refusal = Profile.backend_unimplemented_message Profile.Micro_vm
-
 let with_eio_fs f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -980,24 +978,6 @@ let test_inspect_state_parser () =
     ; {|[{"status":{"state":"stopped"}},{"status":{"state":"running"}}]|}
     ]
 ;;
-
-let test_docker_shell_entrypoint_refuses_microvm () =
-  let base = temp_dir "microvm_refuse_shell_" in
-  let config = Masc.Workspace.default_config base in
-  let meta = microvm_meta ~name:"vm-refuse-shell" in
-  match
-    Masc.Keeper_sandbox_docker.run_docker_shell_command_with_status
-      ~config
-      ~meta
-      ~cwd:(Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta)
-      ~timeout_sec:5.0
-      ~cmd:"true"
-      ~network_mode:Profile.Network_none
-  with
-  | Error message ->
-    Alcotest.(check string) "shared refusal sentence" refusal message
-  | Ok _ ->
-    Alcotest.fail "docker shell entrypoint executed for a Micro_vm keeper"
 
 (* Live smoke: starts a real guest through the turn runtime and runs one
    command in it. Opt-in via MASC_MICROVM_LIVE=1 — it needs Apple's
@@ -6725,10 +6705,6 @@ let () =
             `Quick test_a_rebound_lane_replaces_the_guest_it_no_longer_matches
         ; Alcotest.test_case "the other modes are untouched by the route check"
             `Quick test_the_other_modes_are_untouched_by_the_route_check
-        ] )
-    ; ( "refusal"
-      , [ Alcotest.test_case "docker shell entrypoint refuses" `Quick
-            test_docker_shell_entrypoint_refuses_microvm
         ] )
     ; ( "turn"
       , [ Alcotest.test_case "factory resolves to a profile-carrying runtime" `Quick

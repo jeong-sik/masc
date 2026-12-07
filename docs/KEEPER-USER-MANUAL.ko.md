@@ -652,7 +652,6 @@ remote_root = "/srv/masc/playground"
 connect_timeout_sec = 10
 max_concurrent_sessions = 8
 env_allowlist = ["LANG"]
-capabilities = []
 private_home = false
 ```
 

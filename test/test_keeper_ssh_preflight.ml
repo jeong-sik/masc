@@ -199,7 +199,6 @@ let endpoint : Exec_ssh_endpoint.t =
   ; connect_timeout_sec = 1
   ; max_concurrent_sessions = 2
   ; env_allowlist = []
-  ; capabilities = []
   ; private_home = false
   ; allowed_paths = []
   }

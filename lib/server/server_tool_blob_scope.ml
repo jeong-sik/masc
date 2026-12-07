@@ -99,7 +99,7 @@ let workspace =
     ; excluded M.Sweep_record Tool_blob_maintenance.dirname
     ; excluded M.Other_media_store Keeper_memory_postcard_store.dirname
     ; excluded M.Other_media_store Attachment_store.dirname
-    ; excluded M.Other_media_store Attachment_store.legacy_media_dirname
+    ; excluded M.Other_media_store Keeper_chat_media_store.media_subdir
     ; excluded M.Truncated_copies (Common.keeper_runtime_store_dirname Common.Keeper_trajectories)
     ; excluded M.Operator_config Config_dir_resolver.config_dirname
     ; excluded M.Repository_mirror Config_dir_resolver.repos_dirname

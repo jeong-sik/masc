@@ -881,9 +881,9 @@ let test_gc_scope_non_halt_and_reachability () =
       Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_orphan
       |> Result.get_ok
     in
-    (* Also create legacy .masc/media/ directory to verify it never halts GC *)
+    (* Also create .masc/media/ directory owned by Keeper_chat_media_store to verify it never halts GC *)
     let masc_dir = Common.masc_dir_from_base_path ~base_path in
-    let legacy_media_dir = Filename.concat masc_dir Att.legacy_media_dirname in
+    let legacy_media_dir = Filename.concat masc_dir Masc.Keeper_chat_media_store.media_subdir in
     Fs_compat.mkdir_p legacy_media_dir;
     (* Reference m_chat inside keeper_chat/k1.jsonl *)
     let chat_dir = Filename.concat masc_dir Masc.Keeper_chat_store.chat_dirname in

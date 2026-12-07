@@ -63,21 +63,6 @@
       "removed_in": "v0.217.x"
     },
     {
-      "id": "agent_core.runtime_telemetry_report.v1",
-      "kind": "json_schema",
-      "owner": "AGENT_CORE",
-      "producer": "removed in v0.217.x (was Runtime_evidence)",
-      "consumer": ["session evidence readers", "downstream telemetry projections"],
-      "wire_or_artifact": "runtime-telemetry-json artifact and structured telemetry reader payload",
-      "schema_source": ["lib/sessions_types.mli"],
-      "validator": "Sessions structured telemetry decoders (sessions_types retained)",
-      "tests": ["test/test_sessions_types.ml", "test/test_sessions_cov2.ml"],
-      "stability": "frozen",
-      "version_field": null,
-      "notes": "structured telemetry type truth (lib/sessions_types.mli) is retained. The telemetry report builder (Runtime_evidence.build_telemetry_report) was removed in v0.217.x; no shipped code writes new telemetry-report artifacts.",
-      "removed_in": "v0.217.x"
-    },
-    {
       "id": "agent_core.raw_trace_record.v1",
       "kind": "jsonl_artifact",
       "owner": "AGENT_CORE",

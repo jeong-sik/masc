@@ -162,9 +162,6 @@
   test_session
   test_session_advanced
   test_session_resume
-  test_sessions_cov2
-  test_sessions_types
-  test_sessions_types_deep
   test_skill_document
   test_stream_accumulator
   test_streaming_cov
@@ -279,9 +276,6 @@
   test_session
   test_session_advanced
   test_session_resume
-  test_sessions_cov2
-  test_sessions_types
-  test_sessions_types_deep
   test_skill_document
   test_stream_accumulator
   test_streaming_cov

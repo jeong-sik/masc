@@ -86,8 +86,8 @@ type pipeline_runner =
     [Ssh] target.  Deliberately a standalone record, not
     [Exec_ssh_endpoint.t]: [lib/exec] stays dependency-clean and the keeper
     layer converts its config-layer record into this one at target
-    construction.  [max_concurrent_sessions] and
-    [capabilities] are keeper-side runner/preflight concerns and stay out. *)
+    construction.  [max_concurrent_sessions] is a keeper-side
+    runner/preflight concern and stays out. *)
 type ssh_endpoint = {
   name : string;
   host : string;

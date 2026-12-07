@@ -15,7 +15,6 @@ module Keeper_sandbox_factory = Masc.Keeper_sandbox_factory
 module Keeper_sandbox_runtime = Masc.Keeper_sandbox_runtime
 module Keeper_turn_sandbox_runtime = Masc.Keeper_turn_sandbox_runtime
 module Keeper_github_identity = Masc.Keeper_github_identity
-module Keeper_sandbox_docker = Masc.Keeper_sandbox_docker
 module Keeper_identity = Masc.Keeper_identity
 module Keeper_types = Keeper_types
 module Keeper_alerting_path = Masc.Keeper_alerting_path
@@ -685,7 +684,6 @@ let declare_ssh_endpoint ~(config : Workspace.config) ~keeper_name =
          ; connect_timeout_sec = 1
          ; max_concurrent_sessions = 2
          ; env_allowlist = [ "LANG" ]
-         ; capabilities = []
          ; private_home = false
          ; allowed_paths = []
          })
@@ -943,70 +941,6 @@ if [ \"$1\" = \"run\" ]; then\n\
 fi\n\
 printf 'unexpected docker invocation: %s\\n' \"$1\" >&2\n\
 exit 2\n"
-
-let fake_docker_timeout_then_ok_script =
-  "#!/bin/sh\n\
-state_dir=$(dirname \"$0\")\n\
-run_count_file=\"$state_dir/timeout-run.count\"\n\
-log_file=${MASC_KEEPER_TEST_DOCKER_LOG:-}\n\
-if [ -n \"$log_file\" ]; then\n\
-  printf '%s\n' \"$*\" >> \"$log_file\"\n\
-fi\n\
-read_count() { if [ -f \"$1\" ]; then cat \"$1\"; else printf '0'; fi }\n\
-write_count() { printf '%s' \"$2\" > \"$1\"; }\n\
-if [ \"$1\" = \"info\" ]; then printf '[]\n'; exit 0; fi\n\
-if [ \"$1\" = \"image\" ] && [ \"$2\" = \"inspect\" ]; then printf '[]\n'; exit 0; fi\n\
-if [ \"$1\" = \"rm\" ]; then exit 0; fi\n\
-if [ \"$1\" != \"run\" ]; then\n\
-  printf 'unexpected docker invocation: %s\n' \"$1\" >&2\n\
-  exit 2\n\
-fi\n\
-count=$(read_count \"$run_count_file\")\n\
-count=$((count + 1))\n\
-write_count \"$run_count_file\" \"$count\"\n\
-if [ \"$count\" = \"1\" ]; then\n\
-  printf 'process error: timeout after 5s\n' >&2\n\
-  exit 124\n\
-fi\n\
-shift\n\
-while [ \"$#\" -gt 0 ]; do\n\
-  if [ \"$1\" = \"alpine:test\" ]; then shift; break; fi\n\
-  shift\n\
-done\n\
-printf 'retry-ok\n'\n\
-exit 0\n"
-
-let fake_docker_daemon_unavailable_then_ok_script =
-  "#!/bin/sh\n\
-state_dir=$(dirname \"$0\")\n\
-run_count_file=\"$state_dir/daemon-unavailable-run.count\"\n\
-log_file=${MASC_KEEPER_TEST_DOCKER_LOG:-}\n\
-if [ -n \"$log_file\" ]; then\n\
-  printf '%s\n' \"$*\" >> \"$log_file\"\n\
-fi\n\
-read_count() { if [ -f \"$1\" ]; then cat \"$1\"; else printf '0'; fi }\n\
-write_count() { printf '%s' \"$2\" > \"$1\"; }\n\
-if [ \"$1\" = \"info\" ]; then printf '[]\n'; exit 0; fi\n\
-if [ \"$1\" = \"image\" ] && [ \"$2\" = \"inspect\" ]; then printf '[]\n'; exit 0; fi\n\
-if [ \"$1\" = \"rm\" ]; then exit 0; fi\n\
-if [ \"$1\" != \"run\" ]; then\n\
-  printf 'unexpected docker invocation: %s\n' \"$1\" >&2\n\
-  exit 2\n\
-fi\n\
-count=$(read_count \"$run_count_file\")\n\
-count=$((count + 1))\n\
-write_count \"$run_count_file\" \"$count\"\n\
-if [ \"$count\" = \"1\" ]; then\n\
-  printf 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n' >&2\n\
-  exit 1\n\
-fi\n\
-shift\n\
-while [ \"$#\" -gt 0 ]; do\n\
-  if [ \"$1\" = \"alpine:test\" ]; then shift; break; fi\n\
-  shift\n\
-done\n\
-printf 'retry-ok\n'\n\
-exit 0\n"
 
 (* A stopped daemon refuses every subcommand with the same message, including
    the container probes that run before [docker run]. *)
@@ -1358,60 +1292,6 @@ let test_execute_identity_refused_at_container_adoption_reports_identity_code ()
     (parse_string_field raw "failure_stage")
 ;;
 
-let test_docker_run_does_not_retry_generic_timeout () =
-  with_fake_docker fake_docker_timeout_then_ok_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  Masc_test_deps.write_sandbox_image_catalog
-    ~base_path:config.Workspace.base_path
-    [ "base", "alpine:test" ];
-  let meta = { meta with Keeper_meta_contract.sandbox_image = Some "base" } in
-  match
-    Keeper_sandbox_docker.run_docker_shell_command_with_status
-      ~config
-      ~meta
-      ~cwd:playground
-      ~timeout_sec:5.0
-      ~cmd:"echo hi"
-      ~network_mode:Keeper_types_profile_sandbox.Network_none
-  with
-  | Error msg -> Alcotest.failf "unexpected docker timeout result error: %s" msg
-  | Ok result ->
-    Alcotest.(check int) "generic timeout is terminal" 124
-      (match result.status with
-       | Unix.WEXITED n -> n
-       | _ -> -1);
-    Alcotest.(check bool) "second run was not replayed" false
-      (String_util.contains_substring result.output "retry-ok")
-
-let test_docker_run_does_not_retry_daemon_unavailable () =
-  with_fake_docker fake_docker_daemon_unavailable_then_ok_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  Masc_test_deps.write_sandbox_image_catalog
-    ~base_path:config.Workspace.base_path
-    [ "base", "alpine:test" ];
-  let meta = { meta with Keeper_meta_contract.sandbox_image = Some "base" } in
-  match
-    Keeper_sandbox_docker.run_docker_shell_command_with_status
-      ~config
-      ~meta
-      ~cwd:playground
-      ~timeout_sec:5.0
-      ~cmd:"echo hi"
-      ~network_mode:Keeper_types_profile_sandbox.Network_none
-  with
-  | Error msg -> Alcotest.failf "unexpected daemon-unavailable result error: %s" msg
-  | Ok result ->
-    Alcotest.(check int) "daemon unavailable is surfaced" 1
-      (match result.status with
-       | Unix.WEXITED n -> n
-       | _ -> -1);
-    Alcotest.(check bool) "daemon error output is preserved" true
-      (String_util.contains_substring result.output "Cannot connect to the Docker daemon");
-    Alcotest.(check bool) "daemon failure is not replayed" false
-      (String_util.contains_substring result.output "retry-ok")
-
 let test_execute_git_routes_through_docker () =
   setup_with_sandbox ~sandbox:Keeper_types_profile_sandbox.Docker @@ fun ~config ~meta ~playground ->
   let repo = Filename.concat (Filename.concat playground "repos") "masc" in
@@ -1521,49 +1401,6 @@ let test_execute_git_c_option_is_owned_by_cli () =
     (parse_bool_field raw "ok");
   Alcotest.(check bool) "opaque argv reaches the sandbox" true
     (Sys.file_exists log_path)
-
-let test_execute_missing_playground_blocks_before_docker () =
-  with_fake_docker fake_docker_echo_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  Masc_test_deps.write_sandbox_image_catalog
-    ~base_path:config.Workspace.base_path
-    [ "base", "alpine:test" ];
-  let meta = { meta with Keeper_meta_contract.sandbox_image = Some "base" } in
-  let log_path = Filename.concat config.Workspace.base_path "docker.log" in
-  let mount_source =
-    Keeper_sandbox.host_root_abs_of_meta ~config meta
-    |> Keeper_alerting_path.normalize_path_for_check
-    |> Keeper_alerting_path.strip_trailing_slashes
-  in
-  cleanup_dir playground;
-  with_env "MASC_KEEPER_TEST_DOCKER_LOG" log_path @@ fun () ->
-  let err =
-    match
-      Keeper_sandbox_docker.run_trusted_docker_shell_command_with_status
-      ~config
-      ~meta
-      ~cwd:playground
-      ~timeout_sec:5.0
-      ~cmd:"pwd"
-      ~network_mode:Keeper_types_profile_sandbox.Network_inherit
-    with
-    | Ok _ -> Alcotest.fail "expected missing playground to block before docker"
-    | Error err -> err
-  in
-  Alcotest.(check bool)
-    "missing bind source is typed"
-    true
-    (String_util.contains_substring err "mount_source_not_found");
-  Alcotest.(check bool)
-    "full mount path is surfaced"
-    true
-    (String_util.contains_substring err mount_source);
-  Alcotest.(check bool)
-    "base path hash is surfaced"
-    true
-    (String_util.contains_substring err "base_path_hash=");
-  Alcotest.(check bool) "docker was not invoked" false (Sys.file_exists log_path)
 
 let test_execute_git_c_bare_worktrees_is_owned_by_cli () =
   with_fake_docker fake_docker_echo_script @@ fun () ->
@@ -1696,82 +1533,6 @@ let test_tool_search_files_repo_review_is_unsupported () =
     "handler preserves requested op, not rewritten to rg"
     (Some "gh")
     (parse_string_field raw "op")
-
-let docker_run_line log_path =
-  read_file log_path
-  |> String.split_on_char '\n'
-  |> List.find_opt (String.starts_with ~prefix:"run ")
-  |> function
-  | Some line -> line
-  | None -> Alcotest.fail "expected docker run log line"
-
-let test_docker_shell_missing_image_fails_before_run () =
-  with_fake_docker fake_docker_missing_image_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  Masc_test_deps.write_sandbox_image_catalog
-    ~base_path:config.Workspace.base_path
-    [ "base", "missing:test" ];
-  let meta = { meta with Keeper_meta_contract.sandbox_image = Some "base" } in
-  let log_path = Filename.concat config.Workspace.base_path "docker.log" in
-  with_env "MASC_KEEPER_TEST_DOCKER_LOG" log_path @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
-  match
-    Keeper_sandbox_docker.run_docker_shell_command_with_status
-      ~config
-      ~meta
-      ~cwd:playground
-      ~timeout_sec:5.0
-      ~cmd:"pwd"
-      ~network_mode:Keeper_types_profile_sandbox.Network_none
-  with
-  | Ok _ -> Alcotest.fail "expected missing image preflight error"
-  | Error msg ->
-    Alcotest.(check bool) "structured image inspect error" true
-      (String_util.contains_substring msg "image_inspect_error");
-    Alcotest.(check bool) "next action preserves generic inspection guidance" true
-      (String_util.contains_substring msg "exact command output above");
-    let log = read_file log_path in
-    Alcotest.(check bool) "image inspect attempted" true
-      (String_util.contains_substring log "image inspect missing:test");
-    Alcotest.(check bool) "docker run skipped" false
-      (String_util.contains_substring log "\nrun ")
-
-let test_docker_shell_ir_parse_failure_blocks_before_run () =
-  with_fake_docker fake_docker_echo_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  Masc_test_deps.write_sandbox_image_catalog
-    ~base_path:config.Workspace.base_path
-    [ "base", "alpine:test" ];
-  let meta = { meta with Keeper_meta_contract.sandbox_image = Some "base" } in
-  let log_path = Filename.concat config.Workspace.base_path "docker.log" in
-  with_env "MASC_KEEPER_TEST_DOCKER_LOG" log_path @@ fun () ->
-  match
-    Keeper_sandbox_docker.run_docker_shell_command_with_status
-      ~config
-      ~meta
-      ~cwd:playground
-      ~timeout_sec:5.0
-      ~cmd:"echo \"unterminated"
-      ~network_mode:Keeper_types_profile_sandbox.Network_none
-  with
-  | Ok _ -> Alcotest.fail "expected unsupported shell syntax to block before docker"
-  | Error msg ->
-    Alcotest.(check bool)
-      "parse failure is explicit"
-      true
-      (String_util.contains_substring msg "unsupported shell command shape");
-    Alcotest.(check bool)
-      "blocked command is attached"
-      true
-      (String_util.contains_substring msg "[blocked_cmd=echo \"unterminated]");
-    Alcotest.(check bool)
-      "docker preflight not reached"
-      false
-      (Sys.file_exists log_path)
 
 let test_execute_missing_image_without_factory_fails_closed () =
   with_fake_docker fake_docker_missing_image_script @@ fun () ->
@@ -2253,260 +2014,6 @@ let test_exec_argv_refuses_a_cwd_outside_the_playground () =
   | Keeper_turn_sandbox_runtime.Running { container_name } ->
     Alcotest.failf "container %s started for a cwd it cannot enter" container_name
 ;;
-
-let test_docker_shell_mounts_masc_config_runtime_paths () =
-  with_fake_docker fake_docker_echo_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  let masc_root =
-    Filename.concat config.Workspace.base_path Common.masc_dirname
-  in
-  let tasks_host = Filename.concat masc_root "tasks" in
-  ensure_dir tasks_host;
-  write_file (Filename.concat tasks_host "backlog.json") "{}";
-  write_file (Filename.concat masc_root "board_posts.jsonl") "";
-  let log_path = Filename.concat config.Workspace.base_path "docker.log" in
-  Masc_test_deps.write_sandbox_image_catalog
-    ~base_path:config.Workspace.base_path
-    [ "base", "alpine:test" ];
-  let meta = { meta with Keeper_meta_contract.sandbox_image = Some "base" } in
-  with_env "MASC_KEEPER_TEST_DOCKER_LOG" log_path @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_CLEANUP_ENABLED" "false" @@ fun () ->
-  match
-    Keeper_sandbox_docker.run_docker_shell_command_with_status
-      ~config
-      ~meta
-      ~cwd:playground
-      ~timeout_sec:5.0
-      ~cmd:"pwd"
-      ~network_mode:Keeper_types_profile_sandbox.Network_none
-  with
-  | Error msg -> Alcotest.failf "expected fake docker run, got %s" msg
-  | Ok result ->
-    (match result.Keeper_sandbox_docker.status with
-     | Unix.WEXITED 0 -> ()
-     | Unix.WEXITED code -> Alcotest.failf "expected exit 0, got %d" code
-     | Unix.WSIGNALED code -> Alcotest.failf "expected exit 0, signaled %d" code
-     | Unix.WSTOPPED code -> Alcotest.failf "expected exit 0, stopped %d" code);
-    let line = docker_run_line log_path in
-    let log = read_file log_path in
-    let container_root = Keeper_sandbox.container_root meta.name in
-    let host_config_dir =
-      Filename.concat (Filename.concat config.Workspace.base_path Common.masc_dirname) "config"
-    in
-    let container_config_dir =
-      Masc.Keeper_sandbox_runtime.container_masc_config_dir ~container_root
-    in
-    Alcotest.(check bool) "MASC config mounted read-only" true
-      (String_util.contains_substring
-         line
-         (host_config_dir ^ ":" ^ container_config_dir ^ ":ro"));
-    Alcotest.(check bool) "container MASC_BASE_PATH pinned" true
-      (String_util.contains_substring line "MASC_BASE_PATH=/tmp/masc-runtime");
-    Alcotest.(check bool) "container MASC_CONFIG_DIR pinned" true
-      (String_util.contains_substring line ("MASC_CONFIG_DIR=" ^ container_config_dir));
-    Alcotest.(check bool) "oneshot container has ttl label" true
-      (String_util.contains_substring line "masc.mcp.ttl_sec=");
-    (* -v is part of the removal, not a caller's option: the sandbox image
-       declares VOLUME ["/tmp/keeper-creds"], so dropping the flag orphans one
-       anonymous volume per oneshot container. *)
-    Alcotest.(check bool) "oneshot cleanup removes the container with its volume" true
-      (String_util.contains_substring log "\nrm -f -v masc-keeper-");
-    Alcotest.(check bool) "tasks mounted under runtime root" true
-      (String_util.contains_substring
-         line
-         (tasks_host ^ ":/tmp/masc-runtime/.masc/tasks:ro"));
-    Alcotest.(check bool) "tasks not nested under playground bind mount" false
-      (String_util.contains_substring
-         line
-         (tasks_host ^ ":" ^ container_root ^ "/.masc/tasks:ro"));
-    Alcotest.(check bool) "tasks not mounted at host absolute target" false
-      (String_util.contains_substring
-         line
-         (tasks_host ^ ":" ^ tasks_host ^ ":ro"));
-    Alcotest.(check bool) "auth state not mounted" false
-      (String_util.contains_substring line "/.masc/auth/")
-
-let run_docker_shell_command ~config ~(meta : Keeper_meta_contract.keeper_meta) ~playground
-    ~log_path =
-  let repo = Filename.concat (Filename.concat playground "repos") "masc" in
-  ensure_dir repo;
-  if not (Sys.file_exists (Filename.concat repo ".git")) then
-    git_ok ~cwd:repo [ "init"; "-q" ];
-  Masc_test_deps.write_sandbox_image_catalog
-    ~base_path:config.Workspace.base_path
-    [ "base", "alpine:test" ];
-  let meta = { meta with Keeper_meta_contract.sandbox_image = Some "base" } in
-  with_env "MASC_KEEPER_TEST_DOCKER_LOG" log_path @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_CLEANUP_ENABLED" "false" @@ fun () ->
-  (match Sys.getenv_opt "MASC_TEST_FAKE_DOCKER_PATH" with
-   | Some expected ->
-       Alcotest.(check string) "fake docker command selected" expected
-         (Masc.Keeper_sandbox_runtime.docker_command ())
-   | None -> ());
-  match
-    Keeper_sandbox_docker.run_docker_shell_command_with_status
-      ~config ~meta ~cwd:playground ~timeout_sec:5.0
-      ~cmd:"git status"
-      ~network_mode:Keeper_types_profile_sandbox.Network_inherit
-  with
-  | Error msg ->
-      Alcotest.failf "expected fake docker shell run, got %s" msg
-  | Ok result ->
-      let observed =
-        match result.Keeper_sandbox_docker.status with
-        | Unix.WEXITED code -> ("exit", code)
-        | Unix.WSIGNALED code -> ("signaled", code)
-        | Unix.WSTOPPED code -> ("stopped", code)
-      in
-      if observed <> ("exit", 0) then
-        Alcotest.failf "expected fake docker exit 0, got %s %d; log=%S; output=%S"
-          (fst observed) (snd observed) (read_file log_path)
-          result.Keeper_sandbox_docker.output;
-      docker_run_line log_path
-
-let test_docker_shell_skips_missing_ssh_auth_sock () =
-  with_fake_docker fake_docker_echo_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  Config_dir_resolver.reset ();
-  let log_path = Filename.concat config.Workspace.base_path "docker.log" in
-  let missing_sock =
-    Filename.concat config.Workspace.base_path "missing-agent.sock"
-  in
-  with_env "SSH_AUTH_SOCK" missing_sock @@ fun () ->
-  let line =
-    run_docker_shell_command ~config ~meta ~playground ~log_path
-  in
-  Alcotest.(check bool) "missing ssh-agent socket is not mounted" false
-    (String_util.contains_substring line missing_sock);
-  Alcotest.(check bool) "missing ssh-agent env is not forwarded" false
-    (String_util.contains_substring line "SSH_AUTH_SOCK=")
-
-let test_docker_shell_inherit_network_omits_invalid_network_flag () =
-  with_fake_docker fake_docker_echo_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  let log_path = Filename.concat config.Workspace.base_path "docker.log" in
-  let line =
-    run_docker_shell_command ~config ~meta ~playground ~log_path
-  in
-  Alcotest.(check bool) "network inherit never uses invalid flag value" false
-    (String_util.contains_substring line "--network inherit")
-
-let test_docker_shell_mounts_numeric_user_identity () =
-  with_fake_docker fake_docker_echo_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  let log_path = Filename.concat config.Workspace.base_path "docker.log" in
-  let line =
-    with_env "GH_TOKEN" "host-token" @@ fun () ->
-    with_env "GITHUB_TOKEN" "github-token" @@ fun () ->
-    run_docker_shell_command ~config ~meta ~playground ~log_path
-  in
-  Alcotest.(check bool) "ambient GH_TOKEN not forwarded" false
-    (String_util.contains_substring line "GH_TOKEN=");
-  Alcotest.(check bool) "ambient GITHUB_TOKEN not forwarded" false
-    (String_util.contains_substring line "GITHUB_TOKEN=");
-  let identity_dir = Filename.concat playground ".docker-identity" in
-  let passwd_path = Filename.concat identity_dir "passwd" in
-  let group_path = Filename.concat identity_dir "group" in
-  Alcotest.(check bool) "passwd file mounted" true
-    (String_util.contains_substring line (passwd_path ^ ":/etc/passwd:ro"));
-  Alcotest.(check bool) "group file mounted" true
-    (String_util.contains_substring line (group_path ^ ":/etc/group:ro"));
-  Alcotest.(check bool) "USER env forwarded" true
-    (String_util.contains_substring line "USER=keeper");
-  Alcotest.(check bool) "passwd maps host uid" true
-    (String_util.contains_substring (read_file passwd_path)
-       (Printf.sprintf "keeper:x:%d:%d:" (Unix.getuid ()) (Unix.getgid ())));
-  Alcotest.(check bool) "group maps host gid" true
-    (String_util.contains_substring (read_file group_path)
-       (Printf.sprintf "keeper:x:%d:" (Unix.getgid ())))
-
-let test_docker_shell_projects_keeper_secret_dir () =
-  with_fake_docker fake_docker_echo_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  let secret_root =
-    Filename.concat
-      (Filename.concat (Filename.concat config.Workspace.base_path Common.masc_dirname) "secrets")
-      (Workspace_utils.safe_filename meta.name)
-  in
-  let token_path = Filename.concat (Filename.concat secret_root "env") "GH_TOKEN" in
-  let ssh_path =
-    Filename.concat
-      (Filename.concat secret_root "files")
-      "home/keeper/.ssh/id_ed25519"
-  in
-  ensure_dir (Filename.dirname token_path);
-  ensure_dir (Filename.dirname ssh_path);
-  write_file token_path "projected-token\n";
-  write_file ssh_path "PRIVATE KEY";
-  let github_config_dir =
-    match
-      Keeper_github_identity.ensure_config_dir
-        ~config
-        ~keeper_name:meta.name
-    with
-    | Ok path -> path
-    | Error message -> Alcotest.fail message
-  in
-  let log_path = Filename.concat config.Workspace.base_path "docker.log" in
-  let line = run_docker_shell_command ~config ~meta ~playground ~log_path in
-  let container_root = Keeper_sandbox.container_root meta.name in
-  let container_masc_dir =
-    Keeper_sandbox_runtime.container_masc_config_dir ~container_root
-    |> Filename.dirname
-  in
-  let github_container_dir =
-    Keeper_github_identity.container_config_dir
-      ~container_masc_dir
-      ~keeper_name:meta.name
-  in
-  let github_snapshot =
-    match mount_source_for_destination line github_container_dir with
-    | None -> Alcotest.fail "missing read-only Keeper GitHub snapshot mount"
-    | Some path -> path
-  in
-  Alcotest.(check bool) "operator-owned GitHub config is not mounted" true
-    (not (String.equal github_snapshot github_config_dir));
-  Alcotest.(check bool) "one-shot GitHub snapshot is cleaned" false
-    (Sys.file_exists github_snapshot);
-  Alcotest.(check bool) "projected raw token not in docker argv" false
-    (String_util.contains_substring line "projected-token");
-  Alcotest.(check bool) "projected env uses env-file" true
-    (String_util.contains_substring line "--env-file ");
-  Alcotest.(check bool) "projected file mounted read-only" true
-    (String_util.contains_substring line (ssh_path ^ ":/home/keeper/.ssh/id_ed25519:ro"));
-  (match env_file_path_from_docker_line line with
-   | None -> Alcotest.fail "missing --env-file path in docker log"
-   | Some env_file ->
-     Alcotest.(check bool) "env-file cleaned after docker run" false
-       (Sys.file_exists env_file))
-
-let test_docker_shell_names_the_keeper_as_git_author_only () =
-  with_fake_docker fake_docker_echo_script @@ fun () ->
-  setup ~sandbox:Keeper_types_profile_sandbox.Docker
-  @@ fun ~config ~meta ~playground ->
-  let log_path = Filename.concat config.Workspace.base_path "docker.log" in
-  let line =
-    run_docker_shell_command ~config ~meta ~playground ~log_path
-  in
-  Alcotest.(check bool) "git author name is the keeper" true
-    (String_util.contains_substring line ("GIT_AUTHOR_NAME=" ^ meta.name));
-  Alcotest.(check bool) "does not synthesize git author email" false
-    (String_util.contains_substring line "GIT_AUTHOR_EMAIL=");
-  Alcotest.(check bool) "git committer name is the keeper" true
-    (String_util.contains_substring line ("GIT_COMMITTER_NAME=" ^ meta.name));
-  Alcotest.(check bool) "does not synthesize git committer email" false
-    (String_util.contains_substring line "GIT_COMMITTER_EMAIL=")
 
 let test_execute_fake_docker_executes () =
   with_fake_docker fake_docker_echo_script @@ fun () ->
@@ -3405,39 +2912,12 @@ let () =
           Alcotest.test_case
             "tool_execute rejects factory profile drift in every direction"
             `Quick test_execute_rejects_factory_profile_drift_in_every_direction;
-          Alcotest.test_case
-            "docker shell skips missing SSH_AUTH_SOCK"
-            `Quick test_docker_shell_skips_missing_ssh_auth_sock;
-          Alcotest.test_case
-            "docker shell inherit network omits invalid docker flag"
-            `Quick test_docker_shell_inherit_network_omits_invalid_network_flag;
-          Alcotest.test_case
-            "docker shell mounts MASC config runtime paths"
-            `Quick test_docker_shell_mounts_masc_config_runtime_paths;
-          Alcotest.test_case "docker shell missing image fails before run" `Quick
-            test_docker_shell_missing_image_fails_before_run;
-          Alcotest.test_case
-            "docker shell parse failure blocks before run"
-            `Quick
-            test_docker_shell_ir_parse_failure_blocks_before_run;
           Alcotest.test_case "tool_execute missing image without factory fails closed" `Quick
             test_execute_missing_image_without_factory_fails_closed;
           Alcotest.test_case
             "tool_execute outside playground rejects before image preflight"
             `Quick
             test_execute_outside_playground_rejects_before_image_preflight;
-          Alcotest.test_case
-            "missing playground bind source blocks before docker"
-            `Quick test_execute_missing_playground_blocks_before_docker;
-          Alcotest.test_case
-            "docker shell mounts passwd entry for numeric uid"
-            `Quick test_docker_shell_mounts_numeric_user_identity;
-          Alcotest.test_case
-            "docker shell projects keeper secret directory"
-            `Quick test_docker_shell_projects_keeper_secret_dir;
-          Alcotest.test_case
-            "docker shell names the keeper as git author, no email"
-            `Quick test_docker_shell_names_the_keeper_as_git_author_only;
           Alcotest.test_case
             "turn runtime projects keeper secret directory"
             `Quick test_turn_runtime_projects_keeper_secret_dir;
@@ -3465,10 +2945,6 @@ let () =
           Alcotest.test_case
             "Execute identity refused at container adoption keeps the identity code"
             `Quick test_execute_identity_refused_at_container_adoption_reports_identity_code;
-          Alcotest.test_case
-            "docker run does not retry generic timeout"
-            `Quick
-            test_docker_run_does_not_retry_generic_timeout;
           Alcotest.test_case
             "image change preserves old container and adopts matching image"
             `Quick test_image_change_selects_distinct_persistent_container;
@@ -3505,9 +2981,5 @@ let () =
             "container removal reclaims anonymous volumes"
             `Quick
             test_container_removal_reclaims_anonymous_volumes;
-          Alcotest.test_case
-            "docker run does not retry daemon unavailable"
-            `Quick
-            test_docker_run_does_not_retry_daemon_unavailable;
         ] );
     ]

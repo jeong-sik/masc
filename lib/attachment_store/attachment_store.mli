@@ -20,11 +20,6 @@ val renditions_dirname : string
 (** Subdirectory below [<base>/.masc/attachments/] holding derived document
     renditions: ["renditions"]. *)
 
-val legacy_media_dirname : string
-(** Legacy flat media directory name directly below [<base>/.masc]: ["media"].
-    Registered in [Server_tool_blob_scope] so legacy workspaces never halt
-    tool-blob GC. *)
-
 val id_prefix : string
 (** Canonical attachment identifier prefix: ["att_"]. *)
 

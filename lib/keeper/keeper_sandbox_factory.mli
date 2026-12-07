@@ -16,11 +16,7 @@
     path resolution and dispatch use one sandbox profile for the whole turn.
     Registry reconciliation takes effect on the next turn; consulting it
     mid-turn can otherwise route a cwd scoped to one backend through another.
-    The declared sandbox profile remains the execution contract.
-
-    The dependency on {!Keeper_sandbox_docker} stays acyclic:
-    [keeper_sandbox_docker] only consumes [Keeper_turn_sandbox_runtime.t]
-    as a parameter and never constructs one itself. *)
+    The declared sandbox profile remains the execution contract. *)
 
 type guest_profile =
   | Docker_guest

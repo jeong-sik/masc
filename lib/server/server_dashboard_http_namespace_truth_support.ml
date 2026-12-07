@@ -222,8 +222,7 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
      attention field lists in [Keeper_status_bridge]). None of those emit
      [sandbox_profile] or [keeper_last_error] — the only producers of those two
      keys are the roster ([Dashboard_http_keeper]), the per-keeper config
-     ([Dashboard_http_keeper_snapshot]), the goal timeline
-     ([Dashboard_goals_types_timeline]) and the status detail
+     ([Dashboard_http_keeper_snapshot]) and the status detail
      ([Keeper_status_detail]), and none of them feed this surface.
 
      So the profile buckets that used to sit here read zero on every request,

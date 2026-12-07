@@ -2574,148 +2574,6 @@ let test_a_verification_ledger_write_reaches_the_goal_observer () =
        | Error detail -> fail detail);
       check bool "the ledger write reached the observer" true (!observed >= 1))
 
-let test_goal_source_failure_is_not_empty () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
-  let open Yojson.Safe.Util in
-  let tree () = Dashboard_goals.dashboard_goals_tree_json ~config in
-  check int "fresh tree store is empty" 0
-    (tree () |> member "tree" |> to_list |> List.length);
-  let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Source availability"
-      ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"visible goals" () with
-    | Ok goal -> goal | Error error -> fail (Goal_store.write_error_to_string error)
-  in
-  let primary = Goal_store.goals_path config in
-  let mirror = primary ^ ".last-good" in
-  let original = Fs_compat.load_file primary in
-  check int "valid primary is visible" 1
-    (tree () |> member "tree" |> to_list |> List.length);
-  (* RFC-0444 §2.3 row 4 / criterion 7: every dashboard projection answers
-     with the MCP envelope (reason, field, file, mirror, reset_step), so the
-     operator sees which file, why, and what the next step is. *)
-  let check_unavailable label ~reason ~field ~mirror_status ~mirror_goal_count ~reset_step =
-    let detail = match Dashboard_goals.goal_detail_json ~config ~goal_id:goal.id with
-      | Ok json -> json | Error error -> fail error
-    in
-    List.iter (fun (surface, json) ->
-      check bool (label ^ surface ^ " not successful") false
-        (json |> member "ok" |> to_bool);
-      check string (label ^ surface ^ " source classification")
-        "goal_store_unavailable" (json |> member "error_code" |> to_string);
-      check string (label ^ surface ^ " reason") reason (json |> member "reason" |> to_string);
-      check bool (label ^ surface ^ " field") true (member "field" json = field);
-      check string (label ^ surface ^ " file") primary (json |> member "file" |> to_string);
-      check string (label ^ surface ^ " mirror status") mirror_status
-        (json |> member "mirror" |> member "status" |> to_string);
-      check bool (label ^ surface ^ " mirror goal_count") true
-        (json |> member "mirror" |> member "goal_count" = mirror_goal_count);
-      check string (label ^ surface ^ " reset_step") reset_step
-        (json |> member "reset_step" |> to_string);
-      check bool (label ^ surface ^ " carries no rendered line") true
-        (member "error" json = `Null);
-      List.iter (fun collection ->
-        check bool (label ^ surface ^ " no invented " ^ collection) true
-          (member collection json = `Null)) ["goals"; "tree"; "summary"; "rollup"])
-      ["tree", tree (); "detail", detail]
-  in
-  let invalid_schema =
-    match Yojson.Safe.from_string original with
-    | `Assoc fields ->
-        `Assoc (List.map (fun (key, value) ->
-          if key = "goals" then
-            key, `List (value |> to_list |> List.map (function
-              | `Assoc fields -> `Assoc (List.remove_assoc "criterion_revision" fields)
-              | json -> json))
-          else key, value) fields)
-    | _ -> fail "saved Goal store must be an object"
-  in
-  Fs_compat.save_file primary (Yojson.Safe.to_string invalid_schema);
-  check_unavailable "invalid criterion schema: " ~reason:"schema_rejected"
-    ~field:(`String "criterion_revision") ~mirror_status:"mirror_decodes"
-    ~mirror_goal_count:(`Int 1) ~reset_step:"repair_field";
-  Fs_compat.save_file primary "unreadable primary";
-  check_unavailable "valid mirror: " ~reason:"not_json" ~field:`Null
-    ~mirror_status:"mirror_decodes" ~mirror_goal_count:(`Int 1)
-    ~reset_step:"reset_goal_store";
-  check string "read does not replace primary" "unreadable primary"
-    (Fs_compat.load_file primary);
-  check string "read does not alter mirror" original (Fs_compat.load_file mirror);
-  Fs_compat.save_file mirror "unreadable mirror";
-  check_unavailable "both invalid: " ~reason:"not_json" ~field:`Null
-    ~mirror_status:"mirror_rejected" ~mirror_goal_count:`Null
-    ~reset_step:"reset_goal_store";
-  Sys.remove primary;
-  Fs_compat.save_file mirror original;
-  check_unavailable "primary missing: " ~reason:"missing_after_init" ~field:`Null
-    ~mirror_status:"mirror_decodes" ~mirror_goal_count:(`Int 1)
-    ~reset_step:"reset_goal_store";
-  check bool "read does not recreate missing primary" false (Sys.file_exists primary);
-  Sys.remove mirror;
-  check int "both absent is a fresh store" 0
-    (tree () |> member "tree" |> to_list |> List.length)
-
-let test_goal_link_source_failure_preserves_unrelated_planning () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
-  let get_ok = function Ok value -> value | Error detail -> fail detail in
-  let goal, _, _ = get_ok (Result.map_error Goal_store.write_error_to_string
-      (Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Linked source"
-         ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"tasks" ())) in
-  let created = match Workspace.add_task_with_result ~goal_id:goal.id config
-      ~title:"Linked task" ~priority:3 ~description:"evidence" with
-    | Ok created -> created
-    | Error error -> fail (Workspace.add_task_error_to_string error) in
-  let links_path = Workspace_goal_index.goal_task_links_path config in
-  let mirror = links_path ^ ".last-good" in
-  let original = Fs_compat.load_file links_path in
-  let open Yojson.Safe.Util in
-  let tree () = Dashboard_goals.dashboard_goals_tree_json ~config in
-  let detail () = get_ok (Dashboard_goals.goal_detail_json ~config ~goal_id:goal.id) in
-  let assert_link_visible () =
-    let node = tree () |> member "tree" |> to_list |> List.hd in
-    check int "tree preserves linked task" 1 (node |> member "tasks" |> to_list |> List.length);
-    check int "detail preserves linked task" 1
-      (detail () |> member "linked_tasks" |> to_list |> List.length)
-  in
-  assert_link_visible ();
-  let check_unavailable () =
-    List.iter (fun json ->
-      check bool "source failure is explicit" false (json |> member "ok" |> to_bool);
-      check string "link source is named" "goal_task_links_unavailable"
-        (json |> member "error_code" |> to_string);
-      check bool "no invented task collection" true (member "linked_tasks" json = `Null);
-      check bool "no fabricated tree" true (member "tree" json = `Null)) [tree (); detail ()];
-    (match Dashboard_goals.build_forest ~config ~goals:[goal]
-        ~tasks:(Workspace.get_tasks_safe config) ~pending_approvals:[] with
-     | Error _ -> () | Ok _ -> fail "forest builder accepted unavailable links");
-    Lib.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
-    let gql_resp =
-      Lib.Graphql_api.handle_query ~config ~allow_mutations:false
-        ~query:"{ planning { ... on PlanningSnapshot { goals { goalId } } } }" ()
-    in
-    (match gql_resp.status with
-     | `OK -> ()
-     | `Bad_request -> fail ("GraphQL planning query failed: " ^ gql_resp.body));
-    let gql_goals =
-      Yojson.Safe.from_string gql_resp.body
-      |> member "data" |> member "planning" |> member "goals" |> to_list
-    in
-    check int "unrelated GraphQL planning still lists its Goal" 1
-      (List.length gql_goals);
-    check bool "unrelated Task remains available" true
-      (List.exists (fun (task : Masc_domain.task) -> task.id = created.task_id)
-        (Workspace.get_tasks_safe config))
-  in
-  Fs_compat.save_file links_path "{broken";
-  check_unavailable ();
-  check string "read does not repair primary" "{broken" (Fs_compat.load_file links_path);
-  check string "read does not alter recovery" original (Fs_compat.load_file mirror);
-  Sys.remove links_path;
-  check_unavailable ();
-  check bool "read does not recreate primary" false (Sys.file_exists links_path);
-  Fs_compat.save_file links_path original;
-  assert_link_visible ()
-
 let test_goal_proof_surfaces_share_persisted_criterion_truth () =
   with_test_env @@ fun ~env:_ ~sw:_ ~config ->
   ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
@@ -2725,45 +2583,66 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
          ~measure:(Goal_measure_fixture.done_when "10") ~procedure:"passing cases" ())) in
   let goal_id = goal.Goal_store.id in
   let open Yojson.Safe.Util in
+  let goal_fields =
+    "goalId phase { kind } verification { __typename \
+     ... on GoalVerificationLedgerError { detail } \
+     ... on GoalVerificationRecord { goalId updatedAt submittedEvidenceCount completion { __typename \
+       ... on GoalCompletionIdle { idle } \
+       ... on GoalProofPending { requestId requestedAt } \
+       ... on GoalProofProven { verdict { requestId verificationRunId actor evidence recordedAt } timing { stage proofToConfirmationSeconds provenAt } } \
+       ... on GoalProofRefuted { reason verdict { requestId recordedAt } } \
+       ... on GoalHumanConfirmed { operatorId confirmedAt verdict { requestId verificationRunId actor evidence recordedAt } timing { stage proofToConfirmationSeconds provenAt } } \
+       ... on GoalStaleCriterion { historicalCompletion { __typename \
+         ... on GoalHumanConfirmed { operatorId confirmedAt verdict { requestId verificationRunId actor evidence recordedAt } timing { stage } } \
+         ... on GoalProofProven { verdict { requestId verificationRunId actor evidence recordedAt } timing { stage } } \
+         ... on GoalProofPending { requestId requestedAt } \
+         ... on GoalProofRefuted { reason verdict { requestId recordedAt } } } } } } }"
+  in
+  let run_query query =
+    let resp = Lib.Graphql_api.handle_query ~config ~allow_mutations:false ~query () in
+    (match resp.status with
+     | `OK -> ()
+     | `Bad_request -> fail ("GraphQL query failed: " ^ resp.body));
+    let json = Yojson.Safe.from_string resp.body in
+    (match member "errors" json with
+     | `Null | `List [] -> json
+     | errors -> fail ("GraphQL errors: " ^ Yojson.Safe.to_string errors))
+  in
   let find_goal nodes =
-    nodes |> to_list |> List.find (fun row -> row |> member "id" |> to_string = goal_id)
+    nodes |> to_list |> List.find (fun row -> row |> member "goalId" |> to_string = goal_id)
   in
   let check_surfaces ~phase ~proof_state =
-    let tree = Dashboard_goals.dashboard_goals_tree_json ~config in
-    let tree_goal = find_goal (member "tree" tree) in
-    let detail = get_ok (Dashboard_goals.goal_detail_json ~config ~goal_id) in
-    let detail_goal = member "goal" detail in
-    (* The Keeper detail assembles its own forest and uses this exact callback.
-       Exercise that caller shape against the same persisted source too. *)
-    let goals = get_ok (Result.map_error Goal_store.unavailable_to_string
-      (Goal_store.list_goals_result config ())) in
-    let projection = Dashboard_goals.verification_projection ~config in
-    let keeper_goal =
-      Dashboard_goals.build_forest ~config ~goals ~tasks:[] ~pending_approvals:[]
-      |> get_ok
-      |> List.find (fun (node : Dashboard_goals.tree_node) -> node.goal.id = goal_id)
-      |> Dashboard_goals.tree_node_to_json ~verification_for_goal:projection
+    Lib.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
+    let planning_json =
+      run_query ("{ planning { ... on PlanningSnapshot { goals { " ^ goal_fields ^ " } } } }")
     in
-    let expected = member "verification" tree_goal in
+    let goals_json =
+      run_query ("{ goals { ... on GoalsSnapshot { goals { " ^ goal_fields ^ " } } } }")
+    in
+    let planning_goal = find_goal (planning_json |> member "data" |> member "planning" |> member "goals") in
+    let goals_goal = find_goal (goals_json |> member "data" |> member "goals" |> member "goals") in
+    let expected = member "verification" goals_goal in
     List.iter (fun (name, row) ->
-      check string (name ^ " lifecycle") phase (row |> member "phase" |> to_string);
+      check string (name ^ " lifecycle") phase (row |> member "phase" |> member "kind" |> to_string);
       let proof = member "verification" row in
       let actual_state =
-        match member "state" proof with
-        | `String "ledger_error" -> "ledger_error"
-        | _ -> proof |> member "completion" |> member "state" |> to_string
+        match member "__typename" proof with
+        | `String "GoalVerificationLedgerError" -> "GoalVerificationLedgerError"
+        | _ -> proof |> member "completion" |> member "__typename" |> to_string
       in
       check string (name ^ " proof state") proof_state actual_state;
       (* Idle rows have no persisted record yet, so each projection stamps its
          own default observation time. Every persisted proof compares exactly. *)
-      let comparable value = if proof_state = "idle" then member "completion" value else value in
+      let comparable value =
+        if proof_state = "GoalCompletionIdle" then member "completion" value else value
+      in
       check string (name ^ " same source projection")
         (Yojson.Safe.to_string (comparable expected))
         (Yojson.Safe.to_string (comparable proof)))
-      [ "tree", tree_goal; "detail", detail_goal; "keeper", keeper_goal ];
+      [ "goals", goals_goal; "planning", planning_goal ];
     expected
   in
-  ignore (check_surfaces ~phase:"executing" ~proof_state:"idle");
+  ignore (check_surfaces ~phase:"EXECUTING" ~proof_state:"GoalCompletionIdle");
   (match Lib.Tool_workspace.dispatch { Lib.Tool_workspace.config; agent_name = "dashboard" }
            ~name:"masc_goal_transition"
            ~args:(`Assoc [ "goal_id", `String goal_id; "action", `String "request_complete" ]) with
@@ -2779,40 +2658,52 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
     | Goal_verification.Proof_pending pending -> pending.request_id, pending.criterion
     | _ -> fail "request did not persist pending proof"
   in
-  ignore (check_surfaces ~phase:"verifying" ~proof_state:"proof_pending");
+  ignore (check_surfaces ~phase:"VERIFYING" ~proof_state:"GoalProofPending");
   let committed = Lib.Workspace_goals.commit_verifier_decision
     ~tool_name:"goal_verifier_commit" ~start_time:(Tool_timing.start ()) config ~goal_id
     ~request_id ~criterion ~verification_run_id:"dashboard-proof-run"
     ~decision:Lib.Workspace_goals.Proof_proven ~evidence:"10 passing cases observed" in
   check bool "internal verifier committed" true (Tool_result.is_success committed);
-  let awaiting = check_surfaces ~phase:"awaiting_confirmation" ~proof_state:"proof_proven" in
-  let waiting = member "confirmation_timing" awaiting in
-  check string "operator is still being awaited" "awaiting_operator" (waiting |> member "stage" |> to_string);
+  let awaiting = check_surfaces ~phase:"AWAITING_CONFIRMATION" ~proof_state:"GoalProofProven" in
+  let waiting_completion = member "completion" awaiting in
+  let waiting = member "timing" waiting_completion in
+  check string "operator is still being awaited" "AWAITING_OPERATOR"
+    (waiting |> member "stage" |> to_string);
   check string "pending timing names the verdict instant for this request"
-    (awaiting |> member "completion" |> member "verdict" |> member "recorded_at" |> to_string)
-    (waiting |> member "proven_at" |> to_string);
+    (waiting_completion |> member "verdict" |> member "recordedAt" |> to_string)
+    (waiting |> member "provenAt" |> to_string);
   ignore (get_ok (Result.map_error Goal_store.write_error_to_string
     (Lib.Workspace_goals.confirm_completion config ~goal_id
       ~operator_id:"dashboard-operator" ~request_id
       ~verification_run_id:"dashboard-proof-run"
       ~criterion_revision:goal.criterion_revision)));
-  let proven = check_surfaces ~phase:"completed" ~proof_state:"human_confirmed" in
-  let confirmed = member "confirmation_timing" proven in
-  check string "operator confirmed" "confirmed" (confirmed |> member "stage" |> to_string);
+  let proven = check_surfaces ~phase:"COMPLETED" ~proof_state:"GoalHumanConfirmed" in
+  let proven_completion = member "completion" proven in
+  let confirmed = member "timing" proven_completion in
+  check string "operator confirmed" "CONFIRMED" (confirmed |> member "stage" |> to_string);
   check bool "duration from proof through confirmation observed" true
-    ((confirmed |> member "proof_to_confirmation_seconds" |> to_float) >= 0.);
+    ((confirmed |> member "proofToConfirmationSeconds" |> to_number) >= 0.);
   ignore (get_ok (Result.map_error Goal_store.write_error_to_string
     (Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal_id
        ~title:"Measured dashboard Goal" ~measure:(Goal_measure_fixture.done_when "20") ())));
-  let stale = check_surfaces ~phase:"executing" ~proof_state:"stale_criterion" in
-  check bool "a stale verdict cannot time the current Goal" true (member "confirmation_timing" stale = `Null);
-  check string "stale projection preserves the original proof"
-    (Yojson.Safe.to_string (member "completion" proven))
-    (Yojson.Safe.to_string (stale |> member "completion" |> member "historical_completion"));
+  let stale = check_surfaces ~phase:"EXECUTING" ~proof_state:"GoalStaleCriterion" in
+  let historical = stale |> member "completion" |> member "historicalCompletion" in
+  check bool "a stale verdict cannot time the current Goal" true
+    (member "timing" historical = `Null);
+  check string "stale projection preserves historical state" "GoalHumanConfirmed"
+    (historical |> member "__typename" |> to_string);
+  check string "stale projection preserves operatorId" "dashboard-operator"
+    (historical |> member "operatorId" |> to_string);
+  check string "stale projection preserves confirmedAt"
+    (proven_completion |> member "confirmedAt" |> to_string)
+    (historical |> member "confirmedAt" |> to_string);
+  check string "stale projection preserves the original verdict"
+    (Yojson.Safe.to_string (member "verdict" proven_completion))
+    (Yojson.Safe.to_string (member "verdict" historical));
   let path = Goal_verification.verifications_path config in
   let mirror = Fs_compat.load_file (path ^ ".last-good") in
   Fs_compat.save_file path "invalid primary proof ledger";
-  ignore (check_surfaces ~phase:"executing" ~proof_state:"ledger_error");
+  ignore (check_surfaces ~phase:"EXECUTING" ~proof_state:"GoalVerificationLedgerError");
   check string "display never repairs primary from mirror"
     "invalid primary proof ledger" (Fs_compat.load_file path);
   check string "display preserves historical mirror" mirror
@@ -7651,10 +7542,6 @@ let () =
             test_dashboard_bootstrap_omits_eager_goal_tree;
           test_case "Goal proof surfaces share persisted criterion truth" `Quick
             test_goal_proof_surfaces_share_persisted_criterion_truth;
-          test_case "Goal source failure is not empty" `Quick
-            test_goal_source_failure_is_not_empty;
-          test_case "Goal link source error preserves unrelated planning" `Quick
-            test_goal_link_source_failure_preserves_unrelated_planning;
           test_case "a verification ledger write reaches the Goal observer" `Quick
             test_a_verification_ledger_write_reaches_the_goal_observer;
           test_case "shell snapshot selector omits legacy auth" `Quick

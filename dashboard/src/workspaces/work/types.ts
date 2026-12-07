@@ -399,9 +399,9 @@ export interface GoalItem {
   readonly updatedAt: string | null
 }
 
-/** Where the goal tree found the goal's newest activity
- *  (`Dashboard_goals_types_builder`: task, approval, runtime, goal_metadata,
- *  or several at the same instant). */
+/** Where `Query.goals` (`Graphql_api` `GoalActivitySource`) found the goal's
+ *  newest activity (task, approval, runtime, goal_metadata, or several at the
+ *  same instant). */
 export type GoalActivitySource = 'task' | 'approval' | 'runtime' | 'goal_metadata' | 'multiple'
 
 export type GoalActivity =

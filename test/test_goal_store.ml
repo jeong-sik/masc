@@ -2334,14 +2334,16 @@ let test_pending_phase_precedes_drop_and_survives_retry () =
     (String.concat "\n" (List.map Yojson.Safe.to_string (event_rows path)));
   (match Goal_store.delete_goal config ~goal_id:goal.id with
    | Ok _ -> () | Error error -> fail (Goal_store.delete_goal_error_to_string error));
-  let history = Dashboard_goals.unlisted_goal_history_of_rows
-      ~listed:[] ~rows:(event_rows path) ~malformed_lines:0 in
   let open Yojson.Safe.Util in
-  let row = List.hd (history |> member "unlisted" |> to_list) in
-  check string "deleted Goal retains terminal outcome" "dropped"
-    (row |> member "final_phase" |> to_string);
-  check string "deleted Goal retains closing timestamp" closed_at
-    (row |> member "closed_at" |> to_string)
+  let dropped_row =
+    List.find
+      (fun r ->
+        member "event_type" r = `String "goal_phase"
+        && member "payload" r |> member "phase" = `String "dropped")
+      (event_rows path)
+  in
+  check string "deleted Goal retains closing timestamp in event log" closed_at
+    (dropped_row |> member "ts" |> to_string)
 
 let test_audit_intents_survive_other_goal_mutations () =
   with_workspace @@ fun config ->

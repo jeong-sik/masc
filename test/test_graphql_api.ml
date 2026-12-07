@@ -104,6 +104,43 @@ let test_sdl_matches_schema_file () =
   let actual = Graphql_api.sdl () in
   Alcotest.(check string) "schema.graphql byte-for-byte parity" expected actual
 
+(* Every [Node] type's global id decodes to the same type and domain id. The
+   names must differ, or [decode_global_id] returns the first type that has the
+   name. A domain id may hold ':' because the first ':' ends the type name. *)
+let test_global_id_round_trips_every_node_type () =
+  let names = List.map Graphql_api.node_type_name Graphql_api.all_node_types in
+  Alcotest.(check (list string))
+    "Node type names are distinct"
+    (List.sort String.compare names)
+    (List.sort_uniq String.compare names);
+  let decoded_by_name encoded =
+    Option.map
+      (fun (node_type, domain_id) ->
+        (Graphql_api.node_type_name node_type, domain_id))
+      (Graphql_api.decode_global_id encoded)
+  in
+  List.iter
+    (fun node_type ->
+      let name = Graphql_api.node_type_name node_type in
+      List.iter
+        (fun domain_id ->
+          Alcotest.(check (option (pair string string)))
+            (Printf.sprintf "%s %S round-trips" name domain_id)
+            (Some (name, domain_id))
+            (decoded_by_name
+               (Graphql_api.encode_global_id node_type domain_id)))
+        [ "plain"; "with:colon" ])
+    Graphql_api.all_node_types;
+  List.iter
+    (fun (label, encoded) ->
+      Alcotest.(check (option (pair string string)))
+        label None (decoded_by_name encoded))
+    [ ("not Base64", "%%%")
+    ; ("no separator", Base64.encode_string "Goal")
+    ; ("a type that is not a Node", Base64.encode_string "Query:root")
+    ; ("empty domain id", Base64.encode_string "Goal:")
+    ]
+
 (* 2. Every enum type exposes every expected uppercase variant via __type. *)
 let test_enum_exhaustiveness () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -2255,6 +2292,8 @@ let () =
             test_sdl_matches_schema_file
         ; test_case "all enum values are exhaustive uppercase" `Quick
             test_enum_exhaustiveness
+        ; test_case "every Node type's global id round-trips" `Quick
+            test_global_id_round_trips_every_node_type
         ] )
     ; ( "planning"
       , [ test_case "snapshot measures, paused resumePhase, cache, node round-trip"

@@ -194,6 +194,7 @@
 - Lanes Workflows tab reads its goals through the Relay planning query, restoring the Dashboard build that broke when #57723 removed `WORK_PLANNING_PATH` after #57717 had started using it (#57741).
 - Pruned never-run, note-free `Cancelled` `lane-sub-wake:` schedules during cancellation and reconciliation so repeated Add-on Lane subscription `wake` toggles no longer leave permanent un-expirable rows in `.masc/schedules.json` (while preserving rows with wake history or notes and skipping noted schedule IDs during generation allocation) (#57746).
 - Blocked duplicate automatic same-sequence `lane-sub-wake:` generations after terminal `Failed` dispatches (`Schedule_rejected`, `Unsupported_payload`, non-finite timestamps, or `Occurrence_rejected` without a strictly newer `Meta_present` Keeper snapshot), while allowing one fresh generation once a deleted Keeper is re-created after `Occurrence_rejected` (#57746).
+- Expand `dashboard/tsconfig.json` to cover `design-system`, `dev`, `fixtures`, and root Vite/Vitest TypeScript files, fixing the missing `vi` import in `use-focus-scope.test.ts` and the `Storage | undefined` annotation in `vitest-setup.ts` (#57753).
 
 ### Upgrade notes
 

@@ -2348,9 +2348,13 @@ let browser_observations ~config ~access = Eio_context.run_on_owner_domain (fun 
 (* Runs [undo] for a call that ended in [exn], shielded from the caller's
    cancellation. What [undo] raises is logged and goes no further, so it
    does not replace the exception the caller is owed, a cancellation above
-   all. *)
+   all. Running out of memory or stack is not the undo's failure and is
+   raised. *)
 let undo_for ~undo exn =
-  try Eio.Cancel.protect undo with undo_failure ->
+  try Eio.Cancel.protect undo with
+  (* Not failures of the undo: the process is out of memory or stack. *)
+  | (Out_of_memory | Stack_overflow) as fatal -> raise fatal
+  | undo_failure ->
     Log.Misc.error "Lane Add-on: the undo of a call that ended in %s raised %s"
       (Printexc.to_string exn) (Printexc.to_string undo_failure)
 
@@ -4217,8 +4221,11 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
      the same installation meanwhile loses it and opens the name again, as
      when the caller that attached it leaves during the host's reading. *)
   let abandoned () =
-    Option.iter (fun (m, e) -> detach_for_leaving_caller ~sw m e) !attached_here;
-    attached_here := None in
+    (* Taken and cleared before the detach is forked: the fork can yield, and
+       the other side's undo then finds nothing to detach a second time. *)
+    let taken = !attached_here in
+    attached_here := None;
+    Option.iter (fun (m, e) -> detach_for_leaving_caller ~sw m e) taken in
   (* A tool call: its caller's cancellation reaches the waits below. *)
   match with_tool_call_owner ~abandoned (fun () ->
   let m = manager config in

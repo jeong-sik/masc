@@ -10,8 +10,13 @@
  * live worker, or for a stopped declaration a retained record whose
  * configuration revision equals the declaration's `desired_revision`. When no
  * worker record exists, the server's declaration summary (`run_id`, `package`,
- * `visibility`, `binding` — sanitized to connection-only fields for non-admins,
- * #57822) places and wires it; without those fields the module is `unplaced`.
+ * `visibility`, `binding` — minimal rack-wiring projection for non-operator
+ * callers, shipped in #57822) places and wires it; without those fields the
+ * module is `unplaced`.
+ *
+ * Data-plane `lane_output` ports (`installation_id`, `output_id`) within one
+ * `run_id` map to Patchbay RFC (#57817) Stage-5 output jack grammar
+ * `addon:<run_id>/<installation_id>.out.<output_id>`.
  */
 
 import { err, ok, type Result } from '../../lib/result'
@@ -96,7 +101,7 @@ export interface RackModule {
   /** The declaration names a running worker whose record this session is not given: it runs, and cannot be read here. */
   readonly workerHidden: boolean
   readonly runId: string | null
-  /** null when no record states the wiring; an error when a record does and this dashboard cannot read it. */
+  /** null when neither a worker record nor a declaration summary states the wiring; an error when one does and this dashboard cannot read it. */
   readonly wiring: Result<RackWiring, string> | null
   readonly uiCategory: string | null
   readonly openAsks: number
@@ -133,7 +138,7 @@ export interface Rack {
   readonly shared: readonly RackGroup[]
   /** Modules alone in their run. */
   readonly solo: readonly RackModule[]
-  /** Modules whose run no worker record states. */
+  /** Modules whose run neither a worker record nor a declaration summary states. */
   readonly unplaced: readonly RackModule[]
   readonly refusedFiles: readonly RefusedFileLine[]
   readonly cables: readonly RackCable[]
@@ -471,8 +476,8 @@ const RUN_DECIDES: ReadonlySet<RackJoin> = new Set<RackJoin>(['connected', 'prod
 
 /**
  * A join is served between two modules of one run, so a move is told from the runs of both ends. The module is in
- * the run its worker record states. One without a record is in the run its file names (`declaredRun`); the rack
- * reads no file, so it draws the joins of such a module as if both ends were in one run.
+ * the run its worker record or declaration summary (`#57822`) states. When neither supplies a run, it falls back
+ * to the run its declaration file names (`declaredRun`); without a run on either end, those joins are `unknown`.
  */
 export function runMoveOf(module: RackModule, targetRun: string, rack: Rack, declaredRun: string | null): RunMove {
   const modules = modulesOf(rack)

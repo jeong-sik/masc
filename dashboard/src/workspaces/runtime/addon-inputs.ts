@@ -13,7 +13,7 @@
 import { apiMutate } from '../../core'
 import { err, ok, type Result } from '../../lib/result'
 import { expectRequiredStringField, expectWireRecord, isJsonRecord } from '../../lib/wire-decode'
-import { decodeInput, modulesOf, type Rack, type RackInput } from './addon-rack'
+import { decodeInput, modulesOf, type Rack, type RackInput, type RackSourceKind } from './addon-rack'
 
 export const DECLARATION_EDIT_PATH = '/api/v1/lane-addons/declaration/edit'
 
@@ -107,39 +107,173 @@ export const candidateKey = (candidate: InputCandidate): string => JSON.stringif
 export const candidateLabel = (candidate: InputCandidate): string =>
   candidate.outputId === null ? `${candidate.installationId} · 출력 전체` : `${candidate.installationId} / ${candidate.outputId}`
 
-/** A source id for a new wire to the candidate that no input of the file has. The admin may type another. */
-export function suggestedSourceId(candidate: InputCandidate, taken: readonly string[]): string {
-  const base = candidate.outputId === null ? candidate.installationId : `${candidate.installationId}-${candidate.outputId}`
+export type NonLaneSourceKind = Exclude<RackSourceKind, 'lane_output'>
+
+/** Flat scalar non-`lane_output` source kinds accepted by `Lane_addon_sources.parse` and `Lane_addon_binding_edit`. */
+export const NON_LANE_SOURCE_KINDS: readonly NonLaneSourceKind[] = [
+  'snapshot_file',
+  'msx_capture',
+  'dos_capture',
+  'fusion_run',
+  'browser_document',
+]
+
+const KIND_DEFAULT_BASE: Readonly<Record<NonLaneSourceKind, string>> = {
+  snapshot_file: 'snapshot',
+  msx_capture: 'msx',
+  dos_capture: 'dos',
+  fusion_run: 'fusion',
+  browser_document: 'browser',
+}
+
+function uniqueSourceId(base: string, taken: readonly string[]): string {
   if (!taken.includes(base)) return base
   let suffix = 2
   while (taken.includes(`${base}-${suffix}`)) suffix += 1
   return `${base}-${suffix}`
 }
 
+/** A source id for a new wire to the candidate that no input of the file has. The admin may type another. */
+export function suggestedSourceId(candidate: InputCandidate, taken: readonly string[]): string {
+  const base = candidate.outputId === null ? candidate.installationId : `${candidate.installationId}-${candidate.outputId}`
+  return uniqueSourceId(base, taken)
+}
+
+/** A source id for a new non-`lane_output` source that no input of the file has. */
+export function suggestedSourceIdForKind(kind: NonLaneSourceKind, taken: readonly string[]): string {
+  return uniqueSourceId(KIND_DEFAULT_BASE[kind], taken)
+}
+
+/** Strict nonnegative integer parser for wire fields such as `browser_document.tab_id`. */
+export function parseNonNegativeInt(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const value = Number(trimmed)
+  return Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+/** Flat scalar source fields matching `Lane_addon_sources.parse_source`. */
+export type SourceSpec =
+  | { readonly kind: 'lane_output'; readonly to: InputCandidate }
+  | { readonly kind: 'snapshot_file'; readonly path: string }
+  | { readonly kind: 'msx_capture' }
+  | { readonly kind: 'dos_capture' }
+  | { readonly kind: 'fusion_run'; readonly runId: string }
+  | {
+      readonly kind: 'browser_document'
+      readonly installationId: string
+      readonly lane: 'live'
+      readonly clientId: string
+      readonly tabId: number
+      readonly targetId: string
+      readonly environment: string
+      readonly requestId: string
+    }
+
+/** Decode editable scalar fields from a canonical `InputRow.entry` JSON string; null when unreadable. */
+export function sourceSpecFromEntry(entry: string): SourceSpec | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(entry)
+  } catch {
+    return null
+  }
+  if (!isJsonRecord(raw) || typeof raw.kind !== 'string') return null
+  switch (raw.kind) {
+    case 'lane_output': {
+      if (typeof raw.installation_id !== 'string') return null
+      if (raw.output_id !== undefined && typeof raw.output_id !== 'string') return null
+      return { kind: 'lane_output', to: { installationId: raw.installation_id, outputId: raw.output_id ?? null } }
+    }
+    case 'snapshot_file':
+      return typeof raw.path === 'string' ? { kind: 'snapshot_file', path: raw.path } : null
+    case 'msx_capture':
+      return { kind: 'msx_capture' }
+    case 'dos_capture':
+      return { kind: 'dos_capture' }
+    case 'fusion_run':
+      return typeof raw.run_id === 'string' ? { kind: 'fusion_run', runId: raw.run_id } : null
+    case 'browser_document': {
+      if (
+        typeof raw.installation_id !== 'string'
+        || raw.lane !== 'live'
+        || typeof raw.client_id !== 'string'
+        || typeof raw.tab_id !== 'number'
+        || !Number.isSafeInteger(raw.tab_id)
+        || raw.tab_id < 0
+        || typeof raw.target_id !== 'string'
+        || typeof raw.environment !== 'string'
+        || typeof raw.request_id !== 'string'
+      ) {
+        return null
+      }
+      return {
+        kind: 'browser_document',
+        installationId: raw.installation_id,
+        lane: 'live',
+        clientId: raw.client_id,
+        tabId: raw.tab_id,
+        targetId: raw.target_id,
+        environment: raw.environment,
+        requestId: raw.request_id,
+      }
+    }
+    default:
+      return null
+  }
+}
+
 export type InputChange =
   /** A new `lane_output` input; the server refuses an id the file holds. */
   | { readonly kind: 'add_source'; readonly sourceId: string; readonly to: InputCandidate }
+  /** A new flat scalar input of any supported `[[binding.sources]]` kind. */
+  | { readonly kind: 'add_source'; readonly sourceId: string; readonly source: SourceSpec }
   /**
    * The input with this id reads the candidate from now on. `shown` is the entry the admin was looking at: the
    * request names only the id, so the change is made only while the file still holds that very entry.
    */
   | { readonly kind: 'replace_source'; readonly sourceId: string; readonly to: InputCandidate; readonly shown: string }
+  | { readonly kind: 'replace_source'; readonly sourceId: string; readonly source: SourceSpec; readonly shown: string }
   | { readonly kind: 'remove_source'; readonly sourceId: string; readonly shown: string }
 
-/** The fields of a `lane_output` source, as `Lane_addon_sources` reads them. */
-function laneOutputFields(to: InputCandidate): Record<string, string> {
-  return {
-    kind: 'lane_output',
-    installation_id: to.installationId,
-    ...(to.outputId === null ? {} : { output_id: to.outputId }),
-    selection: 'latest_completed',
+/** Wire fields of a `[[binding.sources]]` entry, as `Lane_addon_sources` and `Lane_addon_binding_edit` read them. */
+function sourceFields(spec: SourceSpec): Record<string, string | number> {
+  switch (spec.kind) {
+    case 'lane_output':
+      return {
+        kind: 'lane_output',
+        installation_id: spec.to.installationId,
+        ...(spec.to.outputId === null ? {} : { output_id: spec.to.outputId }),
+        selection: 'latest_completed',
+      }
+    case 'snapshot_file':
+      return { kind: 'snapshot_file', path: spec.path }
+    case 'msx_capture':
+      return { kind: 'msx_capture' }
+    case 'dos_capture':
+      return { kind: 'dos_capture' }
+    case 'fusion_run':
+      return { kind: 'fusion_run', run_id: spec.runId }
+    case 'browser_document':
+      return {
+        kind: 'browser_document',
+        installation_id: spec.installationId,
+        lane: spec.lane,
+        client_id: spec.clientId,
+        tab_id: spec.tabId,
+        target_id: spec.targetId,
+        environment: spec.environment,
+        request_id: spec.requestId,
+      }
   }
 }
 
 export function changeBody(change: InputChange): Record<string, unknown> {
-  return change.kind === 'remove_source'
-    ? { kind: change.kind, source_id: change.sourceId }
-    : { kind: change.kind, source_id: change.sourceId, fields: laneOutputFields(change.to) }
+  if (change.kind === 'remove_source') {
+    return { kind: change.kind, source_id: change.sourceId }
+  }
+  const spec: SourceSpec = 'to' in change ? { kind: 'lane_output', to: change.to } : change.source
+  return { kind: change.kind, source_id: change.sourceId, fields: sourceFields(spec) }
 }
 
 /** Why the server did not answer an edited text. */

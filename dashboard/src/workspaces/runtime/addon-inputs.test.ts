@@ -1,5 +1,21 @@
-import { describe, expect, it } from 'vitest'
-import { candidateLabel, changeBody, fileEntryOf, inputCandidatesOf, inputRowsOf, suggestedSourceId, type InputRow } from './addon-inputs'
+import { act, fireEvent, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { html } from '../../lib/html'
+import { ok } from '../../lib/result'
+import {
+  candidateLabel,
+  changeBody,
+  fileEntryOf,
+  inputCandidatesOf,
+  inputRowsOf,
+  parseNonNegativeInt,
+  sourceSpecFromEntry,
+  suggestedSourceId,
+  suggestedSourceIdForKind,
+  type InputChange,
+  type InputRow,
+} from './addon-inputs'
+import { AddonInputsSection } from './addon-inputs-section'
 import { rackOf } from './addon-rack'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
@@ -164,5 +180,233 @@ describe('changeBody', () => {
       kind: 'replace_source', source_id: 'scores', fields: { kind: 'lane_output', installation_id: 'producer', selection: 'latest_completed' },
     })
     expect(changeBody({ kind: 'remove_source', sourceId: 'scores', shown: 'entry' })).toEqual({ kind: 'remove_source', source_id: 'scores' })
+  })
+
+  it('serializes flat scalar non-lane_output source kinds to match Lane_addon_sources.parse_source', () => {
+    expect(changeBody({ kind: 'add_source', sourceId: 'snap', source: { kind: 'snapshot_file', path: '/tmp/snap.json' } })).toEqual({
+      kind: 'add_source', source_id: 'snap', fields: { kind: 'snapshot_file', path: '/tmp/snap.json' },
+    })
+    expect(changeBody({ kind: 'add_source', sourceId: 'msx', source: { kind: 'msx_capture' } })).toEqual({
+      kind: 'add_source', source_id: 'msx', fields: { kind: 'msx_capture' },
+    })
+    expect(changeBody({ kind: 'replace_source', sourceId: 'dos', source: { kind: 'dos_capture' }, shown: 'e' })).toEqual({
+      kind: 'replace_source', source_id: 'dos', fields: { kind: 'dos_capture' },
+    })
+    expect(changeBody({ kind: 'replace_source', sourceId: 'fus', source: { kind: 'fusion_run', runId: 'run-42' }, shown: 'e' })).toEqual({
+      kind: 'replace_source', source_id: 'fus', fields: { kind: 'fusion_run', run_id: 'run-42' },
+    })
+    expect(changeBody({
+      kind: 'add_source',
+      sourceId: 'doc',
+      source: {
+        kind: 'browser_document',
+        installationId: 'browser-ego',
+        lane: 'live',
+        clientId: '11111111-1111-4111-8111-111111111111',
+        tabId: 7,
+        targetId: 't-1',
+        environment: 'prod',
+        requestId: 'req-9',
+      },
+    })).toEqual({
+      kind: 'add_source',
+      source_id: 'doc',
+      fields: {
+        kind: 'browser_document',
+        installation_id: 'browser-ego',
+        lane: 'live',
+        client_id: '11111111-1111-4111-8111-111111111111',
+        tab_id: 7,
+        target_id: 't-1',
+        environment: 'prod',
+        request_id: 'req-9',
+      },
+    })
+  })
+})
+
+describe('suggestedSourceIdForKind / parseNonNegativeInt / sourceSpecFromEntry', () => {
+  it('picks unique default source ids for each non-lane_output kind', () => {
+    expect(suggestedSourceIdForKind('snapshot_file', [])).toBe('snapshot')
+    expect(suggestedSourceIdForKind('snapshot_file', ['snapshot', 'snapshot-2'])).toBe('snapshot-3')
+    expect(suggestedSourceIdForKind('msx_capture', [])).toBe('msx')
+    expect(suggestedSourceIdForKind('dos_capture', ['dos'])).toBe('dos-2')
+    expect(suggestedSourceIdForKind('fusion_run', [])).toBe('fusion')
+    expect(suggestedSourceIdForKind('browser_document', [])).toBe('browser')
+  })
+
+  it('parses only nonnegative decimal safe integers', () => {
+    expect(parseNonNegativeInt('0')).toBe(0)
+    expect(parseNonNegativeInt(' 42 ')).toBe(42)
+    expect(parseNonNegativeInt('')).toBeNull()
+    expect(parseNonNegativeInt('-1')).toBeNull()
+    expect(parseNonNegativeInt('1.5')).toBeNull()
+    expect(parseNonNegativeInt('1e2')).toBeNull()
+  })
+
+  it('round-trips canonical entry JSON into editable SourceSpec values and rejects malformed entries', () => {
+    const file = {
+      sources: [
+        { source_id: 'snap', kind: 'snapshot_file', path: '/w/a.json' },
+        { source_id: 'fus', kind: 'fusion_run', run_id: 'r-1' },
+        { source_id: 'msx', kind: 'msx_capture' },
+        {
+          source_id: 'doc',
+          kind: 'browser_document',
+          installation_id: 'browser-ego',
+          lane: 'live',
+          client_id: '11111111-1111-4111-8111-111111111111',
+          tab_id: 3,
+          target_id: 'tgt',
+          environment: 'dev',
+          request_id: 'rq',
+        },
+      ],
+    }
+    expect(sourceSpecFromEntry(fileEntryOf(file, 'snap')!)).toEqual({ kind: 'snapshot_file', path: '/w/a.json' })
+    expect(sourceSpecFromEntry(fileEntryOf(file, 'fus')!)).toEqual({ kind: 'fusion_run', runId: 'r-1' })
+    expect(sourceSpecFromEntry(fileEntryOf(file, 'msx')!)).toEqual({ kind: 'msx_capture' })
+    expect(sourceSpecFromEntry(fileEntryOf(file, 'doc')!)).toEqual({
+      kind: 'browser_document',
+      installationId: 'browser-ego',
+      lane: 'live',
+      clientId: '11111111-1111-4111-8111-111111111111',
+      tabId: 3,
+      targetId: 'tgt',
+      environment: 'dev',
+      requestId: 'rq',
+    })
+    expect(sourceSpecFromEntry('{bad')).toBeNull()
+    expect(sourceSpecFromEntry(JSON.stringify({ kind: 'browser_document', installation_id: 'b', lane: 'other', tab_id: 0 }))).toBeNull()
+    expect(sourceSpecFromEntry(JSON.stringify({ kind: 'snapshot_file' }))).toBeNull()
+  })
+})
+
+describe('AddonInputsSection (non-lane_output editing & removal)', () => {
+  const containers: HTMLDivElement[] = []
+  afterEach(() => {
+    while (containers.length > 0) containers.pop()?.remove()
+  })
+
+  function mountSection(fileSources: readonly unknown[], workerSources: readonly unknown[] = [], onChange?: (c: InputChange) => Promise<boolean>) {
+    const rows = inputRowsOf({ sources: fileSources }, { sources: workerSources })
+    expect(rows.ok).toBe(true)
+    const calls: InputChange[] = []
+    const handler = onChange ?? vi.fn(async (change: InputChange) => {
+      calls.push(change)
+      return true
+    })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    containers.push(container)
+    render(
+      html`<${AddonInputsSection} rows=${rows.ok ? ok(rows.value) : rows} candidates=${[]} locked=${null} onChange=${handler} />`,
+      { container },
+    )
+    return { container, calls }
+  }
+
+  it('offers remove with shown CAS on every file-backed row and never on worker_only rows', async () => {
+    const snap = { source_id: 'snap', kind: 'snapshot_file', path: '/w/snap.json' }
+    const gone = { source_id: 'old', kind: 'dos_capture' }
+    const { container, calls } = mountSection([snap], [gone])
+    const removes = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="addon-input-remove"]'))
+    expect(removes.map((b) => b.getAttribute('aria-label'))).toEqual(['snap 빼기'])
+    await act(async () => { removes[0]!.click() })
+    expect(calls).toEqual([{
+      kind: 'remove_source',
+      sourceId: 'snap',
+      shown: fileEntryOf({ sources: [snap] }, 'snap'),
+    }])
+    expect(container.querySelectorAll('[data-testid="addon-source-edit"]')).toHaveLength(1)
+  })
+
+  it('adds a snapshot_file source only when path is absolute and guards cross-kind ids', async () => {
+    const existing = { source_id: 'screen', kind: 'msx_capture' }
+    const { container, calls } = mountSection([existing])
+    const submit = () => container.querySelector<HTMLButtonElement>('[data-testid="addon-source-submit"]')!
+    const idInput = () => container.querySelector<HTMLInputElement>('input[aria-label="소스 id"]')!
+    const pathInput = () => container.querySelector<HTMLInputElement>('input[aria-label="스냅샷 경로"]')!
+
+    expect(idInput().value).toBe('snapshot')
+    expect(submit().disabled).toBe(true)
+
+    fireEvent.input(pathInput(), { target: { value: 'relative/snap.json' } })
+    expect(submit().disabled).toBe(true)
+    expect(submit().title).toContain('절대 경로')
+
+    fireEvent.input(pathInput(), { target: { value: '/abs/snap.json' } })
+    expect(submit().disabled).toBe(false)
+
+    // Cross-kind id held by msx_capture stays blocked
+    fireEvent.input(idInput(), { target: { value: 'screen' } })
+    expect(submit().disabled).toBe(true)
+    expect(submit().title).toBe('그 id 는 다른 종류의 입력이 쓰고 있어요.')
+
+    fireEvent.input(idInput(), { target: { value: 'snap-1' } })
+    expect(submit().textContent?.trim()).toBe('소스 추가')
+    await act(async () => { submit().click() })
+    expect(calls).toEqual([{
+      kind: 'add_source',
+      sourceId: 'snap-1',
+      source: { kind: 'snapshot_file', path: '/abs/snap.json' },
+    }])
+  })
+
+  it('prefills an existing fusion_run row via 편집 and submits replace_source with shown CAS', async () => {
+    const fus = { source_id: 'f1', kind: 'fusion_run', run_id: 'run-old' }
+    const { container, calls } = mountSection([fus])
+    const editBtn = container.querySelector<HTMLButtonElement>('[data-testid="addon-source-edit"]')!
+    fireEvent.click(editBtn)
+    const runInput = container.querySelector<HTMLInputElement>('input[aria-label="Fusion run_id"]')!
+    expect(runInput.value).toBe('run-old')
+    const submit = container.querySelector<HTMLButtonElement>('[data-testid="addon-source-submit"]')!
+    expect(submit.textContent?.trim()).toBe('소스 바꾸기')
+
+    fireEvent.input(runInput, { target: { value: 'run-new' } })
+    await act(async () => { submit.click() })
+    expect(calls).toEqual([{
+      kind: 'replace_source',
+      sourceId: 'f1',
+      source: { kind: 'fusion_run', runId: 'run-new' },
+      shown: fileEntryOf({ sources: [fus] }, 'f1'),
+    }])
+  })
+
+  it('validates and submits browser_document flat scalar fields including nonnegative tab_id', async () => {
+    const { container, calls } = mountSection([])
+    const kindSelect = container.querySelector<HTMLSelectElement>('select[aria-label="소스 종류"]')!
+    fireEvent.change(kindSelect, { target: { value: 'browser_document' } })
+    const set = (label: string, value: string) => {
+      const el = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+      fireEvent.input(el, { target: { value } })
+    }
+    set('브라우저 설치 id', 'browser-ego')
+    set('브라우저 client_id', '11111111-1111-4111-8111-111111111111')
+    set('브라우저 tab_id', '-2')
+    set('브라우저 target_id', 'tgt-1')
+    set('브라우저 environment', 'prod')
+    set('브라우저 request_id', 'req-1')
+    const submit = container.querySelector<HTMLButtonElement>('[data-testid="addon-source-submit"]')!
+    expect(submit.disabled).toBe(true)
+    expect(submit.title).toContain('tab_id')
+
+    set('브라우저 tab_id', '5')
+    expect(submit.disabled).toBe(false)
+    await act(async () => { submit.click() })
+    expect(calls).toEqual([{
+      kind: 'add_source',
+      sourceId: 'browser',
+      source: {
+        kind: 'browser_document',
+        installationId: 'browser-ego',
+        lane: 'live',
+        clientId: '11111111-1111-4111-8111-111111111111',
+        tabId: 5,
+        targetId: 'tgt-1',
+        environment: 'prod',
+        requestId: 'req-1',
+      },
+    }])
   })
 })

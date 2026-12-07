@@ -134,11 +134,24 @@ let secret_file member () =
      (match decode (D.auth_config_to_yojson cfg) with
       | Error message -> Alcotest.fail message
       | Ok back -> Alcotest.(check bool) "kept by a rewrite" true (member.read back = member.read cfg)));
-  refused member "a relative file" (with_member member (with_file "secrets/github"));
-  refused member "a file under ~" (with_member member (with_file "~/github-client-secret"));
-  refused member "an empty file" (with_member member (with_file ""));
-  refused
-    member
+  let refused_naming field label json =
+    refused member label json;
+    match decode json with
+    | Ok _ -> ()
+    | Error message ->
+      Alcotest.(check bool)
+        (Printf.sprintf "%s %s: names %s" member.name label field)
+        true
+        (String_util.contains_substring message field)
+  in
+  refused_naming "client_secret_file" "a relative file" (with_member member (with_file "secrets/github"));
+  refused_naming
+    "client_secret_file"
+    "a file under ~"
+    (with_member member (with_file "~/github-client-secret"));
+  refused_naming "client_secret_file" "an empty file" (with_member member (with_file ""));
+  refused_naming
+    "are both present"
     "both a variable and a file"
     (with_member member (client_and "client_secret_file" (`String "/etc/masc/github-client-secret")))
 ;;

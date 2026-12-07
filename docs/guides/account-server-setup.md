@@ -167,8 +167,11 @@ there. The file holds the login clients and nothing else:
 }
 ```
 
+Paste the secret, then press Ctrl-D, so it stays out of the shell history:
+
 ```sh
-(umask 077 && printf '%s\n' '<client secret>' > /<absolute path>/github-client-secret)
+(umask 077 && cat > /<absolute path>/github-client-secret)
+chmod 600 /<absolute path>/github-client-secret
 ```
 
 - Any other member stops the boot.
@@ -178,14 +181,15 @@ there. The file holds the login clients and nothing else:
   server process. The secret is not written in `config.json`, because
   backups copy it. Keep the file outside `<base>` for the same reason.
 - The server reads the file when it starts. The file has to be a regular
-  file owned by the user of the server, with no permission for its group
-  or others, and hold the secret alone, not a JSON document.
+  file, not a link, owned by the user of the server, with no permission
+  for its group or others. It holds the secret alone, not a JSON document.
 - `google` takes the same members, with the redirect
   `https://<host>/auth/oidc/callback`.
 - The server does not start when `client_id` is empty, when the variable
   that `client_secret_env` names is unset or empty, when the file that
-  `client_secret_file` names is missing, empty, or readable by its group or
-  others, when a redirect is not
+  `client_secret_file` names is missing, empty, a link, owned by another
+  user, or has any permission for its group or others, when a redirect is
+  not
   an https URL with a host and no query or fragment, when its path is not
   the callback of its provider, or when its origin is not that of the
   base URL of the server (step 3), when one is set.
@@ -258,8 +262,11 @@ masc start --base-path <base> --port <port>
 - A client with `client_secret_env` needs the variable exported in the
   shell that runs `masc start` or `masc restart`: the server gets the
   environment of that command. `masc restart` builds the login clients
-  before it asks the running server to stop, and leaves that server running
-  when a client is refused.
+  before it asks the running server to stop. When the replacement could
+  not build one (the variable is unset, the file is refused, or a field of
+  `config.json` is wrong), restart leaves the running server in place.
+  Restart does not compare the redirects with the base URL; a mismatch
+  there still stops the replacement after the running server stopped.
 
 - The server compares the redirect of each login client with
   `http_base_url` and builds invitation links on it. Without it the server
@@ -273,8 +280,8 @@ masc start --base-path <base> --port <port>
   Move such an export out of the shell's startup file and give each
   workspace its own `http_base_url`.
 
-- Export the secret variable of every login client in `config.json`. A
-  `google` client names its own.
+- Export the secret variable of every login client in `config.json` that
+  names one with `client_secret_env`. A `google` client names its own.
 - The server's `PATH` must include an absolute directory containing an
   executable regular file named `true`. Without it, a person's subscription
   sign-in returns 503 before starting the client. Look in the server log for
@@ -305,8 +312,9 @@ masc start --base-path <base> --port <port>
   On a host that runs multiple workspaces, give each workspace its own HTTPS
   port or `0`.
 - `masc restart` replaces the running server. The new server takes the
-  environment of the shell that runs `masc restart`, so export the client
-  secrets there too.
+  environment of the shell that runs `masc restart`, so export the
+  `client_secret_env` variables there too. A `client_secret_file` needs
+  nothing in the shell.
 
 ## 4. Sign in as the first Admin
 

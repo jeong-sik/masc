@@ -55,7 +55,8 @@ type disabled_reason =
 let secret_file_error_sentence = function
   | Runtime_api_key_file.Relative_path -> "is not an absolute path"
   | Runtime_api_key_file.Not_an_owned_regular_file ->
-    "could not be read as a regular file of its folder"
+    "could not be opened as a regular file by the user of the server: it is a link, a \
+     folder, or a file this user cannot open"
   | Runtime_api_key_file.Missing -> "is missing"
   | Runtime_api_key_file.Not_private ->
     "must be owned by the user of the server, with no permission for its group or others"

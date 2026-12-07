@@ -1884,7 +1884,26 @@ let test_builds_a_client_from_its_secret_file () =
       Unix.chmod path 0o600;
       Alcotest.(check string) "a private file" "built" (outcome ());
       Unix.chmod path 0o644;
-      Alcotest.(check string) "a file others can read" "secret_file_unreadable" (outcome ()))
+      Alcotest.(check string) "a file others can read" "secret_file_unreadable" (outcome ());
+      match
+        Server_account_login.clients_of_config ~getenv:(fun (_ : string) -> None) configured
+      with
+      | Ok _ -> Alcotest.fail "a file others can read was taken"
+      | Error refusal ->
+        let message = Server_account_login.refusal_to_string refusal in
+        let holds sub =
+          let length = String.length sub in
+          let rec from index =
+            index + length <= String.length message
+            && (String.equal (String.sub message index length) sub || from (index + 1))
+          in
+          from 0
+        in
+        Alcotest.(check bool) "the refusal names the file" true (holds path);
+        Alcotest.(check bool)
+          "the refusal holds nothing of the content"
+          false
+          (holds "secret-of-the-file"))
 ;;
 
 let () =

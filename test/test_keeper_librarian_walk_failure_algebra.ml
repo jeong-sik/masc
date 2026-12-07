@@ -200,7 +200,11 @@ let test_provider_context_overflow_keeps_the_stored_shape () =
     EO.Provider_context_overflow
       { error; http_status = Some 400; dispatch = EO.Generation_dispatch_started }
   in
-  let without_status =
+  let sent_without_status =
+    EO.Provider_context_overflow
+      { error; http_status = None; dispatch = EO.Generation_dispatch_started }
+  in
+  let unsent_without_status =
     EO.Provider_context_overflow
       { error; http_status = None; dispatch = EO.No_generation_dispatch }
   in
@@ -209,17 +213,25 @@ let test_provider_context_overflow_keeps_the_stored_shape () =
     {|["Provider_refused",{"http_status":400,"refusal":["Context_overflow"]}]|}
     (stored with_status);
   Alcotest.(check string) "no status keeps the old sent-completion row without a status"
+    {|["Completion_failed",{"sent":true,"cause":["Context_overflow_failure"]}]|}
+    (stored sent_without_status);
+  Alcotest.(check string) "an unsent overflow without a status keeps sent=false"
     {|["Completion_failed",{"sent":false,"cause":["Context_overflow_failure"]}]|}
-    (stored without_status);
+    (stored unsent_without_status);
+  let check_decoded label expected cause =
+    match S.api_observation cause |> S.api_observation_to_yojson
+          |> S.api_observation_of_yojson with
+    | Ok observed ->
+      Alcotest.(check (list string)) label expected (refusals (S.of_api_observation observed))
+    | Error detail -> Alcotest.fail detail
+  in
   List.iter
-    (fun cause ->
-       match S.api_observation cause |> S.api_observation_to_yojson
-             |> S.api_observation_of_yojson with
-       | Ok observed ->
-         Alcotest.(check (list string)) "the stored cause names the context overflow"
-           ["context_overflow"] (refusals (S.of_api_observation observed))
-       | Error detail -> Alcotest.fail detail)
-    [with_status; without_status]
+    (check_decoded "the stored cause names the context overflow" ["context_overflow"])
+    [with_status; sent_without_status];
+  check_decoded
+    "an unsent context failure is not a provider refusal"
+    []
+    unsent_without_status
 
 let test_after_cli_fallback_drops_prior_limit () =
   let prior = S.combine (named EO.Input_capacity) (measured "cli-primary" 23 17) in

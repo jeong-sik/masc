@@ -11,6 +11,16 @@ val configured_endpoints :
     creating a runner or changing readiness state. An unavailable or invalid
     registry is an error, distinct from a successfully read empty registry. *)
 
+type configured_endpoint =
+  { endpoint : Exec_ssh_endpoint.t
+  ; note : string option  (** The operator's [note] on the declaration. *)
+  }
+
+val configured_endpoints_with_notes :
+  base_path:string -> (configured_endpoint list, string) result
+(** As {!configured_endpoints}, paired with each endpoint's declared [note]
+    from the same [runtime.toml] read. *)
+
 val resolve_endpoint :
   base_path:string ->
   keeper_name:string ->

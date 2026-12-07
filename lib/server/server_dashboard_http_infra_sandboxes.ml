@@ -462,7 +462,7 @@ let build_snapshot_json
     keeper_names;
   (* Build SSH pools from configured endpoints *)
   let ssh_pools_json, ssh_total_max, ssh_total_keepers, ssh_missing_endpoint =
-    match Keeper_sandbox_ssh.configured_endpoints ~base_path with
+    match Keeper_sandbox_ssh.configured_endpoints_with_notes ~base_path with
     | Error detail ->
       add_unobserved "remote_ssh_endpoints" detail;
       [], 0, 0, []
@@ -471,7 +471,7 @@ let build_snapshot_json
       let total_keepers = ref 0 in
       let pools =
         List.map
-          (fun (ep : Exec_ssh_endpoint.t) ->
+          (fun ({ endpoint = ep; note } : Keeper_sandbox_ssh.configured_endpoint) ->
              total_max := !total_max + ep.max_concurrent_sessions;
              let assigned_keepers =
                match Hashtbl.find_opt ssh_keepers_by_endpoint ep.name with
@@ -520,6 +520,7 @@ let build_snapshot_json
                ; "port", `Int ep.port
                ; "unix_user", `String ep.user
                ; "remote_root", `String ep.remote_root
+               ; "note", Json_util.string_opt_to_json note
                ; "private_home", `Bool ep.private_home
                ; "max_sessions", `Int ep.max_concurrent_sessions
                ; "active_sessions", `Null
@@ -541,7 +542,10 @@ let build_snapshot_json
           endpoints
       in
       let configured endpoint =
-        List.exists (fun (ep : Exec_ssh_endpoint.t) -> String.equal ep.name endpoint) endpoints
+        List.exists
+          (fun ({ endpoint = ep; _ } : Keeper_sandbox_ssh.configured_endpoint) ->
+            String.equal ep.name endpoint)
+          endpoints
       in
       let missing =
         Hashtbl.fold

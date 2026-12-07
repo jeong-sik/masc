@@ -211,7 +211,7 @@ let call ~before_dispatch ~admission_class ~cli_runner ~base_path
     (* The receipt compares the walked candidates with [declared_http] minus
        [excluded_http] in order, so the walked slots come first and the
        excluded ones follow. *)
-    let receipt=match Receipt.make_v2
+    let receipt=match Receipt.make
       ~declared_http:(List.map (fun (slot : Registry.selected_slot) -> slot.slot_id) resolved.selected_slots
                       @ excluded_http)
       ~excluded_http ~declared_cli:resolved.cli_slots ~http:!http ~cli with

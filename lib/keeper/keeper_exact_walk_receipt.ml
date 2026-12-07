@@ -24,7 +24,7 @@ type local_stop = Already_started | Attempt_start | Measurement_start | Before_m
 type terminal = Not_started of string | Accepted of visit | Execution_exhausted of failed
   | Candidates_exhausted of failed | Execution_stopped of failed | Semantic_exhausted | Locally_stopped of local_stop
 [@@deriving yojson]
-type http_v1 = { flow_id:string option; declared:binding list; visited:int;
+type http_walk = { flow_id:string option; declared:binding list; visited:int;
   admissions:visit list; attempts:attempt list; measurements:string list;
   advances:advance list; semantic:semantic list; terminal:terminal; generation_sent:bool }
 [@@deriving yojson]
@@ -37,14 +37,14 @@ type response_observation = { visit:visit; call_id:string; family:response_famil
   http_status:int option; body_sha256:string option; lifecycle:lifecycle option }
 [@@deriving yojson]
 type response_observations = response_observation list [@@deriving yojson]
-type http = { legacy:http_v1; response_observations:response_observations }
+type http = { http_walk:http_walk; response_observations:response_observations }
 type cli_result = Not_reached | Prompt_unavailable | Answered of string | Exhausted
   | Stopped_before_dispatch of string [@@deriving yojson]
 type cli = { visited:string list; dispatched:string list; failures:Failure.cli_observation list; result:cli_result }
 [@@deriving yojson]
 type walk = { version:int; declared_http:string list; excluded_http:string list;
-  declared_cli:string list; http:http_v1; cli:cli } [@@deriving yojson]
-type t = { walk:walk; observations:response_observations option }
+  declared_cli:string list; http:http_walk; cli:cli } [@@deriving yojson]
+type t = { walk:walk; observations:response_observations }
 let response_observations receipt = receipt.observations
 
 let cli ~visited ~dispatched ~failures ~result =
@@ -109,9 +109,9 @@ let capture evidence ~semantic ~terminal =
      http_status=Exact.generation_receipt_snapshot_http_status a.receipt;
      body_sha256=Exact.generation_receipt_snapshot_response_body_sha256 a.receipt;
      lifecycle=Option.map lifecycle (Exact.generation_receipt_snapshot_responses_lifecycle a.receipt)}) evidence.attempts in
-  {legacy=walk;response_observations=observations}
+  {http_walk=walk;response_observations=observations}
 let http_not_started ~detail =
-  {legacy={flow_id=None;declared=[];visited=0;admissions=[];attempts=[];measurements=[];
+  {http_walk={flow_id=None;declared=[];visited=0;admissions=[];attempts=[];measurements=[];
    advances=[];semantic=[];terminal=Not_started detail;generation_sent=false};response_observations=[]}
 let http_success (success : ('a,'b) Exact.validated_flow_success) ~rejection_to_string =
   capture (Exact.flow_success_evidence success.transport_success)
@@ -212,14 +212,11 @@ let valid_digest = String_util.is_lowercase_sha256_hex
 let unique values = List.length values=List.length (List.sort_uniq String.compare values)
 let valid_names values = unique values && List.for_all (fun value -> String.trim value<>"") values
 let check condition detail = if condition then Ok () else Error detail
-(* The walk keeps version 1. A receipt with response observations encodes
-   as version 2. *)
-let walk_version = 1
-let observed_receipt_version = 2
+let receipt_version = 2
 let validate receipt =
   let h=receipt.http in
   let ids=List.map (fun (b : binding) -> b.candidate_id) h.declared in
-  let* ()=check (receipt.version=walk_version && valid_names receipt.declared_http && valid_names receipt.declared_cli
+  let* ()=check (receipt.version=receipt_version && valid_names receipt.declared_http && valid_names receipt.declared_cli
     && valid_names receipt.excluded_http) "invalid walk version or declarations" in
   let* ()=check (List.for_all (fun id -> List.mem id receipt.declared_http) receipt.excluded_http)
     "excluded HTTP member not declared" in
@@ -407,42 +404,29 @@ let validate_observations walk observations =
       || observation.body_sha256=Some original) original_raw)
       "response digest differs from the original outcome") (Ok ()) (List.combine h.attempts observations)
 
-let make_internal ~version ~declared_http ~excluded_http ~declared_cli ~(http : http) ~cli =
-  let walk={version=walk_version;declared_http;excluded_http;declared_cli;http=http.legacy;cli} in
+let make ~declared_http ~excluded_http ~declared_cli ~(http : http) ~cli =
+  let walk={version=receipt_version;declared_http;excluded_http;declared_cli;http=http.http_walk;cli} in
   let* ()=validate walk in
-  let* observations=match version with
-    | `V1 -> Ok None
-    | `V2 -> let* ()=validate_observations walk http.response_observations in
-      Ok (Some http.response_observations) in
-  Ok {walk;observations}
-let make ~declared_http ~excluded_http ~declared_cli ~http ~cli =
-  make_internal ~version:`V1 ~declared_http ~excluded_http ~declared_cli ~http ~cli
-let make_v2 ~declared_http ~excluded_http ~declared_cli ~http ~cli =
-  make_internal ~version:`V2 ~declared_http ~excluded_http ~declared_cli ~http ~cli
+  let* ()=validate_observations walk http.response_observations in
+  Ok {walk;observations=http.response_observations}
 let to_json receipt =
-  match walk_to_yojson receipt.walk,receipt.observations with
-  | json,None -> json
-  | `Assoc fields,Some observations -> `Assoc
-      (("response_observations",response_observations_to_yojson observations)
-       :: List.map (fun (key,value) -> key,if key="version" then `Int observed_receipt_version else value) fields)
-  | _,Some _ -> invalid_arg "original walk encoding must be an object"
-(* Only a proof stores a receipt, and every proof holds a receipt with its
-   response observations. The walk inside keeps the shape [make] gives it. *)
+  match walk_to_yojson receipt.walk with
+  | `Assoc fields -> `Assoc
+      (("response_observations",response_observations_to_yojson receipt.observations) :: fields)
+  | _ -> invalid_arg "original walk encoding must be an object"
 let of_json json =
   let* fields=match json with
     | `Assoc fields -> Ok fields
     | _ -> Error "original walk evidence must be an object" in
   let* ()=match List.assoc_opt "version" fields with
-    | Some (`Int version) when version=observed_receipt_version -> Ok ()
+    | Some (`Int version) when version=receipt_version -> Ok ()
     | Some _ | None ->
-      Error (Printf.sprintf "an original walk receipt must be version %d" observed_receipt_version) in
+      Error (Printf.sprintf "an original walk receipt must be version %d" receipt_version) in
   let* encoded=Option.to_result ~none:"missing response observations" (List.assoc_opt "response_observations" fields) in
   let* observations=response_observations_of_yojson encoded in
-  let walk_fields=`Assoc (List.filter_map (fun (key,value) ->
-    if key="response_observations" then None
-    else Some (key,if key="version" then `Int walk_version else value)) fields) in
+  let walk_fields=`Assoc (List.filter (fun (key,_) -> key<>"response_observations") fields) in
   let* walk=walk_of_yojson walk_fields in
-  let value={walk;observations=Some observations} in
+  let value={walk;observations} in
   let* original=Lane_addon_action.canonical json in
   let* encoded=Lane_addon_action.canonical (to_json value) in
   let* ()=check (original=encoded) "unknown or noncanonical original walk evidence" in

@@ -45,6 +45,22 @@ let configured_endpoints ~base_path =
   Ok config.Runtime_schema.exec_ssh_endpoints
 ;;
 
+type configured_endpoint =
+  { endpoint : Exec_ssh_endpoint.t
+  ; note : string option
+  }
+
+let configured_endpoints_with_notes ~base_path =
+  let* config = read_runtime_config ~base_path ~context:"endpoint catalog" in
+  Ok
+    (List.map
+       (fun (endpoint : Exec_ssh_endpoint.t) ->
+         { endpoint
+         ; note = Runtime_schema.exec_ssh_endpoint_note config endpoint.name
+         })
+       config.Runtime_schema.exec_ssh_endpoints)
+;;
+
 let resolve_endpoint_name ~base_path ~name:endpoint_name =
   let endpoint_name = String.trim endpoint_name in
   let* runtime_config =

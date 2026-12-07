@@ -91,14 +91,6 @@ export const KEEPER_ENTITY_TAB_LABELS: Readonly<Record<KeeperEntityTab, string>>
   prompt: 'Prompt',
 })
 
-export const ACCOUNT_SUBTABS = [
-  'profile',
-  'pats',
-  'members',
-  'invites',
-  'allowlist',
-] as const
-
 /**
  * Navigation Manifest:
  * 5 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`)

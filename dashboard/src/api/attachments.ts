@@ -642,15 +642,6 @@ export async function fetchAttachmentBlob(
   return ok({ blob, contentType, disposition: response.headers.get('content-disposition') })
 }
 
-export function blobToDataUrl(blob: Blob): Promise<string | null> {
-  return new Promise((resolve) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
-    reader.onerror = () => resolve(null)
-    reader.readAsDataURL(blob)
-  })
-}
-
 function defaultFilenameForMime(id: string, mimeType: string): string {
   const shortId = id.slice(0, 16)
   const docFmt = documentFormatOfMime(mimeType)

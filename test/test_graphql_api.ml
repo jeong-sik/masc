@@ -1777,7 +1777,7 @@ let test_task_loop_query_and_enum_variable () =
       (List.length (bad_var |> member "errors" |> to_list) >= 1));
   with_workspace (fun ~base_path ~config ->
     let events_dir =
-      Dated_jsonl.Store.(at (root_of_base_path ~base_path) Root.Events)
+      Dated_jsonl.Store.(dir (at (root_of_base_path ~base_path) Root.Events))
     in
     cleanup_dir events_dir;
     mkdir_p events_dir;

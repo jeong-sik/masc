@@ -4833,7 +4833,10 @@ let schema : ctx Schema.schema =
             authorize_entry info.ctx ~parent:"Query" ~field:"runtimeDefaults"
           with
           | Error msg -> Error msg
-          | Ok _live -> Ok (load_runtime_defaults_snapshot ()))
+          | Ok _live ->
+              (* Reads the runtime snapshot held in memory: no file is read,
+                 so this does not go to the I/O pool as its neighbours do. *)
+              Ok (load_runtime_defaults_snapshot ()))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

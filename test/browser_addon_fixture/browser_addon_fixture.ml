@@ -12,7 +12,15 @@ type attached = {
   polled : unit -> string list;
   commands : unit -> (B.route * B.verb) list;
   set_snapshot : snapshot_state -> unit;
+  close_space : string -> unit;
+  end_space : string -> unit;
+  hold_space : string -> unit;
+  release_space : string -> unit;
+  fail_observation : string -> unit;
+  lose_reply : string -> unit;
+  declare_space : name:string -> profile:string -> string;
 }
+type opened_space = { name : string; profile : string; client : B.client_info }
 let detach t=t.stop ()
 let require = function Ok value -> value | Error detail -> failwith detail
 let write path data =
@@ -29,6 +37,41 @@ p.add_argument("--backend",required=True)
 p.add_argument("--live-ego-command")
 p.add_argument("--live-ego-space")
 a=p.parse_args()
+# A worker told to serve a Space by name lists that Space's one connection.
+# A name the fixture does not know, or one that lives in another Profile, does
+# not open: the worker ends before it answers, as an ego worker that could not
+# open its Space does.
+space=json.loads(a.live_ego_space) if a.live_ego_space else {}
+opened=None
+if "name" in space:
+    with open(os.path.join(a.root,"spaces.json")) as src: spaces=json.load(src)
+    known=spaces.get(space["name"])
+    if known is None or known["profile"]!=space["profile"]: sys.exit("the scripted ego does not open that Space")
+    opened=known["client"]
+    # A worker that starts makes the Space again: a name a test closed is
+    # listed by this worker and by none that served it before.
+    closed=os.path.join(a.root,"closed",space["name"])
+    if os.path.exists(closed): os.unlink(closed)
+    # A worker a test ends leaves on its own, as an ego worker whose process
+    # died does. A worker started for the name afterwards serves it again.
+    ended=os.path.join(a.root,"ended",space["name"])
+    if os.path.exists(ended): os.unlink(ended)
+    def leave():
+        while not os.path.exists(ended): time.sleep(0.001)
+        os._exit(1)
+    threading.Thread(target=leave,daemon=True).start()
+    # A worker a test holds does not answer its start until it is released.
+    held=os.path.join(a.root,"held",space["name"])
+    # A worker whose observation a test fails answers no snapshot. The
+    # runtime observes a browser worker by its snapshot, so each observation
+    # fails while the worker keeps running. A worker started for the name
+    # afterwards observes again.
+    unobservable=os.path.join(a.root,"unobservable",space["name"])
+    if os.path.exists(unobservable): os.unlink(unobservable)
+    # The reply to the one next command is lost: the transport fails and the
+    # worker keeps serving.
+    lost=os.path.join(a.root,"lost",space["name"])
+    if os.path.exists(lost): os.unlink(lost)
 s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.bind(a.socket);s.listen()
 def control(conn):
     with conn:
@@ -50,12 +93,16 @@ def control(conn):
             conn.sendall((json.dumps({"reply":"poll","command":None,"state_id":"fixture"})+"\n").encode())
             return
         if op!="snapshot": raise RuntimeError("fixture exposes snapshot, poll, retirement and download grants only")
-        if os.path.exists(os.path.join(a.root,"snapshot-unavailable")):
+        # The fixture's own worker stops answering its snapshot for every
+        # reader; a worker opened for a Space does so by its own marker.
+        if (opened is None and os.path.exists(os.path.join(a.root,"snapshot-unavailable"))) or \
+           (opened is not None and os.path.exists(unobservable)):
             conn.sendall((json.dumps({"reply":"receipt"})+"\n").encode())
             return
         with open(os.path.join(a.root,"clients.json")) as src: clients=json.load(src)
         ego_refused=[]
-        if os.path.exists(os.path.join(a.root,"unavailable.json")):
+        if opened is not None: clients=[] if os.path.exists(closed) else [opened]
+        elif os.path.exists(os.path.join(a.root,"unavailable.json")):
             with open(os.path.join(a.root,"unavailable.json")) as src: ego_refused=json.load(src)
         result={"reply":"snapshot","snapshot":{"state":"serving","clients":clients,"unavailable":ego_refused}}
         conn.sendall((json.dumps(result)+"\n").encode())
@@ -67,16 +114,27 @@ for line in sys.stdin:
     req=json.loads(line)
     if "id" not in req: continue
     method=req["method"]
-    if method=="initialize": result={"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"scripted-browser-adapter","version":"1"}}
+    if method=="initialize":
+        while opened is not None and os.path.exists(held): time.sleep(0.001)
+        result={"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"scripted-browser-adapter","version":"1"}}
     elif method=="tools/list":
         with open(os.path.join(a.root,"tool.json")) as src: tool=json.load(src)
         result={"tools":[{"name":"lane_observe","inputSchema":{"type":"object"}},{"name":"lane_call","inputSchema":{"type":"object"}},tool]}
     elif method=="tools/call":
         if req["params"]["name"]=="lane_call":
             if req["params"]["arguments"]["tool"]!="browser_command": raise RuntimeError("wrong exported tool")
-            name=str(req["id"])
+            if opened is not None and os.path.exists(lost):
+                os.unlink(lost)
+                print(json.dumps({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32000,"message":"scripted lost reply"}}),flush=True)
+                continue
+            # Installations of one package share this root, and each numbers
+            # its requests from its own first one.
+            name="".join(c if c.isalnum() else "_" for c in a.incarnation)+"-"+str(req["id"])
             path=os.path.join(a.root,"requests",name+".json")
-            with open(path+".tmp","w") as out: json.dump(req["params"]["arguments"],out)
+            # Which worker received it: the Space this one serves by name, or
+            # none for a worker the fixture attached.
+            received=dict(req["params"]["arguments"]);received["fixtureSpace"]=space.get("name")
+            with open(path+".tmp","w") as out: json.dump(received,out)
             os.replace(path+".tmp",path)
             answer=os.path.join(a.root,"answers",name+".json")
             while not os.path.exists(answer): time.sleep(0.001)
@@ -180,19 +238,27 @@ let wait ~env predicate = let rec loop ()=if predicate () then () else
 (* One scripted worker under [root]/[name], attached with its own package.
    [backend] is the one source its package names, or none for the package
    that serves every source. Answers [stop] once its worker detached. *)
-let start ~sw ~env ~config ~root ~name ~backend ~exports ~clients ~downloads ~received ~respond =
+let start ~sw ~env ~config ~root ~name ~backend ~exports ~clients ~opened ~downloads ~received ~respond =
   let root=Filename.concat root name in Unix.mkdir root 0o700;
   let requests=Filename.concat root "requests" and answers=Filename.concat root "answers" in
   Unix.mkdir requests 0o700;Unix.mkdir answers 0o700;
   let tool=Browser_addon_tool.definition in
   let current_clients=ref clients and commands=ref [] in
+  let row client=match W.client_to_json client with
+    | `Assoc fields -> `Assoc (("interactions",`List [])::("lastActivities",`List [])::("spaceObservation",`Null)::("spacePresence",(match client.Browser_lane.space with
+        | None -> `Null | Some space -> Browser_ego_space_observation.presence_to_json
+          {space_id=space.id;observed_at=1.;state=Present}))::fields)
+    | value -> value in
   let write_clients clients=write (Filename.concat root "clients.json")
-    (Yojson.Safe.to_string (`List (List.map (fun client -> match W.client_to_json client with
-       | `Assoc fields -> `Assoc (("interactions",`List [])::("lastActivities",`List [])::("spaceObservation",`Null)::("spacePresence",(match client.Browser_lane.space with
-           | None -> `Null | Some space -> Browser_ego_space_observation.presence_to_json
-             {space_id=space.id;observed_at=1.;state=Present}))::fields)
-       | value -> value) clients))) in
+    (Yojson.Safe.to_string (`List (List.map row clients))) in
   write_clients clients;
+  write (Filename.concat root "spaces.json") (Yojson.Safe.to_string (`Assoc (List.map (fun (space:opened_space) ->
+    space.name,`Assoc ["profile",`String space.profile;"client",row space.client]) opened)));
+  let closed=Filename.concat root "closed" in Unix.mkdir closed 0o700;
+  let ended=Filename.concat root "ended" in Unix.mkdir ended 0o700;
+  let held=Filename.concat root "held" in Unix.mkdir held 0o700;
+  let unobservable=Filename.concat root "unobservable" in Unix.mkdir unobservable 0o700;
+  let lost=Filename.concat root "lost" in Unix.mkdir lost 0o700;
   let unavailable=Filename.concat root "snapshot-unavailable" in
   let ego_refused=Filename.concat root "unavailable.json" in
   let set_snapshot = function
@@ -240,9 +306,14 @@ max_reply_bytes = 2097152
     let verb=require (W.verb_of_json ~route (Yojson.Safe.Util.member "command" arguments)) in
     commands:=(route,verb) :: !commands;
     received ~route;
-    let known=match route with B.Live_route (Some id) ->
-        List.exists (fun (client:B.client_info) -> client.client_id=id) !current_clients
-      | Live_route None -> true in
+    (* A command is answered only by the worker that lists its connection:
+       one sent to a Space's connection and received by another worker is
+       refused as disconnected. *)
+    let known=match route,Yojson.Safe.Util.member "fixtureSpace" request with
+      | B.Live_route (Some id),`String name -> List.exists (fun (space:opened_space) ->
+          space.name=name && space.client.client_id=id) opened
+      | B.Live_route (Some id),_ -> List.exists (fun (client:B.client_info) -> client.client_id=id) !current_clients
+      | Live_route None,_ -> true in
     let result=if known then response ~route verb (respond ~route verb)
       else
         let typed=Tool_result.make_err ~tool_name:"browser_command" ~start_time:(Tool_timing.start ())
@@ -267,6 +338,17 @@ max_reply_bytes = 2097152
     running:=false;settled:=true) in
   let polls=Filename.concat root "polls" in
   {serves=backend;instance_id=id;commands=(fun () -> List.rev !commands);set_snapshot;
+    close_space=(fun name -> write (Filename.concat closed name) "closed");
+    end_space=(fun name -> write (Filename.concat ended name) "ended");
+    hold_space=(fun name -> write (Filename.concat held name) "held");
+    release_space=(fun name -> Sys.remove (Filename.concat held name));
+    fail_observation=(fun name -> write (Filename.concat unobservable name) "unobservable");
+    lose_reply=(fun name -> write (Filename.concat lost name) "lost");
+    declare_space=(fun ~name:space ~profile ->
+      dispatch ~config R.Attach ["manifest_path",`String manifest;"run_id",`String ("fixture-" ^ name);
+        (* The binding as an operator writes it: space = { name, profile }. *)
+        "binding",`Assoc ["sources",`List [];"space",`Assoc ["name",`String space;"profile",`String profile]]]
+      |> Yojson.Safe.Util.member "instance_id" |> Yojson.Safe.Util.to_string);
     polled=(fun () -> if Sys.file_exists polls
       then List.filter (fun line -> line<>"") (String.split_on_char '\n' (In_channel.with_open_bin polls In_channel.input_all))
       else [])},stop
@@ -280,7 +362,7 @@ let serving ~config id = match phase ~config id with
    and runs [run] once every one serves. Every worker that attached is
    detached, each on its own, and the root is removed only when all of them
    settled. *)
-let run_workers ~env ~config ~downloads ~received ~respond workers run =
+let run_workers ~env ~config ~opened ~downloads ~received ~respond workers run =
   with_env ~env ~config (fun ~sw ~root ~settle ->
     let started=ref [] in
     let stop ()=
@@ -292,7 +374,7 @@ let run_workers ~env ~config ~downloads ~received ~respond workers run =
       List.iteri (fun index (worker:worker) ->
         let name=Printf.sprintf "worker-%d" index in
         let attached,stop=start ~sw ~env ~config ~root ~name ~backend:worker.serves ~exports:worker.exports
-          ~clients:worker.clients ~downloads
+          ~clients:worker.clients ~opened ~downloads
           ~received:(received ~serves:worker.serves) ~respond:(respond ~serves:worker.serves) in
         started:=(attached,stop) :: !started) workers;
       let attached=List.rev_map fst !started in
@@ -300,9 +382,9 @@ let run_workers ~env ~config ~downloads ~received ~respond workers run =
       run ~stop attached))
 (* One ego worker that lists [clients], answered by [respond]. *)
 let with_worker ?(clients=[]) ?(downloads=[]) ~env ~config ~respond run =
-  run_workers ~env ~config ~downloads ~received:(fun ~serves:_ ~route:_ -> ())
+  run_workers ~env ~config ~opened:[] ~downloads ~received:(fun ~serves:_ ~route:_ -> ())
     ~respond:(fun ~serves:_ -> respond)
     [{serves=B.Backend.Ego;clients;exports=true}]
     (fun ~stop _ -> run {stop})
-let with_workers ?(received=fun ~serves:_ ~route:_ -> ()) ~env ~config ~workers ~respond run =
-  run_workers ~env ~config ~downloads:[] ~received ~respond workers (fun ~stop:_ attached -> run attached)
+let with_workers ?(received=fun ~serves:_ ~route:_ -> ()) ?(opened=[]) ~env ~config ~workers ~respond run =
+  run_workers ~env ~config ~opened ~downloads:[] ~received ~respond workers (fun ~stop:_ attached -> run attached)

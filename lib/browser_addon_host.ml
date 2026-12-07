@@ -203,6 +203,113 @@ let served_for gathered = function
        | [served] -> Ok served
        | [] -> Error "no attached browser Add-on lists that browser client"
        | _::_::_ -> Error "more than one attached browser Add-on lists that browser client, so it is not used")
+(* RFC-browser-ego-spaces 4.3. The runtime attaches the installation and
+   waits for its worker; the connection it lists is read here, on a handle
+   acquired after the attach so it holds the new service. A connection is
+   answered only when it is its Space's one controller and every ego
+   installation was observed: an installation that names a Space by its
+   number is not known by name to the runtime, so a second controller of that
+   Space is found here.
+
+   Other installations come up and leave while this one is read: another
+   caller opening another Space, a declaration applied. The reading waits
+   for them to settle, and is taken again each time the installations are
+   found changed after a reading that could not be answered. *)
+type space_failure = Space_refused of string | Space_unavailable of string | Space_failed of string
+type opened_space = { client : Browser_lane.client_info; already_open : bool }
+let open_space ~config ~access ~principal ~reserved ~name ~profile =
+  match principal with
+  | Lane_addon_call_context.Anonymous -> Error (Space_refused "browser calls require verified host authority")
+  | Keeper _|Authenticated_agent _|Host_actor _|Operator ->
+  let installations ()=
+    let reading=R.browser_service_reading ~config ~access in
+    List.sort String.compare (List.map (fun (service:R.browser_service) -> service.instance_id) reading.services),
+    List.sort String.compare (List.map (fun (unready:Lane_addon_unready.t) -> unready.instance_id) reading.unready) in
+  let rec attempt ~replacing =
+  let* opened=R.open_ego_space ~replacing ~config ~access ~name ~profile |> Result.map_error (function
+    | R.Ego_space_not_started (R.Request_rejected detail) -> Space_refused detail
+    | R.Ego_space_not_started (R.Runtime_failed detail) -> Space_unavailable detail
+    | R.Ego_space_start_failed detail -> Space_failed detail) in
+  (* What this call attached is removed when it cannot be answered. An
+     installation that was already there is removed only as a second
+     controller of its Space, and only when a caller opened it: the runtime
+     leaves one the operator attached alone. *)
+  let dropped ~second_controller detail=
+    let removal=if not (opened.attached || second_controller) then "" else
+      match R.abandon_ego_space ~config opened with
+      | Ok true -> ". The installation a caller opened for it was removed"
+      | Ok false -> ""
+      | Error (R.Request_rejected reason|R.Runtime_failed reason) ->
+          ". The installation a caller opened for it was not removed: " ^ reason in
+    Error (Space_failed (Printf.sprintf "ego Space %s is not usable: %s%s" (quoted name) detail removal)) in
+  let rec confirm () =
+    R.await_ego_installations_settled ~config;
+    let before=installations () in
+    (* A reading that could not be answered while the installations changed
+       under it says nothing about this Space. *)
+    let again failure=if installations ()<>before then confirm () else failure () in
+    match connect ~config ~access ~principal ~reserved with
+    | Error (R.Unavailable _|Outcome_unknown _|Host_refusal _) ->
+        again (fun () -> dropped ~second_controller:false "the browser services could not be read after it opened")
+    | Ok host ->
+      match gather host ~reach:(fun served -> Browser_addon_observation.serves_live served.service.backend) with
+      | Error (Snapshot_unavailable detail|Snapshot_unreadable detail) ->
+          again (fun () -> dropped ~second_controller:false ("its connection could not be read: " ^ detail))
+      | Ok gathered ->
+        let id (client:Browser_lane.client_info)=Browser_lane.client_id_to_string client.client_id in
+        let mine=List.filter_map (fun (held,(served:served)) ->
+          if String.equal served.service.instance_id opened.ego_service.instance_id then Some held else None) gathered.holders in
+        (* Another service that lists the same connection adds a second
+           record of it; that is a conflict of the one connection, found
+           below, not a second connection. *)
+        match List.sort_uniq (fun a b -> String.compare (id a) (id b))
+                (List.filter (fun client -> List.mem (id client) mine) gathered.listed) with
+        | [client] ->
+            (match client_conflict gathered client.client_id with
+             | Some conflict -> dropped ~second_controller:true
+                 (Browser_addon_observation.conflict_message conflict
+                  ^ "; BrowserTabs mode=connections lists the connection of the installation that keeps the Space")
+             | None ->
+               match Browser_addon_observation.check_ego_identity gathered.ego_identities client with
+               | Error detail -> again (fun () -> dropped ~second_controller:false detail)
+               | Ok () ->
+                 (* An installation this caller does not read lists its Space
+                    to others only, so it is not among the conflicts above. *)
+                 match client.space with
+                 | Some {Browser_lane.id;_}
+                   when R.ego_space_declared_by_number ~config ~except:opened.ego_service.instance_id id ->
+                     dropped ~second_controller:true (Printf.sprintf
+                       "ego Space %d is declared by its number by another installation, and a Space has one controller; open a Space of another name" id)
+                 | Some _|None -> Ok {client;already_open=not opened.attached})
+        (* A Space that was finished, or that is gone from ego, leaves its
+           installation serving no connection. The runtime replaces one a
+           caller opened; asked once, so a new one that lists nothing either
+           is an answer and not another round. *)
+        | [] when not opened.attached && Option.is_none replacing && not gathered.incomplete ->
+            attempt ~replacing:(Some opened.ego_service.instance_id)
+        | [] -> again (fun () -> dropped ~second_controller:false "the installation that declares it lists no connection")
+        | _::_::_ -> dropped ~second_controller:false "the installation that declares it lists more than one connection" in
+  (* A caller that leaves before its connection is confirmed leaves an
+     installation that may be a second controller of its Space. What this
+     call attached is detached by the server. *)
+  match confirm () with
+  | answer -> answer
+  | exception exn -> (if opened.attached then R.discard_ego_space ~config opened); raise exn in
+  (* Neither a worker's start nor another installation's has a time limit of
+     its own. The call is answered within the window a take_over is, the
+     control that has a worker open its Space; past it the wait is cancelled,
+     and the cancelled wait detaches what this call attached. *)
+  let window=Browser_lane.reply_timeout_sec
+    (Browser_lane.Page_act (Browser_lane.Action.Control Browser_lane.Action.Take_over)) in
+  match Eio_context.get_clock_opt () with
+  (* Without a clock the wait has no bound, so nothing is started. *)
+  | None -> Error (Space_unavailable "an ego Space is opened only inside the running server, whose clock bounds the wait; nothing was started")
+  | Some clock ->
+    match Eio.Time.with_timeout clock window (fun () -> Ok (attempt ~replacing:None)) with
+    | Ok answer -> answer
+    | Error `Timeout -> Error (Space_failed (Printf.sprintf
+        "ego Space %s did not open within %.0f seconds, the window a take_over is answered in. What this call attached, if anything, is being detached. An ego installation that has not answered its start holds the others back; BrowserTabs mode=connections lists it"
+        (quoted name) window))
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
   raw_result:Mcp_protocol.Mcp_types.tool_result}
 let goal_space t ~goal_id = Browser_goal_space.find t.config ~goal_id

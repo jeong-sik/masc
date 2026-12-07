@@ -117,6 +117,7 @@
 - Zero-caller non-PPX internal `.mli`/`.ml` exports and cascading dead helpers/types across 16 backend module pairs under `lib/` (`Lane_addon_tool_request_owner` unused `verified_body`/`scope_observation` subsystem, `Lane_addon_exact`, `Lane_addon_sources`, `Typesafeai_client` unused `on_destination_recovered`/`recovery_listeners` fan-out, `Voice_wizard`, `Json_decode_fields`, `World_memory_store`, `Workspace_memory_briefing`, `Discord_rest_client`, `Repo_manager_types`, `Skill_catalog_snapshot`, `Tool_result`, `Authz_boot_mode_read`, `Json_util`, `Scheduler_lag`, `Durable_file_identity`) (#57749).
 - `[voice.gate] exempt_agents` and the `exempt_agents` field of the voice setup `gate` object. `[voice.gate] always_allow` exempts every agent; one Keeper is exempted by its own `voice_always_allow` (#57729).
 - `[board] moderators` and the moderator entry the shipped `runtime.toml` carried. A Board post is closed and reopened by its author alone; any other caller is refused as not its author. No setting names another agent for the job, and no operator close path exists. A `[board]` table left in a workspace `runtime.toml` is not read, and `board` is no longer a reserved provider id (#57732).
+- Final zero-caller non-PPX internal `.mli`/`.ml` exports and cascading private helpers across 6 backend module pairs (`Artifact_draft`, `Artifact_draft_store`, `Draft_block`, `Draft_block_diff3`, `Draft_block_markdown`, `Types_core.agent_status_of_string_r`) (#57751).
 
 ### Fixed
 

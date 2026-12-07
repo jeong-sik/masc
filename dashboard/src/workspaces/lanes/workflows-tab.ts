@@ -1232,26 +1232,17 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             : html`
                 <div className="ln-task-list">
                   ${visibleTasks.map(renderTaskChip)}
-                  ${hiddenTaskCount > 0 && html`
+                  ${(hiddenTaskCount > 0 || (tasksExpanded && k.assignedTasks.length > TASKS_COLLAPSED_LIMIT)) && html`
                     <button
+                      key="tasks-toggle"
                       type="button"
                       className="btn-ghost ln-wake-btn ln-more-btn tnum"
-                      aria-expanded="false"
-                      aria-label=${`${k.name} 담당 Task +${hiddenTaskCount}건 더 보기`}
+                      data-testid=${hiddenTaskCount > 0 ? `lane-tasks-more-${card.id}-${k.name}` : `lane-tasks-less-${card.id}-${k.name}`}
+                      aria-expanded=${hiddenTaskCount === 0}
+                      aria-label=${hiddenTaskCount > 0 ? `${k.name} 담당 Task +${hiddenTaskCount}건 더 보기` : `${k.name} 담당 Task 접기`}
                       onClick=${() => toggleTaskBucket(taskBucketKey)}
                     >
-                      +${hiddenTaskCount}건 더 보기
-                    </button>
-                  `}
-                  ${tasksExpanded && k.assignedTasks.length > TASKS_COLLAPSED_LIMIT && html`
-                    <button
-                      type="button"
-                      className="btn-ghost ln-wake-btn ln-more-btn"
-                      aria-expanded="true"
-                      aria-label=${`${k.name} 담당 Task 접기`}
-                      onClick=${() => toggleTaskBucket(taskBucketKey)}
-                    >
-                      접기
+                      ${hiddenTaskCount > 0 ? `+${hiddenTaskCount}건 더 보기` : '접기'}
                     </button>
                   `}
                 </div>
@@ -1345,6 +1336,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                 const isTeamFiltered = activeTeamFilter === g
                 if (groupCardCount > 1 || isTeamFiltered) {
                   const chipLabel = `팀:${g} · ${groupCardCount}개 흐름`
+                  const lensSwitchHint = lens === 'all' || autoShowingAll ? '' : ' (전체 보기로 전환)'
                   return html`
                     <button
                       key=${g}
@@ -1353,8 +1345,8 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                       data-tone=${isTeamFiltered ? 'info' : undefined}
                       data-testid=${`lane-group-chip-${card.id}-${g}`}
                       aria-pressed=${isTeamFiltered}
-                      aria-label=${`${chipLabel} (${isTeamFiltered ? '필터 해제' : '같은 팀 모아 보기'})`}
-                      title=${isTeamFiltered ? `${g} 팀 필터 해제` : `같은 ${g} 팀 흐름 ${groupCardCount}개 모아 보기`}
+                      aria-label=${`${chipLabel} (${isTeamFiltered ? '전체 기준 · 필터 해제' : '전체 기준 · 같은 팀 모아 보기'})`}
+                      title=${isTeamFiltered ? `${g} 팀 필터 해제 (전체 기준 ${groupCardCount}개 흐름)` : `전체 기준 ${g} 팀 흐름 ${groupCardCount}개 모아 보기${lensSwitchHint}`}
                       onClick=${() => {
                         pendingScrollLaneRef.current = null
                         if (isTeamFiltered) {
@@ -1408,28 +1400,17 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                   <span>3. 맡은 Task · 진행</span>
                 </div>
                 ${visibleKeepers.map((k) => renderSwimlaneRow(card, k))}
-                ${hiddenKeeperCount > 0 && html`
+                ${(hiddenKeeperCount > 0 || (keepersUserExpanded && !hasSearch && card.keepers.length > keepersVisibleLimit)) && html`
                   <button
+                    key="keepers-toggle"
                     type="button"
                     className="btn-ghost ln-wake-btn ln-more-btn tnum"
-                    data-testid=${`lane-keepers-more-${card.id}`}
-                    aria-expanded="false"
-                    aria-label=${`${card.title} +${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}`}
+                    data-testid=${hiddenKeeperCount > 0 ? `lane-keepers-more-${card.id}` : `lane-keepers-less-${card.id}`}
+                    aria-expanded=${hiddenKeeperCount === 0}
+                    aria-label=${hiddenKeeperCount > 0 ? `${card.title} +${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}` : `${card.title} 작업자 접기`}
                     onClick=${() => toggleTaskBucket(keepersKey)}
                   >
-                    +${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}
-                  </button>
-                `}
-                ${keepersUserExpanded && !hasSearch && card.keepers.length > keepersVisibleLimit && html`
-                  <button
-                    type="button"
-                    className="btn-ghost ln-wake-btn ln-more-btn"
-                    data-testid=${`lane-keepers-less-${card.id}`}
-                    aria-expanded="true"
-                    aria-label=${`${card.title} 작업자 접기`}
-                    onClick=${() => toggleTaskBucket(keepersKey)}
-                  >
-                    작업자 접기
+                    ${hiddenKeeperCount > 0 ? `+${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}` : '작업자 접기'}
                   </button>
                 `}
               </div>
@@ -1454,26 +1435,17 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             <span className="ln-unassigned-label tnum">미할당 대기 Task (${card.unassignedTasks.length})</span>
             <div className="ln-unassigned-list">
               ${visibleUnassigned.map(renderTaskChip)}
-              ${hiddenUnassigned > 0 && html`
+              ${(hiddenUnassigned > 0 || (unassignedExpanded && card.unassignedTasks.length > UNASSIGNED_TASKS_LIMIT)) && html`
                 <button
+                  key="unassigned-toggle"
                   type="button"
                   className="btn-ghost ln-wake-btn tnum"
-                  aria-expanded="false"
-                  aria-label=${`${card.title} 미할당 Task +${hiddenUnassigned}건 더`}
+                  data-testid=${hiddenUnassigned > 0 ? `lane-unassigned-more-${card.id}` : `lane-unassigned-less-${card.id}`}
+                  aria-expanded=${hiddenUnassigned === 0}
+                  aria-label=${hiddenUnassigned > 0 ? `${card.title} 미할당 Task +${hiddenUnassigned}건 더` : `${card.title} 미할당 Task 접기`}
                   onClick=${() => toggleTaskBucket(unassignedKey)}
                 >
-                  +${hiddenUnassigned}건 더
-                </button>
-              `}
-              ${unassignedExpanded && card.unassignedTasks.length > UNASSIGNED_TASKS_LIMIT && html`
-                <button
-                  type="button"
-                  className="btn-ghost ln-wake-btn"
-                  aria-expanded="true"
-                  aria-label=${`${card.title} 미할당 Task 접기`}
-                  onClick=${() => toggleTaskBucket(unassignedKey)}
-                >
-                  접기
+                  ${hiddenUnassigned > 0 ? `+${hiddenUnassigned}건 더` : '접기'}
                 </button>
               `}
             </div>
@@ -1634,8 +1606,10 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             </div>
             ${(hiddenSpotlightCount > 0 || (showAllSpotlight && snapshot.spotlight.length > SPOTLIGHT_COLLAPSED_LIMIT)) && html`
               <button
+                key="spotlight-toggle"
                 type="button"
                 className="btn-ghost ln-wake-btn tnum"
+                data-testid="lanes-spotlight-toggle"
                 aria-expanded=${showAllSpotlight}
                 aria-label=${showAllSpotlight ? '가동 · 주목 목록 접기' : `가동 · 주목 +${hiddenSpotlightCount}명 더 보기`}
                 onClick=${() => setShowAllSpotlight((v) => !v)}

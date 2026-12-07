@@ -7,6 +7,8 @@ type change =
   | Add_record of { source_id : string; fields : (string * Editor.value) list }
   | Replace_record of { source_id : string; fields : (string * Editor.value) list }
   | Remove_record of { source_id : string }
+  | Set_enabled of { enabled : bool }
+  | Set_run_id of { run_id : string }
 
 type uneditable =
   | Text_does_not_parse
@@ -21,6 +23,8 @@ type uneditable =
   | Records_is_not_an_array
   | Record_entry_without_a_one_line_source_id
   | Record_entries_share_a_source_id
+  | Enabled_is_not_a_boolean
+  | Run_id_is_not_a_string
   | Line_editor_refused
   | Edited_text_does_not_parse
   | Edited_text_reads_differently
@@ -72,6 +76,12 @@ let string_field ~what name fields =
   | Some (`String value) -> Ok value
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None ->
       invalid (what ^ "." ^ name ^ " must be a string")
+
+let bool_field ~what name fields =
+  match List.assoc_opt name fields with
+  | Some (`Bool value) -> Ok value
+  | Some (`Null | `String _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None ->
+      invalid (what ^ "." ^ name ^ " must be a boolean")
 
 let string_list ~name items =
   let strings = List.filter_map (function
@@ -131,9 +141,19 @@ let change_of_json json =
   | Some (`String "add_record") -> put (fun source_id fields -> Add_record { source_id; fields })
   | Some (`String "replace_record") -> put (fun source_id fields -> Replace_record { source_id; fields })
   | Some (`String "remove_record") -> take (fun source_id -> Remove_record { source_id })
+  | Some (`String "set_enabled") ->
+      let* fields = object_fields ~what:"change" ~required:["kind"; "enabled"] json in
+      let* enabled = bool_field ~what:"change" "enabled" fields in
+      Ok (Set_enabled { enabled })
+  | Some (`String "set_run_id") ->
+      let* fields = object_fields ~what:"change" ~required:["kind"; "run_id"] json in
+      let* run_id = string_field ~what:"change" "run_id" fields in
+      if String.equal (String.trim run_id) ""
+      then invalid "change.run_id must not be blank"
+      else Ok (Set_run_id { run_id })
   | Some (`String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None ->
       invalid "change.kind must be add_source, replace_source, remove_source, add_record, \
-               replace_record or remove_record"
+               replace_record, remove_record, set_enabled or set_run_id"
 
 let request_of_json json =
   let* fields = object_fields ~what:"request" ~required:["source_text"; "change"] json in
@@ -268,10 +288,7 @@ let entries_share_an_id = function
   | Sources -> Entries_share_a_source_id
   | Records -> Record_entries_share_a_source_id
 
-(* Only the collection the change names is judged here. A change to one
-   leaves the other's lines alone, and the comparison after the edit stops a
-   text the line editor would alter beside it. *)
-let form_of collection text =
+let base_document text =
   let lines, _ = Editor.split_lines text in
   let* document = match parse text with
     | Some document -> Ok (node_of document)
@@ -282,6 +299,13 @@ let form_of collection text =
   let* () = match Editor.find_unclosed_value lines with
     | None -> Ok ()
     | Some _ -> uneditable Value_left_open in
+  Ok (lines, document)
+
+(* Only the collection the change names is judged here. A change to one
+   leaves the other's lines alone, and the comparison after the edit stops a
+   text the line editor would alter beside it. *)
+let form_of collection text =
+  let* lines, document = base_document text in
   let* () = if binding_set_at_top_level lines then uneditable Binding_set_by_a_top_level_key else Ok () in
   let* binding = match table_field "binding" document with
     | None -> Ok None
@@ -349,13 +373,20 @@ type action =
   | Replace of (string * Editor.value) list
   | Remove
 
-let target = function
-  | Add_source { source_id; fields } -> Sources, source_id, Add fields
-  | Replace_source { source_id; fields } -> Sources, source_id, Replace fields
-  | Remove_source { source_id } -> Sources, source_id, Remove
-  | Add_record { source_id; fields } -> Records, source_id, Add fields
-  | Replace_record { source_id; fields } -> Records, source_id, Replace fields
-  | Remove_record { source_id } -> Records, source_id, Remove
+let with_root_field key value = function
+  | Table root -> with_table_field key value root
+  | (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Sequence _) as other -> other
+
+let apply_and_verify text document expected lines_changed =
+  if same expected document
+  then Ok text
+  else
+    let* edited = lines_changed () in
+    match parse edited with
+    | None -> uneditable Edited_text_does_not_parse
+    | Some parsed ->
+        if same (node_of parsed) expected then Ok edited
+        else uneditable Edited_text_reads_differently
 
 let no_such collection source_id =
   match collection with
@@ -367,8 +398,7 @@ let already_held collection source_id =
   | Sources -> Source_exists source_id
   | Records -> Record_exists source_id
 
-let edit text change =
-  let collection, source_id, action = target change in
+let edit_collection text collection source_id action =
   let* form = form_of collection text in
   let held = List.find_opt (fun entry -> entry_id entry = Some source_id) form.entries in
   let* expected, lines_changed = match action, held with
@@ -390,22 +420,64 @@ let edit text change =
           match left with
           | _ :: _ -> Ok removed
           (* The loader refuses a binding with no [sources] key. An emptied
-             [records] is written the same way, as an empty array, which the
-             loader reads as no grant. *)
-          | [] -> line_edit (Editor.edit_table_multiline_array removed ~path:"binding"
-                    ~key:(collection_key collection) ~values:[])) in
-  if same expected form.document
-  then
-    (* Only a replacement with the values the entry already holds leaves the
-       document as it was. *)
-    Ok text
+             [records] is written the same way, as a one-line empty array,
+             which the loader reads as no grant for operator-owned files. *)
+          | [] ->
+              let* empty = line_edit (Editor.edit_table_value removed ~path:"binding"
+                ~key:(collection_key collection) ~value:(Some (Editor.String_list []))) in
+              (* Adding the first entry at EOF inserts one separator blank line
+                 before [[binding.<key>]]; dropping it leaves that blank line
+                 at EOF. Strip that single added blank line when the input did
+                 not end with one so [binding]\nsources = []\n round-trips byte
+                 for byte. *)
+              if (not (String.ends_with ~suffix:"\n\n" text))
+                 && String.ends_with ~suffix:"\n\n" empty
+              then Ok (String.sub empty 0 (String.length empty - 1))
+              else Ok empty) in
+  apply_and_verify text form.document expected lines_changed
+
+let edit_enabled text ~enabled =
+  let* _, document = base_document text in
+  match table_field "enabled" document with
+  | None when enabled ->
+      (* Absent [enabled] defaults to [true] in Lane_addon_config. *)
+      Ok text
+  | None ->
+      apply_and_verify text document (with_root_field "enabled" (Flag false) document)
+        (fun () -> line_edit (Editor.edit_nested_scalar text ~path:[] ~key:"enabled"
+          ~value:(Some (Editor.Bool false))))
+  | Some (Flag current) when Bool.equal current enabled -> Ok text
+  | Some (Flag _) ->
+      apply_and_verify text document (with_root_field "enabled" (Flag enabled) document)
+        (fun () -> line_edit (Editor.edit_nested_scalar text ~path:[] ~key:"enabled"
+          ~value:(Some (Editor.Bool enabled))))
+  | Some (Text _ | Integer _ | Number _ | Moment _ | Sequence _ | Table _) ->
+      uneditable Enabled_is_not_a_boolean
+
+let edit_run_id text ~run_id =
+  let* _, document = base_document text in
+  if String.equal (String.trim run_id) ""
+  then invalid "change.run_id must not be blank"
   else
-    let* edited = lines_changed () in
-    match parse edited with
-    | None -> uneditable Edited_text_does_not_parse
-    | Some document ->
-        if same (node_of document) expected then Ok edited
-        else uneditable Edited_text_reads_differently
+    match table_field "run_id" document with
+    | Some (Text current) when String.equal current run_id -> Ok text
+    | Some (Text _) ->
+        apply_and_verify text document (with_root_field "run_id" (Text run_id) document)
+          (fun () -> line_edit (Editor.edit_nested_scalar text ~path:[] ~key:"run_id"
+            ~value:(Some (Editor.String run_id))))
+    | None
+    | Some (Integer _ | Number _ | Flag _ | Moment _ | Sequence _ | Table _) ->
+        uneditable Run_id_is_not_a_string
+
+let edit text = function
+  | Add_source { source_id; fields } -> edit_collection text Sources source_id (Add fields)
+  | Replace_source { source_id; fields } -> edit_collection text Sources source_id (Replace fields)
+  | Remove_source { source_id } -> edit_collection text Sources source_id Remove
+  | Add_record { source_id; fields } -> edit_collection text Records source_id (Add fields)
+  | Replace_record { source_id; fields } -> edit_collection text Records source_id (Replace fields)
+  | Remove_record { source_id } -> edit_collection text Records source_id Remove
+  | Set_enabled { enabled } -> edit_enabled text ~enabled
+  | Set_run_id { run_id } -> edit_run_id text ~run_id
 
 (* ── what a refusal says ─────────────────────────────────────────────── *)
 
@@ -435,6 +507,8 @@ let uneditable_message = function
   | Record_entry_without_a_one_line_source_id ->
       "a binding.records entry has no source_id written as a one-line string"
   | Record_entries_share_a_source_id -> "two binding.records entries share a source_id"
+  | Enabled_is_not_a_boolean -> "enabled is not a boolean"
+  | Run_id_is_not_a_string -> "run_id is missing or not a string"
   | Line_editor_refused -> "the declaration text is written in a form the line editor does not change"
   | Edited_text_does_not_parse -> "the change leaves a text that does not parse; nothing was changed"
   | Edited_text_reads_differently ->

@@ -8,12 +8,13 @@
 type document = private {
   file_name : string; source_path : string; source_text : string;
   source_revision : string; desired_revision : string option;
+  enabled : bool option;
   run_id : string option; binding : Yojson.Safe.t option;
-  (** The run and the binding the loader read from [source_text], so a reader
-      of the document knows what the file declares without a TOML grammar of
-      its own (docs/guides/lane-declaration-editor.md).
-      Both are [None] when the loader refuses the text, which is when
-      [desired_revision] is [None]. *)
+  (** Whether the declaration is enabled, its run, and its binding as the
+      loader read them from [source_text], so a reader of the document knows
+      what the file declares without a TOML grammar of its own
+      (docs/guides/lane-declaration-editor.md). All three are [None] when the
+      loader refuses the text, which is when [desired_revision] is [None]. *)
   messages : string list;
 }
 type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_declaration | Io_error

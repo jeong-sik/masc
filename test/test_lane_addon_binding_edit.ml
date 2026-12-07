@@ -120,8 +120,14 @@ let test_an_empty_inline_array_becomes_entries () =
   check_lines_kept "sources = []" ~dropped:["sources = []  # none yet"] text added;
   check bool "the comment above the key stays" true (List.mem "# why this binding exists" (lines added));
   check bool "the removed text is not the original bytes: the empty array moved" false (String.equal removed text);
+  check bool "the emptied sources key is written on one line" true (List.mem "sources = []" (lines removed));
+  let plain = head ^ "\n[binding]\nsources = []\n" in
+  let _, plain_removed = add_then_remove "plain sources = []" plain in
+  check string "plain [binding]\\nsources = []\\n round-trips byte for byte" plain plain_removed;
   let multiline = head ^ "\n[binding]\nsources = [\n]\nlanguage = \"ko\"\n" in
-  ignore (add_then_remove "a multi-line empty array" multiline)
+  let _, multi_removed = add_then_remove "a multi-line empty array" multiline in
+  check bool "a multi-line empty array collapses to one line after round-trip" true
+    (List.mem "sources = []" (lines multi_removed))
 
 let test_entries_are_added_beside_entries () =
   let text = head ^ "\n[binding]\nlanguage = \"ko\"\n\n# the first input\n"
@@ -138,7 +144,16 @@ let test_a_text_without_a_binding_header () =
   let entries_only = head ^ "\n" ^ toml_entry "only" "kind = \"msx_capture\"\n" in
   let removed = edited "entries without a header: remove the last" entries_only (remove "only") in
   check_sources "the loader still finds an empty sources key" [] removed;
-  check bool "a [binding] header was written for it" true (List.mem "[binding]" (lines removed))
+  check bool "a [binding] header was written for it" true (List.mem "[binding]" (lines removed));
+  check bool "and sources = [] is on one line" true (List.mem "sources = []" (lines removed));
+  let beside_records = head ^ "\n" ^ toml_entry "only" "kind = \"msx_capture\"\n"
+    ^ "\n" ^ toml_record "board" "kind = \"board\"\nvisibilities = [\"public\"]\n" in
+  let removed_beside = edited "entries beside records without a header" beside_records (remove "only") in
+  check_sources "sources is emptied under a new [binding] header" [] removed_beside;
+  check bool "a [binding] header is added rather than a top-level dotted key" true
+    (List.mem "[binding]" (lines removed_beside) && List.mem "sources = []" (lines removed_beside));
+  check_sources "a subsequent add still succeeds" [ lane_output_entry "again" ]
+    (edited "add again after emptying beside records" removed_beside (add "again"))
 
 let test_replace_is_the_whole_entry () =
   let text = head ^ "\n[binding]\n\n# about the input\n"
@@ -218,6 +233,11 @@ let test_records_are_added_and_removed () =
   check_records "an emptied records is written as an empty array" [] emptied;
   check_json "binding.sources is as it was" (`List (sources with_records)) (`List (sources emptied));
   check bool "the grant's header is gone" false (List.mem "[[binding.records]]" (lines emptied));
+  check bool "the emptied records key is written on one line" true (List.mem "records = []" (lines emptied));
+  let plain_records = head ^ "\n[binding]\nsources = []\nrecords = []\n" in
+  let added_plain = edited "plain records = []: add" plain_records (add_record "board") in
+  let removed_plain = edited "plain records = []: remove" added_plain (remove_record "board") in
+  check string "plain records = [] round-trips byte for byte" plain_records removed_plain;
   let inline = head ^ "\n[binding]\nsources = []\nrecords = []  # none yet\n" in
   let filled = edited "records = []" inline (add_record "board") in
   check_records "the empty array becomes entries" [ board_entry "board" ] filled;
@@ -380,6 +400,78 @@ let test_records_are_refused_by_their_own_form () =
   check_sources "a source beside inline grants" [ lane_output_entry "probe" ]
     (edited "a source beside inline grants" inline_records (add "probe"))
 
+(* ── root-table keys ─────────────────────────────────────────────────── *)
+
+let test_set_enabled () =
+  let commented = "# header comment\n" ^ head ^ "\n[binding]\nenabled = true\nsources = []\n" in
+  check string "absent enabled set to true leaves bytes alone" commented
+    (edited "absent + true" commented (Edit.Set_enabled { enabled = true }));
+  let disabled = edited "absent + false" commented (Edit.Set_enabled { enabled = false }) in
+  check bool "enabled = false is inserted at root" true (member "enabled" (read disabled) = Some (`Bool false));
+  check bool "leading comment stays" true (List.mem "# header comment" (lines disabled));
+  check bool "nested binding.enabled is untouched" true
+    (Option.bind (member "binding" (read disabled)) (member "enabled") = Some (`Bool true));
+  let with_flag = head ^ "enabled = true  # temporarily on\n\n[binding]\nsources = []\n" in
+  check string "present true set to true leaves bytes alone" with_flag
+    (edited "true -> true" with_flag (Edit.Set_enabled { enabled = true }));
+  let flipped_off = edited "true -> false" with_flag (Edit.Set_enabled { enabled = false }) in
+  check bool "replaces in place keeping trailing comment" true
+    (List.mem "enabled = false  # temporarily on" (lines flipped_off));
+  let flipped_on = edited "false -> true" flipped_off (Edit.Set_enabled { enabled = true }) in
+  check string "flipping back restores the original bytes" with_flag flipped_on;
+  (* Root edits do not require [binding] arrays to be in editable form. *)
+  let inline_sources = head ^ "binding.sources = [{ source_id = \"a\", kind = \"msx_capture\" }]\n" in
+  let disabled_inline = edited "beside top-level inline binding" inline_sources
+    (Edit.Set_enabled { enabled = false }) in
+  check bool "succeeds beside uneditable binding" true
+    (member "enabled" (read disabled_inline) = Some (`Bool false));
+  check_form "string enabled is refused" Edit.Enabled_is_not_a_boolean
+    (head ^ "enabled = \"false\"\n") (Edit.Set_enabled { enabled = false });
+  check_form "integer enabled is refused" Edit.Enabled_is_not_a_boolean
+    (head ^ "enabled = 1\n") (Edit.Set_enabled { enabled = true });
+  check_form "table enabled is refused" Edit.Enabled_is_not_a_boolean
+    (head ^ "\n[enabled]\nx = 1\n") (Edit.Set_enabled { enabled = false });
+  check_form "unparsable text is refused" Edit.Text_does_not_parse
+    "id = [\n" (Edit.Set_enabled { enabled = true });
+  check_form "a byte order mark is refused" Edit.Text_does_not_parse
+    ("\xEF\xBB\xBF" ^ head) (Edit.Set_enabled { enabled = false });
+  check_form "an open value is refused" Edit.Value_left_open
+    (head ^ "note = \"first \\\n[ second\"\n") (Edit.Set_enabled { enabled = true })
+
+let test_set_run_id () =
+  let text = "id = \"consumer\"\nrun_id = \"world\"  # bundle\nmanifest_path = \"package/lane.toml\"\n\n[binding]\nsources = []\n" in
+  check string "same run_id leaves bytes alone" text
+    (edited "same run_id" text (Edit.Set_run_id { run_id = "world" }));
+  let single_quoted = "id = \"consumer\"\nrun_id = 'world'\n" in
+  check string "same run_id written with single quotes leaves bytes alone" single_quoted
+    (edited "same single-quoted run_id" single_quoted (Edit.Set_run_id { run_id = "world" }));
+  let moved = edited "move run_id" text (Edit.Set_run_id { run_id = "next" }) in
+  check bool "updates in place keeping trailing comment" true
+    (List.mem "run_id = \"next\"  # bundle" (lines moved));
+  let escaped_value = {|a "b" \c|} in
+  let escaped = edited "escape run_id" text (Edit.Set_run_id { run_id = escaped_value }) in
+  check bool "escapes quotes and backslashes cleanly" true
+    (member "run_id" (read escaped) = Some (`String escaped_value));
+  check bool "keeps trailing comment with escapes" true
+    (List.mem {|run_id = "a \"b\" \\c"  # bundle|} (lines escaped));
+  let uneditable_binding = "id = \"consumer\"\nrun_id = \"world\"\n\n[[binding.sources]]\nkind = \"msx_capture\"\n" in
+  let moved_inline = edited "beside entry without source_id" uneditable_binding
+    (Edit.Set_run_id { run_id = "other" }) in
+  check bool "succeeds beside uneditable binding.sources" true
+    (member "run_id" (read moved_inline) = Some (`String "other"));
+  check_refusal "direct blank run_id is invalid_request"
+    (Edit.Invalid_request "change.run_id must not be blank") text (Edit.Set_run_id { run_id = "   " });
+  check_form "missing run_id is refused" Edit.Run_id_is_not_a_string
+    "id = \"consumer\"\n" (Edit.Set_run_id { run_id = "next" });
+  check_form "non-string run_id is refused" Edit.Run_id_is_not_a_string
+    "id = \"consumer\"\nrun_id = 42\n" (Edit.Set_run_id { run_id = "next" });
+  check_form "table run_id is refused" Edit.Run_id_is_not_a_string
+    "id = \"consumer\"\n\n[run_id]\nx = 1\n" (Edit.Set_run_id { run_id = "next" });
+  check_form "unparsable text is refused" Edit.Text_does_not_parse
+    "id = [\n" (Edit.Set_run_id { run_id = "next" });
+  check_form "an open value is refused" Edit.Value_left_open
+    (head ^ "note = \"first \\\n[ second\"\n") (Edit.Set_run_id { run_id = "next" })
+
 (* ── the request ─────────────────────────────────────────────────────── *)
 
 let test_request () =
@@ -405,6 +497,15 @@ let test_request () =
   check bool "a grant removal is read" true
     (parse {|{"source_text":"t","change":{"kind":"remove_record","source_id":"b"}}|}
      = Ok { Edit.source_text = "t"; change = Edit.Remove_record { source_id = "b" } });
+  check bool "set_enabled false is read" true
+    (parse {|{"source_text":"t","change":{"kind":"set_enabled","enabled":false}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Set_enabled { enabled = false } });
+  check bool "set_enabled true is read" true
+    (parse {|{"source_text":"t","change":{"kind":"set_enabled","enabled":true}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Set_enabled { enabled = true } });
+  check bool "set_run_id is read" true
+    (parse {|{"source_text":"t","change":{"kind":"set_run_id","run_id":"next-world"}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Set_run_id { run_id = "next-world" } });
   List.iter (fun (label, text) ->
     match parse text with
     | Ok _ -> failf "%s: accepted" label
@@ -423,6 +524,14 @@ let test_request () =
       "an integer too large to write", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"n":123456789012345678901234567890}}}|};
       "no fields on an addition", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a"}}|};
       "a source_id that is not a string", {|{"source_text":"t","change":{"kind":"remove_source","source_id":3}}|};
+      "set_enabled with a string", {|{"source_text":"t","change":{"kind":"set_enabled","enabled":"false"}}|};
+      "set_enabled missing enabled", {|{"source_text":"t","change":{"kind":"set_enabled"}}|};
+      "set_enabled with extra key", {|{"source_text":"t","change":{"kind":"set_enabled","enabled":true,"source_id":"a"}}|};
+      "set_run_id with empty string", {|{"source_text":"t","change":{"kind":"set_run_id","run_id":""}}|};
+      "set_run_id with blank string", {|{"source_text":"t","change":{"kind":"set_run_id","run_id":" \t\n "}}|};
+      "set_run_id with non-string", {|{"source_text":"t","change":{"kind":"set_run_id","run_id":123}}|};
+      "set_run_id missing run_id", {|{"source_text":"t","change":{"kind":"set_run_id"}}|};
+      "set_run_id with extra key", {|{"source_text":"t","change":{"kind":"set_run_id","run_id":"next","fields":{}}}|};
       "a source_text that is not a string", {|{"source_text":3,"change":{"kind":"remove_source","source_id":"a"}}|};
       "a change that is not an object", {|{"source_text":"t","change":"remove_source"}|};
       "a request that is not an object", {|["t"]|} ]
@@ -437,6 +546,8 @@ let () = run "lane_addon_binding_edit" [ "edit", [
   test_case "records are added and removed" `Quick test_records_are_added_and_removed;
   test_case "a record replacement is the whole grant" `Quick test_a_record_replacement_is_the_whole_grant;
   test_case "records are refused by their own form" `Quick test_records_are_refused_by_their_own_form;
+  test_case "set_enabled edits root enabled" `Quick test_set_enabled;
+  test_case "set_run_id edits root run_id" `Quick test_set_run_id;
   test_case "line endings" `Quick test_line_endings;
   test_case "the four conditions refuse a text" `Quick test_the_four_conditions;
   test_case "the comparison after the edit refuses what the line editor gets wrong" `Quick

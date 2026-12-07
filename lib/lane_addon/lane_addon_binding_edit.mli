@@ -1,7 +1,7 @@
-(** One [binding.sources] or [binding.records] entry of a Lane Add-on
-    declaration, put into or taken out of the declaration's TOML text
-    (docs/guides/lane-declaration-editor.md). An entry of either array is
-    named by its [source_id].
+(** One [binding.sources] or [binding.records] entry, or a root-table key
+    ([enabled], [run_id]), changed inside a Lane Add-on declaration's TOML text
+    (docs/guides/lane-declaration-editor.md). An entry of either binding array
+    is named by its [source_id].
 
     Text in, text out. Nothing here reads a file, loads a package or takes a
     lock, and nothing decides whether the edited declaration is valid: the
@@ -26,12 +26,20 @@ type change =
   | Replace_record of { source_id : string; fields : (string * Toml_line_editor.value) list }
       (** {!Replace_source} for a [binding.records] grant. *)
   | Remove_record of { source_id : string }
-      (** Taking out the last grant leaves [records = []], as taking out the
-          last source leaves [sources = []]. *)
+      (** Taking out the last grant leaves [records = []] on one line, as taking
+          out the last source leaves [sources = []] on one line. *)
+  | Set_enabled of { enabled : bool }
+      (** Set root-table [enabled]. When the key is absent (default [true] in
+          {!Lane_addon_config}), setting [true] returns the text byte for byte
+          and setting [false] inserts [enabled = false]. *)
+  | Set_run_id of { run_id : string }
+      (** Replace an existing root-table string [run_id] in place, keeping its
+          trailing comment. A blank [run_id] is an {!Invalid_request}. *)
 
 (** Why a text is not edited. The first group is read off the text as it was
-    given, judging only the array the change names; the second is found only
-    after the lines were changed. *)
+    given, judging only the target the change names (root-table edits do not
+    require [binding] to be editable); the second is found only after the lines
+    were changed. *)
 type uneditable =
   | Text_does_not_parse
   | Value_left_open
@@ -50,6 +58,8 @@ type uneditable =
   | Records_is_not_an_array
   | Record_entry_without_a_one_line_source_id
   | Record_entries_share_a_source_id
+  | Enabled_is_not_a_boolean
+  | Run_id_is_not_a_string
   | Line_editor_refused
   | Edited_text_does_not_parse
   | Edited_text_reads_differently
@@ -67,10 +77,14 @@ type refusal =
 type request = { source_text : string; change : change }
 
 val request_of_json : Yojson.Safe.t -> (request, refusal) result
-(** [{"source_text", "change": {"kind", "source_id", "fields"}}]. An unknown
-    key, a key given twice, an unknown [kind], [fields] on a removal, a
-    [source_id] inside [fields] and a field value that is not a string, an
-    integer, a float, a boolean or an array of strings are each an
+(** [{"source_text", "change": ...}] where [change] is
+    [{"kind", "source_id", "fields"}] for additions/replacements,
+    [{"kind", "source_id"}] for removals, [{"kind": "set_enabled", "enabled"}]
+    for [Set_enabled], or [{"kind": "set_run_id", "run_id"}] for [Set_run_id].
+    An unknown key, a key given twice, an unknown [kind], [fields] on a
+    removal, a [source_id] inside [fields], a field value that is not a string,
+    an integer, a float, a boolean or an array of strings, a non-boolean
+    [enabled], and a non-string or blank [run_id] are each an
     {!Invalid_request}. The keys of [fields] are not chosen here. *)
 
 val edit : string -> change -> (string, refusal) result

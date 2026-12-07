@@ -9,8 +9,8 @@ so `Invalid` carries exactly one violation:
    (yojson_wire.py)
 2. lane_addon_action.ml:23-58 `canonical`: duplicate members, non-finite numbers
    (lane_addon_checks.py)
-3. lane_addon_action.ml:204-207 `validate_input` against the admission input
-   schema: the answer is an object
+3. lane_addon_action.ml:204-207 `validate_input` with
+   addons/keeper-librarian/schemas/admission.json: the answer is an object
 4. lane_addon_exact.ml:106-116 with lane_addon_exact_shape.ml:7-54 `issue`
    against the admission output schema (keeper_memory_admission_judgment.ml:132-147)
    (lane_addon_checks.py)

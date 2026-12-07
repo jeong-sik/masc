@@ -568,7 +568,8 @@ describe('workspaces/work', () => {
 
   describe('Goals reads', () => {
     let reads: { goals: number; verification: number }
-    let goalsReply: () => Response
+    // A reply, or one that is still on its way.
+    let goalsReply: () => Response | Promise<Response>
 
     beforeEach(() => {
       reads = { goals: 0, verification: 0 }
@@ -652,7 +653,7 @@ describe('workspaces/work', () => {
 
       let answer!: (response: Response) => void
       const held = new Promise<Response>((resolve) => { answer = resolve })
-      goalsReply = () => held as unknown as Response
+      goalsReply = () => held
       pressReread()
       await vi.waitFor(() => expect(reads.goals).toBe(3))
       await flushUi()
@@ -669,7 +670,7 @@ describe('workspaces/work', () => {
     it('offers the first read again when it stays out', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const held = new Promise<Response>(() => {})
-      goalsReply = () => held as unknown as Response
+      goalsReply = () => held
       openTab()
       await vi.waitFor(() => expect(reads.goals).toBe(1))
       expect(rereadButton()).toBeNull()

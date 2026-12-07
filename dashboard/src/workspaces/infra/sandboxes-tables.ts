@@ -258,7 +258,15 @@ function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColum
       id: 'name',
       header: 'SSH 풀',
       sortable: true,
-      accessor: (pool) => pool.name ?? pool.host,
+      sortValue: (pool) => pool.name ?? pool.host ?? '',
+      cell: (pool) => html`
+        <span class="sbx-pool-name">
+          <span>${pool.name ?? pool.host ?? '—'}</span>
+          ${pool.note !== null && html`
+            <span class="sbx-sub" data-testid="ssh-pool-note">${pool.note}</span>
+          `}
+        </span>
+      `,
     },
     {
       id: 'host',

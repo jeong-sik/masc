@@ -21,7 +21,12 @@ import { isStringArray } from '../../lib/type-guards'
 import type { ComponentChildren } from 'preact'
 import { decodeGoalProof } from '../../api/goal-proof'
 import { parseStoredHandoff, type StoredHandoff } from '../../store-normalizers'
-import type { ApprovalQueuePhase, GateDecisionSource, KeeperSummaryAttemptDisposition } from '../../types/gate'
+import type {
+  ApprovalQueuePhase,
+  GateDecisionSource,
+  KeeperExactAttemptState,
+  KeeperSummaryAttemptDisposition,
+} from '../../types/gate'
 import { goalPhaseSemanticTone } from '../../lib/goal-phase-tone'
 import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
@@ -1185,6 +1190,8 @@ export interface GatePendingItem {
   /** Null when the row's phase is missing or not a current variant. */
   readonly phase: ApprovalQueuePhase | null
   readonly disposition: KeeperSummaryAttemptDisposition | null
+  readonly inputHash?: string | null
+  readonly exactAttempt?: KeeperExactAttemptState | null
   readonly sequence: number
   readonly taskId: string | null
   readonly goalId: string | null

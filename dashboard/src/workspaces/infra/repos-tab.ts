@@ -11,7 +11,12 @@
 
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { decodeRepositoryAdvance, repositoryAdvanceSummary } from '../../api/repositories'
+import {
+  decodeRepositoryAdvance,
+  discoverRepositories,
+  removeRepository,
+  repositoryAdvanceSummary,
+} from '../../api/repositories'
 import { RefreshButton } from '../../components/primitives'
 import { apiMutate, authSession, currentSessionEpoch, isEpochCurrent, resourceCache } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
@@ -58,6 +63,8 @@ export function ReposTab(props: WorkspaceViewProps) {
   const pullsObs = resourceCache.observe<PullsSnapshot>(PULLS_KEY).value
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null)
   const [showAddForm, setShowAddForm] = useState(false)
+  const [scanning, setScanning] = useState(false)
+  const [removingId, setRemovingId] = useState<string | null>(null)
   const [syncing, setSyncing] = useState<ReadonlySet<string>>(new Set())
   const [unfinishedSyncs, setUnfinishedSyncs] = useState<Readonly<Record<string, UnfinishedSync>>>({})
   // The app mounts a workspace anew for each session (`app.ts` keys it on the
@@ -110,6 +117,47 @@ export function ReposTab(props: WorkspaceViewProps) {
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     const created = list.kind === 'value' ? list.data.find((repo) => repo.name === name) : undefined
     if (created) setSelectedRepoId(created.id)
+  }
+
+  const handleScan = async () => {
+    if (!canAdminRepos(authSession.peek()) || scanning) return
+    const startEpoch = currentSessionEpoch()
+    setScanning(true)
+    try {
+      const discovered = await discoverRepositories()
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      await Promise.all([loadRepos('manual'), loadPulls('manual')])
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      pushShellToast(`작업공간 스캔 완료 (${discovered.length}개 저장소 신규 등록).`, 'success')
+    } catch (err) {
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      const msg = err instanceof Error ? err.message : '작업공간 스캔 실패'
+      pushShellToast(`작업공간 스캔 실패: ${msg}`, 'error')
+    } finally {
+      if (mountedRef.current) setScanning(false)
+    }
+  }
+
+  const handleRemove = async (repo: InfraRepository) => {
+    if (!canAdminRepos(authSession.peek()) || removingId !== null) return
+    const startEpoch = currentSessionEpoch()
+    setRemovingId(repo.id)
+    try {
+      await removeRepository(repo.id)
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      setSelectedRepoId((cur) => (cur === repo.id ? null : cur))
+      resourceCache.invalidateKey(gitKey(repo.id))
+      resourceCache.invalidateKey(activityKey(repo.id))
+      await Promise.all([loadRepos('manual'), loadPulls('manual')])
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      pushShellToast(`저장소 '${repo.name}' 등록을 해제했습니다.`, 'success')
+    } catch (err) {
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      const msg = err instanceof Error ? err.message : '등록 해제 실패'
+      pushShellToast(`등록 해제 실패: ${msg}`, 'error')
+    } finally {
+      if (mountedRef.current) setRemovingId(null)
+    }
   }
 
   const handleSync = async (repo: InfraRepository) => {
@@ -195,6 +243,9 @@ export function ReposTab(props: WorkspaceViewProps) {
           <${OldestRead} keys=${readKeys} />
           <${RefreshButton} onRefresh=${refreshAll} />
           ${admin && html`
+            <button type="button" class="btn-ghost" disabled=${scanning} onClick=${() => void handleScan()}>
+              ${scanning ? '스캔 중…' : '작업공간 스캔'}
+            </button>
             <button type="button" class="btn-ghost" aria-expanded=${showAddForm} onClick=${() => setShowAddForm((v) => !v)}>
               ${showAddForm ? '추가 취소' : '저장소 추가'}
             </button>
@@ -226,8 +277,10 @@ export function ReposTab(props: WorkspaceViewProps) {
           pulls=${pullsObs}
           canAdmin=${admin}
           syncing=${syncing.has(selectedRepo.id)}
+          removing=${removingId !== null}
           unfinishedSync=${unfinishedSyncs[selectedRepo.id]}
           onSync=${() => void handleSync(selectedRepo)}
+          onRemove=${() => void handleRemove(selectedRepo)}
           onInspect=${props.onInspect}
         />
       `}

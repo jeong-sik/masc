@@ -3991,4 +3991,203 @@ describe('workspaces/work', () => {
     await flushUi(8)
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  it('supports goalless task evidence/verdict, on-demand verification runs, and Inbox gate mode/rule/retry controls', async () => {
+    const calls: { method: string; url: string; body: unknown }[] = []
+    const onInspect = vi.fn()
+    const fingerprint = 'a'.repeat(64)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const body = typeof init?.body === 'string' && init.body ? JSON.parse(init.body) : undefined
+      calls.push({ method, url, body })
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [{
+            id: 'task-goalless-1',
+            title: 'Goalless verify task',
+            status: 'awaiting_verification',
+            priority: 1,
+            goal_id: null,
+          }],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [] })
+      if (url.startsWith('/api/v1/dashboard/tasks/history/page')) return jsonResponse({ events: [], next_cursor: null })
+      if (url.startsWith('/api/v1/verification/requests')) {
+        return jsonResponse({
+          requests: [{
+            request_id: 'vr-100',
+            task_id: 'task-goalless-1',
+            task_title: 'Goalless verify task',
+            submitted_by: 'sangsu',
+            created_at: 1700000000,
+          }],
+        })
+      }
+      if (url.startsWith('/api/v1/verification/evidence')) {
+        return jsonResponse({ ok: true, result: { task_id: 'task-goalless-1', verification_id: 'vr-100', evidence: { state: 'available' } } })
+      }
+      if (url === '/api/v1/verification/verdict' && method === 'POST') {
+        return jsonResponse({ ok: true })
+      }
+      if (url === '/api/v1/dashboard/verification-runs') {
+        return jsonResponse({
+          runs: [{
+            verification_id: 'vr-100',
+            task_id: 'task-goalless-1',
+            producer: 'sangsu',
+            authority_kind: 'verifier',
+            authority_actor: 'verifier-bot',
+            started_at: 1700000000,
+            status: 'running',
+          }],
+          count: 1,
+          generated_at: '2026-12-07T00:00:00Z',
+        })
+      }
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ schedules: [] })
+      if (url.startsWith('/api/v1/dashboard/gate/retry') && method === 'POST') {
+        return jsonResponse({ ok: true, id: 'gate-1' })
+      }
+      if (url.startsWith('/api/v1/dashboard/gate/rules/delete') && method === 'POST') {
+        return jsonResponse({
+          ok: true,
+          id: 'rule-1',
+          audit: { event: 'rule_deleted', recorded: true },
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/gate/mode') && method === 'POST') {
+        const reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) as { mode?: string } : {}
+        return jsonResponse({
+          ok: true,
+          mode: reqBody.mode ?? 'manual',
+          previous_mode: 'auto_judge',
+          actor: 'admin',
+          changed_at: '2026-12-07T06:00:01Z',
+          recovery_status: 'not_requested',
+          recovery_error: null,
+          started: 0,
+          queued: 0,
+          recovery_failure_count: 0,
+          recovery_failures: [],
+          recovery_blockers: [],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/gate')) {
+        return jsonResponse({
+          approval_queue_state: { state: 'ready' },
+          approval_queue: [{
+            id: 'gate-1',
+            keeper_name: 'sangsu',
+            tool_name: 'masc_git_push',
+            sequence: 3,
+            input_hash: fingerprint,
+            phase: 'blocked',
+            exact_attempt: { state: 'unbound' },
+            summary_attempt_disposition: { code: 'identity_unbound', operator_detail: 'Exact-output terminalization stopped before an attempt identity was bound.' },
+          }],
+          recent_resolved_state: { state: 'ready' },
+          recent_resolved: [],
+          approval_rules_state: { state: 'ready' },
+          approval_rules: [{
+            id: 'rule-1',
+            keeper_name: 'sangsu',
+            tool_name: 'masc_git_push',
+            request_fingerprint: fingerprint,
+            created_at: 1700000000,
+            created_by: 'admin',
+            source_approval_id: 'gate-0',
+            expires_at: null,
+          }],
+          hitl: {
+            gate_mode: { mode: 'auto_judge', configured: true, state: 'ready' },
+            external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
+            judge_lane: { status: 'unavailable', lane_id: 'gate', reason: 'none' },
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    render(null, container)
+    resourceCache.clearAll()
+    render(html`<${WorkWorkspace} subroute="tasks" entityId="task-goalless-1" onNavigate=${vi.fn()} onInspect=${onInspect} />`, container)
+    await flushUi(12)
+
+    // Evidence + Runs are strictly on-demand (not fetched on mount)
+    expect(calls.some((c) => c.url === '/api/v1/dashboard/verification-runs')).toBe(false)
+    const runsBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('검증기 실행 기록 조회'))!
+    runsBtn.click()
+    await flushUi(8)
+    expect(container.querySelector('[data-testid="task-verification-runs"]')?.textContent).toContain('verifier-bot')
+
+    const evidenceBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '증거 조회')!
+    evidenceBtn.click()
+    await flushUi(8)
+    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ kind: 'verification_evidence' }))
+
+    const approveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '검증 승인')!
+    approveBtn.click()
+    await flushUi(8)
+    expect(calls).toContainEqual({
+      method: 'POST',
+      url: '/api/v1/verification/verdict',
+      body: { task_id: 'task-goalless-1', verification_id: 'vr-100', verdict: 'approve' },
+    })
+
+    // Inbox gate mode, saved rule delete, and Auto-Judge retry
+    render(null, container)
+    resourceCache.clearAll()
+    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(12)
+    const gateChip = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Channel Gate'))!
+    gateChip.click()
+    await flushUi(8)
+    const gateRow = container.querySelector<HTMLButtonElement>('.wk-row-btn')
+    gateRow?.click()
+    await flushUi(8)
+    const retryBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Auto-Judge 재시도')!
+    retryBtn.click()
+    await flushUi(8)
+    expect(calls.some((c) => c.method === 'POST' && c.url.includes('/api/v1/dashboard/gate/retry'))).toBe(true)
+
+    const delRuleBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '규칙 삭제')!
+    delRuleBtn.click()
+    await flushUi(8)
+    expect(calls.some((c) => c.method === 'POST' && c.url.includes('/api/v1/dashboard/gate/rules/delete'))).toBe(true)
+    expect(container.textContent).toContain('승인 규칙 rule-1 (masc_git_push) 삭제됨')
+
+    const modeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="워크스페이스 Gate 모드"]')!
+    modeSelect.value = 'manual'
+    modeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushUi(8)
+    expect(calls).toContainEqual({
+      method: 'POST',
+      url: '/api/v1/dashboard/gate/mode',
+      body: { mode: 'manual' },
+    })
+    expect(container.textContent).toContain('워크스페이스 Gate 모드 → manual')
+
+    // Switching to always_allow requires explicit 2-step confirmation
+    const modeCallsBefore = calls.filter((c) => c.url === '/api/v1/dashboard/gate/mode').length
+    modeSelect.value = 'always_allow'
+    modeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushUi(4)
+    expect(calls.filter((c) => c.url === '/api/v1/dashboard/gate/mode').length).toBe(modeCallsBefore)
+    const confirmWrap = container.querySelector('[data-testid="confirm-always-allow-workspace"]')!
+    expect(confirmWrap).not.toBeNull()
+    const confirmBtn = [...confirmWrap.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '자동 허용 확인')!
+    confirmBtn.click()
+    await flushUi(8)
+    expect(calls).toContainEqual({
+      method: 'POST',
+      url: '/api/v1/dashboard/gate/mode',
+      body: { mode: 'always_allow' },
+    })
+    expect(container.textContent).toContain('워크스페이스 Gate 모드 → always_allow')
+  })
 })

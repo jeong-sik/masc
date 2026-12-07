@@ -16,6 +16,10 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { GoalSourceUnavailableError, goalSourceUnavailable } from '../../api/dashboard-goals'
 import {
+  fetchGoalVerificationRuns,
+  type GoalVerificationRunRecord,
+} from '../../api/dashboard-goal-verification-runs'
+import {
   activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
   canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
 } from '../../core/auth'
@@ -350,6 +354,56 @@ export function GoalsTab(props: WorkspaceViewProps) {
 
   // Transition & Confirmation state
   const [transitionNote, setTransitionNote] = useState('')
+  const [goalRunsOpen, setGoalRunsOpen] = useState(false)
+  const [goalRunsLoading, setGoalRunsLoading] = useState(false)
+  const [goalRunsError, setGoalRunsError] = useState<string | null>(null)
+  const [goalRunsOwner, setGoalRunsOwner] = useState<{ readonly goalId: string; readonly epoch: number } | null>(null)
+  const [goalRuns, setGoalRuns] = useState<readonly GoalVerificationRunRecord[]>([])
+  const goalRunsAbortRef = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      goalRunsAbortRef.current?.abort()
+    }
+  }, [])
+
+  useEffect(() => {
+    goalRunsAbortRef.current?.abort()
+    goalRunsAbortRef.current = null
+    setGoalRunsOpen(false)
+    setGoalRunsLoading(false)
+    setGoalRunsError(null)
+    setGoalRunsOwner(null)
+    setGoalRuns([])
+    return () => {
+      goalRunsAbortRef.current?.abort()
+    }
+  }, [selectedGoalId, epoch])
+
+  const handleLoadGoalVerificationRuns = async (goalId: string) => {
+    goalRunsAbortRef.current?.abort()
+    const controller = new AbortController()
+    goalRunsAbortRef.current = controller
+    setGoalRunsOpen(true)
+    setGoalRunsLoading(true)
+    setGoalRunsError(null)
+    try {
+      const res = await fetchGoalVerificationRuns({ signal: controller.signal })
+      if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(epoch) || selectedGoalRef.current !== goalId) return
+      setGoalRuns(res.runs.filter((run) => run.goalId === goalId))
+      setGoalRunsOwner({ goalId, epoch })
+    } catch (err) {
+      if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(epoch) || selectedGoalRef.current !== goalId) return
+      setGoalRunsError(err instanceof Error ? err.message : '목표 검증기 실행 기록 조회 실패')
+    } finally {
+      if (!controller.signal.aborted && mountedRef.current && goalRunsAbortRef.current === controller) {
+        setGoalRunsLoading(false)
+      }
+    }
+  }
   const [actionBusy, setActionBusy] = useState<string | null>(null)
   const [actionFeedback, setActionFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
 
@@ -1341,6 +1395,41 @@ export function GoalsTab(props: WorkspaceViewProps) {
                     </div>
                   `})}
                 `}
+            ${canReadVerificationList && html`
+              <div class="wk-mt-1" data-testid="goal-verification-runs">
+                <button
+                  type="button"
+                  class="btn-ghost"
+                  disabled=${goalRunsLoading}
+                  onClick=${() => void handleLoadGoalVerificationRuns(selectedGoal.id)}
+                >
+                  ${goalRunsLoading ? '실행 기록 불러오는 중…' : (goalRunsOpen ? '목표 검증기 실행 기록 새로고침' : '목표 검증기 실행 기록 조회')}
+                </button>
+                ${goalRunsError !== null && html`<div class="wk-notice wk-notice--err wk-mt-1" role="alert">${goalRunsError}</div>`}
+                ${goalRunsOpen && !goalRunsLoading && goalRunsError === null && goalRunsOwner?.goalId === selectedGoal.id && goalRunsOwner.epoch === epoch && (
+                  goalRuns.length === 0
+                    ? html`<p class="wk-muted-sm wk-mt-1">기록된 목표 검증기 실행이 없습니다.</p>`
+                    : html`
+                        <div class="wk-stack-1 wk-mt-1">
+                          ${goalRuns.map((run) => html`
+                            <div key=${run.runId} class="wk-kv">
+                              <div class="wk-row-top">
+                                <span class="mono wk-sub-id">${run.runId}</span>
+                                <span class="wk-badge">${run.status}</span>
+                              </div>
+                              <div class="wk-muted-sm">
+                                ${run.authorityActor}${run.evaluatorRuntime ? ` · ${run.evaluatorRuntime}` : ''}${run.evaluatedVerdict ? ` · ${run.evaluatedVerdict.decision}` : ''}
+                              </div>
+                              ${(run.detail || run.evaluatedVerdict?.reason) && html`
+                                <div class="wk-body-pre">${run.detail ?? run.evaluatedVerdict?.reason}</div>
+                              `}
+                            </div>
+                          `)}
+                        </div>
+                      `
+                )}
+              </div>
+            `}
           </section>
         </div>
       `

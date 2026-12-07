@@ -182,3 +182,16 @@
   padding: var(--sp-0) var(--sp-2);
   font-size: var(--fs-11);
 }
+
+.sbx-pool-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sbx-sub {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  word-break: break-word;
+}

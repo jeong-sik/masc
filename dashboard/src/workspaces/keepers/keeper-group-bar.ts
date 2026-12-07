@@ -30,8 +30,8 @@ export interface KeeperGroupBarProps {
 }
 
 export const groupBarCollapsed = persistentSignal<boolean>({
-  key: 'masc:keepers:group-bar-collapsed:v1',
-  defaultValue: false,
+  key: 'masc:keepers:group-bar-collapsed:v2',
+  defaultValue: true,
 })
 
 export const collapsedGroupNames = persistentSignal<readonly string[]>({

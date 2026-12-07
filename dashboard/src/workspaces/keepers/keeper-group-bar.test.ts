@@ -163,7 +163,7 @@ describe('KeeperGroupBar', () => {
 
     // Toggle collapse persists to localStorage
     fireEvent.click(view.getByTestId('kgb-toggle'))
-    expect(window.localStorage.getItem('masc:keepers:group-bar-collapsed:v1')).toBe('true')
+    expect(window.localStorage.getItem('masc:keepers:group-bar-collapsed:v2')).toBe('true')
     fireEvent.click(view.getByTestId('kgb-toggle'))
 
     // Inline "그룹 지정" submits CAS POST /api/v1/config/patch

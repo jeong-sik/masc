@@ -19,7 +19,7 @@ import { useNowMs } from './turn-elapsed'
 import type { QueuedChatOperation } from './types'
 
 /** Queues with this many or more entries start collapsed to a 1-line summary bar. */
-export const QUEUE_AUTO_COLLAPSE_COUNT = 4
+export const QUEUE_AUTO_COLLAPSE_COUNT = 1
 
 export interface KeeperChatQueueStripProps {
   readonly keeperName: string

@@ -24,12 +24,14 @@ export interface ChatBlockPrefs {
   readonly thinking: ThinkingViewMode
   readonly tools: ToolsViewMode
   readonly internal: InternalViewMode
+  readonly cacheHit: InternalViewMode
 }
 
 export const DEFAULT_CHAT_BLOCK_PREFS: ChatBlockPrefs = Object.freeze({
   thinking: 'collapsed',
   tools: 'summary',
   internal: 'hidden',
+  cacheHit: 'hidden',
 })
 
 const STORAGE_KEY = 'masc:keeper-chat-block-prefs:v1'
@@ -86,7 +88,11 @@ export function loadChatBlockPrefs(): ChatBlockPrefs {
       rec.internal === 'hidden' || rec.internal === 'shown'
         ? rec.internal
         : DEFAULT_CHAT_BLOCK_PREFS.internal
-    return { thinking, tools, internal }
+    const cacheHit: InternalViewMode =
+      rec.cacheHit === 'hidden' || rec.cacheHit === 'shown'
+        ? rec.cacheHit
+        : DEFAULT_CHAT_BLOCK_PREFS.cacheHit
+    return { thinking, tools, internal, cacheHit }
   } catch {
     return DEFAULT_CHAT_BLOCK_PREFS
   }
@@ -440,7 +446,7 @@ function parseChatMessageBlocksUncached(msg: ChatTranscriptEntry): ParsedChatBlo
 export function shouldRenderChatEntry(
   msg: ChatTranscriptEntry,
   blocks: ParsedChatBlocks,
-  prefs: ChatBlockPrefs,
+  prefs: Pick<ChatBlockPrefs, 'thinking' | 'tools' | 'internal'>,
 ): boolean {
   if (msg.errorDetail || msg.attachments?.length || msg.retainedImages?.length || msg.deliveryState === 'Streaming') return true
   if (blocks.isInternalOnly && prefs.internal === 'hidden') return false

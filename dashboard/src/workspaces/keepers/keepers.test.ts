@@ -2125,12 +2125,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       signal: AbortSignal | null | undefined
       respond: (response: Response) => void
     }>()
+    let queueCount = 0
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       if (url.pathname.endsWith('/chat/operations')) {
         if (url.searchParams.has('after_sequence')) return Response.json(queuedOperations())
-        if (held.has('queue')) return Response.json(queuedOperations([7]))
-        return new Promise<Response>((respond) => held.set('queue', { signal: init?.signal, respond }))
+        queueCount += 1
+        if (queueCount === 1) return Response.json(queuedOperations([1]))
+        if (queueCount === 2) return new Promise<Response>((respond) => held.set('queue', { signal: init?.signal, respond }))
+        return Response.json(queuedOperations([7]))
       }
       if (url.pathname.endsWith('/chat/history/page')) {
         return new Promise<Response>((respond) => held.set('history', { signal: init?.signal, respond }))
@@ -2138,10 +2141,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ rows: [] })
     }))
     const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const refreshBtn = await chat.findByRole('button', { name: '대기열 새로고침' })
+    fireEvent.click(refreshBtn)
     await waitFor(() => expect(held.size).toBe(2))
 
-    fireEvent.click(chat.getByRole('button', { name: '대기열 새로고침' }))
-    await chat.findByText('Pending request 7')
+    fireEvent.click(refreshBtn)
+    await chat.findByText(/Pending request 7/)
     expect(held.get('queue')?.signal?.aborted).toBe(true)
     expect(held.get('history')?.signal?.aborted).toBe(false)
 
@@ -2152,8 +2157,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }))
     })
     await chat.findByText('Saved chat history')
-    expect(chat.queryByText('Pending request 5')).toBeNull()
-    expect(chat.getByText('Pending request 7')).toBeTruthy()
+    expect(chat.queryByText(/Pending request 5/)).toBeNull()
+    expect(chat.getByText(/Pending request 7/)).toBeTruthy()
   })
 
   it('does not flash an empty queue strip open during background observer queue refreshes', async () => {
@@ -2256,11 +2261,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         status_text: 'Processing request', activity: 'tool', text_tail: '', updated_at_unix: 2, revision: 1,
       } },
     }))
-    await waitFor(() => expect(view.queryByTestId('chat-live-turn-card')).toBeTruthy())
+    await waitFor(() => expect(view.container.querySelector('.kp-turn-progress-active')).toBeTruthy())
+    expect(view.queryByTestId('chat-live-turn-card')).toBeNull()
     expect(view.queryByText('TUI request')).toBeNull()
 
     observer!.enqueue(waitingChange(keeper.name))
-    await waitFor(() => expect(view.queryByText('TUI request')).toBeTruthy())
+    await waitFor(() => expect(view.container.textContent).toContain('TUI request'))
 
     const input = view.getByLabelText('Keeper 채팅 입력')
     fireEvent.input(input, { target: { value: 'Browser request' } })
@@ -2363,21 +2369,20 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       observer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ name: keeper.name, ...event })}\n\n`))
     const preview = (revision: number) => ({
       type: 'keeper_turn_preview_changed', observation: {
-        owner_key: 'A', preview: { revision, status_text: 'seen ' + revision, activity: 'waiting', updated_at_unix: 123 },
+        owner_key: 'A', preview: { revision, status_text: 'seen ' + revision, text_tail: 'seen ' + revision, activity: 'waiting', updated_at_unix: 123 },
       },
     })
     const live = () => view.container.querySelector('.kp-turn-progress-active')?.getAttribute('data-live')
-    const receipt = () => view.container.querySelector('.kp-turn-worked time')?.getAttribute('datetime')
     send(preview(1))
     await waitFor(() => expect(live()).toBe('true'))
     const atUnix = 1_700_000_502
     send({ type: 'keeper_turn_succeeded', elapsed_ms: 3000, ts_unix: atUnix })
-    await waitFor(() => expect(receipt()).toBe(new Date(atUnix * 1000).toISOString()))
+    expect(view.container.querySelector('.kp-turn-worked')).toBeNull()
     send({ type: 'keeper_turn_changed' })
     await waitFor(() => expect(live()).toBe('false'))
     const failed = observedFailed({ kind: 'server', status: 503, code: 'read_unavailable', message: 'unavailable', retryable: true })
     view.rerender(html`<${KeeperChatTab} ...${props} turnSnapshot=${failed} />`)
-    expect(view.queryByText('seen 1')).toBeTruthy()
+    expect(view.container.textContent).toContain('seen 1')
     send(preview(1))
     send({ type: 'keeper_turn_succeeded', elapsed_ms: 1000, ts_unix: atUnix - 30 })
     send(preview(2))
@@ -2388,17 +2393,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(view.getByRole('timer')).toBeTruthy()
     await readRows([{ keeper_name: keeper.name, status: 'unavailable', turn: null }])
     expect(live()).toBe('false')
-    expect(view.queryByText('seen 2')).toBeTruthy()
+    expect(view.container.textContent).toContain('seen 2')
     await readRows([])
     expect(view.getByRole('timer')).toBeTruthy()
     expect(live()).toBe('false')
     observer.close()
     await stream
     await waitFor(() => expect(live()).toBe('false'))
-    expect(view.queryByText('seen 2')).toBeTruthy()
+    expect(view.container.textContent).toContain('seen 2')
     await readRows([{ keeper_name: keeper.name, status: 'ok', turn: null }])
     expect(live()).toBeUndefined()
-    expect(receipt()).toBe(new Date(atUnix * 1000).toISOString())
+    expect(view.container.querySelector('.kp-turn-worked')).toBeNull()
   })
 
   it('says what a running turn has open in one sentence above the composer, and for how long', async () => {
@@ -2498,13 +2503,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(toolPills()).toEqual(['최근 도구 · Grep']))
     expect(rows()).toEqual(['Execute · 실행 중'])
 
-    // Nothing is open: the last tool is still a fact about the turn.
+    // Nothing is open and no streaming tail or failure: live card stays hidden while composer bar shows status.
     send({ revision: 3, status_text: 'rt · waiting', activity: 'waiting', last_tool: 'Grep', open_activities: [] })
-    await waitFor(() => expect(rows()).toEqual([]))
-    expect(toolPills()).toEqual(['최근 도구 · Grep'])
+    await waitFor(() => expect(view.queryByTestId('chat-live-turn-card')).toBeNull())
+    expect(view.container.querySelector('.kp-turn-progress-active')?.textContent).toContain('응답 대기 중')
 
-    // A server from before the list: the pill is all the card says about the tool.
-    send({ revision: 4, status_text: 'rt · tool', activity: 'tool', last_tool: 'Grep' })
+    // A server from before the list with a streaming tail still shows the tool pill on the card.
+    send({ revision: 4, status_text: 'rt · tool', activity: 'tool', last_tool: 'Grep', text_tail: 'searching' })
     await waitFor(() => expect(toolPills()).toEqual(['실행 중 · Grep']))
 
     observer.close()
@@ -2548,10 +2553,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(lines()).toEqual(['rows'])
     expect(laneTitle()).toBe('rt-1 · tool running: Execute')
 
-    // Nothing is open: one line says what the turn waits for.
+    // Nothing is open and no text_tail/failure: card hides, composer progress line carries the status.
     send({ status_text: 'rt-1 · waiting for model', activity: 'waiting', open_activities: [] })
-    await waitFor(() => expect(lines()).toEqual(['응답 대기 중']))
-    expect(tone('chat-turn-doing')).toBe('warn')
+    await waitFor(() => expect(card()).toBeNull())
+    expect(view.container.querySelector('.kp-turn-progress-active')?.textContent).toContain('응답 대기 중')
 
     // A preparation step is said above the call the list still holds.
     send({
@@ -2565,19 +2570,20 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(lines()).toEqual(['시도 실패 · 429 from provider']))
     expect(tone('chat-turn-failure')).toBe('bad')
 
-    // A failed attempt whose reason the server did not send still says that it failed.
+    // A failed attempt whose reason the server did not send still reports failure in the composer bar.
     send({ status_text: 'rt-1 · attempt failed', activity: 'failed', open_activities: [] })
-    await waitFor(() => expect(lines()).toEqual(['시도 실패']))
-    expect(tone('chat-turn-doing')).toBe('bad')
+    await waitFor(() => expect(card()).toBeNull())
+    expect(view.container.querySelector('.kp-turn-progress-active')?.textContent).toContain('시도 실패')
 
     // The next attempt runs: its rows, then the failure it left behind, which is not what happens now.
     send({ status_text: 'rt-2 · tool running: Execute · last failure: 429 from provider', activity: 'tool', open_activities: [call('Execute')], last_failure: '429 from provider' })
     await waitFor(() => expect(lines()).toEqual(['rows', '앞선 시도 실패 · 429 from provider']))
     expect(tone('chat-turn-failure')).toBeNull()
 
-    // A server from before the list: its sentence is all the card can say.
+    // A server from before the list omits open_activities but still surfaces last_failure on the card.
     send({ status_text: 'rt-2 · tool running: Execute · last failure: 429 from provider', activity: 'tool', last_failure: '429 from provider' })
-    await waitFor(() => expect(lines()).toEqual(['rt-2 · tool running: Execute · last failure: 429 from provider']))
+    await waitFor(() => expect(lines()).toEqual(['앞선 시도 실패 · 429 from provider']))
+    expect(view.container.querySelector('.kp-turn-progress-active')?.textContent).toContain('도구 실행 중')
 
     observer.close()
     await stream
@@ -3171,7 +3177,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(pc.container.textContent).toContain('12.500 C'))
     await waitFor(() => expect(pc.getByRole('button', { name: '새로고침' }).getAttribute('aria-busy')).toBe('false'))
     const policyNote = pc.container.querySelector('[role="note"]')
-    expect(policyNote?.classList.contains('kp-notice')).toBe(true)
+    expect(policyNote?.classList.contains('kp-roster-sub')).toBe(true)
     expect(policyNote?.classList.contains('kp-pill')).toBe(false)
     // Must NOT spoof /mcp purchase; clicking preview updates portrait img to bare `?preview=crown` via authenticated blob fetch
     fireEvent.click(pc.getByRole('button', { name: '왕관 미리보기' }))
@@ -3642,7 +3648,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     await waitFor(() => {
       expect(chat.container.textContent).toContain('Full recovered reply')
-      expect(chat.container.textContent).toContain('Cut_recovered')
+      expect(chat.container.textContent).toContain('복구됨')
     })
     chat.unmount()
 
@@ -3986,7 +3992,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(factReads).toBe(1)
 
     fireEvent.click(view.getByRole('button', { name: 'Retract 선택' }))
-    fireEvent.click(view.getByRole('button', { name: 'Fact 철회 (POST /memory/retractions)' }))
+    fireEvent.click(view.getByRole('button', { name: 'Fact 철회' }))
     expect((view.getByRole('button', { name: '철회 요청 중…' }) as HTMLButtonElement).disabled).toBe(true)
     expect(retractions[0]?.retractions).toEqual([{ memory_id: 'fact-A', reason: 'operator_cleanup' }])
     await act(async () => {
@@ -4078,8 +4084,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     const userBubbles = chat.container.querySelectorAll('article.kp-msg[data-role="user"]')
     const sentBubble = userBubbles[userBubbles.length - 1]
-    expect(sentBubble?.textContent).toContain('Delivered')
-    expect(sentBubble?.textContent).not.toContain('Sending')
+    expect(sentBubble?.getAttribute('data-delivery-state')).toBe('Delivered')
+    expect(sentBubble?.textContent).not.toContain('Delivered')
+    expect(sentBubble?.textContent).not.toContain('전송 중')
 
     // 5. /btw input ignores Korean IME composing Enter and submits on committed Enter
     fireEvent.click(chat.getByRole('button', { name: '/btw 사이드 질의' }))
@@ -4557,11 +4564,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     vi.stubGlobal('fetch', mockFetch)
 
-    const { container, getByLabelText, getByRole, findByRole } = render(
+    const { container, getByLabelText, getByRole, findByRole, findByTestId } = render(
       html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
 
-    // 1. Run-next button triggers POST /api/v1/keepers/turn/run-next
+    // 1. Expand default-collapsed queue strip, then run-next triggers POST /api/v1/keepers/turn/run-next
+    fireEvent.click(await findByTestId('chat-queue-toggle'))
     const runNextBtn = await findByRole('button', { name: '지금 실행' })
     fireEvent.click(runNextBtn)
     await waitFor(() => expect(runNextCalls.length).toBe(1))
@@ -4692,7 +4700,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
       // Manual schema reload MUST stay on Autonomy (must NOT snap back to sandbox_infra)
       fireEvent.click(cfg.getByRole('button', { name: '스키마 새로고침' }))
-      await waitFor(() => expect(cfg.container.textContent).toContain('sha-2'))
+      await waitFor(() => expect(cfg.container.querySelector('[data-revision]')?.getAttribute('data-revision')).toBe('sha-2'))
       expect(schemaCalls).toBe(2)
       expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')
 
@@ -4704,7 +4712,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         expect((cfg.getByRole('button', { name: '설정 적용' }) as HTMLButtonElement).disabled).toBe(false)
       })
       fireEvent.click(cfg.getByRole('button', { name: '설정 적용' }))
-      await waitFor(() => expect(cfg.container.textContent).toContain('sha-3'))
+      await waitFor(() => expect(cfg.container.querySelector('[data-revision]')?.getAttribute('data-revision')).toBe('sha-3'))
       expect(schemaCalls).toBe(3)
       expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')
     } finally {
@@ -4933,7 +4941,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await waitFor(() => {
         expect(view.queryAllByText('Hello from TUI!')).toHaveLength(1)
         const badges = Array.from(view.container.querySelectorAll('.kp-msg .kp-pill'), (p) => p.textContent?.trim())
-        expect(badges).not.toContain('Streaming')
+        expect(badges).not.toContain('생성 중')
+        expect(view.container.querySelector('article.kp-msg[data-delivery-state="Streaming"]')).toBeNull()
       })
       // Late/replayed frame after terminal/persisted settlement must NOT duplicate or resurrect
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'Late ghost' }, 8))
@@ -5413,9 +5422,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     await waitFor(() => {
       expect(chat.container.textContent).toContain('Persisted before drop')
-      expect(chat.container.textContent).toContain('Cut_recovered')
+      expect(chat.container.textContent).toContain('복구됨')
     })
-    expect(chat.container.textContent).not.toContain('Failed')
+    expect(chat.container.textContent).not.toContain('전송 실패')
     chat.unmount()
   })
 
@@ -5459,7 +5468,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(requestedIds).toEqual([submittedOpId])
       expect(first.container.textContent).toContain('수락 여부 확인 중')
     })
-    expect(first.container.textContent).not.toContain('Failed')
+    expect(first.container.textContent).not.toContain('전송 실패')
+    expect(first.container.querySelector('article.kp-msg[data-delivery-state="Failed"]')).toBeNull()
     first.unmount()
 
     observedState = 'Queued'
@@ -5467,7 +5477,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       expect(requestedIds).toEqual([submittedOpId, submittedOpId])
       expect(reopened.container.textContent).toContain('Original request after ACK loss')
-      expect(reopened.container.textContent).toContain('Queued')
+      expect(reopened.container.textContent).toContain('전송 대기')
     })
     expect(postCount).toBe(1)
     expect(mockFetch.mock.calls.some(([url]) => String(url).includes('/chat/events'))).toBe(false)
@@ -5477,15 +5487,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const finished = mount()
     await waitFor(() => {
       expect(requestedIds).toEqual([submittedOpId, submittedOpId, submittedOpId])
-      expect(finished.container.textContent).toContain('Delivered')
-      expect(finished.container.textContent).not.toContain('Queued')
+      expect(finished.container.querySelector('article.kp-msg[data-delivery-state="Delivered"]')).not.toBeNull()
+      expect(finished.container.textContent).not.toContain('전송 대기')
     })
-    expect(finished.container.textContent).not.toContain('Cut_recovered')
+    expect(finished.container.textContent).not.toContain('복구됨')
     finished.unmount()
 
     const beforeHistory = mount()
     expect(beforeHistory.getByText('Original request after ACK loss')).toBeTruthy()
-    expect(beforeHistory.container.textContent).toContain('Delivered')
+    expect(beforeHistory.container.querySelector('article.kp-msg[data-delivery-state="Delivered"]')).not.toBeNull()
     expect(postCount).toBe(1)
     beforeHistory.unmount()
     bumpSessionEpoch()
@@ -5576,16 +5586,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       expect(onMutated).toHaveBeenCalled()
       expect(chat.container.textContent).toContain('Follow-up persisted')
-      expect(chat.container.textContent).toContain('Queued')
+      expect(chat.container.textContent).toContain('전송 대기')
     })
-    expect(chat.container.textContent).not.toContain('Failed')
+    expect(chat.container.textContent).not.toContain('전송 실패')
 
     // 3. Submit another queued follow-up explicitly rejected with HTTP 503 -> Failed
     fireEvent.input(input, { target: { value: 'Follow-up rejected' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => {
       expect(chat.container.textContent).toContain('Follow-up rejected')
-      expect(chat.container.textContent).toContain('Failed')
+      expect(chat.container.textContent).toContain('전송 실패')
     })
 
     releaseMain()
@@ -5696,7 +5706,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
       expect(exactOpLookups).not.toContain(followUp1OpId)
       expect(countMatches(chat.container.textContent ?? '', '수락 여부 확인 중')).toBe(0)
-      expect(chat.container.textContent).not.toContain('Confirming_delivery')
+      expect(chat.container.textContent).not.toContain('전송 확인 중')
+      expect(chat.container.querySelector('article.kp-msg[data-delivery-state="Confirming_delivery"]')).toBeNull()
 
       // 4. Resolve POST with RUN_STARTED (state: Queued)
       resolveFollowUp1(
@@ -5707,11 +5718,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       )
       await waitFor(() => {
         expect(chat!.container.textContent).toContain('Slow follow-up')
-        expect(chat!.container.textContent).toContain('Queued')
+        expect(chat!.container.textContent).toContain('전송 대기')
       })
       expect(exactOpLookups).not.toContain(followUp1OpId)
       expect(countMatches(chat.container.textContent ?? '', '수락 여부 확인 중')).toBe(0)
-      expect(chat.container.textContent).not.toContain('Confirming_delivery')
+      expect(chat.container.textContent).not.toContain('전송 확인 중')
 
       // 5. Subsequent empty history refresh keeps 0 uncertainty notices and no confirming assistant bubble
       const historyBeforePostAccept = historyCalls
@@ -5719,8 +5730,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await waitFor(() => expect(historyCalls).toBeGreaterThan(historyBeforePostAccept))
       expect(countMatches(chat.container.textContent ?? '', '수락 여부 확인 중')).toBe(0)
       expect(chat.container.textContent).toContain('Slow follow-up')
-      expect(chat.container.textContent).toContain('Queued')
-      expect(chat.container.textContent).not.toContain('Confirming_delivery')
+      expect(chat.container.textContent).toContain('전송 대기')
+      expect(chat.container.textContent).not.toContain('전송 확인 중')
 
       // 6. Rejected in-flight follow-up POST also avoids premature delivery poll and clears cleanly to Failed
       fireEvent.input(input, { target: { value: 'Rejected slow follow-up' } })
@@ -5744,12 +5755,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       resolveFollowUp2(new Response('queue limit reached', { status: 503 }))
       await waitFor(() => {
         expect(chat!.container.textContent).toContain('Rejected slow follow-up')
-        expect(chat!.container.textContent).toContain('Failed')
+        expect(chat!.container.textContent).toContain('전송 실패')
         expect(chat!.container.textContent).toContain('queue limit reached')
       })
       expect(exactOpLookups).not.toContain(followUp2OpId)
       expect(countMatches(chat.container.textContent ?? '', '수락 여부 확인 중')).toBe(0)
-      expect(chat.container.textContent).not.toContain('Confirming_delivery')
+      expect(chat.container.textContent).not.toContain('전송 확인 중')
     } finally {
       releaseMain?.()
       observerCtrl?.close()
@@ -5844,7 +5855,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await waitFor(() => {
         expect(exactOpLookups).toContain(followUpOpId)
         expect(reopened!.container.textContent).toContain('Follow-up across reopen')
-        expect(reopened!.container.textContent).toContain('Queued')
+        expect(reopened!.container.textContent).toContain('전송 대기')
       })
       expect(reopened.container.textContent).not.toContain('수락 여부 확인 중')
     } finally {
@@ -6230,7 +6241,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
       await waitFor(() => {
         expect(chat.container.textContent).toContain('Partial tail recovered')
-        expect(chat.container.textContent).toContain('Cut_recovered')
+        expect(chat.container.textContent).toContain('복구됨')
       })
 
       // Fire any leftover rAF callbacks (there should be none for the cut stream).
@@ -6239,8 +6250,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       rafQueue.clear()
 
-      expect(chat.container.textContent).toContain('Cut_recovered')
-      expect(chat.container.textContent).not.toContain('Streaming')
+      expect(chat.container.textContent).toContain('복구됨')
+      expect(chat.container.textContent).not.toContain('생성 중')
       expect(chat.container.textContent).not.toContain('Partial tail recoveredPartial tail')
       chat.unmount()
     } finally {
@@ -6833,6 +6844,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', mockFetch)
 
     const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    await waitFor(() => expect(chat.container.textContent).toContain('Unavailable usage answer'))
+    // Hidden by default until toggled in 표시 ▾ menu
+    expect(chat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')).toHaveLength(0)
+    fireEvent.click(chat.getByTestId('chat-display-menu'))
+    fireEvent.click(await chat.findByTestId('chat-toggle-cache-hit'))
     await waitFor(() => {
       const pills = [...chat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')]
       expect(pills).toHaveLength(2)

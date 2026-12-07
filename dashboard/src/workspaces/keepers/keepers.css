@@ -187,6 +187,10 @@
   transition: border-color var(--t-fast) var(--ease);
 }
 
+.kp-modes.kp-scope-modes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .kp-modes:focus-within {
   border-color: var(--focus);
 }

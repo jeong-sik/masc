@@ -13,7 +13,7 @@
  */
 
 import { html } from 'htm/preact'
-import type { RefObject } from 'preact'
+import type { ComponentChildren, RefObject } from 'preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 import { InlineSpinner } from '../../components/common/inline-spinner'
@@ -61,6 +61,7 @@ import { ROUTE, keeperPath } from '../../routes/paths'
 
 export interface PersonalKeepersWorkspaceProps extends WorkspaceViewProps {
   readonly session: SignedInAccountSession
+  readonly scopeSlot?: ComponentChildren
   readonly workspaceRef?: RefObject<HTMLDivElement>
   readonly onSwitchToOperatorFleet?: () => void
 }
@@ -523,6 +524,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       <!-- Left 260px Personal Keeper Roster -->
       <aside class="kp-roster" aria-label="개인 Keeper 목록" tabIndex="-1">
         <div class="kp-roster-head">
+          ${props.scopeSlot}
           <div class="kp-roster-top">
             <h2 class="kp-roster-title">
               <span class="kp-roster-title-text" title=${`Personal Keepers (${keepers.length})`}>

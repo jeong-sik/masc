@@ -572,8 +572,22 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           : null)
         const writerStateLabel = summarizeMemoryValue(internals.librarian_molt.writer_state)
         const pendingMoltLabel = summarizeMemoryValue(internals.librarian_molt.pending_molt)
+        const hasInternalsError = Boolean(compaction.read_error || internals.canonical_turns.read_error)
         return html`
-          <section class="kp-grid-4" aria-label="Memory OS 내부 상태">
+          <details
+            class="ap-disclosure"
+            data-testid="keeper-memory-internals-disclosure"
+            open=${hasInternalsError || undefined}
+          >
+            <summary class="ap-disclosure-trigger">
+              <span>
+                Memory OS 내부 상태
+                ${hasInternalsError && html` <span class="kp-pill" data-tone="warn">⚠ 읽기 오류</span>`}
+              </span>
+              <span aria-hidden="true">▸</span>
+            </summary>
+            <div class="ap-disclosure-body">
+            <section class="kp-grid-4" aria-label="Memory OS 내부 상태">
             <div class="kp-kv-box">
               <span class="kp-kv-k">Compaction</span>
               <span class="kp-kv-v">
@@ -631,6 +645,8 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
               </span>
             </div>
           </section>
+            </div>
+          </details>
         `
       })()}
 
@@ -905,7 +921,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                 >
                   ${retractFeedback?.kind === 'pending'
                     ? html`<${InlineSpinner} size="xs" /> 철회 요청 중…`
-                    : 'Fact 철회 (POST /memory/retractions)'}
+                    : 'Fact 철회'}
                 </button>
               <//>
               <${MemoryActionNotice} state=${retractFeedback} pending="메모리 철회 요청 중…" />
@@ -915,6 +931,22 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       </details>
 
       <!-- Memory Journal & Activity -->
+      <${KeeperReadNotice} label="메모리 저널" read=${journalRead} />
+      <details
+        class="ap-disclosure"
+        data-testid="keeper-memory-journal-disclosure"
+        open=${((journal && journal.undecodable_lines > 0) || Boolean(journalRead.error)) || undefined}
+      >
+        <summary class="ap-disclosure-trigger">
+          <span>
+            Memory Journal 및 활동 로그 (${journalRead.received ? journal?.returned ?? '—' : '—'})
+            ${journal && journal.undecodable_lines > 0 && html`
+              <span class="kp-pill" data-tone="warn">⚠ undecodable ${journal.undecodable_lines}</span>
+            `}
+          </span>
+          <span aria-hidden="true">▸</span>
+        </summary>
+        <div class="ap-disclosure-body">
       <section class="kp-card" aria-label="Memory Journal 및 활동 로그">
         <div class="kp-card-head">
           <h3>Memory Journal (${journalRead.received ? journal?.returned ?? '—' : '—'})</h3>
@@ -924,7 +956,6 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
             </span>
           `}
         </div>
-        <${KeeperReadNotice} label="메모리 저널" read=${journalRead} />
         ${journalRead.received && journal?.entries.length === 0 && html`<div class="kp-empty">메모리 저널 기록 없음</div>`}
         ${journal && journal.entries.length > 0 && html`
               ${journal.entries.length > 12 && html`
@@ -1001,6 +1032,8 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           </div>
         `}
       </section>
+        </div>
+      </details>
       `}
     </div>
   `

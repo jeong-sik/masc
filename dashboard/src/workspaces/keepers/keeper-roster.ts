@@ -4,7 +4,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  */
 
 import { html } from 'htm/preact'
-import { Fragment } from 'preact'
+import { Fragment, type ComponentChildren } from 'preact'
 import { lazy, Suspense } from 'preact/compat'
 import { isWaitingUnavailable } from './turn-context'
 import { KeeperTurnElapsed } from './turn-elapsed'
@@ -43,6 +43,7 @@ const LazyCreateKeeperModal = lazy(async () => ({
   default: (await import('./create-keeper-modal')).CreateKeeperModal,
 }))
 export interface KeeperRosterProps {
+  readonly scopeSlot?: ComponentChildren
   readonly roster: Observed<readonly KeeperRosterItem[]>
   readonly turnsObservation: KeeperTurnsObservation | null
   /** What each Keeper's turn has sent since the turns snapshot. A row lays it
@@ -130,6 +131,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
     <${Fragment}>
     <aside class="kp-roster" aria-label="Keeper 로스터" tabIndex="-1">
       <div class="kp-roster-head">
+        ${props.scopeSlot}
         <div class="kp-roster-top">
           <h2 class="kp-roster-title">
             <span class="kp-roster-title-text" title=${`Keepers (${items.length})`}>

@@ -478,36 +478,31 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const scopeSwitcher = signedInAccount !== null
     ? html`
-        <div class="kp-scope-bar" data-testid="keepers-scope-switcher">
-          <div class="kp-modes" role="tablist" aria-label="Keeper 소유 범위">
-            <button
-              type="button"
-              role="tab"
-              class="kp-mode-btn"
-              data-testid="keepers-scope-operator"
-              aria-selected=${scope === 'operator' ? 'true' : 'false'}
-              aria-pressed=${scope === 'operator' ? 'true' : 'false'}
-              onClick=${() => handleSelectScope('operator')}
-            >
-              Operator Fleet
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="kp-mode-btn"
-              data-testid="keepers-scope-personal"
-              aria-selected=${scope === 'personal' ? 'true' : 'false'}
-              aria-pressed=${scope === 'personal' ? 'true' : 'false'}
-              onClick=${() => handleSelectScope('personal')}
-            >
-              My Personal Keepers
-            </button>
-          </div>
-          <span class="kp-roster-sub">
-            ${scope === 'personal'
-              ? '내 계정이 소유한 개인 Keeper (/api/v1/auth/keepers)'
-              : '워크스페이스 공용 Operator Fleet'}
-          </span>
+        <div class="kp-modes kp-scope-modes" role="tablist" aria-label="Keeper 소유 범위" data-testid="keepers-scope-switcher">
+          <button
+            type="button"
+            role="tab"
+            class="kp-mode-btn"
+            data-testid="keepers-scope-operator"
+            title="워크스페이스 공용 Operator Fleet"
+            aria-selected=${scope === 'operator' ? 'true' : 'false'}
+            aria-pressed=${scope === 'operator' ? 'true' : 'false'}
+            onClick=${() => handleSelectScope('operator')}
+          >
+            Operator
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="kp-mode-btn"
+            data-testid="keepers-scope-personal"
+            title="내 계정이 소유한 개인 Keeper"
+            aria-selected=${scope === 'personal' ? 'true' : 'false'}
+            aria-pressed=${scope === 'personal' ? 'true' : 'false'}
+            onClick=${() => handleSelectScope('personal')}
+          >
+            Personal
+          </button>
         </div>
       `
     : null
@@ -515,10 +510,10 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   if (scope === 'personal' && signedInAccount !== null) {
     return html`
       <div class="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="personal">
-        ${scopeSwitcher}
         <${PersonalKeepersWorkspace}
           key=${`ma:${epoch}:${signedInAccount.accountId}`}
           workspaceRef=${workspaceRef}
+          scopeSlot=${scopeSwitcher}
           session=${signedInAccount}
           subroute=${props.subroute}
           entityId=${props.entityId}
@@ -533,7 +528,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   return html`
     <div ref=${workspaceRef} class="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
-      ${scopeSwitcher}
       <${KeeperGroupBar}
         keepers=${rosterItems}
         groupsRevision=${groupsRevision}
@@ -550,6 +544,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         style=${{ '--kp-roster-w': `${rosterWidth}px` } as Record<string, string>}
       >
         <${ObservedKeeperRoster}
+          scopeSlot=${scopeSwitcher}
           turnPreviews=${fleetTurnPreviews}
           roster=${filteredRoster}
           turnsObservation=${turnsObservation}

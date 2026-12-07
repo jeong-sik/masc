@@ -8,6 +8,7 @@
  */
 
 import type { WorkspaceInspectPayload } from '../types'
+import { parseTaskStatus } from '../work/types'
 import { html } from 'htm/preact'
 import { Fragment } from 'preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
@@ -108,6 +109,18 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
   const sampled = scope != null && scope.shown < scope.total
   const limited = sampled || tasks?.retained != null
   const adminLocked = !canOperatorAdmin
+  const hasActiveTask = tasks?.tasks.some((t) => {
+    const status = parseTaskStatus(t.status)
+    return status !== 'Done' && status !== 'Cancelled'
+  }) ?? false
+  const [terminalOpen, setTerminalOpen] = useState<boolean | null>(null)
+  const initialTasksLatchedRef = useRef(false)
+  useEffect(() => {
+    if (!tasksRead.received || initialTasksLatchedRef.current) return
+    initialTasksLatchedRef.current = true
+    setTerminalOpen((cur) => (cur === null ? hasActiveTask : cur))
+  }, [tasksRead.received, hasActiveTask])
+  const isTerminalOpen = terminalOpen ?? false
 
   return html`
     <div class="kp-scroll-pane" data-keeper-tab="work-sandbox">
@@ -235,15 +248,30 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
       </div>
 
       ${canSandbox && html`
-        <${KeeperSandboxTerminal}
-          keeperName=${keeperName}
-          ownership=${ownership}
-          sandboxBackend=${sandbox && sandbox !== 'pending' ? sandbox.backend : null}
-        />
+        <details
+          class="ap-disclosure"
+          data-testid="keeper-sandbox-terminal-disclosure"
+          open=${isTerminalOpen}
+          onToggle=${(e: Event) => {
+            setTerminalOpen((e.currentTarget as HTMLDetailsElement).open)
+          }}
+        >
+          <summary class="ap-disclosure-trigger">
+            <span>샌드박스 터미널</span>
+            <span aria-hidden="true">${isTerminalOpen ? '▾' : '▸'}</span>
+          </summary>
+          <div class="ap-disclosure-body">
+            <${KeeperSandboxTerminal}
+              keeperName=${keeperName}
+              ownership=${ownership}
+              sandboxBackend=${sandbox && sandbox !== 'pending' ? sandbox.backend : null}
+            />
+          </div>
+        </details>
       `}
 
       ${canReadWork
-        ? html`<${KeeperLocalWork} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} />`
+        ? html`<${KeeperLocalWork} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} hasActiveTask=${hasActiveTask} tasksReceived=${tasksRead.received} />`
         : personOwned
           ? html`<p class="kp-card" data-testid="keeper-work-owner-only" role="status">개인 Keeper의 운영자 노트·도구 호출 통계·상세 내역은 소유자 전용입니다. (샌드박스 텔레메트리는 소유자 및 관리자 접근 가능)</p>`
           : !operatorOwned
@@ -253,8 +281,16 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
   `
 }
 
-function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | 'ownership' | 'onInspect'>) {
-  const { keeperName, ownership } = props
+function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | 'ownership' | 'onInspect'> & { readonly hasActiveTask: boolean; readonly tasksReceived: boolean }) {
+  const { keeperName, ownership, hasActiveTask, tasksReceived } = props
+  const [toolCallsOpen, setToolCallsOpen] = useState<boolean | null>(null)
+  const toolCallsLatchedRef = useRef(false)
+  useEffect(() => {
+    if (!tasksReceived || toolCallsLatchedRef.current) return
+    toolCallsLatchedRef.current = true
+    setToolCallsOpen((cur) => (cur === null ? hasActiveTask : cur))
+  }, [tasksReceived, hasActiveTask])
+  const isToolCallsOpen = toolCallsOpen ?? false
   const session = authSession.value
   const canEditNote = canAdminOperatorKeeper(ownership, session)
   const canReadToolCalls = canAccessKeeperPrivateContent(ownership, session)
@@ -306,17 +342,21 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
       <!-- Operator-Note Editor -->
       <section class="kp-card" aria-label="운영자 노트 편집기">
         <div class="kp-card-head">
-          <h3>Operator Note</h3>
+          <h3 title=${`${noteBytes} B`}>Operator Note</h3>
           <div class="kp-pill-row">
             ${noteRead.received && html`
-              <span class="kp-pill" data-tone=${note?.pending ? 'brass' : 'default'} role="status">
+              <span
+                class="kp-pill"
+                data-tone=${note?.pending ? 'brass' : 'default'}
+                role="status"
+                title=${note?.consumed_turn != null ? `턴 #${note.consumed_turn}에 반영됨 · ${noteBytes} B` : `${noteBytes} B`}
+              >
                 ${note?.pending ? '다음 턴 주입 대기'
-                  : note?.consumed_turn != null ? `Consumed @ turn #${note.consumed_turn}`
+                  : note?.consumed_turn != null ? '반영됨'
                   : note ? '저장된 노트' : '저장된 노트 없음'}
               </span>
             `}
             ${editedNote !== null && html`<span class="kp-pill" data-tone="warn">저장되지 않은 초안</span>`}
-            <span class="kp-pill">${noteBytes} B</span>
           </div>
         </div>
         <${KeeperReadNotice} label="저장된 운영자 노트" read=${noteRead} />
@@ -386,7 +426,24 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
               </div>
             </section>
           `
-        : html`<${KeeperLocalToolCalls} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} />`}
+        : html`
+            <details
+              class="ap-disclosure"
+              data-testid="keeper-tool-calls-disclosure"
+              open=${isToolCallsOpen}
+              onToggle=${(e: Event) => {
+                setToolCallsOpen((e.currentTarget as HTMLDetailsElement).open)
+              }}
+            >
+              <summary class="ap-disclosure-trigger">
+                <span>도구 호출 내역</span>
+                <span aria-hidden="true">${isToolCallsOpen ? '▾' : '▸'}</span>
+              </summary>
+              <div class="ap-disclosure-body">
+                <${KeeperLocalToolCalls} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} />
+              </div>
+            </details>
+          `}
     <//>
   `
 }

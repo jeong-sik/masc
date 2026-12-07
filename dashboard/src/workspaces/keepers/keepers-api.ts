@@ -1657,21 +1657,29 @@ export function runQueuedChatOperationNext(
   return apiMutate<unknown>('POST', '/api/v1/keepers/turn/run-next', payload)
 }
 
-function decodeTextOwner(raw: Record<string, unknown>): ChatJournalTextOwner {
-  const resp = isRecord(raw.response)
-    ? raw.response
-    : isRecord(raw.textResponse)
-      ? raw.textResponse
-      : null
-  if (resp) {
-    const cg = asNum(resp.content_generation)
-    const ss = asNum(resp.stream_scope)
-    if (cg !== null && ss !== null) {
-      return { kind: 'observed_response', contentGeneration: cg, streamScope: ss }
-    }
+function decodeResponseOwner(raw: unknown): ResponseOwner | null {
+  if (!isRecord(raw)) return null
+  const contentGeneration = asNum(raw.content_generation)
+  const streamScope = asNum(raw.stream_scope)
+  return contentGeneration !== null && Number.isSafeInteger(contentGeneration) && contentGeneration >= 0
+    && streamScope !== null && Number.isSafeInteger(streamScope) && streamScope >= 0
+    ? { contentGeneration, streamScope }
+    : null
+}
+
+// lib/masc_tui/protocol/wire_chat_journal.ml [decode_journal_text_owner]: the
+// row's response, or server text without one. A bare stream_scope is the
+// older journal format and an unreadable response is no owner: both refuse
+// the page rather than read model text as server text.
+function decodeJournalTextOwner(raw: Record<string, unknown>): ChatJournalTextOwner {
+  if ('stream_scope' in raw) {
+    throw new Error('Keeper chat journal text names a bare stream_scope, an older format')
   }
-  const bareScope = asNum(raw.stream_scope) ?? asNum(raw.textStreamScope)
-  return { kind: 'unobserved_scope', streamScope: bareScope }
+  const field = 'response' in raw ? raw.response : 'textResponse' in raw ? raw.textResponse : undefined
+  if (field === undefined) return { kind: 'server_text' }
+  const owner = decodeResponseOwner(field)
+  if (owner === null) throw new Error('Keeper chat journal text has an unreadable response')
+  return { kind: 'observed_response', ...owner }
 }
 
 export function decodeChatJournalPage(raw: unknown, operationId: string): ChatJournalPage {
@@ -1697,7 +1705,7 @@ export function decodeChatJournalPage(raw: unknown, operationId: string): ChatJo
       events.push({ kind: 'runtime_attempt_started' })
     } else if (type === 'TEXT_MESSAGE_CONTENT' || type === 'text_delta') {
       const text = typeof ev.delta === 'string' ? ev.delta : typeof ev.text === 'string' ? ev.text : ''
-      events.push({ kind: 'text_delta', text, owner: decodeTextOwner(ev) })
+      events.push({ kind: 'text_delta', text, owner: decodeJournalTextOwner(ev) })
     } else if (type === 'RUN_FINISHED' || type === 'run_finished') {
       events.push({ kind: 'run_finished' })
     } else if (type === 'RUN_ERROR' || type === 'error' || type === 'event_error') {
@@ -1726,13 +1734,11 @@ interface ResponseOwner {
 interface CutReplyOwnership {
   readonly admitted: ResponseOwner | null
   readonly closed: ResponseOwner | null
-  readonly unobservedScope: number | null
 }
 
 const FRESH_OWNERSHIP: CutReplyOwnership = {
   admitted: null,
   closed: null,
-  unobservedScope: null,
 }
 
 function ownerOrder(a: ResponseOwner, b: ResponseOwner): number {
@@ -1746,31 +1752,19 @@ function admitOwner(
   ownership: CutReplyOwnership,
   owner: ChatJournalTextOwner,
 ): { readonly accept: true; readonly ownership: CutReplyOwnership } | { readonly accept: false } {
-  if (owner.kind === 'unobserved_scope') {
-    if (owner.streamScope != null) {
-      return { accept: true, ownership: { ...ownership, unobservedScope: owner.streamScope } }
-    }
-    return { accept: true, ownership }
-  }
+  if (owner.kind === 'server_text') return { accept: true, ownership }
   const candidate: ResponseOwner = {
-    contentGeneration: owner.contentGeneration ?? 0,
-    streamScope: owner.streamScope ?? 0,
+    contentGeneration: owner.contentGeneration,
+    streamScope: owner.streamScope,
   }
   const closedOut = ownership.closed !== null && ownerOrder(candidate, ownership.closed) <= 0
-  const precedesCurrent = ownership.admitted !== null && (
-    ownerOrder(candidate, ownership.admitted) < 0
-    || (
-      candidate.contentGeneration === ownership.admitted.contentGeneration
-      && ownership.unobservedScope !== null
-      && candidate.streamScope < ownership.unobservedScope
-    )
-  )
+  const precedesCurrent = ownership.admitted !== null && ownerOrder(candidate, ownership.admitted) < 0
   if (closedOut || precedesCurrent) {
     return { accept: false }
   }
   return {
     accept: true,
-    ownership: { ...ownership, admitted: candidate, unobservedScope: null },
+    ownership: { ...ownership, admitted: candidate },
   }
 }
 
@@ -1781,13 +1775,13 @@ function retireAttempt(ownership: CutReplyOwnership): CutReplyOwnership {
       closed = ownership.admitted
     }
   }
-  return { admitted: null, closed, unobservedScope: null }
+  return { admitted: null, closed }
 }
 
 /**
  * Reconstructs the winning reply text from `/keepers/:k/chat/events` journal events.
  * Exact port of `lib/masc_tui/store/cut_reply.ml:7-102` monotonic response ownership:
- * - tracks `{ admitted, closed, unobservedScope }`
+ * - tracks `{ admitted, closed }`
  * - retires attempts monotonically on `runtime_attempt_started`
  * - drops late/superseded `observed_response` frames without wiping newer text
  * - folds all turns; a journal turn end does not settle the operation.
@@ -2386,15 +2380,15 @@ export function createChatStreamFrameDispatcher(params: {
   const completedMedia = new Map<string, RetainedChatImage>()
   const emittedAttachments = new Set<string>()
 
-  const admitMediaOwner = (owner: ChatJournalTextOwner) => {
-    if (owner.kind === 'observed_response'
-      && (!Number.isSafeInteger(owner.contentGeneration) || (owner.contentGeneration ?? -1) < 0
-        || !Number.isSafeInteger(owner.streamScope) || (owner.streamScope ?? -1) < 0)) return false
+  const admitTextOwner = (owner: ChatJournalTextOwner) => {
     const admitted = admitOwner(mediaOwnership, owner)
     if (!admitted.accept) return false
     mediaOwnership = admitted.ownership
     return true
   }
+  // Frames that name a response; one whose response does not read is dropped.
+  const admitResponse = (owner: ResponseOwner | null) =>
+    owner !== null && admitTextOwner({ kind: 'observed_response', ...owner })
 
   const dispatch = (frame: Record<string, unknown>): { readonly terminal: boolean } => {
     if (terminal) return { terminal: true }
@@ -2419,13 +2413,17 @@ export function createChatStreamFrameDispatcher(params: {
         interruptProblem: acceptance.interactive ? interruptProblemOf(acceptance.interactive) : null,
       })
     } else if (type === 'TEXT_MESSAGE_CONTENT' && typeof parsed.delta === 'string') {
-      if (!admitMediaOwner(decodeTextOwner(parsed))) return { terminal }
+      // A delta without textResponse is the server's own text.
+      const admitted = parsed.textResponse === undefined
+        ? admitTextOwner({ kind: 'server_text' })
+        : admitResponse(decodeResponseOwner(parsed.textResponse))
+      if (!admitted) return { terminal }
       params.callbacks.onTextDelta?.(parsed.delta)
     } else if (type === 'REASONING_MESSAGE_CONTENT' && typeof parsed.delta === 'string') {
       // The reasoning's response and thinking block ride in metadata.masc;
       // the other REASONING_* frames only open and close it.
       const thought = { index: parsed.thinkingBlockIndex, response: parsed.reasoningResponse }
-      if (!admitMediaOwner(decodeTextOwner(thought))) return { terminal }
+      if (!admitResponse(decodeResponseOwner(thought.response))) return { terminal }
       params.callbacks.onThinkingDelta?.(parsed.delta, extractThinkingBlockKey(thought))
     } else if (type === 'TOOL_CALL_START') {
       params.callbacks.onToolStart?.(
@@ -2476,14 +2474,14 @@ export function createChatStreamFrameDispatcher(params: {
         // not the run: a continuation turn can follow. The run's end is the
         // RUN_FINISHED or RUN_ERROR above, so they draw nothing here.
       } else if (name === 'masc.KEEPER_STREAM_MESSAGE_START' && val) {
-        admitMediaOwner(decodeTextOwner({ ...val, response: val }))
+        admitResponse(decodeResponseOwner(val))
       } else if (name === 'masc.KEEPER_MODEL_CONTENT_ACTIVITY' && val) {
         const ch = asStr(val.channel)
         if (ch === 'thinking' || ch === 'text') {
           params.callbacks.onModelActivity?.(ch)
         }
       } else if (name === 'masc.KEEPER_THINKING_SNAPSHOT' && val && typeof val.snapshot === 'string') {
-        if (!admitMediaOwner(decodeTextOwner(val))) return { terminal }
+        if (!admitResponse(decodeResponseOwner(val.response))) return { terminal }
         params.callbacks.onThinkingSnapshot?.(val.snapshot, extractThinkingBlockKey(val))
       } else if (name === 'masc.KEEPER_TOOL_CALL_ARGS_REPLACED' && val && typeof val.snapshot === 'string') {
         // The value names the call as TOOL_CALL_ARGS's metadata.masc does; the
@@ -2561,7 +2559,7 @@ export function createChatStreamFrameDispatcher(params: {
         const attachment = decodeAttachmentRef(val)
         if (attachment) {
           const hasResponseOwner = isRecord(val.response)
-          const ownerAdmitted = !hasResponseOwner || admitMediaOwner(decodeTextOwner(val))
+          const ownerAdmitted = !hasResponseOwner || admitResponse(decodeResponseOwner(val.response))
           if (ownerAdmitted) {
             const roleRaw = asStr(val.role)
             const role: 'user' | 'assistant' | 'tool' | undefined =
@@ -2582,9 +2580,9 @@ export function createChatStreamFrameDispatcher(params: {
         && isWorkspaceMediaPath(val.media_ref) && isWorkspaceRasterMime(val.media_type)
         && val.source_type === 'base64') {
         const index = asNum(val.index)
-        const owner = decodeTextOwner(val)
+        const owner = decodeResponseOwner(val.response)
         if (index !== null && Number.isSafeInteger(index) && index >= 0
-          && owner.kind === 'observed_response' && admitMediaOwner(owner)) {
+          && owner !== null && admitResponse(owner)) {
           const key = `${owner.contentGeneration}:${owner.streamScope}:${index}`
           if (!completedMedia.has(key)) {
             completedMedia.set(key, { path: val.media_ref, workspaceEpoch: params.startEpoch })

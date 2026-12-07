@@ -30,13 +30,6 @@ let server delta =
        {|{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"messageId":"m","delta":%S,"metadata":{"masc":{%s}}}|}
        delta masc)
 
-(* A delta that names only its provider scope: the older format. *)
-let scope_only delta ~scope =
-  decoded
-    (Printf.sprintf
-       {|{"type":"TEXT_MESSAGE_CONTENT","timestamp":1,"messageId":"m","delta":%S,"metadata":{"masc":{%s,"textStreamScope":%d}}}|}
-       delta masc scope)
-
 let custom ?(value = "{}") name =
   decoded
     (Printf.sprintf
@@ -132,19 +125,14 @@ let earlier_response_dropped () =
   in
   Alcotest.(check string) "late bytes of an earlier response go" "ab" (Live_reply.text live)
 
-(* Server text is kept and leaves the admitted response in place. A bare
-   textStreamScope is the older format: its bytes are not server text, so
-   the frame is unreadable and its bytes go. *)
-let server_text_and_bare_scope () =
+(* Server text is kept and leaves the admitted response in place. *)
+let server_text_keeps_the_admitted_response () =
   let live =
     apply_all
       [ text "a" ~generation:1 ~scope:1; server "b"; text "late" ~generation:1 ~scope:0 ]
   in
   Alcotest.(check string) "server text is kept; an earlier response still goes" "ab"
-    (Live_reply.text live);
-  let live = Live_reply.apply live (scope_only "c" ~scope:3) in
-  Alcotest.(check string) "a bare scope adds no bytes" "ab" (Live_reply.text live);
-  Alcotest.(check int) "a bare scope is unreadable" 1 (List.length (Live_reply.unreadable live))
+    (Live_reply.text live)
 
 let new_attempt () =
   let live =
@@ -241,7 +229,7 @@ let () =
       ( "rules",
         [
           Alcotest.test_case "earlier response" `Quick earlier_response_dropped;
-          Alcotest.test_case "server text and bare scope" `Quick server_text_and_bare_scope;
+          Alcotest.test_case "server text" `Quick server_text_keeps_the_admitted_response;
           Alcotest.test_case "new attempt" `Quick new_attempt;
           Alcotest.test_case "tools by occurrence" `Quick tools_by_occurrence;
           Alcotest.test_case "second start" `Quick second_start_moves_to_end;

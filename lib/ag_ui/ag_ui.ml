@@ -158,7 +158,7 @@ let text_message_content ?(timestamp = Time_compat.now ()) ~thread_id ?run_id ~m
       Some { Wire.content_generation = response_generation; stream_scope = response_scope }
   in
   let metadata : Wire.text_content_metadata =
-    { masc = { thread_id; run_id; text_stream_scope = None; text_response = response } }
+    { masc = { thread_id; run_id; text_response = response } }
   in
   Text_message_content { timestamp; message_id; delta; metadata }
 

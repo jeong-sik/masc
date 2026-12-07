@@ -596,7 +596,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       }
       if (url.includes('/api/v1/keepers/chat/stream')) {
         const frames = [
-          { type: 'CUSTOM', name: 'masc.KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'Inspecting live status' } },
+          { type: 'CUSTOM', name: 'masc.KEEPER_THINKING_SNAPSHOT', value: { index: 0, snapshot: 'Inspecting live status', response: { content_generation: 0, stream_scope: 0 } } },
           { type: 'TOOL_CALL_START', toolCallName: 'Execute', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
           { type: 'TOOL_CALL_ARGS', delta: '{"command":"git status"}', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },
           { type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } },

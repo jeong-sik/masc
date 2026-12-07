@@ -100,29 +100,29 @@ let decode_response_owner ~owner_field json =
   let* stream_scope = required_nonnegative_int_field json "stream_scope" in
   Ok { content_generation; stream_scope }
 
-(* Keeper_chat_events.text_response_of_fields: an observed response, or
-   server text when there is none. A bare scope is the older format and
-   rejects; so does a response named twice. *)
-let decode_text_owner_fields ~owner_field ~scope_field fields =
-  let named key =
-    List.filter_map
-      (fun (name, value) -> if String.equal name key then Some value else None)
-      fields
-  in
-  match named owner_field, named scope_field with
-  | [], [] -> Ok Server_text
-  | [ owner ], [] ->
+let named key fields =
+  List.filter_map
+    (fun (name, value) -> if String.equal name key then Some value else None)
+    fields
+
+(* An observed response, or server text when there is none. A response named
+   twice rejects. *)
+let decode_text_owner_fields ~owner_field fields =
+  match named owner_field fields with
+  | [] -> Ok Server_text
+  | [ owner ] ->
       Result.map
         (fun owner -> Observed_response owner)
         (decode_response_owner ~owner_field owner)
-  | _ :: _ :: _, [] ->
+  | _ :: _ :: _ ->
       Error (Printf.sprintf "duplicate text ownership field %s" owner_field)
-  | ([] | _ :: _), _ :: _ ->
-      Error (Printf.sprintf "text with a bare %s is an older format" scope_field)
 
-let decode_text_owner fields =
-  decode_text_owner_fields ~owner_field:"response" ~scope_field:"stream_scope"
-    fields
+(* Keeper_chat_events.text_response_of_fields: a journal row that names a
+   bare stream_scope is the older format. *)
+let decode_journal_text_owner fields =
+  match named "stream_scope" fields with
+  | [] -> decode_text_owner_fields ~owner_field:"response" fields
+  | _ :: _ -> Error "text with a bare stream_scope is an older format"
 
 let first_nonblank body keys =
   List.find_map
@@ -140,7 +140,7 @@ let decode_event ~fields body =
   | "agent_core_runtime_attempt_started" -> Ok Runtime_attempt_started
   | "text_delta" ->
       let* text = required_string_field body "delta" in
-      let* owner = decode_text_owner fields in
+      let* owner = decode_journal_text_owner fields in
       Ok (Text_delta { text; owner })
   | "attachment_emitted" -> (
       let target =

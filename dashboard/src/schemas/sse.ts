@@ -81,7 +81,7 @@ const KEEPER_CHAT_MASC_REASONING_FIELDS = [
 ] as const
 const KEEPER_CHAT_MASC_FIELDS_BY_TYPE = new Map<string, ReadonlySet<string>>([
   ['TEXT_MESSAGE_START', new Set(KEEPER_CHAT_MASC_FRAME_FIELDS)],
-  ['TEXT_MESSAGE_CONTENT', new Set([...KEEPER_CHAT_MASC_FRAME_FIELDS, 'textStreamScope', 'textResponse'])],
+  ['TEXT_MESSAGE_CONTENT', new Set([...KEEPER_CHAT_MASC_FRAME_FIELDS, 'textResponse'])],
   ['TEXT_MESSAGE_END', new Set(KEEPER_CHAT_MASC_FRAME_FIELDS)],
   ['REASONING_START', new Set(KEEPER_CHAT_MASC_REASONING_FIELDS)],
   ['REASONING_MESSAGE_START', new Set(KEEPER_CHAT_MASC_REASONING_FIELDS)],
@@ -482,8 +482,6 @@ function validateKeeperCustomPayload(
       : fail('ag_ui_event.value', `Expected null ${name} payload`)
   }
 
-  if (name === 'masc.KEEPER_STREAM_MESSAGE_STOP' && payload === null) return ok(true)
-
   if (name === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED' && payload === null) {
     return ok(true)
   }
@@ -517,7 +515,7 @@ function validateKeeperCustomPayload(
   // events reached main that way and the stream failed with a message about
   // a payload field rather than about the missing contract.
   //
-  // The four answered above are listed with the fields they carry, so the
+  // The three answered above are listed with the fields they carry, so the
   // record stays a statement about the wire rather than about this function.
   const allowedFields: Record<KeeperChatCustomEventName, readonly string[]> = {
     'masc.KEEPER_CONNECTED': [],
@@ -626,10 +624,8 @@ function validateKeeperCustomPayload(
       return observation.success ? validateNativeToolProgress(value.progress) : observation
     }
     case 'masc.KEEPER_STREAM_MESSAGE_START': {
-      if (value.content_generation !== undefined) {
-        const generation = requiredInteger(value, 'content_generation')
-        if (!generation.success) return generation
-      }
+      const generation = requiredInteger(value, 'content_generation')
+      if (!generation.success) return generation
       const scope = requiredInteger(value, 'stream_scope')
       if (!scope.success) return scope
       const provider = requiredString(value, 'provider_message_id', true)
@@ -639,10 +635,8 @@ function validateKeeperCustomPayload(
       return value.usage === undefined ? ok(true) : validateUsage(value.usage)
     }
     case 'masc.KEEPER_STREAM_MESSAGE_DELTA': {
-      if (value.content_generation !== undefined) {
-        const generation = requiredInteger(value, 'content_generation', 0)
-        if (!generation.success) return generation
-      }
+      const generation = requiredInteger(value, 'content_generation', 0)
+      if (!generation.success) return generation
       const scope = requiredInteger(value, 'stream_scope')
       if (!scope.success) return scope
       const stopReason = optionalString(value, 'stop_reason')
@@ -738,11 +732,11 @@ function validateKeeperCustomPayload(
       const message = requiredString(value, 'message')
       return message.success ? requiredString(value, 'code') : message
     }
-    case 'masc.KEEPER_CONNECTED':
     case 'masc.KEEPER_STREAM_MESSAGE_STOP': {
       const generation = requiredInteger(value, 'content_generation', 0)
       return generation.success ? requiredInteger(value, 'stream_scope', 0) : generation
     }
+    case 'masc.KEEPER_CONNECTED':
     case 'masc.KEEPER_STREAM_PING':
       // Answered above, before the field map: these carry a null payload.
       // Listed so the switch stays total. The nested-shape event is narrowed
@@ -1017,20 +1011,12 @@ function validateKeeperChatAgUiEvent(value: Record<string, unknown>): SafeParseR
         return fail('ag_ui_event.messageId', 'Expected non-empty AG-UI messageId')
       }
       if ('textResponse' in owner) {
-        if ('textStreamScope' in owner) return fail(`${ownerPath}.textResponse`, 'Conflicting text ownership fields')
         const response = exactCustomObject(owner.textResponse, 'textResponse', ['content_generation', 'stream_scope'], `${ownerPath}.textResponse`)
         if (!response.success) return response
         const generation = requiredInteger(response.data, 'content_generation', 0)
         if (!generation.success) return generation
         const scope = requiredInteger(response.data, 'stream_scope', 0)
         if (!scope.success) return scope
-      }
-      if ('textStreamScope' in owner && (
-        typeof owner.textStreamScope !== 'number'
-        || !Number.isSafeInteger(owner.textStreamScope)
-        || owner.textStreamScope < 0
-      )) {
-        return fail(`${ownerPath}.textStreamScope`, 'Expected textStreamScope non-negative integer')
       }
       return typeof value.delta === 'string'
         ? ok(true)

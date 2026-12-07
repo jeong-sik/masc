@@ -82,7 +82,6 @@ data class FrameMetadata(
 data class MascTextContent(
     @SerialName("threadId") val threadId: String,
     @SerialName("runId") val runId: String? = null,
-    @SerialName("textStreamScope") val textStreamScope: Long? = null,
     @SerialName("textResponse") val textResponse: ResponseIdentity? = null,
 )
 

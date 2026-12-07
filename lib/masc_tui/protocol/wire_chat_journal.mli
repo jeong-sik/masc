@@ -37,16 +37,19 @@ type text_owner =
 
 val decode_text_owner_fields :
   owner_field:string ->
-  scope_field:string ->
   (string * Yojson.Safe.t) list ->
   (text_owner, string) result
-(** Decode text ownership metadata from a JSON object's field list, naming the
-    observed-response object key ([owner_field], e.g. ["response"] or
-    ["textResponse"]) and the bare-scope key of the older format
-    ([scope_field], e.g. ["stream_scope"] or ["textStreamScope"]). No
-    [owner_field] is server text. A [scope_field] rejects, so model text of
-    the older format is not read as server text; so do duplicate fields and
-    invalid values. *)
+(** Decode text ownership from a JSON object's field list, naming the
+    observed-response object key ([owner_field], e.g. ["textResponse"]). No
+    [owner_field] is server text. A field named twice or an invalid value
+    rejects. *)
+
+val decode_journal_text_owner :
+  (string * Yojson.Safe.t) list -> (text_owner, string) result
+(** A journal row's text ownership: its ["response"], or server text without
+    one. A bare ["stream_scope"] is the older journal format and rejects, so
+    model text of that format is not read as server text
+    (Keeper_chat_events.text_response_of_fields). *)
 
 type event =
   | Run_started

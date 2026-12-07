@@ -429,6 +429,11 @@ type t = {
   endpoint : Http_client.endpoint Atomic.t;
   mutable planning_task_cache :
     (Epoch.t * planning_task_page Http_client.revalidation_slot) option;
+  mutable planning_graphql_cache :
+    (Epoch.t
+    * (Wire_work.planning_snapshot * Wire_work.task_backlog_counts)
+      Http_client.revalidation_slot)
+    option;
   (** The endpoint mutex detaches this slot on an identity or workspace change.
       A read already in flight can finish only into the slot it captured. *)
   stream_epoch : Epoch.t Atomic.t;
@@ -754,6 +759,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     identity_health_epoch = Epoch.initial;
     endpoint;
     planning_task_cache = None;
+    planning_graphql_cache = None;
     stream_epoch;
     owned_server;
     active_memory_diagram_cancel;
@@ -790,7 +796,9 @@ let account_endpoint t =
 
 let publish_endpoints_locked t ep =
   let endpoint = with_account_credential_locked t ep in
-  if endpoint <> current_endpoint t then t.planning_task_cache <- None;
+  if endpoint <> current_endpoint t then (
+    t.planning_task_cache <- None;
+    t.planning_graphql_cache <- None);
   Atomic.set t.endpoint endpoint;
   Sse_hub.update_endpoint t.sse_hub endpoint
 
@@ -938,6 +946,50 @@ let fetch_startup_probe ~timeout_sec t ep ~path ~decode =
 let fetch_and_decode_get ~timeout_sec t ~path ~decode =
   fetch_and_decode_get_with_endpoint ~timeout_sec t (Atomic.get t.endpoint)
     ~path ~decode
+
+let fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path =
+  let ep, slot =
+    Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+        let slot =
+          match t.planning_graphql_cache with
+          | Some (owner, slot) when Epoch.equal epoch owner -> slot
+          | Some _ | None ->
+              let slot = Http_client.revalidation_slot () in
+              if Epoch.compare epoch (Atomic.get t.stream_epoch) >= 0 then
+                t.planning_graphql_cache <- Some (epoch, slot);
+              slot
+        in
+        (current_endpoint t, slot))
+  in
+  let publish (snap : Wire_work.planning_snapshot)
+      (counts : Wire_work.task_backlog_counts) =
+    Ui_bus.publish_snapshot t.bus
+      ~key:(Key_get (epoch, path ^ "#backlog"))
+      (Msg.Http_reply { epoch; reply = Msg.Reply_planning_backlog counts });
+    Ui_bus.publish_stream_receipt t.bus
+      (Msg.Http_reply { epoch; reply = Msg.Reply_planning_goals snap.goals })
+  in
+  match
+    Http_client.get_revalidated ~io:t.io ~clock:t.clock ~timeout_sec ~slot ep
+      ~path
+  with
+  | Error err -> Error (msg_error_of_http err)
+  | Ok (Unchanged (snap, counts)) ->
+      publish snap counts;
+      Ok snap
+  | Ok (Body (body, remember)) ->
+      let decoded =
+        decode_raw_json t body
+          ~decode:(Wire_work.decode_planning_graphql ~observed_at)
+      in
+      (match decoded with
+      | Ok ((snap, counts) as pair) ->
+          remember (Some pair);
+          publish snap counts;
+          Ok snap
+      | Error _ as err ->
+          remember None;
+          err)
 
 let fetch_planning_tasks ~timeout_sec t ~epoch =
   let ep, slot = Stdlib.Mutex.protect t.endpoint_mu (fun () ->
@@ -1640,31 +1692,8 @@ let rec execute_get t ~epoch req =
             let planning_res =
               fetch_planning_with_tasks ~observed_at
                 ~fetch_planning:(fun () ->
-                  let result = fetch_and_decode_get t ~path ~decode:(fun json ->
-                      match
-                        Wire_work.decode_planning_snapshot ~observed_at json
-                      with
-                      | Error _ as err -> err
-                      | Ok snap ->
-                          (match Wire_work.decode_planning_backlog_counts json with
-                          | Ok (Some counts) ->
-                              Ui_bus.publish_snapshot t.bus
-                                ~key:(Key_get (epoch, path ^ "#backlog"))
-                                (Msg.Http_reply
-                                   {
-                                     epoch;
-                                     reply = Msg.Reply_planning_backlog counts;
-                                   })
-                          | Ok None | Error _ -> ());
-                          Ok snap)
-                  in
-                  (match result with
-                  | Ok (snap : Wire_work.planning_snapshot) ->
-                      Ui_bus.publish_stream_receipt t.bus
-                        (Msg.Http_reply
-                           { epoch; reply = Msg.Reply_planning_goals snap.goals })
-                  | Error _ -> ());
-                  result)
+                  fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch
+                    ~path)
                 ~fetch_tasks:(fun () -> fetch_planning_tasks ~timeout_sec t ~epoch)
             in
             let reply = Msg.Reply_planning planning_res in
@@ -5538,7 +5567,9 @@ let rec execute t = function
       (* Start a new subscription owner even for identical stream specs when
          the epoch changes, and discard the previous epoch's editor handoff. *)
       if not (Epoch.equal (Atomic.get t.stream_epoch) epoch) then begin
-        Stdlib.Mutex.protect t.endpoint_mu (fun () -> t.planning_task_cache <- None);
+        Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+            t.planning_task_cache <- None;
+            t.planning_graphql_cache <- None);
         ignore (Atomic.fetch_and_add t.wiki_editor_gen 1 : int);
         ignore (Atomic.exchange t.pending_editor None : pending_editor option);
         ignore

@@ -3,4 +3,16 @@
 (library
  (name masc_tui_protocol)
  (wrapped true)
- (libraries masc.shared_types masc.keeper_portrait masc.mcp_transport_protocol masc_tui_core masc_tui_term masc.agent_core.digest masc.keeper_chat_delivery_identity masc.keeper_chat_operations masc.json_field masc.masc_types masc.masc_schedule_contract masc.media_format masc.sse_event masc.sse_wire yojson))
+ (libraries masc.shared_types masc.keeper_portrait masc.mcp_transport_protocol masc_tui_core masc_tui_term masc.agent_core.digest masc.keeper_chat_delivery_identity masc.keeper_chat_operations masc.json_field masc.masc_types masc.masc_schedule_contract masc.media_format masc.sse_event masc.sse_wire yojson atdgen-runtime))
+
+(rule
+ (targets planning_graphql_t.ml planning_graphql_t.mli)
+ (deps planning_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets planning_graphql_j.ml planning_graphql_j.mli)
+ (deps planning_graphql.atd)
+ (action
+  (run atdgen -j %{deps})))

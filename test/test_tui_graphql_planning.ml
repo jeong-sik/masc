@@ -1,0 +1,308 @@
+(** Stage 4 TUI GraphQL planning contract tests (RFC #57418 §3.4 & §5).
+
+    Exercises the exact query generated from
+    [lib/masc_tui/protocol/planning_graphql.atd] against live
+    [Masc.Graphql_api.handle_query] and decodes the server's JSON response
+    through [Masc_tui_protocol.Wire_work.decode_planning_graphql]. *)
+
+module Graphql_api = Masc.Graphql_api
+module Workspace = Masc.Workspace
+module Wire_work = Masc_tui_protocol.Wire_work
+module Planning_query = Masc_tui_protocol.Planning_graphql_query
+module Normalize = Masc_tui_protocol.Planning_graphql_normalize
+module Clock = Masc_tui_core.Clock
+module Observed = Masc_tui_core.Observed
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_tui_graphql_planning_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o755;
+  dir
+
+let cleanup_dir dir =
+  let rec rm path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then (
+        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
+        Unix.rmdir path)
+      else Unix.unlink path
+  in
+  try rm dir with _ -> ()
+
+let with_workspace f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () ->
+      Graphql_api.invalidate_planning_cache ~base_path ();
+      cleanup_dir base_path)
+    (fun () ->
+      let config = Workspace_utils.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      f ~base_path ~config)
+
+let ok_or_fail label = function
+  | Ok v -> v
+  | Error msg -> Alcotest.failf "%s: %s" label msg
+
+let contains_substring ~needle haystack =
+  let nlen = String.length needle in
+  let hlen = String.length haystack in
+  if nlen = 0 then true
+  else
+    let rec loop i =
+      if i + nlen > hlen then false
+      else if String.equal (String.sub haystack i nlen) needle then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let read_first_existing candidates =
+  match List.find_opt Sys.file_exists candidates with
+  | Some path -> In_channel.with_open_bin path In_channel.input_all
+  | None ->
+      Alcotest.failf "file not found in candidates: %s"
+        (String.concat ", " candidates)
+
+(* 1. Generated GET path fits comfortably inside the 7,500-char GET ETag budget
+      and every <json name="..."> declared in planning_graphql.atd appears in
+      the generated query. *)
+let test_generated_query_covers_atd_and_fits_get_budget () =
+  Alcotest.(check bool)
+    "planning_path uses GET /graphql?query=" true
+    (String.starts_with ~prefix:"/graphql?query=" Wire_work.planning_path);
+  Alcotest.(check bool)
+    "planning_path well under 7500-char GET limit" true
+    (String.length Wire_work.planning_path < 7500);
+  let atd =
+    read_first_existing
+      [ "../lib/masc_tui/protocol/planning_graphql.atd"
+      ; "lib/masc_tui/protocol/planning_graphql.atd"
+      ]
+  in
+  let required_wire_tokens =
+    [ "planning"
+    ; "__typename"
+    ; "PlanningSnapshot"
+    ; "GoalStoreUnavailable"
+    ; "goalId"
+    ; "criterionRevision"
+    ; "title"
+    ; "measure"
+    ; "GoalCountMeasure"
+    ; "GoalQuantityMeasure"
+    ; "GoalDoneWhenMeasure"
+    ; "procedure"
+    ; "dueDate"
+    ; "priority"
+    ; "phase"
+    ; "kind"
+    ; "resumePhase"
+    ; "lastReviewNote"
+    ; "lastReviewAt"
+    ; "createdAt"
+    ; "updatedAt"
+    ; "criterionReview"
+    ; "state"
+    ; "reason"
+    ; "detail"
+    ; "taskBacklog"
+    ; "todo"
+    ; "claimed"
+    ; "inProgress"
+    ; "awaitingVerification"
+    ; "done"
+    ; "cancelled"
+    ; "field"
+    ; "file"
+    ; "mirror"
+    ; "status"
+    ; "goalCount"
+    ; "resetStep"
+    ]
+  in
+  List.iter
+    (fun token ->
+      Alcotest.(check bool)
+        ("ATD mentions " ^ token) true
+        (contains_substring ~needle:token atd);
+      Alcotest.(check bool)
+        ("generated query selects " ^ token) true
+        (contains_substring ~needle:token Planning_query.query);
+      Alcotest.(check bool)
+        ("compact query selects " ^ token) true
+        (contains_substring ~needle:token Planning_query.compact_query))
+    required_wire_tokens;
+  (* TUI omits the heavy verification ledger field on planning polls. *)
+  Alcotest.(check bool)
+    "TUI planning query omits verification" false
+    (contains_substring ~needle:"verification {" Planning_query.query)
+
+(* 2. Execute both formatted and compacted generated queries against the live
+      OCaml Graphql_api server with all 3 measure union variants, a suspended
+      Paused goal carrying Resume_verifying, and a task in the backlog, then
+      decode the real server JSON through Wire_work.decode_planning_graphql. *)
+let test_live_graphql_snapshot_roundtrip () =
+  with_workspace @@ fun ~base_path ~config ->
+  let count_measure =
+    Goal_measure.count
+      ~noun:(ok_or_fail "noun" (Goal_measure.make_label "stacks"))
+      ~total:(ok_or_fail "total" (Goal_measure.make_count 3))
+  in
+  let quantity_measure =
+    Goal_measure.quantity
+      ~unit:(ok_or_fail "unit" (Goal_measure.make_label "ms"))
+      ~direction:Goal_measure.At_most
+      ~target:(ok_or_fail "target" (Goal_measure.make_finite 50.0))
+  in
+  let done_when_measure =
+    Goal_measure.done_when
+      ~condition:
+        (ok_or_fail "condition" (Goal_measure.make_label "All 4 tests pass"))
+  in
+  let upsert ~id ~title ~measure ~procedure ~priority =
+    match
+      Goal_store.upsert_goal_with_events config ~actor:"tester" ~id ~title
+        ~measure ~procedure ~priority ()
+    with
+    | Ok (goal, _, _) -> goal
+    | Error err -> Alcotest.fail (Goal_store.write_error_to_string err)
+  in
+  let g1 =
+    upsert ~id:"goal-count" ~title:"Count Goal" ~measure:count_measure
+      ~procedure:"Merge 3 stacks" ~priority:1
+  in
+  let g2 =
+    upsert ~id:"goal-qty" ~title:"Quantity Goal" ~measure:quantity_measure
+      ~procedure:"Check p95" ~priority:2
+  in
+  let g3 =
+    upsert ~id:"goal-done" ~title:"DoneWhen Goal" ~measure:done_when_measure
+      ~procedure:"Run suite" ~priority:3
+  in
+  let paused_g2 =
+    { g2 with phase = Goal_phase.Paused Goal_phase.Resume_verifying }
+  in
+  Goal_store.write_state config
+    {
+      version = 4;
+      updated_at = g3.updated_at;
+      goals = [ g1; paused_g2; g3 ];
+      pending_events = [];
+      pending_notifications = [];
+    };
+  ignore
+    (Workspace.add_task config ~title:"TUI backlog task" ~priority:2
+       ~description:"stage 4 parity");
+  Graphql_api.invalidate_planning_cache ~base_path ();
+  let t0 = Clock.Mono.now () in
+  List.iter
+    (fun (label, query_text) ->
+      let resp =
+        Graphql_api.handle_query ~config ~allow_mutations:false
+          ~query:query_text ()
+      in
+      (match resp.status with
+      | `OK -> ()
+      | `Bad_request ->
+          Alcotest.failf "%s returned 400: %s" label resp.body);
+      let json = Yojson.Safe.from_string resp.body in
+      let snap, counts =
+        ok_or_fail label (Wire_work.decode_planning_graphql ~observed_at:t0 json)
+      in
+      Alcotest.(check int) (label ^ " 3 goals") 3 (List.length snap.goals);
+      Alcotest.(check int) (label ^ " tasks empty") 0 (List.length snap.tasks);
+      let by_id id =
+        match List.find_opt (fun (g : Wire_work.goal) -> g.id = id) snap.goals with
+        | Some g -> g
+        | None -> Alcotest.failf "%s missing goal %s" label id
+      in
+      let dg1 = by_id "goal-count" in
+      let dg2 = by_id "goal-qty" in
+      let dg3 = by_id "goal-done" in
+      Alcotest.(check string) (label ^ " count measure") "3 stacks" dg1.measure;
+      Alcotest.(check string) (label ^ " quantity measure") "<= 50 ms" dg2.measure;
+      Alcotest.(check string)
+        (label ^ " done_when measure") "All 4 tests pass" dg3.measure;
+      Alcotest.(check bool)
+        (label ^ " paused resume verifying") true
+        (dg2.phase = Wire_work.Paused Wire_work.Resume_verifying);
+      Alcotest.(check bool)
+        (label ^ " linked_task_count unreported before enrichment") true
+        (dg1.linked_task_count = Observed.Unreported);
+      Alcotest.(check int) (label ^ " backlog todo = 1") 1 counts.todo)
+    [ ("formatted query", Planning_query.query)
+    ; ("compact query", Planning_query.compact_query)
+    ]
+
+(* 3. Corrupted goals.json resolves to GoalStoreUnavailable union on the server
+      and decodes to an explicit diagnostic Error in the TUI. *)
+let test_live_graphql_unavailable_roundtrip () =
+  with_workspace @@ fun ~base_path ~config ->
+  let goals_file = Goal_store.goals_path config in
+  Out_channel.with_open_bin goals_file (fun oc -> output_string oc "{broken");
+  Graphql_api.invalidate_planning_cache ~base_path ();
+  let resp =
+    Graphql_api.handle_query ~config ~allow_mutations:false
+      ~query:Planning_query.compact_query ()
+  in
+  (match resp.status with
+  | `OK -> ()
+  | `Bad_request -> Alcotest.failf "expected 200 OK, got 400: %s" resp.body);
+  let json = Yojson.Safe.from_string resp.body in
+  match Wire_work.decode_planning_graphql ~observed_at:(Clock.Mono.now ()) json with
+  | Ok _ -> Alcotest.fail "expected GoalStoreUnavailable to fail closed"
+  | Error msg ->
+      Alcotest.(check bool)
+        "error names NOT_JSON" true
+        (contains_substring ~needle:"NOT_JSON" msg);
+      Alcotest.(check bool)
+        "error names goals.json path" true
+        (contains_substring ~needle:goals_file msg);
+      Alcotest.(check bool)
+        "error names RESET_GOAL_STORE" true
+        (contains_substring ~needle:"RESET_GOAL_STORE" msg)
+
+(* 4. Normalizer leaves non-union objects and plain enums intact and fails
+      closed on GraphQL errors envelopes. *)
+let test_normalizer_and_errors () =
+  let normalized =
+    Normalize.normalize_unions
+      (`Assoc
+        [ ("__typename", `String "GoalDoneWhenMeasure")
+        ; ("condition", `String "green")
+        ])
+  in
+  Alcotest.(check string)
+    "union normalized to 2-elem array"
+    {|["GoalDoneWhenMeasure",{"condition":"green"}]|}
+    (Yojson.Safe.to_string normalized);
+  let err_env =
+    `Assoc
+      [ ("data", `Null)
+      ; ("errors", `List [ `Assoc [ ("message", `String "CanReadState denied") ] ])
+      ]
+  in
+  match Normalize.extract_normalized_data err_env with
+  | Ok _ -> Alcotest.fail "expected errors envelope to fail closed"
+  | Error msg ->
+      Alcotest.(check string) "error message extracted" "CanReadState denied" msg
+
+let () =
+  Alcotest.run "tui_graphql_planning"
+    [ ( "stage4"
+      , [ Alcotest.test_case
+            "generated query covers ATD fields and fits GET budget" `Quick
+            test_generated_query_covers_atd_and_fits_get_budget
+        ; Alcotest.test_case
+            "live Graphql_api PlanningSnapshot decodes via atdgen" `Quick
+            test_live_graphql_snapshot_roundtrip
+        ; Alcotest.test_case
+            "live Graphql_api GoalStoreUnavailable decodes to explicit error"
+            `Quick test_live_graphql_unavailable_roundtrip
+        ; Alcotest.test_case
+            "union normalizer and GraphQL errors envelope" `Quick
+            test_normalizer_and_errors
+        ] )
+    ]

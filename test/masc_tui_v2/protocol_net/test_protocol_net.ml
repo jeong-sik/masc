@@ -622,30 +622,74 @@ let test_verification_outcome_and_evidence () =
     (verification_outcome (request (Some "superseded") [aggregate]) = Verification_superseded)
 
 let test_wire_work () =
-  let valid_goal =
+  let valid_goal_graphql =
     parse_json
       {|{
-        "id": "goal-1",
-        "title": "Ship MASC TUI v2",
-        "phase": "paused",
-        "resume_phase": "verifying",
-        "priority": 1,
-        "measure": "All 6 workspaces pass visual gate",
-        "procedure": "Run capture_tui.py",
-        "criterion_revision": "rev-3",
-        "criterion_review": { "status": "valid" },
-        "linked_task_count": 6
+        "data": {
+          "planning": {
+            "__typename": "PlanningSnapshot",
+            "goals": [
+              {
+                "goalId": "goal-1",
+                "criterionRevision": "rev-3",
+                "title": "Ship MASC TUI v2",
+                "measure": { "__typename": "GoalDoneWhenMeasure", "condition": "All 6 workspaces pass visual gate" },
+                "procedure": "Run capture_tui.py",
+                "dueDate": null,
+                "priority": 1,
+                "phase": { "kind": "PAUSED", "resumePhase": "VERIFYING" },
+                "lastReviewNote": null,
+                "lastReviewAt": null,
+                "createdAt": "2026-11-20T00:00:00Z",
+                "updatedAt": "2026-11-22T05:00:00Z",
+                "criterionReview": { "state": "VIABLE", "reason": null, "detail": null }
+              }
+            ],
+            "taskBacklog": { "todo": 0, "claimed": 0, "inProgress": 0, "awaitingVerification": 0, "done": 0, "cancelled": 0 }
+          }
+        }
       }|}
   in
-  let g = expect_ok "valid goal" (Wire_work.decode_goal ~observed_at:t0 valid_goal) in
+  let valid_snap, _ =
+    expect_ok "valid goal via GraphQL"
+      (Wire_work.decode_planning_graphql ~observed_at:t0 valid_goal_graphql)
+  in
+  let g = List.hd valid_snap.goals in
   Alcotest.(check bool) "paused resume verifying" true
     (g.phase = Wire_work.Paused Wire_work.Resume_verifying);
-  (* Legacy 'status' MUST be rejected *)
-  let legacy_goal =
+  (* Suspended PAUSED goal without resumePhase MUST be rejected *)
+  let bad_paused_graphql =
     parse_json
-      {|{ "id": "g-bad", "title": "Bad", "status": "active", "phase": "executing", "priority": 1, "measure": "m", "procedure": "p" }|}
+      {|{
+        "data": {
+          "planning": {
+            "__typename": "PlanningSnapshot",
+            "goals": [
+              {
+                "goalId": "g-bad",
+                "criterionRevision": "rev-1",
+                "title": "Bad",
+                "measure": { "__typename": "GoalDoneWhenMeasure", "condition": "m" },
+                "procedure": "p",
+                "dueDate": null,
+                "priority": 1,
+                "phase": { "kind": "PAUSED", "resumePhase": null },
+                "lastReviewNote": null,
+                "lastReviewAt": null,
+                "createdAt": "2026-11-20T00:00:00Z",
+                "updatedAt": "2026-11-22T05:00:00Z",
+                "criterionReview": { "state": "UNCHECKED", "reason": null, "detail": null }
+              }
+            ],
+            "taskBacklog": { "todo": 0, "claimed": 0, "inProgress": 0, "awaitingVerification": 0, "done": 0, "cancelled": 0 }
+          }
+        }
+      }|}
   in
-  ignore (expect_err "reject legacy status" (Wire_work.decode_goal ~observed_at:t0 legacy_goal) : string);
+  ignore
+    (expect_err "reject paused goal missing resumePhase"
+       (Wire_work.decode_planning_graphql ~observed_at:t0 bad_paused_graphql)
+      : string);
   (* POST /api/v1/goals/confirmation exact 7-key allowlist *)
   let confirm_json =
     Wire_work.encode_goal_confirmation
@@ -2341,81 +2385,86 @@ let test_live_round1_wire_payloads () =
   | Some (Wire_knowledge.Automation_post | Wire_knowledge.System_post) | None ->
       Alcotest.fail "expected post_kind=direct -> Human_post");
 
-  (* P1-2: Live /api/v1/dashboard/planning with criterion_review.state,
-     structured Goal_measure JSON, and task_backlog counts object *)
+  (* P1-2: Live GraphQL Query.planning with criterionReview.state,
+     GoalMeasure union variants, and taskBacklog counts object *)
   let live_planning_json =
     parse_json
       {|{
-        "generated_at": "2026-11-22T06:00:00Z",
-        "goals": [
-          {
-            "id": "g-count",
-            "criterion_revision": "rev-1",
-            "title": "Ship 3 stacks",
-            "measure": { "kind": "count", "noun": "stack", "total": 3 },
-            "procedure": "Merge all 3",
-            "due_date": null,
-            "priority": 1,
-            "phase": "executing",
-            "last_review_note": null,
-            "last_review_at": null,
-            "created_at": "2026-11-20T00:00:00Z",
-            "updated_at": "2026-11-22T05:00:00Z",
-            "criterion_review": {
-              "state": "viable",
-              "reason": "Count target is explicit"
-            }
-          },
-          {
-            "id": "g-qty",
-            "criterion_revision": "rev-2",
-            "title": "Cut latency",
-            "measure": { "kind": "quantity", "unit": "ms", "direction": "at_most", "target": 50.0 },
-            "procedure": "Benchmark p95",
-            "due_date": "2026-11-30",
-            "priority": 2,
-            "phase": "verifying",
-            "last_review_note": null,
-            "last_review_at": null,
-            "created_at": "2026-11-20T00:00:00Z",
-            "updated_at": "2026-11-22T05:00:00Z",
-            "criterion_review": { "state": "unchecked" }
-          },
-          {
-            "id": "g-donewhen",
-            "criterion_revision": "rev-3",
-            "title": "Visual QA green",
-            "measure": { "kind": "done_when", "condition": "All 37 PNGs pass gate" },
-            "procedure": "Inspect PNGs",
-            "due_date": null,
-            "priority": 1,
-            "phase": "executing",
-            "last_review_note": null,
-            "last_review_at": null,
-            "created_at": "2026-11-20T00:00:00Z",
-            "updated_at": "2026-11-22T05:00:00Z",
-            "criterion_review": {
-              "state": "needs_revision",
-              "reason": "Add exact viewport list"
+        "data": {
+          "planning": {
+            "__typename": "PlanningSnapshot",
+            "goals": [
+              {
+                "goalId": "g-count",
+                "criterionRevision": "rev-1",
+                "title": "Ship 3 stacks",
+                "measure": { "__typename": "GoalCountMeasure", "noun": "stack", "total": 3 },
+                "procedure": "Merge all 3",
+                "dueDate": null,
+                "priority": 1,
+                "phase": { "kind": "EXECUTING", "resumePhase": null },
+                "lastReviewNote": null,
+                "lastReviewAt": null,
+                "createdAt": "2026-11-20T00:00:00Z",
+                "updatedAt": "2026-11-22T05:00:00Z",
+                "criterionReview": {
+                  "state": "VIABLE",
+                  "reason": "Count target is explicit",
+                  "detail": null
+                }
+              },
+              {
+                "goalId": "g-qty",
+                "criterionRevision": "rev-2",
+                "title": "Cut latency",
+                "measure": { "__typename": "GoalQuantityMeasure", "unit": "ms", "direction": "AT_MOST", "target": 50.0 },
+                "procedure": "Benchmark p95",
+                "dueDate": "2026-11-30",
+                "priority": 2,
+                "phase": { "kind": "VERIFYING", "resumePhase": null },
+                "lastReviewNote": null,
+                "lastReviewAt": null,
+                "createdAt": "2026-11-20T00:00:00Z",
+                "updatedAt": "2026-11-22T05:00:00Z",
+                "criterionReview": { "state": "UNCHECKED", "reason": null, "detail": null }
+              },
+              {
+                "goalId": "g-donewhen",
+                "criterionRevision": "rev-3",
+                "title": "Visual QA green",
+                "measure": { "__typename": "GoalDoneWhenMeasure", "condition": "All 37 PNGs pass gate" },
+                "procedure": "Inspect PNGs",
+                "dueDate": null,
+                "priority": 1,
+                "phase": { "kind": "EXECUTING", "resumePhase": null },
+                "lastReviewNote": null,
+                "lastReviewAt": null,
+                "createdAt": "2026-11-20T00:00:00Z",
+                "updatedAt": "2026-11-22T05:00:00Z",
+                "criterionReview": {
+                  "state": "NEEDS_REVISION",
+                  "reason": "Add exact viewport list",
+                  "detail": null
+                }
+              }
+            ],
+            "taskBacklog": {
+              "todo": 2,
+              "claimed": 1,
+              "inProgress": 1,
+              "awaitingVerification": 0,
+              "done": 5,
+              "cancelled": 0
             }
           }
-        ],
-        "goal_history": { "unlisted": [] },
-        "rollup": { "total": 3 },
-        "task_backlog": {
-          "todo": 2,
-          "claimed": 1,
-          "in_progress": 1,
-          "awaiting_verification": 0,
-          "done": 5,
-          "cancelled": 0
         }
       }|}
   in
-  let snap =
-    expect_ok "live planning snapshot"
-      (Wire_work.decode_planning_snapshot ~observed_at:t0 live_planning_json)
+  let snap, live_counts =
+    expect_ok "live planning snapshot via GraphQL"
+      (Wire_work.decode_planning_graphql ~observed_at:t0 live_planning_json)
   in
+  Alcotest.(check int) "live backlog done = 5" 5 live_counts.done_total;
   Alcotest.(check int) "3 live goals decoded" 3 (List.length snap.goals);
   let g0 = List.nth snap.goals 0 in
   let g1 = List.nth snap.goals 1 in
@@ -3316,14 +3365,24 @@ let test_v25_data_pipeline_decoders () =
     (List.hd companies_2d_later).turns_24h;
   Alcotest.(check (float 0.01)) "company cost_24h_usd = 0.35" 0.35 cg.cost_24h_usd;
   (* 6. Planning backlog, Board signal filter, workspace-memory fallback, Config KO/EN labels *)
-  (match
-     expect_ok "decode_planning_backlog_counts"
-       (Wire_work.decode_planning_backlog_counts
+  let _, backlog =
+    expect_ok "decode_planning_graphql backlog counts"
+      (Wire_work.decode_planning_graphql ~observed_at:t0
+         (parse_json
+            {|{ "data": { "planning": { "__typename": "PlanningSnapshot", "goals": [], "taskBacklog": { "todo": 5, "claimed": 2, "inProgress": 3, "awaitingVerification": 0, "done": 9, "cancelled": 1 } } } }|}))
+  in
+  Alcotest.(check int) "backlog done = 9" 9 backlog.done_total;
+  ignore
+    (expect_err "GoalStoreUnavailable returns Error"
+       (Wire_work.decode_planning_graphql ~observed_at:t0
           (parse_json
-             {|{ "task_backlog": { "total": 20, "todo": 5, "claimed": 2, "in_progress": 3, "done": 9, "cancelled": 1 } }|}))
-   with
-  | Some backlog -> Alcotest.(check int) "backlog done = 9" 9 backlog.done_total
-  | None -> Alcotest.fail "expected Some backlog counts");
+             {|{ "data": { "planning": { "__typename": "GoalStoreUnavailable", "reason": "NOT_JSON", "field": null, "file": "/tmp/goals.json", "mirror": { "status": "MIRROR_ABSENT", "goalCount": null }, "resetStep": "RESET_GOAL_STORE" } } }|}))
+      : string);
+  ignore
+    (expect_err "GraphQL errors envelope returns Error"
+       (Wire_work.decode_planning_graphql ~observed_at:t0
+          (parse_json {|{ "data": null, "errors": [ { "message": "boom" } ] }|}))
+      : string);
   Alcotest.(check bool) "board_list_path includes exclude_system=true" true
     (let p = Wire_knowledge.board_list_path ~signal_only:true () in
      let needle = "exclude_system=true" in

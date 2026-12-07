@@ -192,11 +192,11 @@ let truncate_read_text text =
 ;;
 
 (* Operator decision (2026-06-25, RFC §2.3-eager): exhaustive description, so a
-   later text-only turn rarely needs to re-read the pixels. *)
-let extraction_query =
-  "Describe everything in this image: transcribe all text verbatim, and list \
-   every UI element, the layout, colors, state, errors, and numbers. Be \
-   exhaustive — the reader cannot see the image, only your description."
+   later text-only turn rarely needs to re-read the pixels. The sentence is the
+   managed prompt [keeper.vision.extraction_query]. *)
+let extraction_query () =
+  Prompt_registry.render_prompt_template Prompt_names.keeper_vision_extraction_query []
+  |> Result.map String.trim
 ;;
 
 
@@ -215,22 +215,27 @@ let eager_read ~base_path ~exclude_runtime_ids ~media_type ~bytes
     Eio_context.get_net_opt (), Eio_context.get_switch_opt (), Eio_context.get_clock_opt ()
   with
   | Some net, Some sw, Some clock ->
-    (match
-       Keeper_vision_tool.run_vision
-         ?base_path
-         ~exclude_runtime_ids
-         ~sw
-         ~clock
-         ~net
-         ~query:extraction_query
-         ~media_type
-         ~bytes
-         ()
-     with
-     | Keeper_vision_tool.Vo_ok reading -> Some (Ok (truncate_read_text reading.text))
-     | (Keeper_vision_tool.Vo_timeout | Keeper_vision_tool.Vo_empty | Keeper_vision_tool.Vo_truncated | Keeper_vision_tool.Vo_invalid_request _ | Keeper_vision_tool.Vo_no_runtime _ | Keeper_vision_tool.Vo_runtimes_held _ | Keeper_vision_tool.Vo_invalid_structured_response _ | Keeper_vision_tool.Vo_provider _ | Keeper_vision_tool.Vo_official_failure _) as outcome -> (match eager_read_eviction_reason_of_outcome outcome with
-        | Some reason -> Some (Error reason)
-        | None -> Some (Error "eager_read_failed")))
+    (match extraction_query () with
+     | Error detail ->
+       Log.Keeper.warn "keeper_vision_ingest extraction query unavailable: %s" detail;
+       Some (Error (error_reason_to_string Eager_read_failed))
+     | Ok query ->
+       (match
+          Keeper_vision_tool.run_vision
+            ?base_path
+            ~exclude_runtime_ids
+            ~sw
+            ~clock
+            ~net
+            ~query
+            ~media_type
+            ~bytes
+            ()
+        with
+        | Keeper_vision_tool.Vo_ok reading -> Some (Ok (truncate_read_text reading.text))
+        | (Keeper_vision_tool.Vo_timeout | Keeper_vision_tool.Vo_empty | Keeper_vision_tool.Vo_truncated | Keeper_vision_tool.Vo_invalid_request _ | Keeper_vision_tool.Vo_no_runtime _ | Keeper_vision_tool.Vo_runtimes_held _ | Keeper_vision_tool.Vo_invalid_structured_response _ | Keeper_vision_tool.Vo_provider _ | Keeper_vision_tool.Vo_official_failure _) as outcome -> (match eager_read_eviction_reason_of_outcome outcome with
+           | Some reason -> Some (Error reason)
+           | None -> Some (Error "eager_read_failed"))))
   | _ -> None
 ;;
 

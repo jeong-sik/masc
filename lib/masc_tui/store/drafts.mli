@@ -163,7 +163,6 @@ val set_keeper_draft_slot :
 (** Atomically set a keeper's draft text, cursor, attachments, and upload count
     while preserving [preferred_mode]. Used by [@keeper msg] routing to move
     sender attachments without losing the target keeper's existing draft. *)
-val set_preferred_mode : delivery_mode -> t -> t
 
 val add_attachment : keeper:string -> Wire_attachment.t -> t -> t
 val remove_last_attachment : t -> t * Wire_attachment.t option

@@ -23,16 +23,12 @@ val equal_keeper_lifecycle_op :
   keeper_lifecycle_op -> keeper_lifecycle_op -> bool
 
 val keeper_lifecycle_path : keeper:string -> keeper_lifecycle_op -> string
-val keeper_lifecycle_op_label : keeper_lifecycle_op -> string
 
 val encode_keeper_lifecycle_body :
   ?expected_workspace:string * string -> keeper_lifecycle_op -> Yojson.Safe.t
 
 val encode_keeper_purge :
   agent_name:string -> expected_workspace:string * string -> Yojson.Safe.t
-
-val keeper_chat_history_path :
-  keeper:string -> ?limit:int -> ?before_seq:int -> unit -> string
 
 val keeper_chat_history_page_path :
   keeper:string -> ?limit:int -> ?cursor:string -> unit -> string
@@ -398,7 +394,6 @@ type operator_disposition =
   | Disp_actionable of string
 
 val operator_disposition_of_string : string -> operator_disposition
-val operator_disposition_to_string : operator_disposition -> string
 
 type next_action_kind =
   | Action_none
@@ -406,7 +401,6 @@ type next_action_kind =
   | Action_other of string
 
 val next_action_of_string : string -> next_action_kind
-val next_action_to_string : next_action_kind -> string
 
 type turn_failure_streak = { count : int; since_unix : float option }
 (** The run of failed turns behind a failing keeper. The server's durable
@@ -629,8 +623,6 @@ val turn_record_context_fill : turn_record_row -> float option
     one, and input not above that window. [None] for every other record. *)
 
 val decode_keeper_turns : Yojson.Safe.t -> (keeper_turn_row list, string) result
-
-val decode_attention_item : Yojson.Safe.t -> (attention_item, string) result
 
 val decode_daily_scorecard :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (daily_scorecard, string) result

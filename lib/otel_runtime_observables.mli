@@ -26,10 +26,6 @@ type store_observation =
   ; read : store_read
   }
 
-val store_status : store_read -> string
-val partial_reason_name : partial_reason -> string
-val unavailable_reason_name : unavailable_reason -> string
-
 val store_observations : unit -> store_observation list
 (** The current observed stores. Empty before the first sample. Store reads count
     regular-file path entries and their logical byte sizes. Each observation

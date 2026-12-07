@@ -821,15 +821,6 @@ let get_json ~io ~clock ?timeout_sec ep ~path ~decode =
   | Error _ as err -> err
   | Ok body -> decode_body ~decode body
 
-let post_json ~io ~clock ?timeout_sec ep ~path ~body ~decode =
-  let body_str = Yojson.Safe.to_string body in
-  match
-    send_raw ~io ~clock ?timeout_sec ~content_type:"application/json"
-      ~method_:`POST ~body:body_str ep ~path
-  with
-  | Error _ as err -> err
-  | Ok resp_body -> decode_body ~decode resp_body
-
 let max_video_attachment_upload_bytes = Wire_attachment.max_video_upload_bytes
 
 let upload_attachment ~io ~clock ?(timeout_sec = 30.0) ?filename ?content_type

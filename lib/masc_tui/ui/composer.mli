@@ -104,10 +104,7 @@ val folded_footer_pill : lang:Say.lang -> state -> string
     (e.g. ["› @alpha-keeper [i]"]). *)
 
 val insert_text : string -> state -> state
-val insert_newline : state -> state
-val backspace : state -> state
 val kill_word : state -> state
-val move_cursor : [ `Left | `Right | `Home | `End ] -> state -> state
 
 val draw_popup :
   Cell_grid.t ->

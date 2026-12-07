@@ -131,8 +131,6 @@ let put_viewport ?(image_id = image_id Image_inspection) ?(placement_id = 1)
     (identity ~image_id ~placement_id)
     (viewport_extent view) st
 
-let png_signature = Rgb_png.signature
-
 let png_dimensions = Rgb_png.dimensions
 
 type embedded_png = {

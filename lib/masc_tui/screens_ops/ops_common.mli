@@ -12,7 +12,6 @@ open Masc_tui_store
 val theme_of_model : Model.t -> Theme.t
 val default_caps : Presenter.capabilities
 val say : Model.t -> ko:string -> en:string -> string
-val contains_ci : needle:string -> string -> bool
 
 val layout_bp : Model.t -> Layout.breakpoint
 (** Project {!Model.breakpoint} onto {!Layout.breakpoint}. *)
@@ -150,7 +149,6 @@ val keeper_live_status :
     bilingual label. Never reads Channel 3 historical incidents. *)
 
 val activation_label : Wire_fleet.activation_mode -> Say.t
-val turn_lane_label : Wire_fleet.turn_lane -> Say.t
 
 val keeper_sandbox_tag :
   model:Model.t -> string -> string * Theme.status_token
@@ -191,7 +189,6 @@ val task_assignee_opt : Wire_work.task_status -> string option
 val task_started_at_opt : Wire_work.task_status -> string option
 val task_is_active : Wire_work.task_status -> bool
 val task_is_done : Wire_work.task_status -> bool
-val task_is_awaiting_verification : Wire_work.task_status -> bool
 
 val review_state_badge :
   Wire_work.review_observation_state -> Glyph.t * Theme.status_token * Say.t

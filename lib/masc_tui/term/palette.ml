@@ -267,18 +267,6 @@ let of_theme (theme : Masc_tui_core.Theme.t) =
     ansi;
   }
 
-type snapshot = {
-  palette : t option;
-  generation : int;
-}
-
-let process_palette = Atomic.make { palette = None; generation = 0 }
-let snapshot () = Atomic.get process_palette
-let snapshot_generation s = s.generation
-let current () = (snapshot ()).palette
-
-let rec set_current palette =
-  let previous = snapshot () in
-  let next = { palette; generation = previous.generation + 1 } in
-  if not (Atomic.compare_and_set process_palette previous next) then
-    set_current palette
+let process_palette : t option Atomic.t = Atomic.make None
+let current () = Atomic.get process_palette
+let set_current palette = Atomic.set process_palette palette

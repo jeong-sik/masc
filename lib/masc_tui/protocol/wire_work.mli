@@ -122,7 +122,6 @@ type goal_confirmation_proof = {
 }
 
 val goal_phase_to_string : goal_phase -> string
-val goal_action_to_string : goal_action -> string
 
 val encode_goal_transition :
   goal_id:string ->
@@ -160,8 +159,6 @@ val parse_goal_measure_input :
   kind:string -> spec:string -> (goal_measure, string) result
 (** Parse operator modal fields into a closed {!goal_measure} matching
     [config/tools/masc_goal_upsert.toml] ([done_when], [count], [quantity]). *)
-
-val encode_goal_measure : goal_measure -> Yojson.Safe.t
 
 val encode_goal_upsert :
   ?id:string ->
@@ -271,7 +268,6 @@ type task_transition_action =
   | Task_release
   | Task_submit_for_verification
 
-val task_transition_action_to_string : task_transition_action -> string
 val task_transition_action_of_string : string -> task_transition_action option
 
 val encode_task_create :

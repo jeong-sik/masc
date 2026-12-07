@@ -94,9 +94,6 @@ val resume_generation : t -> int
 val terminate_signal : t -> string option
 (** [Some name] once a termination signal has been recorded, else [None]. *)
 
-val pending_signal : t -> bool
-(** [true] if a termination or unhandled interrupt signal is pending. *)
-
 val exit_reason_of_verdict : exit_verdict -> Exit_reason.t option
 (** Project a terminal {!exit_verdict} into {!Exit_reason.t}; [None] for
     {!Continue} and {!Interrupt_armed}. *)

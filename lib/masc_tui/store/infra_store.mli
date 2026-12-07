@@ -303,7 +303,6 @@ val visible_timeline : t -> timeline_entry list
 val set_source_filter : activity_source_filter -> t -> t
 val cycle_source_filter : t -> t
 val cycle_log_level_filter : t -> t
-val set_log_keeper_filter : string option -> t -> t
 val log_filter_text : t -> string
 
 val toggle_raw_json : t -> t
@@ -351,7 +350,6 @@ val move_selection :
   delta:int ->
   t ->
   t
-val reset_detail_scroll : t -> t
 val set_filter : string -> t -> t
 val mark_stale_all : t -> t
 

@@ -41,9 +41,6 @@ val text_style :
 val secondary_style :
   theme:Theme.t -> ?bg:Theme.rgb -> ?attrs:Attr.t -> unit -> Style.t
 
-val muted_style :
-  theme:Theme.t -> ?bg:Theme.rgb -> ?attrs:Attr.t -> unit -> Style.t
-
 val whisper_style :
   theme:Theme.t -> ?bg:Theme.rgb -> ?italic:bool -> unit -> Style.t
 
@@ -206,10 +203,8 @@ val draw_observed_placeholder :
 
 val format_age : now_unix:float -> float -> string
 val format_countdown : now_unix:float -> float -> string
-val extract_hhmmss : string -> string
 val format_local_hhmmss : tz_offset_sec:int -> string -> string
 val format_local_datetime : tz_offset_sec:int -> string -> string
-val wrap_lines : max_width:int -> string -> string list
 val short_hash : ?len:int -> string -> string
 val json_kv_summary : Yojson.Safe.t -> (string * string) list
 val contains_ci : needle:string -> string -> bool

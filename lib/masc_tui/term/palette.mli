@@ -80,9 +80,5 @@ val of_theme : Masc_tui_core.Theme.t -> t
     ([text_primary] foreground, [surface_1] background, and semantic ANSI slots)
     when terminal OSC 10/11 palette replies were not observed. *)
 
-type snapshot
-
 val current : unit -> t option
 val set_current : t option -> unit
-val snapshot : unit -> snapshot
-val snapshot_generation : snapshot -> int

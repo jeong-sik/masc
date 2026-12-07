@@ -1129,8 +1129,6 @@ let sandbox_inspector_event_count ~keeper t =
 
 let adjust_scroll = Store_scroll.adjust_scroll
 
-let reset_detail_scroll t = { t with detail_scroll_offset = 0; diff_scroll_offset = 0 }
-
 let review_changes t =
   match Observed.to_option t.code.git_status with
   | Some (sc, (st : Wire_infra.git_status_snapshot))

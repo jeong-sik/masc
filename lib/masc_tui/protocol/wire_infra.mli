@@ -224,9 +224,6 @@ type host_storage_summary = {
   probe_error : string option;
 }
 
-val host_storage_status_of_string : string -> host_storage_status option
-(** Strict parser for host storage status strings; blank strings return [None]. *)
-
 val parse_host_storage : Yojson.Safe.t -> host_storage_summary option
 (** Parse typed host filesystem and ENOSPC exhaustion telemetry from a
     [host_storage] JSON object, or [None] when the payload is absent/untyped. *)
@@ -426,9 +423,7 @@ type system_log_entry = {
   details : Yojson.Safe.t;
 }
 
-val log_level_of_string : string -> log_level option
 val log_level_to_string : log_level -> string
-val decode_system_log_entry : Yojson.Safe.t -> (system_log_entry, string) result
 val decode_system_log_snapshot : Yojson.Safe.t -> (system_log_entry list, string) result
 
 type system_log_frame = { reset : bool; entries : system_log_entry list }

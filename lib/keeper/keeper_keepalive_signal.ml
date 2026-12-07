@@ -583,16 +583,30 @@ let board_signal_entry_accepts_delivery (entry : Keeper_registry.registry_entry)
   not (Keeper_state_machine.is_terminal entry.phase)
 ;;
 
+let observe_board_attention_record_failure ~(meta : keeper_meta) ~post_id err =
+  Otel_metric_store.inc_counter
+    Keeper_metrics.(to_string KeepaliveSignalFailures)
+    ~labels:[ ("keeper", meta.name); ("phase", "board_attention_candidate_record") ]
+    ();
+  Log.Keeper.warn
+    "board attention candidate record failed: keeper=%s post=%s error=%s"
+    meta.name
+    post_id
+    err
+;;
+
 let record_board_attention_candidate
       ~(config : Workspace.config)
       ~(signal_kind_label : string)
       ~(audience_label : string)
       ~(meta : keeper_meta)
+      ~author
       (addressed : Board_dispatch.addressed_board_signal)
   =
   let candidate =
     Keeper_board_attention_candidate.of_board_signal
       ~meta
+      ~author
       ~recorded_at:(Time_compat.now ())
       addressed
   in
@@ -617,15 +631,7 @@ let record_board_attention_candidate
         ]
       ()
   | Error err ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string KeepaliveSignalFailures)
-      ~labels:[ ("keeper", meta.name); ("phase", "board_attention_candidate_record") ]
-      ();
-    Log.Keeper.warn
-      "board attention candidate record failed: keeper=%s post=%s error=%s"
-      meta.name
-      addressed.signal.post_id
-      err
+    observe_board_attention_record_failure ~meta ~post_id:addressed.signal.post_id err
 ;;
 
 (* The row is durable. Tell the cursor read, so it does not queue this event
@@ -703,9 +709,25 @@ let wakeup_relevant_keeper_for_board_signal
       (addressed : Board_dispatch.addressed_board_signal)
   =
   let candidates = ref [] in
+  (* Who wrote the signal is read once, and only when a Keeper judges it. *)
+  let author =
+    lazy
+      (Keeper_board_attention_candidate.author_of_signal
+         ~base_path:config.base_path
+         addressed.signal)
+  in
   let record_board_attention_candidate ~config ~signal_kind_label ~audience_label ~meta addressed =
+    match Lazy.force author with
+    | Error detail ->
+      observe_board_attention_record_failure
+        ~meta
+        ~post_id:addressed.Board_dispatch.signal.post_id
+        detail
+    | Ok author ->
     match dispatch_attention with
-    | None -> record_board_attention_candidate ~config ~signal_kind_label ~audience_label ~meta addressed
+    | None ->
+      record_board_attention_candidate
+        ~config ~signal_kind_label ~audience_label ~meta ~author addressed
     | Some _ ->
       let observe persistence =
         Otel_metric_store.inc_counter
@@ -714,7 +736,7 @@ let wakeup_relevant_keeper_for_board_signal
                    "audience", audience_label; "persistence", persistence] ()
       in
       let candidate = Keeper_board_attention_candidate.of_board_signal
-        ~meta ~recorded_at:(Time_compat.now ()) addressed in
+        ~meta ~author ~recorded_at:(Time_compat.now ()) addressed in
       (match Keeper_board_attention_candidate.record ~base_path:config.Workspace.base_path candidate with
        | Keeper_board_attention_candidate.Recorded persisted ->
          observe "recorded";

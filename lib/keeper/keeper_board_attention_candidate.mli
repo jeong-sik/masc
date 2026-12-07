@@ -1,11 +1,15 @@
 (** Durable Board-attention judgment boundary.
 
     A candidate is persisted before any model call. Its lifecycle is
-    [Pending -> Judged -> Consumed]. A terminal exact-flow failure first
-    projects to [Quarantine Quarantined]; an operator-owned recovery advances
-    it through [Requeue_requested] to [Requeued] without losing the prior
-    domain state. Relevant judgments cross the owner lane only when the owner durably applies and consumes the exact candidate judgment;
-    delivery failures retain the latest failure evidence and never consume the
+    [Pending -> Judged -> Consumed]. A walk of the judgment lane that ends on
+    a failure that can be about the input leaves it [Judgment_failed], with
+    the last slot visit the walk bound. Nothing moves a failed candidate back
+    to [Pending]: the server never judges it again and no operator command
+    requeues it. A walk whose every passed slot rested leaves it [Pending];
+    masc's own record failure leaves it [Pending] under a [Blocked]
+    partition. Relevant judgments cross the owner lane only when the owner
+    durably applies and consumes the exact candidate judgment; delivery
+    failures retain the latest failure evidence and never consume the
     candidate. Pending work has no wall-clock expiry: it remains durable until
     judgment and delivery succeed. *)
 
@@ -84,89 +88,60 @@ type consumed_state =
   ; consumed_at : float
   }
 
-type resumable_status =
-  | Resumable_pending of pending_state
-  | Resumable_judged of judged_state
-  | Resumable_consumed of consumed_state
+type author = Keeper_world_observation_board_signal.author =
+  | Keeper_author
+  | Human_author
+(** Who wrote the Board event, decided once when the candidate is made
+    ({!author_of_signal}). *)
 
-type quarantine_failure_category = Keeper_board_attention_candidate_wire.quarantine_failure_category =
-  | Candidate_membership_conflict
-  | Durable_partition_invariant
-  | Exact_setup_unavailable
-  | Exact_flow_replayed
-  | Exact_lane_exhausted
-      (** The walk passed every slot, and not every slot it passed rested. *)
-  | Exact_flow_bookkeeping_failed
-  | Exact_completion_failed
-  | Domain_output_invalid
-  | Execution_provenance_mismatch
-  | Unexpected_worker_failure
-  | Exact_execution_quarantined
-  | Exact_execution_interrupted
-      (** A process restart cut a bound execution. Requeueable: the judgment
-          lane is a read-only model call, so redispatch spends tokens and
-          nothing else. *)
-
-type attempt_provenance = Keeper_board_attention_candidate_wire.attempt_provenance =
+type exact_provenance =
   { slot_id : string
   ; call_id : string
   ; plan_fingerprint : string
   ; request_body_sha256 : string
   }
+(** Opaque AGENT_CORE attempt identity. MASC compares and persists these fields but
+    never derives provider, model, tier, retry, or failover policy from them. *)
 
-type quarantine =
-  { quarantine_id : string
+(** One slot the walk called, recorded before its request left (RFC
+    exact-lane-walks-one-slot-list sections 3.3 and 3.8). *)
+type visit =
+  | Http_visit of exact_provenance
+      (** The one attempt the HTTP slot's flow allocated, bound before
+          dispatch. *)
+  | Cli_visit of
+      { runtime_id : string
+      ; call_id : string
+          (** Made by masc for this visit: the client run has no receipt. *)
+      ; prompt_sha256 : string
+      }
+      (** One official client one-shot, bound before the client runs. *)
+
+type judgment_failure =
+  { last_visit : visit option
+      (** The last slot the walk called; [None] when every slot it reached
+          failed before a call. What each slot answered stays in the exact
+          lane run record. *)
   ; partition_id : string
   ; partition_generation : Partition_generation.t
-  ; failure_category : quarantine_failure_category
-  ; attempt_provenance : attempt_provenance option
-  ; quarantined_at : float
-  ; prior_status : resumable_status
-  }
-
-type quarantine_phase =
-  | Quarantined
-  | Requeue_requested of
-      { requested_at : float
-      ; requested_by : string
-        (** The authenticated principal that asked for the requeue. *)
-      }
-  | Requeued of
-      { requeued_at : float
-      ; requested_by : string
-        (** Carried from [Requeue_requested]: finishing the requeue does not
-            change who asked for it. *)
-      }
-
-type quarantine_state =
-  { quarantine : quarantine
-  ; phase : quarantine_phase
+      (** The [Failed] partition generation this failure projects. *)
+  ; failed_at : float
   }
 
 type status =
   | Pending of pending_state
   | Judged of judged_state
+  | Judgment_failed of judgment_failure
+      (** The walk passed every slot and not every slot it passed rested
+          ({!Exact_lane_walk.Not_every_slot_resting}). *)
   | Consumed of consumed_state
-  | Quarantine of quarantine_state
-
-type status_view =
-  | Direct_resumable of resumable_status
-      (** A candidate that has never entered quarantine. *)
-  | Requeued_resumable of
-      { resumable : resumable_status
-      ; quarantine : quarantine_state
-      }
-      (** A requeued candidate is operationally resumable while retaining the
-          quarantine identity needed by reconciliation and audit. *)
-  | Suspended_quarantine of quarantine_state
-      (** A quarantined or requeue-requested candidate is not operationally
-          resumable. *)
 
 type candidate =
   { candidate_id : string
   ; keeper_name : string
   ; signal : Board_dispatch.board_signal
   ; audience : Board.audience
+  ; author : author
   ; keeper_context : Yojson.Safe.t
         (** Partition identity ([Context_key]), read for candidates in every
             status, so it does not ride on the pending state. *)
@@ -216,25 +191,22 @@ type record_acceptance =
 
 exception Candidate_unavailable of string
 
-(* The [delivery_failure], [delivery] and [quarantine_failure_category] codecs
-   are not listed here. They serialize this module's own durable ledger and no
-   caller outside it ever named one -- exporting them offered a second way to
-   read and write the ledger's shape beside the operations that own it. The
-   functions stay; only the interface stops advertising them.
-   The [quarantine_failure_category] pair is the exception and is kept:
-   [Keeper_board_attention_partition_wire] writes the category into a restored
-   Blocked row and reads it back, and the worker names it in its log. *)
+(* The [delivery_failure] and [delivery] codecs are not listed here. They
+   serialize this module's own durable ledger and no caller outside it ever
+   named one -- exporting them offered a second way to read and write the
+   ledger's shape beside the operations that own it. *)
 
 val judgment_to_yojson : judgment -> Yojson.Safe.t
 val judgment_of_yojson : Yojson.Safe.t -> (judgment, string) result
-val quarantine_failure_category_to_string : quarantine_failure_category -> string
-val quarantine_failure_category_of_string : string -> quarantine_failure_category option
-(** Inverse of {!quarantine_failure_category_to_string}; [None] for any other
-    spelling. *)
-val status_view : status -> status_view
-(** Total classification of a durable status. Unlike the removed pair of
-    optional projections, this preserves both operational resumability and
-    quarantine provenance without forcing callers to inspect [status] again. *)
+
+val visit_to_yojson : visit -> Yojson.Safe.t
+val visit_of_yojson : Yojson.Safe.t -> (visit, string) result
+(** The one wire shape of a visit. The partition ledger's progress and a
+    failed candidate's [last_visit] both use it. *)
+
+val validate_visit : context:string -> visit -> (unit, string) result
+(** Every string of a visit is nonblank. [context] prefixes the error. *)
+
 val signal_to_yojson : Board_dispatch.board_signal -> Yojson.Safe.t
 
 val candidate_id_of_signal :
@@ -267,12 +239,20 @@ val singleton_judgment_request : candidate -> (Yojson.Safe.t, string) result
 
 val of_board_signal :
   meta:Keeper_meta_contract.keeper_meta ->
+  author:author ->
   recorded_at:float ->
   Board_dispatch.addressed_board_signal ->
   candidate
 (** Constructs a candidate from the producer-owned current typed signal
     and its event-time audience. It does not re-read or retain mutable Board
     thread history. *)
+
+val author_of_signal :
+  base_path:string -> Board_dispatch.board_signal -> (author, string) result
+(** Who wrote [signal], read from this workspace's Keeper registry and stored
+    Keeper metadata ({!Keeper_world_observation_board_signal.author_of_name}).
+    Stored metadata that cannot be listed is an [Error]: an unknown author is
+    not taken for a human. *)
 
 val candidate_to_json : candidate -> Yojson.Safe.t
 val candidate_of_json : Yojson.Safe.t -> (candidate, string) result
@@ -332,7 +312,7 @@ val load_candidates_with_rejections
 
     [Not_in_ledger] is an answer only a fully decoded ledger gives. A row the
     decoder refused stays on disk and may be that candidate, carrying a
-    judgment or a quarantine this build cannot read. With any such row the
+    judgment or a judgment failure this build cannot read. With any such row the
     answer is [Behind_rejected_rows], and the caller does not treat the
     candidate as gone. *)
 type ledger_lookup =
@@ -356,8 +336,8 @@ val ledger_path : base_path:string -> keeper_name:string -> string
     stable-file locks. Lock identities remain available to queued writers. *)
 val purge : base_path:string -> keeper_name:string -> (unit, string) result
 (** The Keeper's candidate ledger file. A Keeper purge removes it with the
-    Keeper, so a later Keeper of the same name starts without its candidates
-    or quarantines. *)
+    Keeper, so a later Keeper of the same name starts without its
+    candidates. *)
 
 val record : base_path:string -> candidate -> record_result
 (** Validate the complete current candidate invariant before changing the
@@ -381,48 +361,19 @@ val record_judgment :
 (** Record [judgment] on the candidate, or report the judgment it already
     keeps. The comparison runs under the ledger lock against the ledger's
     current row, so a judgment written since the caller read [candidate] is
-    seen. A quarantined or missing candidate is an [Error]. *)
+    seen. A candidate whose judgment failed, or a missing one, is an
+    [Error]. *)
 
-val quarantine :
+val record_judgment_failure :
   base_path:string ->
   candidate:candidate ->
-  partition_id:string ->
-  partition_generation:Partition_generation.t ->
-  failure_category:quarantine_failure_category ->
-  attempt_provenance:attempt_provenance option ->
-  quarantined_at:float ->
+  judgment_failure ->
   (candidate, string) result
-(** Record the quarantine of one Blocked partition generation. Repeating the
-    same quarantine changes nothing. A requeued quarantine, or one of the same
-    partition at another generation, is replaced by the new [Quarantined] one,
-    and the candidate keeps its prior domain status. A quarantine of another
-    partition without a finished requeue is refused. *)
-
-val request_quarantine_requeue :
-  base_path:string ->
-  candidate:candidate ->
-  partition_id:string ->
-  expected_quarantine_id:string ->
-  requested_at:float ->
-  requested_by:string ->
-  (candidate, string) result
-
-val finish_quarantine_requeue :
-  base_path:string ->
-  candidate:candidate ->
-  partition_id:string ->
-  expected_quarantine_id:string ->
-  requeued_at:float ->
-  (candidate, string) result
-
-val normalize_requeued_consumed :
-  base_path:string ->
-  keeper_name:string ->
-  candidate_id:string ->
-  (candidate, string) result
-(** Remove the recovery wrapper after owner settlement observes an already
-    consumed resumable state. Direct [Consumed] is idempotent; every other
-    state is rejected. *)
+(** Record the failure of the walk that judged a [Pending] candidate.
+    Repeating the same failure changes nothing. Another failure, a judged or
+    consumed candidate, or a missing one is an [Error]: a failed candidate is
+    never walked again, and no transition leaves [Judgment_failed] for
+    [Pending]. *)
 
 type comment_parent_visibility_filter =
   | Keep_discoverable_comment
@@ -497,8 +448,8 @@ val record_and_wake :
   base_path:string -> candidate -> (record_acceptance, string) result
 (** Persist the exact candidate, then request the per-Keeper judgment worker.
     The durable row is authoritative: an unregistered worker is a typed,
-    successful deferral recovered by worker startup drain. A consumed duplicate
-    needs no wake. This function never invokes the model judge. *)
+    successful deferral recovered by worker startup drain. A failed or
+    consumed duplicate needs no wake. This function never invokes the model judge. *)
 
 val signal_cursor_token : Board_dispatch.board_signal -> (float * string) option
 (** The place of a signal in a Keeper's Board cursor order, a pair compared
@@ -523,8 +474,8 @@ val prune_consumed_behind_cursor :
     be re-minted by replay. Consumed rows ahead of the cursor, rows without a
     replay coordinate (reactions, votes), and every other status stay. A
     Consumed row named in [open_partition_candidates] also stays: its
-    partition is not yet Settled or Abandoned, and settling or blocking that
-    partition reads the row. A ledger with rejected rows is never rewritten.
+    partition is not yet Settled, and settling or blocking that partition
+    reads the row. A ledger with rejected rows is never rewritten.
     Returns the number of removed rows, [0] when nothing changed. *)
 
 val dirname : string

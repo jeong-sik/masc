@@ -99,9 +99,12 @@ let empty_view cursor =
   }
 ;;
 
+(* A live root holds its candidate: no other root is made for it. A
+   [Failed] or [Blocked] root keeps holding it, so its candidate is never
+   walked again. *)
 let is_live = function
-  | Ready | Running _ | Completed _ | Blocked _ -> true
-  | Settled _ | Abandoned _ -> false
+  | Ready | Running _ | Completed _ | Failed _ | Blocked _ -> true
+  | Settled _ -> false
 ;;
 
 let compare_partition left right =
@@ -118,12 +121,12 @@ let remove_partition_indexes view partition =
   let ready =
     match partition.state with
     | Ready -> Ready_set.remove (ready_order partition) view.ready
-    | Running _ | Completed _ | Settled _ | Abandoned _ | Blocked _ -> view.ready
+    | Running _ | Completed _ | Failed _ | Settled _ | Blocked _ -> view.ready
   in
   let completed =
     match partition.state with
     | Completed _ -> Id_set.remove partition.partition_id view.completed
-    | Ready | Running _ | Settled _ | Abandoned _ | Blocked _ -> view.completed
+    | Ready | Running _ | Failed _ | Settled _ | Blocked _ -> view.completed
   in
   let live_candidate_owner =
     if is_live partition.state
@@ -156,12 +159,12 @@ let add_partition_indexes view partition =
   let ready =
     match partition.state with
     | Ready -> Ready_set.add (ready_order partition) view.ready
-    | Running _ | Completed _ | Settled _ | Abandoned _ | Blocked _ -> view.ready
+    | Running _ | Completed _ | Failed _ | Settled _ | Blocked _ -> view.ready
   in
   let completed =
     match partition.state with
     | Completed _ -> Id_set.add partition.partition_id view.completed
-    | Ready | Running _ | Settled _ | Abandoned _ | Blocked _ -> view.completed
+    | Ready | Running _ | Failed _ | Settled _ | Blocked _ -> view.completed
   in
   Ok
     { view with
@@ -297,28 +300,56 @@ let legal_completion progress (judgment : Candidate.judgment) =
     false
 ;;
 
+(* The last slot a walk called, as its durable progress names it. *)
+let last_bound = function
+  | Unbound -> None
+  | Bound visit -> Some visit
+  | Advancing { last_bound; next = _ } -> last_bound
+;;
+
+(* Every pair of partition states is written, with the path that appends it
+   or why no path does. *)
 let legal_transition previous next =
   match previous, next with
+  (* [claim_ready_exact]: a claim starts a walk that has called no slot. *)
   | Ready, Running { progress = Unbound; _ } -> true
+  (* No path: a claim never starts on a called slot. *)
   | Ready, Running { progress = Bound _ | Advancing _; _ } -> false
-  | Ready, (Ready | Completed _ | Settled _ | Abandoned _ | Blocked _) -> false
-  (* Any running progress may return to [Ready]: an Unbound claim at process
-     start, a bound run a restart cut, and a run whose lane was exhausted
-     ([defer]). The judgment is a read-only model call, so a new claim that
-     dispatches again spends tokens and nothing else. *)
+  (* No path: a Ready root moves only by a claim. *)
+  | Ready, (Ready | Completed _ | Failed _ | Settled _ | Blocked _) -> false
+  (* [recover_for_process_start] returns a run a restart cut, whatever its
+     progress, and [defer] returns a walk whose every passed slot rested. The
+     judgment is a read-only model call, so a new claim that dispatches again
+     spends tokens and nothing else. *)
   | Running _, Ready -> true
+  (* [bind_visit] and [record_advance]: one step of the same walk. *)
   | Running { progress = previous; _ }, Running { progress = next; _ } ->
     legal_progress_step previous next
+  (* [complete] and [complete_existing_judgment]. *)
   | Running { progress; _ }, Completed { item; _ } -> legal_completion progress item.judgment
+  (* [fail]: the walk passed every slot and not every slot it passed rested.
+     The failure names the last visit the durable progress holds. *)
+  | Running { progress; _ }, Failed { last_visit; failed_at = _ } ->
+    Option.equal visit_equal (last_bound progress) last_visit
+  (* [block]: masc could not record its own fact. *)
   | Running _, Blocked _ -> true
-  | Running _, (Settled _ | Abandoned _) -> false
+  (* No path: a run settles only after its judgment is delivered. *)
+  | Running _, Settled _ -> false
+  (* [settle] after the candidate applied the judgment. *)
   | Completed _, Settled _ -> true
-  | Completed _, (Ready | Running _ | Completed _ | Abandoned _ | Blocked _) -> false
-  | Blocked _, (Ready | Settled _ | Abandoned _) -> true
-  | Blocked _, (Running _ | Completed _ | Blocked _) -> false
-  | Abandoned _, Ready -> true
-  | Abandoned _, (Running _ | Completed _ | Settled _ | Abandoned _ | Blocked _) -> false
-  | Settled _, (Ready | Running _ | Completed _ | Settled _ | Abandoned _ | Blocked _) -> false
+  (* No path: a completed judgment only waits for its delivery. *)
+  | Completed _, (Ready | Running _ | Completed _ | Failed _ | Blocked _) -> false
+  (* No path: no writer consumes a failed candidate, so no writer settles its
+     root, and a failed walk is never walked again. *)
+  | Failed _, (Ready | Running _ | Completed _ | Failed _ | Settled _ | Blocked _) ->
+    false
+  (* No path: masc stopped on its own record. An operator reads the root and
+     no command moves it. *)
+  | Blocked _, (Ready | Running _ | Completed _ | Failed _ | Settled _ | Blocked _) ->
+    false
+  (* No path: [Settled] is terminal. *)
+  | Settled _, (Ready | Running _ | Completed _ | Failed _ | Settled _ | Blocked _) ->
+    false
 ;;
 
 let validate_root_identity partition =
@@ -667,26 +698,7 @@ let validate_judgment (judgment : Candidate.judgment) =
   |> Result.map ignore
 ;;
 
-let validate_exact_provenance (provenance : exact_provenance) =
-  let* () = nonempty "partition exact provenance slot_id" provenance.slot_id in
-  let* () = nonempty "partition exact provenance call_id" provenance.call_id in
-  let* () =
-    nonempty
-      "partition exact provenance plan_fingerprint"
-      provenance.plan_fingerprint
-  in
-  nonempty
-    "partition exact provenance request_body_sha256"
-    provenance.request_body_sha256
-;;
-
-let validate_visit = function
-  | Http_visit provenance -> validate_exact_provenance provenance
-  | Cli_visit { runtime_id; call_id; prompt_sha256 } ->
-    let* () = nonempty "partition CLI visit runtime_id" runtime_id in
-    let* () = nonempty "partition CLI visit call_id" call_id in
-    nonempty "partition CLI visit prompt_sha256" prompt_sha256
-;;
+let validate_visit = Candidate.validate_visit ~context:"partition visit"
 
 let validate_slot = function
   | Http_slot { slot_id } -> nonempty "partition HTTP slot id" slot_id
@@ -721,29 +733,13 @@ let validate_blocked_reason = function
     nonempty "candidate membership conflict detail" detail
   | Durable_partition_invariant detail ->
     nonempty "durable partition invariant detail" detail
-  | Exact_setup_unavailable detail ->
-    nonempty "exact setup unavailable detail" detail
   | Exact_flow_replayed (Some progress) -> validate_durable_progress progress
   | Exact_flow_replayed None -> Ok ()
-  | Exact_lane_exhausted { detail; progress }
   | Exact_flow_bookkeeping_failed { detail; progress }
   | Exact_completion_failed { detail; progress }
-  | Domain_output_invalid { detail; progress }
-  | Execution_provenance_mismatch { detail; progress }
   | Unexpected_worker_failure { detail; progress } ->
     validate_classified_failure detail progress
   | Exact_execution_quarantined progress -> validate_durable_progress progress
-  | Exact_execution_interrupted progress -> validate_durable_progress progress
-  | Restored_candidate_quarantine { failure_category = _; attempt_provenance } ->
-    (match attempt_provenance with
-     | None -> Ok ()
-     | Some provenance ->
-       validate_exact_provenance
-         { slot_id = provenance.slot_id
-         ; call_id = provenance.call_id
-         ; plan_fingerprint = provenance.plan_fingerprint
-         ; request_body_sha256 = provenance.request_body_sha256
-         })
 ;;
 
 let advance_state partition state =
@@ -763,13 +759,12 @@ let ensure_roots_under_lock ~base_path ~keeper_name ~candidates decide =
      a system thread. The transaction still rereads/validates its candidates. *)
   let visibility = Hashtbl.create (List.length candidates) in
   List.iter (fun (candidate : Candidate.candidate) ->
-    match Candidate.status_view candidate.status with
-    | Candidate.Direct_resumable (Candidate.Resumable_pending _) ->
+    match candidate.status with
+    | Candidate.Pending _ ->
       Hashtbl.replace visibility candidate.candidate_id
         (candidate, Candidate.candidate_parent_visibility_filter candidate)
-    | Candidate.Direct_resumable
-        (Candidate.Resumable_judged _ | Candidate.Resumable_consumed _)
-    | Candidate.Requeued_resumable _ | Candidate.Suspended_quarantine _ -> ()) candidates;
+    | Candidate.Judged _ | Candidate.Judgment_failed _ | Candidate.Consumed _ -> ())
+    candidates;
   update ~base_path ~keeper_name (fun view ->
     let missing_roots () =
       candidates
@@ -781,7 +776,7 @@ let ensure_roots_under_lock ~base_path ~keeper_name ~candidates decide =
               then Error "candidate Keeper differs from partition ledger Keeper"
               else
                 let* () = valid_time "candidate recorded_at" candidate.recorded_at in
-                let resolve_root ~reopen_abandoned () =
+                let resolve_root () =
                   let* context_key = Candidate.Context_key.of_candidate candidate in
                   match Id_map.find_opt candidate.candidate_id view.live_candidate_owner with
                   | Some owner_id ->
@@ -822,100 +817,30 @@ let ensure_roots_under_lock ~base_path ~keeper_name ~candidates decide =
                           has already settled, giving the same event a later
                           observation time. Requiring that volatile time here turned
                           the deterministic root into a collision with itself and
-                          stopped the whole Keeper's attention worker. *)
-                       (match historical.state with
-                        | Abandoned _ when reopen_abandoned ->
-                          (* [reopen_abandoned] is true only for a candidate
-                             still [Resumable_pending]: the Candidate ledger
-                             never recorded any judgment for it, so an
-                             [Abandoned] root can only be the worker's
-                             give-up on a [Blocked] root whose candidate was
-                             absent, at process start or in the drain, which
-                             never writes a judgment. A [Resumable_judged] or
-                             [Requeued_resumable] historical match keeps the
-                             no-op: those already carry (or are
-                             mid-quarantine toward) a judgment, and reopening
-                             them here would race the dedicated
-                             quarantine-generation bookkeeping in
-                             [reconcile_quarantines] instead of going through
-                             it. [Settled] never reopens: it records a
-                             judgment. *)
-                          let* reopened = advance_state historical Ready in
-                          Ok (reopened :: roots)
-                        | Ready
-                        | Running _
-                        | Completed _
-                        | Blocked _
-                        | Settled _
-                        | Abandoned _ -> Ok roots)
+                          stopped the whole Keeper's attention worker. The only
+                          root that is not live is [Settled], which records a
+                          judgment and never opens again. *)
+                       Ok roots
                      | Some _ -> Error ("partition identity collision: " ^ partition_id))
                 in
-                let restore_quarantined_root
-                      (quarantine : Candidate.quarantine)
-                  =
-                  let* context_key = Candidate.Context_key.of_candidate candidate in
-                  let partition_id =
-                    root_id
-                      ~keeper_name
-                      ~context_key
-                      ~candidate_id:candidate.candidate_id
-                  in
-                  let* () =
-                    if String.equal partition_id quarantine.partition_id
-                    then Ok ()
-                    else
-                      Error
-                        ("candidate quarantine names a different partition: "
-                         ^ candidate.candidate_id)
-                  in
-                  match Id_map.find_opt partition_id view.by_id with
-                  | Some partition
-                    when String.equal partition.candidate_id candidate.candidate_id
-                         && Candidate.Context_key.equal partition.context_key context_key
-                    -> Ok roots
-                  | Some _ -> Error ("partition identity collision: " ^ partition_id)
-                  | None ->
-                    Ok
-                      ({ partition_id
-                       ; keeper_name
-                       ; context_key
-                       ; candidate_id = candidate.candidate_id
-                       ; created_at = candidate.recorded_at
-                       ; generation = quarantine.partition_generation
-                       ; state =
-                           Blocked
-                             { reason =
-                                 Restored_candidate_quarantine
-                                   { failure_category = quarantine.failure_category
-                                   ; attempt_provenance = quarantine.attempt_provenance
-                                   }
-                             ; blocked_at = quarantine.quarantined_at
-                             }
-                       }
-                       :: roots)
-                in
-                match Candidate.status_view candidate.status with
-                | Candidate.Suspended_quarantine state
-                | Candidate.Requeued_resumable { quarantine = state; _ } ->
-                  restore_quarantined_root state.quarantine
-                | Candidate.Direct_resumable (Candidate.Resumable_consumed _) ->
-                  Ok roots
-                | Candidate.Direct_resumable (Candidate.Resumable_pending _) ->
+                match candidate.status with
+                (* A consumed candidate needs no root, and a failed one is
+                   never walked again. *)
+                | Candidate.Consumed _ | Candidate.Judgment_failed _ -> Ok roots
+                | Candidate.Pending _ ->
                   let* observed = match Hashtbl.find_opt visibility candidate.candidate_id with
                     | Some (original, observed) when original = candidate -> Ok observed
                     | Some _ | None -> Error "Board attention candidate changed before root restoration"
                   in
                   (match observed with
-                   | Ok Candidate.Keep_discoverable_comment ->
-                     resolve_root ~reopen_abandoned:true ()
+                   | Ok Candidate.Keep_discoverable_comment -> resolve_root ()
                    | Ok Candidate.Skip_non_discoverable_comment -> Ok roots
                    | Error detail ->
                      Log.Keeper.warn ~keeper_name
                        "Board attention comment parent unavailable candidate=%s: %s"
                        candidate.candidate_id detail;
                      Ok roots)
-                | Candidate.Direct_resumable (Candidate.Resumable_judged _)
-                  -> resolve_root ~reopen_abandoned:false ())
+                | Candidate.Judged _ -> resolve_root ())
            (Ok [])
       |> Result.map List.rev
     in
@@ -961,7 +886,7 @@ let settled_receipt_droppable gate (partition : t) =
 ;;
 
 (* #41422: a settled receipt is droppable unless its candidate is still
-   non-terminal on the candidate ledger — Pending, Judged, or in quarantine.
+   non-terminal on the candidate ledger — Pending, Judged, or failed.
    Such a candidate replayed later must still find the settled root instead of
    re-minting a Ready root and re-running the judgment. A Consumed candidate,
    or one already pruned from the candidate ledger by the cursor-gated
@@ -974,7 +899,7 @@ let settled_receipt_gate ~base_path ~keeper_name view =
       (fun (partition : t) ->
          match partition.state with
          | Settled _ -> true
-         | Ready | Running _ | Completed _ | Abandoned _ | Blocked _ -> false)
+         | Ready | Running _ | Completed _ | Failed _ | Blocked _ -> false)
       view
   in
   if not has_settled
@@ -993,7 +918,7 @@ let settled_receipt_gate ~base_path ~keeper_name view =
                  match candidate.status with
                  | Candidate.Consumed _ -> None
                  | Candidate.Pending _ | Candidate.Judged _
-                 | Candidate.Quarantine _ -> Some candidate.candidate_id)
+                 | Candidate.Judgment_failed _ -> Some candidate.candidate_id)
               candidates))
 ;;
 
@@ -1032,7 +957,7 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
                        flows get their own flow ids, so the next claim
                        re-dispatches without meeting the cut run's attempt. The live
                        ledger held 49 cut runs on 2026-09-26, each waiting
-                       for an operator requeue before this returned them. *)
+                       for an operator before this returned them. *)
                     let* released = advance_state partition Ready in
                     Ok (recovered + 1, released :: latest)
                   | Settled _ when settled_receipt_droppable settled_receipt_gate partition ->
@@ -1042,7 +967,7 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
                        partition ledger grow with consumed board events,
                        one row per judgment, for the keeper's whole life. *)
                     Ok (recovered, latest)
-                  | Ready | Completed _ | Settled _ | Abandoned _ | Blocked _ ->
+                  | Ready | Completed _ | Failed _ | Settled _ | Blocked _ ->
                     Ok (recovered, partition :: latest))
                (Ok (0, []))
         in
@@ -1087,7 +1012,7 @@ let prune_settled_receipts ~base_path ~keeper_name =
           (fun _ (partition : t) ->
              match partition.state with
              | Settled _ -> true
-             | Ready | Running _ | Completed _ | Abandoned _ | Blocked _ -> false)
+             | Ready | Running _ | Completed _ | Failed _ | Blocked _ -> false)
           cached.by_id
       in
       if not any_settled
@@ -1111,7 +1036,7 @@ let prune_settled_receipts ~base_path ~keeper_name =
               (fun (partition : t) ->
                  match partition.state with
                  | Settled _ -> not (settled_receipt_droppable gate partition)
-                 | Ready | Running _ | Completed _ | Abandoned _ | Blocked _ -> true)
+                 | Ready | Running _ | Completed _ | Failed _ | Blocked _ -> true)
               view
           in
           let removed = List.length view - List.length kept in
@@ -1181,7 +1106,7 @@ let claim_ready_exact
             | (Error (Fs_compat.Transaction_content_changed _ | Fs_compat.Invalid_transaction_suffix | (Fs_compat.Stable_lock_contended _ | (Fs_compat.Unexpected_stable_lock_permissions _ | (Fs_compat.Invalid_stable_lock_state _ | (Fs_compat.Unexpected_transaction_file_kind _ | (Fs_compat.Ambiguous_transaction_file_identity _ | (Fs_compat.Transaction_path_binding_changed _ | (Fs_compat.Incomplete_transaction_tail _ | (Fs_compat.Private_jsonl_operation_failed _ | (Fs_compat.Rewrite_stage_failed _ | (Fs_compat.Rewrite_published_durability_unknown _ | (Fs_compat.Transaction_settlement_failed _ | Fs_compat.Transaction_append_failed _)))))))))))) | Ok _) as append_result -> let* cursor = cursor_result ~ledger_path append_result in
               Atomic.set entry.cached (Some { updated with cursor });
               Ok (Some claimed))
-         | Running _ | Completed _ | Settled _ | Abandoned _ | Blocked _ -> Ok None)
+         | Running _ | Completed _ | Failed _ | Settled _ | Blocked _ -> Ok None)
       | Some _ -> Ok None))
   )
 ;;
@@ -1203,7 +1128,7 @@ let transition_running_exact ~base_path ~partition ~worker_epoch decide =
                 "partition %s is owned by worker %s"
                 partition.partition_id
                 (Worker_epoch.to_string running.worker_epoch))
-         | Ready | Completed _ | Settled _ | Abandoned _ | Blocked _ ->
+         | Ready | Completed _ | Failed _ | Settled _ | Blocked _ ->
            Error ("partition is not Running: " ^ partition.partition_id)))
   in
   Ok { partition; changed; write_outcome }
@@ -1312,11 +1237,11 @@ let confirm_completed ~base_path ~(partition : t) =
           Error
             ("completed partition item conflicts with durable state: "
              ^ partition.partition_id)
-        | Some { state = Ready | Running _ | Settled _ | Abandoned _ | Blocked _; _ } ->
+        | Some { state = Ready | Running _ | Failed _ | Settled _ | Blocked _; _ } ->
           Error ("partition is not Completed: " ^ partition.partition_id))
     in
     Ok { partition = confirmed; changed; write_outcome }
-  | Ready | Running _ | Settled _ | Abandoned _ | Blocked _ ->
+  | Ready | Running _ | Failed _ | Settled _ | Blocked _ ->
     Error ("partition is not Completed: " ^ partition.partition_id)
 ;;
 
@@ -1328,6 +1253,16 @@ let block ~now ~worker_epoch ~base_path ~partition reason =
     ~partition
     ~worker_epoch
     (fun _ -> Ok (Blocked { reason; blocked_at = now }))
+;;
+
+let fail ~now ~worker_epoch ~base_path ~partition =
+  let* () = valid_time "partition failure time" now in
+  transition_running_exact
+    ~base_path
+    ~partition
+    ~worker_epoch
+    (fun running ->
+      Ok (Failed { last_visit = last_bound running.progress; failed_at = now }))
 ;;
 
 let defer ~worker_epoch ~base_path ~partition =
@@ -1356,103 +1291,37 @@ let confirm_blocked ~base_path ~(partition : t) =
             ("blocked partition generation conflicts with durable state: "
              ^ partition.partition_id)
         | Some
-            { state = Ready | Running _ | Completed _ | Settled _ | Abandoned _; _ } ->
+            { state = Ready | Running _ | Completed _ | Failed _ | Settled _; _ } ->
           Error ("partition is not Blocked: " ^ partition.partition_id))
     in
     Ok { partition = confirmed; changed; write_outcome }
-  | Ready | Running _ | Completed _ | Settled _ | Abandoned _ ->
+  | Ready | Running _ | Completed _ | Failed _ | Settled _ ->
     Error ("partition is not Blocked: " ^ partition.partition_id)
 ;;
 
-type requeue_decision =
-  | Append_ready of t
-  | Observe_cursor_conflict of string
-  | Observe_generation_conflict of string
-
-let update_requeue_exact_or_observe ~base_path ~keeper_name decide =
-  Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
-    ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
-  let ledger_path = path ~base_path ~keeper_name in
-  run_blocking "board-attention-partition-exact-observe" (fun () ->
-    let entry = cache_entry ledger_path in
-    Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
-      let* view = read_view_blocking ledger_path in
-      let* () = validate_keeper_identity ~keeper_name view in
-      let* decision = decide view in
-      match decision with
-      | `Observe result -> Ok (`Observed result)
-      | `Append (rows, result) ->
-        (match rows with
-         | [] -> Error "exact partition update must append a cursor-fenced row"
-         | _ :: _ ->
-           let* updated = apply_rows view rows in
-           let suffix = serialize rows in
-           (mark_attempt ();
-            match
-              Fs_compat.append_private_jsonl_durable_locked_at_cursor_result
-                ledger_path
-                ~expected:view.cursor
-                suffix
-            with
-            | Error (Fs_compat.Cursor_mismatch _ as conflict) ->
-              Ok
-                (`Observed
-                   (Observe_cursor_conflict
-                      (Fs_compat.private_jsonl_transaction_error_to_string
-                         conflict)))
-            | (Error (Fs_compat.Transaction_content_changed _ | Fs_compat.Invalid_transaction_suffix | (Fs_compat.Stable_lock_contended _ | (Fs_compat.Unexpected_stable_lock_permissions _ | (Fs_compat.Invalid_stable_lock_state _ | (Fs_compat.Unexpected_transaction_file_kind _ | (Fs_compat.Ambiguous_transaction_file_identity _ | (Fs_compat.Transaction_path_binding_changed _ | (Fs_compat.Incomplete_transaction_tail _ | (Fs_compat.Private_jsonl_operation_failed _ | (Fs_compat.Rewrite_stage_failed _ | (Fs_compat.Rewrite_published_durability_unknown _ | (Fs_compat.Transaction_settlement_failed _ | Fs_compat.Transaction_append_failed _)))))))))))) | Ok _) as append_result -> (match exact_cursor_result ~ledger_path append_result with
-               | Error error -> Error error
-               | Ok (cursor, write_outcome) ->
-                 Atomic.set entry.cached (Some { updated with cursor });
-                 Ok (`Written (result, write_outcome)))))))
-  )
-;;
-
-let requeue_blocked ~base_path ~(partition : t) =
+let confirm_failed ~base_path ~(partition : t) =
   match partition.state with
-  | Blocked _ ->
-    let* outcome =
-      update_requeue_exact_or_observe
-        ~base_path
-        ~keeper_name:partition.keeper_name
-        (fun view ->
+  | Failed { last_visit = _; failed_at } ->
+    let* () = valid_time "partition failure time" failed_at in
+    let* (confirmed, changed), write_outcome =
+      update_exact ~base_path ~keeper_name:partition.keeper_name (fun view ->
         match Id_map.find_opt partition.partition_id view.by_id with
         | None ->
           Error ("Board attention partition not found: " ^ partition.partition_id)
-        | Some current when current = partition ->
-          let* ready = advance_state current Ready in
-          Ok (`Append ([ ready ], Append_ready ready))
-        | Some { state = Blocked _; _ } ->
-          Ok
-            (`Observe
-               (Observe_generation_conflict
-                  ("blocked partition generation changed before manual requeue: "
-                   ^ partition.partition_id)))
-        | Some { state = Ready | Running _ | Completed _ | Settled _
-               | Abandoned _; _ } ->
-          Ok
-            (`Observe
-               (Observe_generation_conflict
-                  ("partition already advanced beyond the observed Blocked generation: "
-                   ^ partition.partition_id))))
+        | Some ({ state = Failed _; _ } as durable)
+          when durable = partition ->
+          Ok ([ durable ], (durable, false))
+        | Some { state = Failed _; _ } ->
+          Error
+            ("failed partition generation conflicts with durable state: "
+             ^ partition.partition_id)
+        | Some
+            { state = Ready | Running _ | Completed _ | Settled _ | Blocked _; _ } ->
+          Error ("partition is not Failed: " ^ partition.partition_id))
     in
-    (match outcome with
-     | `Written (Append_ready ready, write_outcome) ->
-       Ok
-         (Requeued
-            { partition = ready
-            ; changed = true
-            ; write_outcome
-            })
-     | `Observed (Observe_generation_conflict detail) ->
-       Ok (Generation_conflict detail)
-     | `Observed (Observe_cursor_conflict detail) ->
-       Ok (Cursor_conflict detail)
-     | `Written ((Observe_cursor_conflict _ | Observe_generation_conflict _), _)
-     | `Observed (Append_ready _) ->
-       Error "invalid exact requeue decision")
-  | Ready | Running _ | Completed _ | Settled _ | Abandoned _ ->
-    Error ("partition is not Blocked: " ^ partition.partition_id)
+    Ok { partition = confirmed; changed; write_outcome }
+  | Ready | Running _ | Completed _ | Settled _ | Blocked _ ->
+    Error ("partition is not Failed: " ^ partition.partition_id)
 ;;
 
 let confirm_ready ~base_path ~(partition : t) =
@@ -1473,14 +1342,14 @@ let confirm_ready ~base_path ~(partition : t) =
           Error
             ("ready partition identity changed before fsync confirmation: "
              ^ partition.partition_id)
-        | Some { state = Blocked _ | Running _ | Completed _ | Settled _
-               | Abandoned _; _ } ->
+        | Some { state = Blocked _ | Running _ | Completed _ | Failed _
+               | Settled _; _ } ->
           Error
             ("partition advanced before Ready fsync confirmation: "
              ^ partition.partition_id))
     in
     Ok { partition = confirmed; changed; write_outcome }
-  | Blocked _ | Running _ | Completed _ | Settled _ | Abandoned _ ->
+  | Blocked _ | Running _ | Completed _ | Failed _ | Settled _ ->
     Error ("partition is not Ready: " ^ partition.partition_id)
 ;;
 
@@ -1504,24 +1373,11 @@ let settle ~now ~base_path ~partition =
     match Id_map.find_opt partition.partition_id view.by_id with
     | None -> Error ("partition settlement target not found: " ^ partition.partition_id)
     | Some ({ state = Settled _; _ } as current) -> Ok ([], current)
-    | Some ({ state = (Completed _ | Blocked _); _ } as current) ->
+    | Some ({ state = Completed _; _ } as current) ->
       let* settled = advance_state current (Settled { settled_at = now }) in
       Ok ([ settled ], settled)
-    | Some ({ state = Ready | Running _ | Abandoned _; _ } as current) ->
-      Error ("only Completed or Blocked partition can settle: " ^ current.partition_id))
-;;
-
-let abandon ~now ~base_path ~partition =
-  let* () = valid_time "partition abandonment time" now in
-  update ~base_path ~keeper_name:partition.keeper_name (fun view ->
-    match Id_map.find_opt partition.partition_id view.by_id with
-    | None -> Error ("partition abandonment target not found: " ^ partition.partition_id)
-    | Some ({ state = Abandoned _; _ } as current) -> Ok ([], current)
-    | Some ({ state = Blocked _; _ } as current) ->
-      let* abandoned = advance_state current (Abandoned { abandoned_at = now }) in
-      Ok ([ abandoned ], abandoned)
-    | Some ({ state = Ready | Running _ | Completed _ | Settled _; _ } as current) ->
-      Error ("only a Blocked partition can be abandoned: " ^ current.partition_id))
+    | Some ({ state = Ready | Running _ | Failed _ | Blocked _; _ } as current) ->
+      Error ("only a Completed partition can settle: " ^ current.partition_id))
 ;;
 
 let ledger_path = path

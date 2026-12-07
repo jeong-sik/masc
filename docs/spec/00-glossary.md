@@ -866,10 +866,13 @@ status: reference
 
 **Board Attention Candidate (Board 판정 후보)**
 : Board_attention lane이 판정할 게시물 하나. 어떤 모델 호출보다 먼저 durable하게
-  저장되고, 생애가 `Pending → Judged → Consumed`다. 다시 해도 같은 결과가 나올 실패일
-  때만 격리(`Quarantine`, 상태값 `Quarantined`) 상태가 된다. 레인이 거친 모든 슬롯이 쓸 수 없는 상태(쿼터
-  소진, 속도 제한, 과부하, 결제 거절, 보내기 전 네트워크 실패) 때문에 거절했으면 후보는 `Pending`으로 남아 다음 판정을
-  기다린다. 판정은 소유 lane이 그 후보
+  저장되고, 생애가 `Pending → Judged → Consumed`다. 판정 레인의 걸음이 입력 탓일 수
+  있는 실패로 끝나면 `Judgment_failed`가 되고, 마지막으로 부른 슬롯의 방문을 같이
+  적는다. 서버는 이 후보를 다시 판정하지 않고, `Pending`으로 돌아가는 전이도 없다.
+  레인이 거친 모든 슬롯이 쉬는 상태(쿼터 소진, 속도 제한, 자리 참, 결제 거절, 보내기 전
+  네트워크 실패)라서 거절했으면 후보는 `Pending`으로 남아 다음 판정을 기다린다. masc가
+  자기 기록을 남기지 못해 파티션이 `Blocked`가 되어도 후보는 `Pending`이다. 후보는 글쓴이가
+  Keeper인지 사람인지(`author`)를 만들 때 한 번 정해 적는다. 판정은 소유 lane이 그 후보
   판정을 durable하게 적용·소비할 때만 넘어가고, 전달 실패는 마지막 실패 증거를 남길
   뿐 후보를 소비하지 않는다. 대기 작업에는 벽시계 만료가 없다. **`Runtime` 항목과
   다른 뜻이다** — 코드가 `candidate`라는 한 단어를 두 곳에 쓴다. 여기서는 판정 대상
@@ -883,43 +886,40 @@ status: reference
   singleton 루트를 받는다. MASC가 Candidate 소유권과 이 상태 머신을 통제하고,
   AGENT_CORE는 승인·디스패치·전진을 맡는다. 런타임 전이는 cursor-fenced 행을 추가하며
   허용된 전이마다 `generation`이 정확히 한 번 증가한다.
-  - 상태는 `Ready`·`Running`·`Completed`·`Settled`·`Abandoned`·`Blocked`다.
+  - 상태는 `Ready`·`Running`·`Completed`·`Failed`·`Settled`·`Blocked`다.
   - `Completed`: 판정 결과(`item : completed_item`)를 확보한 상태.
+  - `Failed`: 걸음이 모든 슬롯을 지났고 그중 쉬지 않는 슬롯이 있었던 상태. 입력 탓일 수
+    있는 실패다. 마지막으로 부른 슬롯의 방문을 적고, 후보도 같은 실패를
+    `Judgment_failed`로 적는다.
   - `Settled`: **판정이 원장에 기록된 끝 상태**. `Settled`를 떠나는 전이는 없다.
     판정 기록 없이는 이 상태에 올 수 없다.
-  - `Abandoned`: **판정 없이 끝난 상태**. `settle`로는 오지 않는다. 원장에서 사라진
-    후보를 가진 `Blocked` 루트를 `reconcile_quarantines`가 포기할 때 이 상태가 된다.
-    일치하는 후보가 아직 `Resumable_pending`이면 `ensure_roots`가 같은 결정론적 식별자의
-    다음 `generation`으로 `Ready`를 다시 연다. 후보가 `Resumable_judged`나
-    `Requeued_resumable`이면 `ensure_roots`는 이 루트를 건드리지 않는다.
-  - 격리된 Candidate는 남아 있지만 그 파티션 기록이 없으면 `ensure_roots`가
-    Candidate 원장을 근거로 기록된 generation의 `Blocked` 루트를 복원한다.
-    격리 원인과 호출 정체성은 보존하고, 찾을 수 없는 세부 내용은 만들어내지 않는다
-    (`Restored_candidate_quarantine`).
+  - `Blocked`: masc가 자기 기록을 남기지 못해 멈춘 상태. 후보 상태는 그대로다.
+    `Failed`와 `Blocked`를 떠나는 전이는 없고, 운영자가 다시 넣는 명령도 없다.
+    두 루트는 후보를 계속 붙잡으므로 `ensure_roots`가 그 후보에 새 루트를 만들지 않는다.
   - `Running`에서 `Ready`로 돌아가는 길은 둘이다. 재시작 복구는 진행 정도와 상관없이
     끊긴 실행을 모두 돌려보낸다. 레인이 거친 모든 슬롯이 쓸 수 없는 상태 때문에 거절하면 워커가
     `defer`로 돌려보낸다. 판정은 읽기만 하는 모델 호출이라 다시 보내도 토큰만 더 쓴다.
-  - 워커는 `Ready` 루트 가운데 모델 호출이 필요 없는 루트(이미 판정·소비·격리됐거나
+  - 워커는 `Ready` 루트 가운데 모델 호출이 필요 없는 루트(이미 판정·소비·실패했거나
     원장에 없는 후보)를 먼저 처리한다. 그다음 가장 오래된 `Pending` 후보의 루트를 잡는다.
   - 경계: 이 상태 머신은 Candidate 생애주기(`Pending → Judged → Consumed`,
-    `Quarantined`)와 다른 층위다.
+    `Judgment_failed`)와 다른 층위다.
   → [Keeper_board_attention_partition](../../lib/keeper/keeper_board_attention_partition.mli)
 
-**Board Attention Quarantine (Board 판정 격리)**
-: 다시 시도해도 고칠 수 없는 실패로 판정을 끝내지 못한 후보(`candidate`)와 파티션을
-  따로 보관하는 상태다. 워커는 격리된 항목을 다시 시도하지 않는다. 슬롯이 전부 쉬는 중이라
-  못 한 판정은 격리하지 않는다. 파티션이 `Ready`로 돌아가면 워커가 유지보수 pulse
-  간격으로 지연 wake를 예약해 새 Board 신호가 없어도 다시 살핀다. 새 신호, 재개,
-  프로세스 시작은 더 일찍 깨울 수 있다. 지연 wake(`rearm`)는 `Running` 파티션을
-  다시 살피는 길일 뿐 격리 해제가 아니며, 격리와 지연(`defer`)은 다른 층위다.
-  - 격리 원인 카테고리(`quarantine_failure_category`): 닫힌 12개 값이다.
-    `Candidate_membership_conflict`·`Durable_partition_invariant`·`Exact_setup_unavailable`·`Exact_flow_replayed`·`Exact_lane_exhausted`(슬롯이
-    모두 실패했지만 전부 쓸 수 없는 상태 때문에 거절한 것은 아님. 입력 크기·형식 거절, 결과를 알 수 없는
-    요청, 쓸 수 없는 답, 타입으로 읽을 수 없는 CLI 거절이 여기에 든다)·`Exact_flow_bookkeeping_failed`(장부
-    기록 실패)·`Exact_completion_failed`(완료 단계 실패)·`Domain_output_invalid`·`Execution_provenance_mismatch`·`Unexpected_worker_failure`·`Exact_execution_quarantined`(호출
-    단계 미기록)·`Exact_execution_interrupted`(프로세스 재시작으로 끊긴 실행. 재시작
-    복구가 끊긴 실행을 `Ready`로 돌려보내므로 새 행은 이 값을 받지 않는다).
-  → [Keeper_board_attention_candidate](../../lib/keeper/keeper_board_attention_candidate.mli)
+**Board Attention Judgment Failure (Board 판정 실패)**
+: 판정 레인의 걸음이 판정 없이 끝났을 때 나뉘는 세 갈래다. 걸음 결과의 typed 값만 읽고
+  문장은 읽지 않는다.
+  - 레인 사정(`Exhausted { standing = Every_slot_resting }`): 지나친 슬롯이 모두 쉬는
+    상태였다. 파티션은 `defer`로 `Ready`에 돌아가고 후보는 `Pending`이다. 워커가
+    유지보수 pulse 간격으로 지연 wake를 예약해 새 Board 신호가 없어도 다시 살핀다.
+  - 입력 탓일 수 있음(`Not_every_slot_resting`): 쉬지 않는 슬롯의 실패가 하나 이상이다.
+    파티션은 `Failed`, 후보는 `Judgment_failed`가 되고 마지막으로 부른 슬롯의 방문을
+    적는다. 다시 판정하지 않는다.
+  - masc 기록 고장(`Walk_stopped`와 걷기 밖의 기록 실패): 파티션은 `Blocked`, 후보는
+    상태 그대로다. 원인은 `Candidate_membership_conflict`·`Durable_partition_invariant`·
+    `Exact_flow_replayed`·`Exact_flow_bookkeeping_failed`·`Exact_completion_failed`·
+    `Unexpected_worker_failure`·`Exact_execution_quarantined`(호출 단계 미기록)의 닫힌 값이다.
+  - 어느 갈래도 운영자가 다시 넣는 명령은 없다.
+  → [Keeper_board_attention_worker](../../lib/keeper/keeper_board_attention_worker.mli)
 
 **Jev (TypeSafe AI System One 판정 어댑터)**
 : Board Attention Candidate의 관련성을 비자기회귀 System One 1회 요청으로 신속 판정하는
@@ -938,8 +938,6 @@ status: reference
     이름과 정규화된 관심사(`board_interests`)를 명시하여, 역할 본문을 state에서 제거하고 신호와 명시적 관심사로 판정한다.
   - 푸시 이벤트 다중 키퍼 배치(#40521): 새 Board 이벤트 발생 시 `Keeper_board_attention_fanout`을 통해
     후보 키퍼들을 단일 evaluate 요청에 복수 질문으로 묶어 일괄 판정한다.
-  - 재큐 후보 우선 판정: 격리(Quarantine)에서 재투입된 후보(`Requeued`)도 `ask_jev`의
-    첫 번째 관문을 거치며, 재큐 후보에도 같은 직접 확정 조건을 적용한다(#40428).
   - 신뢰도 관측 가능성: 확정된 최종 로그 행에 실제 신뢰도가 보존되어 운영자가 임계값을 사후
     재조정할 수 있는 정량적 근거를 제공한다(#40420).
   → [Typesafeai_board_attention](../../lib/typesafeai/typesafeai_board_attention.mli) ·
@@ -3042,7 +3040,6 @@ status: reference
   또는 exact flow의 후보 소진 뒤 CLI 경로도 결과를 주지 못한 경우에 기록된다. 후자는
   아직 바인딩된 후보가 있을 때 `Cli_no_slots`·`Cli_fell_back` 결과로 격리한다. 후보 소진은
   대상을 고르거나 요청을 받아들이는 단계의 거절처럼 응답 전에 일어날 수도 있다.
-  이는 Board Attention의 `Domain_output_invalid`와 소유자 및 격리 상태가 다른 어휘다.
   → [keeper_approval_queue_rules_types](../../lib/keeper_contract/keeper_approval_queue_rules_types.mli) · [hitl_summary_worker](../../lib/keeper/hitl_summary_worker.ml) · [Exact_output](../../packages/agent_core/lib/llm_provider/exact_output.mli)
 
 **Approval Lifecycle (승인 진행 단계)**

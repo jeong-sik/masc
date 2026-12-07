@@ -30,11 +30,10 @@ type exact_provenance = Keeper_board_attention_partition_types.exact_provenance 
   ; plan_fingerprint : string
   ; request_body_sha256 : string
   }
-(** Opaque AGENT_CORE attempt identity. MASC compares and persists these fields but
-    never derives provider, model, tier, retry, or failover policy from them. *)
+(** {!Candidate.exact_provenance}. *)
 
-(** One slot the walk called, recorded before its request left (RFC
-    exact-lane-walks-one-slot-list sections 3.3 and 3.8). *)
+(** {!Candidate.visit}: one slot the walk called, recorded before its request
+    left (RFC exact-lane-walks-one-slot-list sections 3.3 and 3.8). *)
 type visit = Keeper_board_attention_partition_types.visit =
   | Http_visit of exact_provenance
       (** The one attempt the HTTP slot's flow allocated, bound before
@@ -68,25 +67,17 @@ type running_progress = Keeper_board_attention_partition_types.running_progress 
       ; next : slot
       }
 
-(** Each cause is its own constructor and carries the durable progress it
-    had, so the cause is never overwritten by the progress and a reader
-    tells the causes apart by constructor, not by [detail] text. *)
+(** Why masc stopped a walk on its own record. Each cause is its own
+    constructor and carries the durable progress it had, so the cause is
+    never overwritten by the progress and a reader tells the causes apart by
+    constructor, not by [detail] text. A walk that ends on a failure that can
+    be about the input is not blocked: it is [Failed]. *)
 type blocked_reason =
   | Candidate_membership_conflict of string
   | Durable_partition_invariant of string
-  | Exact_setup_unavailable of string
   | Exact_flow_replayed of running_progress option
       (** The exact flow for this partition had already started: a
           concurrent duplicate reached it. *)
-  | Exact_lane_exhausted of
-      { detail : string
-      ; progress : running_progress option
-      }
-      (** The walk passed every slot, and not every slot it passed rested
-          ({!Exact_lane_walk.Not_every_slot_resting}): at least one failure
-          can be about the input. A walk whose every passed slot rested is
-          not blocked; the worker returns it to [Ready] through [defer].
-          [detail] names what the walk saw at each slot. *)
   | Exact_flow_bookkeeping_failed of
       { detail : string
       ; progress : running_progress option
@@ -97,31 +88,13 @@ type blocked_reason =
       ; progress : running_progress option
       }
       (** The judgment arrived but persisting the completion failed. *)
-  | Domain_output_invalid of
-      { detail : string
-      ; progress : running_progress option
-      }
-  | Execution_provenance_mismatch of
-      { detail : string
-      ; progress : running_progress option
-      }
   | Unexpected_worker_failure of
       { detail : string
       ; progress : running_progress option
       }
   | Exact_execution_quarantined of running_progress
-  | Exact_execution_interrupted of running_progress
-      (** A process restart cut a bound execution. [recover_for_process_start]
-          returns a cut run to [Ready], so no new row takes this reason. Rows
-          the ledger already holds keep it until the operator requeue moves
-          them [Blocked -> Ready]. *)
-  | Restored_candidate_quarantine of
-      { failure_category : Candidate.quarantine_failure_category
-      ; attempt_provenance : Candidate.attempt_provenance option
-      }
-      (** The candidate ledger proves that a Blocked partition was durably
-          projected, but the partition row is now absent. Retain the exact
-          category and call identity without inventing the missing detail. *)
+      (** The bind or the move the walk asked for is visible and its fsync
+          is not confirmed. *)
 
 type running_state =
   { worker_epoch : Worker_epoch.t
@@ -136,22 +109,25 @@ type state =
       { item : completed_item
       ; completed_at : float
       }
+  | Failed of
+      { last_visit : visit option
+      ; failed_at : float
+      }
+      (** The walk passed every slot and not every slot it passed rested
+          ({!Exact_lane_walk.Not_every_slot_resting}): at least one failure
+          can be about the input. [last_visit] is the last slot the walk
+          called, as the durable progress named it. The candidate records
+          the same failure ({!Candidate.Judgment_failed}). No transition
+          leaves [Failed]: the candidate is never walked again. *)
   | Settled of { settled_at : float }
       (** Terminal: a judgment is on record. No transition leaves [Settled]. *)
-  | Abandoned of { abandoned_at : float }
-      (** Terminal for judgment purposes and never reached by [settle]: the
-          root gave up its candidate without ever recording one (the worker
-          giving up a [Blocked] root whose candidate a fully decoded ledger
-          no longer holds, at process start or in the drain). [ensure_roots]
-          reopens an [Abandoned] root back to [Ready] (same deterministic
-          identity, next generation) when the matching candidate is still
-          [Resumable_pending] — nothing was ever judged. A [Resumable_judged] or
-          [Requeued_resumable] match leaves [Abandoned] alone, and
-          [reconcile_quarantines] passes over an [Abandoned] root as well. *)
   | Blocked of
       { reason : blocked_reason
       ; blocked_at : float
       }
+      (** masc stopped on its own record. The candidate keeps its status, and
+          no transition leaves [Blocked]: nothing walks the candidate again
+          and no operator command requeues it. *)
 
 type t = private
   { partition_id : string
@@ -177,11 +153,6 @@ type exact_transition =
   ; write_outcome : exact_write_outcome
   }
 
-type requeue_blocked_outcome =
-  | Requeued of exact_transition
-  | Cursor_conflict of string
-  | Generation_conflict of string
-
 val to_yojson : t -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result
 val load : base_path:string -> keeper_name:string -> (t list, string) result
@@ -203,10 +174,9 @@ val ensure_roots :
   Candidate.candidate list ->
   (int, string) result
 (** Persist one deterministic singleton root for each unassigned [Pending] or
-    [Judged] candidate. Also restore a missing [Blocked] root from a candidate's
-    durable quarantine at its recorded generation. The candidate is the proof
-    of that prior Blocked commit; its category and call identity are retained,
-    while unavailable detail is not fabricated. Existing live membership must
+    [Judged] candidate. A failed or consumed candidate gets no root. A
+    candidate whose root is not [Settled] keeps that root, so a [Failed] or
+    [Blocked] root holds its candidate for good. Existing live membership must
     remain one-to-one. *)
 
 (** What a root restoration that rereads its candidates found. *)
@@ -329,6 +299,17 @@ val block :
   blocked_reason ->
   (exact_transition, string) result
 
+val fail :
+  now:float ->
+  worker_epoch:Worker_epoch.t ->
+  base_path:string ->
+  partition:t ->
+  (exact_transition, string) result
+(** Move a [Running] root this worker epoch owns to [Failed], naming the last
+    visit its durable progress holds. The worker calls it when the walk
+    passed every slot and not every slot it passed rested. Only
+    [Fsync_completed] lets the candidate record the failure. *)
+
 val defer :
   worker_epoch:Worker_epoch.t ->
   base_path:string ->
@@ -337,19 +318,14 @@ val defer :
 (** Return a [Running] root this worker epoch owns to [Ready] at the next
     generation, cursor-fenced like every exact transition. The worker calls it
     when every slot the walk passed rested, so the candidate stays Pending and
-    a later claim judges it once a slot frees. The
-    candidate is not quarantined. *)
+    a later claim judges it once a slot frees. *)
 
 val confirm_blocked :
   base_path:string -> partition:t -> (exact_transition, string) result
 
-val requeue_blocked :
-  base_path:string -> partition:t -> (requeue_blocked_outcome, string) result
-(** Atomically move exactly the supplied [Blocked] generation to [Ready].
-    A stale ledger cursor is returned as [Cursor_conflict] without being
-    confused with a changed target. A different durable target generation is
-    returned as [Generation_conflict]; persistence and validation failures
-    remain errors. *)
+val confirm_failed :
+  base_path:string -> partition:t -> (exact_transition, string) result
+(** Reappend an unchanged [Failed] row for fsync confirmation. *)
 
 val confirm_ready :
   base_path:string -> partition:t -> (exact_transition, string) result
@@ -363,17 +339,8 @@ val completed : base_path:string -> keeper_name:string -> (t list, string) resul
 
 val settle :
   now:float -> base_path:string -> partition:t -> (t, string) result
-(** Idempotently mark one [Completed] or terminal [Blocked] root [Settled]
-    after its domain obligation or operator disposition has been applied. *)
-
-val abandon :
-  now:float -> base_path:string -> partition:t -> (t, string) result
-(** Idempotently mark one [Blocked] root [Abandoned]: its candidate is
-    permanently absent from the Candidate ledger, so the root gives up
-    without ever recording a judgment. Unlike [Settled], an [Abandoned] root
-    still reopens through [ensure_roots] when the matching candidate turns
-    out to be alive and [Resumable_pending]. A root that is already
-    [Abandoned] is returned unchanged. *)
+(** Idempotently mark one [Completed] root [Settled] after its candidate
+    applied the judgment. *)
 
 val ledger_path : base_path:string -> keeper_name:string -> string
 

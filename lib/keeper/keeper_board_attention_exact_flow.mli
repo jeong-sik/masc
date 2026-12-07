@@ -64,12 +64,11 @@ val terminal_of_stopped_flow
 
 val error_detail : 'callback_error execution_error -> string
 (** The durable-record sentence for a lane terminal: what the walk saw at
-    each slot. The run record's [detail] field and the Blocked partition
-    reason quote the same words. No caller branches on it. *)
+    each slot. The run record's [detail] field and the worker's failed or
+    blocked step quote the same words. No caller branches on it. *)
 
-(** Snapshot only an effective resumable pending candidate. Quarantined and
-    requeue-requested candidates are not executable; a durably requeued pending
-    candidate is executable through the same walk as a normal pending one. *)
+(** Snapshot only a pending candidate. A judged, failed or consumed candidate
+    is not executable. *)
 val prepare :
   base_path:string ->
   net:Eio_context.eio_net option ->

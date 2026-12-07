@@ -8,48 +8,13 @@ let state_to_string = function
   | Ready -> "ready"
   | Running _ -> "running"
   | Completed _ -> "completed"
+  | Failed _ -> "failed"
   | Settled _ -> "settled"
-  | Abandoned _ -> "abandoned"
   | Blocked _ -> "blocked"
 ;;
 
-let exact_provenance_to_yojson (provenance : exact_provenance) =
-  `Assoc
-    [ "slot_id", `String provenance.slot_id
-    ; "call_id", `String provenance.call_id
-    ; "plan_fingerprint", `String provenance.plan_fingerprint
-    ; "request_body_sha256", `String provenance.request_body_sha256
-    ]
-;;
-
-let candidate_attempt_provenance_to_yojson
-      (provenance : Candidate.attempt_provenance)
-  =
-  exact_provenance_to_yojson
-    { slot_id = provenance.slot_id
-    ; call_id = provenance.call_id
-    ; plan_fingerprint = provenance.plan_fingerprint
-    ; request_body_sha256 = provenance.request_body_sha256
-    }
-;;
-
-let visit_to_yojson = function
-  | Http_visit (provenance : exact_provenance) ->
-    `Assoc
-      [ "kind", `String "http"
-      ; "slot_id", `String provenance.slot_id
-      ; "call_id", `String provenance.call_id
-      ; "plan_fingerprint", `String provenance.plan_fingerprint
-      ; "request_body_sha256", `String provenance.request_body_sha256
-      ]
-  | Cli_visit { runtime_id; call_id; prompt_sha256 } ->
-    `Assoc
-      [ "kind", `String "cli"
-      ; "runtime_id", `String runtime_id
-      ; "call_id", `String call_id
-      ; "prompt_sha256", `String prompt_sha256
-      ]
-;;
+(* One wire shape for a visit, shared with a failed candidate's last visit. *)
+let visit_to_yojson = Candidate.visit_to_yojson
 
 let slot_to_yojson = function
   | Http_slot { slot_id } -> `Assoc [ "kind", `String "http"; "slot_id", `String slot_id ]
@@ -93,44 +58,21 @@ let blocked_reason_to_yojson = function
     `Assoc [ "kind", `String "candidate_membership_conflict"; "detail", `String detail ]
   | Durable_partition_invariant detail ->
     `Assoc [ "kind", `String "durable_partition_invariant"; "detail", `String detail ]
-  | Exact_setup_unavailable detail ->
-    `Assoc [ "kind", `String "exact_setup_unavailable"; "detail", `String detail ]
   | Exact_flow_replayed progress ->
     `Assoc
       [ "kind", `String "exact_flow_replayed"
       ; "progress", optional_progress_to_yojson progress
       ]
-  | Exact_lane_exhausted { detail; progress } ->
-    classified_failure_to_yojson ~kind:"exact_lane_exhausted" detail progress
   | Exact_flow_bookkeeping_failed { detail; progress } ->
     classified_failure_to_yojson ~kind:"exact_flow_bookkeeping_failed" detail progress
   | Exact_completion_failed { detail; progress } ->
     classified_failure_to_yojson ~kind:"exact_completion_failed" detail progress
-  | Domain_output_invalid { detail; progress } ->
-    classified_failure_to_yojson ~kind:"domain_output_invalid" detail progress
-  | Execution_provenance_mismatch { detail; progress } ->
-    classified_failure_to_yojson ~kind:"execution_provenance_mismatch" detail progress
   | Unexpected_worker_failure { detail; progress } ->
     classified_failure_to_yojson ~kind:"unexpected_worker_failure" detail progress
   | Exact_execution_quarantined progress ->
     `Assoc
       [ "kind", `String "exact_execution_quarantined"
       ; "progress", running_progress_to_yojson progress
-      ]
-  | Exact_execution_interrupted progress ->
-    `Assoc
-      [ "kind", `String "exact_execution_interrupted"
-      ; "progress", running_progress_to_yojson progress
-      ]
-  | Restored_candidate_quarantine { failure_category; attempt_provenance } ->
-    `Assoc
-      [ "kind", `String "restored_candidate_quarantine"
-      ; ( "failure_category"
-        , `String (Candidate.quarantine_failure_category_to_string failure_category) )
-      ; ( "attempt_provenance"
-        , match attempt_provenance with
-          | Some provenance -> candidate_attempt_provenance_to_yojson provenance
-          | None -> `Null )
       ]
 ;;
 
@@ -156,10 +98,17 @@ let state_to_yojson = function
       ; "item", completed_item_to_yojson item
       ; "completed_at", `Float completed_at
       ]
+  | Failed { last_visit; failed_at } ->
+    `Assoc
+      [ "kind", `String "failed"
+      ; ( "last_visit"
+        , match last_visit with
+          | Some visit -> visit_to_yojson visit
+          | None -> `Null )
+      ; "failed_at", `Float failed_at
+      ]
   | Settled { settled_at } ->
     `Assoc [ "kind", `String "settled"; "settled_at", `Float settled_at ]
-  | Abandoned { abandoned_at } ->
-    `Assoc [ "kind", `String "abandoned"; "abandoned_at", `Float abandoned_at ]
   | Blocked { reason; blocked_at } ->
     `Assoc
       [ "kind", `String "blocked"
@@ -266,77 +215,7 @@ let ready_confirmation_of_yojson json =
   Ok { partition_id; generation; confirmed_at; runtime_instance_id }
 ;;
 
-let exact_provenance_of_yojson json =
-  let context = "Board attention exact provenance" in
-  let* fields = assoc ~context json in
-  let* () =
-    exact_fields
-      ~context
-      [ "slot_id"; "call_id"; "plan_fingerprint"; "request_body_sha256" ]
-      fields
-  in
-  let* slot_json = field ~context "slot_id" fields in
-  let* slot_id = string_json ~context:(context ^ ".slot_id") slot_json in
-  let* call_json = field ~context "call_id" fields in
-  let* call_id = string_json ~context:(context ^ ".call_id") call_json in
-  let* fingerprint_json = field ~context "plan_fingerprint" fields in
-  let* plan_fingerprint =
-    string_json ~context:(context ^ ".plan_fingerprint") fingerprint_json
-  in
-  let* body_json = field ~context "request_body_sha256" fields in
-  let* request_body_sha256 =
-    string_json ~context:(context ^ ".request_body_sha256") body_json
-  in
-  Ok { slot_id; call_id; plan_fingerprint; request_body_sha256 }
-;;
-
-let candidate_attempt_provenance_of_yojson json =
-  let* (provenance : exact_provenance) = exact_provenance_of_yojson json in
-  Ok
-    ({ Candidate.slot_id = provenance.slot_id
-     ; call_id = provenance.call_id
-     ; plan_fingerprint = provenance.plan_fingerprint
-     ; request_body_sha256 = provenance.request_body_sha256
-     } : Candidate.attempt_provenance)
-;;
-
-let visit_of_yojson json =
-  let context = "Board attention visit" in
-  let* fields = assoc ~context json in
-  let* kind_json = field ~context "kind" fields in
-  let* kind = string_json ~context:(context ^ ".kind") kind_json in
-  match kind with
-  | "http" ->
-    let* () =
-      exact_fields
-        ~context
-        [ "kind"; "slot_id"; "call_id"; "plan_fingerprint"; "request_body_sha256" ]
-        fields
-    in
-    let* slot_json = field ~context "slot_id" fields in
-    let* slot_id = string_json ~context:(context ^ ".slot_id") slot_json in
-    let* call_json = field ~context "call_id" fields in
-    let* call_id = string_json ~context:(context ^ ".call_id") call_json in
-    let* fingerprint_json = field ~context "plan_fingerprint" fields in
-    let* plan_fingerprint =
-      string_json ~context:(context ^ ".plan_fingerprint") fingerprint_json
-    in
-    let* body_json = field ~context "request_body_sha256" fields in
-    let* request_body_sha256 =
-      string_json ~context:(context ^ ".request_body_sha256") body_json
-    in
-    Ok (Http_visit { slot_id; call_id; plan_fingerprint; request_body_sha256 })
-  | "cli" ->
-    let* () = exact_fields ~context [ "kind"; "runtime_id"; "call_id"; "prompt_sha256" ] fields in
-    let* runtime_json = field ~context "runtime_id" fields in
-    let* runtime_id = string_json ~context:(context ^ ".runtime_id") runtime_json in
-    let* call_json = field ~context "call_id" fields in
-    let* call_id = string_json ~context:(context ^ ".call_id") call_json in
-    let* prompt_json = field ~context "prompt_sha256" fields in
-    let* prompt_sha256 = string_json ~context:(context ^ ".prompt_sha256") prompt_json in
-    Ok (Cli_visit { runtime_id; call_id; prompt_sha256 })
-  | value -> Error (Printf.sprintf "unknown Board attention visit kind %S" value)
-;;
+let visit_of_yojson = Candidate.visit_of_yojson
 
 let slot_of_yojson json =
   let context = "Board attention slot" in
@@ -422,30 +301,16 @@ let blocked_reason_of_yojson json =
     let* detail_json = field ~context "detail" fields in
     let* detail = string_json ~context:(context ^ ".detail") detail_json in
     Ok (Durable_partition_invariant detail)
-  | "exact_setup_unavailable" ->
-    let* () = exact_fields ~context [ "kind"; "detail" ] fields in
-    let* detail_json = field ~context "detail" fields in
-    let* detail = string_json ~context:(context ^ ".detail") detail_json in
-    Ok (Exact_setup_unavailable detail)
   | "exact_flow_replayed" ->
     let* () = exact_fields ~context [ "kind"; "progress" ] fields in
     let* progress = optional_progress_field ~context fields in
     Ok (Exact_flow_replayed progress)
-  | "exact_lane_exhausted" ->
-    let* detail, progress = classified_failure_fields ~context fields in
-    Ok (Exact_lane_exhausted { detail; progress })
   | "exact_flow_bookkeeping_failed" ->
     let* detail, progress = classified_failure_fields ~context fields in
     Ok (Exact_flow_bookkeeping_failed { detail; progress })
   | "exact_completion_failed" ->
     let* detail, progress = classified_failure_fields ~context fields in
     Ok (Exact_completion_failed { detail; progress })
-  | "domain_output_invalid" ->
-    let* detail, progress = classified_failure_fields ~context fields in
-    Ok (Domain_output_invalid { detail; progress })
-  | "execution_provenance_mismatch" ->
-    let* detail, progress = classified_failure_fields ~context fields in
-    Ok (Execution_provenance_mismatch { detail; progress })
   | "unexpected_worker_failure" ->
     let* detail, progress = classified_failure_fields ~context fields in
     Ok (Unexpected_worker_failure { detail; progress })
@@ -456,39 +321,6 @@ let blocked_reason_of_yojson json =
     (match progress with
      | Bound _ | Advancing _ -> Ok (Exact_execution_quarantined progress)
      | Unbound -> Error "unbound execution cannot be quarantined")
-  | "exact_execution_interrupted" ->
-    let* () = exact_fields ~context [ "kind"; "progress" ] fields in
-    let* progress_json = field ~context "progress" fields in
-    let* progress = running_progress_of_yojson progress_json in
-    (match progress with
-     | Bound _ | Advancing _ -> Ok (Exact_execution_interrupted progress)
-     | Unbound -> Error "unbound execution cannot be interrupted")
-  | "restored_candidate_quarantine" ->
-    let* () =
-      exact_fields
-        ~context
-        [ "kind"; "failure_category"; "attempt_provenance" ]
-        fields
-    in
-    let* category_json = field ~context "failure_category" fields in
-    let* category =
-      match category_json with
-      | `String raw ->
-        (match Candidate.quarantine_failure_category_of_string raw with
-         | Some category -> Ok category
-         | None -> Error ("unknown Board attention failure category " ^ raw))
-      | _ -> Error "Board attention failure category must be a string"
-    in
-    let* provenance_json = field ~context "attempt_provenance" fields in
-    let* attempt_provenance =
-      match provenance_json with
-      | `Null -> Ok None
-      | json ->
-        candidate_attempt_provenance_of_yojson json |> Result.map Option.some
-    in
-    Ok
-      (Restored_candidate_quarantine
-         { failure_category = category; attempt_provenance })
   | value -> Error (Printf.sprintf "unknown Board attention blocked reason %S" value)
 ;;
 
@@ -531,18 +363,22 @@ let state_of_yojson json =
     let* completed_json = field ~context "completed_at" fields in
     let* completed_at = float_json ~context:(context ^ ".completed_at") completed_json in
     Ok (Completed { item; completed_at })
+  | "failed" ->
+    let* () = exact_fields ~context [ "kind"; "last_visit"; "failed_at" ] fields in
+    let* visit_json = field ~context "last_visit" fields in
+    let* last_visit =
+      match visit_json with
+      | `Null -> Ok None
+      | json -> visit_of_yojson json |> Result.map Option.some
+    in
+    let* failed_json = field ~context "failed_at" fields in
+    let* failed_at = float_json ~context:(context ^ ".failed_at") failed_json in
+    Ok (Failed { last_visit; failed_at })
   | "settled" ->
     let* () = exact_fields ~context [ "kind"; "settled_at" ] fields in
     let* settled_json = field ~context "settled_at" fields in
     let* settled_at = float_json ~context:(context ^ ".settled_at") settled_json in
     Ok (Settled { settled_at })
-  | "abandoned" ->
-    let* () = exact_fields ~context [ "kind"; "abandoned_at" ] fields in
-    let* abandoned_json = field ~context "abandoned_at" fields in
-    let* abandoned_at =
-      float_json ~context:(context ^ ".abandoned_at") abandoned_json
-    in
-    Ok (Abandoned { abandoned_at })
   | "blocked" ->
     let* () = exact_fields ~context [ "kind"; "reason"; "blocked_at" ] fields in
     let* reason_json = field ~context "reason" fields in
@@ -599,7 +435,7 @@ let of_yojson json =
     match state with
     | Completed { item; _ } when String.equal item.candidate_id candidate_id -> Ok ()
     | Completed _ -> Error "completed item identity differs from partition candidate"
-    | Ready | Running _ | Settled _ | Abandoned _ | Blocked _ -> Ok ()
+    | Ready | Running _ | Failed _ | Settled _ | Blocked _ -> Ok ()
   in
   Ok
     { partition_id
@@ -647,7 +483,7 @@ let parse content =
                       then
                         match row.state with
                         | Ready -> Ok ()
-                        | Running _ | Completed _ | Settled _ | Abandoned _
+                        | Running _ | Completed _ | Failed _ | Settled _
                         | Blocked _ ->
                           Error "Ready confirmation belongs to a non-Ready row"
                       else Error "Ready confirmation identity differs from its row"

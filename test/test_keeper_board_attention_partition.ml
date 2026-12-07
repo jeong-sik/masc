@@ -63,6 +63,7 @@ let candidate ?(keeper_name = "alpha") ?(context = context "primary") ~id ~recor
   ; keeper_name
   ; signal
   ; audience = Masc.Board.Discoverable
+  ; author = A.Human_author
   ; keeper_context = context
   ; recorded_at
   ; status = A.Pending { last_delivery_failure = None }
@@ -124,7 +125,7 @@ let claim ~base_path ~worker_epoch ~now =
     |> List.find_opt (fun (partition : P.t) ->
       match partition.state with
       | P.Ready -> true
-      | P.Running _ | P.Completed _ | P.Settled _ | P.Abandoned _
+      | P.Running _ | P.Completed _ | P.Failed _ | P.Settled _
       | P.Blocked _ -> false)
   in
   let target =
@@ -200,7 +201,7 @@ let defer_confirm_and_settle_in_child base_path =
   in
   (match deferred.state with
    | P.Ready -> ()
-   | P.Running _ | P.Completed _ | P.Settled _ | P.Abandoned _ | P.Blocked _ ->
+   | P.Running _ | P.Completed _ | P.Failed _ | P.Settled _ | P.Blocked _ ->
      Alcotest.fail "deferral did not return to Ready");
   ignore
     (P.confirm_ready ~base_path ~partition:deferred
@@ -311,10 +312,9 @@ let test_a_reconstructed_candidate_reuses_its_settled_root () =
        (P.settle ~now:4.0 ~base_path ~partition:confirmed)
      : P.t);
   (* A ledger reconstruction of an event that is genuinely already delivered
-     carries [Consumed], not [Pending]: production flips the Candidate
-     ledger's own status ([Candidate.normalize_requeued_consumed], called
-     right before the happy-path [Partition.settle]) before the root ever
-     reaches [Settled]. That is what this replay must model — see
+     carries [Consumed], not [Pending]: production consumes the Candidate
+     before the happy-path [Partition.settle] moves the root to [Settled].
+     That is what this replay must model — see
      [test_a_still_pending_candidate_keeps_its_settled_root_closed] below for
      the [Pending]-status replay. *)
   let replayed =
@@ -372,9 +372,7 @@ let test_a_still_pending_candidate_keeps_its_settled_root_closed () =
   in
   (* This replay's own [status] never advances past [Pending]. [Settled]
      records a judgment, so it is terminal whatever the Candidate replay
-     says: [ensure_roots] appends nothing and the root stays [Settled]. The
-     give-up that records no judgment is [Abandoned]; see
-     [test_a_still_pending_candidate_reopens_its_abandoned_root]. *)
+     says: [ensure_roots] appends nothing and the root stays [Settled]. *)
   let replayed = { original with recorded_at = 99.0 } in
   Alcotest.(check int)
     "a still-pending candidate appends nothing over a settled root"
@@ -1070,7 +1068,7 @@ let settle_root ~base_path ~id ~recorded_at ~consume_candidate =
      | Ok (A.Delivered delivered) -> (
        match delivered.A.status with
        | A.Consumed _ -> ()
-       | A.Pending _ | A.Judged _ | A.Quarantine _ ->
+       | A.Pending _ | A.Judged _ | A.Judgment_failed _ ->
          Alcotest.fail ("candidate " ^ id ^ " did not reach Consumed"))
      | Ok A.Candidate_absent | Ok (A.Candidate_unreadable _)
      | Ok (A.Judgment_conflict _) | Error _ ->
@@ -1174,11 +1172,11 @@ let test_drain_prune_drops_settled_receipts_and_keeps_running_roots () =
   in
   (match state_of pending_id with
    | Some (P.Settled _) -> ()
-   | Some (P.Ready | P.Running _ | P.Completed _ | P.Abandoned _ | P.Blocked _) | None ->
+   | Some (P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _) | None ->
      Alcotest.fail "the non-terminal candidate lost its settled receipt");
   (match state_of running.P.candidate_id with
    | Some (P.Running _) -> ()
-   | Some (P.Ready | P.Settled _ | P.Completed _ | P.Abandoned _ | P.Blocked _) | None ->
+   | Some (P.Ready | P.Settled _ | P.Completed _ | P.Failed _ | P.Blocked _) | None ->
      Alcotest.fail "a drain prune released or dropped a Running root");
   Alcotest.(check int) "two partitions remain" 2 (List.length remaining);
   Alcotest.(check int)
@@ -1213,7 +1211,7 @@ let test_drain_prune_keeps_settled_receipts_when_candidates_are_unreadable () =
     Sys.mkdir ledger_path 0o700)
 ;;
 
-let test_ready_confirmations_survive_requeue_deferral_and_restart () =
+let test_ready_confirmations_survive_deferral_and_restart () =
   with_temp_base "board-attention-ready-confirmations" @@ fun base_path ->
   let pending = recorded_candidate ~id:"candidate-confirmation" ~recorded_at:1.0 () in
   ignore (roots ~base_path [ pending ] : P.t list);
@@ -1227,31 +1225,20 @@ let test_ready_confirmations_survive_requeue_deferral_and_restart () =
   let ledger_path = P.ledger_path ~base_path ~keeper_name:"alpha" in
   let owner = P.Worker_epoch.generate () in
   let first_claim = claim ~base_path ~worker_epoch:owner ~now:2.0 in
-  let blocked =
-    P.block
-      ~now:3.0
-      ~worker_epoch:owner
-      ~base_path
-      ~partition:first_claim
-      (P.Unexpected_worker_failure { detail = "test failure"; progress = None })
-    |> ok "block before requeue"
-    |> fsynced "block before requeue"
-  in
-  let requeued =
-    match ok "requeue blocked" (P.requeue_blocked ~base_path ~partition:blocked) with
-    | P.Requeued transition -> fsynced "requeue blocked" transition
-    | P.Cursor_conflict detail | P.Generation_conflict detail ->
-      Alcotest.failf "requeue conflicted: %s" detail
+  let first_ready =
+    P.defer ~worker_epoch:owner ~base_path ~partition:first_claim
+    |> ok "first deferral"
+    |> fsynced "first deferral"
   in
   let confirmed =
-    P.confirm_ready ~base_path ~partition:requeued
-    |> ok "confirm requeued Ready"
-    |> fsynced "confirm requeued Ready"
+    P.confirm_ready ~base_path ~partition:first_ready
+    |> ok "confirm deferred Ready"
+    |> fsynced "confirm deferred Ready"
   in
   Alcotest.(check bool)
     "confirmation keeps generation and state"
     true
-    (confirmed = requeued);
+    (confirmed = first_ready);
   let confirmations () = ready_confirmation_events ledger_path in
   let assert_confirmations expected =
     let events = confirmations () in
@@ -1261,7 +1248,7 @@ let test_ready_confirmations_survive_requeue_deferral_and_restart () =
          let open Yojson.Safe.Util in
          Alcotest.(check string)
            "confirmation is attached to the root"
-           requeued.partition_id
+           first_ready.partition_id
            (event |> member "partition_id" |> to_string);
          Alcotest.(check string)
            "confirmation uses the live boot identity"
@@ -1304,7 +1291,7 @@ let test_ready_confirmations_survive_requeue_deferral_and_restart () =
        (P.recover_for_process_start ~now:4.0 ~base_path ~keeper_name:"alpha"));
   assert_confirmations 1;
   ignore
-    (P.confirm_ready ~base_path ~partition:requeued
+    (P.confirm_ready ~base_path ~partition:first_ready
      |> ok "repeat same-generation Ready confirmation"
      |> fsynced "repeat same-generation Ready confirmation"
      : P.t);
@@ -1374,21 +1361,11 @@ let test_ready_confirmations_identify_distinct_process_boots () =
   ignore (roots ~base_path [ pending ] : P.t list);
   let owner = P.Worker_epoch.generate () in
   let running = claim ~base_path ~worker_epoch:owner ~now:2.0 in
-  let blocked =
-    P.block
-      ~now:3.0
-      ~worker_epoch:owner
-      ~base_path
-      ~partition:running
-      (P.Unexpected_worker_failure { detail = "test failure"; progress = None })
-    |> ok "block before multi-boot requeue"
-    |> fsynced "block before multi-boot requeue"
-  in
-  (match ok "multi-boot requeue" (P.requeue_blocked ~base_path ~partition:blocked) with
-   | P.Requeued transition ->
-     ignore (fsynced "multi-boot requeue" transition : P.t)
-   | P.Cursor_conflict detail | P.Generation_conflict detail ->
-     Alcotest.failf "multi-boot requeue conflicted: %s" detail);
+  ignore
+    (P.defer ~worker_epoch:owner ~base_path ~partition:running
+     |> ok "defer before the multi-boot confirmations"
+     |> fsynced "defer before the multi-boot confirmations"
+     : P.t);
   let executable =
     if Filename.is_relative Sys.executable_name
     then Filename.concat (Sys.getcwd ()) Sys.executable_name
@@ -1430,7 +1407,7 @@ let test_ready_confirmations_identify_distinct_process_boots () =
        3
        (List.sort_uniq String.compare boot_ids |> List.length);
      Alcotest.(check bool)
-       "first two observations keep the requeued generation"
+       "first two observations keep the deferred generation"
        true
        (first |> member "generation" = (second |> member "generation"));
      Alcotest.(check bool)
@@ -1476,7 +1453,7 @@ let test_restart_returns_every_running_root_to_ready () =
          &&
          match partition.state with
          | P.Ready -> true
-         | P.Running _ | P.Completed _ | P.Settled _ | P.Abandoned _
+         | P.Running _ | P.Completed _ | P.Failed _ | P.Settled _
          | P.Blocked _ -> false)
       recovered
   in
@@ -1492,32 +1469,20 @@ let test_restart_returns_every_running_root_to_ready () =
 
 let test_provider_neutral_blocked_reason_codec () =
   let reasons : (string * P.blocked_reason) list =
-    [ "setup", P.Exact_setup_unavailable "lane admission unavailable"
+    [ "membership", P.Candidate_membership_conflict "candidate ledger lacks the member"
+    ; "invariant", P.Durable_partition_invariant "walk record disagrees"
     ; "replay", P.Exact_flow_replayed None
     ; "replay-bound", P.Exact_flow_replayed (Some (P.Bound (P.Http_visit (provenance ()))))
-    ; ( "lane-exhausted"
-      , P.Exact_lane_exhausted
-          { detail = "payment refused"; progress = Some (P.Bound (P.Http_visit (provenance ()))) } )
+    ; "replay-cli", P.Exact_flow_replayed (Some (P.Bound (cli_visit ())))
     ; ( "bookkeeping"
       , P.Exact_flow_bookkeeping_failed
           { detail = "receipt not durable"; progress = None } )
     ; ( "completion"
       , P.Exact_completion_failed
           { detail = "completion write failed"; progress = Some (P.Bound (P.Http_visit (provenance ()))) } )
-    ; ( "domain"
-      , P.Domain_output_invalid
-          { detail = "judgment schema rejected"; progress = None } )
-    ; ( "provenance"
-      , P.Execution_provenance_mismatch
-          { detail = "opaque identity mismatch"
-          ; progress = Some (P.Bound (P.Http_visit (provenance ())))
-          } )
     ; ( "worker"
       , P.Unexpected_worker_failure
           { detail = "worker terminated unexpectedly"; progress = None } )
-    ; ( "lane-exhausted-cli"
-      , P.Exact_lane_exhausted
-          { detail = "cli refused"; progress = Some (P.Bound (cli_visit ())) } )
     ; ( "quarantined-advancing-to-cli"
       , P.Exact_execution_quarantined
           (P.Advancing
@@ -1527,17 +1492,6 @@ let test_provider_neutral_blocked_reason_codec () =
     ; ( "quarantined-advancing-unbound"
       , P.Exact_execution_quarantined
           (P.Advancing { last_bound = None; next = P.Http_slot { slot_id = "slot-2" } }) )
-    ; ( "restored-quarantine"
-      , P.Restored_candidate_quarantine
-          { failure_category = A.Exact_execution_interrupted
-          ; attempt_provenance =
-              Some
-                { A.slot_id = "slot-restored"
-                ; call_id = "call-restored"
-                ; plan_fingerprint = "plan-restored"
-                ; request_body_sha256 = "body-restored"
-                }
-          } )
     ]
   in
   List.iteri
@@ -1579,7 +1533,7 @@ let test_provider_neutral_blocked_reason_codec () =
        ~worker_epoch:owner
        ~base_path
        ~partition:claimed
-       (P.Exact_setup_unavailable ""));
+       (P.Durable_partition_invariant ""));
   match ok "load after rejected reason" (P.load ~base_path ~keeper_name:"alpha") with
   | [ { P.state = P.Running { progress = P.Unbound; _ }; _ } ] -> ()
   | _ -> Alcotest.fail "invalid blocked reason mutated the partition"
@@ -1660,6 +1614,35 @@ let test_strict_current_schema_rejects_old_json () =
   expect_error
     "retired judgment failure JSON is rejected"
     (P.of_yojson (replace_field "state" retired_blocked encoded));
+  (* States and reasons the v8 ledger no longer writes are not read either. *)
+  List.iter
+    (fun (label, state) ->
+       expect_error label (P.of_yojson (replace_field "state" state encoded)))
+    [ ( "a lane-exhausted Blocked reason is rejected"
+      , `Assoc
+          [ "kind", `String "blocked"
+          ; ( "reason"
+            , `Assoc
+                [ "kind", `String "exact_lane_exhausted"
+                ; "detail", `String "lane"
+                ; "progress", `Null
+                ] )
+          ; "blocked_at", `Float 3.0
+          ] )
+    ; ( "a restored quarantine Blocked reason is rejected"
+      , `Assoc
+          [ "kind", `String "blocked"
+          ; ( "reason"
+            , `Assoc
+                [ "kind", `String "restored_candidate_quarantine"
+                ; "failure_category", `String "exact_lane_exhausted"
+                ; "attempt_provenance", `Null
+                ] )
+          ; "blocked_at", `Float 3.0
+          ] )
+    ; ( "an Abandoned state is rejected"
+      , `Assoc [ "kind", `String "abandoned"; "abandoned_at", `Float 3.0 ] )
+    ];
   let malformed = replace_field "partition_id" (`String "forged-root") encoded in
   let ledger_path = P.ledger_path ~base_path ~keeper_name:"alpha" in
   ok
@@ -2007,168 +1990,269 @@ let test_progress_transition_table_names_every_pair () =
     shapes
 ;;
 
-(* task-1676: the give-up recorded by [reconcile_quarantines] is [Abandoned],
-   not [Settled]. Judgment-shaped [Settled] stays a real terminal. *)
-let test_abandon_records_a_give_up_not_a_judgment () =
-  with_temp_base "board-attention-partition-abandon-give-up" @@ fun base_path ->
-  let absent = candidate ~id:"candidate-abandoned-give-up" ~recorded_at:1.0 () in
-  ignore (roots ~base_path [ absent ] : P.t list);
+(* Every pair of partition states, with the path that writes each legal one.
+   [Failed], [Blocked] and [Settled] have no exit: a failed walk is never
+   walked again, and masc's own record failure waits for an operator who
+   only reads it. *)
+let test_state_transition_table_names_every_pair () =
+  with_temp_base "board-attention-partition-state-table" @@ fun base_path ->
+  let candidates =
+    List.map
+      (fun index ->
+         candidate
+           ~id:(Printf.sprintf "candidate-state-table-%d" index)
+           ~recorded_at:(float_of_int index)
+           ())
+      [ 1; 2; 3; 4; 5; 6 ]
+  in
+  let ready =
+    match roots ~base_path candidates with
+    | ready :: _ -> ready
+    | [] -> Alcotest.fail "expected Ready roots"
+  in
   let owner = P.Worker_epoch.generate () in
-  let claimed = claim ~base_path ~worker_epoch:owner ~now:10.0 in
-  let proof = provenance ~slot_id:"abandon-slot" ~call_id:"abandon-call" () in
-  let bound =
-    P.bind_visit ~worker_epoch:owner ~base_path ~partition:claimed (P.Http_visit proof)
-    |> ok "bind before abandoning"
-    |> fsynced "bind before abandoning"
+  let step label result = result |> ok label |> fsynced label in
+  let state_json (partition : P.t) =
+    match P.to_yojson partition with
+    | `Assoc fields -> List.assoc "state" fields
+    | _ -> Alcotest.fail "partition row was not an object"
   in
+  let http_a = provenance ~slot_id:"slot-a" ~call_id:"call-a" () in
+  let first = claim ~base_path ~worker_epoch:owner ~now:10.0 in
+  let bound_a =
+    step "bind a" (P.bind_visit ~worker_epoch:owner ~base_path ~partition:first (P.Http_visit http_a))
+  in
+  let completed =
+    step
+      "complete a"
+      (P.complete
+         ~now:11.0
+         ~worker_epoch:owner
+         ~base_path
+         ~partition:bound_a
+         ~item:{ candidate_id = first.candidate_id; judgment = judgment http_a })
+  in
+  let settled = ok "settle a" (P.settle ~now:12.0 ~base_path ~partition:completed) in
+  let second = claim ~base_path ~worker_epoch:owner ~now:13.0 in
+  let failed_a =
+    step
+      "fail after a"
+      (P.fail
+         ~now:14.0
+         ~worker_epoch:owner
+         ~base_path
+         ~partition:
+           (step
+              "bind a again"
+              (P.bind_visit ~worker_epoch:owner ~base_path ~partition:second (P.Http_visit http_a))))
+  in
+  let third = claim ~base_path ~worker_epoch:owner ~now:15.0 in
+  let failed_none = step "fail unbound" (P.fail ~now:16.0 ~worker_epoch:owner ~base_path ~partition:third) in
+  let fourth = claim ~base_path ~worker_epoch:owner ~now:17.0 in
   let blocked =
-    P.block
-      ~now:11.0
-      ~worker_epoch:owner
-      ~base_path
-      ~partition:bound
-      (P.Exact_execution_quarantined (P.Bound (P.Http_visit proof)))
-    |> ok "block the abandoned candidate"
-    |> fsynced "block the abandoned candidate"
+    step
+      "block"
+      (P.block
+         ~now:18.0
+         ~worker_epoch:owner
+         ~base_path
+         ~partition:fourth
+         (P.Durable_partition_invariant "walk record disagrees"))
   in
-  let abandoned =
-    ok "abandon" (P.abandon ~now:12.0 ~base_path ~partition:blocked)
+  let fifth = claim ~base_path ~worker_epoch:owner ~now:19.0 in
+  let advancing =
+    step
+      "advance before a call"
+      (P.record_advance
+         ~worker_epoch:owner
+         ~base_path
+         ~partition:fifth
+         ~left:(http_slot "slot-c")
+         ~next:(http_slot "slot-b"))
   in
-  let abandoned_again =
-    ok "abandon idempotently" (P.abandon ~now:99.0 ~base_path ~partition:abandoned)
+  let shapes =
+    [ "ready", ready
+    ; "running unbound", first
+    ; "running bound http a", bound_a
+    ; "running advancing none to http b", advancing
+    ; "completed http a", completed
+    ; "failed http a", failed_a
+    ; "failed none", failed_none
+    ; "settled", settled
+    ; "blocked", blocked
+    ]
   in
-  Alcotest.(check bool) "abandon is idempotent" true (abandoned = abandoned_again);
-  match abandoned.P.state with
-  | P.Abandoned { abandoned_at } ->
-    Alcotest.(check bool) "give-up time is recorded" true (Float.equal abandoned_at 12.0)
-  | P.Settled _ -> Alcotest.fail "give-up still recorded as a judgment (Settled)"
-  | _ -> Alcotest.fail "abandon did not produce a terminal give-up state"
+  let legal =
+    [ "ready", "running unbound" (* claim_ready_exact *)
+    ; "running unbound", "ready" (* process-start recovery or defer *)
+    ; "running bound http a", "ready" (* process-start recovery or defer *)
+    ; "running advancing none to http b", "ready" (* process-start recovery or defer *)
+    ; "running unbound", "running bound http a" (* bind_visit *)
+    ; "running unbound", "running advancing none to http b" (* record_advance before a call *)
+    ; "running unbound", "completed http a" (* complete_existing_judgment *)
+    ; "running bound http a", "completed http a" (* complete of the bound attempt *)
+    ; "running bound http a", "failed http a" (* fail after the bound slot *)
+    ; "running unbound", "failed none" (* fail before any call *)
+    ; "running advancing none to http b", "failed none" (* fail before any call *)
+    ; "running unbound", "blocked" (* block *)
+    ; "running bound http a", "blocked" (* block *)
+    ; "running advancing none to http b", "blocked" (* block *)
+    ; "completed http a", "settled" (* settle *)
+    ]
+  in
+  let base =
+    match P.to_yojson first with
+    | `Assoc fields -> fields
+    | _ -> Alcotest.fail "partition row was not an object"
+  in
+  let generation = first.generation in
+  let next_generation = ok "next generation" (P.Generation.next generation) in
+  let row state generation =
+    `Assoc
+      (List.map
+         (fun (key, value) ->
+            match key with
+            | "state" -> key, state
+            | "generation" -> key, P.Generation.to_yojson generation
+            | _ -> key, value)
+         base)
+    |> Yojson.Safe.to_string
+  in
+  let ledger_path = P.ledger_path ~base_path ~keeper_name:"alpha" in
+  List.iter
+    (fun (previous_label, previous) ->
+       List.iter
+         (fun (next_label, next) ->
+            let contents =
+              row (state_json previous) generation
+              ^ "\n"
+              ^ row (state_json next) next_generation
+              ^ "\n"
+            in
+            let expected =
+              List.exists
+                (fun (from, into) ->
+                   String.equal from previous_label && String.equal into next_label)
+                legal
+            in
+            let observed =
+              match P.validate_serialized ~base_path ~ledger_path contents with
+              | Ok () -> true
+              | Error (_ : string) -> false
+            in
+            Alcotest.(check bool) (previous_label ^ " -> " ^ next_label) expected observed)
+         shapes)
+    shapes
 ;;
 
-(* task-1676: a [Resumable_pending] replay over an [Abandoned] root is the
-   desync shape task-1660 measured (21 live candidates, 360-378h): the root
-   gave up without any judgment on record. [ensure_roots] reopens the same
-   deterministic identity at the next generation. *)
-let test_a_still_pending_candidate_reopens_its_abandoned_root () =
-  with_temp_base "board-attention-partition-abandoned-reopen" @@ fun base_path ->
-  let pending = candidate ~id:"candidate-abandoned-reopen" ~recorded_at:1.0 () in
+(* A failed walk names the last slot it called and keeps its candidate: the
+   root is not settled, not walked again, and a replay of the same Board event
+   makes no second root. *)
+let test_a_failed_root_names_its_last_visit_and_holds_its_candidate () =
+  with_temp_base "board-attention-partition-failed-root" @@ fun base_path ->
+  let pending = candidate ~id:"candidate-failed-root" ~recorded_at:1.0 () in
   ignore (roots ~base_path [ pending ] : P.t list);
   let owner = P.Worker_epoch.generate () in
-  let claimed = claim ~base_path ~worker_epoch:owner ~now:10.0 in
-  let proof = provenance ~slot_id:"reopen-slot" ~call_id:"reopen-call" () in
-  let bound =
-    P.bind_visit ~worker_epoch:owner ~base_path ~partition:claimed (P.Http_visit proof)
-    |> ok "bind before abandoning"
-    |> fsynced "bind before abandoning"
-  in
-  let blocked =
-    P.block
-      ~now:11.0
+  let claimed = claim ~base_path ~worker_epoch:owner ~now:2.0 in
+  let cli = cli_visit () in
+  let failed =
+    P.bind_visit ~worker_epoch:owner ~base_path ~partition:claimed cli
+    |> ok "bind the CLI slot"
+    |> fsynced "bind the CLI slot"
+    |> fun partition ->
+    P.record_advance
       ~worker_epoch:owner
       ~base_path
-      ~partition:bound
-      (P.Exact_execution_quarantined (P.Bound (P.Http_visit proof)))
-    |> ok "block the reopen candidate"
-    |> fsynced "block the reopen candidate"
+      ~partition
+      ~left:(cli_slot "cli-runtime-1")
+      ~next:(http_slot "slot-after-cli")
+    |> ok "move past the CLI slot"
+    |> fsynced "move past the CLI slot"
+    |> fun partition ->
+    P.fail ~now:3.0 ~worker_epoch:owner ~base_path ~partition
+    |> ok "fail the walk"
+    |> fsynced "fail the walk"
   in
-  let abandoned = ok "abandon" (P.abandon ~now:12.0 ~base_path ~partition:blocked) in
-  let replayed = { pending with recorded_at = 99.0 } in
+  (match failed.state with
+   | P.Failed { last_visit = Some visit; failed_at } ->
+     Alcotest.(check bool) "the failure names the last bound visit" true (visit = cli);
+     Alcotest.(check (float 0.0)) "the failure time is recorded" 3.0 failed_at
+   | P.Failed { last_visit = None; _ } ->
+     Alcotest.fail "the failure lost the visit the walk bound"
+   | P.Ready | P.Running _ | P.Completed _ | P.Settled _ | P.Blocked _ ->
+     Alcotest.fail "fail did not produce Failed");
+  Alcotest.(check bool)
+    "the Failed row survives the codec"
+    true
+    (ok "decode Failed" (P.of_yojson (P.to_yojson failed)) = failed);
+  expect_error "a Failed root does not settle" (P.settle ~now:4.0 ~base_path ~partition:failed);
   Alcotest.(check int)
-    "one pass appends exactly the reopen"
-    1
+    "a pending replay makes no second root behind a Failed one"
+    0
     (ok
-       "ensure_roots over abandoned root"
-       (P.ensure_roots ~base_path ~keeper_name:"alpha" [ replayed ]));
-  (match ok "load reopened root" (P.load ~base_path ~keeper_name:"alpha") with
-   | [ { P.state = P.Ready; generation; partition_id; created_at; _ } ] ->
-     Alcotest.(check bool)
-       "reopened root keeps its original deterministic identity"
-       true
-       (String.equal partition_id abandoned.P.partition_id);
-     Alcotest.(check (float 0.0)) "original creation time is retained" 1.0 created_at;
-     Alcotest.(check bool)
-       "reopened root advances to the next generation"
-       false
-       (P.Generation.equal generation abandoned.P.generation)
-   | _ -> Alcotest.fail "still-pending candidate did not reopen its abandoned root");
-  let state_kind (partition : P.t) =
-    match partition.P.state with
-    | P.Ready -> "ready"
-    | P.Running _ -> "running"
-    | P.Completed _ -> "completed"
-    | P.Settled _ -> "settled"
-    | P.Abandoned _ -> "abandoned"
-    | P.Blocked _ -> "blocked"
-  in
-  let states =
-    ledger_lines (P.ledger_path ~base_path ~keeper_name:"alpha")
-    |> List.map (fun line ->
-           match P.of_yojson (Yojson.Safe.from_string line) with
-           | Ok partition -> state_kind partition
-           | Error _ -> "undecodable")
-  in
-  Alcotest.(check (list string))
-    "give-up then reopen are both durable"
-    [ "ready"; "running"; "running"; "blocked"; "abandoned"; "ready" ]
-    states
-;;
-
-(* task-1674: the reopen gate is the candidate's own shape, not the root
-   state alone. A [Judged] (or quarantined-toward-judgment) replay must keep
-   its [Abandoned] root closed — reopening it here would race the
-   quarantine-generation bookkeeping [#37668 pinned]. A [Pending] replay is
-   the desync shape task-1660 measured and is the only thing that reopens. *)
-let test_a_judged_candidate_keeps_its_abandoned_root_closed () =
-  with_temp_base "board-attention-partition-judged-gate" @@ fun base_path ->
-  let judged = candidate ~id:"candidate-judged-gate" ~recorded_at:1.0 () in
-  ignore (roots ~base_path [ judged ] : P.t list);
-  let owner = P.Worker_epoch.generate () in
-  let claimed = claim ~base_path ~worker_epoch:owner ~now:10.0 in
-  let proof = provenance ~slot_id:"gate-slot" ~call_id:"gate-call" () in
-  let bound =
-    P.bind_visit ~worker_epoch:owner ~base_path ~partition:claimed (P.Http_visit proof)
-    |> ok "bind before gate block"
-    |> fsynced "bind before gate block"
-  in
-  let blocked =
-    P.block
-      ~now:11.0
-      ~worker_epoch:owner
-      ~base_path
-      ~partition:bound
-      (P.Exact_execution_quarantined (P.Bound (P.Http_visit proof)))
-    |> ok "block the gate candidate"
-    |> fsynced "block the gate candidate"
-  in
-  ignore (ok "abandon for gate" (P.abandon ~now:12.0 ~base_path ~partition:blocked) : P.t);
-  (* The Candidate ledger replay carries a judgment: this is the shape a
-     [Requeued_resumable] candidate has after its dedicated reconciliation
-     path has already recorded one. *)
-  let replayed =
-    { judged with
-      A.status =
-        A.Judged
-          { judgment = judgment proof
-          ; last_delivery_failure = None
-          }
+       "ensure roots behind Failed"
+       (P.ensure_roots ~base_path ~keeper_name:"alpha" [ { pending with recorded_at = 9.0 } ]));
+  let failure : A.judgment_failure =
+    { last_visit = Some cli
+    ; partition_id = failed.partition_id
+    ; partition_generation = failed.generation
+    ; failed_at = 3.0
     }
   in
   Alcotest.(check int)
-    "a judged candidate keeps its abandoned root closed"
+    "a failed candidate gets no root"
     0
     (ok
-       "ensure_roots over a judged replay"
-       (P.ensure_roots ~base_path ~keeper_name:"alpha" [ replayed ]));
-  let reloaded = ok "load after judged replay" (P.load ~base_path ~keeper_name:"alpha") in
-  let latest =
-    List.find_opt
-      (fun (p : P.t) -> String.equal p.P.candidate_id "candidate-judged-gate")
-      reloaded
+       "ensure roots for a failed candidate"
+       (P.ensure_roots
+          ~base_path
+          ~keeper_name:"alpha"
+          [ candidate ~id:"candidate-failed-elsewhere" ~recorded_at:5.0 ()
+            |> fun row -> { row with status = A.Judgment_failed failure }
+          ]));
+  ignore
+    (ok
+       "restart over a Failed root"
+       (P.recover_for_process_start ~now:6.0 ~base_path ~keeper_name:"alpha")
+     : int);
+  match ok "load after restart" (P.load ~base_path ~keeper_name:"alpha") with
+  | [ only ] when only = failed -> ()
+  | _ -> Alcotest.fail "a restart or a replay moved the Failed root"
+;;
+
+(* masc's own record failure stops the root for good. No settle, no new
+   root for its pending candidate, and a restart keeps it. *)
+let test_a_blocked_root_holds_its_candidate () =
+  with_temp_base "board-attention-partition-blocked-root" @@ fun base_path ->
+  let pending = candidate ~id:"candidate-blocked-root" ~recorded_at:1.0 () in
+  ignore (roots ~base_path [ pending ] : P.t list);
+  let owner = P.Worker_epoch.generate () in
+  let claimed = claim ~base_path ~worker_epoch:owner ~now:2.0 in
+  let blocked =
+    P.block
+      ~now:3.0
+      ~worker_epoch:owner
+      ~base_path
+      ~partition:claimed
+      (P.Candidate_membership_conflict "candidate ledger lacks partition member")
+    |> ok "block the root"
+    |> fsynced "block the root"
   in
-  match latest with
-  | Some { P.state = P.Abandoned { abandoned_at }; _ } ->
-    Alcotest.(check (float 0.0)) "abandonment is untouched" 12.0 abandoned_at
-  | _ -> Alcotest.fail "judged replay changed the abandoned root's state"
+  expect_error "a Blocked root does not settle" (P.settle ~now:4.0 ~base_path ~partition:blocked);
+  Alcotest.(check int)
+    "a pending replay makes no second root behind a Blocked one"
+    0
+    (ok
+       "ensure roots behind Blocked"
+       (P.ensure_roots ~base_path ~keeper_name:"alpha" [ { pending with recorded_at = 9.0 } ]));
+  ignore
+    (ok
+       "restart over a Blocked root"
+       (P.recover_for_process_start ~now:5.0 ~base_path ~keeper_name:"alpha")
+     : int);
+  match ok "load after restart" (P.load ~base_path ~keeper_name:"alpha") with
+  | [ only ] when only = blocked -> ()
+  | _ -> Alcotest.fail "a restart or a replay moved the Blocked root"
 ;;
 
 let test_actual_partition_write_metadata_follows_the_original_append () =
@@ -2275,9 +2359,9 @@ let () =
             `Quick
             test_drain_prune_keeps_settled_receipts_when_candidates_are_unreadable
         ; Alcotest.test_case
-            "Ready confirmations survive requeue, deferral, and restarts"
+            "Ready confirmations survive deferral and restarts"
             `Quick
-            test_ready_confirmations_survive_requeue_deferral_and_restart
+            test_ready_confirmations_survive_deferral_and_restart
         ; Alcotest.test_case
             "Ready confirmations identify distinct process boots"
             `Quick
@@ -2311,17 +2395,17 @@ let () =
             `Quick
             test_current_root_restore_rejects_a_purged_candidate
         ; Alcotest.test_case
-            "abandon records a give-up, not a judgment"
+            "the state transition table names every pair"
             `Quick
-            test_abandon_records_a_give_up_not_a_judgment
+            test_state_transition_table_names_every_pair
         ; Alcotest.test_case
-            "still-pending candidate reopens its abandoned root"
+            "a failed root names its last visit and holds its candidate"
             `Quick
-            test_a_still_pending_candidate_reopens_its_abandoned_root
+            test_a_failed_root_names_its_last_visit_and_holds_its_candidate
         ; Alcotest.test_case
-            "a judged candidate keeps its abandoned root closed"
+            "a blocked root holds its candidate"
             `Quick
-            test_a_judged_candidate_keeps_its_abandoned_root_closed
+            test_a_blocked_root_holds_its_candidate
         ] )
     ]
 ;;

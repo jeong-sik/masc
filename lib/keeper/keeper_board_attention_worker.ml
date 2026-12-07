@@ -1,7 +1,6 @@
 module Candidate = Keeper_board_attention_candidate
 module Exact_flow = Keeper_board_attention_exact_flow
 module Partition = Keeper_board_attention_partition
-module Quarantine_pair = Keeper_board_attention_quarantine_pair
 module Rearm = Keeper_board_attention_rearm_state
 module Wake = Keeper_board_attention_worker_wake
 
@@ -29,6 +28,10 @@ type step =
   | Partition_blocked of
       { candidate_id : string
       ; reason : Partition.blocked_reason
+      }
+  | Partition_failed of
+      { candidate_id : string
+      ; detail : string
       }
   | Judgment_deferred of
       { candidate_id : string
@@ -588,148 +591,6 @@ let confirm_blocked_transition ~base_path transition =
        Error ("Blocked partition fsync remains unconfirmed: " ^ detail))
 ;;
 
-let failure_category_of_reason = function
-  | Partition.Candidate_membership_conflict _ ->
-    Candidate.Candidate_membership_conflict
-  | Partition.Durable_partition_invariant _ ->
-    Candidate.Durable_partition_invariant
-  | Partition.Exact_setup_unavailable _ -> Candidate.Exact_setup_unavailable
-  | Partition.Exact_flow_replayed _ -> Candidate.Exact_flow_replayed
-  | Partition.Exact_lane_exhausted _ -> Candidate.Exact_lane_exhausted
-  | Partition.Exact_flow_bookkeeping_failed _ ->
-    Candidate.Exact_flow_bookkeeping_failed
-  | Partition.Exact_completion_failed _ -> Candidate.Exact_completion_failed
-  | Partition.Domain_output_invalid _ -> Candidate.Domain_output_invalid
-  | Partition.Execution_provenance_mismatch _ ->
-    Candidate.Execution_provenance_mismatch
-  | Partition.Unexpected_worker_failure _ ->
-    Candidate.Unexpected_worker_failure
-  | Partition.Exact_execution_quarantined _ ->
-    Candidate.Exact_execution_quarantined
-  | Partition.Exact_execution_interrupted _ ->
-    Candidate.Exact_execution_interrupted
-  | Partition.Restored_candidate_quarantine { failure_category; _ } ->
-    failure_category
-;;
-
-let candidate_provenance (provenance : Partition.exact_provenance) :
-    Candidate.attempt_provenance
-  =
-  { slot_id = provenance.slot_id
-  ; call_id = provenance.call_id
-  ; plan_fingerprint = provenance.plan_fingerprint
-  ; request_body_sha256 = provenance.request_body_sha256
-  }
-;;
-
-(* The candidate's quarantine names the last HTTP attempt the walk bound. A
-   CLI visit has no AGENT_CORE receipt to name. *)
-let attempt_provenance_of_visit = function
-  | Partition.Http_visit provenance -> Some (candidate_provenance provenance)
-  | Partition.Cli_visit { runtime_id = _; call_id = _; prompt_sha256 = _ } -> None
-;;
-
-let attempt_provenance_of_progress = function
-  | Partition.Bound visit -> attempt_provenance_of_visit visit
-  | Partition.Advancing { last_bound = Some visit; next = _ } ->
-    attempt_provenance_of_visit visit
-  | Partition.Advancing { last_bound = None; next = _ } -> None
-  | Partition.Unbound -> None
-;;
-
-let attempt_provenance_of_reason = function
-  | Partition.Restored_candidate_quarantine { attempt_provenance; _ } ->
-    attempt_provenance
-  | Partition.Exact_execution_quarantined progress
-  | Partition.Exact_execution_interrupted progress
-  | Partition.Exact_flow_replayed (Some progress)
-  | Partition.Exact_lane_exhausted { progress = Some progress; _ }
-  | Partition.Exact_flow_bookkeeping_failed { progress = Some progress; _ }
-  | Partition.Exact_completion_failed { progress = Some progress; _ }
-  | Partition.Domain_output_invalid { progress = Some progress; _ }
-  | Partition.Execution_provenance_mismatch { progress = Some progress; _ }
-  | Partition.Unexpected_worker_failure { progress = Some progress; _ } ->
-    attempt_provenance_of_progress progress
-  | Partition.Candidate_membership_conflict _
-  | Partition.Durable_partition_invariant _
-  | Partition.Exact_setup_unavailable _
-  | Partition.Exact_flow_replayed None
-  | Partition.Exact_lane_exhausted { progress = None; _ }
-  | Partition.Exact_flow_bookkeeping_failed { progress = None; _ }
-  | Partition.Exact_completion_failed { progress = None; _ }
-  | Partition.Domain_output_invalid { progress = None; _ }
-  | Partition.Execution_provenance_mismatch { progress = None; _ }
-  | Partition.Unexpected_worker_failure { progress = None; _ } -> None
-;;
-
-(* What a Blocked root does to its candidate.
-
-   The ledger holds the candidate: the block is recorded on it as a
-   quarantine, which an operator requeue can release.
-
-   Every row of the ledger decoded and none is the candidate: there is no row
-   to quarantine and nothing a requeue could release, so the root is given
-   up. [Abandoned] records no judgment, and [ensure_roots] reopens the root
-   if that candidate id is recorded again and is pending. A retire ends here:
-   it moves the whole candidate store aside and leaves no tombstone (#28770).
-
-   The candidate is not among the readable rows and the ledger holds rows the
-   decoder refused: the candidate may be one of them, with a judgment or a
-   quarantine this build cannot read. The root stays [Blocked] with no
-   quarantine on record. The next process start that reads the row
-   quarantines it; one that finds every row readable and no such candidate
-   gives the root up.
-
-   Process start and the drain both project a Blocked root here (#48785). *)
-let project_blocked_root ~now ~base_path (partition : Partition.t) =
-  match partition.state with
-  | Partition.Blocked { reason; blocked_at } ->
-    let failure_category = failure_category_of_reason reason in
-    let* lookup =
-      Candidate.lookup
-        ~base_path
-        ~keeper_name:partition.keeper_name
-        ~candidate_id:partition.candidate_id
-    in
-    (match lookup with
-     | Candidate.In_ledger candidate ->
-       Candidate.quarantine
-         ~base_path
-         ~candidate
-         ~partition_id:partition.partition_id
-         ~partition_generation:partition.generation
-         ~failure_category
-         ~attempt_provenance:(attempt_provenance_of_reason reason)
-         ~quarantined_at:blocked_at
-       |> Result.map ignore
-     | Candidate.Not_in_ledger ->
-       Log.Keeper.error
-         ~keeper_name:partition.keeper_name
-         "Board attention candidate is absent from the ledger; abandoning its blocked partition keeper=%s partition=%s candidate=%s blocked_for=%s"
-         partition.keeper_name
-         partition.partition_id
-         partition.candidate_id
-         (Candidate.quarantine_failure_category_to_string failure_category);
-       let* (_ : Partition.t) = Partition.abandon ~now ~base_path ~partition in
-       Ok ()
-     | Candidate.Behind_rejected_rows { rejected_rows } ->
-       Log.Keeper.error
-         ~keeper_name:partition.keeper_name
-         "Board attention candidate is not among the readable rows of a ledger holding %d unreadable row(s); its partition stays blocked keeper=%s partition=%s candidate=%s blocked_for=%s"
-         rejected_rows
-         partition.keeper_name
-         partition.partition_id
-         partition.candidate_id
-         (Candidate.quarantine_failure_category_to_string failure_category);
-       Ok ())
-  | Partition.Ready
-  | Partition.Running _
-  | Partition.Completed _
-  | Partition.Settled _
-  | Partition.Abandoned _ ->
-    Error ("partition is not Blocked: " ^ partition.partition_id)
-;;
-
 let blocked_step ~now ~worker_epoch ~base_path partition reason =
   let* transition =
     Partition.block
@@ -740,8 +601,98 @@ let blocked_step ~now ~worker_epoch ~base_path partition reason =
       reason
   in
   let* blocked = confirm_blocked_transition ~base_path transition in
-  let* () = project_blocked_root ~now ~base_path blocked in
   Ok (Partition_blocked { candidate_id = blocked.candidate_id; reason })
+;;
+
+let confirm_failed_transition ~base_path transition =
+  match transition.Partition.write_outcome with
+  | Partition.Fsync_completed -> Ok transition.partition
+  | Partition.Visible_sync_unconfirmed _ ->
+    let* confirmed =
+      Partition.confirm_failed ~base_path ~partition:transition.partition
+    in
+    (match confirmed.write_outcome with
+     | Partition.Fsync_completed -> Ok confirmed.partition
+     | Partition.Visible_sync_unconfirmed detail ->
+       Error ("Failed partition fsync remains unconfirmed: " ^ detail))
+;;
+
+(* What a Failed root records on its candidate.
+
+   The ledger holds the candidate: it records the failure the root names, at
+   the root's generation. Repeating that record changes nothing.
+
+   Every row of the ledger decoded and none is the candidate: there is no
+   row to record the failure on, and the root keeps it.
+
+   The candidate is not among the readable rows and the ledger holds rows the
+   decoder refused: the candidate may be one of them. The next process start
+   that reads the row records the failure.
+
+   The drain records it right after the root fails, and process start
+   records it for a root a crash left between the two writes. *)
+let project_failed_root ~base_path (partition : Partition.t) =
+  match partition.state with
+  | Partition.Failed { last_visit; failed_at } ->
+    let failure : Candidate.judgment_failure =
+      { last_visit
+      ; partition_id = partition.partition_id
+      ; partition_generation = partition.generation
+      ; failed_at
+      }
+    in
+    let* lookup =
+      Candidate.lookup
+        ~base_path
+        ~keeper_name:partition.keeper_name
+        ~candidate_id:partition.candidate_id
+    in
+    (match lookup with
+     | Candidate.In_ledger candidate ->
+       Candidate.record_judgment_failure ~base_path ~candidate failure
+       |> Result.map ignore
+     | Candidate.Not_in_ledger ->
+       Log.Keeper.error
+         ~keeper_name:partition.keeper_name
+         "Board attention candidate is absent from the ledger; its failed partition keeps the failure keeper=%s partition=%s candidate=%s"
+         partition.keeper_name
+         partition.partition_id
+         partition.candidate_id;
+       Ok ()
+     | Candidate.Behind_rejected_rows { rejected_rows } ->
+       Log.Keeper.error
+         ~keeper_name:partition.keeper_name
+         "Board attention candidate is not among the readable rows of a ledger holding %d unreadable row(s); its failure waits for a readable ledger keeper=%s partition=%s candidate=%s"
+         rejected_rows
+         partition.keeper_name
+         partition.partition_id
+         partition.candidate_id;
+       Ok ())
+  | Partition.Ready
+  | Partition.Running _
+  | Partition.Completed _
+  | Partition.Settled _
+  | Partition.Blocked _ ->
+    Error ("partition is not Failed: " ^ partition.partition_id)
+;;
+
+(* The walk's own sentence stays where the run already wrote it: the
+   exact-lane run record closes with the same words as [detail]. *)
+let failed_step ~now ~worker_epoch ~base_path latest_partition ~detail =
+  let* transition =
+    Partition.fail ~now ~worker_epoch ~base_path ~partition:!latest_partition
+  in
+  let* failed = confirm_failed_transition ~base_path transition in
+  latest_partition := failed;
+  Log.Keeper.warn
+    ~keeper_name:failed.keeper_name
+    "board_attention_judgment_failed keeper=%s candidate=%s partition=%s detail=%s"
+    failed.keeper_name
+    failed.candidate_id
+    failed.partition_id
+    detail;
+  let* () = project_failed_root ~base_path failed in
+  Ok (Partition_failed { candidate_id = failed.candidate_id; detail })
 ;;
 
 let confirm_completed_transition
@@ -842,8 +793,8 @@ let is_not_relevant_completion partition =
      | Keeper_board_attention_judgment.Relevant -> false)
   | Partition.Ready
   | Partition.Running _
+  | Partition.Failed _
   | Partition.Settled _
-  | Partition.Abandoned _
   | Partition.Blocked _ -> false
 ;;
 
@@ -925,8 +876,8 @@ let deliver_completed ~base_path ~keeper_name partition =
             { partition; reason = Held_judgment_conflict { recorded; offered } }))
   | Partition.Ready
   | Partition.Running _
+  | Partition.Failed _
   | Partition.Settled _
-  | Partition.Abandoned _
   | Partition.Blocked _ ->
     Error
       ("completed partition query returned non-Completed state: "
@@ -1116,12 +1067,6 @@ let settle_existing_consumed
         "existing consumed completion"
         transition
     in
-    let* (_ : Candidate.candidate) =
-      Candidate.normalize_requeued_consumed
-        ~base_path
-        ~keeper_name:completed.keeper_name
-        ~candidate_id:completed.candidate_id
-    in
     let* settled =
       Partition.settle ~now:(now ()) ~base_path ~partition:completed
     in
@@ -1177,15 +1122,17 @@ let process_pending
   with
   | Error error ->
     (match execution_disposition !latest_partition error with
+     | Execution_deferred { detail } ->
+       deferred_step ~worker_epoch ~base_path latest_partition ~detail
+     | Execution_failed { detail } ->
+       failed_step ~now:(now ()) ~worker_epoch ~base_path latest_partition ~detail
      | Execution_blocked reason ->
        blocked_step
          ~now:(now ())
          ~worker_epoch
          ~base_path
          !latest_partition
-         reason
-     | Execution_deferred { detail } ->
-       deferred_step ~worker_epoch ~base_path latest_partition ~detail)
+         reason)
   | Ok judgment ->
     let* projection =
       complete_projection
@@ -1228,10 +1175,8 @@ let process_claimed
          partition
          (Partition.Candidate_membership_conflict detail)
      | Ok () ->
-       (match Candidate.status_view candidate.status with
-        | Candidate.Direct_resumable (Candidate.Resumable_pending _)
-        | Candidate.Requeued_resumable
-            { resumable = Candidate.Resumable_pending _; _ } ->
+       (match candidate.status with
+        | Candidate.Pending _ ->
           (match prepared with
            | Some (candidate_id, prepared)
              when String.equal candidate_id candidate.candidate_id ->
@@ -1248,32 +1193,30 @@ let process_claimed
                ("Board attention claimed Pending candidate without successful "
                 ^ "pre-claim exact setup: "
                 ^ candidate.candidate_id))
-        | Candidate.Direct_resumable (Candidate.Resumable_judged judged)
-        | Candidate.Requeued_resumable
-            { resumable = Candidate.Resumable_judged judged; _ } ->
+        | Candidate.Judged judged ->
           complete_existing_judgment
             ~now
             ~worker_epoch
             ~base_path
             latest_partition
             judged.judgment
-        | Candidate.Direct_resumable (Candidate.Resumable_consumed consumed)
-        | Candidate.Requeued_resumable
-            { resumable = Candidate.Resumable_consumed consumed; _ } ->
+        | Candidate.Consumed consumed ->
           settle_existing_consumed
             ~now
             ~worker_epoch
             ~base_path
             latest_partition
             consumed.judgment
-        | Candidate.Suspended_quarantine _ ->
+        | Candidate.Judgment_failed _ ->
+          (* A failed candidate is never walked again, and only a contradiction
+             of the two ledgers gives it a claimable root. *)
           blocked_step
             ~now:(now ())
             ~worker_epoch
             ~base_path
             partition
             (Partition.Durable_partition_invariant
-               ("Quarantined Board attention candidate became claimable: "
+               ("Board attention candidate whose judgment failed became claimable: "
                 ^ candidate.candidate_id))))
 ;;
 
@@ -1282,8 +1225,8 @@ type ready_root_work =
   | Lane_free
   | Skip_ready
 
-(* A Ready root whose candidate is already judged, consumed, quarantined,
-   absent or mismatched is finished without a lane call. A Pending comment
+(* A Ready root whose candidate is already judged, consumed, failed, absent
+   or mismatched is finished without a lane call. A Pending comment
    candidate on an Unlisted or Direct parent post is skipped without invoking
    the model judge. *)
 let ready_root_work candidates (partition : Partition.t) =
@@ -1293,21 +1236,13 @@ let ready_root_work candidates (partition : Partition.t) =
     (match validate_partition_member partition candidate with
      | Error _ -> Lane_free
      | Ok () ->
-       (match Candidate.status_view candidate.status with
-        | Candidate.Direct_resumable (Candidate.Resumable_pending _)
-        | Candidate.Requeued_resumable
-            { resumable = Candidate.Resumable_pending _; _ } ->
+       (match candidate.status with
+        | Candidate.Pending _ ->
           (match Candidate.candidate_parent_visibility_filter candidate with
            | Ok Candidate.Keep_discoverable_comment -> Needs_lane candidate
            | Ok Candidate.Skip_non_discoverable_comment | Error _ -> Skip_ready)
-        | Candidate.Direct_resumable
-            (Candidate.Resumable_judged _ | Candidate.Resumable_consumed _)
-        | Candidate.Requeued_resumable
-            { resumable =
-                (Candidate.Resumable_judged _ | Candidate.Resumable_consumed _)
-            ; _
-            }
-        | Candidate.Suspended_quarantine _ -> Lane_free))
+        | Candidate.Judged _ | Candidate.Judgment_failed _ | Candidate.Consumed _ ->
+          Lane_free))
 ;;
 
 type 'prepared ready_selection =
@@ -1362,8 +1297,8 @@ let prepare_next_ready
          | Partition.Ready
          | Partition.Running _
          | Partition.Completed _
+         | Partition.Failed _
          | Partition.Settled _
-         | Partition.Abandoned _
          | Partition.Blocked _ -> lane_free, needs_lane)
       partitions
       ([], [])
@@ -1394,344 +1329,31 @@ let prepare_next_ready
   | [], [] -> Ok No_ready_root
 ;;
 
-let confirm_requeue_transition ~base_path transition =
-  match transition.Partition.write_outcome with
-  | Partition.Fsync_completed -> Ok transition
-  | Partition.Visible_sync_unconfirmed _ ->
-    let* confirmed =
-      Partition.confirm_ready
-        ~base_path
-        ~partition:transition.partition
-    in
-    (match confirmed.write_outcome with
-     | Partition.Fsync_completed -> Ok confirmed
-     | Partition.Visible_sync_unconfirmed detail ->
-       Error ("requeued partition fsync remains unconfirmed: " ^ detail))
-;;
-
-let rec converge_requeue_conflict
-    ?(remaining_cursor_retries = 2)
-    ~base_path
-    ~keeper_name
-    ~partition
-    ~expected_quarantine_id
-    ()
-  =
-  let* candidates = Candidate.load_candidates ~base_path ~keeper_name in
-  let* candidate =
-    match
-      List.find_opt
-        (fun candidate ->
-           String.equal
-             candidate.Candidate.candidate_id
-             partition.Partition.candidate_id)
-        candidates
-    with
-    | Some candidate -> Ok candidate
-    | None ->
-      Error
-        ("partition candidate disappeared during requeue convergence: "
-         ^ partition.candidate_id)
-  in
-  let* () =
-    match Candidate.status_view candidate.status with
-    | Candidate.Requeued_resumable
-        { quarantine =
-            { quarantine
-            ; phase = Candidate.Requeued _
-            }
-        ; _
-        }
-      when String.equal quarantine.partition_id partition.partition_id
-           && String.equal quarantine.quarantine_id expected_quarantine_id
-           && Partition.Generation.equal
-                quarantine.partition_generation
-                partition.generation ->
-      Ok ()
-    | Candidate.Direct_resumable _
-    | Candidate.Requeued_resumable
-        { quarantine =
-            { phase = Candidate.Quarantined | Candidate.Requeue_requested _ | Candidate.Requeued _
-            ; _
-            }
-        ; _
-        }
-    | Candidate.Suspended_quarantine _ ->
-      Error
-        ("candidate quarantine generation changed during requeue convergence: "
-         ^ partition.partition_id)
-  in
+(* Process start: a root a crash left [Failed] before its candidate recorded
+   the failure records it now. A root whose candidate already holds it changes
+   nothing. *)
+let reconcile_failures ~base_path ~keeper_name =
   let* partitions = Partition.load ~base_path ~keeper_name in
-  let* current =
-    match
-      List.find_opt
-        (fun current ->
-           String.equal current.Partition.partition_id partition.partition_id)
-        partitions
-    with
-    | Some current -> Ok current
-    | None ->
-      Error
-        ("partition disappeared during requeue convergence: "
-         ^ partition.partition_id)
-  in
-  match current.state with
-  | Partition.Ready
-    when Partition.Generation.is_direct_successor
-           ~previous:partition.generation
-           current.generation ->
-    let* confirmation = Partition.confirm_ready ~base_path ~partition:current in
-    confirm_requeue_transition ~base_path confirmation
-  | Partition.Blocked _ when current = partition ->
-    if remaining_cursor_retries <= 0
-    then
-      Error
-        ("partition ledger cursor remained conflicted after bounded requeue retries: "
-         ^ partition.partition_id)
-    else
-      let* outcome = Partition.requeue_blocked ~base_path ~partition:current in
-      (match outcome with
-       | Partition.Requeued transition ->
-         confirm_requeue_transition ~base_path transition
-       | Partition.Cursor_conflict _ ->
-         converge_requeue_conflict
-           ~remaining_cursor_retries:(remaining_cursor_retries - 1)
-           ~base_path
-           ~keeper_name
-           ~partition
-           ~expected_quarantine_id
-           ()
-       | Partition.Generation_conflict detail ->
-         Error ("partition target generation changed during requeue: " ^ detail))
-  | Partition.Ready
-  | Partition.Blocked _
-  | Partition.Running _
-  | Partition.Completed _
-  | Partition.Settled _
-  | Partition.Abandoned _ ->
-    Error
-      ("partition generation changed during requeue convergence: "
-       ^ partition.partition_id)
+  List.fold_left
+    (fun result (partition : Partition.t) ->
+       let* () = result in
+       match partition.state with
+       | Partition.Failed _ -> project_failed_root ~base_path partition
+       | Partition.Ready
+       | Partition.Running _
+       | Partition.Completed _
+       | Partition.Settled _
+       | Partition.Blocked _ -> Ok ())
+    (Ok ())
+    partitions
 ;;
 
-let confirm_requeue_outcome
-      ~base_path
-      ~keeper_name
-      ~partition
-      ~expected_quarantine_id
-  = function
-  | Partition.Requeued transition ->
-    confirm_requeue_transition ~base_path transition
-  | Partition.Cursor_conflict _ ->
-    converge_requeue_conflict
-      ~base_path
-      ~keeper_name
-      ~partition
-      ~expected_quarantine_id
-      ()
-  | Partition.Generation_conflict detail ->
-    Error ("partition target generation changed during requeue: " ^ detail)
-;;
-
-(* A Ready partition that its candidate's quarantine contradicts is taken out
-   of Ready on its own, the way a failed run is: claimed under this worker's
-   epoch and blocked with a durable-invariant reason. Blocking it projects a
-   new quarantine at that Blocked generation onto the candidate, so the
-   operator requeue applies to it and the other partitions keep draining. *)
-let block_inconsistent_ready
-      ~now
-      ~worker_epoch
-      ~base_path
-      ~keeper_name
-      (partition : Partition.t)
-      (state : Candidate.quarantine_state)
-      inconsistency
-  =
-  let detail =
-    Printf.sprintf
-      "%s: quarantine=%s"
-      (Quarantine_pair.inconsistency_to_string inconsistency)
-      state.quarantine.quarantine_id
-  in
-  Log.Keeper.error
-    ~keeper_name
-    "Board attention quarantine contradicts its Ready partition; blocking that partition keeper=%s partition=%s candidate=%s detail=%s"
-    keeper_name
-    partition.partition_id
-    partition.candidate_id
-    detail;
-  let* claimed =
-    Partition.claim_ready_exact
-      ~now
-      ~worker_epoch
-      ~base_path
-      ~keeper_name
-      ~partition_id:partition.partition_id
-      ~generation:partition.generation
-  in
-  match claimed with
-  | Some running ->
-    let* (_ : step) =
-      blocked_step
-        ~now
-        ~worker_epoch
-        ~base_path
-        running
-        (Partition.Durable_partition_invariant detail)
-    in
-    Ok ()
-  | None ->
-    (* The row, or the ledger cursor, moved after this pass read it. The
-       drain claims a row that is still Ready: a quarantined or
-       requeue-requested candidate is blocked there the same way, and a
-       requeued one is judged under the operator's authorization. *)
-    Log.Keeper.warn
-      ~keeper_name
-      "Board attention Ready partition moved before process-start recovery could block it keeper=%s partition=%s"
-      keeper_name
-      partition.partition_id;
-    Ok ()
-;;
-
-let reconcile_quarantines ~now ~worker_epoch ~base_path ~keeper_name =
-  (* The candidate store is read once and carried, not re-read per partition.
-     Finishing a requeue and blocking a contradicted Ready row write a
-     candidate, and those branches re-read the store for the rest of the
-     pass. Projecting a Blocked row writes only that row's own candidate,
-     which no later iteration reads, so it carries the list on.
-
-     Measured 2026-09-05 on this fleet: one keeper carries 1,219 partitions
-     against 1,216 candidates, so the loop parsed a 27 MB ledger 1,219 times
-     in a pass. That site allocated 2.1 GB in twenty-five seconds, the
-     largest single source in an otherwise idle server. *)
-  let* initial_candidates = Candidate.load_candidates ~base_path ~keeper_name in
-  let* (_ : int) =
-    Partition.ensure_roots ~base_path ~keeper_name initial_candidates
-  in
-  let* partitions = Partition.load ~base_path ~keeper_name in
-  let rec loop candidates = function
-    | [] -> Ok ()
-    | partition :: rest ->
-      let loop_reloaded rest =
-        let* candidates = Candidate.load_candidates ~base_path ~keeper_name in
-        loop candidates rest
-      in
-      (* Shadowed so a branch that carries the list on calls [loop], and a
-         branch that must re-read calls or re-binds [loop_reloaded]. *)
-      let loop rest = loop candidates rest in
-      (match
-         List.find_opt
-           (fun candidate ->
-              String.equal
-                candidate.Candidate.candidate_id
-                partition.Partition.candidate_id)
-           candidates
-       with
-       | None ->
-         (* Mirror of the Completed finalizer's [Candidate_absent] outcome
-            (#28770): a retire moves the whole candidate store aside and
-            leaves no tombstone, so a quarantine naming a retired candidate
-            can never be acknowledged or requeued. Erroring here fataled the
-            whole worker at every process start (stage=process_recovery,
-            2026-08-16, three fleet keepers), which is exactly the permanent
-            re-encounter the finalizer branch exists to stop. A Blocked root
-            goes through [project_blocked_root], which gives it up when the
-            ledger can say the candidate is gone; every other state passes
-            through the same way a present candidate with a non-quarantine
-            status does below. *)
-         (match partition.state with
-          | Partition.Blocked _ ->
-            let* () = project_blocked_root ~now ~base_path partition in
-            loop rest
-          | Partition.Ready | Partition.Running _ | Partition.Completed _
-          | Partition.Settled _ | Partition.Abandoned _ -> loop rest)
-       | Some candidate ->
-         (match Candidate.status_view candidate.status with
-          | Candidate.Direct_resumable _ ->
-            (match partition.state with
-             | Partition.Blocked _ ->
-               let* () = project_blocked_root ~now ~base_path partition in
-               loop rest
-             | Partition.Ready
-             | Partition.Running _
-             | Partition.Completed _
-             | Partition.Settled _
-             | Partition.Abandoned _ -> loop rest)
-          | Candidate.Suspended_quarantine state
-          | Candidate.Requeued_resumable { quarantine = state; _ } ->
-            (match Quarantine_pair.classify partition state with
-             | Quarantine_pair.Blocked_requeue_requested ->
-               let* (_ : Candidate.candidate) =
-                 Candidate.finish_quarantine_requeue
-                   ~base_path
-                   ~candidate
-                   ~partition_id:partition.partition_id
-                   ~expected_quarantine_id:state.quarantine.quarantine_id
-                   ~requeued_at:now
-               in
-               (* This branch wrote a candidate; the rest of the pass reads the
-                  store again rather than the copy taken before it. *)
-               let loop rest = loop_reloaded rest in
-               let* (_ : Partition.exact_transition) =
-                 let* outcome = Partition.requeue_blocked ~base_path ~partition in
-                 confirm_requeue_outcome
-                   ~base_path
-                   ~keeper_name
-                   ~partition
-                   ~expected_quarantine_id:state.quarantine.quarantine_id
-                   outcome
-               in
-               loop rest
-             | Quarantine_pair.Blocked_awaiting_request -> loop rest
-             | Quarantine_pair.Blocked_requeued ->
-               let* (_ : Partition.exact_transition) =
-                 let* outcome = Partition.requeue_blocked ~base_path ~partition in
-                 confirm_requeue_outcome
-                   ~base_path
-                   ~keeper_name
-                   ~partition
-                   ~expected_quarantine_id:state.quarantine.quarantine_id
-                   outcome
-               in
-               loop rest
-             | Quarantine_pair.Blocked_unrecorded ->
-               let* () = project_blocked_root ~now ~base_path partition in
-               loop rest
-             | Quarantine_pair.Ready_requeued ->
-               (* Authorization survives subsequent execution/deferral cycles.
-                  A spent lane returns Running to Ready at a later generation,
-                  while the candidate retains the original quarantine as
-                  evidence. *)
-               let* confirmation = Partition.confirm_ready ~base_path ~partition in
-               let* (_ : Partition.exact_transition) =
-                 confirm_requeue_transition ~base_path confirmation
-               in
-               loop rest
-             | Quarantine_pair.Inconsistent inconsistency ->
-               let* () =
-                 block_inconsistent_ready
-                   ~now
-                   ~worker_epoch
-                   ~base_path
-                   ~keeper_name
-                   partition
-                   state
-                   inconsistency
-               in
-               loop_reloaded rest
-             | Quarantine_pair.Advanced_requeued
-             | Quarantine_pair.Advanced_without_requeue
-             | Quarantine_pair.Other_partition -> loop rest)))
-  in
-  loop initial_candidates partitions
-;;
-
-(* A Consumed candidate whose partition is not yet Settled or Abandoned is
-   still read when that partition settles or blocks; without its row the
-   drain blocks the partition, finds no candidate to quarantine and gives the
-   root up (#48785). Once its candidate is Consumed a partition only moves
-   toward Settled or Abandoned, so reading the partitions before the
-   candidate prune can keep a row one wake too long, never drop it too soon.
+(* A Consumed candidate whose partition is not yet Settled is still read when
+   that partition settles; without its row the drain blocks the partition on
+   a membership conflict (#48785). Once its candidate is Consumed a partition
+   only moves toward Settled, so reading the partitions before the candidate
+   prune can keep a row one wake too long, never drop it too soon. A [Failed]
+   or [Blocked] partition holds its candidate for good, so it keeps the row.
    A Completed partition whose judgment the candidate refused keeps the row
    for as long as it stays Completed: the owner walk reads it on every pass. *)
 let open_partition_candidates partitions =
@@ -1741,8 +1363,9 @@ let open_partition_candidates partitions =
        | Partition.Ready
        | Partition.Running _
        | Partition.Completed _
+       | Partition.Failed _
        | Partition.Blocked _ -> Some partition.candidate_id
-       | Partition.Settled _ | Partition.Abandoned _ -> None)
+       | Partition.Settled _ -> None)
     partitions
 ;;
 
@@ -1843,8 +1466,8 @@ let process_next_with_claim_ready_exact_current_typed
            | Partition.Ready -> true
            | Partition.Running _
            | Partition.Completed _
+           | Partition.Failed _
            | Partition.Settled _
-           | Partition.Abandoned _
            | Partition.Blocked _ -> false)
         partitions)
   in
@@ -2246,7 +1869,7 @@ let drain_available_with_process ~yield ~process =
       yield ();
       loop
         { judgments = progress.judgments + 1; steps = progress.steps + 1 }
-    | Ok (Candidate_already_consumed _ | Partition_blocked _) ->
+    | Ok (Candidate_already_consumed _ | Partition_blocked _ | Partition_failed _) ->
       yield ();
       loop { progress with steps = progress.steps + 1 }
     (* Stop here. The deferred root is Ready again and the oldest root that
@@ -2436,9 +2059,7 @@ let run
                  ~base_path
                  ~keeper_name
              in
-             let* () =
-               reconcile_quarantines ~now ~worker_epoch ~base_path ~keeper_name
-             in
+             let* () = reconcile_failures ~base_path ~keeper_name in
              let* (_ : Keeper_registry.wakeup_outcome option) =
                replay_completed_owner_wake
                  ~base_path
@@ -2538,7 +2159,7 @@ module For_testing = struct
   let deliver_and_settle_completed = deliver_and_settle_completed
   let prunes_and_read = prunes_and_read
 
-  let reconcile_quarantines = reconcile_quarantines
+  let reconcile_failures = reconcile_failures
   let process_next = process_next
   let process_next_exact = process_next_exact
   let process_next_with_claim_ready_exact = process_next_with_claim_ready_exact

@@ -450,9 +450,13 @@ let wake_reason_label = function
   | Vote_on_self_comment -> "vote_on_self_comment"
 ;;
 
+type author =
+  | Keeper_author
+  | Human_author
+
 (* A registry row or stored metadata of this workspace names a Keeper. The
    shape of a name decides nothing. *)
-let sender_kind_of_author
+let author_of_name
       ~(registered : Keeper_registry.registry_entry list)
       ~persisted
       author
@@ -464,8 +468,14 @@ let sender_kind_of_author
           names entry.name || names entry.meta.name)
        registered
      || List.exists names persisted
-  then Keeper_stimulus_wake_policy.Keeper_sender
-  else Keeper_stimulus_wake_policy.Human_sender
+  then Keeper_author
+  else Human_author
+;;
+
+let sender_kind_of_author ~registered ~persisted author =
+  match author_of_name ~registered ~persisted author with
+  | Keeper_author -> Keeper_stimulus_wake_policy.Keeper_sender
+  | Human_author -> Keeper_stimulus_wake_policy.Human_sender
 ;;
 
 let wake_policy ~sender_kind (reason : wake_reason) =

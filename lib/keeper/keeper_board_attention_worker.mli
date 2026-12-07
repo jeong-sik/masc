@@ -12,7 +12,8 @@ type record_failure =
           before the call. The root is blocked as a durable invariant. *)
   | Record_unconfirmed of string
       (** The row is visible, and its fsync is not confirmed. The root is
-          blocked as a quarantined execution with that row's progress. *)
+          blocked as [Exact_execution_quarantined] with that row's
+          progress. *)
 
 type contention =
   { keeper_name : string
@@ -33,13 +34,18 @@ type step =
       { candidate_id : string
       ; reason : Keeper_board_attention_partition.blocked_reason
       }
-      (** The root went [Blocked] for [reason]. With its candidate in the
-          ledger, the block was recorded on the candidate as a quarantine.
-          Without it there is nothing to quarantine and the step is still
-          this one: a fully decoded ledger that lacks the candidate has the
-          root [Abandoned] right after the block, and a ledger holding rows
-          the decoder refused leaves the root [Blocked], because the
-          candidate may be one of those rows. Process start does the same. *)
+      (** masc could not record its own fact, and the root went [Blocked]
+          for [reason]. The candidate keeps its status and nothing walks it
+          again. *)
+  | Partition_failed of
+      { candidate_id : string
+      ; detail : string
+      }
+      (** The walk passed every slot and not every slot it passed rested.
+          The root is [Failed] and the candidate records the failure with
+          the last visit the walk bound; when the ledger cannot show the
+          candidate, process start records it later. [detail] is the walk's
+          sentence, the one its run record closed with. *)
   | Judgment_deferred of
       { candidate_id : string
       ; detail : string
@@ -48,7 +54,7 @@ type step =
           was busy: an HTTP rate limit, quota, full capacity or payment
           refusal, or an HTTP slot passed over while all its seats were held,
           then a typed CLI quota or usage-limit refusal. The partition is [Ready] again at the
-          next generation and the candidate stays Pending, not quarantined.
+          next generation and the candidate stays Pending.
           [detail] is the lane's sentence, the one its run record closed
           with. *)
   | Registry_fenced
@@ -94,7 +100,7 @@ type drain_outcome =
     deferred root is the oldest Ready root that needs the lane, so another
     iteration would claim it straight back into the same exhausted lane.
     Ready roots that need no lane call (their candidate is already judged,
-    consumed, quarantined or absent) are claimed before any root that does,
+    consumed, failed or absent) are claimed before any root that does,
     so they never wait behind it. One worker-owned delayed wake, using the
     existing maintenance pulse interval, reinspects the Ready root even if
     no further Board signal arrives. A Board signal, resume, or process start
@@ -255,18 +261,13 @@ module For_testing : sig
       and minting roots over it raises a fresh Ready root over the settled
       partition. Production passes no hooks. *)
 
-  val reconcile_quarantines :
-    now:float ->
-    worker_epoch:Keeper_board_attention_partition.Worker_epoch.t ->
+  val reconcile_failures :
     base_path:string ->
     keeper_name:string ->
     (unit, string) result
-  (** The process-start quarantine reconciliation pass [run] performs, under
-      the epoch of the worker that owns the pass. A Ready partition its
-      candidate's quarantine contradicts is claimed and blocked with a
-      [Durable_partition_invariant] reason instead of failing the pass.
-      Exposed so a test can drive it without standing up the full Eio worker
-      lifecycle. *)
+  (** The process-start pass [run] performs: every [Failed] root records its
+      failure on its candidate, once. Exposed so a test can drive it without
+      standing up the full Eio worker lifecycle. *)
 
   val drain_outcome_label : drain_outcome -> string
   (** The drain verdict as one token, as logged. Retry_later keeps its reason
@@ -376,11 +377,10 @@ module For_testing : sig
        , record_failure Keeper_board_attention_exact_flow.execution_error )
        result) ->
     (drain_outcome, string) result
-  (** Drain every currently claimable root. Terminal failures remain Blocked and
-      completion durability failures return without re-entering AGENT_CORE. A
-      Blocked root whose candidate is not in the ledger does not end the
-      drain: it is abandoned, or stays Blocked when the ledger holds rows the
-      decoder refused, and the drain goes on to the next root. Exact claim
+  (** Drain every currently claimable root. A walk that can have failed on its
+      input leaves the root [Failed], masc's own record failure leaves it
+      [Blocked], and the drain goes on to the next root; completion
+      durability failures return without re-entering AGENT_CORE. Exact claim
       contention returns [Retry_later] without recursive same-turn retry. A lane
       whose every slot refused for its account's standing returns [Lane_deferred] with
       the root [Ready] and its candidate Pending. *)

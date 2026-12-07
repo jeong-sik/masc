@@ -1210,16 +1210,22 @@ let pending_board_event_of_stimulus
        pending_board_event_of_board_observation
          ~discoverable:false ~meta ~arrived_at:stimulus.arrived_at observation
      | Board_signal.Available Keeper_board_audience.Judge_discoverable ->
+       let record_failed detail =
+         { Board_signal.operation = Board_signal.Record_attention_candidate
+         ; post_id = stimulus.post_id
+         ; error = Board.Read_source_unavailable (Board.Io_error detail) }
+       in
+       let* author =
+         Keeper_board_attention_candidate.author_of_signal ~base_path addressed.signal
+         |> Result.map_error record_failed
+       in
        let candidate = Keeper_board_attention_candidate.of_board_signal
-         ~meta ~recorded_at:stimulus.arrived_at addressed in
+         ~meta ~author ~recorded_at:stimulus.arrived_at addressed in
        (* The candidate identity derives from the original immutable event.
           Replaying after an ACK failure cannot submit a second judgment. *)
        Keeper_board_attention_candidate.record_and_wake ~base_path candidate
        |> Result.map (fun _ -> None)
-       |> Result.map_error (fun detail ->
-         { Board_signal.operation = Board_signal.Record_attention_candidate
-         ; post_id = stimulus.post_id
-         ; error = Board.Read_source_unavailable (Board.Io_error detail) }))
+       |> Result.map_error record_failed)
   | Keeper_event_queue.Board_signal bs ->
     Result.bind
       (Board_signal.board_observation_of_board_stimulus ~post_id:stimulus.post_id bs)
@@ -1377,6 +1383,15 @@ let collect_board_events_with_cursor_policy
              author)
         (Lazy.force persisted)
     in
+    let author_of_name author =
+      Result.map
+        (fun persisted ->
+           Board_signal.author_of_name
+             ~registered:(Lazy.force registered)
+             ~persisted
+             author)
+        (Lazy.force persisted)
+    in
     (* A read that answers no row mid-scan names a post that was swept or an
        id that does not parse. Reading again gives the same answer, so the
        scan counts it, logs it and moves past that post. *)
@@ -1436,8 +1451,14 @@ let collect_board_events_with_cursor_policy
             | Board_signal.Available Board_audience.Judge_discoverable ->
               (* Prompt previews never persist candidates or wake a lane. *)
               if advance_cursor then (
+                let author =
+                  match author_of_name signal.author with
+                  | Ok author -> author
+                  | Error detail ->
+                    raise (Keeper_board_attention_candidate.Candidate_unavailable detail)
+                in
                 let candidate = Keeper_board_attention_candidate.of_board_signal
-                    ~meta ~recorded_at:(Time_compat.now ()) addressed in
+                    ~meta ~author ~recorded_at:(Time_compat.now ()) addressed in
              match Keeper_board_attention_candidate.record_and_wake ~base_path candidate with
              | Ok acceptance ->
                let persistence =

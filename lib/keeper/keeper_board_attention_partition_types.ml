@@ -26,14 +26,14 @@ type completed_item =
   ; judgment : Candidate.judgment
   }
 
-type exact_provenance =
+type exact_provenance = Candidate.exact_provenance =
   { slot_id : string
   ; call_id : string
   ; plan_fingerprint : string
   ; request_body_sha256 : string
   }
 
-type visit =
+type visit = Candidate.visit =
   | Http_visit of exact_provenance
   | Cli_visit of
       { runtime_id : string
@@ -56,12 +56,7 @@ type running_progress =
 type blocked_reason =
   | Candidate_membership_conflict of string
   | Durable_partition_invariant of string
-  | Exact_setup_unavailable of string
   | Exact_flow_replayed of running_progress option
-  | Exact_lane_exhausted of
-      { detail : string
-      ; progress : running_progress option
-      }
   | Exact_flow_bookkeeping_failed of
       { detail : string
       ; progress : running_progress option
@@ -70,24 +65,11 @@ type blocked_reason =
       { detail : string
       ; progress : running_progress option
       }
-  | Domain_output_invalid of
-      { detail : string
-      ; progress : running_progress option
-      }
-  | Execution_provenance_mismatch of
-      { detail : string
-      ; progress : running_progress option
-      }
   | Unexpected_worker_failure of
       { detail : string
       ; progress : running_progress option
       }
   | Exact_execution_quarantined of running_progress
-  | Exact_execution_interrupted of running_progress
-  | Restored_candidate_quarantine of
-      { failure_category : Candidate.quarantine_failure_category
-      ; attempt_provenance : Candidate.attempt_provenance option
-      }
 
 type running_state =
   { worker_epoch : Worker_epoch.t
@@ -102,8 +84,11 @@ type state =
       { item : completed_item
       ; completed_at : float
       }
+  | Failed of
+      { last_visit : visit option
+      ; failed_at : float
+      }
   | Settled of { settled_at : float }
-  | Abandoned of { abandoned_at : float }
   | Blocked of
       { reason : blocked_reason
       ; blocked_at : float
@@ -128,8 +113,3 @@ type exact_transition =
   ; changed : bool
   ; write_outcome : exact_write_outcome
   }
-
-type requeue_blocked_outcome =
-  | Requeued of exact_transition
-  | Cursor_conflict of string
-  | Generation_conflict of string

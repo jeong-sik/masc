@@ -99,7 +99,7 @@
       <expiry>
         <rule>Task 에 wall-clock 만료는 없다.</rule>
         <evidence>types_core.mli 의 expires_at 은 message 소속이고 task_status 어디에도 없다.</evidence>
-        <evidence>Board attention candidate 도 같다. 판단과 전달이 성공할 때까지 durable 하게 남는다.</evidence>
+        <evidence>Board attention candidate 도 같다. 판단 또는 판단 실패 사실의 전달이 끝날 때까지 durable 하게 남는다.</evidence>
         <rationale>시간이 지났다는 사실은 상태를 죽일 근거가 아니다. forbidden#budget_gate 와 같은 뿌리다.</rationale>
       </expiry>
 
@@ -145,23 +145,25 @@
 
       <keeper_attention src="lib/keeper/keeper_board_attention_candidate.mli">
         <rule>Keeper 가 Board 에 반응할 후보는 모델 호출 전에 먼저 영속화된다.</rule>
-        <status>Pending | Judged | Consumed | Quarantine</status>
-        <lifecycle>Pending to Judged to Consumed</lifecycle>
-        <recovery>종단 실패는 Quarantined 로 투영된다.
-                  운영자가 소유한 복구가 Requeue_requested 를 거쳐 Requeued 로내며,
-                  이 과정에서 이전 도메인 상태를 잃지 않는다.
-                  격리 후보만 남고 파티션이 없으면 후보의 영속화된 격리 증거로
-                  Blocked 파티션을 복원한 뒤 같은 운영자 복구 절차를 적용한다.
-                  여러 건을 요청해도 각 후보의 격리 ID 로 따로 CAS·감사한다.
-                  응답은 성공·거절·결과 불확실로 집계하고 원장을 다시 읽는다.</recovery>
-        <invariant>판단이 owner lane 을 넘는 것은 owner 가 그 정확한 판단을
+        <status>Pending | Judged | Judgment_failed | Consumed</status>
+        <lifecycle>Pending to Judged to Consumed. Pending to Judgment_failed to Consumed.</lifecycle>
+        <failure>판단 lane 의 걸음이 입력 탓일 수 있는 까닭으로 끝나면 Judgment_failed 로 남는다.
+                 마지막으로 부른 slot 의 방문을 같이 적는다.
+                 서버는 그 후보를 다시 판단하지 않는다. Pending 으로 돌아가는 전이도, 운영자 명령도 없다.
+                 실패 사실은 판단 결과 대신 그 Keeper lane 에 한 번 전달된다.
+                 Keeper 가 쓴 사건의 실패 사실은 전달하지 않는다.
+                 그 글을 읽을지는 Keeper 가 정한다.</failure>
+        <invariant>판단 또는 판단 실패 사실이 owner lane 을 넘는 것은 owner 가 그것을
                    durable 하게 적용하고 소비했을 때뿐이다.</invariant>
+        <invariant>masc 기록이 맞지 않아 멈춘 파티션은 Blocked 로 남고 후보는 Pending 이다.
+                   Keeper 에게 넘기지 않는다. 운영자는 읽기 전용 보기로 보고, 다시 넣는 명령은 없다.</invariant>
         <invariant>전달 실패는 최신 실패 증거를 남기고 후보를 소비하지 않는다.</invariant>
         <invariant>Pending 에는 wall-clock 만료가 없다.</invariant>
         <invariant>계정 한도로 판정 레인이 쉬는 후보, 또는 요청이 나가기 전에 네트워크가 실패한 후보는
-                   격리하지 않고 Ready 로 돌린다.
+                   Judgment_failed 로 만들지 않고 Ready 로 돌린다.
                    새 Board 신호가 없어도 기존 maintenance pulse 간격에 다시 깨운다.</invariant>
-        <delivery>Enqueued_to_keeper_lane | Not_relevant</delivery>
+        <delivery>판단: Enqueued_to_keeper_lane | Not_relevant.
+                  판단 실패: Failure_enqueued_to_keeper_lane | Parent_not_discoverable | Keeper_authored_not_forwarded.</delivery>
       </keeper_attention>
 
       <not_board note="Fusion 은 Board 기능이 아니라 패널 fan-out 이다.">

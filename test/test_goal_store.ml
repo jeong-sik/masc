@@ -2334,13 +2334,14 @@ let test_pending_phase_precedes_drop_and_survives_retry () =
     (String.concat "\n" (List.map Yojson.Safe.to_string (event_rows path)));
   (match Goal_store.delete_goal config ~goal_id:goal.id with
    | Ok _ -> () | Error error -> fail (Goal_store.delete_goal_error_to_string error));
+  let all_event_rows = event_rows path in
   let open Yojson.Safe.Util in
   let goal_phase_rows =
     List.filter
       (fun r ->
         member "goal_id" r = `String goal.id
         && member "event_type" r = `String "goal_phase")
-      (event_rows path)
+      all_event_rows
   in
   match List.rev goal_phase_rows with
   | [] -> fail "deleted Goal left no goal_phase rows in event log"

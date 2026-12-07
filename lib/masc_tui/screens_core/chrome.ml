@@ -801,8 +801,8 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
           if compact then "[z/Esc]"
           else if Model.is_keeper_config_active model then
             Say.resolve lang
-              (Say.make ~ko:"[z/Esc] 확대 해제  [←→] 값  [ / ] 탭"
-                 ~en:"[z/Esc] Unzoom  [←→] Cycle  [ / ] Tabs")
+              (Say.make ~ko:"[z/Esc] 확대 해제  [←→] 값"
+                 ~en:"[z/Esc] Unzoom  [←→] Cycle")
           else
             Say.resolve lang
               (Say.make ~ko:"[z/Esc] 확대 해제" ~en:"[z/Esc] Unzoom")
@@ -821,34 +821,27 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
         && Option.is_some (Model.selected_keeper_name model)
       then
         let txt =
-          if compact then "[Tab] [ / ]"
+          if compact then "[Tab]"
           else if Model.is_keeper_config_active model then
             Say.resolve lang
-              (Say.make ~ko:"[Tab] 목록  [←→] 값  [ / ] 탭"
-                 ~en:"[Tab] Fleet  [←→] Cycle  [ / ] Tabs")
+              (Say.make ~ko:"[Tab] 목록  [←→] 값"
+                 ~en:"[Tab] Fleet  [←→] Cycle")
           else
             Say.resolve lang
-              (Say.make ~ko:"[←→] 패널  [ / ] 탭"
-                 ~en:"[←→] Panes  [ / ] Tabs")
+              (Say.make ~ko:"[←→] 패널"
+                 ~en:"[←→] Panes")
         in
         (txt, whisper_style)
       else if Model.is_keeper_config_active model then
         let txt =
-          if compact then "[ / ]"
+          if compact then ""
           else
             Say.resolve lang
-              (Say.make ~ko:"[/] 검색  [←→] 값  [ / ] 탭"
-                 ~en:"[/] Filter  [←→] Cycle  [ / ] Tabs")
+              (Say.make ~ko:"[←→] 값" ~en:"[←→] Cycle")
         in
         (txt, whisper_style)
       else
-        let txt =
-          if compact then "[ / ]"
-          else
-            Say.resolve lang
-              (Say.make ~ko:"[/] 검색  [ / ] 탭" ~en:"[/] Filter  [ / ] Tabs")
-        in
-        (txt, whisper_style)
+        ("", whisper_style)
     in
     let right_pad = Layout.outer_margin breakpoint + 1 in
     let max_right_w = Int.max 8 (rect.w / 2) in
@@ -1359,40 +1352,12 @@ let footer_right_status_hint ~(model : Model.t) =
     | Some Nav.Palette ->
         Say.resolve lang
           (Say.make ~ko:"↑↓ 이동 · Enter 실행" ~en:"↑↓ select · Enter run")
-    | Some Nav.Account ->
-        if model.account.token_editor.active then
-          Say.resolve lang
-            (Say.make ~ko:"Enter 적용 · Ctrl+U 지우기 · Esc 취소"
-               ~en:"Enter apply · Ctrl+U wipe · Esc cancel")
-        else if model.account.clear_token_armed then
-          Say.resolve lang
-            (Say.make ~ko:"c 해제 확정 · Esc 취소"
-               ~en:"c confirm clear · Esc cancel")
-        else
-          Say.resolve lang
-            (Say.make ~ko:"t 토큰 · c 해제 · f 파일/환경 · r 재확인 · Esc 닫기"
-               ~en:"t token · c clear · f file/env · r recheck · Esc close")
+    | Some Nav.Account
+    | Some (Nav.System_gate (Nav.Auth_gate | Nav.Server_offline)) ->
+        ""
     | Some Nav.Incidents ->
         Say.resolve lang
-          (Say.make ~ko:"Ch 3 과거 이력 · 실시간 상태 무관"
-             ~en:"Ch 3 historical trail · live SSOT unaffected")
-    | Some (Nav.System_gate Nav.Auth_gate) ->
-        if model.account.token_editor.active then
-          Say.resolve lang
-            (Say.make ~ko:"Enter 적용 · Ctrl+U 지우기 · Esc 취소"
-               ~en:"Enter apply · Ctrl+U wipe · Esc cancel")
-        else if model.account.clear_token_armed then
-          Say.resolve lang
-            (Say.make ~ko:"c 해제 확정 · Esc 취소"
-               ~en:"c confirm clear · Esc cancel")
-        else
-          Say.resolve lang
-            (Say.make ~ko:"t 토큰 · c 해제 · f 파일/환경 · r 재시도 · Ctrl+Q 종료"
-               ~en:"t token · c clear · f file/env · r retry · Ctrl+Q quit")
-    | Some (Nav.System_gate Nav.Server_offline) ->
-        Say.resolve lang
-          (Say.make ~ko:"s 시작 · r 재시도 · Ctrl+Q 종료"
-             ~en:"s start · r retry · Ctrl+Q quit")
+          (Say.make ~ko:"과거 감사 이력" ~en:"Audit history")
     | Some (Nav.System_gate Nav.Micro_viewport) ->
         Say.resolve lang
           (Say.make ~ko:"터미널 >= 40x12 · Ctrl+Q 종료"

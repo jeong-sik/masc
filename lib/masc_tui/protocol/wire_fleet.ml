@@ -2494,6 +2494,7 @@ type chat_surface =
 type chat_peer =
   | Peer_keeper of string
   | Peer_external of string
+  | Peer_agent_session of string
   | Peer_unresolved of string option
 
 type chat_role =
@@ -2880,18 +2881,21 @@ type speaker_authority =
   | Authority_owner
   | Authority_keeper
   | Authority_external
+  | Authority_agent_session
 
-(* The server writes [Keeper_chat_store.speaker_authority] as these three
+(* The server writes [Keeper_chat_store.speaker_authority] as these four
    labels. *)
 let speaker_authority_of_string = function
   | "owner" -> Some Authority_owner
   | "keeper" -> Some Authority_keeper
   | "external" -> Some Authority_external
+  | "agent_session" -> Some Authority_agent_session
   | _ -> None
 
 (* Every Keeper input is a [user] row: the operator's, another Keeper's
-   message or broadcast, a connector author's. Only [speaker_authority] says
-   which, so a row without it is unresolved rather than the operator's. *)
+   message or broadcast, a connector author's, an agent session's. Only
+   [speaker_authority] says which, so a row without it is unresolved rather
+   than the operator's. *)
 let decode_user_role json =
   let* authority =
     decode_optional_enum ~field:"speaker_authority" speaker_authority_of_string
@@ -2913,7 +2917,10 @@ let decode_user_role json =
   | Some Authority_owner, (Some _ | None) -> Ok Role_user
   | Some Authority_keeper, Some n -> peer_role (Peer_keeper n)
   | Some Authority_external, Some n -> peer_role (Peer_external n)
-  | (Some (Authority_keeper | Authority_external) | None), (Some _ | None) ->
+  | Some Authority_agent_session, Some n -> peer_role (Peer_agent_session n)
+  | ( Some (Authority_keeper | Authority_external | Authority_agent_session)
+    | None ),
+    (Some _ | None) ->
       peer_role (Peer_unresolved speaker_id)
 
 let decode_chat_role json =

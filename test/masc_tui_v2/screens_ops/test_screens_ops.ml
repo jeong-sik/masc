@@ -1167,8 +1167,9 @@ let test_work_all_4_subtabs_and_empty_inbox () =
                   Alcotest.(check bool) "shows bash_exec tool" true
                     (contains_sub ~needle:"bash_exec" text)
               | Nav.Work_candle_scorecard ->
-                  Alcotest.(check bool) "shows root cause backlog_fenced" true
-                    (contains_sub ~needle:"backlog_fenced" text)
+                  Alcotest.(check bool) "shows localized backlog hold" true
+                    (contains_sub ~needle:"백로그 보류" text
+                     || contains_sub ~needle:"backlog hold" text)
               | Nav.Work_harness -> ())
             Nav.all_work_tabs;
           (* Empty Inbox renders Recent Decisions Audit (24h) + Policy Summary, never black void *)
@@ -1959,14 +1960,18 @@ let test_v25_keepers_5_company_fleet_tree_and_preview_inspector () =
       if y >= 40 then None
       else
         let r = grid_row_text grid ~y in
-        if contains_sub ~needle:"e-masc-the-leader" r && contains_sub ~needle:"vm" r then
+        let has_left_rail =
+          Cell_grid.glyph_equal (Cell_grid.get grid ~x:1 ~y).glyph
+            (Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Left_rail))
+        in
+        if has_left_rail && contains_sub ~needle:"e-masc-the-leader" r then
           Some (y, r)
         else find (y + 1)
     in
     find 0
   in
   (match leader_y with
-  | None -> Alcotest.fail "Expected e-masc-the-leader row with vm fallback tag"
+  | None -> Alcotest.fail "Expected e-masc-the-leader row in narrow left rail"
   | Some (y, _r) ->
       let dot_cell = Cell_grid.get grid ~x:3 ~y in
       Alcotest.(check bool) "selected keeper preserves semantic Emerald ● color" true
@@ -2034,16 +2039,14 @@ let test_v25_keeper_dive_chat_claude_code_archetypes_and_empty_state () =
   in
   Alcotest.(check bool) "Expanded tool output uses recessed surface_0 bg" true
     tool_out_surface0;
-  (* 2. Rich Non-Void Empty State when keeper has 0 chat turns *)
+  (* 2. Calm Slim Empty State when keeper has 0 chat turns *)
   let g_empty =
     render_to_grid ~cols:140 ~rows:40
       (Screen_keepers.render_dive ~name:"music-sensei" ~tab:Nav.Keeper_chat
          ~model:m0)
   in
-  Alcotest.(check bool) "Empty chat renders rich context (>= 12 populated rows)" true
-    (non_empty_row_count g_empty >= 12);
-  Alcotest.(check bool) "Empty chat shows italic text" true
-    (has_any_italic_cell g_empty);
+  Alcotest.(check bool) "Empty chat renders calm context (>= 3 populated rows)" true
+    (non_empty_row_count g_empty >= 3);
   Alcotest.(check int) "zero nested boxes in Empty Chat" 0
     (count_nested_box_corners g_empty);
   (* 3. Zero nested boxes on Tab 4 (Keeper_work_sandbox) *)
@@ -4530,7 +4533,24 @@ let test_keeper_dive_peer_label_sanitizes_controls () =
     (Keeper_dive.peer_label Say.Lang_ko
        (Peer_external "\x1b[31mminsu\x1b[0m\r\n")
        (discord ~server_name:"\x1b]0;evil\x07연구실\u{202E}"
-          ~channel_name:"\x1b[31m\x00\x1f" ()))
+          ~channel_name:"\x1b[31m\x00\x1f" ()));
+  (* The label must tell an agent session apart from a Keeper of the same
+     name; the words that mark it are screen text and stay unpinned. *)
+  let session_label lang name =
+    Keeper_dive.peer_label lang (Peer_agent_session name) (Some Surface_agent)
+  in
+  let keeper_label lang name =
+    Keeper_dive.peer_label lang (Peer_keeper name) (Some Surface_agent)
+  in
+  List.iter
+    (fun lang ->
+       Alcotest.(check bool) "agent session label carries its name" true
+         (contains_sub ~needle:"codex-session" (session_label lang "codex-session"));
+       Alcotest.(check bool) "agent session is not drawn as a Keeper" true
+         (session_label lang "codex-session" <> keeper_label lang "codex-session"))
+    [ Say.Lang_ko; Say.Lang_en ];
+  Alcotest.(check bool) "control-only agent session name still marks the kind" true
+    (String.trim (session_label Say.Lang_ko "\x1b[31m \r\n") <> "")
 
 let () =
   Alcotest.run "masc_tui_screens_ops"

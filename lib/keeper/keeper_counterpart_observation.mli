@@ -9,11 +9,14 @@ type origin =
   | Connector_attention
 
 (** Who the host says spoke. [Keeper] is another registered Keeper, matched
-    against the registry where the line was produced; its id is [user_id]. *)
+    against the registry where the line was produced; its id is [user_id].
+    [Agent_session] is a tool caller that is not a Keeper's own turn; its
+    unverified name is [user_id]. *)
 type authority =
   | Owner
   | External
   | Keeper
+  | Agent_session
 
 type t = {
   origin : origin;

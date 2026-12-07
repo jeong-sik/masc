@@ -114,6 +114,11 @@ type user_input_block = Keeper_multimodal_input.user_input_block =
 type admission_intent = Queue_only | Interactive of {
   control_token : string; target : Keeper_owner_registry.interactive_target option }
 
+type request_sender =
+  | Route_speaker
+  | Sender_keeper of Keeper_identity.Keeper_id.t
+  | Agent_session of string
+
 type keeper_chat_stream_request = {
   admission_intent : admission_intent;
   request_id : Keeper_owner.Chat_operation.Operation_id.t;
@@ -126,7 +131,7 @@ type keeper_chat_stream_request = {
   channel_user_id : string;
   channel_user_name : string;
   channel_workspace_id : string;
-  sender_keeper : Keeper_identity.Keeper_id.t option;
+  sender : request_sender;
   attachments : Keeper_chat_store.attachment list;
   direct_message : Keeper_invocation_contract.direct_message;
   since_seq : Server_keeper_chat_replay.resume;
@@ -192,15 +197,36 @@ let chat_surface_of_request payload =
       { label = payload.channel; address = gate_address_of_request payload }
   else Surface_ref.Dashboard { session_id = None }
 
-(* [Owner] is what is left once the request names neither a sender Keeper
-   nor a connector speaker. It is not an authentication fact. A Keeper's
-   masc_keeper_msg / delegate arrives on the agent channel with no
-   connector speaker, so without [sender_keeper] it would land here as the
-   operator. *)
-let chat_speaker_of_request payload =
-  match payload.sender_keeper with
-  | Some keeper_id -> Keeper_chat_store.keeper_speaker keeper_id
+(* Who sent a durable operation, read from its typed source. Only
+   [Keeper_tool_surface_ops.submit_agent_operation] writes the Agent surface,
+   and it writes a sender Keeper exactly for a Keeper's own turn, so the Agent
+   surface without one is a [Named_caller]: an MCP client or an HTTP tool
+   route. Its [submitted_by] is the name it gave. The Agent surface never
+   carries a connector speaker ([Keeper_chat_operation_payload] refuses one). *)
+let request_sender_of_source (source : Keeper_chat_operation_payload.decoded_source) =
+  match source.sender_keeper with
+  | Some keeper_id -> Sender_keeper keeper_id
   | None ->
+    (match source.surface with
+     | Surface_ref.Agent -> Agent_session source.submitted_by
+     | Surface_ref.Dashboard _
+     | Surface_ref.Discord _
+     | Surface_ref.Slack _
+     | Surface_ref.Webhook _
+     | Surface_ref.Broadcast
+     | Surface_ref.Gate _ -> Route_speaker)
+;;
+
+(* [Owner] is what is left once the request names neither a sender nor a
+   connector speaker. It is not an authentication fact. A Keeper's
+   masc_keeper_msg / delegate and an agent session's arrive on the agent
+   channel with no connector speaker, so without [sender] they would land
+   here as the operator. *)
+let chat_speaker_of_request payload =
+  match payload.sender with
+  | Sender_keeper keeper_id -> Keeper_chat_store.keeper_speaker keeper_id
+  | Agent_session name -> Keeper_chat_store.agent_session_speaker name
+  | Route_speaker ->
     if has_external_speaker payload then
       { Keeper_chat_store.speaker_id = Some payload.channel_user_id;
         speaker_name =
@@ -220,6 +246,8 @@ let chat_speaker_of_request payload =
    - A person on a connector: the operator answers from the list of open
      waits, and a call nobody answers is denied, so that person's word alone
      does not run a held call.
+   - An agent session: as a person on a connector, the operator answers from
+     the list of open waits, and a call nobody answers is denied.
    - A Keeper: the request is Keeper work, as an autonomous cycle is, so it
      gets no gate either. With one, nobody answered: every held call waited
      out the timeout and was then denied. *)
@@ -227,16 +255,18 @@ let approval_gate_for_speaker (speaker : Keeper_chat_store.speaker) ~create =
   match speaker.speaker_authority with
   | Keeper_chat_store.Owner -> Some (create ())
   | Keeper_chat_store.External -> Some (create ())
+  | Keeper_chat_store.Agent_session -> Some (create ())
   | Keeper_chat_store.Keeper -> None
 
-(* The same three cases as [chat_speaker_of_request], as the typed speaker the
+(* The same four cases as [chat_speaker_of_request], as the typed speaker the
    turn stamps on the User message it creates. The Librarian
    reads the conversation, not the chat store, so the speaker has to travel
    with the message. *)
 let input_speaker_of_request payload =
-  match payload.sender_keeper with
-  | Some keeper_id -> Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id)
-  | None ->
+  match payload.sender with
+  | Sender_keeper keeper_id -> Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id)
+  | Agent_session name -> Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session name)
+  | Route_speaker ->
     if has_external_speaker payload then
       Keeper_input_speaker.Person
         (Keeper_input_speaker.External
@@ -515,9 +545,9 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
         ; channel_user_id
         ; channel_user_name
         ; channel_workspace_id
-          (* Only a durable operation source names a sender Keeper; see
+          (* Only a durable operation source names a sender; see
              [operation_payload_of_json]. *)
-        ; sender_keeper = None
+        ; sender = Route_speaker
         ; attachments
         ; direct_message
         ; since_seq
@@ -554,6 +584,16 @@ let operation_source_of_payload
     then Error "connector operations must enter through the typed connector ingress"
     else Keeper_continuation_channel.dashboard ~thread_id
   in
+  (* The chat route writes a Dashboard or Gate source. A sender Keeper there
+     is refused by [source_to_json]; an agent session has no field there at
+     all, since only the Agent surface names one. *)
+  let* sender_keeper =
+    match payload.sender with
+    | Route_speaker -> Ok None
+    | Sender_keeper keeper_id -> Ok (Some keeper_id)
+    | Agent_session _ ->
+      Error "an agent session submits through the Keeper tool surface, not the chat route"
+  in
   Keeper_chat_operation_payload.source_to_json
     ~submitted_by
     ~thread_id
@@ -567,7 +607,7 @@ let operation_source_of_payload
     ~external_message_id:None
     ~workspace_id:None
     ~extra_mentions:[]
-    ~sender_keeper:payload.sender_keeper
+    ~sender_keeper
     ~user_row_origin
 ;;
 
@@ -821,7 +861,7 @@ let operation_payload_of_json ?base_path ?connector_source ~media_store ~keeper_
     ; channel_user_id = source.channel_user_id
     ; channel_user_name = source.channel_user_name
     ; channel_workspace_id = source.channel_workspace_id
-    ; sender_keeper = source.sender_keeper
+    ; sender = request_sender_of_source source
     ; attachments = input.attachments
     ; direct_message
       (* Rebuilt from the durable operation for execution, not received from

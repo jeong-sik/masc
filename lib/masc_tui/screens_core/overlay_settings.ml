@@ -1391,12 +1391,10 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
         let hdr_lbl =
           if insp_focused then
             Say.resolve lang
-              (Say.make ~ko:"▸ 속성 검사기 · 활성  [←→] 값 변경 · [Enter] 편집 · [Del] 삭제"
-                 ~en:"▸ INSPECTOR · FOCUS  [←→] Cycle · [Enter] Edit · [Del] Remove")
+              (Say.make ~ko:"▸ 속성 검사기 · 활성" ~en:"▸ INSPECTOR · FOCUS")
           else
             Say.resolve lang
-              (Say.make ~ko:"  속성 검사기  [Tab]으로 포커스 이동"
-                 ~en:"  Inspector  [Tab] to focus")
+              (Say.make ~ko:"  속성 검사기" ~en:"  Inspector")
         in
         let hdr_st =
           if insp_focused then Typography.accent ~bg:hdr_bg ~bold:true theme
@@ -1640,7 +1638,7 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     match Rbac_policy.decide_overlay model.auth_session (Nav.Settings active_tab) with
     | Rbac.Denied reason ->
         Render_util.draw_locked_panel grid ~cache ~rect:modal_r ~theme ~model
-          ~title:(Say.make ~ko:"설정 · Configuration" ~en:"Settings · Configuration")
+          ~title:(Say.make ~ko:"설정" ~en:"Settings")
           ~reason
     | Rbac.Allowed ->
     let lang = model.lang in
@@ -1656,13 +1654,7 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Some srv -> Some ("Server " ^ srv)
         | None -> None
     in
-    let title =
-      if modal_r.w < 110 && Option.is_some subtitle then
-        Say.resolve lang (Say.make ~ko:"설정" ~en:"Settings")
-      else
-        Say.resolve lang
-          (Say.make ~ko:"설정 · Configuration" ~en:"Settings · Configuration")
-    in
+    let title = Say.resolve lang (Say.make ~ko:"설정" ~en:"Settings") in
     let badge =
       if dirty_n > 0 then
         Some
@@ -1678,44 +1670,8 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       else None
     in
     let hotkey =
-      if modal_r.w < 110 then
-        Say.resolve lang
-          (Say.make ~ko:"[^S] 저장 · [d] 검증 · [Esc] 닫기"
-             ~en:"[^S] Save · [d] Diff · [Esc] Close")
-      else
-        Say.resolve lang
-          (Say.make ~ko:"[d] Dry-run · [Ctrl+S] 저장 · [Esc] 닫기"
-             ~en:"[d] Dry-run · [Ctrl+S] Save · [Esc] Close")
-    in
-    let tree_focused =
-      modal_r.w >= 74
-      && Config_store.equal_settings_pane model.config.settings_pane
-           Config_store.Pane_tree
-    in
-    let footer_hint =
-      if tree_focused then
-        if modal_r.w >= 96 then
-          Say.resolve lang
-            (Say.make
-               ~ko:"[↑↓] 이동 · [←→] 접기/펼치기 · [Enter] 열기 · [Tab] 검사기 · [/] 검색 · [?]"
-               ~en:"[↑↓] Move · [←→] Fold/Unfold · [Enter] Open · [Tab] Inspector · [/] Search · [?]")
-        else
-          Say.resolve lang
-            (Say.make ~ko:"[↑↓] 이동 · [←→] 접기/펼치기 · [Tab] 검사기"
-               ~en:"[↑↓] Move · [←→] Fold/Unfold · [Tab] Inspector")
-      else if modal_r.w >= 96 then
-        Say.resolve lang
-          (Say.make
-             ~ko:"[↑↓] 항목 · [←→] 값 변경 · [Enter] 편집 · [Tab] 트리 · [Del] 삭제 · [/] 검색 · [?]"
-             ~en:"[↑↓] Field · [←→] Cycle · [Enter] Edit · [Tab] Tree · [Del] Remove · [/] Search · [?]")
-      else if modal_r.w >= 74 then
-        Say.resolve lang
-          (Say.make ~ko:"[↑↓] 항목 · [←→] 값 변경 · [Enter] 편집 · [Tab] 트리"
-             ~en:"[↑↓] Field · [←→] Cycle · [Enter] Edit · [Tab] Tree")
-      else
-        Say.resolve lang
-          (Say.make ~ko:"[↑↓] 항목 · [←→] 값 변경 · [Enter] 편집 · [/] 검색"
-             ~en:"[↑↓] Field · [←→] Cycle · [Enter] Edit · [/] Search")
+      Say.resolve lang
+        (Say.make ~ko:"[Ctrl+S] 저장 · [Esc]" ~en:"[Ctrl+S] Save · [Esc]")
     in
     let inner =
       Card.draw ~cache grid ~rect:modal_r ~theme
@@ -1724,7 +1680,7 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           subtitle;
           badge;
           hotkey = Some hotkey;
-          footer_hint = Some footer_hint;
+          footer_hint = None;
           focused = true;
           elevated = false;
         }

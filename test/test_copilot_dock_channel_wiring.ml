@@ -163,10 +163,10 @@ let test_dashboard_without_channel_is_owner () =
 
 (* The Owner operation runner records [chat_speaker_of_request] and the turn
    builds its approval gate from that speaker. A Keeper's masc_keeper_msg and
-   an operator's MCP call both arrive on the agent channel with no connector
-   speaker; only [sender_keeper], which a Keeper's own turn alone submits,
-   tells them apart. test_keeper_owner covers a caller that gives a
-   registered Keeper's name. *)
+   an agent session's MCP call both arrive on the agent channel with no
+   connector speaker; only the typed [sender] the durable source carries tells
+   them apart. test_keeper_owner covers a caller that gives a registered
+   Keeper's name. *)
 let gets_approval_gate payload =
   Stream.For_testing.approval_gate_for_speaker
     (Stream.For_testing.chat_speaker_of_request payload)
@@ -177,14 +177,19 @@ let test_approval_gate_follows_who_started_the_turn () =
   let dashboard =
     parse_ok {|{"request_id":"req-copilot-fixture","name":"luna","message":"run it"}|}
   in
-  let operator_over_mcp = { dashboard with Stream.channel = "agent" } in
+  let agent_session =
+    { dashboard with
+      Stream.channel = "agent"
+    ; sender = Stream.Agent_session "codex-session"
+    }
+  in
   let sender =
     match Keeper_identity.Keeper_id.of_string "masc-the-leader" with
     | Some keeper_id -> keeper_id
     | None -> fail "fixture Keeper id must parse"
   in
   let sent_by_keeper =
-    { operator_over_mcp with Stream.sender_keeper = Some sender }
+    { agent_session with Stream.sender = Stream.Sender_keeper sender }
   in
   let connector_person =
     parse_ok
@@ -192,8 +197,8 @@ let test_approval_gate_follows_who_started_the_turn () =
   in
   check bool "operator on the dashboard gets a gate" true
     (gets_approval_gate dashboard);
-  check bool "operator over MCP gets a gate" true
-    (gets_approval_gate operator_over_mcp);
+  check bool "agent session over MCP gets a gate" true
+    (gets_approval_gate agent_session);
   check bool "person on a connector gets a gate" true
     (gets_approval_gate connector_person);
   check bool "request another Keeper sent gets none" false

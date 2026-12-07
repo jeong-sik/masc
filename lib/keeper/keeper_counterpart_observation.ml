@@ -5,6 +5,7 @@ type authority =
   | Owner
   | External
   | Keeper
+  | Agent_session
 
 type t = {
   origin : origin;
@@ -24,6 +25,7 @@ let authority_to_string = function
   | Owner -> "owner"
   | External -> "external"
   | Keeper -> "keeper"
+  | Agent_session -> "agent_session"
 ;;
 
 let workspace_id_of_surface = function
@@ -40,6 +42,7 @@ let authority_of_speaker = function
   | Keeper_chat_store.Owner -> Owner
   | Keeper_chat_store.External -> External
   | Keeper_chat_store.Keeper -> Keeper
+  | Keeper_chat_store.Agent_session -> Agent_session
 ;;
 
 let of_external_attention (item : Keeper_external_attention.item) =

@@ -263,7 +263,7 @@ let external_chat_coordinates (message : Chat.chat_message) =
     ; Option.map (fun id -> f_external_message_id, `String id) message.external_message_id
     ]
     |> List.filter_map Fun.id
-  | Some { speaker_authority = Owner | Keeper; _ } | None -> []
+  | Some { speaker_authority = Owner | Keeper | Agent_session; _ } | None -> []
 ;;
 
 let chat_fields (line : Keeper_chat_store_line_decode.parsed_line) =

@@ -131,21 +131,18 @@ let queue_context_max_scroll (m : Model.t) tab =
     match tab with
     | Nav.Drawer_queue ->
         let queue, txs = Model.drawer_queue ~keeper m in
-        let server_rows =
-          List.fold_left (fun rows (op : Wire_fleet.chat_operation) ->
-            rows + if Option.is_some op.batch_execution_id then 2 else 1)
-            0 queue.operations
-        in
-        let local_rows =
-          List.fold_left (fun rows (tx : Drafts.pending_message) ->
-            rows + if Option.is_some tx.batch_execution_id then 2 else 1)
-            0 txs
-        in
+        let server_rows = List.length queue.operations in
+        let local_rows = List.length txs in
         let others = Drafts.other_keepers_draft_count m.drafts in
         let running_rows = if Option.is_some queue.running_batch then 1 else 0 in
+        let draft_rows =
+          if String.equal (String.trim (Drafts.draft_for ~keeper m.drafts).text) ""
+          then 0
+          else 3
+        in
         queue_intro_rows m ~keeper + running_rows + 1 + server_rows
         + (if txs = [] then 0 else 1 + local_rows)
-        + 3 + (if others > 0 then 1 else 0)
+        + draft_rows + (if others > 0 then 1 else 0)
     | Nav.Drawer_schedules -> List.length (Work_store.schedules_list m.work)
     | Nav.Drawer_context ->
         let keeper_opt = Fleet_store.find_keeper ~name:keeper m.fleet in
@@ -342,12 +339,19 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
                (fun (p : Wire_knowledge.board_post) -> String.equal p.author name)
                (Knowledge_store.filtered_posts m.knowledge))
         in
-        (* Fixed rows besides the cadence block: the Board recovery hint line,
+        let quarantine_count =
+          let e = Board_recovery.entry ~keeper:name m.knowledge.board_recovery in
+          match Observed.to_option e.inventory with
+          | Some inv -> List.length inv.items
+          | None -> 0
+        in
+        (* Fixed rows besides the cadence block: optional Board recovery hint line,
            three section hairlines (tasks, schedules, posts), and three blank
            spacers separating them. *)
         let total_rows =
           Keeper_cadence.block_rows (Fleet_store.turn_pulse m.fleet name)
-          + 7 + max 1 n_tasks + max 1 n_scheds + max 1 n_posts
+          + (if quarantine_count > 0 then 7 else 6)
+          + max 1 n_tasks + max 1 n_scheds + max 1 n_posts
         in
         max 0 (total_rows - max 1 left_h)
     | Nav.Keeper_chat
@@ -1315,18 +1319,7 @@ let apply_move (m : Model.t) dir =
                           let forecast_rows =
                             match ks.next_request with
                             | Observed.Value { data = fc; _ } ->
-                                1
-                                + List.fold_left
-                                    (fun acc
-                                         (c :
-                                           Wire_keeper_context.forecast_candidate) ->
-                                      let extra =
-                                        match c.assembly with
-                                        | Some (_ :: _) -> 1
-                                        | Some [] | None -> 0
-                                      in
-                                      acc + 1 + extra)
-                                    0 fc.candidates
+                                1 + List.length fc.candidates
                             | Observed.Loading _
                             | Observed.Absent
                             | Observed.Unreported

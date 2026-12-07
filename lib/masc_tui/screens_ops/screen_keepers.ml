@@ -588,12 +588,8 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
               None)
       | None -> None
     in
-    let has_any_spark_r = ref false in
     let has_any_ctx_r = ref false in
-    let trail_col_w_r = ref 0 in
     let sel_row_idx_r = ref None in
-    let has_any_incidents = Incidents.active_count model.incidents > 0 in
-    let rec_glyph_w = Grapheme.display_width (Glyph.to_utf8 Glyph.Recovered) in
     for i = 0 to total - 1 do
       match Array.unsafe_get arr i with
       | `Company (grp, collapsed) ->
@@ -612,28 +608,11 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
             | Some sn -> String.equal k.name sn
             | None -> false
           then sel_row_idx_r := Some i;
-          if
-            (not !has_any_spark_r)
-            && Option.is_some (Fleet_store.turn_pulse model.fleet k.name)
-          then has_any_spark_r := true;
           if (not !has_any_ctx_r) && Option.is_some (rail_context_fill k) then
-            has_any_ctx_r := true;
-          if has_any_incidents then
-            let n = Ops_common.keeper_incident_count model.incidents k.name in
-            if n > 0 then
-              let w = rec_glyph_w + String.length (Int.to_string n) in
-              if w > !trail_col_w_r then trail_col_w_r := w
+            has_any_ctx_r := true
     done;
-    let has_any_spark = !has_any_spark_r in
     let has_any_ctx = !has_any_ctx_r in
-    let has_any_infra =
-      Observed.is_value model.infra.sandboxes
-      || not (Fleet_store.String_map.is_empty model.fleet.sandbox_profiles)
-    in
-    let trail_col_w = !trail_col_w_r in
-    let spark_w = if has_any_spark && rect.w >= 40 then 5 else 0 in
     let ctx_w = if has_any_ctx && rect.w >= 34 then 8 else 0 in
-    let infra_w = if has_any_infra && rect.w >= 26 then 4 else 0 in
     let header_h = if rect.h >= 4 then 2 else if rect.h >= 3 then 1 else 0 in
     if header_h >= 1 then begin
       let bg = Color.of_rgb theme.surface_2 in
@@ -645,35 +624,11 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
            ~max_w:(Int.max 6 (rect.w - 4))
            ~style:h_st
            (Ops_common.say model ~ko:"조직 · 키퍼" ~en:"Company / Keeper"));
-      let hx = ref (Rect.right hdr_rect - 1) in
-      if trail_col_w > 0 then begin
-        hx := !hx - trail_col_w;
+      if ctx_w > 0 then
         ignore
-          (Ops_common.put_line ~clip:hdr_rect grid ~x:!hx ~y:rect.y
-             ~max_w:trail_col_w ~style:h_st (Glyph.to_utf8 Glyph.Recovered));
-        hx := !hx - 1
-      end;
-      if spark_w > 0 then begin
-        hx := !hx - spark_w;
-        ignore
-          (Ops_common.put_line ~clip:hdr_rect grid ~x:!hx ~y:rect.y
-             ~max_w:spark_w ~style:h_st "24h");
-        hx := !hx - 1
-      end;
-      if ctx_w > 0 then begin
-        hx := !hx - ctx_w;
-        ignore
-          (Ops_common.put_line ~clip:hdr_rect grid ~x:!hx ~y:rect.y
+          (Ops_common.put_line ~clip:hdr_rect grid
+             ~x:(Rect.right hdr_rect - 1 - ctx_w) ~y:rect.y
              ~max_w:ctx_w ~style:h_st "Ctx");
-        hx := !hx - 1
-      end;
-      if infra_w > 0 then begin
-        hx := !hx - infra_w;
-        ignore
-          (Ops_common.put_line ~clip:hdr_rect grid ~x:!hx ~y:rect.y
-             ~max_w:infra_w ~style:h_st
-             (Ops_common.say model ~ko:"격리" ~en:"Env"))
-      end;
       if header_h = 2 then
         Card.draw_hairline ~pad_x:0 ~bg:(Color.of_rgb theme.surface_1) grid
           ~rect ~y:(rect.y + 1) ~theme
@@ -706,32 +661,11 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
       | Theme.Status_ai -> s1_st_ai_b
       | Theme.Status_historical -> s1_st_hist_b
     in
-    let s1_st_ok = Typography.status ~bg:s1_bg theme Theme.Status_ok in
-    let s1_st_act = Typography.status ~bg:s1_bg theme Theme.Status_active in
-    let s1_st_attn = Typography.status ~bg:s1_bg theme Theme.Status_attention in
-    let s1_st_crit = Typography.status ~bg:s1_bg theme Theme.Status_critical in
-    let s1_st_ai = Typography.status ~bg:s1_bg theme Theme.Status_ai in
-    let s1_st_hist = Typography.status ~bg:s1_bg theme Theme.Status_historical in
-    let s1_status_plain = function
-      | Theme.Status_ok -> s1_st_ok
-      | Theme.Status_active -> s1_st_act
-      | Theme.Status_attention -> s1_st_attn
-      | Theme.Status_critical -> s1_st_crit
-      | Theme.Status_ai -> s1_st_ai
-      | Theme.Status_historical -> s1_st_hist
-    in
     let has_any_attn = Attention.count model.attention > 0 in
     let s2_struct_st = Typography.structure ~bg:s2_bg theme in
     let s2_struct_bold_st = Typography.structure ~bg:s2_bg ~bold:true theme in
     let s2_accent_bold_st = Typography.accent ~bg:s2_bg ~bold:true theme in
-    let s2_whisper_st = Typography.whisper ~bg:s2_bg theme in
-    let reserved_right =
-      1
-      + (if trail_col_w > 0 then trail_col_w + 1 else 0)
-      + (if spark_w > 0 then spark_w + 1 else 0)
-      + (if ctx_w > 0 then ctx_w + 1 else 0)
-      + (if infra_w > 0 then infra_w + 1 else 0)
-    in
+    let reserved_right = 1 + (if ctx_w > 0 then ctx_w + 1 else 0) in
     let name_x = rect.x + 4 in
     let name_w = Int.max 6 (rect.w - 4 - reserved_right) in
     for i = 0 to visible - 1 do
@@ -770,26 +704,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
           let counts = count_fleet ~model grp.keepers in
           let counts_txt = format_fleet_counts counts in
           let counts_w = Grapheme.display_width counts_txt in
-          let extra_meta =
-            let infra = format_company_infra_mix grp in
-            let turns_cost =
-              match grp.turns_24h > 0, grp.cost_24h_usd > 0.005 with
-              | true, true ->
-                  Printf.sprintf "%dt $%.1f" grp.turns_24h grp.cost_24h_usd
-              | true, false -> Int.to_string grp.turns_24h ^ "t"
-              | false, true -> Printf.sprintf "$%.2f" grp.cost_24h_usd
-              | false, false -> ""
-            in
-            if String.length infra = 0 then turns_cost
-            else if String.length turns_cost = 0 then infra
-            else infra ^ " " ^ turns_cost
-          in
-          let extra_w = Grapheme.display_width extra_meta in
-          let show_extra = extra_w > 0 && rect.w >= counts_w + extra_w + 22 in
-          let right_total_w =
-            counts_w + (if show_extra then extra_w + 2 else 0)
-          in
-          let max_left = Int.max 8 (rect.w - right_total_w - 4) in
+          let max_left = Int.max 8 (rect.w - counts_w - 4) in
           let adv_arr =
             Ops_common.put_line ~clip:row_rect grid ~x:(rect.x + 1) ~y:py
               ~max_w:2
@@ -808,22 +723,11 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
                ~max_w:(Int.max 6 (max_left - adv_arr))
                ~style:label_st
                (grp.company ^ " (" ^ Int.to_string (List.length grp.keepers) ^ ")"));
-          let rx = ref (Rect.right row_rect - 1) in
-          if counts_w > 0 && rect.w > counts_w + 12 then begin
-            rx := !rx - counts_w;
+          if counts_w > 0 && rect.w > counts_w + 12 then
             ignore
-              (draw_semantic_fleet_counts grid ~clip:row_rect ~x:!rx ~y:py
-                 ~theme ~bg counts);
-            rx := !rx - 2
-          end;
-          if show_extra && !rx - extra_w > rect.x + 12 then begin
-            rx := !rx - extra_w;
-            ignore
-              (Ops_common.put_line ~clip:row_rect grid ~x:!rx ~y:py
-                 ~max_w:extra_w
-                 ~style:(if use_sel_bg then Typography.whisper ~bg theme else s2_whisper_st)
-                 extra_meta)
-          end
+              (draw_semantic_fleet_counts grid ~clip:row_rect
+                 ~x:(Rect.right row_rect - 1 - counts_w) ~y:py
+                 ~theme ~bg counts)
       | `Keeper k ->
           let is_sel =
             Option.is_none model.fleet.selected_collapsed_company
@@ -867,55 +771,28 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
           in
           Cell_grid.put_glyph ~clip:row_rect grid ~x:(rect.x + 2) ~y:py
             ~style:glyph_st glyph;
-          let trail_str =
-            if trail_col_w > 0 then
-              let trail_n =
-                Ops_common.keeper_incident_count model.incidents k.name
-              in
-              if trail_n > 0 then
-                Glyph.to_utf8 Glyph.Recovered ^ Int.to_string trail_n
-              else ""
-            else ""
+          let clean_name = Text_util.sanitize_single_line k.name in
+          let name_adv =
+            Cell_grid.put_text ~clip:row_rect grid ~x:name_x ~y:py
+              ~style:base_st
+              (Grapheme.truncate_to_width ~max_width:name_w clean_name)
           in
-          ignore
-            (Cell_grid.put_text ~clip:row_rect grid ~x:name_x ~y:py
-               ~style:base_st
-               (Grapheme.truncate_to_width ~max_width:name_w
-                  (Text_util.sanitize_single_line k.name)));
-          let rx = ref (Rect.right row_rect - 1) in
-          if trail_col_w > 0 then begin
-            rx := !rx - trail_col_w;
-            if String.length trail_str > 0 then
+          let summary_avail = name_w - name_adv - 2 in
+          if summary_avail >= 6 && (Option.is_some k.active_turn || Option.is_some k.current_task_id) then begin
+            let summary = Text_util.sanitize_single_line (Ops_common.keeper_turn_summary ~model k) in
+            if not (String.equal summary "") then
               ignore
-                (Cell_grid.put_text ~clip:row_rect grid ~x:!rx ~y:py
-                   ~style:
-                     (if is_sel then
-                        Typography.status ~bg theme Theme.Status_historical
-                      else s1_st_hist)
-                   (Grapheme.truncate_to_width ~max_width:trail_col_w trail_str));
-            rx := !rx - 1
-          end;
-          if spark_w > 0 then begin
-            rx := !rx - spark_w;
-            let samples =
-              Ops_common.samples_of_floats
-                (Fleet_store.sparkline_24h
-                   ~now_unix:model.freshness.last_wall_unix ~keeper:k.name
-                   model.fleet)
-            in
-            ignore
-              (Chart.draw_sparkline_run ~clip:row_rect grid ~x:!rx ~y:py
-                 ~width:spark_w ~theme ~bg ~unicode:true
-                 ~gradient:Chart.Gradient.Cool_flow samples);
-            rx := !rx - 1
+                (Cell_grid.put_text ~clip:row_rect grid
+                   ~x:(name_x + name_adv + 2) ~y:py ~style:whisper_ni_st
+                   (Grapheme.truncate_to_width ~max_width:summary_avail summary))
           end;
           if ctx_w > 0 then begin
-            rx := !rx - ctx_w;
-            (match rail_context_fill k with
+            let cx = Rect.right row_rect - 1 - ctx_w in
+            match rail_context_fill k with
             | Some (ratio, estimated) ->
                 let bar_w = 3 in
                 ignore
-                  (Chart.draw_ratio_bar_run ~clip:row_rect grid ~x:!rx ~y:py
+                  (Chart.draw_ratio_bar_run ~clip:row_rect grid ~x:cx ~y:py
                      ~width:bar_w ~theme ~bg ~unicode:true
                      ~gradient:
                        (if ratio >= 0.80 then Chart.Gradient.Thermal
@@ -924,29 +801,17 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
                 let pct_s = Fleet_store.context_fill_label ~estimated ratio in
                 ignore
                   (Cell_grid.put_text ~clip:row_rect grid
-                     ~x:(!rx + bar_w + 1) ~y:py ~style:struct_st
+                     ~x:(cx + bar_w + 1) ~y:py ~style:struct_st
                      (Grapheme.truncate_to_width
                         ~max_width:(ctx_w - bar_w - 1) pct_s))
             | None ->
                 ignore
                   (Cell_grid.put_text ~clip:row_rect grid
-                     ~x:(!rx + ctx_w - 1) ~y:py ~style:whisper_ni_st
-                     (Glyph.to_utf8 Glyph.Missing_absent)));
-            rx := !rx - 1
-          end;
-          if infra_w > 0 then begin
-            rx := !rx - infra_w;
-            let itag, itone = Ops_common.keeper_sandbox_tag ~model k.name in
-            let ist =
-              if is_sel then Typography.status ~bg theme itone
-              else s1_status_plain itone
-            in
-            ignore
-              (Cell_grid.put_text ~clip:row_rect grid ~x:!rx ~y:py ~style:ist
-                 (Grapheme.truncate_to_width ~max_width:infra_w itag))
+                     ~x:(cx + ctx_w - 1) ~y:py ~style:whisper_ni_st
+                     (Glyph.to_utf8 Glyph.Missing_absent))
           end
     done;
-    (* Fill spare bottom space cleanly with Fleet Summary & Infra/Turns Rollup *)
+    (* Calm footer with semantic fleet counts only *)
     let used_rows = header_h + visible in
     let spare_y = rect.y + used_rows in
     if spare_y < Rect.bottom rect then begin
@@ -960,33 +825,9 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
       Card.draw_hairline ~pad_x:1 ~bg grid ~rect ~y:spare_y ~theme;
       if spare_y + 1 < Rect.bottom rect then begin
         let clip_s = Rect.make ~x:(rect.x + 1) ~y:(spare_y + 1) ~w:(Int.max 0 (rect.w - 2)) ~h:1 in
-        let adv =
-          draw_semantic_fleet_counts grid ~clip:clip_s ~x:(rect.x + 1)
-            ~y:(spare_y + 1) ~theme ~bg counts
-        in
-        let vm_n, ssh_n, _ = Fleet_store.fleet_infra_counts model.fleet in
-        let turns_part =
-          match
-            Fleet_store.total_turns_24h
-              ~now_unix:model.freshness.last_wall_unix model.fleet
-          with
-          | Some t -> Printf.sprintf " · %dt" t
-          | None -> ""
-        in
-        let infra_part =
-          if vm_n + ssh_n > 0 then Printf.sprintf "%dvm %dssh%s" vm_n ssh_n turns_part
-          else if String.length turns_part > 0 then turns_part
-          else ""
-        in
-        if String.length infra_part > 0 && clip_s.w - adv >= 8 then begin
-          let iw = Grapheme.display_width infra_part in
-          ignore
-            (Ops_common.put_line ~clip:clip_s grid
-               ~x:(Rect.right clip_s - iw)
-               ~y:(spare_y + 1) ~max_w:iw
-               ~style:(Typography.whisper ~bg theme)
-               infra_part)
-        end
+        ignore
+          (draw_semantic_fleet_counts grid ~clip:clip_s ~x:(rect.x + 1)
+             ~y:(spare_y + 1) ~theme ~bg counts)
       end
     end
 

@@ -401,6 +401,11 @@ let peer_label (lang : Say.lang) (peer : Wire_fleet.chat_peer)
         (match sanitize_peer_part name with
          | Some clean -> clean
          | None -> unknown_sender ())
+    | Wire_fleet.Peer_agent_session name ->
+        let kind = say_in lang ~ko:"에이전트 세션" ~en:"agent session" in
+        (match sanitize_peer_part name with
+         | None -> kind
+         | Some clean -> Printf.sprintf "%s (%s)" clean kind)
     | Wire_fleet.Peer_unresolved None -> unknown_sender ()
     | Wire_fleet.Peer_unresolved (Some id) ->
         (match sanitize_peer_part id with
@@ -1691,99 +1696,31 @@ let render_empty_chat_context grid ~(rect : Rect.t) ~(theme : Theme.t)
           let y = ref panel.y in
           let bot = Rect.bottom panel in
           let has_attn = Ops_common.keeper_has_attention model.attention name in
-          let company_s, rt_s, status_s, task_s, turns_s =
+          let company_s, status_s =
             match keeper_opt with
             | Some k ->
                 let g, _, slbl =
                   Ops_common.keeper_live_status ~has_attention:has_attn k
                 in
-                let rt = Ops_common.human_runtime_label ~model k in
-                let tk =
-                  match k.current_task_id with
-                  | Some tid -> tid
-                  | None -> Ops_common.keeper_turn_summary ~model k
-                in
-                let tr =
-                  let s =
-                    Format_val.format_observed Format_val.Count
-                      (Observed.map Float.of_int k.total_turns)
-                      ~lang:model.lang
-                  in
-                  if Observed.is_value k.total_turns then
-                    s ^ " "
-                    ^ Ops_common.say model ~ko:"누적 턴" ~en:"total turns"
-                  else s
-                in
                 ( k.company
-                , rt
-                , Glyph.to_utf8 g ^ " " ^ Say.resolve model.lang slbl
-                , tk
-                , tr )
+                , Glyph.to_utf8 g ^ " " ^ Say.resolve model.lang slbl )
             | None ->
                 let dash = Glyph.to_utf8 Glyph.Missing_absent in
-                ( dash
-                , dash
-                , Glyph.to_utf8 Glyph.Live_idle ^ " " ^ dash
-                , dash
-                , dash )
+                (dash, Glyph.to_utf8 Glyph.Live_idle ^ " " ^ dash)
           in
-          let sb_lbl, sb_tone = Ops_common.keeper_sandbox_label ~model name in
-          let candle_s =
-            match Ops_common.keeper_candle_milli ~model name with
-            | Some balance ->
-                Glyph.to_utf8 Glyph.Ai_spark ^ " "
-                ^ Ops_common.format_milli_candles balance
-            | None -> Glyph.to_utf8 Glyph.Missing_absent
-          in
-          (* 1. Calm left-aligned surface_1 Identity Header (NO centered surface_2 rectangle) *)
+          (* Calm 2-3 row empty chat context *)
           if !y < bot then begin
             let hdr_left = Printf.sprintf "@%s  %s" name status_s in
             let adv =
               Ops_common.put_line ~clip:panel grid ~x:panel.x ~y:!y
                 ~max_w:panel.w ~style:(Typography.anchor ~bg theme) hdr_left
             in
-            let sub = Printf.sprintf "  %s · %s" company_s sb_lbl in
-            if panel.w - adv >= 8 then
+            let sub = "  " ^ company_s in
+            if panel.w - adv >= 6 then
               ignore
                 (Ops_common.put_line ~clip:panel grid ~x:(panel.x + adv) ~y:!y
                    ~max_w:(panel.w - adv) ~style:(Typography.whisper ~bg theme)
                    sub);
-            incr y
-          end;
-          if !y < bot then begin
-            Card.draw_hairline ~pad_x:0 ~bg grid ~rect:panel ~y:!y ~theme;
-            incr y
-          end;
-          let spec_r =
-            Rect.make ~x:panel.x ~y:!y ~w:panel.w ~h:(Int.max 0 (bot - !y))
-          in
-          (* 2. Compact 3-line Spec Strip *)
-          if !y < bot then begin
-            Ops_common.draw_kv_row grid ~rect:spec_r ~y:!y ~theme ~bg
-              ~label_w:14
-              ~key:(Ops_common.say model ~ko:"런타임" ~en:"Runtime")
-              ~value:rt_s ();
-            incr y
-          end;
-          if !y < bot then begin
-            Ops_common.draw_kv_row grid ~rect:spec_r ~y:!y ~theme ~bg
-              ~label_w:14
-              ~key:(Ops_common.say model ~ko:"격리 · 작업" ~en:"Sandbox / Task")
-              ~value:(Printf.sprintf "%s · %s" sb_lbl task_s)
-              ~val_fg:(Theme.status_color theme sb_tone) ();
-            incr y
-          end;
-          if !y < bot then begin
-            Ops_common.draw_kv_row grid ~rect:spec_r ~y:!y ~theme ~bg
-              ~label_w:14
-              ~key:(Ops_common.say model ~ko:"누적 턴 · 캔들" ~en:"Total · Candle")
-              ~value:(Printf.sprintf "%s  ·  %s" turns_s candle_s)
-              ~val_fg:theme.status_ai ();
-            incr y
-          end;
-          (* 3. Honest observation status *)
-          if !y < bot then begin
-            Card.draw_hairline ~pad_x:0 ~bg grid ~rect:spec_r ~y:!y ~theme;
             incr y
           end;
           if !y < bot then begin
@@ -1799,55 +1736,22 @@ let render_empty_chat_context grid ~(rect : Rect.t) ~(theme : Theme.t)
                            ~ko:("대화 이력 조회 실패: " ^ failure.reason)
                            ~en:("Chat history fetch failed: " ^ failure.reason))
                 in
-                Card.draw_left_rail ~bg ~tone grid ~x:spec_r.x ~y:!y ~h:1 ~theme;
+                Card.draw_left_rail ~bg ~tone grid ~x:panel.x ~y:!y ~h:1 ~theme;
                 ignore
-                  (Ops_common.put_line ~clip:spec_r grid ~x:(spec_r.x + 2) ~y:!y
-                     ~max_w:(Int.max 0 (spec_r.w - 2))
+                  (Ops_common.put_line ~clip:panel grid ~x:(panel.x + 2) ~y:!y
+                     ~max_w:(Int.max 0 (panel.w - 2))
                      ~style:(Typography.status ~bg ~bold:true theme tone)
                      label)
             | Observed.Loading _ -> ()
             | Observed.Value _ | Observed.Absent | Observed.Unreported ->
                 ignore
-                  (Ops_common.put_line ~clip:spec_r grid ~x:spec_r.x ~y:!y
-                     ~max_w:spec_r.w ~style:(Typography.whisper ~bg theme)
+                  (Ops_common.put_line ~clip:panel grid ~x:panel.x ~y:!y
+                     ~max_w:panel.w ~style:(Typography.whisper ~bg theme)
                      (Ops_common.say model
-                        ~ko:"아직 대화 이력이 없습니다 · 아래 예시로 바로 대화를 시작하세요."
-                        ~en:"No conversation history yet · try one of these starters:")));
+                        ~ko:"아직 대화 이력이 없습니다 · [i] 키로 대화를 시작하세요."
+                        ~en:"No conversation history yet · press [i] to start chatting.")));
             incr y
-          end;
-          (* 4. Three Violet-railed italic example prompt starters *)
-          let starters =
-            [
-              Ops_common.say model
-                ~ko:"\"현재 진행 중인 작업과 차단 요인을 요약해줘\""
-                ~en:"\"Summarize your current task and any blockers\"";
-              Ops_common.say model
-                ~ko:"\"최근 24시간 기억 변경 사항과 핵심 결정을 알려줘\""
-                ~en:"\"What changed in your memory over the last 24h?\"";
-              Ops_common.say model
-                ~ko:"\"/help  ·  [i] 메시지 입력  ·  [V] 음성 PTT\""
-                ~en:"\"/help  ·  [i] Compose message  ·  [V] Voice PTT\"";
-            ]
-          in
-          List.iter
-            (fun prompt ->
-              if !y < bot then begin
-                Card.draw_left_rail ~bg ~tone:Theme.Status_ai grid ~x:spec_r.x
-                  ~y:!y ~h:1 ~theme;
-                let caret_adv =
-                  Ops_common.put_line ~clip:spec_r grid ~x:(spec_r.x + 2) ~y:!y
-                    ~max_w:2 ~style:(Typography.ai ~bg theme)
-                    (Glyph.to_utf8 Glyph.Prompt_caret ^ " ")
-                in
-                ignore
-                  (Ops_common.put_line ~clip:spec_r grid
-                     ~x:(spec_r.x + 2 + caret_adv) ~y:!y
-                     ~max_w:(Int.max 0 (spec_r.w - 2 - caret_adv))
-                     ~style:(Typography.whisper ~bg theme)
-                     prompt);
-                incr y
-              end)
-            starters
+          end
 
 let draw_keeper_status_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~activity =
@@ -2675,11 +2579,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
            ~en:
              (Printf.sprintf "%s [v] Board quarantine recovery (%d pending)"
                 (Glyph.to_utf8 Glyph.Warning_triangle)
-                quarantine_count))
-    else
-      push_line ~fg:theme.text_secondary ~attrs:Attr.none
-        (Ops_common.say model ~ko:"[v] Board 격리 복구"
-           ~en:"[v] Board quarantine recovery");
+                quarantine_count));
     let now_unix = model.freshness.last_wall_unix in
     let say = Ops_common.say model in
     push_hairline (say ~ko:"주기" ~en:"Cadence");
@@ -2720,14 +2620,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   (say
                      ~ko:(Printf.sprintf "최근 %d시간" hours)
                      ~en:(Printf.sprintf "Last %dh" hours))
-                  w.turns (say ~ko:"턴" ~en:" turns") outcome_suffix rate);
-             push_line ~fg:theme.text_secondary ~attrs:Attr.none
-               (Printf.sprintf "  %s %d · %s %d · %s %d · %s %d · %s %d"
-                  (say ~ko:"예약" ~en:"scheduled") w.scheduled
-                  (say ~ko:"반응" ~en:"reacted") w.reacted
-                  (say ~ko:"채팅" ~en:"chat") w.chat
-                  (say ~ko:"스스로" ~en:"own") w.own
-                  (say ~ko:"모름" ~en:"unknown") w.unknown))
+                  w.turns (say ~ko:"턴" ~en:" turns") outcome_suffix rate))
            Keeper_cadence.window_hours);
     let next_due_text =
       match Observed.to_option model.work.schedules with
@@ -2899,49 +2792,107 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
       (Store_scroll.drop skip rows);
     if not (Rect.is_empty right_rect) then begin
       let panel = Card.pad_inner ~pad_x right_rect in
-      let reserve = if panel.h >= 12 then 5 else if panel.h >= 8 then 4 else min 3 (panel.h / 2) in
-      let rect = { panel with h = panel.h - reserve } in
-      let read = match Model.wardrobe_target ~keeper:name model with
-        | None -> Error (say ~ko:"워크스페이스 확인 중" ~en:"Waiting for workspace identity")
-        | Some target when Rbac.is_allowed model.auth_session Rbac.Workspace_read ->
-            let request_available =
-              Rbac_policy.can_chat_with_keeper model.auth_session = Rbac.Allowed
-              && Option.is_some (Work_store.wardrobe_request target model.work) in
-            (match Work_store.receipt_book_for target model.work with
-             | Some book -> Ok (`Book book)
-             | None -> Ok (`Wardrobe (Work_store.wardrobe_for target model.work, request_available)))
-        | Some _ ->
-            let balance = Ops_common.keeper_candle_milli ~model name
-              |> Option.fold ~none:"" ~some:(fun amount -> Ops_common.format_milli_candles amount ^ " · ") in
-            Error (balance ^ say ~ko:"옷장 조회 권한 필요" ~en:"Wardrobe read access required")
+      let target_opt = Model.wardrobe_target ~keeper:name model in
+      let receipt_open =
+        match target_opt with
+        | Some target -> Option.is_some (Work_store.receipt_book_for target model.work)
+        | None -> false
       in
-      let wardrobe_h = match read with
-        | Ok (`Book book) ->
-            Keeper_shop_receipt.draw grid ~rect ~theme ~lang:model.lang book
-        | Ok (`Wardrobe (Observed.Value { data; freshness; _ }, request_available)) ->
-            Keeper_wardrobe.draw ~time:(if Chat_transcript.reduce_motion model then None
-                else Some model.freshness.last_wall_unix) ~name ~theme ~lang:model.lang ~preview:model.work.preview_item
-              ~portrait_style:model.work.portrait_style ~scene:model.work.wardrobe_scene
-              ~memory_scene:(Option.bind model.work.memory_scene (fun (request, state) ->
-                if String.equal request.target.keeper name
-                   && Model.wardrobe_target ~keeper:name model = Some request.target
-                   && model.work.wardrobe_scene = Some request.scene
-                then Some state else None)) ~freshness ~request_available grid ~rect data
-        | Ok (`Wardrobe (((Observed.Loading _ | Observed.Absent | Observed.Unreported
-              | Observed.Failed _) as obs), _)) ->
-            let h = min 2 rect.h in
-            Ops_common.draw_observed_empty grid ~rect:{ rect with h } ~theme ~lang:model.lang obs
-              ~empty_msg:(Say.make ~ko:"옷장 정보 없음" ~en:"Wardrobe unavailable");
-            h
-        | Error caption ->
-            ignore (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:rect.y ~max_w:rect.w
-              ~style:(Typography.whisper ~bg theme) caption);
-            min 1 rect.h
+      let wardrobe_open =
+        receipt_open
+        || Option.is_some model.work.preview_item
+        || Option.is_some model.work.wardrobe_scene
+        || Option.is_some model.work.portrait_style
       in
-      let sandbox_h = panel.h - wardrobe_h in
-      if sandbox_h >= 2 then
-        render_sandbox_summary grid ~theme ~model ~name
-          ~rect:{ panel with y = panel.y + wardrobe_h; h = sandbox_h }
+      if not wardrobe_open then begin
+        let sandbox_h = Int.max 0 (panel.h - (if panel.h >= 3 then 1 else 0)) in
+        if sandbox_h >= 2 then
+          render_sandbox_summary grid ~theme ~model ~name
+            ~rect:{ panel with h = sandbox_h };
+        if panel.h >= 3 then begin
+          let bal_str =
+            Ops_common.keeper_candle_milli ~model name
+            |> Option.fold
+                 ~none:(Glyph.to_utf8 Glyph.Missing_absent)
+                 ~some:Ops_common.format_milli_candles
+          in
+          let warn_suffix =
+            match target_opt with
+            | Some _ when not (Rbac.is_allowed model.auth_session Rbac.Workspace_read) ->
+                Some (say ~ko:" · 옷장 권한 필요" ~en:" · Wardrobe access required")
+            | Some target -> (
+                match Work_store.wardrobe_for target model.work with
+                | Observed.Failed _ ->
+                    Some (say ~ko:" · 옷장 조회 실패" ~en:" · Wardrobe load failed")
+                | Observed.Value _ | Observed.Loading _ | Observed.Absent
+                | Observed.Unreported ->
+                    None)
+            | None -> None
+          in
+          let base_summary =
+            say
+              ~ko:(Printf.sprintf "%s 캔들 %s · [S] 옷장 · [%%] 영수증"
+                     (Glyph.to_utf8 Glyph.Ai_spark) bal_str)
+              ~en:(Printf.sprintf "%s Candle %s · [S] Wardrobe · [%%] Receipts"
+                     (Glyph.to_utf8 Glyph.Ai_spark) bal_str)
+          in
+          let summary, summary_st =
+            match warn_suffix with
+            | Some w ->
+                (base_summary ^ w, Typography.status ~bg theme Theme.Status_attention)
+            | None -> (base_summary, Typography.whisper ~bg theme)
+          in
+          let bar_y = Rect.bottom panel - 1 in
+          ignore
+            (Ops_common.put_line ~clip:panel grid ~x:panel.x ~y:bar_y
+               ~max_w:panel.w ~style:summary_st summary)
+        end
+      end
+      else begin
+        let reserve = if panel.h >= 12 then 5 else if panel.h >= 8 then 4 else min 3 (panel.h / 2) in
+        let rect = { panel with h = panel.h - reserve } in
+        let read = match target_opt with
+          | None -> Error (say ~ko:"워크스페이스 확인 중" ~en:"Waiting for workspace identity")
+          | Some target when Rbac.is_allowed model.auth_session Rbac.Workspace_read ->
+              let request_available =
+                Rbac_policy.can_chat_with_keeper model.auth_session = Rbac.Allowed
+                && Option.is_some (Work_store.wardrobe_request target model.work) in
+              (match Work_store.receipt_book_for target model.work with
+               | Some book -> Ok (`Book book)
+               | None -> Ok (`Wardrobe (Work_store.wardrobe_for target model.work, request_available)))
+          | Some _ ->
+              let balance = Ops_common.keeper_candle_milli ~model name
+                |> Option.fold ~none:"" ~some:(fun amount -> Ops_common.format_milli_candles amount ^ " · ") in
+              Error (balance ^ say ~ko:"옷장 조회 권한 필요" ~en:"Wardrobe read access required")
+        in
+        let wardrobe_h = match read with
+          | Ok (`Book book) ->
+              Keeper_shop_receipt.draw grid ~rect ~theme ~lang:model.lang book
+          | Ok (`Wardrobe (Observed.Value { data; freshness; _ }, request_available)) ->
+              Keeper_wardrobe.draw ~time:(if Chat_transcript.reduce_motion model then None
+                  else Some model.freshness.last_wall_unix) ~name ~theme ~lang:model.lang ~preview:model.work.preview_item
+                ~portrait_style:model.work.portrait_style ~scene:model.work.wardrobe_scene
+                ~memory_scene:(Option.bind model.work.memory_scene (fun (request, state) ->
+                  if String.equal request.target.keeper name
+                     && Model.wardrobe_target ~keeper:name model = Some request.target
+                     && model.work.wardrobe_scene = Some request.scene
+                  then Some state else None)) ~freshness ~request_available grid ~rect data
+          | Ok (`Wardrobe (((Observed.Loading _ | Observed.Absent | Observed.Unreported
+                | Observed.Failed _) as obs), _)) ->
+              let h = min 2 rect.h in
+              Ops_common.draw_observed_empty grid ~rect:{ rect with h } ~theme ~lang:model.lang obs
+                ~empty_msg:(Say.make ~ko:"옷장 정보 없음" ~en:"Wardrobe unavailable");
+              h
+          | Error caption ->
+              ignore (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:rect.y ~max_w:rect.w
+                ~style:(Typography.whisper ~bg theme) caption);
+              min 1 rect.h
+        in
+        let sandbox_h = panel.h - wardrobe_h in
+        if sandbox_h >= 2 then
+          render_sandbox_summary grid ~theme ~model ~name
+            ~rect:{ panel with y = panel.y + wardrobe_h; h = sandbox_h }
+      end
     end
 
 (* --- Tab 5: Config (Scoped In-TUI Settings via v2.5 Form.draw, ZERO $EDITOR) --- *)
@@ -3933,7 +3884,7 @@ let render_runtime_trace_section grid ~(rect : Rect.t) ~(theme : Theme.t)
           if !y < bot then begin
             Card.draw_hairline ~pad_x:0 ~bg
               ~label:
-                (Ops_common.say model ~ko:"트레이스 원문 (Json_tree)"
+                (Ops_common.say model ~ko:"트레이스 원문"
                    ~en:"Runtime Trace Payload")
               grid ~rect:content ~y:!y ~theme;
             incr y
@@ -4110,7 +4061,13 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
             if String.length trimmed > 0 then Some trimmed else None
         | None -> None
       in
-      let parts = List.filter_map Fun.id [ media_caps_pill; tools_mode_pill; base ] in
+      let tab_pill =
+        if embedded then Some (Say.resolve model.lang (Nav.keeper_tab_label tab))
+        else None
+      in
+      let parts =
+        List.filter_map Fun.id [ tab_pill; media_caps_pill; tools_mode_pill; base ]
+      in
       match parts with
       | [] -> None
       | xs -> Some (String.concat " · " xs)
@@ -4147,63 +4104,45 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
       (Keeper_context_store.get_keeper ~keeper:name model.keeper_context)
         .trace_section
     in
+    let card_focused =
+      Model.body_has_focus model && ((not embedded) || model.nav.pane_index >= 1)
+    in
     let hotkey =
-      if Nav.equal_keeper_tab tab Nav.Keeper_memory then None
+      if (not card_focused) && not board_recovery_open then None
+      else if Nav.equal_keeper_tab tab Nav.Keeper_memory then None
       else if embedded then
         if board_recovery_open then
           Some
             (Ops_common.say model
-               ~ko:"[Enter/c] 복구 · [Esc] 닫기"
-               ~en:"[Enter/c] Recover · [Esc] Close")
+               ~ko:"[Enter/c] 복구 · [Esc]"
+               ~en:"[Enter/c] Recover · [Esc]")
         else if Nav.equal_keeper_tab tab Nav.Keeper_config then
-          if Model.is_keeper_config_active model then
-            Some
-              (Ops_common.say model
-                 ~ko:"[Enter] 편집 · [Ctrl+S] 저장"
-                 ~en:"[Enter] Edit · [Ctrl+S] Save")
-          else
-            Some
-              (Ops_common.say model
-                 ~ko:"[Tab] 설정 편집 · [Enter/z] 확대"
-                 ~en:"[Tab] Edit Config · [Enter/z] Zoom")
+          Some
+            (Ops_common.say model
+               ~ko:"[Enter] 편집 · [Ctrl+S] 저장"
+               ~en:"[Enter] Edit · [Ctrl+S] Save")
         else if Nav.equal_keeper_tab tab Nav.Keeper_trace then
           Some
             (match trace_sec with
             | Keeper_context_store.Trace_metrics_logs ->
-                Ops_common.say model
-                  ~ko:"[t] 섹션 · [z] 확대"
-                  ~en:"[t] Section · [z] Zoom"
+                Ops_common.say model ~ko:"[t] 섹션" ~en:"[t] Section"
             | Keeper_context_store.Trace_context ->
-                Ops_common.say model
-                  ~ko:"[t] 섹션 · [v] 하위탭"
-                  ~en:"[t] Section · [v] View"
+                Ops_common.say model ~ko:"[t] 섹션 · [v] 하위탭" ~en:"[t] Section · [v] View"
             | Keeper_context_store.Trace_tool_calls ->
-                Ops_common.say model
-                  ~ko:"[t] 섹션 · [Enter] 결과"
-                  ~en:"[t] Section · [Enter] Result"
+                Ops_common.say model ~ko:"[t] 섹션 · [Enter] 결과" ~en:"[t] Section · [Enter] Result"
             | Keeper_context_store.Trace_runtime ->
-                Ops_common.say model
-                  ~ko:"[t] 섹션 · [r] 새로고침"
-                  ~en:"[t] Section · [r] Reload")
+                Ops_common.say model ~ko:"[t] 섹션 · [r] 새로고침" ~en:"[t] Section · [r] Reload")
         else if Nav.equal_keeper_tab tab Nav.Keeper_work_sandbox then
-          Some
-            (Ops_common.say model
-               ~ko:"[< >] 착용 미리보기 · [v] 격리 복구 · [z] 확대"
-               ~en:"[< >] Try on · [v] Quarantine · [z] Zoom")
+          Some (Ops_common.say model ~ko:"[S] 옷장 · [%] 영수증" ~en:"[S] Wardrobe · [%] Receipts")
         else if Nav.equal_keeper_tab tab Nav.Keeper_identity then
-          Some
-            (Ops_common.say model
-               ~ko:"[l] 로그인 · [a] 전환"
-               ~en:"[l] Login · [a] Switch")
+          Some (Ops_common.say model ~ko:"[l] 로그인 · [a] 전환" ~en:"[l] Login · [a] Switch")
         else
-          Some
-            (Ops_common.say model ~ko:"[Ctrl+T] 큐 · [z] 확대"
-               ~en:"[Ctrl+T] Queue · [z] Zoom")
+          Some (Ops_common.say model ~ko:"[Ctrl+T] 큐" ~en:"[Ctrl+T] Queue")
       else if board_recovery_open then
         Some
           (Ops_common.say model
-             ~ko:"[Enter/c] 복구 · [Esc] 닫기"
-             ~en:"[Enter/c] Recover · [Esc] Close")
+             ~ko:"[Enter/c] 복구 · [Esc]"
+             ~en:"[Enter/c] Recover · [Esc]")
       else if Nav.equal_keeper_tab tab Nav.Keeper_config then
         Some
           (Ops_common.say model
@@ -4213,49 +4152,26 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
         Some
           (match trace_sec with
           | Keeper_context_store.Trace_metrics_logs ->
-              Ops_common.say model
-                ~ko:"[t] 섹션 · [v] 보기"
-                ~en:"[t] Section · [v] View"
+              Ops_common.say model ~ko:"[t] 섹션 · [v] 보기" ~en:"[t] Section · [v] View"
           | Keeper_context_store.Trace_context ->
-              Ops_common.say model
-                ~ko:"[t] 섹션 · [v] 하위탭"
-                ~en:"[t] Section · [v] View"
+              Ops_common.say model ~ko:"[t] 섹션 · [v] 하위탭" ~en:"[t] Section · [v] View"
           | Keeper_context_store.Trace_tool_calls ->
-              Ops_common.say model
-                ~ko:"[t] 섹션 · [Enter] 결과"
-                ~en:"[t] Section · [Enter] Result"
+              Ops_common.say model ~ko:"[t] 섹션 · [Enter] 결과" ~en:"[t] Section · [Enter] Result"
           | Keeper_context_store.Trace_runtime ->
-              Ops_common.say model
-                ~ko:"[t] 섹션 · [r] 새로고침"
-                ~en:"[t] Section · [r] Reload")
+              Ops_common.say model ~ko:"[t] 섹션 · [r] 새로고침" ~en:"[t] Section · [r] Reload")
       else if Nav.equal_keeper_tab tab Nav.Keeper_work_sandbox then
-        Some
-          (Ops_common.say model
-             ~ko:"[< >] 착용 미리보기 · [v] 격리 복구 · [Esc] 목록"
-             ~en:"[< >] Try on · [v] Quarantine · [Esc] Fleet")
+        Some (Ops_common.say model ~ko:"[S] 옷장 · [%] 영수증" ~en:"[S] Wardrobe · [%] Receipts")
       else if Nav.equal_keeper_tab tab Nav.Keeper_identity then
-        Some
-          (Ops_common.say model
-             ~ko:"[l] 로그인 · [a] 전환"
-             ~en:"[l] Login · [a] Switch")
+        Some (Ops_common.say model ~ko:"[l] 로그인 · [a] 전환" ~en:"[l] Login · [a] Switch")
       else if Nav.equal_keeper_tab tab Nav.Keeper_chat && has_running_turn then
         Some
-          (Ops_common.say model ~ko:"[Ctrl+T] 작업·큐 · [Esc/Ctrl+X] 턴 중단"
-             ~en:"[Ctrl+T] Work & Queue · [Esc/Ctrl+X] Interrupt")
+          (Ops_common.say model ~ko:"[Esc/Ctrl+X] 턴 중단" ~en:"[Esc/Ctrl+X] Interrupt")
       else if
         Nav.equal_keeper_tab tab Nav.Keeper_chat && can_explicit_interrupt
       then
         Some
-          (Ops_common.say model ~ko:"[Ctrl+T] 작업·큐 · [Ctrl+X] 턴 중단"
-             ~en:"[Ctrl+T] Work & Queue · [Ctrl+X] Interrupt")
-      else if Nav.equal_keeper_tab tab Nav.Keeper_chat then
-        Some
-          (Ops_common.say model ~ko:"[Ctrl+T] 작업·큐 · [Ctrl+O] 도구 상세"
-             ~en:"[Ctrl+T] Work & Queue · [Ctrl+O] Tool details")
-      else
-        Some
-          (Ops_common.say model ~ko:"[y] 응답 복사 · [Esc] 목록"
-             ~en:"[y] Copy · [Esc] Fleet")
+          (Ops_common.say model ~ko:"[Ctrl+X] 턴 중단" ~en:"[Ctrl+X] Interrupt")
+      else None
     in
     let footer_hint =
       let stop_armed_for_here =
@@ -4269,75 +4185,13 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
              ~ko:"[D] 한 번 더 눌러 중지 확정 · [Esc] 취소"
              ~en:"Press [D] again to confirm stop · [Esc] Cancel")
       else if embedded then
-        if
-          Nav.equal_keeper_tab tab Nav.Keeper_config
-          && Model.is_keeper_config_active model
-        then
-          Some
-            (Ops_common.say model
-               ~ko:"[Enter] 편집 · [d] Diff · [Ctrl+S] 저장 · [Tab] 목록"
-               ~en:"[Enter] Edit · [d] Diff · [Ctrl+S] Save · [Tab] Fleet")
-        else if
-          Nav.equal_keeper_tab tab Nav.Keeper_memory
-          && model.nav.pane_index = 1
-        then
-          Some
-            (Ops_common.say model
-               ~ko:"[Enter] 전문 읽기 · [z] 확대 · [Tab] 목록"
-               ~en:"[Enter] Read · [z] Zoom · [Tab] Fleet")
-        else if Nav.equal_keeper_tab tab Nav.Keeper_chat then
-          if rect.w >= 88 then
-            Some
-              (Ops_common.say model
-                 ~ko:"[Ctrl+O] 도구 펼치기 · [Enter/z] 확대 · [c] 채팅 · [V] PTT"
-                 ~en:"[Ctrl+O] Expand tools · [Enter/z] Zoom · [c] Chat · [V] PTT")
-          else
-            Some
-              (Ops_common.say model
-                 ~ko:"[Ctrl+O] 도구 펼치기 · [Enter/z] 확대 · [V] PTT"
-                 ~en:"[Ctrl+O] Expand tools · [Enter/z] Zoom · [V] PTT")
-        else if rect.w >= 73 then
-          Some
-            (Ops_common.say model
-               ~ko:"[Enter/z] 확대 · [c] 채팅 · [V] 음성 PTT"
-               ~en:"[Enter/z] Zoom · [c] Chat · [V] Voice PTT")
-        else
-          Some
-            (Ops_common.say model
-               ~ko:"[Enter/z] 확대 · [c] 채팅 · [V] PTT"
-               ~en:"[Enter/z] Zoom · [c] Chat · [V] PTT")
-      else if Nav.equal_keeper_tab tab Nav.Keeper_chat then
-        if rect.w >= 72 then
-          Some
-            (Ops_common.say model
-               ~ko:"[Ctrl+O] 도구 펼치기 · [W] 깨우기/온라인 · [D] 중지(2회)"
-               ~en:"[Ctrl+O] Expand tools · [W] Wake/Online · [D] Stop(2x)")
-        else
-          Some
-            (Ops_common.say model
-               ~ko:"[Ctrl+O] 도구 펼치기 · [W] 깨우기 · [D] 중지"
-               ~en:"[Ctrl+O] Expand tools · [W] Wake · [D] Stop")
+        Some (Ops_common.say model ~ko:"[Enter/z] 확대" ~en:"[Enter/z] Zoom")
       else if Model.is_memory_diff_pin_surface model then
-        if rect.w >= 54 then
-          Some
-            (Ops_common.say model
-               ~ko:"[W] 깨우기/온라인 · [D] 비교 구간 고정"
-               ~en:"[W] Wake/Online · [D] Pin Diff")
-        else
-          Some
-            (Ops_common.say model
-               ~ko:"[W] 깨우기 · [D] 구간 고정"
-               ~en:"[W] Wake · [D] Pin Diff")
-      else if rect.w >= 54 then
         Some
-          (Ops_common.say model
-             ~ko:"[W] 깨우기/온라인 · [D] 중지(2회)"
-             ~en:"[W] Wake/Online · [D] Stop(2x)")
-      else
-        Some
-          (Ops_common.say model
-             ~ko:"[W] 깨우기 · [D] 중지"
-             ~en:"[W] Wake · [D] Stop")
+          (Ops_common.say model ~ko:"[D] 비교 구간 고정" ~en:"[D] Pin Diff")
+      else if Nav.equal_keeper_tab tab Nav.Keeper_chat then
+        Some (Ops_common.say model ~ko:"[Ctrl+O] 도구 상세" ~en:"[Ctrl+O] Tools")
+      else None
     in
     let card_spec : Card.spec =
       {
@@ -4346,8 +4200,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
         badge = badge_opt;
         hotkey;
         footer_hint;
-        focused =
-          Model.body_has_focus model && ((not embedded) || model.nav.pane_index >= 1);
+        focused = card_focused;
       }
     in
     let inner = Card.draw ~cache grid ~rect ~theme card_spec in
@@ -4377,33 +4230,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
                 rest
             | _ -> inner)
       in
-      let content_rect =
-        if embedded && model.nav.pane_index = 0 && after_hero.h >= 3 then begin
-          let tab_bar_rect, body_rect = Rect.split_v after_hero ~top_h:1 in
-          let bg = Color.of_rgb theme.surface_1 in
-          let tab_pills =
-            List.map
-              (fun t ->
-                ( Say.resolve model.lang (Nav.keeper_tab_label t)
-                , Nav.equal_keeper_tab t tab
-                , None ))
-              Nav.all_keeper_tabs
-          in
-          ignore (Ops_common.draw_pills grid ~rect:tab_bar_rect ~theme ~bg tab_pills);
-          let body_after_rule =
-            if body_rect.h >= 6 then begin
-              let pad_x = Ops_common.pad_x_for ~model body_rect in
-              Card.draw_hairline ~pad_x ~bg grid ~rect:body_rect ~y:body_rect.y
-                ~theme;
-              Rect.make ~x:body_rect.x ~y:(body_rect.y + 1) ~w:body_rect.w
-                ~h:(body_rect.h - 1)
-            end
-            else body_rect
-          in
-          body_after_rule
-        end
-        else after_hero
-      in
+      let content_rect = after_hero in
       let content_rect =
         if Rect.is_empty content_rect then content_rect
         else

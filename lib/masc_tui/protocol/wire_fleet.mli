@@ -718,6 +718,10 @@ type chat_peer =
   | Peer_keeper of string  (** ["keeper"]: [speaker_name], else [speaker_id] *)
   | Peer_external of string
       (** ["external"]: a connector author; [speaker_name], else [speaker_id] *)
+  | Peer_agent_session of string
+      (** ["agent_session"]: a tool caller that is not a Keeper's own turn,
+          under the name it gave, which the server did not verify;
+          [speaker_name], else [speaker_id] *)
   | Peer_unresolved of string option
       (** No [speaker_authority], or neither name nor id: the [speaker_id]
           when the server sent one. *)
@@ -731,8 +735,9 @@ type chat_role =
       surface : chat_surface option;
     }
       (** Any other ["user"] row: a Keeper's message or broadcast, a connector
-          author, or an author the server did not record. The Keeper reads it
-          as user input, but the operator did not write it. *)
+          author, an agent session, or an author the server did not record.
+          The Keeper reads it as user input, but the operator did not write
+          it. *)
   | Role_assistant
   | Role_system
   | Role_tool

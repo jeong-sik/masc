@@ -156,24 +156,7 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
     grid status;
   if Rect.is_empty split_rect then ()
   else
-    let left_rect, right_rect =
-      if split_rect.w >= 96 then
-        let ratio =
-          Model.effective_split_ratio_for_width ~total_w:split_rect.w
-            ~base:0.56 model
-        in
-        match
-          Layout.split_h_bp bp split_rect [ Layout.Ratio ratio; Layout.Flex 1 ]
-        with
-        | [ l; r ] -> (l, r)
-        | _ -> (split_rect, Rect.empty)
-      else
-        match
-          Layout.split_v_bp bp split_rect [ Layout.Ratio 0.55; Layout.Flex 1 ]
-        with
-        | [ t; b ] -> (t, b)
-        | _ -> (split_rect, Rect.empty)
-    in
+    let left_rect = split_rect in
     (* Left/Top: Session Decisions + Server Gate Resolved Audit (honest provenance) *)
     let server_resolved, server_resolved_err, gate_loading, history_partial =
       match model.work.gate_snapshot with
@@ -262,15 +245,7 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
                     (Glyph.to_utf8 Glyph.Live_idle ^ " "
                      ^ Ops_common.say model
                        ~ko:"이번 TUI 세션에서 기록된 운영자 결정이 없습니다."
-                       ~en:"No operator decisions recorded in this TUI session.")));
-        if content.h >= 2 then
-          ignore
-            (Ops_common.put_line ~clip:content grid ~x:content.x
-               ~y:(content.y + 1) ~max_w:content.w
-               ~style:(Typography.whisper ~bg:card_bg theme)
-               (Ops_common.say model
-                  ~ko:"도구 승인·질문 응답·목표 확정·검증 판정 시 여기에 세션 기록이 남습니다."
-                  ~en:"Session tool approvals, Ask answers, Goal confirmations & verdicts appear here."))
+                       ~en:"No operator decisions recorded in this TUI session.")))
       end
       else
         let cols : Table.column list =
@@ -383,99 +358,6 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
              ~lang:model.lang ~focused:(Model.body_has_focus model)
              ~scroll:model.work.detail_scroll_offset
              ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
-    end;
-    (* Right/Bottom: Active Approval & Sandbox Policy Summary *)
-    if not (Rect.is_empty right_rect) then begin
-      let pol_spec : Card.spec =
-        {
-          (Card.default_spec
-             ~title:
-               (Ops_common.say model ~ko:"승인 · 샌드박스 정책 요약"
-                  ~en:"Active Approval & Sandbox Policy"))
-          with
-          hotkey =
-            if Rbac.can_admin model.auth_session then Some "[Ctrl+,] Settings"
-            else None;
-        }
-      in
-      let p_inner = Card.draw ~cache grid ~rect:right_rect ~theme pol_spec in
-      if not (Rect.is_empty p_inner) then begin
-        let p_bg = Color.of_rgb theme.surface_1 in
-        let pad_x = Ops_common.pad_x_for ~model p_inner in
-        let content = Card.pad_inner ~pad_x ~pad_y:1 p_inner in
-        let y = ref content.y in
-        let bot = Rect.bottom content in
-        let sb_summary, net_summary =
-          match Observed.to_option model.infra.sandboxes with
-          | Some sb ->
-              let net_none =
-                List.fold_left
-                  (fun acc (g : Wire_infra.microvm_guest) ->
-                    match g.network_mode with
-                    | Wire_infra.Net_none -> acc + 1
-                    | Wire_infra.Net_inherit | Wire_infra.Net_policy -> acc)
-                  0 sb.microvm_guests
-              in
-              ( Printf.sprintf "%d/%d microVM · %d SSH pools (%d keepers)"
-                  sb.microvm_running sb.microvm_declared sb.ssh_pools_count
-                  sb.ssh_keepers_count
-              , Printf.sprintf "%d isolated (net=none) · %d shim mismatch"
-                  net_none sb.microvm_shim_mismatch )
-          | None ->
-              let vm_n, ssh_n, dkr_n = Fleet_store.fleet_infra_counts model.fleet in
-              if vm_n + ssh_n + dkr_n > 0 then
-                ( Printf.sprintf "%dvm · %dssh · %ddkr" vm_n ssh_n dkr_n
-                , Ops_common.say model ~ko:"상세 프로브 대기 중" ~en:"Detailed probe pending" )
-              else
-                ( Ops_common.say model ~ko:"샌드박스 스냅샷 대기 중"
-                    ~en:"Sandbox snapshot pending"
-                , Glyph.to_utf8 Glyph.Missing_absent )
-        in
-        Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg:p_bg
-          ~label_w:14
-          ~key:(Ops_common.say model ~ko:"샌드박스 플릿" ~en:"Sandbox Fleet")
-          ~value:sb_summary ~val_fg:theme.status_ok ();
-        incr y;
-        Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg:p_bg
-          ~label_w:14
-          ~key:(Ops_common.say model ~ko:"네트워크 격리" ~en:"Net Isolation")
-          ~value:net_summary ();
-        incr y;
-        let unfiltered_fleet = { model.fleet with filter_query = "" } in
-        let auto_n, demand_n, manual_n =
-          List.fold_left
-            (fun (a, d, m) (k : Wire_fleet.keeper_summary) ->
-              match k.activation_mode with
-              | Wire_fleet.Activation_autonomous -> (a + 1, d, m)
-              | Wire_fleet.Activation_on_demand -> (a, d + 1, m)
-              | Wire_fleet.Activation_manual -> (a, d, m + 1))
-            (0, 0, 0)
-            (Fleet_store.filtered_keepers unfiltered_fleet)
-        in
-        Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg:p_bg
-          ~label_w:14
-          ~key:(Ops_common.say model ~ko:"활성화 정책" ~en:"Activation")
-          ~value:
-            (Printf.sprintf "AUTO %d  ·  ON-DEMAND %d  ·  MANUAL %d" auto_n
-               demand_n manual_n)
-          ();
-        incr y;
-        if !y + 1 < bot then begin
-          Card.draw_hairline ~pad_x:0 ~bg:p_bg
-            ~label:(Ops_common.say model ~ko:"빠른 트리아지 단축키" ~en:"Fast-Path Keys")
-            grid ~rect:content ~y:!y ~theme;
-          incr y;
-          ignore
-            (Ops_common.draw_keycap_bar grid
-               ~rect:(Rect.make ~x:content.x ~y:!y ~w:content.w ~h:1)
-               ~theme ~bg:p_bg
-               [
-                 ("Y", Ops_common.say model ~ko:"승인" ~en:"Approve");
-                 ("N", Ops_common.say model ~ko:"거절" ~en:"Deny");
-                 ("a..d", Ops_common.say model ~ko:"질문 선택" ~en:"Ask Choice");
-               ])
-        end
-      end
     end
 
 let attention_tag = function
@@ -548,7 +430,7 @@ let render_inbox_gate_bar ~(model : Model.t) ~(rect : Rect.t) ~(theme : Theme.t)
         | Some _ | None -> ""
       in
       let hint =
-        Ops_common.say model ~ko:"[v] 전환 · /gate" ~en:"[v] View · /gate"
+        Ops_common.say model ~ko:"[v] 전환" ~en:"[v] View"
       in
       if String.equal mode_part "" then hint ^ yolo_part
       else mode_part ^ yolo_part ^ " · " ^ hint
@@ -595,8 +477,8 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
       hotkey =
         Some
           (Ops_common.say model
-             ~ko:"[x] 삭제 · /gate del-rule <id> · /gate mode <m>"
-             ~en:"[x] Delete · /gate del-rule <id> · /gate mode <m>");
+             ~ko:"[x] 규칙 삭제 · [v] 전환"
+             ~en:"[x] Delete rule · [v] View");
       focused = Model.pane_focused model 0;
     }
   in

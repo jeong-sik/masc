@@ -1,10 +1,11 @@
 /**
- * Runtime → Add-ons: Keeper subscriptions to module outputs, as the server
+ * Lanes → Add-ons: Keeper subscriptions to module outputs, as the server
  * keeps them (`Lane_addon_subscription`, `lane-subscriptions.toml`).
  *
- * A subscription names a Keeper, a run, an installation and one of its
- * outputs. The Keeper finds references to the unread observations of that
- * output in its next turn. A subscription does not wake the Keeper.
+ * A subscription names a Keeper, a run, an installation, one of its outputs,
+ * and an optional `wake` flag (default `false`). When `wake` is `true`, unread
+ * observations enqueue an idempotent one-shot Keeper wake; when `false`, the
+ * Keeper only finds references to unread observations in its next turn.
  *
  * The server answers `operation = inspect` on the same POST route as a save,
  * so reading the configuration is a POST too.
@@ -26,6 +27,7 @@ export interface LaneSubscription {
   readonly runId: string
   readonly installationId: string
   readonly outputId: string
+  readonly wake: boolean
 }
 
 /** What the server says of the reader of one subscription. */
@@ -55,6 +57,13 @@ export interface SubscriptionConfig {
   readonly entries: readonly SubscriptionEntry[]
 }
 
+function decodeOptionalFlag(record: Record<string, unknown>, field: string, context: string): boolean {
+  const value = record[field]
+  if (value === undefined) return false
+  if (typeof value !== 'boolean') throw new Error(`${context}: ${field} 는 boolean 이어야 합니다 (${describeWireType(value)} 수신).`)
+  return value
+}
+
 function decodeSubscription(raw: unknown, context: string): LaneSubscription {
   const record = expectWireRecord(raw, context)
   return {
@@ -62,6 +71,7 @@ function decodeSubscription(raw: unknown, context: string): LaneSubscription {
     runId: expectRequiredStringField(record, 'run_id', context),
     installationId: expectRequiredStringField(record, 'installation_id', context),
     outputId: expectRequiredStringField(record, 'output_id', context),
+    wake: decodeOptionalFlag(record, 'wake', context),
   }
 }
 
@@ -130,6 +140,17 @@ export function withSubscriptionMoved(config: SubscriptionConfig, moved: LaneSub
   return [...new Map(next.map((subscription) => [keyOf(subscription), subscription])).values()]
 }
 
+export function withSubscriptionWake(
+  config: SubscriptionConfig,
+  target: LaneSubscription,
+  wake: boolean,
+): readonly LaneSubscription[] {
+  const targetKey = keyOf(target)
+  return config.entries.map((entry) =>
+    keyOf(entry.subscription) === targetKey ? { ...entry.subscription, wake } : entry.subscription,
+  )
+}
+
 /**
  * The body of a save. A save replaces the whole configuration and names the revision it was read at, so a
  * configuration that changed in between is not written over; a configuration without a file has no revision to name.
@@ -143,6 +164,7 @@ export function saveRequest(config: SubscriptionConfig, subscriptions: readonly 
       run_id: subscription.runId,
       installation_id: subscription.installationId,
       output_id: subscription.outputId,
+      wake: subscription.wake,
     })),
   }
 }

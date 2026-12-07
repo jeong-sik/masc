@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { rackOf } from './addon-rack'
 import {
   decodeSubscriptionConfig, reachesKeeper, saveRequest, subscribedKeepers, subscriptionPatches, subscriptionState, withSubscription,
-  withSubscriptionMoved, withoutSubscription,
+  withSubscriptionMoved, withSubscriptionWake, withoutSubscription,
 } from './addon-subscriptions'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
 
-const subscription = (keeper: string, run: string, installation: string, output = 'changes') =>
-  ({ keeper_name: keeper, run_id: run, installation_id: installation, output_id: output })
+const subscription = (keeper: string, run: string, installation: string, output = 'changes', wake = false) =>
+  ({ keeper_name: keeper, run_id: run, installation_id: installation, output_id: output, wake })
 
 const reading = (over: Record<string, unknown> = {}) =>
   ({ instance_id: 'w-1', after_sequence: 2, latest_sequence: 5, new_observations: true, replaced: false, ...over })
@@ -30,15 +30,15 @@ describe('decodeSubscriptionConfig', () => {
     expect(config.sourceRevision).toBe('a'.repeat(64))
     expect(config.entries).toEqual([
       {
-        subscription: { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes' },
+        subscription: { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes', wake: false },
         reading: { kind: 'reading', instanceId: 'w-1', afterSequence: 2, latestSequence: 5, newObservations: true, replaced: false },
       },
       {
-        subscription: { keeperName: 'deshi', runId: 'study', installationId: 'gone', outputId: 'changes' },
+        subscription: { keeperName: 'deshi', runId: 'study', installationId: 'gone', outputId: 'changes', wake: false },
         reading: { kind: 'unavailable', reason: 'subscribed installation unavailable' },
       },
       // No reader state came for this one: unknown, which is neither read nor unavailable.
-      { subscription: { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'summary' }, reading: null },
+      { subscription: { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'summary', wake: false }, reading: null },
     ])
   })
 
@@ -51,6 +51,19 @@ describe('decodeSubscriptionConfig', () => {
     expect(() => decodeSubscriptionConfig(inspectAnswer({
       reader_states: [{ subscription: subscription('sensei', 'study', 'documents'), ...reading({ new_observations: 'yes' }) }],
     }))).toThrow()
+    expect(() => decodeSubscriptionConfig(inspectAnswer({
+      subscriptions: [{ keeper_name: 'sensei', run_id: 'study', installation_id: 'documents', output_id: 'changes', wake: 'yes' }],
+    }))).toThrow()
+    // Omitted wake defaults to false; explicit wake=true is preserved.
+    const mixed = decodeSubscriptionConfig({
+      source_path: '/cfg/x.toml', source_revision: null,
+      subscriptions: [
+        { keeper_name: 'a', run_id: 'r', installation_id: 'i', output_id: 'o' },
+        { keeper_name: 'b', run_id: 'r', installation_id: 'i', output_id: 'o', wake: true },
+      ],
+      reader_states: [],
+    })
+    expect(mixed.entries.map((e) => e.subscription.wake)).toEqual([false, true])
   })
 })
 
@@ -132,17 +145,20 @@ describe('saving subscriptions', () => {
   const held = config.entries.map((entry) => entry.subscription)
 
   it('sends the whole configuration with the revision it was read at', () => {
-    const added = { keeperName: 'kohai', runId: 'study', installationId: 'documents', outputId: 'summary' }
+    const added = { keeperName: 'kohai', runId: 'study', installationId: 'documents', outputId: 'summary', wake: true }
     const next = withSubscription(config, added)
     expect(next).toEqual([...held, added])
     expect(saveRequest(config, next ?? [])).toEqual({
       operation: 'save', expected_source_revision: 'c'.repeat(64),
-      subscriptions: [subscription('sensei', 'study', 'documents'), subscription('deshi', 'study', 'documents'), subscription('kohai', 'study', 'documents', 'summary')],
+      subscriptions: [subscription('sensei', 'study', 'documents'), subscription('deshi', 'study', 'documents'), subscription('kohai', 'study', 'documents', 'summary', true)],
     })
     // A configuration without a file has no revision to name.
     expect(saveRequest({ sourceRevision: null, entries: [] }, [added])).toEqual({
-      operation: 'save', subscriptions: [subscription('kohai', 'study', 'documents', 'summary')],
+      operation: 'save', subscriptions: [subscription('kohai', 'study', 'documents', 'summary', true)],
     })
+    // Toggling wake updates only the matching 4-tuple identity.
+    const toggled = withSubscriptionWake(config, held[0]!, true)
+    expect(toggled.map((s) => [s.keeperName, s.wake])).toEqual([['sensei', true], ['deshi', false]])
   })
 
   it('makes one subscription name another run, and leaves one where the Keeper already subscribes there', () => {
@@ -154,7 +170,8 @@ describe('saving subscriptions', () => {
       ],
       reader_states: [],
     })
-    const at = (keeperName: string, runId: string, outputId = 'changes') => ({ keeperName, runId, installationId: 'documents', outputId })
+    const at = (keeperName: string, runId: string, outputId = 'changes', wake = false) =>
+      ({ keeperName, runId, installationId: 'documents', outputId, wake })
     // Only the one named moves: the same Keeper's subscription to another output of the module stays where it is.
     expect(withSubscriptionMoved(left, at('sensei', 'old'), 'study')).toEqual([
       at('sensei', 'study'), at('deshi', 'old'), at('deshi', 'study'), at('sensei', 'old', 'summary'),
@@ -164,11 +181,12 @@ describe('saving subscriptions', () => {
   })
 
   it('does not add a subscription that is there, and removes exactly the one named', () => {
-    expect(withSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes' })).toBeNull()
+    expect(withSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes', wake: false })).toBeNull()
+    expect(withSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes', wake: true })).toBeNull()
     // Another output, run, installation or Keeper is another subscription.
-    expect(withSubscription(config, { keeperName: 'sensei', runId: 'other', installationId: 'documents', outputId: 'changes' })).toHaveLength(3)
-    expect(withoutSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes' }))
-      .toEqual([{ keeperName: 'deshi', runId: 'study', installationId: 'documents', outputId: 'changes' }])
-    expect(withoutSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'summary' })).toEqual(held)
+    expect(withSubscription(config, { keeperName: 'sensei', runId: 'other', installationId: 'documents', outputId: 'changes', wake: false })).toHaveLength(3)
+    expect(withoutSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes', wake: false }))
+      .toEqual([{ keeperName: 'deshi', runId: 'study', installationId: 'documents', outputId: 'changes', wake: false }])
+    expect(withoutSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'summary', wake: false })).toEqual(held)
   })
 })

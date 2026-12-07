@@ -1,9 +1,10 @@
 import { html } from '../../lib/html'
 import { Suspense } from 'react'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { MUSIC_STUDIO_SEGMENT, ROUTE } from '../../routes/paths'
+import { MUSIC_STUDIO_SEGMENT } from '../../routes/paths'
 import { WorkspaceLoading } from '../workspace-loading'
 import type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
+import { WorkflowsTab } from './workflows-tab'
 
 const AddonsView = createPreloadableLazy<WorkspaceViewProps>(
   async () => (await import('../runtime/addons-tab')).AddonsTab,
@@ -26,30 +27,6 @@ export async function preloadLanesSubroute(subroute: string): Promise<void> {
   }
 }
 
-function WorkflowsPlaceholder(props: WorkspaceViewProps) {
-  return html`
-    <section className="ap-card" data-workspace="lanes" data-testid="lanes-workflows-root">
-      <header>
-        <h1 className="ap-card-title">Lanes · 작업 흐름과 도달</h1>
-        <p className="ap-muted">
-          Schedule, Add-on 모듈, Keeper, Goal/Task를 느슨하게 이어 실행 상태와 도달을 확인합니다.
-        </p>
-      </header>
-      <div className="ap-placeholder-actions">
-        <button type="button" className="btn-primary" onClick=${() => props.onNavigate(ROUTE.lanesAddons)}>
-          Add-on 모듈 랙 열기
-        </button>
-        <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workGoals)}>
-          Goals 보기
-        </button>
-        <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.keepers)}>
-          Keepers 보기
-        </button>
-      </div>
-    </section>
-  `
-}
-
 export function LanesWorkspace(props: WorkspaceViewProps) {
   const active = normalizeLanesSubroute(props.subroute)
   if (active === 'addons') {
@@ -61,7 +38,7 @@ export function LanesWorkspace(props: WorkspaceViewProps) {
       <//>
     `
   }
-  return html`<${WorkflowsPlaceholder} ...${props} />`
+  return html`<${WorkflowsTab} ...${props} />`
 }
 
 export default LanesWorkspace

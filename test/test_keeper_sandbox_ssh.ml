@@ -141,6 +141,18 @@ let test_registry_read_does_not_create_execution_state () =
    | Ok [ found ] -> check string "declared endpoint" endpoint.name found.name
    | Ok _ -> fail "registry did not return the configured endpoint"
    | Error detail -> fail detail);
+  (match Keeper_sandbox_ssh.configured_endpoints_with_notes ~base_path with
+   | Ok [ ({ endpoint = found; note = None } : Keeper_sandbox_ssh.configured_endpoint) ] ->
+     check string "declared endpoint without note" endpoint.name found.name
+   | Ok _ -> fail "expected single endpoint with no note"
+   | Error detail -> fail detail);
+  save config_path (Exec_ssh_endpoint.to_toml endpoint ^ "note = \"gpu builder\"\n");
+  (match Keeper_sandbox_ssh.configured_endpoints_with_notes ~base_path with
+   | Ok [ ({ endpoint = found; note = Some note } : Keeper_sandbox_ssh.configured_endpoint) ] ->
+     check string "declared endpoint with note" endpoint.name found.name;
+     check string "declared endpoint note text" "gpu builder" note
+   | Ok _ -> fail "expected single endpoint with declared note"
+   | Error detail -> fail detail);
   check bool "catalogue does not create SSH control state" false
     (Sys.file_exists (Filename.concat base_path ".masc/run/ssh"));
   save config_path "";

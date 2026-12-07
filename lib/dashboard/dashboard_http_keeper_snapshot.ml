@@ -6,17 +6,18 @@ open Dashboard_http_keeper_types
 open Keeper_status_bridge
 
 let remote_ssh_endpoints_json ~base_path =
-  match Keeper_sandbox_ssh.configured_endpoints ~base_path with
+  match Keeper_sandbox_ssh.configured_endpoints_with_notes ~base_path with
   | Error detail ->
     `Assoc [ "state", `String "unavailable"; "detail", `String detail ]
   | Ok endpoints ->
-    let endpoint_json (endpoint : Exec_ssh_endpoint.t) =
+    let endpoint_json ({ endpoint; note } : Keeper_sandbox_ssh.configured_endpoint) =
       `Assoc
         [ "name", `String endpoint.name
         ; "host", `String endpoint.host
         ; "user", `String endpoint.user
         ; "port", `Int endpoint.port
         ; "remote_root", `String endpoint.remote_root
+        ; "note", Json_util.string_opt_to_json note
         ; "observation",
           Keeper_sandbox_ssh.openssh_configuration ~base_path ~endpoint ()
           |> Keeper_sandbox_remote.report_openssh

@@ -11,9 +11,9 @@ type lifecycle = Observed_status of observed_status | Ambiguous_envelope | Unrea
 type response_observation = private { visit:visit; call_id:string; family:response_family;
   http_status:int option; body_sha256:string option; lifecycle:lifecycle option }
 
-val response_observations : t -> response_observation list option
-(** [None] is a version 1 receipt without these observations. [Some] is the
-    version 2 attempt-ordered list, including attempts with no response. *)
+val response_observations : t -> response_observation list
+(** Attempt-ordered response observations captured for the version 2 receipt,
+    including attempts with no response. *)
 
 type cli_result = Not_reached | Prompt_unavailable | Answered of string | Exhausted
   | Stopped_before_dispatch of string
@@ -44,21 +44,17 @@ val make : declared_http:string list -> excluded_http:string list ->
 (** The complete original effective declarations, not current configuration.
     [excluded_http] preserves the declared slots no flow saw: held ones and
     ones left out for a size refusal on record; any exclusion or
-    declared CLI tail disqualifies API-only unread proof. The caller's original
+    declared CLI tail disqualifies API-only unread proof. Captures same-attempt
+    HTTP status, completed response-body digest and Responses lifecycle
+    observations in the canonical version 2 receipt; missing observations stay
+    missing and do not establish remote completion, and an unrecognized status
+    is stored as a digest of its normalized wire value. The caller's original
     envelope separately binds physical ownership, request/schema and attempt. *)
-
-val make_v2 : declared_http:string list -> excluded_http:string list ->
-  declared_cli:string list -> http:http -> cli:cli -> (t, string) result
-(** As [make], with same-attempt HTTP status, completed response-body digest
-    and Responses lifecycle observations captured in the version 2 receipt.
-    Missing observations stay missing; they do not establish remote completion.
-    An unrecognized status is stored as a digest of its normalized wire value. *)
 
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result
-(** Strict version 2 receipt format, the one {!make_v2} gives. A version 1
-    receipt, which {!make} gives for use in memory, is refused: no proof
-    holds one. Closed normalized causes are classified again;
+(** Strict version 2 receipt format produced by {!make}. Legacy version 1
+    receipts are refused. Closed normalized causes are classified again;
     unknown/missing/extra or internally inconsistent evidence refuses. Physical
     host receipt authority and original request binding belong to the caller. *)
 

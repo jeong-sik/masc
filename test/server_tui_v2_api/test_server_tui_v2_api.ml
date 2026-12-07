@@ -646,7 +646,7 @@ let test_infra_sandboxes_missing_endpoint_keeper () =
     let runtime_toml = Filename.concat base_path ".masc/config/runtime.toml" in
     write_file_raw
       runtime_toml
-      "[exec.ssh.endpoints.studio]\nhost = \"fixture.invalid\"\nuser = \"masc\"\nidentity_file = \"key\"\nknown_hosts_file = \"pins\"\nremote_root = \"/srv/studio\"\n";
+      "[exec.ssh.endpoints.studio]\nhost = \"fixture.invalid\"\nuser = \"masc\"\nidentity_file = \"key\"\nknown_hosts_file = \"pins\"\nremote_root = \"/srv/studio\"\nnote = \"macOS arm64 studio\"\n";
     let ssh_keeper name endpoint =
       write_file_raw
         (Filename.concat base_path (Printf.sprintf ".masc/config/keepers/%s.toml" name))
@@ -684,6 +684,8 @@ remote_endpoint = "%s"
      | [ pool ] ->
        Alcotest.(check string) "the configured endpoint is the one pool" "studio"
          (json_string_exn "pool_name" pool);
+       Alcotest.(check string) "the endpoint note is projected" "macOS arm64 studio"
+         (json_string_exn "note" pool);
        Alcotest.(check (list string))
          "a padded name joins the pool it names"
          [ "ssh-bound"; "ssh-padded" ]

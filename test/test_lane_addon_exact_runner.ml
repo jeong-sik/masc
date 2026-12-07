@@ -180,7 +180,7 @@ let test_original_response_observations_are_bound_to_each_visit () =
     let module Receipt=Keeper_exact_walk_receipt in
     let digest body=Agent_core_sha256.(to_hex (digest_string body)) in
     (match Receipt.response_observations receipt with
-     | Some [first;second] ->
+     | [first;second] ->
        check (list string) "original candidate order" ["first";"second"]
          [first.visit.candidate_id;second.visit.candidate_id];
        check (list int) "original visit ordinals" [1;2] [first.visit.ordinal;second.visit.ordinal];
@@ -192,7 +192,7 @@ let test_original_response_observations_are_bound_to_each_visit () =
          check bool "same parse reports completed" true
            (observed.lifecycle=Some (Receipt.Observed_status Receipt.Completed)))
          [first,wrong_body;second,right_body]
-     | None | Some _ -> fail "version 2 should retain both actual response observations");
+     | [] | [_] | _ :: _ :: _ :: _ -> fail "version 2 should retain both actual response observations");
     let wire=Receipt.to_json receipt in
     let legacy=match wire with
       | `Assoc fields -> `Assoc (List.filter_map (fun (key,value) ->
@@ -268,13 +268,13 @@ let test_original_responses_parse_failure_keeps_wire_status () =
     let receipt=original_receipt ~store:(Lane_addon_store.create ~root:(Lane_addon_store.root store))
       "responses-invalid-output" in
     (match Receipt.response_observations receipt with
-     | Some [observation] ->
+     | [observation] ->
        check (option int) "the wire status remains 200" (Some 200) observation.http_status;
        check (option string) "the malformed output body is still bound"
          (Some Agent_core_sha256.(to_hex (digest_string body))) observation.body_sha256;
        check bool "the same parse observed in_progress" true
          (observation.lifecycle=Some (Receipt.Observed_status Receipt.In_progress))
-     | None | Some _ -> fail "expected the original Responses observation");
+     | [] | _ :: _ :: _ -> fail "expected the original Responses observation");
     check int "observation read does not resend" 1 (F.post_count server))
 
 let test_original_incomplete_responses_body_stays_unobserved () =
@@ -286,12 +286,12 @@ let test_original_incomplete_responses_body_stays_unobserved () =
     let receipt=original_receipt ~store:(Lane_addon_store.create ~root:(Lane_addon_store.root store))
       "responses-incomplete-body" in
     (match Receipt.response_observations receipt with
-     | Some [observation] ->
+     | [observation] ->
        check bool "the captured plan uses Responses" true (observation.family=Receipt.Responses_codec);
        check (option int) "actual response headers arrived" (Some 200) observation.http_status;
        check (option string) "an incomplete body has no complete digest" None observation.body_sha256;
        check bool "an incomplete body has no parsed lifecycle" true (observation.lifecycle=None)
-     | None | Some _ -> fail "expected one incomplete response observation");
+     | [] | _ :: _ :: _ -> fail "expected one incomplete response observation");
     let unregistered_header=match Receipt.to_json receipt with
       | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,
         if key="response_observations" then (match value with
@@ -1258,7 +1258,7 @@ let test_cli_stop_before_dispatch_receipt () =
   let module Receipt = Keeper_exact_walk_receipt in
   let failed=Keeper_lane_cli_oneshot.Unknown_runtime {runtime_id="unresolved"} in
   let make ~visited ~dispatched ~stopped =
-    Receipt.make_v2 ~declared_http:[] ~excluded_http:[] ~declared_cli:["unresolved";"stopped";"later"]
+    Receipt.make ~declared_http:[] ~excluded_http:[] ~declared_cli:["unresolved";"stopped";"later"]
       ~http:(Receipt.http_not_started ~detail:"explicit synthetic CLI trace")
       ~cli:(Receipt.cli ~visited ~dispatched ~failures:[failed] ~result:(Receipt.Stopped_before_dispatch stopped)) in
   (match make ~visited:["unresolved";"stopped"] ~dispatched:[] ~stopped:"stopped" with
@@ -1379,7 +1379,7 @@ let test_original_undispatched_cli_visit_order () =
     ["unresolved-b";"unresolved-a"] in
   let cli=Receipt.cli ~visited:["unresolved-b";"unresolved-a"] ~dispatched:[]
     ~failures ~result:Receipt.Exhausted in
-  let original=match Receipt.make_v2 ~declared_http:[] ~excluded_http:[]
+  let original=match Receipt.make ~declared_http:[] ~excluded_http:[]
       ~declared_cli:["unresolved-a";"unresolved-b"]
       ~http:(Receipt.http_not_started ~detail:"explicit synthetic CLI trace") ~cli with
     | Ok receipt -> receipt | Error detail -> fail detail in

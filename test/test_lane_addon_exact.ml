@@ -11,7 +11,7 @@ let executed outcome =
     | Exact.Call_ended (Exact.Answered {slot; _}) -> [slot], [slot], Receipt.Answered slot
     | Exact.Call_ended (Exact.Invalid_output _ | Exact.Input_refused _ | Exact.Output_limit_reached _)
     | Exact.Call_refused _ -> [], [], Receipt.Not_reached in
-  let receipt = match Receipt.make_v2 ~declared_http:[] ~excluded_http:[] ~declared_cli
+  let receipt = match Receipt.make ~declared_http:[] ~excluded_http:[] ~declared_cli
       ~http:(Receipt.http_not_started ~detail:"synthetic host publication fixture")
       ~cli:(Receipt.cli ~visited:dispatched ~dispatched ~failures:[] ~result) with
     | Ok receipt -> receipt | Error detail -> Alcotest.fail detail in
@@ -448,7 +448,7 @@ let test_v2_proof_recovers_lost_outcome_publication () =
         Unix.chmod directory 0o500;
         let output=require (validate question) in
         let cli=Receipt.cli ~visited:["s"] ~dispatched:["s"] ~failures:[] ~result:(Receipt.Answered "s") in
-        let receipt=require (Receipt.make_v2 ~declared_http:[] ~excluded_http:[] ~declared_cli:["s"]
+        let receipt=require (Receipt.make ~declared_http:[] ~excluded_http:[] ~declared_cli:["s"]
           ~http:(Receipt.http_not_started ~detail:"synthetic host publication fixture") ~cli) in
         {Exact.outcome=Exact.Call_ended (Exact.Answered {output;slot="s";usage=None});receipt}) in
     let result=Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:locking original in
@@ -456,7 +456,7 @@ let test_v2_proof_recovers_lost_outcome_publication () =
     check bool "outcome index publication failed" true (Result.is_error result);
     (match require (Exact.read_original_execution ~store ~declaration_id ~schema ~attempt_ordinal:1 original) with
      | Exact.Completed_original {receipt;_} ->
-       check bool "the confirmed original proof is v2" true (Receipt.response_observations receipt=Some [])
+       check bool "the confirmed original proof is v2" true (Receipt.response_observations receipt=[])
      | Exact.No_completed_original -> fail "the v2 proof did not survive the failed index publication");
     let wire=Option.get (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)) in
     let interrupted=match wire with

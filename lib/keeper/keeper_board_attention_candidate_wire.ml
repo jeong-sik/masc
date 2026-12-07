@@ -48,12 +48,6 @@ type judged_state =
   ; last_delivery_failure : delivery_failure option
   }
 
-type consumed_state =
-  { judgment : judgment
-  ; delivery : delivery
-  ; consumed_at : float
-  }
-
 type author = Board_signal.author =
   | Keeper_author
   | Human_author
@@ -80,10 +74,36 @@ type judgment_failure =
   ; failed_at : float
   }
 
+type failed_state =
+  { failure : judgment_failure
+  ; last_delivery_failure : delivery_failure option
+  }
+
+type failure_delivery =
+  | Failure_enqueued_to_keeper_lane
+  | Parent_not_discoverable
+  | Keeper_authored_not_forwarded
+[@@deriving enumerate]
+
+type consumed_resolution =
+  | Judged_and_delivered of
+      { judgment : judgment
+      ; delivery : delivery
+      }
+  | Failed_and_delivered of
+      { failure : judgment_failure
+      ; delivery : failure_delivery
+      }
+
+type consumed_state =
+  { resolution : consumed_resolution
+  ; consumed_at : float
+  }
+
 type status =
   | Pending of pending_state
   | Judged of judged_state
-  | Judgment_failed of judgment_failure
+  | Judgment_failed of failed_state
   | Consumed of consumed_state
 
 type candidate =
@@ -101,9 +121,10 @@ type candidate =
 
 (* v9 is a hard cut: every row names who wrote its Board event ([author]),
    and a walk that ends on a failure that can be about the input leaves its
-   candidate [Judgment_failed] with the last visit the walk bound. The
-   deployment preflight rejects a ledger that holds any non-v9 row, so older
-   rows are never decoded as v9. *)
+   candidate [Judgment_failed] with the last visit the walk bound. A
+   consumed row says whether it consumed a judgment or a judgment failure
+   ([resolution]). The deployment preflight rejects a ledger that holds any
+   non-v9 row, so older rows are never decoded as v9. *)
 let schema_version = 9
 
 let author_to_string = function
@@ -132,6 +153,18 @@ let delivery_to_string = function
 ;;
 
 let delivery_of_string s = List.find_opt (fun v -> String.equal (delivery_to_string v) s) all_of_delivery
+;;
+
+let failure_delivery_to_string = function
+  | Failure_enqueued_to_keeper_lane -> "failure_enqueued_to_keeper_lane"
+  | Parent_not_discoverable -> "parent_not_discoverable"
+  | Keeper_authored_not_forwarded -> "keeper_authored_not_forwarded"
+;;
+
+let failure_delivery_of_string s =
+  List.find_opt
+    (fun v -> String.equal (failure_delivery_to_string v) s)
+    all_of_failure_delivery
 ;;
 
 let queue_reaction_to_yojson (reaction : Board_dispatch.board_reaction_change) =
@@ -377,6 +410,27 @@ let visit_to_yojson = function
       ]
 ;;
 
+let judgment_failure_fields (failure : judgment_failure) =
+  [ "last_visit", Json_util.option_to_yojson visit_to_yojson failure.last_visit
+  ; "partition_id", `String failure.partition_id
+  ; "partition_generation", Partition_generation.to_yojson failure.partition_generation
+  ; "failed_at", `Float failure.failed_at
+  ]
+;;
+
+let resolution_to_yojson = function
+  | Judged_and_delivered { judgment; delivery } ->
+    `Assoc
+      [ "kind", `String "judged"
+      ; "judgment", judgment_to_yojson judgment
+      ; "delivery", `String (delivery_to_string delivery)
+      ]
+  | Failed_and_delivered { failure; delivery } ->
+    `Assoc
+      ((("kind", `String "failed") :: judgment_failure_fields failure)
+       @ [ "delivery", `String (failure_delivery_to_string delivery) ])
+;;
+
 let status_to_yojson = function
   | Pending pending ->
     `Assoc
@@ -395,20 +449,18 @@ let status_to_yojson = function
             delivery_failure_to_yojson
             judged.last_delivery_failure )
       ]
-  | Judgment_failed failure ->
+  | Judgment_failed failed ->
     `Assoc
-      [ "kind", `String "judgment_failed"
-      ; "last_visit", Json_util.option_to_yojson visit_to_yojson failure.last_visit
-      ; "partition_id", `String failure.partition_id
-      ; ( "partition_generation"
-        , Partition_generation.to_yojson failure.partition_generation )
-      ; "failed_at", `Float failure.failed_at
-      ]
+      ((("kind", `String "judgment_failed") :: judgment_failure_fields failed.failure)
+       @ [ ( "last_delivery_failure"
+           , Json_util.option_to_yojson
+               delivery_failure_to_yojson
+               failed.last_delivery_failure )
+         ])
   | Consumed consumed ->
     `Assoc
       [ "kind", `String "consumed"
-      ; "judgment", judgment_to_yojson consumed.judgment
-      ; "delivery", `String (delivery_to_string consumed.delivery)
+      ; "resolution", resolution_to_yojson consumed.resolution
       ; "consumed_at", `Float consumed.consumed_at
       ]
 ;;
@@ -664,10 +716,16 @@ let validate_candidate_state (candidate : candidate) =
       validate_judgment ~context:"candidate.status.judgment" judged.judgment
     in
     validate_optional_delivery_failure judged.last_delivery_failure
-  | Judgment_failed failure -> validate_judgment_failure failure
+  | Judgment_failed failed ->
+    let* () = validate_judgment_failure failed.failure in
+    validate_optional_delivery_failure failed.last_delivery_failure
   | Consumed consumed ->
     let* () =
-      validate_judgment ~context:"candidate.status.judgment" consumed.judgment
+      match consumed.resolution with
+      | Judged_and_delivered { judgment; delivery = (_ : delivery) } ->
+        validate_judgment ~context:"candidate.status.judgment" judgment
+      | Failed_and_delivered { failure; delivery = (_ : failure_delivery) } ->
+        validate_judgment_failure failure
     in
     finite_time ~context:"candidate.status.consumed_at" consumed.consumed_at
 ;;
@@ -1008,6 +1066,56 @@ let visit_of_yojson json =
   | value -> Error (Printf.sprintf "unknown Board attention visit kind %S" value)
 ;;
 
+let judgment_failure_of_fields ~context fields =
+  let* visit_json = field ~context "last_visit" fields in
+  let* last_visit = optional_json visit_of_yojson visit_json in
+  let* partition_json = field ~context "partition_id" fields in
+  let* partition_id =
+    string_json ~context:(context ^ ".partition_id") partition_json
+  in
+  let* generation_json = field ~context "partition_generation" fields in
+  let* partition_generation = Partition_generation.of_yojson generation_json in
+  let* failed_json = field ~context "failed_at" fields in
+  let* failed_at =
+    finite_float_json ~context:(context ^ ".failed_at") failed_json
+  in
+  Ok { last_visit; partition_id; partition_generation; failed_at }
+;;
+
+let judgment_failure_keys =
+  [ "last_visit"; "partition_id"; "partition_generation"; "failed_at" ]
+;;
+
+let resolution_of_yojson json =
+  let context = "candidate.status.resolution" in
+  let* fields = assoc ~context json in
+  let* kind_json = field ~context "kind" fields in
+  let* kind = string_json ~context:(context ^ ".kind") kind_json in
+  match kind with
+  | "judged" ->
+    let* () = exact_fields ~context [ "kind"; "judgment"; "delivery" ] fields in
+    let* judgment_json = field ~context "judgment" fields in
+    let* judgment = judgment_of_yojson judgment_json in
+    let* delivery_json = field ~context "delivery" fields in
+    let* delivery_raw = string_json ~context:(context ^ ".delivery") delivery_json in
+    (match delivery_of_string delivery_raw with
+     | Some delivery -> Ok (Judged_and_delivered { judgment; delivery })
+     | None -> Error (Printf.sprintf "unknown Board attention delivery %S" delivery_raw))
+  | "failed" ->
+    let* () =
+      exact_fields ~context (("kind" :: judgment_failure_keys) @ [ "delivery" ]) fields
+    in
+    let* failure = judgment_failure_of_fields ~context fields in
+    let* delivery_json = field ~context "delivery" fields in
+    let* delivery_raw = string_json ~context:(context ^ ".delivery") delivery_json in
+    (match failure_delivery_of_string delivery_raw with
+     | Some delivery -> Ok (Failed_and_delivered { failure; delivery })
+     | None ->
+       Error
+         (Printf.sprintf "unknown Board attention failure delivery %S" delivery_raw))
+  | value -> Error (Printf.sprintf "unknown Board attention resolution %S" value)
+;;
+
 let status_of_yojson json =
   let context = "candidate.status" in
   let* fields = assoc ~context json in
@@ -1039,43 +1147,24 @@ let status_of_yojson json =
     let* () =
       exact_fields
         ~context
-        [ "kind"; "last_visit"; "partition_id"; "partition_generation"; "failed_at" ]
+        (("kind" :: judgment_failure_keys) @ [ "last_delivery_failure" ])
         fields
     in
-    let* visit_json = field ~context "last_visit" fields in
-    let* last_visit = optional_json visit_of_yojson visit_json in
-    let* partition_json = field ~context "partition_id" fields in
-    let* partition_id =
-      string_json ~context:(context ^ ".partition_id") partition_json
+    let* failure = judgment_failure_of_fields ~context fields in
+    let* delivery_failure_json = field ~context "last_delivery_failure" fields in
+    let* last_delivery_failure =
+      optional_json delivery_failure_of_yojson delivery_failure_json
     in
-    let* generation_json = field ~context "partition_generation" fields in
-    let* partition_generation = Partition_generation.of_yojson generation_json in
-    let* failed_json = field ~context "failed_at" fields in
-    let* failed_at =
-      finite_float_json ~context:(context ^ ".failed_at") failed_json
-    in
-    Ok (Judgment_failed { last_visit; partition_id; partition_generation; failed_at })
+    Ok (Judgment_failed { failure; last_delivery_failure })
   | "consumed" ->
-    let* () =
-      exact_fields
-        ~context
-        [ "kind"; "judgment"; "delivery"; "consumed_at" ]
-        fields
-    in
-    let* judgment_json = field ~context "judgment" fields in
-    let* judgment = judgment_of_yojson judgment_json in
-    let* delivery_json = field ~context "delivery" fields in
-    let* delivery_raw = string_json ~context:(context ^ ".delivery") delivery_json in
-    let* delivery =
-      match delivery_of_string delivery_raw with
-      | Some delivery -> Ok delivery
-      | None -> Error (Printf.sprintf "unknown Board attention delivery %S" delivery_raw)
-    in
+    let* () = exact_fields ~context [ "kind"; "resolution"; "consumed_at" ] fields in
+    let* resolution_json = field ~context "resolution" fields in
+    let* resolution = resolution_of_yojson resolution_json in
     let* consumed_at_json = field ~context "consumed_at" fields in
     let* consumed_at =
       finite_float_json ~context:(context ^ ".consumed_at") consumed_at_json
     in
-    Ok (Consumed { judgment; delivery; consumed_at })
+    Ok (Consumed { resolution; consumed_at })
   | value -> Error (Printf.sprintf "unknown Board attention candidate status %S" value)
 ;;
 

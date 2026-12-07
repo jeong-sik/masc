@@ -43,9 +43,11 @@ type step =
       }
       (** The walk passed every slot and not every slot it passed rested.
           The root is [Failed] and the candidate records the failure with
-          the last visit the walk bound; when the ledger cannot show the
-          candidate, process start records it later. [detail] is the walk's
-          sentence, the one its run record closed with. *)
+          the last visit the walk bound. The failure then goes to the Keeper
+          in place of a judgment and the root settles; a delivery the queue
+          refused, or a candidate the ledger cannot show, waits for the next
+          drain. [detail] is the walk's sentence, the one its run record
+          closed with. *)
   | Judgment_deferred of
       { candidate_id : string
       ; detail : string
@@ -261,13 +263,13 @@ module For_testing : sig
       and minting roots over it raises a fresh Ready root over the settled
       partition. Production passes no hooks. *)
 
-  val reconcile_failures :
+  val deliver_failed_roots :
     base_path:string ->
     keeper_name:string ->
     (unit, string) result
-  (** The process-start pass [run] performs: every [Failed] root records its
-      failure on its candidate, once. Exposed so a test can drive it without
-      standing up the full Eio worker lifecycle. *)
+  (** The pass each drain starts with: every [Failed] root records its
+      failure on its candidate, delivers it once, and settles. Exposed so a
+      test can drive it without standing up the full Eio worker lifecycle. *)
 
   val drain_outcome_label : drain_outcome -> string
   (** The drain verdict as one token, as logged. Retry_later keeps its reason
@@ -377,10 +379,12 @@ module For_testing : sig
        , record_failure Keeper_board_attention_exact_flow.execution_error )
        result) ->
     (drain_outcome, string) result
-  (** Drain every currently claimable root. A walk that can have failed on its
-      input leaves the root [Failed], masc's own record failure leaves it
-      [Blocked], and the drain goes on to the next root; completion
-      durability failures return without re-entering AGENT_CORE. Exact claim
+  (** Deliver the failures of [Failed] roots first ({!deliver_failed_roots}),
+      then drain every currently claimable root. A walk that can have failed
+      on its input fails its root and delivers the failure, masc's own record
+      failure leaves the root [Blocked], and the drain goes on to the next
+      root; completion durability failures return without re-entering
+      AGENT_CORE. Exact claim
       contention returns [Retry_later] without recursive same-turn retry. A lane
       whose every slot refused for its account's standing returns [Lane_deferred] with
       the root [Ready] and its candidate Pending. *)

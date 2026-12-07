@@ -392,11 +392,14 @@ let test_prepare_admits_only_a_pending_candidate () =
     { pending with
       status =
         Candidate.Judgment_failed
-          { last_visit = None
-          ; partition_id = "ba-root-gate"
-          ; partition_generation =
-              Masc.Keeper_board_attention_partition_generation.initial
-          ; failed_at = 2.0
+          { failure =
+              { last_visit = None
+              ; partition_id = "ba-root-gate"
+              ; partition_generation =
+                  Masc.Keeper_board_attention_partition_generation.initial
+              ; failed_at = 2.0
+              }
+          ; last_delivery_failure = None
           }
     }
   in
@@ -2142,7 +2145,7 @@ let test_normal_discoverable_producer_batches_owner_cursor_catchup () =
         let signal = Option.get !request_signal in
         List.iter (fun meta ->
           (match (admission_candidate config meta signal).status with
-           | Candidate.Consumed { delivery = Candidate.Not_relevant; _ } -> ()
+           | Candidate.Consumed { resolution = Candidate.Judged_and_delivered { delivery = Candidate.Not_relevant; _ }; _ } -> ()
            | _ -> Alcotest.fail "normal batch did not settle");
           Alcotest.(check bool) "lease released after batch" false
             (Keeper_board_attention_admission.blocked ~base_path:config.base_path
@@ -2427,7 +2430,7 @@ let test_jev_event_fanout_settles_and_defers () =
         | Ok [c] -> c
         | _ -> Alcotest.fail "candidate ledger missing" in
       (match (load first).status with
-       | Candidate.Consumed { delivery = Candidate.Not_relevant; judgment; _ } ->
+       | Candidate.Consumed { resolution = Candidate.Judged_and_delivered { delivery = Candidate.Not_relevant; judgment }; _ } ->
          (match judgment.source with
           | Candidate.Vendor_system_one _ -> ()
           | _ -> Alcotest.fail "wrong judgment source")

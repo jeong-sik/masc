@@ -340,10 +340,12 @@ let legal_transition previous next =
   | Completed _, Settled _ -> true
   (* No path: a completed judgment only waits for its delivery. *)
   | Completed _, (Ready | Running _ | Completed _ | Failed _ | Blocked _) -> false
-  (* No path: no writer consumes a failed candidate, so no writer settles its
-     root, and a failed walk is never walked again. *)
-  | Failed _, (Ready | Running _ | Completed _ | Failed _ | Settled _ | Blocked _) ->
-    false
+  (* [settle_failed] once the candidate consumed the failure this root
+     records. *)
+  | Failed _, Settled _ -> true
+  (* No path: a failed walk is never walked again, and its failure only waits
+     for its delivery. *)
+  | Failed _, (Ready | Running _ | Completed _ | Failed _ | Blocked _) -> false
   (* No path: masc stopped on its own record. An operator reads the root and
      no command moves it. *)
   | Blocked _, (Ready | Running _ | Completed _ | Failed _ | Settled _ | Blocked _) ->
@@ -887,7 +889,8 @@ let settled_receipt_droppable gate (partition : t) =
 ;;
 
 (* #41422: a settled receipt is droppable unless its candidate is still
-   non-terminal on the candidate ledger — Pending, Judged, or failed.
+   non-terminal on the candidate ledger — Pending, Judged, or failed and not
+   yet delivered.
    Such a candidate replayed later must still find the settled root instead of
    re-minting a Ready root and re-running the judgment. A Consumed candidate,
    or one already pruned from the candidate ledger by the cursor-gated
@@ -1379,6 +1382,42 @@ let settle ~now ~base_path ~partition =
       Ok ([ settled ], settled)
     | Some ({ state = Ready | Running _ | Failed _ | Blocked _; _ } as current) ->
       Error ("only a Completed partition can settle: " ^ current.partition_id))
+;;
+
+(* The candidate is the proof the failure was delivered: it consumed the
+   failure of exactly this root, at the generation the root failed with. *)
+let settle_failed ~now ~base_path ~partition (consumed : Candidate.candidate) =
+  let* () = valid_time "partition settlement time" now in
+  let* failure =
+    match consumed.status with
+    | Candidate.Consumed { resolution = Candidate.Failed_and_delivered { failure; _ }; _ }
+      when String.equal consumed.candidate_id partition.candidate_id
+           && String.equal failure.partition_id partition.partition_id -> Ok failure
+    | Candidate.Pending _
+    | Candidate.Judged _
+    | Candidate.Judgment_failed _
+    | Candidate.Consumed
+        { resolution = Candidate.Failed_and_delivered _ | Candidate.Judged_and_delivered _
+        ; _
+        } ->
+      Error
+        ("a Failed partition settles only after its candidate consumed its failure: "
+         ^ partition.partition_id)
+  in
+  update ~base_path ~keeper_name:partition.keeper_name (fun view ->
+    match Id_map.find_opt partition.partition_id view.by_id with
+    | None -> Error ("partition settlement target not found: " ^ partition.partition_id)
+    | Some ({ state = Settled _; _ } as current) -> Ok ([], current)
+    | Some ({ state = Failed _; _ } as current)
+      when Generation.equal current.generation failure.partition_generation ->
+      let* settled = advance_state current (Settled { settled_at = now }) in
+      Ok ([ settled ], settled)
+    | Some ({ state = Failed _; _ } as current) ->
+      Error
+        ("the consumed failure names another generation of partition "
+         ^ current.partition_id)
+    | Some ({ state = Ready | Running _ | Completed _ | Blocked _; _ } as current) ->
+      Error ("only a Failed partition settles a consumed failure: " ^ current.partition_id))
 ;;
 
 let ledger_path = path

@@ -117,10 +117,12 @@ type state =
           ({!Exact_lane_walk.Not_every_slot_resting}): at least one failure
           can be about the input. [last_visit] is the last slot the walk
           called, as the durable progress named it. The candidate records
-          the same failure ({!Candidate.Judgment_failed}). No transition
-          leaves [Failed]: the candidate is never walked again. *)
+          the same failure ({!Candidate.Judgment_failed}) and is never walked
+          again. Only {!settle_failed} leaves [Failed], once the candidate
+          consumed the failure. *)
   | Settled of { settled_at : float }
-      (** Terminal: a judgment is on record. No transition leaves [Settled]. *)
+      (** Terminal: a judgment or a judgment failure was delivered. No
+          transition leaves [Settled]. *)
   | Blocked of
       { reason : blocked_reason
       ; blocked_at : float
@@ -178,9 +180,9 @@ val ensure_roots :
   (int, string) result
 (** Persist one deterministic singleton root for each unassigned [Pending] or
     [Judged] candidate. A failed or consumed candidate gets no root. A
-    candidate whose root is not [Settled] keeps that root, so a [Failed] or
-    [Blocked] root holds its candidate for good. Existing live membership must
-    remain one-to-one. *)
+    candidate whose root is not [Settled] keeps that root: a [Failed] root
+    holds its candidate until the failure is delivered, and a [Blocked] root
+    holds it for good. Existing live membership must remain one-to-one. *)
 
 (** What a root restoration that rereads its candidates found. *)
 type root_restoration =
@@ -344,6 +346,18 @@ val settle :
   now:float -> base_path:string -> partition:t -> (t, string) result
 (** Idempotently mark one [Completed] root [Settled] after its candidate
     applied the judgment. *)
+
+val settle_failed :
+  now:float ->
+  base_path:string ->
+  partition:t ->
+  Candidate.candidate ->
+  (t, string) result
+(** Idempotently mark one [Failed] root [Settled]. The candidate is the
+    proof: it is this root's member, [Consumed (Failed_and_delivered _)],
+    and its failure names this root and the generation the durable row
+    failed with. Any other candidate or state is an [Error] and nothing is
+    written. *)
 
 val ledger_path : base_path:string -> keeper_name:string -> string
 

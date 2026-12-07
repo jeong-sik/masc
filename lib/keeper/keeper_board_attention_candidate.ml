@@ -47,12 +47,6 @@ type judged_state = Keeper_board_attention_candidate_wire.judged_state =
   ; last_delivery_failure : delivery_failure option
   }
 
-type consumed_state = Keeper_board_attention_candidate_wire.consumed_state =
-  { judgment : judgment
-  ; delivery : delivery
-  ; consumed_at : float
-  }
-
 type author = Keeper_board_attention_candidate_wire.author =
   | Keeper_author
   | Human_author
@@ -79,10 +73,35 @@ type judgment_failure = Keeper_board_attention_candidate_wire.judgment_failure =
   ; failed_at : float
   }
 
+type failed_state = Keeper_board_attention_candidate_wire.failed_state =
+  { failure : judgment_failure
+  ; last_delivery_failure : delivery_failure option
+  }
+
+type failure_delivery = Keeper_board_attention_candidate_wire.failure_delivery =
+  | Failure_enqueued_to_keeper_lane
+  | Parent_not_discoverable
+  | Keeper_authored_not_forwarded
+
+type consumed_resolution = Keeper_board_attention_candidate_wire.consumed_resolution =
+  | Judged_and_delivered of
+      { judgment : judgment
+      ; delivery : delivery
+      }
+  | Failed_and_delivered of
+      { failure : judgment_failure
+      ; delivery : failure_delivery
+      }
+
+type consumed_state = Keeper_board_attention_candidate_wire.consumed_state =
+  { resolution : consumed_resolution
+  ; consumed_at : float
+  }
+
 type status = Keeper_board_attention_candidate_wire.status =
   | Pending of pending_state
   | Judged of judged_state
-  | Judgment_failed of judgment_failure
+  | Judgment_failed of failed_state
   | Consumed of consumed_state
 
 type candidate = Keeper_board_attention_candidate_wire.candidate =
@@ -151,6 +170,9 @@ include
        and type exact_provenance := exact_provenance
        and type visit := visit
        and type judgment_failure := judgment_failure
+       and type failed_state := failed_state
+       and type failure_delivery := failure_delivery
+       and type consumed_resolution := consumed_resolution
        and type status := status
        and type candidate := candidate
        and module Partition_generation := Partition_generation)
@@ -787,8 +809,9 @@ let next_delivery_failure existing failure =
   | Some _ | None -> Some failure
 ;;
 
-(* Delivery failures are evidence on a candidate still waiting for delivery.
-   A failed or consumed candidate has no delivery left to fail. *)
+(* Delivery failures are evidence on a candidate still waiting for delivery:
+   a judgment or a judgment failure not yet consumed. A consumed candidate
+   has no delivery left to fail. *)
 let candidate_with_delivery_failure current failure =
   match current.status with
   | Pending pending ->
@@ -803,7 +826,14 @@ let candidate_with_delivery_failure current failure =
        { current with
          status = Judged { judged with last_delivery_failure = Some failure }
        })
-  | Judgment_failed _ | Consumed _ -> current
+  | Judgment_failed failed ->
+    (match next_delivery_failure failed.last_delivery_failure failure with
+     | None -> current
+     | Some failure ->
+       { current with
+         status = Judgment_failed { failed with last_delivery_failure = Some failure }
+       })
+  | Consumed _ -> current
 ;;
 
 let record_delivery_failure ~base_path candidate failure =
@@ -860,14 +890,10 @@ let record_judgment ~base_path candidate judgment =
                current
                ~recorded:judged.judgment
                ~offered:judgment )
-       | Consumed consumed ->
-         Ok
-           ( None
-           , compare_with_recorded
-               current
-               ~recorded:consumed.judgment
-               ~offered:judgment )
-       | Judgment_failed _ -> Error (judgment_failed_detail candidate.candidate_id)))
+       | Consumed { resolution = Judged_and_delivered { judgment = recorded; _ }; _ } ->
+         Ok (None, compare_with_recorded current ~recorded ~offered:judgment)
+       | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
+         Error (judgment_failed_detail candidate.candidate_id)))
 ;;
 
 let mark_consumed ~base_path candidate judgment delivery =
@@ -884,22 +910,29 @@ let mark_consumed ~base_path candidate judgment delivery =
          let updated =
            { current with
              status =
-               Consumed { judgment; delivery; consumed_at = Time_compat.now () }
+               Consumed
+                 { resolution = Judged_and_delivered { judgment; delivery }
+                 ; consumed_at = Time_compat.now ()
+                 }
            }
          in
          Ok (Some updated, updated)
-       | Consumed consumed
-         when same_judgment consumed.judgment judgment
-              && consumed.delivery = delivery -> Ok (None, current)
+       | Consumed
+           { resolution = Judged_and_delivered { judgment = recorded; delivery = recorded_delivery }
+           ; _
+           }
+         when same_judgment recorded judgment && recorded_delivery = delivery ->
+         Ok (None, current)
        | Pending _ ->
          Error
            ("Pending Board attention candidate cannot be consumed: "
             ^ candidate.candidate_id)
-       | Judged _ | Consumed _ ->
+       | Judged _ | Consumed { resolution = Judged_and_delivered _; _ } ->
          Error
            ("Board attention candidate consumption conflict: "
             ^ candidate.candidate_id)
-       | Judgment_failed _ -> Error (judgment_failed_detail candidate.candidate_id)))
+       | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
+         Error (judgment_failed_detail candidate.candidate_id)))
 ;;
 
 let same_judgment_failure (left : judgment_failure) (right : judgment_failure) =
@@ -910,8 +943,9 @@ let same_judgment_failure (left : judgment_failure) (right : judgment_failure) =
 ;;
 
 (* A Pending candidate takes the failure of the walk that judged it. The same
-   failure again changes nothing. Nothing moves a failed candidate back to
-   Pending, so a second walk never reaches this candidate. *)
+   failure again changes nothing, also once it was consumed. Nothing moves a
+   failed candidate back to Pending, so a second walk never reaches this
+   candidate. *)
 let record_judgment_failure ~base_path ~(candidate : candidate) failure =
   update_ledger ~base_path ~keeper_name:candidate.keeper_name (fun candidates ->
     match find_candidate candidates candidate.candidate_id with
@@ -920,17 +954,60 @@ let record_judgment_failure ~base_path ~(candidate : candidate) failure =
     | Some current ->
       (match current.status with
        | Pending _ ->
-         let updated = { current with status = Judgment_failed failure } in
+         let updated =
+           { current with
+             status = Judgment_failed { failure; last_delivery_failure = None }
+           }
+         in
          Ok (Some updated, updated)
-       | Judgment_failed recorded when same_judgment_failure recorded failure ->
-         Ok (None, current)
-       | Judgment_failed _ ->
+       | Judgment_failed { failure = recorded; _ }
+       | Consumed { resolution = Failed_and_delivered { failure = recorded; _ }; _ }
+         when same_judgment_failure recorded failure -> Ok (None, current)
+       | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
          Error
            ("Board attention candidate records another judgment failure: "
             ^ candidate.candidate_id)
-       | Judged _ | Consumed _ ->
+       | Judged _ | Consumed { resolution = Judged_and_delivered _; _ } ->
          Error
            ("judged Board attention candidate cannot record a judgment failure: "
+            ^ candidate.candidate_id)))
+;;
+
+(* A failed candidate consumes its failure once, with the delivery that
+   decided it. The same consumption again changes nothing. *)
+let mark_failure_consumed ~base_path (candidate : candidate) failure delivery =
+  update_ledger ~base_path ~keeper_name:candidate.keeper_name (fun candidates ->
+    match find_candidate candidates candidate.candidate_id with
+    | None ->
+      Error ("Board attention candidate not found: " ^ candidate.candidate_id)
+    | Some current ->
+      (match current.status with
+       | Judgment_failed { failure = recorded; _ }
+         when same_judgment_failure recorded failure ->
+         let updated =
+           { current with
+             status =
+               Consumed
+                 { resolution = Failed_and_delivered { failure; delivery }
+                 ; consumed_at = Time_compat.now ()
+                 }
+           }
+         in
+         Ok (Some updated, updated)
+       | Consumed
+           { resolution =
+               Failed_and_delivered { failure = recorded; delivery = recorded_delivery }
+           ; _
+           }
+         when same_judgment_failure recorded failure && recorded_delivery = delivery ->
+         Ok (None, current)
+       | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
+         Error
+           ("Board attention judgment failure consumption conflict: "
+            ^ candidate.candidate_id)
+       | Pending _ | Judged _ | Consumed { resolution = Judged_and_delivered _; _ } ->
+         Error
+           ("Board attention candidate whose judgment did not fail cannot consume a failure: "
             ^ candidate.candidate_id)))
 ;;
 
@@ -938,9 +1015,9 @@ let delivery_failure ~kind detail =
   { kind; detail; failed_at = Time_compat.now () }
 ;;
 
-let board_attention_stimulus candidate =
+let board_attention_stimulus ~urgency ~admission candidate =
   { Keeper_event_queue.post_id = candidate.signal.post_id
-  ; urgency = Keeper_event_queue.Normal
+  ; urgency
   ; arrived_at = candidate.recorded_at
   ; payload =
       Keeper_event_queue.Board_attention
@@ -949,9 +1026,18 @@ let board_attention_stimulus candidate =
             Board_signal.board_stimulus_of_signal_with_audience
               ~signal:candidate.signal
               ~audience:candidate.audience
-        ; admission = Keeper_event_queue.Judged_relevant
+        ; admission
         }
   }
+;;
+
+(* The laws' timing for an unaddressed Board event from the system (RFC D2).
+   Today it is [Carry]: the fact waits in the queue for a turn another cause
+   opens, and nothing wakes the owner for it. *)
+let failure_wake_policy =
+  Keeper_stimulus_wake_policy.stimulus_wake_policy_of
+    ~input_kind:Keeper_stimulus_wake_policy.Board_attention_ambient
+    ~sender_kind:Keeper_stimulus_wake_policy.System_sender
 ;;
 
 let observe_wakeup ~site candidate = function
@@ -1037,7 +1123,12 @@ let consume_judged ~base_path candidate (judged : judged_state) =
   | Keeper_board_attention_judgment.Relevant, Error detail ->
     Error ("Board parent unavailable: " ^ detail)
   | Keeper_board_attention_judgment.Relevant, Ok Keep_discoverable_comment ->
-    let stimulus = board_attention_stimulus candidate in
+    let stimulus =
+      board_attention_stimulus
+        ~urgency:Keeper_event_queue.Normal
+        ~admission:Keeper_event_queue.Judged_relevant
+        candidate
+    in
     (match
        Keeper_registry_event_queue.enqueue_if_missing_durable_result
          ~base_path
@@ -1064,6 +1155,60 @@ let consume_judged ~base_path candidate (judged : judged_state) =
          ~base_path
          candidate
          (delivery_failure ~kind:Durable_delivery_unavailable detail))
+;;
+
+type failure_consumption =
+  | Failure_consumed of
+      { candidate : candidate
+      ; wake : Keeper_stimulus_wake_policy.stimulus_wake_policy option
+      }
+  | Failure_delivery_failed of delivery_failure
+  | Failure_parent_unreadable of string
+
+(* The judged path's twin (RFC R4). A Keeper-written event's failure is not
+   forwarded (D1): that is a fact the candidate already holds, so it is
+   decided before the parent post is read. A parent no Keeper may discover
+   ends the delivery without an event. Otherwise the failure goes to the
+   owner's queue under the candidate id, and only then is it consumed. A
+   queue that refuses it leaves the failure in place with its evidence, for
+   the next drain. *)
+let consume_failed ~base_path candidate (failed : failed_state) =
+  let consumed ?wake delivery =
+    let* candidate =
+      mark_failure_consumed ~base_path candidate failed.failure delivery
+    in
+    Ok (Failure_consumed { candidate; wake })
+  in
+  match candidate.author with
+  | Keeper_author -> consumed Keeper_authored_not_forwarded
+  | Human_author ->
+    (match candidate_parent_visibility_filter candidate with
+     | Error detail -> Ok (Failure_parent_unreadable detail)
+     | Ok Skip_non_discoverable_comment -> consumed Parent_not_discoverable
+     | Ok Keep_discoverable_comment ->
+       let stimulus =
+         board_attention_stimulus
+           ~urgency:
+             (Keeper_stimulus_wake_policy.urgency_of_stimulus_wake_policy
+                failure_wake_policy)
+           ~admission:Keeper_event_queue.Judgment_failed
+           candidate
+       in
+       (match
+          Keeper_registry_event_queue.enqueue_if_missing_durable_result
+            ~base_path
+            ~event_id:candidate.candidate_id
+            candidate.keeper_name
+            stimulus
+        with
+        | Keeper_registry_event_queue.Enqueued
+        | Keeper_registry_event_queue.Already_present ->
+          consumed ~wake:failure_wake_policy Failure_enqueued_to_keeper_lane
+        | Keeper_registry_event_queue.Identity_conflict detail
+        | Keeper_registry_event_queue.Storage_error detail ->
+          let failure = delivery_failure ~kind:Durable_delivery_unavailable detail in
+          let* (_ : candidate) = record_delivery_failure ~base_path candidate failure in
+          Ok (Failure_delivery_failed failure)))
 ;;
 
 let author_of_signal ~base_path (signal : Board_dispatch.board_signal) =
@@ -1173,13 +1318,10 @@ let apply_judgment_and_deliver ~base_path ~keeper_name ~candidate_id ~judgment =
              candidate
              ~recorded:judged.judgment
              ~offered:judgment)
-      | Consumed consumed ->
-        Ok
-          (compare_with_recorded
-             candidate
-             ~recorded:consumed.judgment
-             ~offered:judgment)
-      | Judgment_failed _ -> Error (judgment_failed_detail candidate_id)
+      | Consumed { resolution = Judged_and_delivered { judgment = recorded; _ }; _ } ->
+        Ok (compare_with_recorded candidate ~recorded ~offered:judgment)
+      | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
+        Error (judgment_failed_detail candidate_id)
     in
     (match record with
      | Judgment_refused { recorded } ->

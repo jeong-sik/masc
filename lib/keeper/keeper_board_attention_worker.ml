@@ -629,17 +629,15 @@ let confirm_failed_transition ~base_path transition =
 (* What a Failed root records on its candidate.
 
    The ledger holds the candidate: it records the failure the root names, at
-   the root's generation. Repeating that record changes nothing.
+   the root's generation, and the candidate as it stands is returned.
+   Repeating that record changes nothing, also once the failure was consumed.
 
    Every row of the ledger decoded and none is the candidate: there is no
    row to record the failure on, and the root keeps it.
 
    The candidate is not among the readable rows and the ledger holds rows the
-   decoder refused: the candidate may be one of them. The next process start
-   that reads the row records the failure.
-
-   The drain records it right after the root fails, and process start
-   records it for a root a crash left between the two writes. *)
+   decoder refused: the candidate may be one of them. A later drain that
+   reads the row records the failure. *)
 let project_failed_root ~base_path (partition : Partition.t) =
   match partition.state with
   | Partition.Failed { last_visit; failed_at } ->
@@ -659,7 +657,7 @@ let project_failed_root ~base_path (partition : Partition.t) =
     (match lookup with
      | Candidate.In_ledger candidate ->
        Candidate.record_judgment_failure ~base_path ~candidate failure
-       |> Result.map ignore
+       |> Result.map Option.some
      | Candidate.Not_in_ledger ->
        Log.Keeper.error
          ~keeper_name:partition.keeper_name
@@ -667,7 +665,7 @@ let project_failed_root ~base_path (partition : Partition.t) =
          partition.keeper_name
          partition.partition_id
          partition.candidate_id;
-       Ok ()
+       Ok None
      | Candidate.Behind_rejected_rows { rejected_rows } ->
        Log.Keeper.error
          ~keeper_name:partition.keeper_name
@@ -676,13 +674,76 @@ let project_failed_root ~base_path (partition : Partition.t) =
          partition.keeper_name
          partition.partition_id
          partition.candidate_id;
-       Ok ())
+       Ok None)
   | Partition.Ready
   | Partition.Running _
   | Partition.Completed _
   | Partition.Settled _
   | Partition.Blocked _ ->
     Error ("partition is not Failed: " ^ partition.partition_id)
+;;
+
+(* The laws decide the owner wake for a delivered failure (RFC D2). Today
+   they answer [Carry], so nothing is woken: the event waits for a turn
+   another cause opens. *)
+let wake_after_failure ~base_path ~keeper_name = function
+  | None | Some Keeper_stimulus_wake_policy.Carry -> ()
+  | Some Keeper_stimulus_wake_policy.At_tick ->
+    Keeper_keepalive_signal.notify_at_tick_pending
+      ~base_path
+      ~keeper_name
+      ~now:(Time_compat.now ())
+      ()
+  | Some Keeper_stimulus_wake_policy.Now ->
+    ignore (owner_wake ~base_path ~keeper_name : Keeper_registry.wakeup_outcome)
+;;
+
+let settle_failed_root ~base_path partition consumed =
+  let* (_ : Partition.t) =
+    Partition.settle_failed ~now:(Time_compat.now ()) ~base_path ~partition consumed
+  in
+  Ok ()
+;;
+
+(* A Failed root delivers its failure to the Keeper in place of a judgment
+   (RFC R4), then settles. A refused or unreadable delivery leaves the root
+   Failed and the next drain tries again. *)
+let deliver_failed_root ~base_path (partition : Partition.t) =
+  let* projected = project_failed_root ~base_path partition in
+  match projected with
+  | None -> Ok ()
+  | Some (candidate : Candidate.candidate) ->
+    (match candidate.status with
+     | Candidate.Judgment_failed failed ->
+       let* consumption = Candidate.consume_failed ~base_path candidate failed in
+       (match consumption with
+        | Candidate.Failure_consumed { candidate = consumed; wake } ->
+          wake_after_failure ~base_path ~keeper_name:partition.keeper_name wake;
+          settle_failed_root ~base_path partition consumed
+        | Candidate.Failure_delivery_failed failure ->
+          Log.Keeper.warn
+            ~keeper_name:partition.keeper_name
+            "board_attention_failure_delivery_failed keeper=%s candidate=%s partition=%s detail=%s"
+            partition.keeper_name
+            partition.candidate_id
+            partition.partition_id
+            failure.detail;
+          Ok ()
+        | Candidate.Failure_parent_unreadable detail ->
+          Log.Keeper.warn
+            ~keeper_name:partition.keeper_name
+            "board_attention_failure_parent_unreadable keeper=%s candidate=%s partition=%s detail=%s"
+            partition.keeper_name
+            partition.candidate_id
+            partition.partition_id
+            detail;
+          Ok ())
+     (* A crash after the consumption and before the settlement. *)
+     | Candidate.Consumed _ -> settle_failed_root ~base_path partition candidate
+     | Candidate.Pending _ | Candidate.Judged _ ->
+       Error
+         ("Board attention candidate does not hold the failure of its Failed root: "
+          ^ partition.candidate_id))
 ;;
 
 (* The walk's own sentence stays where the run already wrote it: the
@@ -700,7 +761,7 @@ let failed_step ~now ~worker_epoch ~base_path latest_partition ~detail =
     failed.candidate_id
     failed.partition_id
     detail;
-  let* () = project_failed_root ~base_path failed in
+  let* () = deliver_failed_root ~base_path failed in
   Ok (Partition_failed { candidate_id = failed.candidate_id; detail })
 ;;
 
@@ -1209,14 +1270,16 @@ let process_claimed
             ~base_path
             latest_partition
             judged.judgment
-        | Candidate.Consumed consumed ->
+        | Candidate.Consumed
+            { resolution = Candidate.Judged_and_delivered { judgment; _ }; _ } ->
           settle_existing_consumed
             ~now
             ~worker_epoch
             ~base_path
             latest_partition
-            consumed.judgment
-        | Candidate.Judgment_failed _ ->
+            judgment
+        | Candidate.Judgment_failed _
+        | Candidate.Consumed { resolution = Candidate.Failed_and_delivered _; _ } ->
           (* A failed candidate is never walked again, and only a contradiction
              of the two ledgers gives it a claimable root. *)
           blocked_step
@@ -1338,16 +1401,17 @@ let prepare_next_ready
   | [], [] -> Ok No_ready_root
 ;;
 
-(* Process start: a root a crash left [Failed] before its candidate recorded
-   the failure records it now. A root whose candidate already holds it changes
-   nothing. *)
-let reconcile_failures ~base_path ~keeper_name =
+(* Each drain first finishes the Failed roots: one a crash left before its
+   candidate recorded or delivered the failure, and one whose delivery the
+   queue refused or whose parent could not be read. A root already settled
+   is no longer Failed. *)
+let deliver_failed_roots ~base_path ~keeper_name =
   let* partitions = Partition.load ~base_path ~keeper_name in
   List.fold_left
     (fun result (partition : Partition.t) ->
        let* () = result in
        match partition.state with
-       | Partition.Failed _ -> project_failed_root ~base_path partition
+       | Partition.Failed _ -> deliver_failed_root ~base_path partition
        | Partition.Ready
        | Partition.Running _
        | Partition.Completed _
@@ -1362,7 +1426,8 @@ let reconcile_failures ~base_path ~keeper_name =
    a membership conflict (#48785). Once its candidate is Consumed a partition
    only moves toward Settled, so reading the partitions before the candidate
    prune can keep a row one wake too long, never drop it too soon. A [Failed]
-   or [Blocked] partition holds its candidate for good, so it keeps the row.
+   partition holds its candidate until the failure is delivered and a
+   [Blocked] one holds it for good, so each keeps the row.
    A Completed partition whose judgment the candidate refused keeps the row
    for as long as it stays Completed: the owner walk reads it on every pass. *)
 let open_partition_candidates partitions =
@@ -1903,6 +1968,10 @@ let drain_available_current_typed
       ~prepare
       ~execute
   =
+  let* () =
+    deliver_failed_roots ~base_path ~keeper_name
+    |> Result.map_error (fun detail -> Durable_drain_failed detail)
+  in
   drain_available_with_process
     ~yield
     ~process:(fun () ->
@@ -2068,7 +2137,6 @@ let run
                  ~base_path
                  ~keeper_name
              in
-             let* () = reconcile_failures ~base_path ~keeper_name in
              let* (_ : Keeper_registry.wakeup_outcome option) =
                replay_completed_owner_wake
                  ~base_path
@@ -2168,7 +2236,7 @@ module For_testing = struct
   let deliver_and_settle_completed = deliver_and_settle_completed
   let prunes_and_read = prunes_and_read
 
-  let reconcile_failures = reconcile_failures
+  let deliver_failed_roots = deliver_failed_roots
   let process_next = process_next
   let process_next_exact = process_next_exact
   let process_next_with_claim_ready_exact = process_next_with_claim_ready_exact

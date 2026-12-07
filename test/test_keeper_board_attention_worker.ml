@@ -124,6 +124,53 @@ let candidate ?(id = "candidate-worker") ?(recorded_at = 1.0) () : A.candidate =
   }
 ;;
 
+(* One Keeper's candidate for [signal], decided by the caller's [author]. *)
+let keeper_candidate ~keeper_name ~author ~recorded_at signal : A.candidate =
+  { candidate_id = A.candidate_id_of_signal ~keeper_name signal
+  ; keeper_name
+  ; signal
+  ; audience = Masc.Board.Discoverable
+  ; author
+  ; recorded_at
+  ; keeper_context =
+      `Assoc
+        [ "lane_keeper_name", `String keeper_name
+        ; "board_interests", `List [ `String "runtime" ]
+        ]
+  ; status = A.Pending { last_delivery_failure = None }
+  }
+;;
+
+let comment_signal ~post_id ~author index : Masc.Board_dispatch.board_signal =
+  let comment_id =
+    match Masc.Board.Comment_id.of_string (Printf.sprintf "c-%032d" index) with
+    | Ok id -> id
+    | Error error -> Alcotest.fail (Masc.Board.show_board_error error)
+  in
+  { kind = Masc.Board_dispatch.Board_comment_added { comment_id; parent_id = None }
+  ; post_id
+  ; author
+  ; title = "Board update"
+  ; content = Printf.sprintf "Reply %d" index
+  ; hearth = Some "hearth-1"
+  ; updated_at = Some (50.0 +. float_of_int index)
+  }
+;;
+
+(* A Keeper whose fiber is Running, so an owner wake sets its wakeup flag. *)
+let register_running_owner ~base_path keeper_name =
+  Masc.Keeper_registry.For_testing.unregister ~base_path keeper_name;
+  let meta =
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc
+        [ "name", `String keeper_name
+        ; "trace_id", `String ("trace-" ^ keeper_name)
+        ])
+    |> Result.get_ok
+  in
+  Masc.Keeper_registry.For_testing.register ~base_path keeper_name meta
+;;
+
 let provenance suffix : P.exact_provenance =
   { slot_id = "slot-" ^ suffix
   ; call_id = "call-" ^ suffix
@@ -214,8 +261,51 @@ let process ~base_path ~prepare ~execute =
   process_at ~now:(fun () -> 3.0) ~base_path ~prepare ~execute
 ;;
 
-let reconcile ~base_path =
-  W.For_testing.reconcile_failures ~base_path ~keeper_name:"alpha"
+let deliver_failed_roots ~base_path =
+  W.For_testing.deliver_failed_roots ~base_path ~keeper_name:"alpha"
+;;
+
+(* The Board-attention events a Keeper's queue holds, with the admission and
+   urgency each carries. *)
+let attention_events ~base_path ~keeper_name =
+  Event_queue_persistence.load ~base_path ~keeper_name
+  |> Event_queue.to_list
+  |> List.filter_map (fun (stimulus : Event_queue.stimulus) ->
+    match stimulus.payload with
+    | Event_queue.Board_attention attention ->
+      Some (attention.candidate_id, attention.admission, stimulus.urgency)
+    | Event_queue.Board_routing_pending _ | Event_queue.Board_signal _
+    | Event_queue.Bootstrap
+    | Event_queue.Fusion_completed _
+    | Event_queue.Schedule_due _
+    | Event_queue.Connector_attention _
+    | Event_queue.Hitl_resolved _
+    | Event_queue.Ask_answered _
+    | Event_queue.Completion_authority_rejected _
+    | Event_queue.Task_outcome _
+    | Event_queue.Task_cancelled _
+    | Event_queue.Workspace_message _
+    | Event_queue.Delegate_completed _
+    | Event_queue.Tool_result_ready _ | Event_queue.Owned_job_completed _
+    | Event_queue.Composition_completed _ -> None)
+;;
+
+(* The urgency the laws give an unaddressed Board event from the system
+   (RFC D2), which a delivered failure carries. *)
+let failure_urgency =
+  Masc.Keeper_stimulus_wake_policy.(
+    urgency_of_stimulus_wake_policy
+      (stimulus_wake_policy_of
+         ~input_kind:Board_attention_ambient
+         ~sender_kind:System_sender))
+;;
+
+(* The failure delivery a consumed candidate records, if it consumed one. *)
+let failure_delivery_of (candidate : A.candidate) =
+  match candidate.status with
+  | A.Consumed { resolution = A.Failed_and_delivered { delivery; _ }; _ } -> Some delivery
+  | A.Pending _ | A.Judged _ | A.Judgment_failed _
+  | A.Consumed { resolution = A.Judged_and_delivered _; _ } -> None
 ;;
 
 let test_worker_exact_callback_integration_and_owner_settlement () =
@@ -313,7 +403,7 @@ let test_worker_exact_callback_integration_and_owner_settlement () =
    | W.Completed_partitions_held _ ->
      Alcotest.fail "the completed judgment was held behind another judgment");
   match (load_one_candidate ~base_path).status, (load_one_partition ~base_path).state with
-  | A.Consumed { delivery = A.Enqueued_to_keeper_lane; _ }, P.Settled _ -> ()
+  | A.Consumed { resolution = A.Judged_and_delivered { delivery = A.Enqueued_to_keeper_lane; _ }; _ }, P.Settled _ -> ()
   | _ -> Alcotest.fail "owner settlement did not consume and settle the judgment"
 ;;
 
@@ -418,8 +508,8 @@ let test_a_not_relevant_judgment_settles_without_an_owner_turn () =
    | W.Registry_fenced ->
      Alcotest.fail "fixture did not complete the discard's judgment");
   (match (load_one_candidate ~base_path).status, (load_one_partition ~base_path).state with
-   | A.Consumed { delivery = A.Not_relevant; _ }, P.Settled _ -> ()
-   | A.Consumed { delivery = A.Not_relevant; _ }, (P.Ready | P.Running _ | P.Completed _ | P.Blocked _) ->
+   | A.Consumed { resolution = A.Judged_and_delivered { delivery = A.Not_relevant; _ }; _ }, P.Settled _ -> ()
+   | A.Consumed { resolution = A.Judged_and_delivered { delivery = A.Not_relevant; _ }; _ }, (P.Ready | P.Running _ | P.Completed _ | P.Blocked _) ->
      Alcotest.fail "candidate consumed but its partition never settled"
    | (A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _), _ ->
      Alcotest.fail "a Not_relevant verdict waited for an owner turn it never got");
@@ -1638,8 +1728,7 @@ let test_drain_prunes_consumed_rows_behind_the_board_cursor () =
   with_temp_base "board-attention-worker-prune-on-drain" @@ fun base_path ->
   let consumed_status =
     A.Consumed
-      { judgment = judgment (provenance "prune") J.Not_relevant
-      ; delivery = A.Not_relevant
+      { resolution = A.Judged_and_delivered { judgment = judgment (provenance "prune") J.Not_relevant; delivery = A.Not_relevant }
       ; consumed_at = 11.0
       }
   in
@@ -2035,11 +2124,13 @@ let test_owner_settlement_between_the_prunes_does_not_mint_a_ready_root () =
 ;;
 
 (* Not every slot the walk passed rested, so a failure can be about this
-   input. The root is [Failed] with the last visit the walk bound, the
-   candidate records the same failure, nothing reaches the Keeper queue, and
-   the next drain does not walk the candidate again. *)
-let test_a_walk_that_can_fail_on_its_input_fails_the_candidate_once () =
+   input. The candidate records the failure with the last visit the walk
+   bound, the failure reaches the Keeper's queue once in place of a judgment,
+   at the urgency the laws give, without an owner wake, and both the
+   candidate and its root are done: the next drain does not walk it again. *)
+let test_a_failed_walk_reaches_the_keeper_once () =
   with_temp_base "board-attention-worker-judgment-failed" @@ fun base_path ->
+  let owner = register_running_owner ~base_path "alpha" in
   let persisted = record ~base_path (candidate ()) in
   let exact = provenance "terminal" in
   let calls = ref 0 in
@@ -2052,6 +2143,7 @@ let test_a_walk_that_can_fail_on_its_input_fails_the_candidate_once () =
          ; detail = "provider refused the request"
          })
   in
+  Atomic.set owner.fiber_wakeup false;
   (match
      ok
        "execution error"
@@ -2061,28 +2153,40 @@ let test_a_walk_that_can_fail_on_its_input_fails_the_candidate_once () =
      when String.equal candidate_id persisted.candidate_id
           && String.equal detail "provider refused the request" -> ()
    | _ -> Alcotest.fail "a walk that can fail on its input did not fail its root");
-  let failed = load_one_partition ~base_path in
-  (match failed.state with
-   | P.Failed { last_visit = Some (P.Http_visit durable); _ }
-     when same_provenance durable exact -> ()
-   | _ -> Alcotest.fail "the Failed root lost the visit the walk bound");
+  let settled = load_one_partition ~base_path in
+  (match settled.state with
+   | P.Settled _ -> ()
+   | P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _ ->
+     Alcotest.fail "the root did not settle after its failure was delivered");
   (match (load_one_candidate ~base_path).status with
-   | A.Judgment_failed
-       { last_visit = Some (A.Http_visit recorded); partition_id; partition_generation; _ }
+   | A.Consumed
+       { resolution =
+           A.Failed_and_delivered
+             { failure =
+                 { last_visit = Some (A.Http_visit recorded)
+                 ; partition_id
+                 ; partition_generation
+                 ; _
+                 }
+             ; delivery = A.Failure_enqueued_to_keeper_lane
+             }
+       ; _
+       }
      when same_provenance recorded exact
-          && String.equal partition_id failed.partition_id
-          && P.Generation.equal partition_generation failed.generation -> ()
+          && String.equal partition_id settled.partition_id
+          && P.Generation.next partition_generation = Ok settled.generation -> ()
    | A.Pending _ | A.Judged _ | A.Judgment_failed _ | A.Consumed _ ->
-     Alcotest.fail "the candidate does not record the failure of its root");
-  Alcotest.(check int)
-    "nothing reaches the Keeper queue"
-    0
-    (relevant_delivery_count ~base_path ~candidate_id:persisted.candidate_id);
+     Alcotest.fail "the candidate did not consume the failure of its root");
+  (match attention_events ~base_path ~keeper_name:"alpha" with
+   | [ (candidate_id, Event_queue.Judgment_failed, urgency) ]
+     when String.equal candidate_id persisted.candidate_id && urgency = failure_urgency -> ()
+   | _ -> Alcotest.fail "the Keeper queue does not hold one failure fact at the laws' urgency");
+  Alcotest.(check bool) "no owner wake for a failure fact" false (Atomic.get owner.fiber_wakeup);
   (* The same Board event recorded again is the same candidate. *)
   (match A.record ~base_path (candidate ()) with
-   | A.Duplicate { status = A.Judgment_failed _; _ } -> ()
+   | A.Duplicate { status = A.Consumed _; _ } -> ()
    | A.Duplicate _ | A.Recorded _ | A.Record_error _ ->
-     Alcotest.fail "recording the same event again did not return the failed candidate");
+     Alcotest.fail "recording the same event again did not return the consumed candidate");
   (match
      ok
        "the failed candidate is not walked again"
@@ -2090,7 +2194,147 @@ let test_a_walk_that_can_fail_on_its_input_fails_the_candidate_once () =
    with
    | W.Idle -> ()
    | _ -> Alcotest.fail "a failed candidate became claimable");
-  Alcotest.(check int) "one walk" 1 !calls
+  Alcotest.(check int) "one walk" 1 !calls;
+  Alcotest.(check int)
+    "one failure fact"
+    1
+    (List.length (attention_events ~base_path ~keeper_name:"alpha"))
+;;
+
+(* The owner queue refuses the failure fact while a shutdown holds its
+   intake. The candidate keeps the failure with the refusal as its last
+   delivery failure and the root stays Failed. The next drain puts the fact
+   in and settles. *)
+let test_a_refused_failure_fact_waits_for_the_next_drain () =
+  with_temp_base "board-attention-worker-failure-refused" @@ fun base_path ->
+  let persisted = record ~base_path (candidate ()) in
+  let execute ~before_visit ~on_advance:_ _candidate =
+    walk_recorded "bind" (before_visit (P.Http_visit (provenance "refused")));
+    Error
+      (E.Lane_exhausted
+         { standing = Masc.Exact_lane_walk.Not_every_slot_resting
+         ; detail = "provider refused the request"
+         })
+  in
+  let operation_id = Masc.Keeper_shutdown_types.Operation_id.generate () in
+  (match
+     Masc.Keeper_shutdown_intake_fence.begin_shutdown
+       ~base_path
+       ~keeper_name:"alpha"
+       ~operation_id
+   with
+   | Masc.Keeper_shutdown_intake_fence.Reserved _ -> ()
+   | Masc.Keeper_shutdown_intake_fence.Already_reserved _ ->
+     Alcotest.fail "a fresh Keeper is already shutdown-fenced");
+  ignore
+    (ok "walk while the queue is held"
+       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
+     : W.step);
+  (match (load_one_candidate ~base_path).status with
+   | A.Judgment_failed
+       { last_delivery_failure = Some { kind = A.Durable_delivery_unavailable; _ }; _ } -> ()
+   | A.Pending _ | A.Judged _ | A.Judgment_failed _ | A.Consumed _ ->
+     Alcotest.fail "the refused failure fact left no delivery failure on its candidate");
+  (match (load_one_partition ~base_path).state with
+   | P.Failed _ -> ()
+   | P.Ready | P.Running _ | P.Completed _ | P.Settled _ | P.Blocked _ ->
+     Alcotest.fail "a refused failure fact moved its root");
+  Alcotest.(check int)
+    "nothing in the held queue"
+    0
+    (List.length (attention_events ~base_path ~keeper_name:"alpha"));
+  (match
+     Masc.Keeper_shutdown_intake_fence.rollback_shutdown
+       ~base_path
+       ~keeper_name:"alpha"
+       ~operation_id
+   with
+   | Masc.Keeper_shutdown_intake_fence.Rolled_back -> ()
+   | Masc.Keeper_shutdown_intake_fence.Not_reserved
+   | Masc.Keeper_shutdown_intake_fence.Reserved_by_other _ ->
+     Alcotest.fail "the shutdown reservation did not roll back");
+  (match
+     ok
+       "next drain"
+       (W.For_testing.drain_available
+          ~yield:(fun () -> ())
+          ~now:(fun () -> 4.0)
+          ~worker_epoch:(P.Worker_epoch.generate ())
+          ~base_path
+          ~keeper_name:"alpha"
+          ~prepare:(fun candidate -> Ok candidate)
+          ~execute:(fun ~before_visit:_ ~on_advance:_ _ ->
+            Alcotest.fail "a failed candidate was walked again"))
+   with
+   | W.Drained _ -> ()
+   | W.Retry_later _ | W.Lane_deferred _ | W.Awaiting_registry_fence _ ->
+     Alcotest.fail "the next drain did not finish");
+  (match failure_delivery_of (load_one_candidate ~base_path) with
+   | Some A.Failure_enqueued_to_keeper_lane -> ()
+   | Some (A.Parent_not_discoverable | A.Keeper_authored_not_forwarded) | None ->
+     Alcotest.fail "the next drain did not deliver the failure");
+  (match (load_one_partition ~base_path).state with
+   | P.Settled _ -> ()
+   | P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _ ->
+     Alcotest.fail "the delivered failure did not settle its root");
+  match attention_events ~base_path ~keeper_name:"alpha" with
+  | [ (candidate_id, Event_queue.Judgment_failed, _) ]
+    when String.equal candidate_id persisted.candidate_id -> ()
+  | _ -> Alcotest.fail "the next drain did not put one failure fact in"
+;;
+
+(* A comment whose parent no Keeper may discover delivers no failure fact:
+   the candidate is consumed as [Parent_not_discoverable] and the queue stays
+   empty. *)
+let test_a_failure_under_an_unlisted_parent_sends_no_event () =
+  with_temp_base "board-attention-worker-failure-unlisted" @@ fun base_path ->
+  let parent =
+    match
+      Masc.Board_dispatch.create_post
+        ~author:"external-author"
+        ~title:"Unlisted thread"
+        ~content:"Persisted Board evidence"
+        ~hearth:"hearth-1"
+        ~visibility:Masc.Board.Unlisted
+        ~post_kind:Masc.Board.Human_post
+        ()
+    with
+    | Ok post -> Masc.Board.Post_id.to_string post.id
+    | Error error -> Alcotest.fail (Masc.Board.Post_publication_failure.to_string error)
+  in
+  let failure : A.judgment_failure =
+    { last_visit = None
+    ; partition_id = "ba-root-unlisted"
+    ; partition_generation = Masc.Keeper_board_attention_partition_generation.initial
+    ; failed_at = 2.0
+    }
+  in
+  let failed : A.failed_state = { failure; last_delivery_failure = None } in
+  let comment =
+    { (keeper_candidate
+         ~keeper_name:"alpha"
+         ~author:A.Human_author
+         ~recorded_at:1.0
+         (comment_signal ~post_id:parent ~author:"external-author" 1))
+      with
+      status = A.Judgment_failed failed
+    }
+  in
+  let comment = record ~base_path comment in
+  (match ok "consume the failure" (A.consume_failed ~base_path comment failed) with
+   | A.Failure_consumed { candidate; wake = None } ->
+     (match failure_delivery_of candidate with
+      | Some A.Parent_not_discoverable -> ()
+      | Some (A.Failure_enqueued_to_keeper_lane | A.Keeper_authored_not_forwarded) | None ->
+        Alcotest.fail "an Unlisted parent was not recorded as not discoverable")
+   | A.Failure_consumed { wake = Some _; _ } ->
+     Alcotest.fail "a failure with no event asked for a wake"
+   | A.Failure_delivery_failed _ | A.Failure_parent_unreadable _ ->
+     Alcotest.fail "the failure under an Unlisted parent was not consumed");
+  Alcotest.(check int)
+    "no failure fact for an Unlisted parent"
+    0
+    (List.length (attention_events ~base_path ~keeper_name:"alpha"))
 ;;
 
 let test_bookkeeping_failure_keeps_its_cause_and_the_flow_sentence () =
@@ -2266,7 +2510,7 @@ let test_a_spent_lane_defers_and_the_next_drain_judges_the_candidate () =
    | W.Awaiting_registry_fence _ ->
      Alcotest.fail "the next drain did not judge the deferred candidate");
   (match (load_one_candidate ~base_path).status with
-   | A.Consumed { delivery = A.Not_relevant; _ } -> ()
+   | A.Consumed { resolution = A.Judged_and_delivered { delivery = A.Not_relevant; _ }; _ } -> ()
    | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
      Alcotest.fail "the deferred candidate was not judged and consumed");
   (* The drain's next wake drops the settled receipt of the consumed
@@ -2769,7 +3013,7 @@ let test_consumed_completed_crash_settles_without_duplicate_delivery () =
          ~judgment:completed_judgment)
   in
   (match consumed.status with
-   | A.Consumed { delivery = A.Enqueued_to_keeper_lane; _ } -> ()
+   | A.Consumed { resolution = A.Judged_and_delivered { delivery = A.Enqueued_to_keeper_lane; _ }; _ } -> ()
    | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
      Alcotest.fail "Relevant candidate was not durably Consumed");
   Alcotest.(check int)
@@ -2827,7 +3071,7 @@ let test_consumed_completed_crash_settles_without_duplicate_delivery () =
     1
     (relevant_delivery_count ~base_path ~candidate_id:persisted.candidate_id);
   match (load_one_candidate ~base_path).status, (load_one_partition ~base_path).state with
-  | A.Consumed { delivery = A.Enqueued_to_keeper_lane; _ }, P.Settled _ -> ()
+  | A.Consumed { resolution = A.Judged_and_delivered { delivery = A.Enqueued_to_keeper_lane; _ }; _ }, P.Settled _ -> ()
   | _ -> Alcotest.fail "Consumed crash replay did not end in Settled"
 ;;
 
@@ -2934,12 +3178,13 @@ let test_deferred_lane_retries_without_another_board_signal () =
 
    - The lane's own state: the root is [Ready] again, the candidate stays
      [Pending], and the next drain walks it again.
-   - A failure that can be about the input: the root is [Failed] and the
-     candidate is [Judgment_failed]. It is never walked again.
+   - A failure that can be about the input: the root fails and the candidate
+     records the failure. The failure reaches the Keeper queue once, and the
+     candidate is consumed and its root settled. It is never walked again.
    - masc's own record failure: the root is [Blocked] and the candidate keeps
      its status. It is never walked again.
 
-   No way puts anything in the Keeper queue. *)
+   Only the failure puts anything in the Keeper queue. *)
 type three_way_row =
   { label : string
   ; absent_candidate : bool
@@ -2950,6 +3195,7 @@ type three_way_row =
       (A.judgment, W.record_failure E.execution_error) result
   ; partition : string
   ; candidate_status : string
+  ; queued : int (* Board-attention events in the Keeper queue *)
   ; walks : int
       (* walks after two drains: the first one and any the next drain makes *)
   }
@@ -2989,13 +3235,15 @@ let three_way_rows : three_way_row list =
     ; execute = lane Masc.Exact_lane_walk.Every_slot_resting
     ; partition = "ready"
     ; candidate_status = "pending"
+    ; queued = 0
     ; walks = 2
     }
   ; { label = "not every passed slot rested"
     ; absent_candidate = false
     ; execute = lane Masc.Exact_lane_walk.Not_every_slot_resting
-    ; partition = "failed"
-    ; candidate_status = "judgment_failed"
+    ; partition = "settled"
+    ; candidate_status = "consumed"
+    ; queued = 1
     ; walks = 1
     }
   ; { label = "a slot's flow was replayed"
@@ -3003,6 +3251,7 @@ let three_way_rows : three_way_row list =
     ; execute = (fun ~before_visit:_ _ -> stopped E.Flow_replayed)
     ; partition = "blocked"
     ; candidate_status = "pending"
+    ; queued = 0
     ; walks = 1
     }
   ; { label = "a slot's flow could not keep its bookkeeping"
@@ -3013,6 +3262,7 @@ let three_way_rows : three_way_row list =
           stopped E.Flow_bookkeeping_failed)
     ; partition = "blocked"
     ; candidate_status = "pending"
+    ; queued = 0
     ; walks = 1
     }
   ; { label = "the ledger refused a walk record"
@@ -3021,6 +3271,7 @@ let three_way_rows : three_way_row list =
         (fun ~before_visit:_ _ -> stopped (E.Record_failed (W.Record_refused "refused")))
     ; partition = "blocked"
     ; candidate_status = "pending"
+    ; queued = 0
     ; walks = 1
     }
   ; { label = "a walk record is visible and unconfirmed"
@@ -3031,6 +3282,7 @@ let three_way_rows : three_way_row list =
           stopped (E.Record_failed (W.Record_unconfirmed "unconfirmed")))
     ; partition = "blocked"
     ; candidate_status = "pending"
+    ; queued = 0
     ; walks = 1
     }
   ; { label = "the completion could not be recorded"
@@ -3041,6 +3293,7 @@ let three_way_rows : three_way_row list =
           Ok (judgment (provenance "another") J.Relevant))
     ; partition = "blocked"
     ; candidate_status = "pending"
+    ; queued = 0
     ; walks = 1
     }
   ; { label = "the worker raised"
@@ -3048,6 +3301,7 @@ let three_way_rows : three_way_row list =
     ; execute = (fun ~before_visit:_ _ -> raise (Failure "injected worker failure"))
     ; partition = "blocked"
     ; candidate_status = "pending"
+    ; queued = 0
     ; walks = 1
     }
   ; { label = "the candidate ledger lacks the member"
@@ -3055,6 +3309,7 @@ let three_way_rows : three_way_row list =
     ; execute = (fun ~before_visit:_ _ -> Alcotest.fail "an absent member reached the lane")
     ; partition = "blocked"
     ; candidate_status = "absent"
+    ; queued = 0
     ; walks = 0
     }
   ]
@@ -3093,7 +3348,7 @@ let test_each_typed_walk_result_takes_one_of_three_ways () =
          (candidate_kind ~base_path);
        Alcotest.(check int)
          (row.label ^ ": Keeper queue")
-         0
+         row.queued
          (relevant_delivery_count ~base_path ~candidate_id);
        ignore
          (ok (row.label ^ ": next drain")
@@ -3104,10 +3359,11 @@ let test_each_typed_walk_result_takes_one_of_three_ways () =
 ;;
 
 (* A crash between the two writes leaves the root [Failed] and the candidate
-   [Pending]. Process start records the failure once; a ledger that no
-   longer holds the candidate leaves the root as it is. *)
-let test_process_start_records_the_failure_a_crash_left_on_its_root () =
-  with_temp_base "board-attention-worker-reconcile-failure" @@ fun base_path ->
+   [Pending]. While the ledger does not show the candidate, the drain leaves
+   the root as it is. Once it does, the drain records the failure, delivers
+   it once and settles the root; a second pass changes nothing. *)
+let test_a_drain_delivers_the_failure_a_crash_left_on_its_root () =
+  with_temp_base "board-attention-worker-crash-left-failure" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in
   ignore (ok "mint a root" (P.ensure_roots ~base_path ~keeper_name:"alpha" [ persisted ]) : int);
   let owner = P.Worker_epoch.generate () in
@@ -3136,25 +3392,183 @@ let test_process_start_records_the_failure_a_crash_left_on_its_root () =
    | A.Pending _ -> ()
    | A.Judged _ | A.Judgment_failed _ | A.Consumed _ ->
      Alcotest.fail "fixture recorded the failure on the candidate");
-  ok "process-start reconciliation" (reconcile ~base_path);
-  let recorded = load_one_candidate ~base_path in
-  (match recorded.status with
-   | A.Judgment_failed { last_visit = None; partition_id; partition_generation; failed_at }
+  let ledger = A.ledger_path ~base_path ~keeper_name:"alpha" in
+  let held = ledger ^ ".held" in
+  Sys.rename ledger held;
+  ok "drain with the candidate gone" (deliver_failed_roots ~base_path);
+  (match load_one_partition ~base_path with
+   | partition when partition = failed -> ()
+   | _ -> Alcotest.fail "a gone candidate moved its Failed root");
+  Sys.rename held ledger;
+  ok "drain over the crash" (deliver_failed_roots ~base_path);
+  let consumed = load_one_candidate ~base_path in
+  (match consumed.status with
+   | A.Consumed
+       { resolution =
+           A.Failed_and_delivered
+             { failure = { last_visit = None; partition_id; partition_generation; failed_at }
+             ; delivery = A.Failure_enqueued_to_keeper_lane
+             }
+       ; _
+       }
      when String.equal partition_id failed.partition_id
           && P.Generation.equal partition_generation failed.generation ->
      Alcotest.(check (float 0.0)) "the root's failure time" 3.0 failed_at
    | A.Pending _ | A.Judged _ | A.Judgment_failed _ | A.Consumed _ ->
-     Alcotest.fail "process start did not record the root's failure");
-  ok "repeat process-start reconciliation" (reconcile ~base_path);
+     Alcotest.fail "the drain did not deliver the root's failure");
+  (match (load_one_partition ~base_path).state with
+   | P.Settled _ -> ()
+   | P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _ ->
+     Alcotest.fail "the delivered failure did not settle its root");
+  ok "repeat the drain" (deliver_failed_roots ~base_path);
   Alcotest.(check bool)
     "a second pass changes nothing"
     true
-    (load_one_candidate ~base_path = recorded);
-  Sys.remove (A.ledger_path ~base_path ~keeper_name:"alpha");
-  ok "reconcile with the candidate gone" (reconcile ~base_path);
-  match load_one_partition ~base_path with
-  | partition when partition = failed -> ()
-  | _ -> Alcotest.fail "a gone candidate moved its Failed root"
+    (load_one_candidate ~base_path = consumed);
+  Alcotest.(check int)
+    "one failure fact"
+    1
+    (List.length (attention_events ~base_path ~keeper_name:"alpha"))
+;;
+
+(* Keepers with Board interests, a comment one person wrote, and then a
+   reply from each Keeper on the same post. [standing] decides every walk. *)
+let reply_chain_keepers = [ "alpha"; "beta"; "gamma" ]
+
+let record_chain_comment ~base_path ~post_id ~author ~recorded_at index =
+  let signal = comment_signal ~post_id ~author index in
+  let author_kind = ok "who wrote the comment" (A.author_of_signal ~base_path signal) in
+  List.iter
+    (fun keeper_name ->
+       if not (String.equal keeper_name author)
+       then
+         ignore
+           (record
+              ~base_path
+              (keeper_candidate ~keeper_name ~author:author_kind ~recorded_at signal)
+            : A.candidate))
+    reply_chain_keepers
+;;
+
+let drain_chain ~base_path standing =
+  List.iter
+    (fun keeper_name ->
+       let execute ~before_visit ~on_advance:_ (candidate : A.candidate) =
+         walk_recorded
+           "bind the walked slot"
+           (before_visit (P.Http_visit (provenance candidate.candidate_id)));
+         Error (E.Lane_exhausted { standing; detail = "every slot answered" })
+       in
+       ignore
+         (ok
+            ("drain " ^ keeper_name)
+            (W.For_testing.drain_available
+               ~yield:(fun () -> ())
+               ~now:(fun () -> 3.0)
+               ~worker_epoch:(P.Worker_epoch.generate ())
+               ~base_path
+               ~keeper_name
+               ~prepare:(fun candidate -> Ok candidate)
+               ~execute)
+          : W.drain_outcome))
+    reply_chain_keepers
+;;
+
+let with_reply_chain name run =
+  with_temp_base name @@ fun base_path ->
+  List.iter (register_owner ~base_path) reply_chain_keepers;
+  let post_id = Masc_test_deps.Board_attention_parent_fixture.post_id "reply-chain" in
+  run ~base_path ~post_id
+;;
+
+let chain_event_count ~base_path =
+  List.fold_left
+    (fun count keeper_name ->
+       count + List.length (attention_events ~base_path ~keeper_name))
+    0
+    reply_chain_keepers
+;;
+
+(* A resting lane starts no chain: nothing reaches a Keeper and every root
+   waits [Ready], the Keepers' replies included. *)
+let test_a_resting_lane_starts_no_reply_chain () =
+  with_reply_chain "board-attention-worker-chain-resting" @@ fun ~base_path ~post_id ->
+  record_chain_comment ~base_path ~post_id ~author:"external-author" ~recorded_at:1.0 1;
+  drain_chain ~base_path Masc.Exact_lane_walk.Every_slot_resting;
+  List.iteri
+    (fun index keeper_name ->
+       record_chain_comment
+         ~base_path
+         ~post_id
+         ~author:keeper_name
+         ~recorded_at:(float_of_int (index + 2))
+         (index + 2))
+    reply_chain_keepers;
+  drain_chain ~base_path Masc.Exact_lane_walk.Every_slot_resting;
+  Alcotest.(check int) "no Board-attention event" 0 (chain_event_count ~base_path);
+  List.iter
+    (fun keeper_name ->
+       List.iter
+         (fun (partition : P.t) ->
+            match partition.state with
+            | P.Ready -> ()
+            | P.Running _ | P.Completed _ | P.Failed _ | P.Settled _ | P.Blocked _ ->
+              Alcotest.failf "%s: a root of a resting lane left Ready" keeper_name)
+         (ok "load roots" (P.load ~base_path ~keeper_name)))
+    reply_chain_keepers
+;;
+
+(* A failing lane delivers the person's comment as a failure fact to each
+   interested Keeper once. Each Keeper replies; those failures are not
+   forwarded (RFC D1), so the count stays at N, not N x (1 + N). *)
+let test_a_failing_lane_stops_the_reply_chain_at_keeper_replies () =
+  with_reply_chain "board-attention-worker-chain-failing" @@ fun ~base_path ~post_id ->
+  let keepers = List.length reply_chain_keepers in
+  record_chain_comment ~base_path ~post_id ~author:"external-author" ~recorded_at:1.0 1;
+  drain_chain ~base_path Masc.Exact_lane_walk.Not_every_slot_resting;
+  Alcotest.(check int)
+    "the person's comment reaches each Keeper once"
+    keepers
+    (chain_event_count ~base_path);
+  List.iteri
+    (fun index keeper_name ->
+       record_chain_comment
+         ~base_path
+         ~post_id
+         ~author:keeper_name
+         ~recorded_at:(float_of_int (index + 2))
+         (index + 2))
+    reply_chain_keepers;
+  drain_chain ~base_path Masc.Exact_lane_walk.Not_every_slot_resting;
+  Alcotest.(check int) "Keeper replies add no event" keepers (chain_event_count ~base_path);
+  let not_forwarded =
+    List.fold_left
+      (fun count keeper_name ->
+         List.fold_left
+           (fun count candidate ->
+              match failure_delivery_of candidate with
+              | Some A.Keeper_authored_not_forwarded -> count + 1
+              | Some (A.Failure_enqueued_to_keeper_lane | A.Parent_not_discoverable) | None ->
+                count)
+           count
+           (ok "load candidates" (A.load_candidates ~base_path ~keeper_name)))
+      0
+      reply_chain_keepers
+  in
+  Alcotest.(check int)
+    "every Keeper reply ends not forwarded"
+    (keepers * (keepers - 1))
+    not_forwarded;
+  List.iter
+    (fun keeper_name ->
+       List.iter
+         (fun (partition : P.t) ->
+            match partition.state with
+            | P.Settled _ -> ()
+            | P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _ ->
+              Alcotest.failf "%s: a failed root did not settle" keeper_name)
+         (ok "load roots" (P.load ~base_path ~keeper_name)))
+    reply_chain_keepers
 ;;
 
 let test_cross_domain_wake_is_coalesced_and_rearmed () =
@@ -3456,7 +3870,7 @@ let test_drain_blocks_a_root_whose_candidate_is_gone_and_judges_the_next () =
      ; _
      } -> Alcotest.fail "the root without a candidate was not blocked on its membership");
   match (load_one_candidate ~base_path).status with
-  | A.Consumed { delivery = A.Not_relevant; _ } -> ()
+  | A.Consumed { resolution = A.Judged_and_delivered { delivery = A.Not_relevant; _ }; _ } -> ()
   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
     Alcotest.fail "the candidate behind the blocked root was not judged"
 ;;
@@ -3659,9 +4073,17 @@ let () =
             `Quick
             test_contention_raised_request_keeps_inflight_until_reset
         ; Alcotest.test_case
-            "a walk that can fail on its input fails the candidate once"
+            "a failed walk reaches the Keeper once"
             `Quick
-            test_a_walk_that_can_fail_on_its_input_fails_the_candidate_once
+            test_a_failed_walk_reaches_the_keeper_once
+        ; Alcotest.test_case
+            "a refused failure fact waits for the next drain"
+            `Quick
+            test_a_refused_failure_fact_waits_for_the_next_drain
+        ; Alcotest.test_case
+            "a failure under an Unlisted parent sends no event"
+            `Quick
+            test_a_failure_under_an_unlisted_parent_sends_no_event
         ; Alcotest.test_case
             "drain prunes consumed rows behind the board cursor"
             `Quick
@@ -3767,9 +4189,17 @@ let () =
             `Quick
             test_each_typed_walk_result_takes_one_of_three_ways
         ; Alcotest.test_case
-            "process start records the failure a crash left on its root"
+            "a drain delivers the failure a crash left on its root"
             `Quick
-            test_process_start_records_the_failure_a_crash_left_on_its_root
+            test_a_drain_delivers_the_failure_a_crash_left_on_its_root
+        ; Alcotest.test_case
+            "a resting lane starts no reply chain"
+            `Quick
+            test_a_resting_lane_starts_no_reply_chain
+        ; Alcotest.test_case
+            "a failing lane stops the reply chain at Keeper replies"
+            `Quick
+            test_a_failing_lane_stops_the_reply_chain_at_keeper_replies
         ; Alcotest.test_case
             "cross-domain wake coalesces and rearms"
             `Quick

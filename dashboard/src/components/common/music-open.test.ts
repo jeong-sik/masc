@@ -3,7 +3,7 @@ import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { currentSessionEpoch } from '../../core/auth'
-import { observedAbsent, observedValue } from '../../core/resource-cache'
+import { observedAbsent, observedValue, type Observed } from '../../core/resource-cache'
 import type { LaneAddonsPayload } from '../../workspaces/runtime/types'
 import { MusicOpenButton } from './music-open'
 
@@ -80,20 +80,35 @@ describe('MusicOpenButton', () => {
     expect(music.command).toHaveBeenCalledWith({ op: 'import', name: 'song.mid', data: 'Ynl0ZXM=' })
   })
 
-  it('imports nothing when the Add-on list cannot be read', async () => {
-    addons.read.mockResolvedValue(observedAbsent())
+  const failedRead: Observed<LaneAddonsPayload> = {
+    kind: 'failed',
+    retryable: true,
+    error: { kind: 'timeout', status: null, code: null, message: 'GET /api/v1/lane-addons timed out', retryable: true },
+  }
+  const noHolder: LaneAddonsPayload = { configuration: null, instances: [], rows: [], coverage: [] }
+
+  it.each([
+    ['the Add-on list is not read yet', () => addons.read.mockResolvedValue(observedAbsent()), '아직 읽지 못해'],
+    ['the Add-on list read failed', () => addons.read.mockResolvedValue(failedRead), 'GET /api/v1/lane-addons timed out'],
+    ['no installation holds the lane', () => addons.read.mockResolvedValue(observedValue(noHolder)), '설치를 찾지 못해'],
+    ['no Music lane is active', () => { music.state.lane = undefined }, '실행 중인 Music Studio Lane 이 없어'],
+  ])('imports nothing and says why when %s', async (_case, arrange, reason) => {
+    arrange()
     await press()
-    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('가져오지 않았습니다'))
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain(reason))
     expect(bytes).not.toHaveBeenCalled()
     expect(music.command).not.toHaveBeenCalled()
     expect(router.navigate).not.toHaveBeenCalled()
   })
 
-  it('imports nothing when no Music lane is active', async () => {
-    music.state.lane = undefined
-    addons.read.mockResolvedValue(observedValue(declared))
+  it('imports nothing when its view closes while the Add-on list is read', async () => {
+    let answer: (observed: Observed<LaneAddonsPayload>) => void = () => {}
+    addons.read.mockReturnValue(new Promise<Observed<LaneAddonsPayload>>((resolve) => { answer = resolve }))
     await press()
-    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('가져오지 않았습니다'))
+    await vi.waitFor(() => expect(addons.read).toHaveBeenCalled())
+    await act(() => render(null, container))
+    await act(async () => answer(observedValue(declared)))
+    expect(bytes).not.toHaveBeenCalled()
     expect(music.command).not.toHaveBeenCalled()
     expect(router.navigate).not.toHaveBeenCalled()
   })

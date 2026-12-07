@@ -1595,8 +1595,10 @@ describe('workspaces/runtime', () => {
   })
 
   it('shows the Music Studio at its Add-on address and leads back to that installation', async () => {
+    const requested: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
+      requested.push(url)
       if (url === '/api/v1/music/capabilities') return jsonResponse({
         protocol: 1, installed: true, revision: 'b'.repeat(64), lanes: [],
       })
@@ -1609,6 +1611,8 @@ describe('workspaces/runtime', () => {
       await vi.waitFor(() => expect(back()).toBeDefined(), { timeout: 5000 })
       expect(container.querySelector('.wk-music')).not.toBeNull()
       expect(container.querySelector('[data-testid="runtime-addons-tab"]')).toBeNull()
+      // The studio fills the Add-on read the top bar's Add-on menu lists.
+      expect(requested).toContain('/api/v1/lane-addons')
       await act(() => back()!.click())
       expect(currentRoute.value.path).toBe('/runtime/addons/studio-a')
     } finally {

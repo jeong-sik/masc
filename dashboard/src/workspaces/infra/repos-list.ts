@@ -2,8 +2,8 @@
  * Infra > Repos: the repository table and the add form.
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiMutate, authSession, currentSessionEpoch, isEpochCurrent, type Observed } from '../../core'
 import { formatTimestampKo } from '../../lib/format-time'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
@@ -38,7 +38,7 @@ export function RepoStateWord(props: { readonly repo: RepoSyncClock }) {
 /** The status cell of a repository row. `repoStatusKey` names what it draws. */
 function RepoStatusCell(props: { readonly repo: RepoSyncClock }) {
   return html`
-    <span class="rp-chips">
+    <span className="rp-chips">
       <${RepoStateWord} repo=${props.repo} />
       ${props.repo.auto_sync === false && html`<${Chip}>자동 동기화 꺼짐<//>`}
     </span>
@@ -49,7 +49,7 @@ function LastSync(props: { readonly repo: RepoSyncClock }) {
   const fact = lastSyncFact(props.repo, useNowSec())
   const at = props.repo.updated_at
   return html`
-    <span class="rp-toned rp-nowrap" data-tone=${fact.tone} title=${at !== null ? formatTimestampKo(at) : undefined}>
+    <span className="rp-toned rp-nowrap" data-tone=${fact.tone} title=${at !== null ? formatTimestampKo(at) : undefined}>
       ${fact.text}
     </span>
   `
@@ -61,7 +61,7 @@ export function StalledNotice(props: { readonly repo: RepoSyncClock; readonly ca
   const stall = syncStall(props.repo, useNowSec())
   if (stall === null) return null
   return html`
-    <div class="rp-notice" data-tone="warn" role="status">
+    <div className="rp-notice" data-tone="warn" role="status">
       ${formatSpan(stall.intervalSec)}마다 동기화하는 저장소인데 ${formatSpan(stall.ageSec)}째 가져오는 중입니다.
       가져오는 중인 저장소는 자동 동기화에서 빠집니다.
       ${props.canSync ? '동기화를 누르면 다시 가져옵니다.' : '관리자가 동기화하면 다시 가져옵니다.'}
@@ -81,13 +81,13 @@ function openPullCount(pulls: Observed<PullsSnapshot>, repoId: string): number {
 
 function RepoPullsCell(props: { readonly pulls: Observed<PullsSnapshot>; readonly repoId: string }) {
   const { pulls } = props
-  if (pulls.kind === 'loading') return html`<span class="rp-plain">확인 중…</span>`
-  if (pulls.kind === 'failed') return html`<span class="rp-toned" data-tone="bad">조회 실패</span>`
-  if (pulls.kind !== 'value') return html`<span class="rp-plain">미보고</span>`
-  if (pulls.data.repositoriesError !== null) return html`<span class="rp-toned" data-tone="bad">조회 실패</span>`
+  if (pulls.kind === 'loading') return html`<span className="rp-plain">확인 중…</span>`
+  if (pulls.kind === 'failed') return html`<span className="rp-toned" data-tone="bad">조회 실패</span>`
+  if (pulls.kind !== 'value') return html`<span className="rp-plain">미보고</span>`
+  if (pulls.data.repositoriesError !== null) return html`<span className="rp-toned" data-tone="bad">조회 실패</span>`
   const entry = pulls.data.byRepo.get(props.repoId)
-  if (!entry || entry.pulls.kind === 'not_read') return html`<span class="rp-plain">읽지 않음</span>`
-  if (entry.pulls.kind === 'not_github') return html`<span class="rp-plain">GitHub 아님</span>`
+  if (!entry || entry.pulls.kind === 'not_read') return html`<span className="rp-plain">읽지 않음</span>`
+  if (entry.pulls.kind === 'not_github') return html`<span className="rp-plain">GitHub 아님</span>`
   if (entry.pulls.kind === 'failed') return html`<${Chip} tone="bad">조회 실패<//>`
   return html`<${PullAttention} pulls=${entry.pulls.pulls} unreadable=${entry.pulls.unreadable} />`
 }
@@ -110,7 +110,7 @@ export function RepoTable(props: {
       cell: (repo) => html`
         <button
           type="button"
-          class="rp-repo-btn"
+          className="rp-repo-btn"
           aria-pressed=${repo.id === selectedId}
           onClick=${(event: Event) => {
             event.stopPropagation()
@@ -161,7 +161,7 @@ export function RepoTable(props: {
 
   return html`
     ${statusShared && first !== undefined && html`
-      <p class="rp-same" data-testid="infra-repos-same-status">
+      <p className="rp-same" data-testid="infra-repos-same-status">
         <span>상태</span> <${RepoStatusCell} repo=${first} /> <span>${count}/${count}</span>
       </p>
     `}
@@ -230,7 +230,7 @@ export function RepoAddForm(props: { readonly onAdded: (name: string) => void })
   }
 
   const field = (label: string, placeholder: string, value: string, set: (next: string) => void, required: boolean) => html`
-    <label class="rp-field">
+    <label className="rp-field">
       <span>${label}</span>
       <input
         type="text"
@@ -244,12 +244,12 @@ export function RepoAddForm(props: { readonly onAdded: (name: string) => void })
   `
 
   return html`
-    <form class="rp-form" onSubmit=${submit}>
+    <form className="rp-form" onSubmit=${submit}>
       ${field('이름', 'masc', name, setName, true)}
       ${field('Git URL 또는 로컬 경로', 'https://github.com/owner/repo.git', url, setUrl, true)}
       ${field('기본 브랜치', 'main', branch, setBranch, false)}
-      <button type="submit" class="btn-primary" disabled=${busy}>${busy ? '등록 중…' : '등록'}</button>
-      ${error !== null && html`<div class="rp-notice rp-form-wide" data-tone="bad" role="alert">${error}</div>`}
+      <button type="submit" className="btn-primary" disabled=${busy}>${busy ? '등록 중…' : '등록'}</button>
+      ${error !== null && html`<div className="rp-notice rp-form-wide" data-tone="bad" role="alert">${error}</div>`}
     </form>
   `
 }

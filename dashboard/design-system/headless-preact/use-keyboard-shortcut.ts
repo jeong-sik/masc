@@ -8,7 +8,7 @@
  * the human-readable + ARIA chord strings for tooltip / aria-keyshortcuts.
  */
 
-import { useEffect, useMemo } from 'preact/hooks'
+import { useEffect, useMemo } from 'react'
 import type {
   Chord,
   KeyboardShortcutManager,

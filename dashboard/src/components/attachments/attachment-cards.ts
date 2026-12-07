@@ -18,9 +18,8 @@
  *   requests before user click; activates sandboxed `youtube-nocookie.com` iframe.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren, RefObject } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import {
   downloadAttachment,
   fetchAttachmentBlob,
@@ -213,26 +212,26 @@ export function MidiAttachmentCard({
   return html`
     <div
       ref=${hostRef}
-      class="att-card att-audio-card att-midi-card"
+      className="att-card att-audio-card att-midi-card"
       data-testid="attachment-midi-card"
       data-attachment-id=${attachment.attachment_id}
     >
-      <div class="att-card-head">
-        <span class="att-audio-badge mono">MIDI</span>
-        <div class="att-card-info">
-          <div class="att-card-title">${title}</div>
-          <div class="att-card-meta mono">${meta}</div>
+      <div className="att-card-head">
+        <span className="att-audio-badge mono">MIDI</span>
+        <div className="att-card-info">
+          <div className="att-card-title">${title}</div>
+          <div className="att-card-meta mono">${meta}</div>
         </div>
-        <div class="att-card-actions">
+        <div className="att-card-actions">
           ${bytes && html`<${MusicOpenButton} name=${title} bytes=${() => bytes} epoch=${epoch} fallbackExtension=".mid" />`}
           ${error && html`
-            <button type="button" class="btn-ghost btn-compact" onClick=${() => setAttempt((n) => n + 1)}>
+            <button type="button" className="btn-ghost btn-compact" onClick=${() => setAttempt((n) => n + 1)}>
               다시 불러오기
             </button>
           `}
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             disabled=${downloading}
             onClick=${async () => {
               setDownloading(true)
@@ -249,15 +248,15 @@ export function MidiAttachmentCard({
           </button>
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             onClick=${() => void triggerCopy('id', attachment.attachment_id)}
           >
             ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
           </button>
         </div>
       </div>
-      ${error && html`<div class="ap-error" role="alert">${error}</div>`}
-      ${loading && !bytes && html`<div class="rich-code-loading">MIDI 불러오는 중…</div>`}
+      ${error && html`<div className="ap-error" role="alert">${error}</div>`}
+      ${loading && !bytes && html`<div className="rich-code-loading">MIDI 불러오는 중…</div>`}
       ${bytes && html`<${MidiScorePlayer} bytes=${bytes} title=${title} />`}
     </div>
   `
@@ -350,25 +349,25 @@ export function AudioAttachmentCard({
   return html`
     <div
       ref=${hostRef}
-      class="att-card att-audio-card"
+      className="att-card att-audio-card"
       data-testid="attachment-audio-card"
       data-attachment-id=${attachment.attachment_id}
     >
-      <div class="att-card-head">
-        <span class="att-audio-badge mono">${badge}</span>
-        <div class="att-card-info">
-          <div class="att-card-title">${title}</div>
-          <div class="att-card-meta mono">${meta}</div>
+      <div className="att-card-head">
+        <span className="att-audio-badge mono">${badge}</span>
+        <div className="att-card-info">
+          <div className="att-card-title">${title}</div>
+          <div className="att-card-meta mono">${meta}</div>
         </div>
-        <div class="att-card-actions">
+        <div className="att-card-actions">
           ${!srcUrl && error && html`
-            <button type="button" class="btn-ghost btn-compact" disabled=${loading} onClick=${() => setAttempt((n) => n + 1)}>
+            <button type="button" className="btn-ghost btn-compact" disabled=${loading} onClick=${() => setAttempt((n) => n + 1)}>
               다시 불러오기
             </button>
           `}
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             disabled=${downloading}
             onClick=${async () => {
               setDownloading(true)
@@ -385,19 +384,19 @@ export function AudioAttachmentCard({
           </button>
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             onClick=${() => void triggerCopy('id', attachment.attachment_id)}
           >
             ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
           </button>
         </div>
       </div>
-      ${error && html`<div class="ap-error" role="alert">${error}</div>`}
-      ${loading && !srcUrl && html`<div class="rich-code-loading">오디오 불러오는 중…</div>`}
+      ${error && html`<div className="ap-error" role="alert">${error}</div>`}
+      ${loading && !srcUrl && html`<div className="rich-code-loading">오디오 불러오는 중…</div>`}
       ${srcUrl && html`
         <audio
           ref=${audioRef}
-          class="att-audio-player"
+          className="att-audio-player"
           controls
           src=${srcUrl}
           preload="metadata"
@@ -539,17 +538,17 @@ export function VideoAttachmentCard({
   return html`
     <div
       ref=${hostRef}
-      class="att-video-card"
+      className="att-video-card"
       data-testid="attachment-video-card"
       data-attachment-id=${attachment.attachment_id}
     >
       ${(videoUrl || loading || (!inView && !error)) && html`
-        <div class="att-video-frame">
+        <div className="att-video-frame">
           ${videoUrl
             ? html`
                 <video
                   ref=${videoRef}
-                  class="att-video-el"
+                  className="att-video-el"
                   controls
                   playsInline
                   preload="metadata"
@@ -575,29 +574,29 @@ export function VideoAttachmentCard({
                 />
               `
             : loading
-              ? html`<div class="rich-code-loading">비디오 불러오는 중…</div>`
-              : html`<div class="rich-code-loading" data-testid="video-idle-placeholder">화면에 보이면 비디오를 불러옵니다…</div>`}
+              ? html`<div className="rich-code-loading">비디오 불러오는 중…</div>`
+              : html`<div className="rich-code-loading" data-testid="video-idle-placeholder">화면에 보이면 비디오를 불러옵니다…</div>`}
         </div>
       `}
 
-      <div class="att-video-footer">
-        <div class="att-card-head att-video-head">
-          <span class="att-audio-badge mono">${badge}</span>
-          <div class="att-card-info">
-            <div class="att-card-title">${title}</div>
-            <div class="att-card-meta mono">${meta}</div>
+      <div className="att-video-footer">
+        <div className="att-card-head att-video-head">
+          <span className="att-audio-badge mono">${badge}</span>
+          <div className="att-card-info">
+            <div className="att-card-title">${title}</div>
+            <div className="att-card-meta mono">${meta}</div>
           </div>
         </div>
-        <div class="att-card-actions">
+        <div className="att-card-actions">
           ${error && html`
-            <button type="button" class="btn-ghost btn-compact" onClick=${() => setAttempt((n) => n + 1)}>
+            <button type="button" className="btn-ghost btn-compact" onClick=${() => setAttempt((n) => n + 1)}>
               다시 불러오기
             </button>
           `}
           ${videoUrl && html`
             <button
               type="button"
-              class="btn-ghost btn-compact mono att-video-rate"
+              className="btn-ghost btn-compact mono att-video-rate"
               data-testid="video-rate-toggle"
               aria-label=${`재생 속도 ${playbackRate}배속`}
               onClick=${cycleRate}
@@ -606,7 +605,7 @@ export function VideoAttachmentCard({
             </button>
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               onClick=${() => {
                 videoRef.current?.pause()
                 setZoomOpen(true)
@@ -618,7 +617,7 @@ export function VideoAttachmentCard({
           `}
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             disabled=${downloading}
             onClick=${() => void handleDownload()}
           >
@@ -626,7 +625,7 @@ export function VideoAttachmentCard({
           </button>
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             onClick=${() => void triggerCopy('id', attachment.attachment_id)}
           >
             ${copiedKey === 'id' ? 'ID 복사됨' : 'ID 복사'}
@@ -634,7 +633,7 @@ export function VideoAttachmentCard({
         </div>
       </div>
 
-      ${error && html`<div class="ap-error" role="alert">${error}</div>`}
+      ${error && html`<div className="ap-error" role="alert">${error}</div>`}
 
       ${zoomOpen && videoUrl && html`
         <${MediaLightbox}
@@ -642,7 +641,7 @@ export function VideoAttachmentCard({
           subtitle=${meta}
           content=${{ kind: 'video', src: videoUrl, poster: posterUrl }}
           actions=${html`
-            <button type="button" class="btn-ghost btn-compact" disabled=${downloading} onClick=${() => void handleDownload()}>
+            <button type="button" className="btn-ghost btn-compact" disabled=${downloading} onClick=${() => void handleDownload()}>
               ${downloading ? '다운로드 중…' : '다운로드'}
             </button>
           `}
@@ -656,7 +655,7 @@ export function VideoAttachmentCard({
 export interface DocumentAttachmentCardProps {
   readonly attachment: AttachmentRef
   /** Optional rich page preview hook (wired by 9-format document viewers). */
-  readonly renderPreview?: (attachment: AttachmentRef) => ComponentChildren
+  readonly renderPreview?: (attachment: AttachmentRef) => ReactNode
 }
 
 export function DocumentAttachmentCard({
@@ -681,17 +680,17 @@ export function DocumentAttachmentCard({
   }
 
   return html`
-    <div class="att-card att-doc-card" data-testid="attachment-document-card" data-attachment-id=${attachment.attachment_id}>
-      <div class="att-card-head">
-        <span class="att-card-badge mono">${badge}</span>
-        <div class="att-card-info">
-          <div class="att-card-title">${attachment.filename || attachment.caption || attachment.attachment_id}</div>
-          <div class="att-card-meta mono">${documentAttachmentMeta(attachment)}</div>
+    <div className="att-card att-doc-card" data-testid="attachment-document-card" data-attachment-id=${attachment.attachment_id}>
+      <div className="att-card-head">
+        <span className="att-card-badge mono">${badge}</span>
+        <div className="att-card-info">
+          <div className="att-card-title">${attachment.filename || attachment.caption || attachment.attachment_id}</div>
+          <div className="att-card-meta mono">${documentAttachmentMeta(attachment)}</div>
         </div>
-        <div class="att-card-actions">
+        <div className="att-card-actions">
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             disabled=${downloading}
             onClick=${() => void handleDownload()}
           >
@@ -707,7 +706,7 @@ export function DocumentAttachmentCard({
         </div>
       </div>
       ${renderPreview?.(attachment)}
-      ${downloadError && html`<div class="ap-error" role="alert">${downloadError}</div>`}
+      ${downloadError && html`<div className="ap-error" role="alert">${downloadError}</div>`}
     </div>
   `
 }
@@ -754,15 +753,15 @@ export function YoutubeEmbedCard({
 
   return html`
     <div
-      class="att-card att-youtube-card"
+      className="att-card att-youtube-card"
       data-testid="youtube-embed-card"
       data-youtube-id=${videoId}
     >
       ${activated
         ? html`
-            <div class="att-youtube-frame">
+            <div className="att-youtube-frame">
               <iframe
-                class="att-youtube-iframe"
+                className="att-youtube-iframe"
                 src=${embedUrl}
                 title=${title}
                 sandbox=${YOUTUBE_SANDBOX}
@@ -773,23 +772,23 @@ export function YoutubeEmbedCard({
             </div>
           `
         : html`
-            <div class="att-card-head">
-              <span class="att-audio-badge mono">YOUTUBE</span>
-              <div class="att-card-info">
-                <div class="att-card-title">${title}</div>
-                <div class="att-card-meta mono">youtube-nocookie.com/${videoId}${startBadge}</div>
+            <div className="att-card-head">
+              <span className="att-audio-badge mono">YOUTUBE</span>
+              <div className="att-card-info">
+                <div className="att-card-title">${title}</div>
+                <div className="att-card-meta mono">youtube-nocookie.com/${videoId}${startBadge}</div>
               </div>
-              <div class="att-card-actions">
+              <div className="att-card-actions">
                 <button
                   type="button"
-                  class="btn-primary btn-compact"
+                  className="btn-primary btn-compact"
                   data-testid="youtube-play-btn"
                   onClick=${() => setActivated(true)}
                 >
                   YouTube에서 재생
                 </button>
                 <a
-                  class="btn-ghost btn-compact"
+                  className="btn-ghost btn-compact"
                   href=${watchUrl}
                   target="_blank"
                   rel="noopener noreferrer"

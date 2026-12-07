@@ -8,15 +8,14 @@
  *   44px touch targets under `.ap-shell[data-mobile="true"]`).
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren, VNode } from 'preact'
-import { useRef } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, type ReactElement, useRef } from 'react'
 import { isImeComposing } from '../../lib/keyboard'
 
 export interface SegmentedOption<T extends string> {
   readonly value: T
-  readonly label: ComponentChildren
-  readonly icon?: ComponentChildren
+  readonly label: ReactNode
+  readonly icon?: ReactNode
   readonly disabled?: boolean
   readonly title?: string
   readonly testId?: string
@@ -45,7 +44,7 @@ function findNextEnabledIndex<T extends string>(
   return -1
 }
 
-export function SegmentedControl<T extends string>(props: SegmentedControlProps<T>): VNode {
+export function SegmentedControl<T extends string>(props: SegmentedControlProps<T>): ReactElement {
   const { value, options, onChange, ariaLabel, className, testId } = props
   const btnRefs = useRef<(HTMLButtonElement | null)[]>([])
 
@@ -93,7 +92,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
 
   return html`
     <div
-      class=${`ap-seg ${className ?? ''}`.trim()}
+      className=${`ap-seg ${className ?? ''}`.trim()}
       role="radiogroup"
       aria-label=${ariaLabel}
       data-testid=${testId}
@@ -106,7 +105,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
             ref=${(el: HTMLButtonElement | null) => { btnRefs.current[idx] = el }}
             type="button"
             role="radio"
-            class="ap-seg-btn"
+            className="ap-seg-btn"
             aria-checked=${checked ? 'true' : 'false'}
             tabIndex=${idx === focusableIndex ? 0 : -1}
             disabled=${opt.disabled}

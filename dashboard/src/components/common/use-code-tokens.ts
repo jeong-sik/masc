@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useState } from 'react'
 import type { CodeToken } from './code-highlighter'
 
 export interface CodeTokenRows {
@@ -48,6 +48,6 @@ export function codeLineContent(tokens: CodeTokenRows | null, index: number, lin
   if (tokens === null || row === undefined) return line
   return row.map((token, ti) => {
     const cls = tokens.className(token.kind)
-    return cls === null ? token.text : html`<span key=${ti} class=${cls}>${token.text}</span>`
+    return cls === null ? token.text : html`<span key=${ti} className=${cls}>${token.text}</span>`
   })
 }

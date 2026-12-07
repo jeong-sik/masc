@@ -11,8 +11,8 @@
 // pass once #11827 lands (the migration is behavior-preserving by
 // definition).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { DialogOverlay } from './dialog'
 
 // Macrotask turns with the microtask queue drained between them, rather than a
@@ -49,7 +49,7 @@ describe('DialogOverlay behavior', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.innerHTML = ''
     document.body.style.overflow = ''
   })
@@ -63,7 +63,7 @@ describe('DialogOverlay behavior', () => {
       >
         <h2 id="t1">Hello</h2>
       <//>`,
-      container,
+      { container },
     )
     const panel = container.querySelector('[role="dialog"]')!
     expect(panel.getAttribute('aria-modal')).toBe('true')
@@ -75,7 +75,7 @@ describe('DialogOverlay behavior', () => {
     const onClose = vi.fn()
     render(html`<${DialogOverlay} labelledBy="owned-escape" onClose=${onClose}>
       <input aria-label="Draft" />
-    <//>`, container)
+    <//>`, { container })
     await flushUi()
     const input = container.querySelector('input')!
     const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...flags })
@@ -95,7 +95,7 @@ describe('DialogOverlay behavior', () => {
       >
         <h2 id="t2">Title</h2>
       <//>`,
-      container,
+      { container },
     )
     await flushUi()
     document.dispatchEvent(
@@ -114,7 +114,7 @@ describe('DialogOverlay behavior', () => {
       >
         <h2 id="t3">Title</h2>
       <//>`,
-      container,
+      { container },
     )
     await flushUi()
     const overlay = container.querySelector('.overlay') as HTMLElement
@@ -134,7 +134,7 @@ describe('DialogOverlay behavior', () => {
         <h2 id="t4">Title</h2>
         <button id="inside">Inside</button>
       <//>`,
-      container,
+      { container },
     )
     await flushUi()
     const inside = container.querySelector('#inside') as HTMLButtonElement
@@ -151,11 +151,11 @@ describe('DialogOverlay behavior', () => {
       >
         <h2 id="t5">Title</h2>
       <//>`,
-      container,
+      { container },
     )
     await flushUi()
     expect(document.body.style.overflow).toBe('hidden')
-    render(null, container)
+    render(null, { container })
     expect(document.body.style.overflow).toBe('auto')
   })
 
@@ -165,20 +165,20 @@ describe('DialogOverlay behavior', () => {
     document.body.appendChild(inner)
     render(
       html`<${DialogOverlay} labelledBy="outer" onClose=${() => {}}><h2 id="outer">Outer</h2><//>`,
-      container,
+      { container },
     )
     render(
       html`<${DialogOverlay} labelledBy="inner" onClose=${() => {}}><h2 id="inner">Inner</h2><//>`,
-      inner,
+      { container: inner },
     )
     await flushUi()
     expect(document.body.style.overflow).toBe('hidden')
 
     // Outer closes first: page stays locked because the inner dialog lives.
-    render(null, container)
+    render(null, { container })
     expect(document.body.style.overflow).toBe('hidden')
 
-    render(null, inner)
+    render(null, { container: inner })
     expect(document.body.style.overflow).toBe('auto')
     inner.remove()
   })
@@ -201,7 +201,7 @@ describe('DialogOverlay behavior', () => {
         <button id="secondary">Secondary</button>
       <//>`
     }
-    render(html`<${Probe} />`, container)
+    render(html`<${Probe} />`, { container })
     await flushUi()
     expect(document.activeElement?.id).toBe('primary')
   })
@@ -217,7 +217,7 @@ describe('DialogOverlay behavior', () => {
         <h2 id="t7">Title</h2>
         <button id="inside">Inside</button>
       <//>`,
-      container,
+      { container },
     )
     await flushUi()
     expect(document.activeElement?.id).not.toBe('outside')

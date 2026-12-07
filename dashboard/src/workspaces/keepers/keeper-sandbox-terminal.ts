@@ -9,8 +9,8 @@
  * - Default-collapsed Host Container / VM Logs disclosure (`GET /api/v1/gate/keeper-sandbox-logs`)
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   authSession,
   currentSessionEpoch,
@@ -690,32 +690,32 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
   const showGapBanner = hasGapWarning(termState.gap)
 
   return html`
-    <section class="kp-card kst-root" data-testid="keeper-sandbox-terminal" aria-label="실시간 샌드박스 터미널">
+    <section className="kp-card kst-root" data-testid="keeper-sandbox-terminal" aria-label="실시간 샌드박스 터미널">
       <!-- Header bar -->
-      <div class="kst-head">
-        <div class="kst-head-left">
+      <div className="kst-head">
+        <div className="kst-head-left">
           <span
-            class="kst-status-pill"
+            className="kst-status-pill"
             data-tone=${statusMeta.tone}
             data-testid="kst-status-pill"
             role="status"
           >
-            <span class="kst-status-dot" aria-hidden="true" />
+            <span className="kst-status-dot" aria-hidden="true" />
             <span>${statusMeta.label}</span>
           </span>
-          <h3 class="kst-title">Live Sandbox Terminal</h3>
+          <h3 className="kst-title">Live Sandbox Terminal</h3>
           ${effectiveBackend && html`
-            <span class="kst-badge mono" data-testid="kst-backend-badge">sandbox: ${effectiveBackend}</span>
+            <span className="kst-badge mono" data-testid="kst-backend-badge">sandbox: ${effectiveBackend}</span>
           `}
           ${connDetail && connStatus === 'disconnected' && html`
-            <span class="kst-conn-detail mono" role="status">${connDetail}</span>
+            <span className="kst-conn-detail mono" role="status">${connDetail}</span>
           `}
         </div>
 
-        <div class="kst-head-actions">
+        <div className="kst-head-actions">
           <button
             type="button"
-            class="btn-ghost kst-btn"
+            className="btn-ghost kst-btn"
             data-testid="kst-reconnect-btn"
             onClick=${() => setReconnectToken((n) => n + 1)}
           >
@@ -723,7 +723,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
           </button>
           <button
             type="button"
-            class="btn-ghost kst-btn"
+            className="btn-ghost kst-btn"
             aria-pressed=${ansiEnabled ? 'true' : 'false'}
             data-testid="kst-ansi-toggle"
             onClick=${() => setAnsiEnabled((v) => !v)}
@@ -732,7 +732,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
           </button>
           <button
             type="button"
-            class="btn-ghost kst-btn"
+            className="btn-ghost kst-btn"
             aria-pressed=${autoScroll ? 'true' : 'false'}
             data-testid="kst-autoscroll-toggle"
             onClick=${() => (autoScroll ? setAutoScroll(false) : jumpToBottom())}
@@ -741,7 +741,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
           </button>
           <button
             type="button"
-            class="btn-ghost kst-btn"
+            className="btn-ghost kst-btn"
             data-testid="kst-copy-btn"
             disabled=${filteredLines.length === 0}
             onClick=${() => void handleCopyOutput()}
@@ -750,7 +750,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
           </button>
           <button
             type="button"
-            class="btn-ghost kst-btn"
+            className="btn-ghost kst-btn"
             data-testid="kst-clear-btn"
             disabled=${termState.lines.length === 0}
             onClick=${handleClearBuffer}
@@ -762,23 +762,23 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
 
       <!-- Active command bar -->
       ${termState.activeCommand && html`
-        <div class="kst-cmd-bar mono" data-testid="kst-active-command">
-          <span class="kst-cmd-prompt">$</span>
-          <span class="kst-cmd-text" title=${termState.activeCommand.command}>${termState.activeCommand.command}</span>
+        <div className="kst-cmd-bar mono" data-testid="kst-active-command">
+          <span className="kst-cmd-prompt">$</span>
+          <span className="kst-cmd-text" title=${termState.activeCommand.command}>${termState.activeCommand.command}</span>
           ${termState.activeCommand.cwd && html`
-            <span class="kst-cmd-cwd" title=${termState.activeCommand.cwd}>${termState.activeCommand.cwd}</span>
+            <span className="kst-cmd-cwd" title=${termState.activeCommand.cwd}>${termState.activeCommand.cwd}</span>
           `}
         </div>
       `}
 
       <!-- Filter & Height controls -->
-      <div class="kst-toolbar">
-        <div class="kst-seg" role="group" aria-label="스트림 필터">
+      <div className="kst-toolbar">
+        <div className="kst-seg" role="group" aria-label="스트림 필터">
           ${(['all', 'stdout', 'stderr'] as const).map((mode) => html`
             <button
               key=${mode}
               type="button"
-              class="kst-seg-btn"
+              className="kst-seg-btn"
               aria-pressed=${streamFilter === mode ? 'true' : 'false'}
               data-testid=${`kst-filter-${mode}`}
               onClick=${() => setStreamFilter(mode)}
@@ -790,7 +790,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
 
         <input
           type="search"
-          class="kp-input kst-search"
+          className="kp-input kst-search"
           aria-label="터미널 출력 필터"
           placeholder="출력 필터…"
           value=${textFilter}
@@ -798,12 +798,12 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
           onInput=${(e: Event) => setTextFilter((e.currentTarget as HTMLInputElement).value)}
         />
 
-        <div class="kst-seg" role="group" aria-label="터미널 높이 프리셋">
+        <div className="kst-seg" role="group" aria-label="터미널 높이 프리셋">
           ${(['compact', 'standard', 'tall'] as const).map((preset) => html`
             <button
               key=${preset}
               type="button"
-              class="kst-seg-btn"
+              className="kst-seg-btn"
               aria-pressed=${heightPreset === preset ? 'true' : 'false'}
               data-testid=${`kst-height-${preset}`}
               onClick=${() => setHeightPreset(preset)}
@@ -816,7 +816,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
 
       <!-- Honest gap / ring-buffer drop warning banner -->
       ${showGapBanner && html`
-        <div class="kst-gap-banner" role="status" data-testid="kst-gap-banner">
+        <div className="kst-gap-banner" role="status" data-testid="kst-gap-banner">
           <strong>일부 실시간 출력이 서버 링 버퍼에서 누락되었습니다.</strong>
           <span>
             ${[
@@ -838,23 +838,23 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
       `}
 
       <!-- Terminal viewport -->
-      <div class="kst-viewport-wrap">
+      <div className="kst-viewport-wrap">
         <div
           ref=${viewportRef}
-          class="kst-viewport mono"
+          className="kst-viewport mono"
           style=${{ height: `${HEIGHT_PRESET_PX[heightPreset]}px` }}
           data-testid="kst-viewport"
           onScroll=${handleViewportScroll}
         >
           ${termState.headDroppedCount > 0 && html`
-            <div class="kst-head-drop" data-testid="kst-head-drop-notice">
+            <div className="kst-head-drop" data-testid="kst-head-drop-notice">
               앞부분 ${termState.headDroppedCount.toLocaleString()}줄이 메모리 보호를 위해 생략되었습니다 (최대 ${MAX_TERMINAL_LINES.toLocaleString()}줄 유지).
             </div>
           `}
 
           ${filteredLines.length === 0
             ? html`
-                <div class="kst-empty" data-testid="kst-empty-state">
+                <div className="kst-empty" data-testid="kst-empty-state">
                   ${termState.lines.length > 0
                     ? '현재 필터와 일치하는 출력 줄이 없습니다.'
                     : termState.noTask
@@ -867,26 +867,26 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
             : filteredLines.map((line) => {
                 if (line.stream === 'cmd') {
                   return html`
-                    <div key=${line.id} class="kst-line kst-line--cmd">
-                      <span class="kst-prompt" aria-hidden="true">$</span>
-                      <span class="kst-line-text">${stripAnsi(line.text)}</span>
+                    <div key=${line.id} className="kst-line kst-line--cmd">
+                      <span className="kst-prompt" aria-hidden="true">$</span>
+                      <span className="kst-line-text">${stripAnsi(line.text)}</span>
                     </div>
                   `
                 }
                 if (line.stream === 'status') {
                   const tone = line.exitOk === true ? 'ok' : line.exitOk === false ? 'bad' : 'idle'
                   return html`
-                    <div key=${line.id} class="kst-line kst-line--status">
-                      <span class="kst-exit-pill" data-tone=${tone}>${line.text}</span>
+                    <div key=${line.id} className="kst-line kst-line--status">
+                      <span className="kst-exit-pill" data-tone=${tone}>${line.text}</span>
                     </div>
                   `
                 }
                 return html`
                   <div
                     key=${line.id}
-                    class=${`kst-line ${line.stream === 'stderr' ? 'kst-line--stderr' : line.stream === 'system' ? 'kst-line--system' : 'kst-line--stdout'}`}
+                    className=${`kst-line ${line.stream === 'stderr' ? 'kst-line--stderr' : line.stream === 'system' ? 'kst-line--system' : 'kst-line--stdout'}`}
                   >
-                    <span class="kst-line-text">${renderAnsiSpans(line.text, ansiEnabled)}</span>
+                    <span className="kst-line-text">${renderAnsiSpans(line.text, ansiEnabled)}</span>
                   </div>
                 `
               })}
@@ -895,7 +895,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
         ${!autoScroll && filteredLines.length > 0 && html`
           <button
             type="button"
-            class="kst-jump-bottom"
+            className="kst-jump-bottom"
             data-testid="kst-jump-bottom"
             onClick=${jumpToBottom}
           >
@@ -906,25 +906,25 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
 
       <!-- Default-collapsed Host Container / VM Logs disclosure -->
       ${canStreamSandbox && html`<details
-        class="ap-disclosure kst-host-logs"
+        className="ap-disclosure kst-host-logs"
         data-testid="kst-host-logs-disclosure"
         open=${hostLogsOpen}
         onToggle=${handleToggleHostLogs}
       >
-        <summary class="ap-disclosure-trigger">
+        <summary className="ap-disclosure-trigger">
           <span>Host Container / VM Logs (tail 200)</span>
-          <span class="kst-host-logs-hint mono">
+          <span className="kst-host-logs-hint mono">
             ${hostLogsData ? hostLogsData.state : '펼쳐서 조회'}
           </span>
         </summary>
-        <div class="ap-disclosure-body kst-host-logs-body" data-testid="kst-host-logs-body">
-          <div class="kst-host-logs-bar">
-            <span class="kp-roster-sub">
+        <div className="ap-disclosure-body kst-host-logs-body" data-testid="kst-host-logs-body">
+          <div className="kst-host-logs-bar">
+            <span className="kp-roster-sub">
               ${hostLogsData?.backend ? `backend: ${hostLogsData.backend}` : '로컬 호스트 런타임 로그'}
             </span>
             <button
               type="button"
-              class="btn-ghost kst-btn"
+              className="btn-ghost kst-btn"
               disabled=${hostLogsLoading}
               data-testid="kst-host-logs-refresh"
               onClick=${() => void loadHostLogs()}
@@ -934,12 +934,12 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
           </div>
 
           ${hostLogsError && html`
-            <div class="kst-host-logs-msg" role="status">${hostLogsError}</div>
+            <div className="kst-host-logs-msg" role="status">${hostLogsError}</div>
           `}
 
           ${hostLogsData && (hostLogsData.state === 'no_instance' || hostLogsData.state === 'no_local_stream') && html`
-            <div class="kst-host-logs-msg" data-testid="kst-host-logs-reason" role="status">
-              <strong class="mono">${hostLogsData.state}</strong>
+            <div className="kst-host-logs-msg" data-testid="kst-host-logs-reason" role="status">
+              <strong className="mono">${hostLogsData.state}</strong>
               ${hostLogsData.reason
                 ? ` · ${hostLogsData.reason}`
                 : hostLogsData.state === 'no_instance'
@@ -949,26 +949,26 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
           `}
 
           ${hostLogsData && hostLogsData.instances.map((inst) => html`
-            <div key=${inst.instanceId} class="kst-host-instance" data-testid="kst-host-log-instance">
-              <div class="kst-host-instance-head mono">
+            <div key=${inst.instanceId} className="kst-host-instance" data-testid="kst-host-log-instance">
+              <div className="kst-host-instance-head mono">
                 <span>${inst.instanceName}</span>
                 ${inst.running !== null && html`
-                  <span class="kp-pill" data-tone=${inst.running ? 'ok' : 'default'}>
+                  <span className="kp-pill" data-tone=${inst.running ? 'ok' : 'default'}>
                     ${inst.running ? 'running' : 'stopped'}
                   </span>
                 `}
               </div>
-              ${inst.error && html`<div class="kst-host-logs-msg">${inst.error}</div>`}
+              ${inst.error && html`<div className="kst-host-logs-msg">${inst.error}</div>`}
               ${inst.stdout && html`
-                <div class="kst-host-stream-label">stdout</div>
-                <pre class="kst-host-pre mono">${stripAnsi(inst.stdout)}</pre>
+                <div className="kst-host-stream-label">stdout</div>
+                <pre className="kst-host-pre mono">${stripAnsi(inst.stdout)}</pre>
               `}
               ${inst.stderr && html`
-                <div class="kst-host-stream-label kst-host-stream-label--err">stderr</div>
-                <pre class="kst-host-pre kst-host-pre--err mono">${stripAnsi(inst.stderr)}</pre>
+                <div className="kst-host-stream-label kst-host-stream-label--err">stderr</div>
+                <pre className="kst-host-pre kst-host-pre--err mono">${stripAnsi(inst.stderr)}</pre>
               `}
               ${!inst.stdout && !inst.stderr && !inst.error && html`
-                <div class="kp-roster-sub">출력 없음</div>
+                <div className="kp-roster-sub">출력 없음</div>
               `}
             </div>
           `)}

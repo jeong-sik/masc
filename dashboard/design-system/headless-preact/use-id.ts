@@ -23,8 +23,7 @@
  * matches React's useId surface and avoids a third API in the codebase.
  */
 
-import { useId as preactUseId } from 'preact/hooks'
-import { useRef } from 'preact/hooks'
+import { useId as preactUseId, useRef } from 'react'
 import { createIdGenerator, type IdGenerator } from '../headless-core/id-generator'
 
 const fallbackGenerator: IdGenerator = createIdGenerator('hc')

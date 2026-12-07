@@ -16,7 +16,7 @@
  * starting and names no step, rather than guessing one.
  */
 
-import { computed, signal } from '@preact/signals'
+import { computed, signal } from '@preact/signals-react'
 import { currentSessionEpoch, sessionEpoch } from './auth'
 
 /** The server's boot steps in boot order (`Startup_progress.step_to_string`). */

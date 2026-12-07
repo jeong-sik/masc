@@ -7,7 +7,7 @@
 // "2분 전" without date context. Three render modes let callers pick
 // the density they need.
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { formatTimeAgo, formatTimestampKo } from '../../lib/format-time'
 import { createSharedTicker } from '../../lib/shared-ticker'
 
@@ -92,5 +92,5 @@ export function TimeAgo({ timestamp, mode = 'relative', class: cx }: TimeAgoProp
   const label = toAccessibleLabel(timestamp)
   const tooltip = toHumanTooltip(timestamp)
   const cls = cx ? `time-ago ${cx}` : 'time-ago'
-  return html`<time class=${cls} datetime=${iso || undefined} title=${tooltip} aria-label=${label}>${text}</time>`
+  return html`<time className=${cls} dateTime=${iso || undefined} title=${tooltip} aria-label=${label}>${text}</time>`
 }

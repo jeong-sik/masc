@@ -4,7 +4,7 @@ import { SERVER_BOOT_POLL_MS, startServerBootWatch } from './server-boot-watch'
 import { serverBoot, setServerBoot } from './server-boot'
 
 vi.mock('./auth', async () => {
-  const { signal } = await import('@preact/signals')
+  const { signal } = await import('@preact/signals-react')
   const sessionEpoch = signal(0)
   return {
     sessionEpoch,
@@ -16,7 +16,7 @@ vi.mock('./auth', async () => {
 })
 
 vi.mock('./observer', async () => {
-  const { signal } = await import('@preact/signals')
+  const { signal } = await import('@preact/signals-react')
   return { observerConnected: signal(false) }
 })
 

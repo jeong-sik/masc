@@ -4,8 +4,8 @@
  * L1 subroutes: `board | wiki | artifacts | memory`.
  */
 
-import { html } from 'htm/preact'
-import { Suspense } from 'preact/compat'
+import { html } from '../../lib/html'
+import { Suspense } from 'react'
 import './knowledge.css'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { registerSubroutePreloader } from '../registry'
@@ -60,8 +60,8 @@ export function KnowledgeWorkspace(props: WorkspaceViewProps) {
   const activeTab = normalizeKnowledgeSubroute(props.subroute)
 
   return html`
-    <section class="kn-root" aria-label="Knowledge workspace">
-      <div class="kn-body">
+    <section className="kn-root" aria-label="Knowledge workspace">
+      <div className="kn-body">
         ${activeTab === 'board' && html`<${BoardTab} ...${props} />`}
         ${activeTab !== 'board' && html`
           <${Suspense} fallback=${null}>

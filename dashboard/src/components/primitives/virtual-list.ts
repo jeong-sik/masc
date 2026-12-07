@@ -2,9 +2,8 @@
  * Lean Preact wrapper over `@tanstack/virtual-core` for high-density lists & tables.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
   Virtualizer,
   defaultRangeExtractor,
@@ -198,8 +197,8 @@ export interface VirtualListProps<T> {
   readonly height?: number | string
   readonly overscan?: number
   readonly getItemKey?: (item: T, index: number) => string | number
-  readonly renderItem: (item: T, index: number) => ComponentChildren
-  readonly empty?: ComponentChildren
+  readonly renderItem: (item: T, index: number) => ReactNode
+  readonly empty?: ReactNode
   readonly className?: string
   readonly ariaLabel?: string
   /** Items render one enabled button directly inside each row. */
@@ -325,19 +324,19 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
   return html`
     <div
       ref=${scrollRef}
-      class=${`vlist ${props.className ?? ''}`.trim()}
+      className=${`vlist ${props.className ?? ''}`.trim()}
       role=${showEmpty ? undefined : 'list'}
       aria-label=${showEmpty ? undefined : props.ariaLabel}
       aria-keyshortcuts=${props.keyboardNavigation && props.items.length > 0 ? 'ArrowUp ArrowDown Home End' : undefined}
       style=${containerStyle}
       onKeyDown=${props.keyboardNavigation ? onRowKeyDown : undefined}
-      onFocusIn=${props.keyboardNavigation ? onRowFocusIn : undefined}
-      onFocusOut=${props.keyboardNavigation ? () => setFocusedRow(null) : undefined}
+      onFocus=${props.keyboardNavigation ? onRowFocusIn : undefined}
+      onBlur=${props.keyboardNavigation ? () => setFocusedRow(null) : undefined}
     >
       ${showEmpty
         ? props.empty
         : html`
-            <div class="vlist-inner" style=${{ height: `${totalSize}px` }}>
+            <div className="vlist-inner" style=${{ height: `${totalSize}px` }}>
               ${virtualItems.map((vItem) => {
                 const item = props.items[vItem.index]
                 if (item === undefined) return null
@@ -346,7 +345,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
                     key=${String(vItem.key)}
                     ref=${measureRowElement}
                     role="listitem"
-                    class="vlist-row"
+                    className="vlist-row"
                     data-index=${vItem.index}
                     style=${{ transform: `translateY(${vItem.start}px)` }}
                   >

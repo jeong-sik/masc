@@ -5,8 +5,8 @@
 // title for tooltip. All three modes (relative/absolute/both) must
 // axe-clean and preserve the accessible name.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { axe } from 'jest-axe'
 import { TimeAgo } from './time-ago'
 
@@ -17,13 +17,13 @@ describe('TimeAgo a11y', () => {
     document.body.appendChild(container)
   })
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.removeChild(container)
   })
 
   it('relative mode (default) passes axe', async () => {
     const ts = new Date(Date.now() - 60_000).toISOString()
-    render(html`<${TimeAgo} timestamp=${ts} />`, container)
+    render(html`<${TimeAgo} timestamp=${ts} />`, { container })
     expect(await axe(container)).toHaveNoViolations()
   })
 
@@ -31,20 +31,20 @@ describe('TimeAgo a11y', () => {
     const ts = new Date('2026-01-15T10:30:00Z').toISOString()
     render(
       html`<${TimeAgo} timestamp=${ts} mode="absolute" />`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })
 
   it('both mode (relative · absolute) passes axe', async () => {
     const ts = new Date(Date.now() - 3600_000).toISOString()
-    render(html`<${TimeAgo} timestamp=${ts} mode="both" />`, container)
+    render(html`<${TimeAgo} timestamp=${ts} mode="both" />`, { container })
     expect(await axe(container)).toHaveNoViolations()
   })
 
   it('numeric (unix ms) timestamp passes axe', async () => {
     const ts = Date.now() - 7200_000
-    render(html`<${TimeAgo} timestamp=${ts} />`, container)
+    render(html`<${TimeAgo} timestamp=${ts} />`, { container })
     expect(await axe(container)).toHaveNoViolations()
   })
 })

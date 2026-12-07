@@ -10,8 +10,8 @@
  * and holds its endpoint while it runs.
  */
 
-import { html } from 'htm/preact'
-import { useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useState } from 'react'
 import { SourcePayloadView } from '../../components/common/source-payload-view'
 import type { DecodedSourcePayload } from '../../components/common/source-payload'
 import {
@@ -172,38 +172,38 @@ export function OutlinePanel(props: {
   const { observed } = props
   switch (observed.kind) {
     case 'loading':
-      return html`<p class="kp-outline-note" role="status">언어 서버에 묻는 중…</p>`
+      return html`<p className="kp-outline-note" role="status">언어 서버에 묻는 중…</p>`
     case 'absent':
     case 'unreported':
-      return html`<p class="kp-outline-note">${observed.reason ?? '개요가 없어요.'}</p>`
+      return html`<p className="kp-outline-note">${observed.reason ?? '개요가 없어요.'}</p>`
     case 'failed':
       return html`
-        <div class="kp-outline-note" role="alert" data-testid="code-outline-failed">
+        <div className="kp-outline-note" role="alert" data-testid="code-outline-failed">
           <span>${outlineFailureText(observed.error)}</span>
-          <button type="button" class="rich-code-btn" onClick=${props.onRetry}>다시</button>
+          <button type="button" className="rich-code-btn" onClick=${props.onRetry}>다시</button>
         </div>
       `
     case 'value': {
       const rows = outlineRows(observed.data)
       if (rows.length === 0) {
-        return html`<p class="kp-outline-note" data-testid="code-outline-empty">심볼이 없어요.</p>`
+        return html`<p className="kp-outline-note" data-testid="code-outline-empty">심볼이 없어요.</p>`
       }
       return html`
-        <ol class="kp-outline-list mono" data-testid="code-outline-list">
+        <ol className="kp-outline-list mono" data-testid="code-outline-list">
           ${rows.map(({ symbol, depth }, index) => html`
             <li key=${index}>
               <button
                 type="button"
-                class=${`kp-outline-row${symbol.line === props.picked ? ' is-picked' : ''}`}
+                className=${`kp-outline-row${symbol.line === props.picked ? ' is-picked' : ''}`}
                 style=${`--outline-depth: ${depth}`}
                 data-kind=${symbol.kind}
                 disabled=${!props.canJump}
                 title=${symbol.detail ?? symbol.kind}
                 onClick=${() => props.onPick(symbol.line)}
               >
-                <span class="kp-outline-mark" aria-hidden="true">${outlineMark(symbol.kind)}</span>
-                <span class="kp-outline-name">${symbol.name}</span>
-                <span class="kp-outline-line">${symbol.line}</span>
+                <span className="kp-outline-mark" aria-hidden="true">${outlineMark(symbol.kind)}</span>
+                <span className="kp-outline-name">${symbol.name}</span>
+                <span className="kp-outline-line">${symbol.line}</span>
               </button>
             </li>
           `)}
@@ -239,11 +239,11 @@ export function KeeperSourcePayload(props: {
   if (!offered) return view
   const canJump = source.kind === 'file_text' && source.firstLine !== null
   return html`
-    <div class=${`kp-source-outline${open ? ' is-open' : ''}`} data-testid="keeper-source-outline">
-      <div class="kp-source-outline-bar">
+    <div className=${`kp-source-outline${open ? ' is-open' : ''}`} data-testid="keeper-source-outline">
+      <div className="kp-source-outline-bar">
         <button
           type="button"
-          class=${`rich-code-btn${open ? ' is-active' : ''}`}
+          className=${`rich-code-btn${open ? ' is-active' : ''}`}
           aria-expanded=${open ? 'true' : 'false'}
           data-testid="code-outline-toggle"
           onClick=${toggle}
@@ -251,14 +251,14 @@ export function KeeperSourcePayload(props: {
           개요
         </button>
         ${open && !canJump && html`
-          <span class="kp-outline-note">이 미리보기는 줄 번호가 없어서 개요에서 줄로 갈 수 없어요.</span>
+          <span className="kp-outline-note">이 미리보기는 줄 번호가 없어서 개요에서 줄로 갈 수 없어요.</span>
         `}
       </div>
-      <div class="kp-source-outline-body">
+      <div className="kp-source-outline-body">
         ${view}
         ${open && html`
-          <aside class="kp-outline" aria-label="파일 개요">
-            <p class="kp-outline-note" data-testid="code-outline-now">지금 파일의 개요예요. 미리보기는 그때 읽은 내용이라 줄이 다를 수 있어요.</p>
+          <aside className="kp-outline" aria-label="파일 개요">
+            <p className="kp-outline-note" data-testid="code-outline-now">지금 파일의 개요예요. 미리보기는 그때 읽은 내용이라 줄이 다를 수 있어요.</p>
             <${OutlinePanel}
               observed=${resourceCache.observe<readonly OutlineSymbol[]>(outlineKey(props.keeper, source.path)).value}
               picked=${picked}

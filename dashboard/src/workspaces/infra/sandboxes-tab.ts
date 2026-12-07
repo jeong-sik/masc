@@ -9,8 +9,8 @@
  */
 
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   apiGetV2,
   apiMutate,
@@ -73,26 +73,26 @@ function ShimDisclosure(props: { readonly shim: ShimParity; readonly open: boole
     ...serverMark(shim),
   ]
   return html`
-    <section class="ap-disclosure" data-testid="sandbox-shim-parity" aria-label="Shim 빌드 확인">
+    <section className="ap-disclosure" data-testid="sandbox-shim-parity" aria-label="Shim 빌드 확인">
       <button
         type="button"
-        class="ap-disclosure-trigger"
+        className="ap-disclosure-trigger"
         data-testid="sandbox-shim-parity-toggle"
         aria-expanded=${props.open}
         onClick=${props.onToggle}
       >
-        <span class="sbx-inline">
+        <span className="sbx-inline">
           <span>Shim 빌드</span>
           <${WordPill} word=${shimWord(shim)} />
         </span>
         <span aria-hidden="true">${props.open ? '▾' : '▸'}</span>
       </button>
       ${props.open && html`
-        <div class="ap-disclosure-body" data-testid="sandbox-shim-parity-body">
+        <div className="ap-disclosure-body" data-testid="sandbox-shim-parity-body">
           ${marks.length > 0
-            ? html`<div class="mono sbx-shim-ids">${marks.map((mark) => html`<span key=${mark}>${mark}</span>`)}</div>`
-            : html`<div class="sbx-shim-detail">빌드 표시 없음</div>`}
-          ${shim.detail !== null && html`<div class="sbx-shim-detail">${shim.detail}</div>`}
+            ? html`<div className="mono sbx-shim-ids">${marks.map((mark) => html`<span key=${mark}>${mark}</span>`)}</div>`
+            : html`<div className="sbx-shim-detail">빌드 표시 없음</div>`}
+          ${shim.detail !== null && html`<div className="sbx-shim-detail">${shim.detail}</div>`}
         </div>
       `}
     </section>
@@ -108,47 +108,47 @@ function SandboxTiles(props: { readonly fleet: SandboxFleet }) {
   const segments = microVmSegments(fleet.guests)
   const endpointsUnread = sshEndpointsUnread(fleet)
   return html`
-    <section class="ov-kpis" aria-label="샌드박스 요약">
-      <div class="ov-kpi" data-testid="sandbox-kpi-microvm">
-        <div class="ov-kpi-k">MicroVM 실행</div>
-        <div class="ov-kpi-v tnum">${declared === 0
+    <section className="ov-kpis" aria-label="샌드박스 요약">
+      <div className="ov-kpi" data-testid="sandbox-kpi-microvm">
+        <div className="ov-kpi-k">MicroVM 실행</div>
+        <div className="ov-kpi-v tnum">${declared === 0
           ? '없음'
           : `${runningCountKnown(fleet.guests) ? runningGuests(fleet.guests) : '미관측'} / ${declared}`}</div>
         ${declared > 0 && html`
           <div
-            class="sbx-kpi-bar"
+            className="sbx-kpi-bar"
             role="img"
             aria-label=${segments.map((segment) => `${segment.word.text} ${segment.count}`).join(', ')}
           >
             ${segments.map((segment) => html`
               <span
                 key=${wordKey(segment.word)}
-                class="sbx-seg"
+                className="sbx-seg"
                 data-tone=${segment.word.tone}
                 style=${{ width: `${(segment.count / declared) * PERCENT}%` }}
               />
             `)}
           </div>
-          <div class="sbx-kpi-legend">
+          <div className="sbx-kpi-legend">
             ${segments.map((segment) => html`
               <span key=${wordKey(segment.word)}>
-                <${WordText} word=${segment.word} /> <span class="tnum">${segment.count}</span>
+                <${WordText} word=${segment.word} /> <span className="tnum">${segment.count}</span>
               </span>
             `)}
           </div>
         `}
       </div>
-      <div class="ov-kpi" data-testid="sandbox-kpi-ssh-pools">
-        <div class="ov-kpi-k">SSH 풀</div>
-        <div class="ov-kpi-v tnum">${endpointsUnread ? '미관측' : fleet.pools.length}</div>
+      <div className="ov-kpi" data-testid="sandbox-kpi-ssh-pools">
+        <div className="ov-kpi-k">SSH 풀</div>
+        <div className="ov-kpi-v tnum">${endpointsUnread ? '미관측' : fleet.pools.length}</div>
       </div>
-      <div class="ov-kpi" data-testid="sandbox-kpi-ssh-keepers">
-        <div class="ov-kpi-k">SSH 풀에 연결된 Keeper</div>
-        <div class="ov-kpi-v tnum">${endpointsUnread ? '미관측' : fleet.sshKeepers ?? '미보고'}</div>
+      <div className="ov-kpi" data-testid="sandbox-kpi-ssh-keepers">
+        <div className="ov-kpi-k">SSH 풀에 연결된 Keeper</div>
+        <div className="ov-kpi-v tnum">${endpointsUnread ? '미관측' : fleet.sshKeepers ?? '미보고'}</div>
       </div>
-      <div class="ov-kpi" data-testid="sandbox-kpi-docker">
-        <div class="ov-kpi-k">Docker Keeper</div>
-        <div class="ov-kpi-v tnum">${fleet.docker.length}</div>
+      <div className="ov-kpi" data-testid="sandbox-kpi-docker">
+        <div className="ov-kpi-k">Docker Keeper</div>
+        <div className="ov-kpi-v tnum">${fleet.docker.length}</div>
       </div>
     </section>
   `
@@ -164,9 +164,9 @@ function UnobservedList(props: { readonly items: readonly Unobserved[] }) {
   const uncounted = props.items.filter((item) => item.reason.kind === 'known')
   return html`
     ${failed.length > 0 && html`
-      <section class="ap-error sev-warn" data-testid="sandbox-unobserved-reasons">
-        <strong>미관측 사유 (<span class="tnum">${failed.length}</span>건):</strong>
-        <ul class="sbx-unobserved-list">
+      <section className="ap-error sev-warn" data-testid="sandbox-unobserved-reasons">
+        <strong>미관측 사유 (<span className="tnum">${failed.length}</span>건):</strong>
+        <ul className="sbx-unobserved-list">
           ${failed.map((item, index) => {
             const scope = scopeWord(item)
             return html`
@@ -181,7 +181,7 @@ function UnobservedList(props: { readonly items: readonly Unobserved[] }) {
     ${uncounted.map((item, index) => {
       const scope = scopeWord(item)
       return html`
-        <p class="sbx-empty-line" key=${`${scope.text}-${index}`} data-testid="sandbox-unobserved-uncounted">
+        <p className="sbx-empty-line" key=${`${scope.text}-${index}`} data-testid="sandbox-unobserved-uncounted">
           <strong title=${scope.raw ?? undefined}>${scope.text}</strong>
           <${WordText} word=${reasonWord(item)} />
         </p>
@@ -200,18 +200,18 @@ function VolumeGcSection(props: {
 }) {
   const { volumeGc: report, volumeGcRaw: raw } = props.fleet
   return html`
-    <div class="ap-disclosure" data-testid="sandbox-volume-gc">
-      <div class="sbx-gc-row">
+    <div className="ap-disclosure" data-testid="sandbox-volume-gc">
+      <div className="sbx-gc-row">
         <button
           type="button"
-          class="ap-disclosure-trigger sbx-gc-trigger"
+          className="ap-disclosure-trigger sbx-gc-trigger"
           data-testid="sandbox-volume-gc-toggle"
           aria-expanded=${props.open}
           onClick=${props.onToggle}
         >
-          <span class="sbx-inline">
+          <span className="sbx-inline">
             <span>Volume GC 리포트</span>
-            <span class="sbx-gc-summary">
+            <span className="sbx-gc-summary">
               <${WordText} word=${volumeGcWord(report)} />
               ${report !== null && report.observedAt !== null && html`<${Ago} atSec=${report.observedAt} />`}
             </span>
@@ -220,7 +220,7 @@ function VolumeGcSection(props: {
         </button>
         <button
           type="button"
-          class="btn-ghost sbx-gc-raw-btn"
+          className="btn-ghost sbx-gc-raw-btn"
           onClick=${() => props.onInspect({
             title: 'Volume GC Report',
             kind: 'volume_gc',
@@ -239,7 +239,7 @@ function VolumeGcSection(props: {
         </button>
       </div>
       ${props.open && html`
-        <div class="ap-disclosure-body" data-testid="sandbox-volume-gc-body">
+        <div className="ap-disclosure-body" data-testid="sandbox-volume-gc-body">
           <${StructuredPayloadView}
             value=${raw}
             defaultCollapsed=${false}
@@ -332,27 +332,27 @@ export function SandboxesTab(props: WorkspaceViewProps) {
   const probeFailed = fleet !== null && fleet.probe.kind.kind === 'known' && fleet.probe.kind.code === 'error'
 
   return html`
-    <div class="ov" data-testid="infra-sandboxes-tab">
-      <header class="ov-head">
+    <div className="ov" data-testid="infra-sandboxes-tab">
+      <header className="ov-head">
         <div>
-          <span class="ov-eyebrow">6 INFRA · SANDBOXES</span>
+          <span className="ov-eyebrow">6 INFRA · SANDBOXES</span>
           <h1>MicroVM · SSH 풀 · Docker · 볼륨 스토리지</h1>
-          <p class="ov-sub">
+          <p className="ov-sub">
             ${fleet ? `마지막 측정: ${formatUnixTs(fleet.probe.measuredAt)}` : '샌드박스 관측 대기 중'}
           </p>
         </div>
-        <div class="sbx-head-actions">
+        <div className="sbx-head-actions">
           ${fleet && html`<${WordPill} word=${probeWord(fleet.probe)} testId="sandbox-probe-state" />`}
           ${canTriggerProbe && html`
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               data-testid="sandbox-settings-btn"
               onClick=${() => props.onNavigate(`${ROUTE.settings}?section=sandbox`)}
             >
               Sandbox & SSH 설정 →
             </button>
-            <button type="button" class="btn-primary v2-probe-btn" disabled=${probing} onClick=${handleTriggerProbe}>
+            <button type="button" className="btn-primary v2-probe-btn" disabled=${probing} onClick=${handleTriggerProbe}>
               ${probing ? '프로브 실행 중…' : '지금 프로브 실행'}
             </button>
           `}
@@ -361,32 +361,32 @@ export function SandboxesTab(props: WorkspaceViewProps) {
       </header>
 
       ${errorBanner && html`
-        <div role="alert" class="ap-error">
+        <div role="alert" className="ap-error">
           ${errorBanner}
         </div>
       `}
 
       ${!canReadSandboxes
-        ? html`<div class="wka-card dtable-absent" data-testid="sandboxes-admin-locked" role="status">관리자(Admin) 권한이 필요한 플리트 샌드박스 뷰입니다.</div>`
+        ? html`<div className="wka-card dtable-absent" data-testid="sandboxes-admin-locked" role="status">관리자(Admin) 권한이 필요한 플리트 샌드박스 뷰입니다.</div>`
         : obs.kind === 'loading'
-          ? html`<div class="wka-card dtable-absent">샌드박스 인벤토리 불러오는 중…</div>`
+          ? html`<div className="wka-card dtable-absent">샌드박스 인벤토리 불러오는 중…</div>`
           : obs.kind === 'failed'
             ? html`
-                <div class="ap-error" role="alert">
+                <div className="ap-error" role="alert">
                   ${obs.error.kind === 'forbidden'
                     ? '관리자(Admin) 권한이 필요한 플리트 샌드박스 뷰입니다 (HTTP 403).'
                     : `샌드박스 조회 실패: ${obs.error.message}`}
                 </div>
               `
             : (obs.kind === 'absent' || obs.kind === 'unreported')
-              ? html`<div class="wka-card dtable-absent" data-testid="sandboxes-empty-status" role="status">${formatObserved(obs)}</div>`
+              ? html`<div className="wka-card dtable-absent" data-testid="sandboxes-empty-status" role="status">${formatObserved(obs)}</div>`
               : null}
 
       ${fleet && html`
-        <div class="sbx-body">
+        <div className="sbx-body">
           <${DiskWarningLine} hostStorage=${fleet.hostStorage} />
           ${probeFailed && fleet.probe.error !== null && html`
-            <div class="ap-error" role="alert">프로브 오류: ${fleet.probe.error}</div>
+            <div className="ap-error" role="alert">프로브 오류: ${fleet.probe.error}</div>
           `}
           ${shimFirst && shim}
           <${UnboundTable} keepers=${fleet.unbound} onOpen=${openKeeperSandboxConfig} />

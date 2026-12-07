@@ -1,11 +1,11 @@
-import { html } from 'htm/preact'
-import { Component, render, type ComponentChildren } from 'preact'
-import { Suspense } from 'preact/compat'
+import { html } from './html'
+import { Component, type ReactNode, Suspense } from 'react'
+import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPreloadableLazy } from './lazy-component'
 
 class TestErrorBoundary extends Component<
-  { children: ComponentChildren; onError?: (err: Error) => void },
+  { children: ReactNode; onError?: (err: Error) => void },
   { error: Error | null }
 > {
   override state = { error: null as Error | null }
@@ -38,7 +38,7 @@ describe('createPreloadableLazy', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
   })
 
@@ -51,7 +51,7 @@ describe('createPreloadableLazy', () => {
 
     render(
       html`<${Suspense} fallback=${html`<span data-testid="fb">loading</span>`}><${Lazy.Component} label="hello" /><//>`,
-      container,
+      { container },
     )
     await flush(1)
     expect(container.querySelector('[data-testid="fb"]')?.textContent).toBe('loading')
@@ -69,7 +69,7 @@ describe('createPreloadableLazy', () => {
     await Lazy.preload()
     render(
       html`<${Suspense} fallback=${html`<span data-testid="fb">loading</span>`}><${Lazy.Component} label="instant" /><//>`,
-      container,
+      { container },
     )
     expect(container.querySelector('[data-testid="fb"]')).toBeNull()
     expect(container.querySelector('[data-testid="sync"]')?.textContent).toBe('instant')
@@ -89,7 +89,7 @@ describe('createPreloadableLazy', () => {
 
     render(
       html`<${TestErrorBoundary}><${Suspense} fallback=${null}><${Lazy.Component} label="recovered" /><//><//>`,
-      container,
+      { container },
     )
     await flush()
     expect(container.querySelector('[data-testid="err"]')).toBeNull()
@@ -108,15 +108,15 @@ describe('createPreloadableLazy', () => {
 
     render(
       html`<${TestErrorBoundary}><${Suspense} fallback=${null}><${Lazy.Component} label="first" /><//><//>`,
-      container,
+      { container },
     )
     await flush()
     expect(container.querySelector('[data-testid="err"]')?.textContent).toBe('chunk missing')
 
-    render(null, container)
+    render(null, { container })
     render(
       html`<${TestErrorBoundary}><${Suspense} fallback=${null}><${Lazy.Component} label="second" /><//><//>`,
-      container,
+      { container },
     )
     await flush()
     expect(container.querySelector('[data-testid="retry-ok"]')?.textContent).toBe('second')

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { SegmentedControl } from './segmented-control'
 
 describe('SegmentedControl', () => {
@@ -13,7 +13,7 @@ describe('SegmentedControl', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
   })
 
@@ -29,7 +29,7 @@ describe('SegmentedControl', () => {
           { value: 'table', label: '테이블' },
         ]}
       />`,
-      container,
+      { container },
     )
 
     const group = container.querySelector('[role="radiogroup"]')!
@@ -59,7 +59,7 @@ describe('SegmentedControl', () => {
         onChange=${onChange}
         options=${opts}
       />`,
-      container,
+      { container },
     )
 
     const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
@@ -78,7 +78,7 @@ describe('SegmentedControl', () => {
         onChange=${onChange}
         options=${opts}
       />`,
-      container,
+      { container },
     )
     const updatedRadios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
     updatedRadios[2]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))

@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useId, useMemo, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { decodeCapturedWorldFactVersion, type AutomaticWorldRecall, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
@@ -102,10 +102,10 @@ function WorldFactText({ fact, endpoint, turnRef, replyId, index, selectionUse }
 }) {
   const claimId = useId()
   return html`
-    <span class="kpt-input-memory-label tnum">
+    <span className="kpt-input-memory-label tnum">
       버전 ${fact.revision}${selectionUse === undefined ? '' : ` · ${SELECTION_LABELS[selectionUse]}`}
     </span>
-    <p class="kpt-input-excerpt" id=${claimId}>${fact.claim}</p>
+    <p className="kpt-input-excerpt" id=${claimId}>${fact.claim}</p>
     <${WorldFactActions} source=${{ endpoint, turnRef, replyId, index, fact }} claimId=${claimId} />
   `
 }
@@ -132,11 +132,11 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
 
   switch (read.kind) {
     case 'loading':
-      return html`<p class="kpt-formation-note" role="status">월드 메모리 기록을 확인하는 중…</p>`
+      return html`<p className="kpt-formation-note" role="status">월드 메모리 기록을 확인하는 중…</p>`
     case 'unavailable':
       return html`
-        <p class="kpt-formation-note" role="status">답변 당시 기록을 확인할 수 없어요.</p>
-        ${read.retryable && html`<button type="button" class="btn-ghost kpt-formation-trigger" onClick=${() => {
+        <p className="kpt-formation-note" role="status">답변 당시 기록을 확인할 수 없어요.</p>
+        ${read.retryable && html`<button type="button" className="btn-ghost kpt-formation-trigger" onClick=${() => {
           setRead({ kind: 'loading' })
           setAttempt(value => value + 1)
         }}>다시 시도</button>`}
@@ -144,15 +144,15 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
     case 'ready': {
       const evidence = read.evidence
       if (evidence.kind === 'lookup') return html`
-        <div class="kpt-input-memory kpt-world-evidence">
+        <div className="kpt-input-memory kpt-world-evidence">
           <${WorldFactText} fact=${evidence.fact} endpoint=${endpoint} turnRef=${turnRef} replyId=${replyId} index=${source.index} />
         </div>
       `
       return html`
-        <div class="kpt-input-memory">
-          <ul class="kpt-input-memory-matches" role="list" aria-label="자동으로 포함된 공유 기억">
+        <div className="kpt-input-memory">
+          <ul className="kpt-input-memory-matches" role="list" aria-label="자동으로 포함된 공유 기억">
             ${evidence.facts.map(fact => html`
-              <li key=${fact.factId} class="kpt-world-evidence">
+              <li key=${fact.factId} className="kpt-world-evidence">
                 <${WorldFactText} fact=${fact} endpoint=${endpoint} turnRef=${turnRef} replyId=${replyId} index=${source.index}
                   selectionUse=${fact.selectionUse} />
               </li>
@@ -172,11 +172,11 @@ function WorldEvidenceDisclosure({ keeper, turnRef, replyId, source, openRequest
   const { trigger, open, toggle } = useMemoryDisclosure(openRequest)
   const label = source.kind === 'lookup' ? WORLD_MEMORY_LABEL : WORLD_RECALL_LABEL
   return html`
-    <div class="kpt-world-evidence-disclosure">
-      <button ref=${trigger} type="button" class="btn-ghost kpt-formation-trigger"
+    <div className="kpt-world-evidence-disclosure">
+      <button ref=${trigger} type="button" className="btn-ghost kpt-formation-trigger"
         aria-expanded=${open} aria-controls=${regionId} onClick=${toggle}
       >${label}</button>
-      <div id=${regionId} hidden=${!open} class="kpt-formation-detail" role="region" aria-label=${label}>
+      <div id=${regionId} hidden=${!open} className="kpt-formation-detail" role="region" aria-label=${label}>
         ${open && html`<${WorldCaptureReadout} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} source=${source} />`}
       </div>
     </div>

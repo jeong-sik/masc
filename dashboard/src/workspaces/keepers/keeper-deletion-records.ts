@@ -8,8 +8,8 @@
  * Keeper, after a retry, and on request.
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -94,46 +94,46 @@ export function KeeperDeletionRecords({ revision }: KeeperDeletionRecordsProps) 
   const retryable = inventory?.operations.filter((operation) => operation.canRetry).length ?? 0
 
   return html`
-    <details class="kp-deletions" data-testid="keeper-deletions">
-      <summary class="kp-activity-group-summary">
-        <span class="kp-deletions-title">삭제 기록</span>
-        ${inventory && html`<span class="kp-pill"><span class="tnum">${inventory.operations.length}</span>건</span>`}
-        ${retryable > 0 && html`<span class="kp-pill" data-tone="warn">정리 남음 <span class="tnum">${retryable}</span></span>`}
-        ${readError !== null && html`<span class="kp-pill" data-tone="bad">읽기 실패</span>`}
+    <details className="kp-deletions" data-testid="keeper-deletions">
+      <summary className="kp-activity-group-summary">
+        <span className="kp-deletions-title">삭제 기록</span>
+        ${inventory && html`<span className="kp-pill"><span className="tnum">${inventory.operations.length}</span>건</span>`}
+        ${retryable > 0 && html`<span className="kp-pill" data-tone="warn">정리 남음 <span className="tnum">${retryable}</span></span>`}
+        ${readError !== null && html`<span className="kp-pill" data-tone="bad">읽기 실패</span>`}
       </summary>
-      <div class="kp-deletions-body" role="region" aria-label="Keeper 삭제 기록">
+      <div className="kp-deletions-body" role="region" aria-label="Keeper 삭제 기록">
         ${readError !== null && html`
-          <div class="ap-error" role="alert">
+          <div className="ap-error" role="alert">
             ${inventory ? `마지막 기록 · 갱신 실패: ${readError}` : readError}
           </div>
         `}
         ${inventory?.configurationErrors.map((error, index) => html`
-          <div class="ap-error" role="alert" key=${`configuration:${index}`}>설정 삭제 기록을 읽지 못했어요: ${error}</div>
+          <div className="ap-error" role="alert" key=${`configuration:${index}`}>설정 삭제 기록을 읽지 못했어요: ${error}</div>
         `)}
         ${inventory?.errors.map((row) => html`
-          <div class="ap-error" role="alert" key=${`error:${row.operationId}`} title=${row.operationId}>
+          <div className="ap-error" role="alert" key=${`error:${row.operationId}`} title=${row.operationId}>
             ${row.keeperName}: 삭제 기록을 읽지 못했어요. ${row.error}
           </div>
         `)}
         ${inventory && inventory.operations.length > 0 && html`
-          <ul class="kp-deletions-list">
+          <ul className="kp-deletions-list">
             ${inventory.operations.map((operation) => html`
               <li
                 key=${operation.operationId}
-                class="kp-deletions-row"
+                className="kp-deletions-row"
                 data-operation=${operation.operationId}
                 data-completed=${operation.completed ? 'true' : 'false'}
                 title=${operation.operationId}
               >
-                <span class="kp-deletions-name">${operation.keeperName}</span>
-                <span class="kp-roster-sub">${operation.description}</span>
+                <span className="kp-deletions-name">${operation.keeperName}</span>
+                <span className="kp-roster-sub">${operation.description}</span>
                 ${operation.source && html`
-                  <span class="kp-roster-sub kp-deletions-source" title=${operation.source.sha256}>${operation.source.path}</span>
+                  <span className="kp-roster-sub kp-deletions-source" title=${operation.source.sha256}>${operation.source.path}</span>
                 `}
                 ${operation.canRetry && html`
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     disabled=${retrying !== null}
                     onClick=${() => void retry(operation)}
                   >
@@ -144,7 +144,7 @@ export function KeeperDeletionRecords({ revision }: KeeperDeletionRecordsProps) 
             `)}
           </ul>
         `}
-        <button type="button" class="btn-ghost" disabled=${retrying !== null} onClick=${() => void load()}>
+        <button type="button" className="btn-ghost" disabled=${retrying !== null} onClick=${() => void load()}>
           다시 읽기
         </button>
       </div>

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { axe } from 'jest-axe'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
@@ -88,7 +88,7 @@ describe('WikiEmbedPicker', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.removeChild(container)
     resourceCache.clearAll()
     vi.restoreAllMocks()
@@ -108,7 +108,7 @@ describe('WikiEmbedPicker', () => {
         currentSlug="architecture-notes"
         onInsertEmbed=${onInsertEmbed}
       />`,
-      container,
+      { container },
     )
 
     const trigger = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!
@@ -156,7 +156,7 @@ describe('WikiEmbedPicker', () => {
     const onInsertEmbed = vi.fn()
     render(
       html`<${WikiEmbedPicker} wikiPages=${READY_PAGES} onLoadWikiPages=${vi.fn()} onInsertEmbed=${onInsertEmbed} />`,
-      container,
+      { container },
     )
 
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
@@ -206,7 +206,7 @@ describe('WikiEmbedPicker', () => {
 
     render(
       html`<${WikiEmbedPicker} wikiPages=${READY_PAGES} onLoadWikiPages=${vi.fn()} onInsertEmbed=${vi.fn()} />`,
-      container,
+      { container },
     )
 
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
@@ -238,7 +238,7 @@ describe('WikiEmbedPicker', () => {
 
     render(
       html`<${WikiEmbedPicker} wikiPages=${READY_PAGES} onLoadWikiPages=${vi.fn()} onInsertEmbed=${vi.fn()} />`,
-      container,
+      { container },
     )
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()
@@ -261,7 +261,7 @@ describe('WikiEmbedPicker', () => {
         onLoadWikiPages=${onLoadWikiPages}
         onInsertEmbed=${vi.fn()}
       />`,
-      container,
+      { container },
     )
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()
@@ -285,7 +285,7 @@ describe('WikiEmbedPicker', () => {
 
     render(
       html`<${WikiEmbedPicker} wikiPages=${READY_PAGES} onLoadWikiPages=${vi.fn()} onInsertEmbed=${vi.fn()} />`,
-      container,
+      { container },
     )
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()
@@ -312,7 +312,7 @@ describe('WikiEmbedPicker', () => {
         currentSlug="architecture-notes"
         onInsertEmbed=${vi.fn()}
       />`,
-      container,
+      { container },
     )
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()
@@ -346,7 +346,7 @@ describe('WikiEmbedPicker', () => {
     }))
     render(
       html`<${WikiEmbedPicker} wikiPages=${{ kind: 'ready', pages: manyPages }} onLoadWikiPages=${vi.fn()} onInsertEmbed=${vi.fn()} />`,
-      container,
+      { container },
     )
     container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')!.click()
     await flushUi()

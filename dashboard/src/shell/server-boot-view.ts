@@ -7,8 +7,8 @@
  * ● done, ○ not yet, △ attention, ◌ no answer.
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
+import { html } from '../lib/html'
+import type { ReactElement } from 'react'
 import {
   SERVER_BOOT_STEPS,
   serverBoot,
@@ -47,18 +47,18 @@ function stepPosition(boot: Working): number | null {
 }
 
 /** One glyph per boot step. A step this bundle cannot place draws nothing: it would claim a position it does not know. */
-function BootTrack({ boot }: { readonly boot: Working }): VNode | null {
+function BootTrack({ boot }: { readonly boot: Working }): ReactElement | null {
   const position = stepPosition(boot)
   const total = SERVER_BOOT_STEPS.length
   if (boot.kind === 'booting' && position === null) return null
   const done = position === null ? total : position - 1
   const label = position === null ? `서버 시작 ${total}단계를 모두 마침` : `서버 시작 ${total}단계 중 ${position}단계`
   return html`
-    <span class="ap-boot-track" role="img" aria-label=${label}>
+    <span className="ap-boot-track" role="img" aria-label=${label}>
       ${SERVER_BOOT_STEPS.map((step, index) => {
-        if (index < done) return html`<span key=${step} class="ap-boot-dot is-done" aria-hidden="true">●</span>`
-        if (index === done) return html`<span key=${step} class="ap-boot-dot is-working" aria-hidden="true">◐</span>`
-        return html`<span key=${step} class="ap-boot-dot" aria-hidden="true">○</span>`
+        if (index < done) return html`<span key=${step} className="ap-boot-dot is-done" aria-hidden="true">●</span>`
+        if (index === done) return html`<span key=${step} className="ap-boot-dot is-working" aria-hidden="true">◐</span>`
+        return html`<span key=${step} className="ap-boot-dot" aria-hidden="true">○</span>`
       })}
     </span>
   `
@@ -114,36 +114,36 @@ function pillMeta(boot: Exclude<ServerBoot, { readonly kind: 'serving' }>): Pill
 }
 
 /** Show a boot status the active workspace reported. */
-export function ServerBootPill(): VNode | null {
+export function ServerBootPill(): ReactElement | null {
   const boot = serverBoot.value
   if (boot === null || boot.kind === 'serving') return null
   const meta = pillMeta(boot)
   return html`
     <span
-      class=${`ap-pill ap-pill--static ap-pill--${meta.tone}`}
+      className=${`ap-pill ap-pill--static ap-pill--${meta.tone}`}
       role="status"
       title=${meta.title}
       data-testid="server-boot-pill"
       data-boot=${boot.kind}
     >
-      <span class=${`ap-boot-glyph${meta.working ? ' is-working' : ''}`} aria-hidden="true">${meta.glyph}</span>
+      <span className=${`ap-boot-glyph${meta.working ? ' is-working' : ''}`} aria-hidden="true">${meta.glyph}</span>
       <span>${meta.label}</span>
     </span>
   `
 }
 
 /** The gate card for a server that is starting. */
-export function ServerBootCard({ boot }: { readonly boot: Working }): VNode {
+export function ServerBootCard({ boot }: { readonly boot: Working }): ReactElement {
   return html`
-    <section class="ap-gate" role="status" data-testid="route-gate-booting" data-boot=${boot.kind}>
-      <div class="ap-card">
-        <span class="ap-eyebrow">SERVER STARTING</span>
-        <h1 class="ap-card-title">
+    <section className="ap-gate" role="status" data-testid="route-gate-booting" data-boot=${boot.kind}>
+      <div className="ap-card">
+        <span className="ap-eyebrow">SERVER STARTING</span>
+        <h1 className="ap-card-title">
           ${boot.kind === 'booting' ? '서버가 열심히 켜지는 중이에요' : '서버가 켜졌고 마무리하는 중이에요'}
         </h1>
-        <p class="ap-muted">${stepCopy(boot)}</p>
+        <p className="ap-muted">${stepCopy(boot)}</p>
         <${BootTrack} boot=${boot} />
-        <p class="ap-muted">준비되면 바로 들어가요.</p>
+        <p className="ap-muted">준비되면 바로 들어가요.</p>
       </div>
     </section>
   `

@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { copyToClipboard } from './copyable-code'
 import { codeLineContent, useCodeTokens } from './use-code-tokens'
 import './rich-code-preview.css'
@@ -103,13 +103,13 @@ export function UnifiedDiffView(props: {
 
   if (!props.diffText) {
     return props.inline
-      ? html`<span class="kp-diff-line">${props.emptyLabel ?? '(변경 사항 없음)'}</span>`
-      : html`<pre class="udiff-empty mono" data-testid=${props.testId}>${props.emptyLabel ?? '(변경 사항 없음)'}</pre>`
+      ? html`<span className="kp-diff-line">${props.emptyLabel ?? '(변경 사항 없음)'}</span>`
+      : html`<pre className="udiff-empty mono" data-testid=${props.testId}>${props.emptyLabel ?? '(변경 사항 없음)'}</pre>`
   }
 
   if (props.inline) {
     return html`${rows.map((row, i) =>
-      html`<span key=${i} class="kp-diff-line" data-kind=${row.kind}>${row.text}</span>`,
+      html`<span key=${i} className="kp-diff-line" data-kind=${row.kind}>${row.text}</span>`,
     )}`
   }
 
@@ -118,18 +118,18 @@ export function UnifiedDiffView(props: {
   const delCount = allRows.filter((r) => r.kind === 'del').length
 
   return html`
-    <div class=${`udiff-shell${wrapped ? ' is-wrapped' : ''}`}>
+    <div className=${`udiff-shell${wrapped ? ' is-wrapped' : ''}`}>
       ${showToolbar && html`
-        <div class="udiff-toolbar">
-          <div class="udiff-stats mono">
-            <span class="udiff-stat-badge">DIFF${props.language ? ` · ${props.language.toUpperCase()}` : ''}</span>
-            <span class="udiff-stat-add">+${addCount}</span>
-            <span class="udiff-stat-del">−${delCount}</span>
+        <div className="udiff-toolbar">
+          <div className="udiff-stats mono">
+            <span className="udiff-stat-badge">DIFF${props.language ? ` · ${props.language.toUpperCase()}` : ''}</span>
+            <span className="udiff-stat-add">+${addCount}</span>
+            <span className="udiff-stat-del">−${delCount}</span>
           </div>
-          <div class="udiff-actions">
+          <div className="udiff-actions">
             <button
               type="button"
-              class=${`rich-code-btn${wrapped ? ' is-active' : ''}`}
+              className=${`rich-code-btn${wrapped ? ' is-active' : ''}`}
               aria-pressed=${wrapped ? 'true' : 'false'}
               data-testid="udiff-wrap-btn"
               onClick=${() => setWrapped((cur) => !cur)}
@@ -138,7 +138,7 @@ export function UnifiedDiffView(props: {
             </button>
             <button
               type="button"
-              class="rich-code-btn"
+              className="rich-code-btn"
               data-testid="udiff-copy-btn"
               onClick=${async () => {
                 if (await copyToClipboard(props.diffText)) {
@@ -157,20 +157,20 @@ export function UnifiedDiffView(props: {
         </div>
       `}
       <pre
-        class="udiff-pre mono"
+        className="udiff-pre mono"
         data-testid=${props.testId}
       >
         ${rows.map((row, idx) => {
           return html`
-            <span key=${idx} class="udiff-row" data-kind=${row.kind}>
-              <span class="udiff-gutter udiff-gutter--old" aria-hidden="true">${row.oldLine ?? ''}</span>
-              <span class="udiff-gutter udiff-gutter--new" aria-hidden="true">${row.newLine ?? ''}</span>
-              <span class="udiff-code">${codeLineContent(tokens, idx, row.text)}</span>
+            <span key=${idx} className="udiff-row" data-kind=${row.kind}>
+              <span className="udiff-gutter udiff-gutter--old" aria-hidden="true">${row.oldLine ?? ''}</span>
+              <span className="udiff-gutter udiff-gutter--new" aria-hidden="true">${row.newLine ?? ''}</span>
+              <span className="udiff-code">${codeLineContent(tokens, idx, row.text)}</span>
             </span>
           `
         })}
         ${truncated && html`
-          <span class="udiff-truncated">
+          <span className="udiff-truncated">
             … (${allRows.length - (props.maxLines ?? 0)}줄 생략 · [⤢] 전체 보기 클릭)
           </span>
         `}

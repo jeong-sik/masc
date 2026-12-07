@@ -1,5 +1,5 @@
 import { resolveDashboardActorName, sanitizeDashboardActorName, subscribeDashboardActorHintChanges } from './dashboard-actor'
-import { batch, signal, type ReadonlySignal } from '@preact/signals'
+import { batch, signal, type ReadonlySignal } from '@preact/signals-react'
 
 let canonicalDashboardActor: string | null = null
 const actorRevision = signal(0)

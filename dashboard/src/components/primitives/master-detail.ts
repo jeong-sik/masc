@@ -24,19 +24,18 @@
  * Focus also follows when a pane is hidden or a focused control is removed.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { tCommon } from '../../lib/copy'
 import { isEditableTarget, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { EmptyState } from '../common/feedback-state'
 import { SplitHandle, useSplitSize } from './split-handle'
 
 export interface MasterDetailProps {
-  readonly master: ComponentChildren
-  readonly detail: ComponentChildren
+  readonly master: ReactNode
+  readonly detail: ReactNode
   /** Shown in the detail pane while `hasSelection` is false. */
-  readonly emptyDetail?: ComponentChildren
+  readonly emptyDetail?: ReactNode
   /**
    * Whether `detail` has something to say of what is selected: the item, or
    * that it is loading, or why it cannot be read. A link waits for it.
@@ -91,8 +90,8 @@ function eventIn(event: Event, selector: string): boolean {
  */
 export function LinkedItemAbsent(props: { readonly kind: string; readonly id: string; readonly class: string }) {
   return html`
-    <div class=${props.class} role="status" data-testid="linked-item-absent">
-      이 링크가 가리키는 ${props.kind}(<span class="mono">${props.id}</span>)가 목록에 없습니다.
+    <div className=${props.class} role="status" data-testid="linked-item-absent">
+      이 링크가 가리키는 ${props.kind}(<span className="mono">${props.id}</span>)가 목록에 없습니다.
     </div>
   `
 }
@@ -359,24 +358,24 @@ export function MasterDetail(props: MasterDetailProps) {
   }, [shownPane, props.onDetailVisibilityChange])
 
   return html`
-    <div class="md-container" ref=${containerRef}>
+    <div className="md-container" ref=${containerRef}>
       <div
         ref=${splitRef}
-        class=${`md-split ${props.className ?? ''}`.trim()}
+        className=${`md-split ${props.className ?? ''}`.trim()}
         data-pane=${shownPane}
         data-resizable=${resizable ? 'true' : undefined}
         style=${resizable ? { '--md-master-w': `${masterWidth}px` } : undefined}
       >
-        <div class="md-switch" role="group" aria-label=${tCommon('viewRegion')}>
+        <div className="md-switch" role="group" aria-label=${tCommon('viewRegion')}>
           <button
             type="button"
-            class="md-switch-btn"
+            className="md-switch-btn"
             aria-pressed=${shownPane === 'master'}
             onClick=${() => take('master')}
           >${masterLabel}</button>
           <button
             type="button"
-            class="md-switch-btn"
+            className="md-switch-btn"
             aria-pressed=${shownPane === 'detail'}
             disabled=${nothingSelected}
             onClick=${() => take('detail')}
@@ -384,8 +383,8 @@ export function MasterDetail(props: MasterDetailProps) {
         </div>
         <section
           ref=${masterRef}
-          class="md-master ap-scroll-shadow"
-          tabindex="-1"
+          className="md-master ap-scroll-shadow"
+          tabIndex="-1"
           aria-label=${masterLabel}
           onClick=${onMasterClick}
           onKeyDown=${onMasterKeyDown}
@@ -410,8 +409,8 @@ export function MasterDetail(props: MasterDetailProps) {
         `}
         <section
           ref=${detailRef}
-          class="md-detail ap-scroll-shadow"
-          tabindex="-1"
+          className="md-detail ap-scroll-shadow"
+          tabIndex="-1"
           aria-label=${detailLabel}
           aria-keyshortcuts=${followsSelection && !nothingSelected ? 'Escape' : undefined}
           onClickCapture=${onDetailClick}

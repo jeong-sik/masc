@@ -12,9 +12,16 @@
  * - Shared Observer SSE (`GET /api/v1/auth/events`) via `core/observer`
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren, RefObject } from 'preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { kSigil } from '../../components/keeper-badge'
@@ -61,7 +68,7 @@ import { ROUTE, keeperPath } from '../../routes/paths'
 
 export interface PersonalKeepersWorkspaceProps extends WorkspaceViewProps {
   readonly session: SignedInAccountSession
-  readonly scopeSlot?: ComponentChildren
+  readonly scopeSlot?: ReactNode
   readonly workspaceRef?: RefObject<HTMLDivElement>
   readonly onSwitchToOperatorFleet?: () => void
 }
@@ -425,13 +432,13 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   }
 
   const listFailure = keepersError && html`
-    <div class="kp-scroll-pane">
-      <div class="ap-error" role="alert" data-testid="ma-keepers-list-error">${keepersError}</div>
-      <div class="kp-lifecycle-bar">
-        <button type="button" class="btn-ghost" onClick=${retryRoster}>목록 다시 불러오기</button>
+    <div className="kp-scroll-pane">
+      <div className="ap-error" role="alert" data-testid="ma-keepers-list-error">${keepersError}</div>
+      <div className="kp-lifecycle-bar">
+        <button type="button" className="btn-ghost" onClick=${retryRoster}>목록 다시 불러오기</button>
         ${props.entityId && html`
           <a
-            class="btn-ghost"
+            className="btn-ghost"
             href="#/keepers?scope=personal"
             onClick=${(ev: MouseEvent) => {
               ev.preventDefault()
@@ -444,21 +451,21 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   `
 
   function renderEmptyDetail() {
-    if (keepersLoading) return html`<div class="kp-empty" role="status">개인 Keeper 목록 불러오는 중…</div>`
+    if (keepersLoading) return html`<div className="kp-empty" role="status">개인 Keeper 목록 불러오는 중…</div>`
     if (keepersError) return props.entityId ? listFailure : null
-    if (!props.entityId) return html`<div class="kp-empty">표시할 개인 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.</div>`
+    if (!props.entityId) return html`<div className="kp-empty">표시할 개인 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.</div>`
     return html`
-      <div class="kp-scroll-pane">
-        <div class="kp-card" data-testid="ma-keeper-not-found" role="status">
+      <div className="kp-scroll-pane">
+        <div className="kp-card" data-testid="ma-keeper-not-found" role="status">
           <h3>개인 Keeper를 찾을 수 없습니다: ${props.entityId}</h3>
-          <p class="kp-roster-sub kp-wrap-text">
-            현재 계정(<code class="mono">${session.accountId}</code>)이 소유한 <code>/api/v1/auth/keepers</code> 목록에 해당 Keeper가 없습니다.
+          <p className="kp-roster-sub kp-wrap-text">
+            현재 계정(<code className="mono">${session.accountId}</code>)이 소유한 <code>/api/v1/auth/keepers</code> 목록에 해당 Keeper가 없습니다.
           </p>
-          <div class="kp-lifecycle-bar">
-            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(`${ROUTE.keepers}?scope=personal`)}>
+          <div className="kp-lifecycle-bar">
+            <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(`${ROUTE.keepers}?scope=personal`)}>
               목록으로 돌아가기
             </button>
-            <button type="button" class="btn-primary" onClick=${() => setCreateOpen(true)}>
+            <button type="button" className="btn-primary" onClick=${() => setCreateOpen(true)}>
               + Create Keeper
             </button>
           </div>
@@ -468,9 +475,9 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   }
 
   const renderRuntimeAssignmentSection = (keeper: PersonalKeeper, testIdPrefix: string) => html`
-    <div class="kp-ma-runtime-bar" data-testid=${`${testIdPrefix}-runtime-bar`}>
+    <div className="kp-ma-runtime-bar" data-testid=${`${testIdPrefix}-runtime-bar`}>
       <select
-        class="kp-input kp-ma-runtime-select"
+        className="kp-input kp-ma-runtime-select"
         aria-label="개인 Keeper 런타임 선택"
         data-testid=${`${testIdPrefix}-runtime-select`}
         disabled=${assignBusy || runtimes.length === 0}
@@ -491,7 +498,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       </select>
       <button
         type="button"
-        class="btn-primary"
+        className="btn-primary"
         data-testid=${`${testIdPrefix}-assign-btn`}
         disabled=${assignBusy || !selectedRuntimeDraft || selectedRuntimeDraft === (keeper.runtime_id ?? '')}
         onClick=${() => void handleAssignRuntime(keeper.keeper_id, selectedRuntimeDraft)}
@@ -503,7 +510,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       ${runtimes.length === 0 && html`
         <button
           type="button"
-          class="btn-ghost"
+          className="btn-ghost"
           onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
         >
           Runtime → Quotas에서 계정 연결
@@ -515,25 +522,25 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   return html`
     <div
       ref=${props.workspaceRef}
-      class="kp-root"
+      className="kp-root"
       data-workspace="keepers"
       data-keeper-pane=${props.entityId ? 'detail' : 'list'}
       data-keepers-scope="personal"
       data-testid="ma-personal-keepers-workspace"
     >
       <!-- Left 260px Personal Keeper Roster -->
-      <aside class="kp-roster" aria-label="개인 Keeper 목록" tabIndex="-1">
-        <div class="kp-roster-head">
+      <aside className="kp-roster" aria-label="개인 Keeper 목록" tabIndex="-1">
+        <div className="kp-roster-head">
           ${props.scopeSlot}
-          <div class="kp-roster-top">
-            <h2 class="kp-roster-title">
-              <span class="kp-roster-title-text" title=${`Personal Keepers (${keepers.length})`}>
-                Personal (<span class="tnum">${keepers.length}</span>)
+          <div className="kp-roster-top">
+            <h2 className="kp-roster-title">
+              <span className="kp-roster-title-text" title=${`Personal Keepers (${keepers.length})`}>
+                Personal (<span className="tnum">${keepers.length}</span>)
               </span>
             </h2>
             <button
               type="button"
-              class="btn-primary"
+              className="btn-primary"
               data-testid="ma-create-keeper-btn"
               onClick=${() => setCreateOpen(true)}
             >
@@ -541,13 +548,13 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
             </button>
           </div>
 
-          <div class="kp-roster-note" data-testid="ma-roster-role">
-            <span class="kp-pill" data-tone="info">${session.role}</span>
+          <div className="kp-roster-note" data-testid="ma-roster-role">
+            <span className="kp-pill" data-tone="info">${session.role}</span>
           </div>
 
           <input
             type="search"
-            class="kp-input"
+            className="kp-input"
             placeholder="개인 Keeper, 런타임 검색…"
             aria-label="개인 Keeper 검색"
             value=${query}
@@ -556,19 +563,19 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
         </div>
 
         ${keepersLoading && keepers.length === 0
-          ? html`<div class="kp-empty" role="status">개인 Keeper 목록 불러오는 중…</div>`
+          ? html`<div className="kp-empty" role="status">개인 Keeper 목록 불러오는 중…</div>`
           : keepersError
             ? !props.entityId && listFailure
             : filteredKeepers.length === 0
               ? html`
-                  <div class="kp-empty" data-testid="ma-keepers-empty">
+                  <div className="kp-empty" data-testid="ma-keepers-empty">
                     ${keepers.length === 0
                       ? '소유한 개인 Keeper가 없습니다. "+ Create Keeper"로 새 Keeper를 만드세요.'
                       : '검색 조건에 일치하는 개인 Keeper가 없습니다.'}
                   </div>
                 `
               : html`
-                  <div class="kp-roster-list" role="list" aria-label="개인 Keeper 목록">
+                  <div className="kp-roster-list" role="list" aria-label="개인 Keeper 목록">
                     ${filteredKeepers.map((k) => {
                       const selected = activeKeeper?.keeper_id === k.keeper_id
                       const rt = k.runtime_id ? runtimeById.get(k.runtime_id) ?? null : null
@@ -592,27 +599,27 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                           key=${k.keeper_id}
                           type="button"
                           role="listitem"
-                          class="kp-roster-row"
+                          className="kp-roster-row"
                           data-keeper=${k.keeper_id}
                           data-selected=${selected ? 'true' : 'false'}
                           aria-current=${selected ? 'true' : undefined}
                           onClick=${() => handleSelectKeeper(k.keeper_id)}
                         >
-                          <span class="kp-roster-avatar">
-                            <span class="kp-hero-portrait-sigil kp-ma-roster-sigil" aria-hidden="true">
+                          <span className="kp-roster-avatar">
+                            <span className="kp-hero-portrait-sigil kp-ma-roster-sigil" aria-hidden="true">
                               ${kSigil(k.keeper_id)}
                             </span>
                             <span
-                              class="kp-status-dot"
+                              className="kp-status-dot"
                               data-tone=${runtimeTone}
                             />
                           </span>
-                          <span class="kp-roster-info">
-                            <span class="kp-roster-name" title=${k.keeper_id}>${k.keeper_id}</span>
-                            <span class="kp-roster-sub" title=${subLine}>${subLine}</span>
+                          <span className="kp-roster-info">
+                            <span className="kp-roster-name" title=${k.keeper_id}>${k.keeper_id}</span>
+                            <span className="kp-roster-sub" title=${subLine}>${subLine}</span>
                           </span>
-                          <span class="kp-roster-right">
-                            <span class="kp-pill" data-tone=${runtimeTone}>
+                          <span className="kp-roster-right">
+                            <span className="kp-pill" data-tone=${runtimeTone}>
                               ${runtimeBadge}
                             </span>
                           </span>
@@ -624,25 +631,25 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       </aside>
 
       <!-- Right Stage -->
-      <section class="kp-stage" aria-label="개인 Keeper 워크스페이스" tabIndex="-1">
+      <section className="kp-stage" aria-label="개인 Keeper 워크스페이스" tabIndex="-1">
         ${!activeKeeper
           ? renderEmptyDetail()
           : html`
-              <header class="kp-hero" data-testid="ma-keeper-header">
-                <div class="kp-hero-top">
-                  <div class="kp-hero-id">
-                    <div class="kp-hero-portrait-ring">
-                      <span class="kp-hero-portrait-sigil" aria-label=${activeKeeper.keeper_id}>
+              <header className="kp-hero" data-testid="ma-keeper-header">
+                <div className="kp-hero-top">
+                  <div className="kp-hero-id">
+                    <div className="kp-hero-portrait-ring">
+                      <span className="kp-hero-portrait-sigil" aria-label=${activeKeeper.keeper_id}>
                         ${kSigil(activeKeeper.keeper_id)}
                       </span>
                     </div>
 
-                    <div class="kp-hero-text">
-                      <h1 class="kp-hero-name">${activeKeeper.keeper_id}</h1>
-                      <div class="kp-pill-row">
-                        <span class="kp-pill" data-tone="info">Personal Keeper</span>
+                    <div className="kp-hero-text">
+                      <h1 className="kp-hero-name">${activeKeeper.keeper_id}</h1>
+                      <div className="kp-pill-row">
+                        <span className="kp-pill" data-tone="info">Personal Keeper</span>
                         <span
-                          class="kp-pill"
+                          className="kp-pill"
                           data-tone=${activeKeeper.runtime_id && !activeRuntimeUnavailable ? 'ok' : 'warn'}
                           data-testid="ma-keeper-runtime-pill"
                         >
@@ -653,13 +660,13 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                               : `Runtime: ${activeKeeper.runtime_id}`}
                         </span>
                         ${activeKeeper.readers === 'shared_pool' && html`
-                          <span class="kp-pill" data-tone="warn" data-testid="ma-keeper-readers-pill">공유 풀</span>
+                          <span className="kp-pill" data-tone="warn" data-testid="ma-keeper-readers-pill">공유 풀</span>
                         `}
                         ${assignedRuntime?.model && html`
-                          <span class="kp-pill" data-tone="brass">${assignedRuntime.model}</span>
+                          <span className="kp-pill" data-tone="brass">${assignedRuntime.model}</span>
                         `}
                         ${assignedRuntime?.unread && html`
-                          <span class="kp-pill" data-tone="warn">
+                          <span className="kp-pill" data-tone="warn">
                             런타임 주의: ${assignedRuntime.unread}
                           </span>
                         `}
@@ -671,21 +678,21 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                 </div>
 
                 ${assignError && html`
-                  <div class="ap-error" role="alert" data-testid="ma-assign-error">${assignError}</div>
+                  <div className="ap-error" role="alert" data-testid="ma-assign-error">${assignError}</div>
                 `}
                 ${providerError && html`
-                  <div class="ap-error" role="alert" data-testid="ma-provider-accounts-error">
+                  <div className="ap-error" role="alert" data-testid="ma-provider-accounts-error">
                     개인 런타임 목록 조회 실패: ${providerError}
                   </div>
                 `}
 
-                <nav class="kp-tabs" role="tablist" aria-label="Keeper 상세 탭">
+                <nav className="kp-tabs" role="tablist" aria-label="Keeper 상세 탭">
                   ${KEEPER_ENTITY_TABS.map((tab) => html`
                     <button
                       key=${tab}
                       type="button"
                       role="tab"
-                      class="kp-tab"
+                      className="kp-tab"
                       aria-selected=${activeTab === tab ? 'true' : 'false'}
                       onClick=${() => handleSelectTab(tab)}
                     >
@@ -695,7 +702,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                 </nav>
               </header>
 
-              <div class="kp-body">
+              <div className="kp-body">
                 ${activeTab === 'chat' && html`
                   <${PersonalKeeperChatPanel}
                     key=${`ma-chat:${activeKeeper.keeper_id}`}
@@ -708,46 +715,46 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                 `}
 
                 ${activeTab === 'config' && html`
-                  <div class="kp-scroll-pane" data-keeper-tab="config">
-                    <section class="kp-card" aria-label="개인 Keeper 런타임 연결">
-                      <div class="kp-card-head">
+                  <div className="kp-scroll-pane" data-keeper-tab="config">
+                    <section className="kp-card" aria-label="개인 Keeper 런타임 연결">
+                      <div className="kp-card-head">
                         <h3>Personal Runtime Assignment</h3>
                         <button
                           type="button"
-                          class="btn-ghost"
+                          className="btn-ghost"
                           onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
                         >
                           Runtime → Quotas →
                         </button>
                       </div>
-                      <p class="kp-roster-sub kp-wrap-text">
+                      <p className="kp-roster-sub kp-wrap-text">
                         개인 Keeper는 본인 소유의 런타임(<code>/api/v1/auth/provider-accounts</code>)을 연결해 실행합니다.
                       </p>
                       ${renderRuntimeAssignmentSection(activeKeeper, 'ma-config')}
                     </section>
 
                     <section
-                      class="kp-card"
+                      className="kp-card"
                       aria-label="개인 Keeper를 읽는 사람"
                       data-testid="ma-readers-card"
                       data-readers=${activeKeeper.readers}
                     >
-                      <div class="kp-card-head">
+                      <div className="kp-card-head">
                         <h3>누가 읽나요</h3>
                       </div>
-                      <p class="kp-roster-sub kp-wrap-text" data-testid="ma-readers-state">
+                      <p className="kp-roster-sub kp-wrap-text" data-testid="ma-readers-state">
                         ${activeKeeper.readers === 'shared_pool'
                           ? '공유 풀에 들어 있어요. Workspace 상태를 읽을 수 있는 모두가 이 Keeper를 읽어요.'
                           : '나만 읽어요.'}
                       </p>
-                      <p class="kp-roster-sub kp-wrap-text">
+                      <p className="kp-roster-sub kp-wrap-text">
                         공유 풀에 넣으면 Workspace 상태를 읽을 수 있는 모두가 이 Keeper의 대화, trace, 도구 결과, 기억을 원문 그대로 읽어요.
                         도구 결과에 비밀값이 섞여 있으면 그것도 보여요. 공유 풀은 읽기만 해요. 턴은 계속 나만 보내요.
                       </p>
-                      <div class="kp-lifecycle-bar">
+                      <div className="kp-lifecycle-bar">
                         <button
                           type="button"
-                          class=${activeKeeper.readers === 'shared_pool' ? 'btn-ghost' : 'btn-primary'}
+                          className=${activeKeeper.readers === 'shared_pool' ? 'btn-ghost' : 'btn-primary'}
                           data-testid="ma-readers-btn"
                           disabled=${readersBusy}
                           onClick=${() => void handleSetReaders(
@@ -761,28 +768,28 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                         </button>
                       </div>
                       ${readersError && html`
-                        <div class="ap-error" role="alert" data-testid="ma-readers-error">${readersError}</div>
+                        <div className="ap-error" role="alert" data-testid="ma-readers-error">${readersError}</div>
                       `}
                     </section>
 
                     <section
-                      class="kp-card"
+                      className="kp-card"
                       data-testid="ma-keeper-operator-only-tab"
                       data-tab="config"
                       role="status"
                     >
-                      <div class="kp-card-head">
+                      <div className="kp-card-head">
                         <h3>TOML Config, Secrets & OAuth Tools (Operator Fleet 전용)</h3>
                       </div>
-                      <p class="kp-roster-sub kp-wrap-text">
+                      <p className="kp-roster-sub kp-wrap-text">
                         Keeper TOML 설정 스키마 CAS, 쓰기 전용 시크릿 환경변수(<code>/api/v1/keepers/:k/secrets</code>),
                         OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 Operator Fleet Keeper에서 관리합니다.
                         개인 모델 자격 증명은 <strong>Runtime → Quotas</strong>에서 관리하세요.
                       </p>
-                      <div class="kp-lifecycle-bar">
+                      <div className="kp-lifecycle-bar">
                         <button
                           type="button"
-                          class="btn-primary"
+                          className="btn-primary"
                           onClick=${() => handleSelectTab('chat')}
                         >
                           Chat으로 돌아가기
@@ -790,7 +797,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                         ${props.onSwitchToOperatorFleet && html`
                           <button
                             type="button"
-                            class="btn-ghost"
+                            className="btn-ghost"
                             onClick=${props.onSwitchToOperatorFleet}
                           >
                             Operator Fleet 보기 →
@@ -886,31 +893,31 @@ function OperatorFleetTabNotice(props: {
   const secondary = details.secondary
 
   return html`
-    <div class="kp-scroll-pane" data-keeper-tab=${props.tab}>
+    <div className="kp-scroll-pane" data-keeper-tab=${props.tab}>
       <section
-        class="kp-card"
+        className="kp-card"
         data-testid="ma-keeper-operator-only-tab"
         data-tab=${props.tab}
         role="status"
       >
-        <div class="kp-card-head">
+        <div className="kp-card-head">
           <h3>${details.title}</h3>
-          <span class="kp-pill" data-tone="info">Operator Fleet</span>
+          <span className="kp-pill" data-tone="info">Operator Fleet</span>
         </div>
-        <p class="kp-roster-sub kp-wrap-text">${details.description}</p>
-        <div class="kp-lifecycle-bar">
-          <button type="button" class="btn-primary" onClick=${props.onBackToChat}>
+        <p className="kp-roster-sub kp-wrap-text">${details.description}</p>
+        <div className="kp-lifecycle-bar">
+          <button type="button" className="btn-primary" onClick=${props.onBackToChat}>
             Chat으로 돌아가기
           </button>
           ${props.onSwitchToOperatorFleet && html`
-            <button type="button" class="btn-ghost" onClick=${props.onSwitchToOperatorFleet}>
+            <button type="button" className="btn-ghost" onClick=${props.onSwitchToOperatorFleet}>
               Operator Fleet 보기 →
             </button>
           `}
           ${secondary !== null && html`
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               onClick=${() => props.onNavigate(secondary.path)}
             >
               ${secondary.label}
@@ -1048,7 +1055,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
   return html`
     <div
       ref=${modalRef}
-      class="kp-modal-backdrop"
+      className="kp-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="새 개인 Keeper 생성"
@@ -1057,24 +1064,24 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
         if (e.target === e.currentTarget) props.onClose()
       }}
     >
-      <form class="kp-modal" onSubmit=${(e: Event) => void handleSubmit(e)}>
-        <div class="kp-card-head">
+      <form className="kp-modal" onSubmit=${(e: Event) => void handleSubmit(e)}>
+        <div className="kp-card-head">
           <h3>+ Create Personal Keeper</h3>
-          <button type="button" class="btn-ghost" onClick=${props.onClose}>닫기</button>
+          <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
         </div>
 
-        <p class="kp-roster-sub kp-wrap-text">
+        <p className="kp-roster-sub kp-wrap-text">
           본인 계정 소유의 개인 Keeper를 생성합니다 (<code>POST /api/v1/auth/keepers</code>).
         </p>
 
-        ${error && html`<div class="ap-error" role="alert" data-testid="ma-create-keeper-error">${error}</div>`}
+        ${error && html`<div className="ap-error" role="alert" data-testid="ma-create-keeper-error">${error}</div>`}
 
-        <label class="kp-kv-box">
-          <span class="kp-kv-k">Keeper ID (필수 · 영문 소문자/숫자/._-)</span>
+        <label className="kp-kv-box">
+          <span className="kp-kv-k">Keeper ID (필수 · 영문 소문자/숫자/._-)</span>
           <input
             ref=${inputRef}
             type="text"
-            class="kp-input"
+            className="kp-input"
             aria-label="개인 Keeper 이름"
             placeholder="e.g. my-code-reviewer"
             disabled=${busy}
@@ -1086,10 +1093,10 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           />
         </label>
 
-        <label class="kp-kv-box">
-          <span class="kp-kv-k">초기 연결 런타임 (선택)</span>
+        <label className="kp-kv-box">
+          <span className="kp-kv-k">초기 연결 런타임 (선택)</span>
           <select
-            class="kp-input"
+            className="kp-input"
             aria-label="초기 연결 런타임"
             disabled=${busy || props.runtimes.length === 0}
             value=${runtimeId}
@@ -1105,11 +1112,11 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
         </label>
 
         ${props.runtimes.length === 0 && html`
-          <div class="kp-notice" data-tone="info" role="note">
+          <div className="kp-notice" data-tone="info" role="note">
             아직 연결된 개인 런타임이 없습니다. 생성 후 <strong>Runtime → Quotas</strong>에서 계정을 연결할 수 있습니다.
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               onClick=${() => {
                 props.onClose()
                 props.onNavigate(ROUTE.runtimeQuotas)
@@ -1120,13 +1127,13 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           </div>
         `}
 
-        <div class="kp-lifecycle-bar">
-          <button type="button" class="btn-ghost" disabled=${busy} onClick=${props.onClose}>
+        <div className="kp-lifecycle-bar">
+          <button type="button" className="btn-ghost" disabled=${busy} onClick=${props.onClose}>
             취소
           </button>
           <button
             type="submit"
-            class="btn-primary"
+            className="btn-primary"
             data-testid="ma-create-keeper-submit"
             disabled=${busy}
           >

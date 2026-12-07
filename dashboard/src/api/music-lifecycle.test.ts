@@ -1,6 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MusicOpenButton } from '../components/common/music-open'
 import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../core/auth'
@@ -60,8 +59,8 @@ it('shares one lane lifecycle subscription across views and drops it with the la
   const first = document.createElement('div')
   const second = document.createElement('div')
   await act(() => {
-    render(html`<${LaneFollower} />`, first)
-    render(html`<${LaneFollower} />`, second)
+    render(html`<${LaneFollower} />`, { container: first })
+    render(html`<${LaneFollower} />`, { container: second })
   })
   await settle()
   expect([listeners.frames.size, listeners.reconnect.size, listeners.resync.size]).toEqual([1, 1, 1])
@@ -84,14 +83,14 @@ it('shares one lane lifecycle subscription across views and drops it with the la
   await settle()
   expect(capabilityReads).toBe(mounted + 3)
 
-  await act(() => render(null, first))
+  await act(() => render(null, { container: first }))
   expect([listeners.frames.size, listeners.reconnect.size, listeners.resync.size]).toEqual([1, 1, 1])
-  await act(() => render(null, second))
+  await act(() => render(null, { container: second }))
   expect([listeners.frames.size, listeners.reconnect.size, listeners.resync.size]).toEqual([0, 0, 0])
 
-  await act(() => render(html`<${LaneFollower} />`, first))
+  await act(() => render(html`<${LaneFollower} />`, { container: first }))
   expect(listeners.frames.size).toBe(1)
-  await act(() => render(null, first))
+  await act(() => render(null, { container: first }))
   expect(listeners.frames.size).toBe(0)
 })
 
@@ -99,9 +98,9 @@ it('keeps the Music opener on the lane lifecycle', async () => {
   const host = document.createElement('div')
   await act(() => render(
     html`<${MusicOpenButton} name="song" epoch=${currentSessionEpoch()} bytes=${() => new Uint8Array()} />`,
-    host,
+    { container: host },
   ))
   expect(listeners.frames.size).toBe(1)
-  await act(() => render(null, host))
+  await act(() => render(null, { container: host }))
   expect(listeners.frames.size).toBe(0)
 })

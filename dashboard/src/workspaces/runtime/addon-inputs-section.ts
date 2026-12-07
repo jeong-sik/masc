@@ -4,8 +4,8 @@
  * text; this section only says what to change.
  */
 
-import { html } from 'htm/preact'
-import { useId, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useId, useState } from 'react'
 import type { Result } from '../../lib/result'
 import {
   candidateKey, candidateLabel, suggestedSourceId, type InputCandidate, type InputChange, type InputRow, type InputStanding,
@@ -54,13 +54,13 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
   const idListId = useId()
   if (rows === null) {
     return html`
-      <div class="dtable-absent" data-testid="addon-inputs-unread">
+      <div className="dtable-absent" data-testid="addon-inputs-unread">
         서버가 이 선언을 읽지 못해서 입력을 여기서 고칠 수 없어요. 「열기」로 글을 고쳐 주세요.
       </div>
     `
   }
   if (!rows.ok) {
-    return html`<div class="rack-reason" data-testid="addon-inputs-unread">입력을 읽지 못했어요: ${rows.error}</div>`
+    return html`<div className="rack-reason" data-testid="addon-inputs-unread">입력을 읽지 못했어요: ${rows.error}</div>`
   }
   const inFile = rows.value.filter((row) => row.standing !== 'worker_only')
   const taken = inFile.map((row) => row.input.sourceId)
@@ -83,17 +83,17 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
     })
   }
   return html`
-    <div class="rack-inputs" role="group" aria-label="입력" data-testid="addon-inputs">
-      <span class="rack-inputs-title">입력</span>
-      ${rows.value.length === 0 && html`<span class="rack-inputs-none">파일에 적힌 입력이 없어요.</span>`}
+    <div className="rack-inputs" role="group" aria-label="입력" data-testid="addon-inputs">
+      <span className="rack-inputs-title">입력</span>
+      ${rows.value.length === 0 && html`<span className="rack-inputs-none">파일에 적힌 입력이 없어요.</span>`}
       <ul>
         ${rows.value.map((row) => html`
           <li key=${`${row.standing}:${row.input.sourceId}`} data-standing=${row.standing} data-source-id=${row.input.sourceId}>
-            <span class="mono">${row.input.sourceId}</span>
+            <span className="mono">${row.input.sourceId}</span>
             <span>${reads(row.input)}</span>
-            ${STANDING_NOTE[row.standing] !== null && html`<span class="rack-inputs-note">${STANDING_NOTE[row.standing]}</span>`}
+            ${STANDING_NOTE[row.standing] !== null && html`<span className="rack-inputs-note">${STANDING_NOTE[row.standing]}</span>`}
             ${row.standing !== 'worker_only' && row.input.kind === 'lane_output' && html`
-              <button type="button" class="btn-ghost" data-testid="addon-input-remove" aria-label=${`${row.input.sourceId} 빼기`}
+              <button type="button" className="btn-ghost" data-testid="addon-input-remove" aria-label=${`${row.input.sourceId} 빼기`}
                 disabled=${locked !== null} title=${locked ?? undefined}
                 onClick=${() => change({ kind: 'remove_source', sourceId: row.input.sourceId, shown: row.entry })}>빼기</button>
             `}
@@ -101,9 +101,9 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
         `)}
       </ul>
       ${candidates.length === 0
-        ? html`<span class="rack-inputs-none" data-testid="addon-inputs-no-candidates">이 묶음에는 지금 돌고 있는 다른 모듈이 없어서 이을 출력이 없어요.</span>`
+        ? html`<span className="rack-inputs-none" data-testid="addon-inputs-no-candidates">이 묶음에는 지금 돌고 있는 다른 모듈이 없어서 이을 출력이 없어요.</span>`
         : html`
-          <span class="rack-inputs-join">
+          <span className="rack-inputs-join">
             <select aria-label="이을 출력" value=${chosen} disabled=${locked !== null}
               onChange=${(event: Event) => {
                 setChosen((event.currentTarget as HTMLSelectElement).value)
@@ -120,7 +120,7 @@ export function AddonInputsSection({ rows, candidates, locked, onChange }: Addon
             <datalist id=${idListId}>
               ${inFile.filter((row) => row.input.kind === 'lane_output').map((row) => html`<option key=${row.input.sourceId} value=${row.input.sourceId}></option>`)}
             </datalist>
-            <button type="button" class="btn-ghost" data-testid="addon-input-join" disabled=${locked !== null || !ready} title=${blocked}
+            <button type="button" className="btn-ghost" data-testid="addon-input-join" disabled=${locked !== null || !ready} title=${blocked}
               onClick=${() => {
                 if (candidate === null) return
                 change(held === null

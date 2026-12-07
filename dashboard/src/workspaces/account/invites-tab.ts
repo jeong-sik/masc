@@ -3,9 +3,8 @@
  * Wired to `GET/POST/DELETE /api/v1/auth/invites`.
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
@@ -25,7 +24,7 @@ function formatInviteStatus(status: InviteRecord['status']): string {
   }
 }
 
-export function InvitesTab(): VNode {
+export function InvitesTab(): ReactElement {
   const epoch = sessionEpoch.value
   const [invites, setInvites] = useState<readonly InviteRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -117,22 +116,22 @@ export function InvitesTab(): VNode {
     : issued?.link ?? ''
 
   return html`
-    <div class="ap-acct-stack" data-testid="account-invites-tab">
-      <section class="ap-card">
-        <header class="ap-card-head">
+    <div className="ap-acct-stack" data-testid="account-invites-tab">
+      <section className="ap-card">
+        <header className="ap-card-head">
           <div>
-            <h2 class="ap-card-title">Create Invitation</h2>
-            <p class="ap-card-sub">
+            <h2 className="ap-card-title">Create Invitation</h2>
+            <p className="ap-card-sub">
               One-time onboarding links for new Members or Admins. Token fragment is shown only once.
             </p>
           </div>
         </header>
 
-        <form class="ap-form-row" onSubmit=${(e: Event) => { void handleIssue(e) }}>
-          <label class="ap-field">
+        <form className="ap-form-row" onSubmit=${(e: Event) => { void handleIssue(e) }}>
+          <label className="ap-field">
             <span>Role</span>
             <select
-              class="ap-input"
+              className="ap-input"
               value=${role}
               onChange=${(e: Event) => setRole((e.currentTarget as HTMLSelectElement).value as InviteRole)}
             >
@@ -140,22 +139,22 @@ export function InvitesTab(): VNode {
               <option value="admin">Admin</option>
             </select>
           </label>
-          <button type="submit" class="btn-primary" disabled=${issuing}>
+          <button type="submit" className="btn-primary" disabled=${issuing}>
             ${issuing ? 'Creating…' : 'Create Invite Link'}
           </button>
         </form>
 
         ${issued && html`
-          <div class="ap-secret-box" role="status" data-testid="issued-invite-link">
-            <div class="ap-secret-head">
+          <div className="ap-secret-box" role="status" data-testid="issued-invite-link">
+            <div className="ap-secret-head">
               <strong>One-time invite link (${issued.role})</strong>
-              <button type="button" class="btn-ghost" onClick=${() => setIssued(null)}>Dismiss</button>
+              <button type="button" className="btn-ghost" onClick=${() => setIssued(null)}>Dismiss</button>
             </div>
-            <div class="ap-secret-value">
-              <code class="mono">${fullInviteUrl}</code>
+            <div className="ap-secret-value">
+              <code className="mono">${fullInviteUrl}</code>
               <button
                 type="button"
-                class="btn-primary"
+                className="btn-primary"
                 onClick=${() => {
                   void copyToClipboard(fullInviteUrl).then((copied) => {
                     if (copied) {
@@ -173,37 +172,37 @@ export function InvitesTab(): VNode {
         `}
       </section>
 
-      <section class="ap-card">
-        <header class="ap-card-head">
-          <h2 class="ap-card-title">Invitations (${invites.length})</h2>
-          <button type="button" class="btn-ghost" onClick=${() => { void reload() }}>Refresh</button>
+      <section className="ap-card">
+        <header className="ap-card-head">
+          <h2 className="ap-card-title">Invitations (${invites.length})</h2>
+          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>Refresh</button>
         </header>
 
-        ${error && html`<div class="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
+        ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
         ${loading
-          ? html`<p class="ap-muted">초대 목록을 불러오는 중…</p>`
+          ? html`<p className="ap-muted">초대 목록을 불러오는 중…</p>`
           : invites.length === 0
-            ? (error || !loadedOnce ? null : html`<p class="ap-muted">발급된 초대가 없습니다.</p>`)
+            ? (error || !loadedOnce ? null : html`<p className="ap-muted">발급된 초대가 없습니다.</p>`)
             : html`
-                <ul class="ap-acct-list">
+                <ul className="ap-acct-list">
                   ${invites.map((inv) => {
                     const canRevoke =
                       inv.status.kind === 'open'
                       || inv.status.kind === 'expired'
                       || inv.status.kind === 'revocation_pending'
                     return html`
-                      <li key=${inv.id} class="ap-acct-row" data-invite-id=${inv.id}>
+                      <li key=${inv.id} className="ap-acct-row" data-invite-id=${inv.id}>
                         <div>
-                          <div class="ap-acct-row-top">
-                            <code class="mono">${inv.id}</code>
-                            <span class=${`ap-badge ap-badge--${inv.role === 'admin' ? 'brass' : 'muted'}`}>
+                          <div className="ap-acct-row-top">
+                            <code className="mono">${inv.id}</code>
+                            <span className=${`ap-badge ap-badge--${inv.role === 'admin' ? 'brass' : 'muted'}`}>
                               ${inv.role}
                             </span>
-                            <span class=${`ap-badge ap-badge--${inv.status.kind === 'open' ? 'ok' : inv.status.kind === 'revocation_pending' ? 'warn' : 'muted'}`}>
+                            <span className=${`ap-badge ap-badge--${inv.status.kind === 'open' ? 'ok' : inv.status.kind === 'revocation_pending' ? 'warn' : 'muted'}`}>
                               ${formatInviteStatus(inv.status)}
                             </span>
                           </div>
-                          <div class="ap-muted mono">
+                          <div className="ap-muted mono">
                             issuer: ${inv.issuer.kind === 'local_operator' ? 'local_operator' : inv.issuer.userId} ·
                             expires ${new Date(inv.expiresAtMs).toISOString().slice(0, 16).replace('T', ' ')}
                           </div>
@@ -211,7 +210,7 @@ export function InvitesTab(): VNode {
                         ${canRevoke && html`
                           <button
                             type="button"
-                            class="btn-ghost"
+                            className="btn-ghost"
                             disabled=${revokingId === inv.id}
                             onClick=${() => { void handleRevoke(inv.id) }}
                           >

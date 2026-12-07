@@ -10,7 +10,7 @@
  *   while preserving `?win=24h|7d|30d` in `window.location.search`.
  */
 
-import { signal, type ReadonlySignal } from '@preact/signals'
+import { signal, type ReadonlySignal } from '@preact/signals-react'
 import {
   canAccessAdmin,
   canAccessMemberWorkspace,

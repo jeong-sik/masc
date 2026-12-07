@@ -8,7 +8,7 @@
  * the backlog first and in the archive second.
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet } from '../../core/transport'
@@ -101,17 +101,17 @@ export function TaskInspectionNotice(props: {
   readonly onRetry: () => void
 }) {
   const { taskId, observation } = props
-  const id = html`<span class="mono">${taskId}</span>`
+  const id = html`<span className="mono">${taskId}</span>`
   const unread = (reason: string | undefined) => html`
-    <div class="wk-notice wk-notice--err" role="alert" data-testid="task-inspection-failed">
+    <div className="wk-notice wk-notice--err" role="alert" data-testid="task-inspection-failed">
       태스크(${id})가 어디에 있는지 확인하지 못했습니다${reason ? ` · ${reason}` : ''}
-      <button type="button" class="btn-ghost wk-btn-compact" onClick=${props.onRetry}>다시 확인</button>
+      <button type="button" className="btn-ghost wk-btn-compact" onClick=${props.onRetry}>다시 확인</button>
     </div>
   `
   switch (observation.kind) {
     case 'loading':
       return html`
-        <div class="wk-notice wk-notice--info" role="status" data-testid="task-inspection-loading">
+        <div className="wk-notice wk-notice--info" role="status" data-testid="task-inspection-loading">
           목록에 없는 태스크(${id})를 보관함까지 찾는 중…
         </div>
       `
@@ -128,14 +128,14 @@ export function TaskInspectionNotice(props: {
           return null
         case 'deletion_recorded':
           return html`
-            <div class="wk-notice wk-notice--warn" role="status" data-testid="task-deletion-recorded">
+            <div className="wk-notice wk-notice--warn" role="status" data-testid="task-deletion-recorded">
               이 링크가 가리키는 태스크(${id})는 삭제되었습니다.
               삭제 요청 ${formatRelativeTime(found.requestedAt)} · 뒤처리 ${found.cleanup === 'verified' ? '끝남' : '남음'}
             </div>
           `
         case 'not_observed':
           return html`
-            <div class="wk-notice wk-notice--warn" role="status" data-testid="task-not-observed">
+            <div className="wk-notice wk-notice--warn" role="status" data-testid="task-not-observed">
               이 링크가 가리키는 태스크(${id})는 현재 목록과 보관함 어디에도 없습니다.
             </div>
           `

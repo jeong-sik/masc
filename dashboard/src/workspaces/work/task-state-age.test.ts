@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render } from '@testing-library/preact'
-import { h } from 'preact'
+import { act, cleanup, render } from '@testing-library/react'
+import { h } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { orderByLongestInState, orderTasksForChip, TaskRejectionBadge, TaskStateAge, taskStateAgeText, taskStateSinceMs } from './task-state-age'
 import { computeTaskFilterCounts, decodeTaskItem, decodeUnansweredRejection, filterTasksByChip } from './types'

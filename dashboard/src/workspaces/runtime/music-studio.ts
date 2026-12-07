@@ -1,7 +1,7 @@
 import '../../components/common/rich-code-preview.css'
 import './music-studio.css'
-import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { ROUTE, entityPath, musicStudioLink } from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
@@ -216,7 +216,7 @@ export function MusicStudio({ installationId }: { installationId: string }) {
   }, [available, placed, project, epoch, revision, instance, incarnation])
   // The companion's studio.css sizes the host through `.wk-music > div:last-child`,
   // so the wrapper keeps that class name wherever the studio is mounted.
-  return html`<div class="wk-music rt-music-studio">
+  return html`<div className="wk-music rt-music-studio">
     ${available === 'loading' && html`<p role="status">Music 설치 확인 중…</p>`}
     ${(available === 'absent' || available === 'inactive' || available === 'unavailable') &&
     html`<p>
@@ -226,11 +226,11 @@ export function MusicStudio({ installationId }: { installationId: string }) {
           ? `Music Studio 동반 프로그램(${latestCapability?.state === 'inactive' ? latestCapability.revision.slice(0, 12) : '설치됨'})은 준비되었으나 일치하는 Music Studio Lane이 실행 중이지 않습니다. Runtime → Add-ons에서 연결 상태와 리비전을 확인하세요.`
         : 'Music 애드온을 확인할 수 없습니다.'}
       ${available === 'inactive' && html`
-        <button type="button" class="btn-ghost btn-compact" onClick=${() => navigate(entityPath(ROUTE.runtimeAddons, installationId))}>
+        <button type="button" className="btn-ghost btn-compact" onClick=${() => navigate(entityPath(ROUTE.runtimeAddons, installationId))}>
           Add-on 설치 보기
         </button>
       `}
-      <button type="button" class="btn-ghost btn-compact" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
+      <button type="button" className="btn-ghost btn-compact" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
         다시 확인
       </button>
     </p>`}
@@ -239,11 +239,11 @@ export function MusicStudio({ installationId }: { installationId: string }) {
       <p role=${placement.kind === 'checking' ? 'status' : 'alert'}>
         ${placementMessage(placement)}
         ${placement.kind === 'elsewhere' && html`
-          <button type="button" class="btn-ghost btn-compact" onClick=${() => navigate(musicStudioLink(placement.address, project))}>
+          <button type="button" className="btn-ghost btn-compact" onClick=${() => navigate(musicStudioLink(placement.address, project))}>
             그 설치의 Music Studio 열기
           </button>
         `}
-        <button type="button" class="btn-ghost btn-compact" onClick=${() => void readLaneAddons('manual')}>
+        <button type="button" className="btn-ghost btn-compact" onClick=${() => void readLaneAddons('manual')}>
           다시 확인
         </button>
       </p>
@@ -251,7 +251,7 @@ export function MusicStudio({ installationId }: { installationId: string }) {
     ${error &&
     html`<p role="alert">
       ${error}
-      <button type="button" class="btn-ghost btn-compact" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
+      <button type="button" className="btn-ghost btn-compact" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
         설치 다시 확인
       </button>
     </p>`}

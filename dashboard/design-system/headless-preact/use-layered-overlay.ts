@@ -8,7 +8,7 @@
  * IDE toolbar without managing subscription lifecycle themselves.
  */
 
-import { useCallback, useEffect, useState } from 'preact/hooks'
+import { useCallback, useEffect, useState } from 'react'
 import type { LayeredOverlayController } from '../headless-core/layered-overlay'
 
 export interface UseLayeredOverlay {

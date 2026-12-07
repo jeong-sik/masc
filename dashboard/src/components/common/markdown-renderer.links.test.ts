@@ -2,9 +2,8 @@
 // jsdom: DOMPurify fails its smoke test under happy-dom and the renderer then
 // escapes the whole body, so no link would reach the DOM.
 
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -28,7 +27,7 @@ describe('MarkdownContent linkRewrites', () => {
     // wait for the scope to end, so the href read there is the painted one.
     let paintedHref: string | null | undefined
     act(() => {
-      render(html`<${MarkdownContent} text=${text} document linkRewrites=${rewrites()} />`, container)
+      render(html`<${MarkdownContent} text=${text} document linkRewrites=${rewrites()} />`, { container })
       paintedHref = link()?.getAttribute('href')
       expect(enhanceRichCode).not.toHaveBeenCalled()
     })
@@ -38,18 +37,18 @@ describe('MarkdownContent linkRewrites', () => {
     expect(enhanceRichCode).toHaveBeenCalledTimes(1)
 
     act(() => {
-      render(html`<${MarkdownContent} text=${text} document linkRewrites=${rewrites()} />`, container)
+      render(html`<${MarkdownContent} text=${text} document linkRewrites=${rewrites()} />`, { container })
     })
     expect(enhanceRichCode).toHaveBeenCalledTimes(1)
     expect(link()?.getAttribute('href')).toBe('#/knowledge/wiki/page-b')
 
     act(() => {
-      render(html`<${MarkdownContent} text=${text} document />`, container)
+      render(html`<${MarkdownContent} text=${text} document />`, { container })
     })
     expect(link()?.getAttribute('href')).toBe('page-b.md')
     expect(link()?.getAttribute('target')).toBe('_blank')
     expect(link()?.hasAttribute('title')).toBe(false)
-    render(null, container)
+    render(null, { container })
   })
 })
 
@@ -68,7 +67,7 @@ it('hydrates standalone external links through the member session and restores t
   authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-preview' })
   const text = `[Guide](${source}#login)\n\nSome [inline context](https://example.org/inline).`
   try {
-    act(() => { render(html`<${MarkdownContent} text=${text} document />`, container) })
+    act(() => { render(html`<${MarkdownContent} text=${text} document />`, { container }) })
     const card = () => container.querySelector('a.masc-link-preview')
     await vi.waitFor(() => expect(card()).not.toBeNull())
     expect(card()?.getAttribute('href')).toBe(`${source}#login`)
@@ -83,7 +82,7 @@ it('hydrates standalone external links through the member session and restores t
     expect(container.querySelector('a')?.textContent).toBe('Guide')
     expect(fetchMock).toHaveBeenCalledTimes(1)
   } finally {
-    act(() => { render(null, container) })
+    act(() => { render(null, { container }) })
     resetAuthStateForTests()
     vi.unstubAllGlobals()
   }

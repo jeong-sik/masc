@@ -2,8 +2,8 @@
 // and the rows with their stance. Discord binds a channel or a whole server and
 // each row has a stance; every other connector binds one channel id.
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { parseGateConnectorNamesResponse, type GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
 import type { GateConnectorBinding, GateConnectorRow, GateConnectorTarget } from '../../api/schemas/gate-connectors'
 import { authSession, canAccessAdmin, isEpochCurrent } from '../../core/auth'
@@ -200,16 +200,16 @@ function ConnectorTargetPicker({ connectorId, targetKind, targetId, epoch, label
         ${mappings.map((target) => html`<option key=${target.id} value=${target.id}>${target.name} (${target.id})</option>`)}
       </select>
     `}
-    ${choices.kind === 'loading' && html`<span role="status" class="ap-muted">${label} 목록을 읽는 중입니다.</span>`}
+    ${choices.kind === 'loading' && html`<span role="status" className="ap-muted">${label} 목록을 읽는 중입니다.</span>`}
     ${choices.kind === 'ready' && choices.page.next !== null && html`
-      <button type="button" class="btn-ghost" onClick=${() => void read(choices.page)}>${label} 더 불러오기</button>
+      <button type="button" className="btn-ghost" onClick=${() => void read(choices.page)}>${label} 더 불러오기</button>
     `}
     ${choices.kind === 'ready' && mappings.length === 0 && html`
-      <span class="ap-muted">기록된 ${label} 이름이 없습니다. ID를 직접 입력하세요.</span>
+      <span className="ap-muted">기록된 ${label} 이름이 없습니다. ID를 직접 입력하세요.</span>
     `}
     ${choices.kind === 'failed' && html`
-      <span role="alert" class="ap-error">${label} 목록을 읽지 못했습니다. ${choices.error}</span>
-      <button type="button" class="btn-ghost" onClick=${() => void read(choices.page)}>${label} 다시 불러오기</button>
+      <span role="alert" className="ap-error">${label} 목록을 읽지 못했습니다. ${choices.error}</span>
+      <button type="button" className="btn-ghost" onClick=${() => void read(choices.page)}>${label} 다시 불러오기</button>
     `}
   `
 }
@@ -237,7 +237,7 @@ export function ConnectorBindForm(
     />
   `
   return html`
-    <form class="wka-card" onSubmit=${onSubmit} data-testid="connector-bind-form" style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+    <form className="wka-card" onSubmit=${onSubmit} data-testid="connector-bind-form" style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap', alignItems: 'flex-end' }}>
       <strong style=${{ fontSize: 'var(--fs-12)' }}>${form.connectorId} 바인딩:</strong>
       ${form.withTargets && html`
         <select
@@ -284,10 +284,10 @@ export function ConnectorBindForm(
           ${(Object.keys(UNMENTIONED_TEXT) as Unmentioned[]).map((value) => html`<option key=${value} value=${value}>${UNMENTIONED_TEXT[value].choice}</option>`)}
         </select>
       `}
-      <button type="submit" class="btn-primary" disabled=${submitting || !canSubmitBind(form)}>
+      <button type="submit" className="btn-primary" disabled=${submitting || !canSubmitBind(form)}>
         ${submitting ? '바인딩 중…' : '바인딩'}
       </button>
-      <button type="button" class="btn-ghost" onClick=${onCancel}>취소</button>
+      <button type="button" className="btn-ghost" onClick=${onCancel}>취소</button>
     </form>
   `
 }
@@ -302,7 +302,7 @@ export function ConnectorBindingRows(
   },
 ) {
   if (row.bindings.kind === 'unreadable') {
-    return html`<span class="ap-error" role="alert" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 저장소를 읽지 못함: ${row.bindings.error}</span>`
+    return html`<span className="ap-error" role="alert" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 저장소를 읽지 못함: ${row.bindings.error}</span>`
   }
   const rows: readonly { readonly key: string; readonly label: string; readonly keeper: string; readonly stance: string | null; readonly source: GateConnectorBinding | GateConnectorTarget }[] =
     row.targets !== null
@@ -320,13 +320,13 @@ export function ConnectorBindingRows(
           stance: null,
           source: b,
         }))
-  if (rows.length === 0) return html`<span class="dtable-absent" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 없음</span>`
+  if (rows.length === 0) return html`<span className="dtable-absent" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 없음</span>`
   return html`${rows.map((r) => html`
     <div key=${r.key} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', fontSize: 'var(--fs-12)' }}>
       <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span class="mono">${r.label} → ${r.keeper}</span>
+        <span className="mono">${r.label} → ${r.keeper}</span>
         ${canUnbind && html`
-          <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => onUnbind(r.label, unbindRequestBody(r.source))}>
+          <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => onUnbind(r.label, unbindRequestBody(r.source))}>
             Unbind
           </button>
         `}

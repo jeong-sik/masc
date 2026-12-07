@@ -1,4 +1,4 @@
-import { signal } from '@preact/signals'
+import { signal } from '@preact/signals-react'
 
 // Invalidates file read/write bases after an external write receipt or an
 // unanswered write. A generation change alone does not prove a file commit.

@@ -1,5 +1,5 @@
-import { signal, type Signal } from '@preact/signals'
-import { useEffect, useMemo } from 'preact/hooks'
+import { signal, type Signal } from '@preact/signals-react'
+import { useEffect, useMemo } from 'react'
 import { revokeComposerPreviews, type ComposerAttachmentItem } from '../../components/attachments/attachment-composer'
 import type { AuthSession } from '../../core/auth'
 import { canAccessKeeperChat, keeperOwnershipKey } from './keeper-access'

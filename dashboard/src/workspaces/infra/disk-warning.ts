@@ -3,8 +3,8 @@
  * while the disk needs a hand (RFC runtime-and-infra-screens D5, rule 1).
  */
 
-import { html } from 'htm/preact'
-import { useMemo } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useMemo } from 'react'
 import type { SentCode } from '../../lib/wire-decode'
 import {
   classifyDiskPressure,
@@ -91,21 +91,21 @@ export function DiskWarningLine(props: { readonly hostStorage: Record<string, un
     .filter((part): part is string => part !== undefined)
     .join('\n')
   return html`
-    <div class="sbx-disk-warning" role="alert" data-tone=${tone} data-testid="sandbox-disk-warning" title=${title || undefined}>
-      <span class="hst-badge" data-tone=${tone}>디스크 ${pressureBadgeLabel(level, true)}</span>
+    <div className="sbx-disk-warning" role="alert" data-tone=${tone} data-testid="sandbox-disk-warning" title=${title || undefined}>
+      <span className="hst-badge" data-tone=${tone}>디스크 ${pressureBadgeLabel(level, true)}</span>
       ${filled !== null && html`
         <div
-          class="hst-bar-track sbx-disk-warning-bar"
+          className="hst-bar-track sbx-disk-warning-bar"
           role="progressbar"
           aria-label="호스트 디스크 사용률"
           aria-valuemin=${0}
           aria-valuemax=${PERCENT_MAX}
           aria-valuenow=${Math.round(filled)}
         >
-          <div class="hst-bar-fill" data-tone=${tone} style=${{ width: `${filled}%` }} />
+          <div className="hst-bar-fill" data-tone=${tone} style=${{ width: `${filled}%` }} />
         </div>
       `}
-      ${words.length > 0 && html`<span class="tnum">${words.join(' · ')}</span>`}
+      ${words.length > 0 && html`<span className="tnum">${words.join(' · ')}</span>`}
     </div>
   `
 }

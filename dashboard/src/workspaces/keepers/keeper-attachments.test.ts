@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runFinished, runStarted } from '../../test-support/keeper-run-frames'
 import type { AttachmentRef } from '../../api/attachments'

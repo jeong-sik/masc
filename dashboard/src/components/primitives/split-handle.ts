@@ -10,9 +10,9 @@
  *   `Enter` / double-click to reset to default.
  */
 
-import { html } from 'htm/preact'
-import type { Signal } from '@preact/signals'
-import { useCallback, useEffect, useRef } from 'preact/hooks'
+import { html } from '../../lib/html'
+import type { Signal } from '@preact/signals-react'
+import { useCallback, useEffect, useRef } from 'react'
 import { tCommon } from '../../lib/copy'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
 
@@ -274,13 +274,13 @@ export function SplitHandle(props: SplitHandleProps) {
       data-orientation=${orientation}
       data-split-id=${id}
       data-testid=${testId ?? `split-handle-${id}`}
-      class=${`split-handle ${className ?? ''}`.trim()}
+      className=${`split-handle ${className ?? ''}`.trim()}
       title=${`${label} (${tCommon('splitHandleHint')})`}
       onPointerDown=${handlePointerDown}
       onKeyDown=${handleKeyDown}
-      onDblClick=${handleDoubleClick}
+      onDoubleClick=${handleDoubleClick}
     >
-      <span class="split-handle-grip" aria-hidden="true" />
+      <span className="split-handle-grip" aria-hidden="true" />
     </div>
   `
 }

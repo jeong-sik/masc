@@ -1,4 +1,4 @@
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import type { ProviderInputPart } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { parseUniqueJson } from '../../lib/json-unique'
@@ -256,7 +256,7 @@ function MemoryTime({ label, date }: { readonly label: string; readonly date: st
   return html`
     <div>
       <dt>${label}</dt>
-      <dd><time datetime=${date} title=${date}>${MEMORY_TIME.format(new Date(date))}</time></dd>
+      <dd><time dateTime=${date} title=${date}>${MEMORY_TIME.format(new Date(date))}</time></dd>
     </div>
   `
 }
@@ -265,7 +265,7 @@ function MemoryDates({ firstSeen, lastSeen }: Pick<CurrentMemory, 'firstSeen' | 
   if (firstSeen === null && lastSeen === null) return null
   const showLast = lastSeen !== null && lastSeen !== firstSeen
   return html`
-    <dl class="kpt-input-memory-dates">
+    <dl className="kpt-input-memory-dates">
       ${firstSeen !== null && html`<${MemoryTime} label="처음 기록" date=${firstSeen} />`}
       ${showLast && html`<${MemoryTime} label="마지막 확인" date=${lastSeen} />`}
     </dl>
@@ -279,9 +279,9 @@ function MemorySearchMatch({ match, formation }: { readonly match: MemoryMatch; 
         ? { ...formation, memoryId: match.id, factVersion: match.version }
         : null
       return html`
-        <p class="kpt-input-excerpt">${match.text}</p>
+        <p className="kpt-input-excerpt">${match.text}</p>
         <${MemoryDates} firstSeen=${match.firstSeen} lastSeen=${match.lastSeen} />
-        <details class="kpt-input-memory-reference">
+        <details className="kpt-input-memory-reference">
           <summary>기억 참조</summary>
           <dl>
             <dt>기억 ID</dt>
@@ -298,23 +298,23 @@ function MemorySearchMatch({ match, formation }: { readonly match: MemoryMatch; 
     }
     case 'source':
       return html`
-        <span class="kpt-input-memory-label">원자료가 연결된 기억</span>
-        <p class="kpt-input-excerpt">${match.text}</p>
+        <span className="kpt-input-memory-label">원자료가 연결된 기억</span>
+        <p className="kpt-input-excerpt">${match.text}</p>
         <code aria-label="원자료 해시">${match.sha256}</code>
       `
     case 'archived':
       return html`
-        <span class="kpt-input-memory-label">${match.label}</span>
-        <p class="kpt-input-excerpt">${match.text}</p>
+        <span className="kpt-input-memory-label">${match.label}</span>
+        <p className="kpt-input-excerpt">${match.text}</p>
         <code aria-label="기억 ID">${match.id}</code>
       `
     case 'history':
       return html`
-        <span class="kpt-input-memory-label">대화 기록</span>
-        <p class="kpt-input-excerpt">${match.text}</p>
+        <span className="kpt-input-memory-label">대화 기록</span>
+        <p className="kpt-input-excerpt">${match.text}</p>
       `
     case 'unknown':
-      return html`<pre class="mono kpt-pre">${match.text}</pre>`
+      return html`<pre className="mono kpt-pre">${match.text}</pre>`
   }
 }
 
@@ -339,10 +339,10 @@ function CapturedSearchDetails({ search }: { readonly search: SearchEvidence }) 
     ['중복 제외', selection.duplicatesRemoved],
   ] as const
   return html`
-    <dl class="kpt-input-memory-dates">
+    <dl className="kpt-input-memory-dates">
       <div>
         <dt>검색어</dt>
-        <dd class="kpt-input-excerpt">${search.query || '검색어 없이 조회'}</dd>
+        <dd className="kpt-input-excerpt">${search.query || '검색어 없이 조회'}</dd>
       </div>
       <div>
         <dt>검색 범위</dt>
@@ -360,27 +360,27 @@ function CapturedSearchDetails({ search }: { readonly search: SearchEvidence }) 
       `}
     </dl>
     ${selection !== null && (selection.pageOffset > 0 || afterPage > 0) && html`
-      <div class="kpt-search-page">
-        <div class="kpt-search-page-track" aria-hidden="true"
+      <div className="kpt-search-page">
+        <div className="kpt-search-page-track" aria-hidden="true"
           style=${{ gridTemplateColumns: `${selection.pageOffset}fr ${search.matchCount}fr ${afterPage}fr` }}>
           <span></span><span></span><span></span>
         </div>
-        <p class="kpt-search-page-labels">
+        <p className="kpt-search-page-labels">
           <span>앞 ${selection.pageOffset}건</span>
           <span>뒤 ${afterPage}건</span>
         </p>
       </div>
     `}
     ${exclusions.some(([, count]) => count > 0) && html`
-      <dl class="kpt-input-memory-dates kpt-search-exclusions" aria-label="이번 검색의 보류와 제외">
+      <dl className="kpt-input-memory-dates kpt-search-exclusions" aria-label="이번 검색의 보류와 제외">
         ${exclusions.map(([label, count]) => count > 0 && html`
           <div key=${label}><dt>${label}</dt><dd>${count}건</dd></div>
         `)}
       </dl>
     `}
-    ${selection === null && search.truncated && html`<p class="kpt-formation-note">다음 페이지에 검색 결과가 더 있습니다.</p>`}
+    ${selection === null && search.truncated && html`<p className="kpt-formation-note">다음 페이지에 검색 결과가 더 있습니다.</p>`}
     ${!selection?.sourceUnverified && search.sourceIncomplete && html`
-      <p class="kpt-formation-note">일부 원자료를 확인할 수 없어 관련 결과를 반환하지 못했습니다.</p>
+      <p className="kpt-formation-note">일부 원자료를 확인할 수 없어 관련 결과를 반환하지 못했습니다.</p>
     `}
   `
 }
@@ -392,28 +392,28 @@ function ReadablePartBlock({ block, capturedReply, index }: {
 }) {
   switch (block.kind) {
     case 'text':
-      return html`<p class="kpt-input-excerpt">${block.text}</p>`
+      return html`<p className="kpt-input-excerpt">${block.text}</p>`
     case 'json':
-      return html`<pre class="mono kpt-pre">${block.text}</pre>`
+      return html`<pre className="mono kpt-pre">${block.text}</pre>`
     case 'world':
       return capturedReply !== undefined ? html`<${KeeperReplyWorldMemory}
         key=${JSON.stringify([capturedReply.keeper, capturedReply.turnRef, capturedReply.replyId, index, block.fact])}
         keeper=${capturedReply.keeper} turnRef=${capturedReply.turnRef} replyId=${capturedReply.replyId} index=${index} expected=${block.fact}
-      />` : html`<pre class="mono kpt-pre">${block.text}</pre>`
+      />` : html`<pre className="mono kpt-pre">${block.text}</pre>`
     case 'memory': {
       const formation = capturedReply && block.retrievalId !== null
         ? { ...capturedReply, index, retrievalId: block.retrievalId }
         : null
       return html`
-        <div class="kpt-input-memory">
-          <span class="kpt-input-memory-label">기억 검색 결과</span>
+        <div className="kpt-input-memory">
+          <span className="kpt-input-memory-label">기억 검색 결과</span>
           ${block.search !== null && html`<${CapturedSearchDetails} search=${block.search} />`}
-          ${block.matches.length > 0 && html`<ol class="kpt-input-memory-matches" role="list" aria-label="기억 검색 반환 순서">
+          ${block.matches.length > 0 && html`<ol className="kpt-input-memory-matches" role="list" aria-label="기억 검색 반환 순서">
             ${block.matches.map((match, index) => {
               const reason = block.search?.selection?.reasons[index]
               return html`
                 <li key=${index}>
-                  ${reason && html`<div class="kpt-input-memory-label">${SEARCH_MATCH_REASONS[reason]}</div>`}
+                  ${reason && html`<div className="kpt-input-memory-label">${SEARCH_MATCH_REASONS[reason]}</div>`}
                   <${MemorySearchMatch}
                     match=${match}
                     formation=${formation && hasSingleVersionInCapture(match, block) ? formation : null}
@@ -436,16 +436,16 @@ export function KeeperInputPartContent({ part, text, capturedReply, memorySearch
 }) {
   const replyToolResult = part.kind === 'message' && part.role === 'tool' ? capturedReply : undefined
   const blocks = readMessage(part, text, replyToolResult ? memorySearchToolUseId : null)
-  if (blocks.length === 0) return html`<pre class="mono kpt-pre">${text}</pre>`
+  if (blocks.length === 0) return html`<pre className="mono kpt-pre">${text}</pre>`
 
   return html`
-    <div class="kpt-input-readable">
+    <div className="kpt-input-readable">
       ${blocks.map((block, index) => html`<${ReadablePartBlock}
         key=${index} block=${block} capturedReply=${replyToolResult} index=${part.index}
       />`)}
-      <details class="kpt-input-original">
+      <details className="kpt-input-original">
         <summary>캡처 원문</summary>
-        <pre class="mono kpt-pre">${text}</pre>
+        <pre className="mono kpt-pre">${text}</pre>
       </details>
     </div>
   `

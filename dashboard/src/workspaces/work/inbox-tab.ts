@@ -9,10 +9,10 @@
  * - EVERY Approve / Deny / Answer / Confirm mutation strictly wrapped in `TargetLockedAction`.
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { WORK_PLANNING_PATH } from '../../config/constants'
 import {
   activeWorkspaceId,
@@ -491,7 +491,7 @@ function renderSourceAlert(label: string, observation: Observed<unknown>, proble
   const reason = observation.kind === 'failed' ? observation.error.message
     : observation.kind === 'absent' || observation.kind === 'unreported' ? observation.reason : problem
   if (reason || observation.kind !== 'value') {
-    return html`<div class=${inset ? 'wk-notice wk-notice--err wk-inset' : 'wk-notice wk-notice--err'} role="alert">${label} 조회 불가${reason ? ` · ${reason}` : ''}</div>`
+    return html`<div className=${inset ? 'wk-notice wk-notice--err wk-inset' : 'wk-notice wk-notice--err'} role="alert">${label} 조회 불가${reason ? ` · ${reason}` : ''}</div>`
   }
   return null
 }
@@ -514,9 +514,9 @@ function renderSourceSyncPill(sources: readonly { label: string; observation: Ob
   const text = parts.join(' · ')
   const tone = staleLabels.length > 0 ? 'warn' : 'info'
   return html`
-    <span class=${`wk-status-pill wk-status-pill--${tone}`} role="status" title=${text}>
+    <span className=${`wk-status-pill wk-status-pill--${tone}`} role="status" title=${text}>
       ${loadingLabels.length > 0 && html`<${InlineSpinner} />`}
-      <span class="wk-status-pill-text">${text}</span>
+      <span className="wk-status-pill-text">${text}</span>
     </span>
   `
 }
@@ -1175,7 +1175,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       id: 'decision',
       header: '판정',
       cell: (r) => html`
-        <span class=${`wk-badge ${r.decision === 'approve' ? 'wk-badge--ok' : 'wk-badge--err'}`}>
+        <span className=${`wk-badge ${r.decision === 'approve' ? 'wk-badge--ok' : 'wk-badge--err'}`}>
           ${gateDecisionLabel(r.decision)}
         </span>
       `,
@@ -1186,7 +1186,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       cell: (r) => {
         const badge = decisionSourceBadge(r.decisionSource)
         return badge
-          ? html`<span class=${`wk-badge ${badge.tone}`}>${badge.label}</span>`
+          ? html`<span className=${`wk-badge ${badge.tone}`}>${badge.label}</span>`
           : '판단 주체 미확인'
       },
     },
@@ -1214,24 +1214,24 @@ export function InboxTab(props: WorkspaceViewProps) {
     { id: 'audit', label: '24h Decisions', count: audit.length, ready: current.audit && !gate?.auditPartial },
   ]
   const decisionPill = busy
-    ? html`<span class="wk-status-pill wk-status-pill--info" role="status" title="결정 응답을 기다리는 중…"><${InlineSpinner} /><span class="wk-status-pill-text">결정 응답을 기다리는 중…</span></span>`
+    ? html`<span className="wk-status-pill wk-status-pill--info" role="status" title="결정 응답을 기다리는 중…"><${InlineSpinner} /><span className="wk-status-pill-text">결정 응답을 기다리는 중…</span></span>`
     : feedback?.kind === 'ok'
-      ? html`<span class="wk-status-pill wk-status-pill--ok" role="status" title=${feedback.message}><span class="wk-status-pill-text">${feedback.message}</span></span>`
+      ? html`<span className="wk-status-pill wk-status-pill--ok" role="status" title=${feedback.message}><span className="wk-status-pill-text">${feedback.message}</span></span>`
       : null
   const decisionErrorNotice = !busy && feedback?.kind === 'err'
-    ? html`<div class="wk-notice wk-notice--err" role="alert">${feedback.message}</div>`
+    ? html`<div className="wk-notice wk-notice--err" role="alert">${feedback.message}</div>`
     : null
 
   const chipsBar = html`
-    <div class="wk-toolbar">
-      <div class="wk-chips" role="group" aria-label="인박스 필터">
+    <div className="wk-toolbar">
+      <div className="wk-chips" role="group" aria-label="인박스 필터">
         ${chips.map((chip) => html`
-          <button key=${chip.id} type="button" class="wk-chip" aria-pressed=${filter === chip.id} onClick=${() => { leaveLinkedAsk(); setFilter(chip.id) }}>
-            ${chip.label} <span class="wk-chip-count">${chip.ready ? chip.count : '—'}</span>
+          <button key=${chip.id} type="button" className="wk-chip" aria-pressed=${filter === chip.id} onClick=${() => { leaveLinkedAsk(); setFilter(chip.id) }}>
+            ${chip.label} <span className="wk-chip-count">${chip.ready ? chip.count : '—'}</span>
           </button>
         `)}
       </div>
-      <div class="wk-toolbar-end">
+      <div className="wk-toolbar-end">
         ${decisionPill}
         <${RefreshButton} onRefresh=${refreshVisibleSources} />
       </div>
@@ -1239,9 +1239,9 @@ export function InboxTab(props: WorkspaceViewProps) {
   `
 
   const accessNotice = !canReadMember
-    ? html`<div class="wk-notice wk-notice--info" data-testid="inbox-member-locked" role="status">워크스페이스 구성원(Admin/Worker)만 HITL Inbox를 조회할 수 있습니다.</div>`
+    ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-member-locked" role="status">워크스페이스 구성원(Admin/Worker)만 HITL Inbox를 조회할 수 있습니다.</div>`
     : !canDecideAdmin
-      ? html`<div class="wk-notice wk-notice--info" data-testid="inbox-admin-locked" role="status">HITL 승인·거절·답변·확정 결정은 관리자 전용입니다.</div>`
+      ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-admin-locked" role="status">HITL 승인·거절·답변·확정 결정은 관리자 전용입니다.</div>`
       : null
 
   if (filter === 'audit') {
@@ -1249,18 +1249,18 @@ export function InboxTab(props: WorkspaceViewProps) {
       { label: 'Channel Gate 결정 이력', observation: gateObs, late: lateReads.channel_gate, problem: gate?.auditError },
     ])
     return html`
-      <div class="wk-scroll-body">
+      <div className="wk-scroll-body">
         ${chipsBar}
         ${decisionErrorNotice}
-        <div class="wk-pane-head">
-          <h2 class="wk-pane-title">24h Decisions <span class="wk-chip-count">(${current.audit && !gate?.auditPartial ? audit.length : '—'})</span></h2>
-          <div class="wk-pane-status-slot" data-testid="inbox-audit-sync-slot">
+        <div className="wk-pane-head">
+          <h2 className="wk-pane-title">24h Decisions <span className="wk-chip-count">(${current.audit && !gate?.auditPartial ? audit.length : '—'})</span></h2>
+          <div className="wk-pane-status-slot" data-testid="inbox-audit-sync-slot">
             ${auditSyncPill}
           </div>
         </div>
         ${renderSourceAlert('Channel Gate 결정 이력', gateObs, gate?.auditError, false)}
         ${gate?.auditPartial && html`
-          <div class="wk-notice wk-notice--warn" role="note">조회 범위 제한으로 최근 24시간의 결정 이력이 일부만 표시됩니다.</div>
+          <div className="wk-notice wk-notice--warn" role="note">조회 범위 제한으로 최근 24시간의 결정 이력이 일부만 표시됩니다.</div>
         `}
         ${(current.audit || audit.length > 0) && html`
           <${DataTable}
@@ -1286,12 +1286,12 @@ export function InboxTab(props: WorkspaceViewProps) {
     })),
   )
   const masterPane = html`
-    <div class="wk-pane-col">
-      <div class="wk-pane-head">
-        <h2 class="wk-pane-title">Unified HITL Queue
-          <span class="wk-chip-count">(${filterCurrent ? filteredEntries.length : '—'})</span>
+    <div className="wk-pane-col">
+      <div className="wk-pane-head">
+        <h2 className="wk-pane-title">Unified HITL Queue
+          <span className="wk-chip-count">(${filterCurrent ? filteredEntries.length : '—'})</span>
         </h2>
-        <div class="wk-pane-status-slot" data-testid="inbox-queue-sync-slot">
+        <div className="wk-pane-status-slot" data-testid="inbox-queue-sync-slot">
           ${queueSyncPill}
         </div>
       </div>
@@ -1305,7 +1305,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         keyboardNavigation=${true}
         getItemKey=${(e: InboxEntry) => e.key}
         empty=${filterCurrent
-          ? html`<div class="wk-detail-pad"><span class="dtable-absent">처리가 필요한 항목이 없습니다.</span></div>`
+          ? html`<div className="wk-detail-pad"><span className="dtable-absent">처리가 필요한 항목이 없습니다.</span></div>`
           : null}
         renderItem=${(entry: InboxEntry) => {
           const badgeLabel = entry.kind === 'tool_approval'
@@ -1338,7 +1338,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           return html`
             <button
               type="button"
-              class="wk-row-btn"
+              className="wk-row-btn"
               data-selected=${selectedKey === entry.key ? 'true' : 'false'}
               onClick=${() => {
                 if (linkedKey && entry.kind === 'keeper_ask') {
@@ -1348,13 +1348,13 @@ export function InboxTab(props: WorkspaceViewProps) {
                 }
               }}
             >
-              <div class="wk-row-top">
-                <span class="wk-row-title">${title}</span>
-                <span class=${`wk-badge ${entry.kind === 'schedule_failure' ? 'wk-badge--err' : 'wk-badge--warn'}`}>${badgeLabel}</span>
+              <div className="wk-row-top">
+                <span className="wk-row-title">${title}</span>
+                <span className=${`wk-badge ${entry.kind === 'schedule_failure' ? 'wk-badge--err' : 'wk-badge--warn'}`}>${badgeLabel}</span>
               </div>
-              <div class="wk-row-meta">
+              <div className="wk-row-meta">
                 <${KeeperBadge} id=${keeper} size="sm" />
-                ${liveRevisionByKey[entry.key] !== undefined && html`<span class="wk-badge wk-badge--err">SSE 변경 감지됨</span>`}
+                ${liveRevisionByKey[entry.key] !== undefined && html`<span className="wk-badge wk-badge--err">SSE 변경 감지됨</span>`}
                 <${QueueWait} entry=${entry} />
               </div>
             </button>
@@ -1366,27 +1366,27 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const detailPane = selectedEntry
     ? html`
-        <div class="wk-detail-pad">
+        <div className="wk-detail-pad">
           ${decisionErrorNotice}
           ${selectedEntry.kind === 'tool_approval' && html`
-            <div class="wk-section-head">
-              <div class="wk-min-w-0">
-                <span class="wk-badge wk-badge--warn">Tool Approval</span>
-                <h2 class="wk-heading">${selectedEntry.item.tool}</h2>
+            <div className="wk-section-head">
+              <div className="wk-min-w-0">
+                <span className="wk-badge wk-badge--warn">Tool Approval</span>
+                <h2 className="wk-heading">${selectedEntry.item.tool}</h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} portrait=${true} />
             </div>
             ${selectedEntry.item.question && html`<${MarkdownContent} class="wk-prose" text=${selectedEntry.item.question} />`}
             ${selectedEntry.item.because && html`
-              <div class="wk-notice">
+              <div className="wk-notice">
                 <strong>정책 사유</strong>
                 <${MarkdownContent} text=${selectedEntry.item.because} />
               </div>
             `}
-            <div class="wk-kv-grid">
-              <div class="wk-kv">
-                <span class="wk-kv-k">응답 기한</span>
-                <span class="wk-kv-v tnum">${toolApprovalTimeoutText(selectedEntry.item, countdownNowMs)}</span>
+            <div className="wk-kv-grid">
+              <div className="wk-kv">
+                <span className="wk-kv-k">응답 기한</span>
+                <span className="wk-kv-v tnum">${toolApprovalTimeoutText(selectedEntry.item, countdownNowMs)}</span>
               </div>
             </div>
             <${ApprovalInputPreview} key=${selectedEntry.key}
@@ -1405,20 +1405,20 @@ export function InboxTab(props: WorkspaceViewProps) {
               lockedEpoch=${epoch}
               onRefresh=${() => void loadInbox('manual', ['tool_approval'])}
             >
-              <button type="button" class="wk-btn-ok" disabled=${actionDisabled} onClick=${() => void handleToolApproval(selectedEntry.item, 'approve')}>
+              <button type="button" className="wk-btn-ok" disabled=${actionDisabled} onClick=${() => void handleToolApproval(selectedEntry.item, 'approve')}>
                 승인 (Approve)
               </button>
-              <button type="button" class="wk-btn-danger" disabled=${actionDisabled} onClick=${() => void handleToolApproval(selectedEntry.item, 'deny')}>
+              <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onClick=${() => void handleToolApproval(selectedEntry.item, 'deny')}>
                 거부 (Deny)
               </button>
             <//>
           `}
 
           ${selectedEntry.kind === 'keeper_ask' && html`
-            <div class="wk-section-head">
-              <div class="wk-min-w-0">
-                <span class="wk-badge wk-badge--info">Keeper Ask</span>
-                <h2 ref=${askHeading} tabIndex=${-1} class="wk-heading" title=${selectedEntry.item.askId}>
+            <div className="wk-section-head">
+              <div className="wk-min-w-0">
+                <span className="wk-badge wk-badge--info">Keeper Ask</span>
+                <h2 ref=${askHeading} tabIndex=${-1} className="wk-heading" title=${selectedEntry.item.askId}>
                   ${selectedEntry.item.questions[0]?.header || '질문 응답'}
                 </h2>
               </div>
@@ -1430,10 +1430,10 @@ export function InboxTab(props: WorkspaceViewProps) {
               const chosenIds = cur?.kind === 'chose' ? cur.choiceIds : []
               const wroteText = cur?.kind === 'wrote' ? cur.text : ''
               return html`
-                <section key=${q.questionId} class="wk-section">
-                  <div class="wk-section-head">
+                <section key=${q.questionId} className="wk-section">
+                  <div className="wk-section-head">
                     <strong>${q.header}</strong>
-                    <span class="wk-badge">${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>
+                    <span className="wk-badge">${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>
                   </div>
                   <${MarkdownContent} class="wk-prose" text=${q.prompt} />
                   ${q.choices.length > 0 && (() => {
@@ -1452,14 +1452,14 @@ export function InboxTab(props: WorkspaceViewProps) {
                     }
                     return hasDescriptions
                       ? html`
-                          <div class="wk-ask-choices">
+                          <div className="wk-ask-choices">
                             ${q.choices.map((c) => {
                               const active = chosenIds.includes(c.choiceId)
                               return html`
-                                <div key=${c.choiceId} class="wk-ask-choice-card" data-selected=${active ? 'true' : 'false'}>
+                                <div key=${c.choiceId} className="wk-ask-choice-card" data-selected=${active ? 'true' : 'false'}>
                                   <button
                                     type="button"
-                                    class="wk-chip"
+                                    className="wk-chip"
                                     aria-pressed=${active}
                                     onClick=${() => toggleChoice(c.choiceId, active)}
                                   >
@@ -1472,14 +1472,14 @@ export function InboxTab(props: WorkspaceViewProps) {
                           </div>
                         `
                       : html`
-                          <div class="wk-chips">
+                          <div className="wk-chips">
                             ${q.choices.map((c) => {
                               const active = chosenIds.includes(c.choiceId)
                               return html`
                                 <button
                                   key=${c.choiceId}
                                   type="button"
-                                  class="wk-chip"
+                                  className="wk-chip"
                                   aria-pressed=${active}
                                   onClick=${() => toggleChoice(c.choiceId, active)}
                                 >
@@ -1490,12 +1490,12 @@ export function InboxTab(props: WorkspaceViewProps) {
                           </div>
                         `
                   })()}
-                  <div class="wk-field">
-                    <label for=${`ask-text-${q.questionId}`}>직접 입력 ${q.freeTextHint ? `(${q.freeTextHint})` : '(선택)'}</label>
+                  <div className="wk-field">
+                    <label htmlFor=${`ask-text-${q.questionId}`}>직접 입력 ${q.freeTextHint ? `(${q.freeTextHint})` : '(선택)'}</label>
                     <input
                       id=${`ask-text-${q.questionId}`}
                       type="text"
-                      class="wk-input"
+                      className="wk-input"
                       value=${wroteText}
                       onInput=${(e: Event) => {
                         const val = (e.target as HTMLInputElement).value
@@ -1510,7 +1510,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   <div>
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       aria-pressed=${cur?.kind === 'skipped'}
                       onClick=${() => setQuestionDraft(
                         selectedEntry.item.askId,
@@ -1535,47 +1535,47 @@ export function InboxTab(props: WorkspaceViewProps) {
               lockedEpoch=${epoch}
               onRefresh=${() => void loadInbox('manual', ['keeper_ask'])}
             >
-              <button type="button" class="btn-primary" disabled=${actionDisabled} onClick=${() => void handleAnswerAsk(selectedEntry.item)}>
+              <button type="button" className="btn-primary" disabled=${actionDisabled} onClick=${() => void handleAnswerAsk(selectedEntry.item)}>
                 답변 제출 (Submit Answer)
               </button>
             <//>
           `}
 
           ${selectedEntry.kind === 'channel_gate' && html`
-            <div class="wk-section-head">
-              <div class="wk-min-w-0">
-                <span class="wk-badge wk-badge--warn">Channel Gate · ${gatePhaseLabel(selectedEntry.item.phase)}</span>
-                <h2 class="wk-heading">${selectedEntry.item.toolName}</h2>
+            <div className="wk-section-head">
+              <div className="wk-min-w-0">
+                <span className="wk-badge wk-badge--warn">Channel Gate · ${gatePhaseLabel(selectedEntry.item.phase)}</span>
+                <h2 className="wk-heading">${selectedEntry.item.toolName}</h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} portrait=${true} />
             </div>
-            <div class="wk-kv-grid">
-              <div class="wk-kv">
-                <span class="wk-kv-k">상태</span>
-                <span class="wk-kv-v">${selectedEntry.item.phase === null ? '서버 응답에서 단계를 읽을 수 없음' : approvalPhaseView(selectedEntry.item.phase).detail}</span>
+            <div className="wk-kv-grid">
+              <div className="wk-kv">
+                <span className="wk-kv-k">상태</span>
+                <span className="wk-kv-v">${selectedEntry.item.phase === null ? '서버 응답에서 단계를 읽을 수 없음' : approvalPhaseView(selectedEntry.item.phase).detail}</span>
               </div>
             </div>
-            <details class="ap-disclosure">
-              <summary class="ap-disclosure-trigger">
+            <details className="ap-disclosure">
+              <summary className="ap-disclosure-trigger">
                 <span>판정 세부 정보</span>
                 <span aria-hidden="true">▸</span>
               </summary>
-              <div class="ap-disclosure-body">
-                <div class="wk-kv-grid">
-                  <div class="wk-kv">
-                    <span class="wk-kv-k">Auto Judge</span>
-                    <span class="wk-kv-v mono">${gateDispositionText(selectedEntry.item.disposition)}</span>
+              <div className="ap-disclosure-body">
+                <div className="wk-kv-grid">
+                  <div className="wk-kv">
+                    <span className="wk-kv-k">Auto Judge</span>
+                    <span className="wk-kv-v mono">${gateDispositionText(selectedEntry.item.disposition)}</span>
                   </div>
-                  <div class="wk-kv">
-                    <span class="wk-kv-k">판정 lane</span>
-                    <span class="wk-kv-v mono">${gate?.judgeLane ? judgeLaneText(gate.judgeLane) : '판정 lane 확인 불가'}</span>
+                  <div className="wk-kv">
+                    <span className="wk-kv-k">판정 lane</span>
+                    <span className="wk-kv-v mono">${gate?.judgeLane ? judgeLaneText(gate.judgeLane) : '판정 lane 확인 불가'}</span>
                   </div>
                 </div>
               </div>
             </details>
             ${selectedEntry.item.summaryText && html`<${MarkdownContent} class="wk-notice" text=${selectedEntry.item.summaryText} />`}
             ${selectedEntry.item.keyQuestions.length > 0 && html`
-              <ul class="wk-prose">
+              <ul className="wk-prose">
                 ${selectedEntry.item.keyQuestions.map((question, index) => html`
                   <li key=${index}><${MarkdownContent} text=${question} /></li>
                 `)}
@@ -1589,17 +1589,17 @@ export function InboxTab(props: WorkspaceViewProps) {
                 testId="inbox-gate-input"
               />
             `}
-            <div class="wk-field">
-              <label for="gate-reject-reason">거절 사유 (Reject 시 필수)</label>
+            <div className="wk-field">
+              <label htmlFor="gate-reject-reason">거절 사유 (Reject 시 필수)</label>
               <input
                 id="gate-reject-reason"
                 type="text"
-                class="wk-input"
+                className="wk-input"
                 value=${gateRejectReason}
                 onInput=${(e: Event) => setGateRejectReason((e.target as HTMLInputElement).value)}
               />
             </div>
-            <label class="wk-check-label">
+            <label className="wk-check-label">
               <input
                 type="checkbox"
                 checked=${gateRememberRule}
@@ -1618,10 +1618,10 @@ export function InboxTab(props: WorkspaceViewProps) {
               lockedEpoch=${epoch}
               onRefresh=${() => void loadInbox('manual', ['channel_gate'])}
             >
-              <button type="button" class="wk-btn-ok" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'approve')}>
+              <button type="button" className="wk-btn-ok" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'approve')}>
                 승인 (Approve)
               </button>
-              <button type="button" class="wk-btn-danger" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'reject')}>
+              <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'reject')}>
                 거절 (Reject)
               </button>
               ${isBlockedDisposition(selectedEntry.item.disposition)
@@ -1630,7 +1630,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 && html`
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     disabled=${actionDisabled}
                     onClick=${() => void handleGateRetryAutoJudge(selectedEntry.item)}
                   >
@@ -1641,55 +1641,55 @@ export function InboxTab(props: WorkspaceViewProps) {
           `}
 
           ${selectedEntry.kind === 'schedule_failure' && html`
-            <div class="wk-section-head">
-              <div class="wk-min-w-0">
-                <span class="wk-badge wk-badge--err">Schedule Failure</span>
-                <h2 class="wk-heading">${selectedEntry.item.scheduleId}</h2>
+            <div className="wk-section-head">
+              <div className="wk-min-w-0">
+                <span className="wk-badge wk-badge--err">Schedule Failure</span>
+                <h2 className="wk-heading">${selectedEntry.item.scheduleId}</h2>
               </div>
               <${KeeperBadge} id="schedule_runner" portrait=${true} />
             </div>
-            <div class="wk-notice wk-notice--err" role="alert" data-testid="inbox-schedule-error">
+            <div className="wk-notice wk-notice--err" role="alert" data-testid="inbox-schedule-error">
               <strong>${selectedEntry.item.failureLabel}</strong> · ${selectedEntry.item.error}
             </div>
-            <div class="wk-kv-grid">
+            <div className="wk-kv-grid">
               ${selectedEntry.item.summary && html`
-                <div class="wk-kv"><span class="wk-kv-k">일정</span><span class="wk-kv-v">${selectedEntry.item.summary}</span></div>
+                <div className="wk-kv"><span className="wk-kv-k">일정</span><span className="wk-kv-v">${selectedEntry.item.summary}</span></div>
               `}
               ${selectedEntry.item.target && html`
-                <div class="wk-kv"><span class="wk-kv-k">전달 대상</span><span class="wk-kv-v mono">${selectedEntry.item.target}</span></div>
+                <div className="wk-kv"><span className="wk-kv-k">전달 대상</span><span className="wk-kv-v mono">${selectedEntry.item.target}</span></div>
               `}
               ${selectedEntry.item.failedAt && html`
-                <div class="wk-kv"><span class="wk-kv-k">실패 시각</span><span class="wk-kv-v tnum">${formatRelativeTime(selectedEntry.item.failedAt)}</span></div>
+                <div className="wk-kv"><span className="wk-kv-k">실패 시각</span><span className="wk-kv-v tnum">${formatRelativeTime(selectedEntry.item.failedAt)}</span></div>
               `}
               ${selectedEntry.item.attemptId && html`
-                <div class="wk-kv"><span class="wk-kv-k">시도 ID</span><span class="wk-kv-v mono">${selectedEntry.item.attemptId}</span></div>
+                <div className="wk-kv"><span className="wk-kv-k">시도 ID</span><span className="wk-kv-v mono">${selectedEntry.item.attemptId}</span></div>
               `}
             </div>
           `}
 
           ${selectedEntry.kind === 'goal_confirmation' && html`
-            <div class="wk-section-head">
-              <div class="wk-min-w-0">
-                <span class="wk-badge wk-badge--warn">Goal Confirmation</span>
-                <h2 class="wk-heading">${selectedEntry.goal.title}</h2>
+            <div className="wk-section-head">
+              <div className="wk-min-w-0">
+                <span className="wk-badge wk-badge--warn">Goal Confirmation</span>
+                <h2 className="wk-heading">${selectedEntry.goal.title}</h2>
               </div>
-              <div class="wk-pane-status-slot" data-testid="goal-conf-evidence-slot">
+              <div className="wk-pane-status-slot" data-testid="goal-conf-evidence-slot">
                 ${goalConfEvidence && selectedGoalRead?.kind === 'loading' && html`
-                  <span class="wk-status-pill wk-status-pill--info" role="status" title="확인 근거 확인 중…">
+                  <span className="wk-status-pill wk-status-pill--info" role="status" title="확인 근거 확인 중…">
                     <${InlineSpinner} size="xs" />
-                    <span class="wk-status-pill-text">증거 확인 중…</span>
+                    <span className="wk-status-pill-text">증거 확인 중…</span>
                   </span>
                 `}
                 ${goalConfEvidence && selectedGoalRead?.kind !== 'loading' && !goalConfCurrent && html`
-                  <span class="wk-status-pill wk-status-pill--warn" role="status" title="확인 근거 · 마지막 조회">
-                    <span class="wk-status-pill-text">증거 · 마지막 조회</span>
+                  <span className="wk-status-pill wk-status-pill--warn" role="status" title="확인 근거 · 마지막 조회">
+                    <span className="wk-status-pill-text">증거 · 마지막 조회</span>
                   </span>
                 `}
               </div>
-              <div class="wk-actions">
+              <div className="wk-actions">
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, selectedEntry.goal.id))}
                 >
                   목표 상세로 이동 →
@@ -1697,10 +1697,10 @@ export function InboxTab(props: WorkspaceViewProps) {
               </div>
             </div>
             ${!goalConfEvidence && selectedGoalRead?.kind === 'loading' && html`
-              <div class="wk-notice wk-notice--info" role="status"><${InlineSpinner} /> 확인 근거 불러오는 중…</div>
+              <div className="wk-notice wk-notice--info" role="status"><${InlineSpinner} /> 확인 근거 불러오는 중…</div>
             `}
             ${selectedGoalRead?.kind === 'failed' && html`
-              <div class="wk-notice wk-notice--err" role="alert">${selectedGoalRead.reason}</div>
+              <div className="wk-notice wk-notice--err" role="alert">${selectedGoalRead.reason}</div>
             `}
             ${goalConfEvidence && html`
               <${MarkdownContent} class="wk-prose" text=${goalConfEvidence.evidence} />
@@ -1718,7 +1718,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   else void loadInbox('manual', ['goal_confirmation'])
                 }}
               >
-                <button type="button" class="wk-btn-ok" disabled=${actionDisabled || !goalConfCurrent} onClick=${() => void handleConfirmGoal(goalConfEvidence)}>
+                <button type="button" className="wk-btn-ok" disabled=${actionDisabled || !goalConfCurrent} onClick=${() => void handleConfirmGoal(goalConfEvidence)}>
                   목표 완료 최종 확정 (Confirm)
                 </button>
               <//>
@@ -1733,20 +1733,20 @@ export function InboxTab(props: WorkspaceViewProps) {
     && filter === 'channel_gate'
     && (gate.gateMode !== null || gate.gateModeError !== null || gate.externalGateMode !== null || gate.externalGateModeError !== null || gate.approvalRules.length > 0 || gate.rulesError !== null)
     ? html`
-        <details class="ap-disclosure wk-inset" data-testid="inbox-gate-controls">
+        <details className="ap-disclosure wk-inset" data-testid="inbox-gate-controls">
           <summary>
             Gate 모드 & 저장된 승인 규칙 (${gate.approvalRules.length})
           </summary>
-          <div class="wk-stack-1 wk-mt-1">
+          <div className="wk-stack-1 wk-mt-1">
             ${gate.gateModeError !== null && html`
-              <div class="wk-notice wk-notice--err" role="alert">워크스페이스 Gate 모드 상태 오류 · ${gate.gateModeError}</div>
+              <div className="wk-notice wk-notice--err" role="alert">워크스페이스 Gate 모드 상태 오류 · ${gate.gateModeError}</div>
             `}
             ${gate.gateMode !== null && html`
-              <div class="wk-row-wrap">
-                <span class="wk-muted-sm">워크스페이스 Gate:</span>
+              <div className="wk-row-wrap">
+                <span className="wk-muted-sm">워크스페이스 Gate:</span>
                 <select
                   aria-label="워크스페이스 Gate 모드"
-                  class="wk-select"
+                  className="wk-select"
                   value=${gate.gateMode}
                   disabled=${busy}
                   onChange=${(e: Event) => {
@@ -1768,11 +1768,11 @@ export function InboxTab(props: WorkspaceViewProps) {
                   <option value="always_allow">always_allow</option>
                 </select>
                 ${pendingAlwaysAllow === 'workspace' && html`
-                  <span class="wk-row-wrap" data-testid="confirm-always-allow-workspace">
-                    <span class="wk-muted-sm">모든 Gate 요청을 자동 허용할까요?</span>
+                  <span className="wk-row-wrap" data-testid="confirm-always-allow-workspace">
+                    <span className="wk-muted-sm">모든 Gate 요청을 자동 허용할까요?</span>
                     <button
                       type="button"
-                      class="wk-btn-danger"
+                      className="wk-btn-danger"
                       disabled=${busy}
                       onClick=${() => {
                         if (gate.gateMode) void handleSetGateMode('workspace', 'always_allow', gate.gateMode)
@@ -1782,7 +1782,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                     </button>
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       disabled=${busy}
                       onClick=${() => setPendingAlwaysAllow(null)}
                     >
@@ -1793,14 +1793,14 @@ export function InboxTab(props: WorkspaceViewProps) {
               </div>
             `}
             ${gate.externalGateModeError !== null && html`
-              <div class="wk-notice wk-notice--err" role="alert">외부 서비스 Gate 모드 상태 오류 · ${gate.externalGateModeError}</div>
+              <div className="wk-notice wk-notice--err" role="alert">외부 서비스 Gate 모드 상태 오류 · ${gate.externalGateModeError}</div>
             `}
             ${gate.externalGateMode !== null && html`
-              <div class="wk-row-wrap">
-                <span class="wk-muted-sm">외부 서비스 Gate:</span>
+              <div className="wk-row-wrap">
+                <span className="wk-muted-sm">외부 서비스 Gate:</span>
                 <select
                   aria-label="외부 서비스 Gate 모드"
-                  class="wk-select"
+                  className="wk-select"
                   value=${gate.externalGateMode}
                   disabled=${busy}
                   onChange=${(e: Event) => {
@@ -1822,11 +1822,11 @@ export function InboxTab(props: WorkspaceViewProps) {
                   <option value="always_allow">always_allow</option>
                 </select>
                 ${pendingAlwaysAllow === 'external' && html`
-                  <span class="wk-row-wrap" data-testid="confirm-always-allow-external">
-                    <span class="wk-muted-sm">외부 Gate 요청을 모두 자동 허용할까요?</span>
+                  <span className="wk-row-wrap" data-testid="confirm-always-allow-external">
+                    <span className="wk-muted-sm">외부 Gate 요청을 모두 자동 허용할까요?</span>
                     <button
                       type="button"
-                      class="wk-btn-danger"
+                      className="wk-btn-danger"
                       disabled=${busy}
                       onClick=${() => {
                         if (gate.externalGateMode) void handleSetGateMode('external', 'always_allow', gate.externalGateMode)
@@ -1836,7 +1836,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                     </button>
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       disabled=${busy}
                       onClick=${() => setPendingAlwaysAllow(null)}
                     >
@@ -1847,15 +1847,15 @@ export function InboxTab(props: WorkspaceViewProps) {
               </div>
             `}
             ${gate.rulesError !== null && html`
-              <div class="wk-notice wk-notice--err" role="alert">승인 규칙 조회 불가 · ${gate.rulesError}</div>
+              <div className="wk-notice wk-notice--err" role="alert">승인 규칙 조회 불가 · ${gate.rulesError}</div>
             `}
             ${gate.approvalRules.length > 0 && html`
-              <div class="wk-stack-1" data-testid="inbox-gate-rules">
+              <div className="wk-stack-1" data-testid="inbox-gate-rules">
                 ${gate.approvalRules.map((rule) => html`
-                  <div key=${rule.id} class="wk-kv">
-                    <div class="wk-row-top">
-                      <span class="mono">${rule.keeper_name} · ${rule.tool_name}</span>
-                      <span class="mono wk-sub-id">${rule.id}</span>
+                  <div key=${rule.id} className="wk-kv">
+                    <div className="wk-row-top">
+                      <span className="mono">${rule.keeper_name} · ${rule.tool_name}</span>
+                      <span className="mono wk-sub-id">${rule.id}</span>
                     </div>
                     <${TargetLockedAction}
                       target=${{
@@ -1869,7 +1869,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                     >
                       <button
                         type="button"
-                        class="wk-btn-danger"
+                        className="wk-btn-danger"
                         disabled=${busy}
                         onClick=${() => void handleDeleteApprovalRule(rule)}
                       >
@@ -1886,11 +1886,11 @@ export function InboxTab(props: WorkspaceViewProps) {
     : null
 
   return html`
-    <div class="wk-inbox-shell">
+    <div className="wk-inbox-shell">
       ${chipsBar}
       ${accessNotice}
       ${gateAdminControls}
-      <div class="wk-pane-grow">
+      <div className="wk-pane-grow">
         <${MasterDetail}
           splitId="work-inbox"
           master=${masterPane}
@@ -1903,7 +1903,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           onDetailVisibilityChange=${setDetailVisible}
           masterLabel="HITL 대기열"
           detailLabel="HITL 승인 상세"
-          emptyDetail=${html`<div class="wk-detail-pad">${decisionErrorNotice}<span class="dtable-absent">처리할 항목을 선택하세요.</span></div>`}
+          emptyDetail=${html`<div className="wk-detail-pad">${decisionErrorNotice}<span className="dtable-absent">처리할 항목을 선택하세요.</span></div>`}
         />
       </div>
     </div>

@@ -1,6 +1,6 @@
 import './world-memory-category-explorer.css'
-import { html } from 'htm/preact'
-import { useMemo, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useMemo, useState } from 'react'
 import { normalizeCategory, toneForCategory } from './memory-graph-model'
 import type { WorldClaimRow } from './types'
 
@@ -49,21 +49,21 @@ export function WorldMemoryCategoryExplorer({
   }
 
   return html`
-    <section class="wm-categories" aria-label="월드 메모리 카테고리" data-testid="world-memory-categories">
+    <section className="wm-categories" aria-label="월드 메모리 카테고리" data-testid="world-memory-categories">
       ${selected ? html`
-        <div class="wm-categories-list" role="group" aria-label="기억 카테고리 선택">
+        <div className="wm-categories-list" role="group" aria-label="기억 카테고리 선택">
           ${categories.map(({ category, count }) => html`
             <button type="button" key=${category}
-              class=${`wm-categories-choice mg-atlas-territory--${toneForCategory(category)}`}
+              className=${`wm-categories-choice mg-atlas-territory--${toneForCategory(category)}`}
               aria-pressed=${category === selected.category}
               onClick=${() => remember(category, 0)}>
               <span>${category.replaceAll('_', ' ')}</span>
               <span>${count.toLocaleString()}</span>
-              <span class="wm-categories-bar" aria-hidden="true" style=${{ '--wm-share': `${count * 100 / largest}%` }} />
+              <span className="wm-categories-bar" aria-hidden="true" style=${{ '--wm-share': `${count * 100 / largest}%` }} />
             </button>
           `)}
         </div>
-        <div class="wm-categories-records">
+        <div className="wm-categories-records">
           <header>
             <h4>${selected.category.replaceAll('_', ' ')}</h4>
             <span>${records.length.toLocaleString()}건</span>
@@ -84,16 +84,16 @@ export function WorldMemoryCategoryExplorer({
             `)}
           </ul>
           ${records.length > PAGE_SIZE && html`
-            <div class="wm-categories-pager" role="group" aria-label="카테고리 기억 페이지">
+            <div className="wm-categories-pager" role="group" aria-label="카테고리 기억 페이지">
               <span role="status">${start + 1}–${stop} / ${records.length.toLocaleString()}</span>
-              <button type="button" class="mg-zoom-btn" aria-disabled=${start === 0}
+              <button type="button" className="mg-zoom-btn" aria-disabled=${start === 0}
                 onClick=${() => { if (start > 0) remember(selected.category, activePage - 1) }}>이전</button>
-              <button type="button" class="mg-zoom-btn" aria-disabled=${stop === records.length}
+              <button type="button" className="mg-zoom-btn" aria-disabled=${stop === records.length}
                 onClick=${() => { if (stop < records.length) remember(selected.category, activePage + 1) }}>다음</button>
             </div>
           `}
         </div>
-      ` : html`<p class="mg-empty" role="status">분류된 기억이 없습니다.</p>`}
+      ` : html`<p className="mg-empty" role="status">분류된 기억이 없습니다.</p>`}
     </section>
   `
 }

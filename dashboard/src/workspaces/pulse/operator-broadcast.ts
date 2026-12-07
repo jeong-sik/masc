@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useId, useRef, useState } from 'react'
 import { confirmOperatorBroadcast, previewOperatorBroadcast } from '../../api/operator-broadcast'
 import type { BroadcastMentionRejectionReason } from '../../api/schemas/operator-action'
 import { DialogOverlay } from '../../components/common/dialog'
@@ -132,7 +132,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
   }
 
   return html`
-    <button type="button" class="btn-ghost" onClick=${() => setOpen(true)}>Keeper 방송</button>
+    <button type="button" className="btn-ghost" onClick=${() => setOpen(true)}>Keeper 방송</button>
     ${open && html`
       <${DialogOverlay}
         labelledBy=${titleId}
@@ -145,11 +145,11 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         <h2 id=${titleId}>Keeper 방송</h2>
         <p id=${descriptionId}>이 작업공간의 Keeper들에게 운영자 발신으로 보냅니다.</p>
         ${preview ? html`
-          <p ref=${previewText} tabIndex=${-1} class="my-3 whitespace-pre-wrap break-words">${preview.message}</p>
+          <p ref=${previewText} tabIndex=${-1} className="my-3 whitespace-pre-wrap break-words">${preview.message}</p>
         ` : html`
-          <label class="mt-3 block" for=${messageId}>메시지</label>
+          <label className="mt-3 block" htmlFor=${messageId}>메시지</label>
           <textarea
-            class="mt-1 w-full rounded-[var(--r-1)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-2"
+            className="mt-1 w-full rounded-[var(--r-1)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-2"
             id=${messageId}
             ref=${textInput}
             rows=${4}
@@ -158,15 +158,15 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
             onInput=${(event: Event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}
           ></textarea>
         `}
-        ${error && html`<p class="ap-error" role="alert">${error}</p>`}
+        ${error && html`<p className="ap-error" role="alert">${error}</p>`}
         ${result && html`<p role=${result.kind === 'recorded' ? 'status' : 'alert'}>${result.text}</p>`}
-        <div class="mt-4 flex justify-end gap-2" aria-busy=${busy}>
-          <button type="button" class="btn-ghost" disabled=${busy} onClick=${close}>
+        <div className="mt-4 flex justify-end gap-2" aria-busy=${busy}>
+          <button type="button" className="btn-ghost" disabled=${busy} onClick=${close}>
             ${result ? '닫기' : '취소'}
           </button>
           ${!result && (preview
-            ? html`<button type="button" class="btn-primary" disabled=${busy} onClick=${() => void act('confirm')}>방송 보내기</button>`
-            : html`<button type="button" class="btn-primary" disabled=${busy || !message} onClick=${() => void act('preview')}>미리보기</button>`)}
+            ? html`<button type="button" className="btn-primary" disabled=${busy} onClick=${() => void act('confirm')}>방송 보내기</button>`
+            : html`<button type="button" className="btn-primary" disabled=${busy || !message} onClick=${() => void act('preview')}>미리보기</button>`)}
         </div>
       <//>
     `}

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { html } from 'htm/preact'
-import { render, fireEvent, waitFor, cleanup } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { render, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import {
   activeWorkspaceId,
   authSession,

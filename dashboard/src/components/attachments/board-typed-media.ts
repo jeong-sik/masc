@@ -27,8 +27,8 @@
  * in which case the card explains why playback is unavailable.
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useRef, useState } from 'react'
 import type { BoardTypedMedia } from '../../api/board'
 import { buildAttachmentAuthHeaders } from '../../api/attachments'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
@@ -147,17 +147,17 @@ function BoardTypedYoutubeCard({
     `
   }
   return html`
-    <div class="att-card att-youtube-card" data-testid="board-typed-youtube">
-      <div class="att-card-head">
-        <span class="att-audio-badge mono">YOUTUBE</span>
-        <div class="att-card-info">
-          <div class="att-card-title">${label}</div>
+    <div className="att-card att-youtube-card" data-testid="board-typed-youtube">
+      <div className="att-card-head">
+        <span className="att-audio-badge mono">YOUTUBE</span>
+        <div className="att-card-info">
+          <div className="att-card-title">${label}</div>
         </div>
-        <div class="att-card-actions">
-          <a class="btn-ghost btn-compact" href=${url} target="_blank" rel="noopener noreferrer">원본 열기</a>
+        <div className="att-card-actions">
+          <a className="btn-ghost btn-compact" href=${url} target="_blank" rel="noopener noreferrer">원본 열기</a>
         </div>
       </div>
-      <div class="att-card-meta">
+      <div className="att-card-meta">
         ${target
           ? '워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.'
           : 'YouTube 영상 주소로 읽히지 않아 여기서 재생할 수 없습니다.'}
@@ -282,31 +282,31 @@ function BoardTypedMediaCard({
   const seekable = playback !== null && playback.duration > 0
 
   return html`
-    <div class="att-card att-audio-card" data-testid=${`board-typed-${kind}`}>
-      <div class="att-card-head">
-        <span class="att-audio-badge mono">${kind === 'midi' ? 'MIDI' : kind === 'video' ? 'VIDEO' : 'AUDIO'}</span>
-        <div class="att-card-info">
-          <div class="att-card-title">${label}</div>
-          ${size && html`<div class="att-card-meta mono">${size}</div>`}
+    <div className="att-card att-audio-card" data-testid=${`board-typed-${kind}`}>
+      <div className="att-card-head">
+        <span className="att-audio-badge mono">${kind === 'midi' ? 'MIDI' : kind === 'video' ? 'VIDEO' : 'AUDIO'}</span>
+        <div className="att-card-info">
+          <div className="att-card-title">${label}</div>
+          ${size && html`<div className="att-card-meta mono">${size}</div>`}
         </div>
-        <div class="att-card-actions">
+        <div className="att-card-actions">
           ${playable && !mediaSrc && !bytes && html`
-            <button type="button" class="btn-ghost btn-compact" disabled=${loading} onClick=${load}>
+            <button type="button" className="btn-ghost btn-compact" disabled=${loading} onClick=${load}>
               ${loading ? '불러오는 중…' : '불러오기'}
             </button>
           `}
           ${kind === 'midi' && bytes && html`<${MusicOpenButton} name=${label} fallbackExtension=".mid" bytes=${() => bytes} epoch=${workspaceEpoch} />`}
           ${source.kind === 'url' && html`
-            <a class="btn-ghost btn-compact" href=${source.url} target="_blank" rel="noopener noreferrer">원본 열기</a>
+            <a className="btn-ghost btn-compact" href=${source.url} target="_blank" rel="noopener noreferrer">원본 열기</a>
           `}
         </div>
       </div>
-      ${!playable && html`<div class="att-card-meta">워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.</div>`}
-      ${error && html`<div class="ap-error" role="alert">${error}</div>`}
+      ${!playable && html`<div className="att-card-meta">워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.</div>`}
+      ${error && html`<div className="ap-error" role="alert">${error}</div>`}
       ${kind === 'audio' && mediaSrc && html`
         <audio
           ref=${audioRef}
-          class="att-audio-player"
+          className="att-audio-player"
           controls
           src=${mediaSrc}
           preload=${directUrl ? 'none' : 'metadata'}
@@ -327,7 +327,7 @@ function BoardTypedMediaCard({
       `}
       ${kind === 'video' && mediaSrc && html`
         <video
-          class="att-video-el"
+          className="att-video-el"
           controls
           playsInline
           src=${mediaSrc}
@@ -342,9 +342,9 @@ function BoardTypedMediaCard({
       `}
       ${wave && html`
         <div
-          class=${seekable ? 'att-wave' : 'att-wave is-inert'}
+          className=${seekable ? 'att-wave' : 'att-wave is-inert'}
           role=${seekable ? 'slider' : 'img'}
-          tabindex=${seekable ? 0 : undefined}
+          tabIndex=${seekable ? 0 : undefined}
           aria-label=${seekable ? '재생 파형' : '재생 파형 (길이를 알 수 없어 파형으로 이동할 수 없음)'}
           aria-valuemin=${seekable ? 0 : undefined}
           aria-valuemax=${seekable ? (playback?.duration ?? 0) : undefined}
@@ -358,12 +358,12 @@ function BoardTypedMediaCard({
         >
           ${wave.peaks.map((peak, index) => html`<span
             key=${index}
-            class=${(index + 0.5) / wave.peaks.length <= waveProgress ? 'att-wave-bar is-played' : 'att-wave-bar'}
+            className=${(index + 0.5) / wave.peaks.length <= waveProgress ? 'att-wave-bar is-played' : 'att-wave-bar'}
             style=${`height: ${Math.max(8, Math.round(peak * 100))}%`}
           />`)}
         </div>
         ${playback && playback.duration > 0 && html`
-          <div class="att-wave-time mono">${formatWaveTime(playback.current)} / ${formatWaveTime(playback.duration)}</div>
+          <div className="att-wave-time mono">${formatWaveTime(playback.current)} / ${formatWaveTime(playback.duration)}</div>
         `}
       `}
       ${playable && bytes && html`<${MidiScorePlayer} bytes=${bytes} title=${label} />`}
@@ -380,8 +380,8 @@ export function BoardTypedMediaList({
 }) {
   if (media.length === 0) return null
   return html`
-    <div class="att-gallery" data-testid="board-typed-media">
-      <div class="att-nonimage-list">
+    <div className="att-gallery" data-testid="board-typed-media">
+      <div className="att-nonimage-list">
         ${media.map((item, index) => html`
           <${BoardTypedMediaCard}
             key=${`${workspaceEpoch}:${index}:${item.source.kind === 'url' ? item.source.url : item.source.sha256}`}

@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fetchConfigSchemaApi, patchOpForField, postConfigPatchApi } from '../../api/config-schema'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
@@ -229,16 +229,16 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
 
   return html`
     <section
-      class="kgb-bar"
+      className="kgb-bar"
       aria-label="Keeper 그룹 구성"
       data-testid="keeper-group-bar"
       data-collapsed=${barCollapsed ? 'true' : 'false'}
     >
-      <div class="kgb-head">
-        <div class="kgb-head-left">
+      <div className="kgb-head">
+        <div className="kgb-head-left">
           <button
             type="button"
-            class="btn-ghost btn-compact"
+            className="btn-ghost btn-compact"
             aria-expanded=${!barCollapsed ? 'true' : 'false'}
             data-testid="kgb-toggle"
             onClick=${() => { groupBarCollapsed.value = !barCollapsed }}
@@ -248,7 +248,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
           ${selectedGroup && html`
             <button
               type="button"
-              class="kgb-active-filter"
+              className="kgb-active-filter"
               data-testid="kgb-clear-filter"
               onClick=${() => onSelectGroup(null)}
               title="그룹 필터 해제"
@@ -258,10 +258,10 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
           `}
         </div>
 
-        <div class="kgb-head-actions">
+        <div className="kgb-head-actions">
           ${groupsLoadError && html`
             <span
-              class="kp-pill"
+              className="kp-pill"
               data-tone="warn"
               role="status"
               data-testid="kgb-groups-error"
@@ -272,7 +272,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
           `}
           ${assignStatus && html`
             <span
-              class="kp-pill"
+              className="kp-pill"
               data-tone=${assignStatus.tone === 'ok' ? 'ok' : 'bad'}
               role="status"
               data-testid="kgb-assign-status"
@@ -283,7 +283,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
           ${canAssignActiveGroup && html`
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               aria-expanded=${assignOpen ? 'true' : 'false'}
               data-testid="kgb-assign-toggle"
               onClick=${() => setAssignOpen((v) => !v)}
@@ -295,15 +295,15 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
       </div>
 
       ${assignOpen && canAssignActiveGroup && html`
-        <form class="kgb-assign-form" data-testid="kgb-assign-form" onSubmit=${handleAssignSubmit}>
-          <label class="kgb-assign-label" for="kgb-group-input">
-            <span class="mono">${activeKeeper.name}</span> 그룹:
+        <form className="kgb-assign-form" data-testid="kgb-assign-form" onSubmit=${handleAssignSubmit}>
+          <label className="kgb-assign-label" htmlFor="kgb-group-input">
+            <span className="mono">${activeKeeper.name}</span> 그룹:
           </label>
           <input
             id="kgb-group-input"
             type="text"
             list="kgb-group-datalist"
-            class="kp-input kgb-assign-input"
+            className="kp-input kgb-assign-input"
             placeholder="그룹명 입력 (비우면 그룹 해제)…"
             value=${assignDraft}
             onInput=${(e: Event) => setAssignDraft((e.currentTarget as HTMLInputElement).value)}
@@ -311,26 +311,26 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
           <datalist id="kgb-group-datalist">
             ${autocompleteGroups.map((g) => html`<option key=${g} value=${g} />`)}
           </datalist>
-          <button type="submit" class="btn-primary btn-compact" disabled=${assignBusy} data-testid="kgb-assign-save">
+          <button type="submit" className="btn-primary btn-compact" disabled=${assignBusy} data-testid="kgb-assign-save">
             ${assignBusy ? '저장 중…' : '적용'}
           </button>
-          <button type="button" class="btn-ghost btn-compact" onClick=${() => setAssignOpen(false)}>
+          <button type="button" className="btn-ghost btn-compact" onClick=${() => setAssignOpen(false)}>
             취소
           </button>
         </form>
       `}
 
       ${!barCollapsed && html`
-        <div class="kgb-chips" role="list">
+        <div className="kgb-chips" role="list">
           <button
             type="button"
-            class=${`kgb-chip ${selectedGroup === null ? 'is-selected' : ''}`.trim()}
+            className=${`kgb-chip ${selectedGroup === null ? 'is-selected' : ''}`.trim()}
             aria-pressed=${selectedGroup === null ? 'true' : 'false'}
             data-testid="kgb-chip-all"
             onClick=${() => onSelectGroup(null)}
           >
-            <span class="kgb-chip-name">전체</span>
-            <span class="mono tnum kgb-chip-stat">${summaries.reduce((count, group) => count + group.memberCount, 0)}</span>
+            <span className="kgb-chip-name">전체</span>
+            <span className="mono tnum kgb-chip-stat">${summaries.reduce((count, group) => count + group.memberCount, 0)}</span>
           </button>
 
           ${summaries.map((group) => {
@@ -343,30 +343,30 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
               <div
                 key=${key}
                 role="listitem"
-                class=${`kgb-chip-card ${isSelected ? 'is-selected' : ''}`.trim()}
+                className=${`kgb-chip-card ${isSelected ? 'is-selected' : ''}`.trim()}
                 data-testid=${key}
               >
-                <div class="kgb-chip-row">
+                <div className="kgb-chip-row">
                   <button
                     type="button"
-                    class="kgb-chip-btn"
+                    className="kgb-chip-btn"
                     aria-pressed=${isSelected ? 'true' : 'false'}
                     onClick=${() => onSelectGroup(isSelected ? null : { group: group.group })}
                     title=${`${name} (${group.memberCount}명 · 활성 ${group.activeCount} · 오류 ${group.faultCount})`}
                   >
-                    <span class="kgb-chip-name">${name}</span>
-                    <span class="mono tnum kgb-chip-stat">${group.memberCount}</span>
+                    <span className="kgb-chip-name">${name}</span>
+                    <span className="mono tnum kgb-chip-stat">${group.memberCount}</span>
                     ${group.activeCount > 0 && html`
-                      <span class="mono tnum kgb-chip-active" title="활성 Keeper">●${group.activeCount}</span>
+                      <span className="mono tnum kgb-chip-active" title="활성 Keeper">●${group.activeCount}</span>
                     `}
                     ${group.faultCount > 0 && html`
-                      <span class="mono tnum kgb-chip-fault" title="오류/주의 Keeper">!${group.faultCount}</span>
+                      <span className="mono tnum kgb-chip-fault" title="오류/주의 Keeper">!${group.faultCount}</span>
                     `}
                   </button>
                   ${group.members.length > 0 && html`
                     <button
                       type="button"
-                      class="kgb-chip-expand"
+                      className="kgb-chip-expand"
                       aria-label=${`${name} 멤버 ${isCardCollapsed ? '펼치기' : '접기'}`}
                       aria-expanded=${!isCardCollapsed ? 'true' : 'false'}
                       onClick=${() => toggleGroupCard(key)}
@@ -376,12 +376,12 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
                   `}
                 </div>
                 ${!isCardCollapsed && group.members.length > 0 && isSelected && html`
-                  <div class="kgb-member-list">
+                  <div className="kgb-member-list">
                     ${group.members.map((m) => html`
                       <button
                         key=${m.name}
                         type="button"
-                        class=${`kgb-member-pill mono ${activeKeeper?.name === m.name ? 'is-active' : ''}`.trim()}
+                        className=${`kgb-member-pill mono ${activeKeeper?.name === m.name ? 'is-active' : ''}`.trim()}
                         onClick=${() => onSelectKeeper?.(m.name)}
                       >
                         ${m.name}

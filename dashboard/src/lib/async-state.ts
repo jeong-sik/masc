@@ -8,7 +8,7 @@
 //
 // After:  const resource = createAsyncResource<T>()
 
-import { signal, type Signal } from '@preact/signals'
+import { signal, type Signal } from '@preact/signals-react'
 
 // ── Discriminated union ──
 

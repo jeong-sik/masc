@@ -12,8 +12,8 @@
  * supplement status without blocking or replacing HTTP state.
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
@@ -394,25 +394,25 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   const turns = conversation?.turns ?? []
 
   return html`
-    <div class="kp-chat-shell" data-keeper-tab="chat" data-testid="ma-keeper-chat">
-      <div class="kp-chat-main">
+    <div className="kp-chat-shell" data-keeper-tab="chat" data-testid="ma-keeper-chat">
+      <div className="kp-chat-main">
         <!-- Conversation Toolbar -->
-        <div class="kp-chat-toolbar">
-          <div class="kp-pill-row">
-            <span class="kp-pill" data-tone=${conversation?.conversation_id ? 'info' : 'default'}>
+        <div className="kp-chat-toolbar">
+          <div className="kp-pill-row">
+            <span className="kp-pill" data-tone=${conversation?.conversation_id ? 'info' : 'default'}>
               ${conversation?.conversation_id
                 ? `대화 ${shortConvId(conversation.conversation_id)}${isViewingHistorical ? ' (이전 기록)' : ' (현재)'}`
                 : '진행 중인 대화 없음'}
             </span>
-            <span class="kp-pill">전체 대화 ${conversations.length}건</span>
+            <span className="kp-pill">전체 대화 ${conversations.length}건</span>
             ${assignedRuntime?.model && html`
-              <span class="kp-pill" data-tone="brass">${assignedRuntime.model}</span>
+              <span className="kp-pill" data-tone="brass">${assignedRuntime.model}</span>
             `}
           </div>
-          <div class="kp-pill-row">
+          <div className="kp-pill-row">
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               disabled=${busy}
               onClick=${() => void loadConversation(selectedConversationId)}
             >
@@ -420,7 +420,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
             </button>
             <button
               type="button"
-              class="btn-primary"
+              className="btn-primary"
               data-testid="ma-new-conversation-btn"
               disabled=${busy || keeper.runtime_id === null}
               onClick=${() => void handleStartConversation()}
@@ -432,22 +432,22 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
 
         ${observerSignal && html`
           <div
-            class="kp-ma-observer-strip"
+            className="kp-ma-observer-strip"
             data-testid="ma-keeper-observer-signal"
             role="status"
           >
-            <span class="kp-pill" data-tone="brass">LIVE /auth/events</span>
-            <span class="kp-roster-sub">
+            <span className="kp-pill" data-tone="brass">LIVE /auth/events</span>
+            <span className="kp-roster-sub">
               ${observerSignal.eventType} · ${observerSignal.keeperId} · ${observerSignal.summary}
             </span>
             ${observerSignal.textTail && html`
-              <span class="kp-live-turn-tail">${observerSignal.textTail}</span>
+              <span className="kp-live-turn-tail">${observerSignal.textTail}</span>
             `}
           </div>
         `}
 
         ${conversations.length > 0 && html`
-          <div class="kp-ma-conv-bar" role="region" aria-label="개인 Keeper 대화 목록">
+          <div className="kp-ma-conv-bar" role="region" aria-label="개인 Keeper 대화 목록">
             ${conversations.map((conv) => {
               const isCurrent = conv.conversation_id === conversation?.current_conversation_id
               const isActive = conv.conversation_id === conversation?.conversation_id
@@ -457,23 +457,23 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               return html`
                 <div
                   key=${conv.conversation_id}
-                  class="kp-ma-conv-item"
+                  className="kp-ma-conv-item"
                   data-active=${isActive ? 'true' : 'false'}
                   data-failed=${deletionFailed ? 'true' : 'false'}
                   data-conversation-id=${conv.conversation_id}
                 >
                   <button
                     type="button"
-                    class="kp-ma-conv-select"
+                    className="kp-ma-conv-select"
                     disabled=${busy || deletionFailed}
                     aria-pressed=${isActive ? 'true' : 'false'}
                     title=${`${conv.conversation_id} (${conv.provider_account_id})`}
                     onClick=${() => handleSelectConversation(conv)}
                   >
-                    <span class="kp-roster-name">
+                    <span className="kp-roster-name">
                       ${shortConvId(conv.conversation_id)}
                     </span>
-                    <span class="kp-roster-sub">
+                    <span className="kp-roster-sub">
                       ${formatMsTimestamp(conv.started_at_ms)}
                       ${isCurrent ? ' · 현재' : ''}
                       ${deletionFailed ? ' · 삭제 실패' : ''}
@@ -481,10 +481,10 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                   </button>
                   ${isConfirming
                     ? html`
-                        <div class="kp-pill-row">
+                        <div className="kp-pill-row">
                           <button
                             type="button"
-                            class="kp-btn-danger"
+                            className="kp-btn-danger"
                             data-testid=${`ma-confirm-delete-${conv.conversation_id}`}
                             disabled=${busy}
                             onClick=${() => void handleDeleteConversation(conv.conversation_id)}
@@ -493,7 +493,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                           </button>
                           <button
                             type="button"
-                            class="btn-ghost"
+                            className="btn-ghost"
                             disabled=${busy}
                             onClick=${() => setConfirmDeleteId(null)}
                           >
@@ -504,7 +504,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                     : html`
                         <button
                           type="button"
-                          class="btn-ghost kp-toggle-btn"
+                          className="btn-ghost kp-toggle-btn"
                           data-testid=${`ma-delete-conv-${conv.conversation_id}`}
                           disabled=${busy}
                           onClick=${() => setConfirmDeleteId(conv.conversation_id)}
@@ -519,11 +519,11 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
         `}
 
         ${isViewingHistorical && html`
-          <div class="kp-notice" data-tone="info" role="status" data-testid="ma-historical-banner">
+          <div className="kp-notice" data-tone="info" role="status" data-testid="ma-historical-banner">
             이전 대화 기록을 읽기 전용으로 보고 있습니다. 새 메시지를 보내려면 현재 대화로 이동하세요.
             <button
               type="button"
-              class="btn-ghost kp-toggle-btn"
+              className="btn-ghost kp-toggle-btn"
               onClick=${() => {
                 selectedConversationIdRef.current = null
                 setSelectedConversationId(null)
@@ -536,22 +536,22 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
         `}
 
         <!-- Transcript Stage -->
-        <div class="kp-chat-stage">
-          <div class="kp-chat-list" aria-label="대화 기록">
-            <div class="kp-chat-feed">
+        <div className="kp-chat-stage">
+          <div className="kp-chat-list" aria-label="대화 기록">
+            <div className="kp-chat-feed">
               ${loading && !conversation && html`
-                <div class="kp-empty" role="status">
+                <div className="kp-empty" role="status">
                   <${InlineSpinner} size="xs" /> 대화 기록을 불러오는 중…
                 </div>
               `}
 
               ${loadError && html`
-                <div class="kp-card" role="alert" data-testid="ma-conversation-error">
-                  <div class="ap-error">${loadError}</div>
-                  <div class="kp-lifecycle-bar">
+                <div className="kp-card" role="alert" data-testid="ma-conversation-error">
+                  <div className="ap-error">${loadError}</div>
+                  <div className="kp-lifecycle-bar">
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       onClick=${() => void loadConversation(selectedConversationId)}
                     >
                       대화 다시 불러오기
@@ -559,7 +559,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                     ${selectedConversationId !== null && html`
                       <button
                         type="button"
-                        class="btn-ghost"
+                        className="btn-ghost"
                         onClick=${() => {
                           selectedConversationIdRef.current = null
                           setSelectedConversationId(null)
@@ -572,7 +572,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                     ${keeper.runtime_id !== null && html`
                       <button
                         type="button"
-                        class="btn-primary"
+                        className="btn-primary"
                         disabled=${busy}
                         onClick=${() => void handleStartConversation()}
                       >
@@ -584,7 +584,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               `}
 
               ${!loading && !loadError && turns.length === 0 && !ephemeralReply && !sendingMessage && html`
-                <div class="kp-empty" data-testid="ma-conversation-empty">
+                <div className="kp-empty" data-testid="ma-conversation-empty">
                   ${keeper.runtime_id === null
                     ? '이 개인 Keeper에 아직 런타임이 연결되지 않았습니다. 상단에서 개인 런타임을 연결한 뒤 대화를 시작하세요.'
                     : conversation?.conversation_id
@@ -594,41 +594,41 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               `}
 
               ${turns.map((turn, idx) => html`
-                <div key=${`${turn.asked_at_ms}-${idx}`} class="kp-ma-turn-pair" data-testid="ma-turn-pair">
-                  <article class="kp-msg" data-role="user">
-                    <div class="kp-msg-head">
+                <div key=${`${turn.asked_at_ms}-${idx}`} className="kp-ma-turn-pair" data-testid="ma-turn-pair">
+                  <article className="kp-msg" data-role="user">
+                    <div className="kp-msg-head">
                       <strong>나</strong>
-                      <span class="kp-msg-time">${formatMsTimestamp(turn.asked_at_ms)}</span>
+                      <span className="kp-msg-time">${formatMsTimestamp(turn.asked_at_ms)}</span>
                     </div>
-                    <div class="kp-msg-body kp-delegate-prompt">${turn.message}</div>
+                    <div className="kp-msg-body kp-delegate-prompt">${turn.message}</div>
                   </article>
 
                   ${turn.outcome.outcome === 'answered' && html`
-                    <article class="kp-msg" data-role="assistant">
-                      <div class="kp-msg-head">
+                    <article className="kp-msg" data-role="assistant">
+                      <div className="kp-msg-head">
                         <span>
                           <strong>${keeper.keeper_id}</strong>
-                          <span class="kp-pill">${turn.outcome.model}</span>
+                          <span className="kp-pill">${turn.outcome.model}</span>
                         </span>
-                        <span class="kp-msg-time">${formatMsTimestamp(turn.outcome.answered_at_ms)}</span>
+                        <span className="kp-msg-time">${formatMsTimestamp(turn.outcome.answered_at_ms)}</span>
                       </div>
-                      <div class="kp-msg-body">
+                      <div className="kp-msg-body">
                         <${MarkdownContent} text=${turn.outcome.text} linkPreviews />
                       </div>
                     </article>
                   `}
 
                   ${turn.outcome.outcome === 'failed' && html`
-                    <article class="kp-msg" data-role="request_failure" data-testid="ma-turn-failed">
-                      <div class="kp-msg-head">
+                    <article className="kp-msg" data-role="request_failure" data-testid="ma-turn-failed">
+                      <div className="kp-msg-head">
                         <strong>응답 실패 (${turn.outcome.raw_failure})</strong>
-                        <span class="kp-msg-time">${formatMsTimestamp(turn.outcome.failed_at_ms)}</span>
+                        <span className="kp-msg-time">${formatMsTimestamp(turn.outcome.failed_at_ms)}</span>
                       </div>
-                      <div class="kp-msg-body">
+                      <div className="kp-msg-body">
                         ${formatPersonalTurnFailure(turn.outcome.failure, turn.outcome.raw_failure)}
                       </div>
                       ${turn.outcome.model_may_have_read && html`
-                        <div class="kp-roster-sub kp-wrap-text">
+                        <div className="kp-roster-sub kp-wrap-text">
                           클라이언트가 요청을 시작했으므로 모델이 이 메시지를 읽었을 수 있습니다.
                         </div>
                       `}
@@ -636,11 +636,11 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                   `}
 
                   ${turn.outcome.outcome === 'unrecorded' && html`
-                    <article class="kp-msg" data-role="request_failure" data-testid="ma-turn-unrecorded">
-                      <div class="kp-msg-head">
+                    <article className="kp-msg" data-role="request_failure" data-testid="ma-turn-unrecorded">
+                      <div className="kp-msg-head">
                         <strong>결과 미기록 (unrecorded)</strong>
                       </div>
-                      <div class="kp-msg-body">
+                      <div className="kp-msg-body">
                         질문은 기록되었지만 응답 결과가 기록되지 않았습니다.
                         ${turn.outcome.model_may_have_read ? ' 모델이 이 메시지를 읽었을 수 있습니다.' : ''}
                       </div>
@@ -650,27 +650,27 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               `)}
 
               ${ephemeralReply && html`
-                <div class="kp-ma-turn-pair" data-testid="ma-ephemeral-reply">
-                  <article class="kp-msg" data-role="user">
-                    <div class="kp-msg-head">
+                <div className="kp-ma-turn-pair" data-testid="ma-ephemeral-reply">
+                  <article className="kp-msg" data-role="user">
+                    <div className="kp-msg-head">
                       <strong>나</strong>
-                      <span class="kp-msg-time">${formatMsTimestamp(ephemeralReply.atMs)}</span>
+                      <span className="kp-msg-time">${formatMsTimestamp(ephemeralReply.atMs)}</span>
                     </div>
-                    <div class="kp-msg-body kp-delegate-prompt">${ephemeralReply.message}</div>
+                    <div className="kp-msg-body kp-delegate-prompt">${ephemeralReply.message}</div>
                   </article>
-                  <article class="kp-msg" data-role="assistant">
-                    <div class="kp-msg-head">
+                  <article className="kp-msg" data-role="assistant">
+                    <div className="kp-msg-head">
                       <span>
                         <strong>${keeper.keeper_id}</strong>
-                        <span class="kp-pill">${ephemeralReply.model}</span>
-                        <span class="kp-pill" data-tone="warn">일회성 응답 (미저장)</span>
+                        <span className="kp-pill">${ephemeralReply.model}</span>
+                        <span className="kp-pill" data-tone="warn">일회성 응답 (미저장)</span>
                       </span>
-                      <span class="kp-msg-time">${formatMsTimestamp(ephemeralReply.atMs)}</span>
+                      <span className="kp-msg-time">${formatMsTimestamp(ephemeralReply.atMs)}</span>
                     </div>
-                    <div class="kp-msg-body">
+                    <div className="kp-msg-body">
                       <${MarkdownContent} text=${ephemeralReply.text} linkPreviews />
                     </div>
-                    <div class="kp-roster-sub kp-wrap-text">
+                    <div className="kp-roster-sub kp-wrap-text">
                       이 런타임(${ephemeralReply.runtimeId})의 응답은 서버 대화 기록에 저장되지 않습니다.
                     </div>
                   </article>
@@ -678,19 +678,19 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               `}
 
               ${sendingMessage !== null && html`
-                <div class="kp-ma-turn-pair" data-testid="ma-turn-pending">
-                  <article class="kp-msg" data-role="user">
-                    <div class="kp-msg-head">
+                <div className="kp-ma-turn-pair" data-testid="ma-turn-pending">
+                  <article className="kp-msg" data-role="user">
+                    <div className="kp-msg-head">
                       <strong>나</strong>
-                      <span class="kp-pill" data-tone="info">전송 중</span>
+                      <span className="kp-pill" data-tone="info">전송 중</span>
                     </div>
-                    <div class="kp-msg-body kp-delegate-prompt">${sendingMessage}</div>
+                    <div className="kp-msg-body kp-delegate-prompt">${sendingMessage}</div>
                   </article>
-                  <div class="kp-live-turn-card" role="status">
-                    <div class="kp-turn-progress">
-                      <span class="kp-live-dot" aria-hidden="true" />
+                  <div className="kp-live-turn-card" role="status">
+                    <div className="kp-turn-progress">
+                      <span className="kp-live-dot" aria-hidden="true" />
                       <strong>${keeper.keeper_id} 응답 대기 중…</strong>
-                      <span class="kp-roster-sub">동기 HTTP 요청 (최대 120초)</span>
+                      <span className="kp-roster-sub">동기 HTTP 요청 (최대 120초)</span>
                     </div>
                   </div>
                 </div>
@@ -700,14 +700,14 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
         </div>
 
         <!-- Composer -->
-        <div class="kp-ma-composer">
+        <div className="kp-ma-composer">
           ${actionError && html`
-            <div class="ap-error" role="alert" data-testid="ma-turn-action-error">
+            <div className="ap-error" role="alert" data-testid="ma-turn-action-error">
               ${actionError}
             </div>
           `}
           <textarea
-            class="kp-textarea"
+            className="kp-textarea"
             rows=${3}
             aria-label="개인 Keeper 메시지 입력"
             placeholder=${keeper.runtime_id === null
@@ -729,10 +729,10 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               }
             }}
           />
-          <div class="kp-ma-composer-foot">
-            <div class="kp-pill-row">
+          <div className="kp-ma-composer-foot">
+            <div className="kp-pill-row">
               <span
-                class="kp-pill"
+                className="kp-pill"
                 data-tone=${overByteLimit ? 'bad' : draftBytes > 3600 ? 'warn' : 'default'}
                 data-testid="ma-composer-bytes"
               >
@@ -741,7 +741,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               ${keeper.runtime_id === null && html`
                 <button
                   type="button"
-                  class="btn-ghost kp-toggle-btn"
+                  className="btn-ghost kp-toggle-btn"
                   onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
                 >
                   Runtime → Quotas 열기
@@ -750,7 +750,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
             </div>
             <button
               type="button"
-              class="btn-primary"
+              className="btn-primary"
               data-testid="ma-send-turn-btn"
               disabled=${busy || keeper.runtime_id === null || !canTargetCurrentConversation || overByteLimit}
               onClick=${() => void handleSendTurn()}

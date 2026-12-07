@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { html } from 'htm/preact'
-import { act, cleanup, render } from '@testing-library/preact'
+import { html } from '../lib/html'
+import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuickPeekDrawer } from '../components/primitives/quick-peek-drawer'
 import { activeWorkspaceId, authSession, resetAuthStateForTests } from '../core/auth'

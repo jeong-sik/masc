@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -175,7 +175,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     releaseAllViewStreams()
     resourceCache.clearAll()
@@ -209,7 +209,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const toggle = await vi.waitFor(() => {
       const el = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')
       expect(el).not.toBeNull()
@@ -313,7 +313,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
 
     render(
       html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     const laneConfigToggle = await vi.waitFor(() => {
       const btn = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')
@@ -471,7 +471,7 @@ candidates = ["safe.model"]
 
     render(
       html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(50)
     ;(container.querySelector('[data-testid="lane-config-toggle"]') as HTMLButtonElement).click()
@@ -554,7 +554,7 @@ candidates = ["safe.model"]
       respond(valid())
       await vi.waitFor(() => expect(diff()).not.toBeNull())
     }
-    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(editor)
     await vi.waitFor(() => expect(button('Diff 미리보기')).toBeTruthy())
     await finishCurrentPreview()
@@ -662,8 +662,8 @@ candidates = ["safe.model"]
     const quota = document.createElement('div')
     document.body.appendChild(quota)
     try {
-      render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-      render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, quota)
+      render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container: quota })
       await vi.waitFor(() => expect(reads).toContain(originalRevision))
       await vi.waitFor(() => expect(container.querySelector('[data-testid="lane-config-toggle"]')).not.toBeNull())
       container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')!.click()
@@ -720,7 +720,7 @@ candidates = ["safe.model"]
       await vi.waitFor(() => expect(credentials).toEqual([{
         provider_id: 'openai', secret: 'fixture-secret', source_revision: newRevision,
       }]))
-      render(null, quota)
+      render(null, { container: quota })
       finishCredential()
       await vi.waitFor(() => expect(runtimeTomlSourceGeneration.peek()).toBe(credentialGeneration + 1))
       await vi.waitFor(() => {
@@ -730,7 +730,7 @@ candidates = ["safe.model"]
       })
     } finally {
       finishCredential()
-      render(null, quota)
+      render(null, { container: quota })
       quota.remove()
     }
   })
@@ -775,7 +775,7 @@ candidates = ["safe.model"]
       if (url.startsWith('/api/v1/dashboard/runtime-probe')) return jsonResponse({ probe: { providers: [] } })
       return jsonResponse({})
     })
-    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const toggle = await vi.waitFor(() => {
       const button = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')
       expect(button).not.toBeNull()
@@ -901,7 +901,7 @@ candidates = ["safe.model"]
 
     render(
       html`<${KeeperChatTab} keeper=${makeKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
-      container,
+      { container },
     )
     await vi.waitFor(() => expect(container.querySelector('[data-testid="chat-thinking-card"]')).not.toBeNull())
 
@@ -1058,7 +1058,7 @@ candidates = ["safe.model"]
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-123' })
     render(
       html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(50)
     ;(container.querySelector('[data-testid="provider-inventory-toggle"]') as HTMLButtonElement).click()
@@ -1089,7 +1089,7 @@ candidates = ["safe.model"]
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.trim() === '계정 검증')).toBe(false)
 
     // 2) Personal CLI OAuth (Re-auth): routes through /api/v1/setup/accounts/login* and auto-verifies via POST /api/v1/setup/accounts/verify on complete
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
     streamGate = Promise.resolve()
     authSession.value = makeSignedInSession({
@@ -1102,7 +1102,7 @@ candidates = ["safe.model"]
     })
     render(
       html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(50)
     ;(container.querySelector('[data-testid="provider-inventory-toggle"]') as HTMLButtonElement).click()
@@ -1274,7 +1274,7 @@ candidates = ["safe.model"]
     authSession.value = makeSignedInSession({ role: 'admin' })
     render(
       html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     const button = (label: string) =>
       [...container.querySelectorAll('button')].find((node) => node.textContent?.trim() === label)
@@ -1337,7 +1337,7 @@ candidates = ["safe.model"]
     }) as typeof fetch
 
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const panel = () => container.querySelector('[data-testid="setup-login-panel"]')
     let loginButton!: HTMLButtonElement
     await vi.waitFor(() => {
@@ -1454,7 +1454,7 @@ candidates = ["safe.model"]
 
     render(
       html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(40)
 
@@ -1528,8 +1528,8 @@ candidates = ["safe.model"]
     expect(container.querySelector('[data-testid="tools-oauth-device-code"]')!.textContent).toBe('GHAB-5678')
 
     // KeeperConfigTab also exposes guided OAuth App drawer WITH copyable Callback URL
-    render(null, container)
-    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, container)
+    render(null, { container })
+    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     await waitFor(() => (container.textContent ?? '').includes('Slack'))
     expect(container.textContent).toContain('Slack')
     const cfgAppBtn = [...container.querySelectorAll('button')].find((b) =>
@@ -1543,10 +1543,10 @@ candidates = ["safe.model"]
 
     // Flow 3: AccountWorkspace sign-in link preserves ?return_to=%2Fdashboard%23account
     authSession.value = makeSignedOutSession({ google: true, github: true, local_operator: false })
-    render(null, container)
+    render(null, { container })
     render(
       html`<${AccountWorkspace} subroute="profile" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(20)
     const signInLink = container.querySelector('[data-testid="account-oauth-signin-link"]') as HTMLAnchorElement
@@ -1589,7 +1589,7 @@ candidates = ["safe.model"]
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const tab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Keeper OAuth'))
       if (!tab) throw new Error('OAuth tab not ready')
@@ -1620,8 +1620,8 @@ candidates = ["safe.model"]
     )
 
     // KeeperConfigTab enforces the same per-row callback precedence
-    render(null, container)
-    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, container)
+    render(null, { container })
+    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     await waitFor(() => (container.textContent ?? '').includes('Calendly'))
 
     const cfgSetupBtns = () =>
@@ -1669,7 +1669,7 @@ candidates = ["safe.model"]
       if (!found) throw new Error(`Missing button: ${text}`)
       found.click()
     }
-    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const tab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Keeper OAuth'))
       if (!tab) throw new Error('OAuth tab not ready')
@@ -1740,7 +1740,7 @@ candidates = ["safe.model"]
 
     render(
       html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(40)
     const oauthTab = [...container.querySelectorAll('button')].find((b) =>

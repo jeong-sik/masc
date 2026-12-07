@@ -1,7 +1,6 @@
 import { isDismissEscape } from '../../lib/keyboard'
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 
 interface DialogOverlayProps {
@@ -11,7 +10,7 @@ interface DialogOverlayProps {
   overlayClass?: string
   panelClass?: string
   initialFocusRef?: { current: HTMLElement | null }
-  children: ComponentChildren
+  children: ReactNode
 }
 
 // Animation tokens (#11747) wired through Tailwind arbitrary values.
@@ -113,7 +112,7 @@ export function DialogOverlay({
 
   return html`
     <div
-      class=${overlayCls}
+      className=${overlayCls}
       data-dialog-overlay=""
       data-state=${state}
       onClick=${(event: Event) => {
@@ -124,7 +123,7 @@ export function DialogOverlay({
     >
       <div
         ref=${panelRef}
-        class=${panelCls}
+        className=${panelCls}
         role="dialog"
         aria-modal="true"
         aria-labelledby=${labelledBy}

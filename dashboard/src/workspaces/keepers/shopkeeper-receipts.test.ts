@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { resetObserverStateForTests, startObserverStream, subscribeObserverFrames, viewProvenance } from '../../core/observer'

@@ -1,12 +1,12 @@
 import htm from 'htm'
-import { h } from 'preact'
-import type { ComponentType, ComponentChildren } from 'preact'
+import { h } from '../src/lib/html'
+import type { ComponentType, ReactNode } from 'react'
 
 // Each instrumented HTM site owns its cache and source location. Creating
 // native nodes here preserves Preact refs, keys, handlers and nested templates.
 function bindSourceHtml(source: string) {
   return htm.bind((tag: string | ComponentType, props: Record<string, unknown> | null,
-    ...children: ComponentChildren[]) => h(tag, typeof tag === 'string'
+    ...children: ReactNode[]) => h(tag, typeof tag === 'string'
       ? { ...props, 'data-masc-source': source } : props, ...children))
 }
 

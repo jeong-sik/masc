@@ -12,7 +12,7 @@ import './styles/surfaces.css'
 import './styles/user-prefs.css'
 
 import { render } from 'preact'
-import { html } from 'htm/preact'
+import { html } from './lib/html'
 import { App } from './app'
 import { initUserPrefs } from './lib/user-prefs'
 

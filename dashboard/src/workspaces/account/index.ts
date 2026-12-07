@@ -9,9 +9,8 @@
  * - `unavailable`: explicit error & retry bootstrap
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactElement, useEffect, useRef, useState } from 'react'
 import {
   authSession,
   bootstrapAuthSession,
@@ -33,10 +32,10 @@ import { ROUTE } from '../../routes/paths'
 
 const ADMIN_TABS = new Set(['members', 'permission-sets', 'invites', 'allowlist'])
 
-function ProviderSeparationNote({ onNavigate }: { readonly onNavigate: (path: string) => void }): VNode {
+function ProviderSeparationNote({ onNavigate }: { readonly onNavigate: (path: string) => void }): ReactElement {
   return html`
     <p
-      class="ap-muted"
+      className="ap-muted"
       role="note"
       data-testid="account-provider-callout"
       style=${{
@@ -74,7 +73,7 @@ function SignInGate({
   session,
 }: {
   readonly session: Extract<AuthSession, { readonly kind: 'signed_out' }>
-}): VNode {
+}): ReactElement {
   const { google, github, local_operator: localOperator } = session.authMethods
   const hasOAuth = google || github
   const noneAvailable = !hasOAuth && !localOperator
@@ -115,22 +114,22 @@ function SignInGate({
   }
 
   return html`
-    <section class="ap-card ap-signin-gate" data-testid="account-signin-gate">
-      <header class="ap-card-head">
+    <section className="ap-card ap-signin-gate" data-testid="account-signin-gate">
+      <header className="ap-card-head">
         <div>
-          <span class="ap-eyebrow">OPERATOR SIGN IN</span>
-          <h2 class="ap-card-title">Sign in to MASC</h2>
-          <p class="ap-card-sub">
+          <span className="ap-eyebrow">OPERATOR SIGN IN</span>
+          <h2 className="ap-card-title">Sign in to MASC</h2>
+          <p className="ap-card-sub">
             Sign in to watch and steer the Keepers of this workspace.
           </p>
         </div>
       </header>
 
-      <div class="ap-signin-actions">
+      <div className="ap-signin-actions">
         ${hasOAuth && html`
           <a
             href="/?return_to=%2Fdashboard%23account"
-            class="btn-primary ap-signin-btn"
+            className="btn-primary ap-signin-btn"
             data-testid="account-oauth-signin-link"
             data-oauth-providers=${[google ? 'google' : '', github ? 'github' : ''].filter(Boolean).join(',')}
           >
@@ -140,28 +139,28 @@ function SignInGate({
                 ? 'Continue to Google OIDC Sign-In'
                 : 'Continue to GitHub OAuth Sign-In'}
           </a>
-          <p class="ap-muted">
+          <p className="ap-muted">
             Redirects to the server sign-in page (<code>/</code>) where OAuth form submission is permitted by strict CSP, then returns to <code>/dashboard#account</code>.
           </p>
         `}
 
         ${localOperator && html`
-          <p class="ap-muted" data-testid="local-operator-login-hint">
+          <p className="ap-muted" data-testid="local-operator-login-hint">
             On the computer that runs this server, run <code>masc dashboard</code> in a terminal:
             it opens this page signed in. Or paste the contents of the workspace's
             <code>.masc/auth/local-operator.key</code> file below.
           </p>
           <form
-            class="ap-form-row"
+            className="ap-form-row"
             data-testid="local-operator-login-form"
             onSubmit=${(e: Event) => { void handleLocalLogin(e) }}
           >
-            <label class="ap-field ap-field--grow">
+            <label className="ap-field ap-field--grow">
               <span>Local operator key</span>
               <input
                 type="password"
-                class="ap-input mono"
-                autocomplete="current-password"
+                className="ap-input mono"
+                autoComplete="current-password"
                 placeholder="Contents of .masc/auth/local-operator.key"
                 value=${operatorKey}
                 disabled=${submitting}
@@ -171,19 +170,19 @@ function SignInGate({
                 }}
               />
             </label>
-            <button type="submit" class="btn-primary" disabled=${submitting}>
+            <button type="submit" className="btn-primary" disabled=${submitting}>
               ${submitting ? 'Signing in…' : 'Local Operator Sign-In'}
             </button>
           </form>
           ${loginError && html`
-            <div class="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="local-operator-login-error">
+            <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="local-operator-login-error">
               ${loginError}
             </div>
           `}
         `}
 
         ${noneAvailable && html`
-          <div class="ap-inline-alert ap-inline-alert--warn" role="alert">
+          <div className="ap-inline-alert ap-inline-alert--warn" role="alert">
             No sign-in method (Google OIDC, GitHub OAuth, or Local Operator) is enabled on this server&apos;s <code>/health</code> capabilities.
           </div>
         `}
@@ -192,33 +191,33 @@ function SignInGate({
   `
 }
 
-export function AccountWorkspace(props: WorkspaceViewProps): VNode {
+export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
   const activeTab = props.subroute || 'profile'
 
   return html`
-    <div class="ap-workspace ap-account-workspace" data-testid="account-workspace">
-      <header class="ap-workspace-head">
-        <span class="ap-eyebrow">SYSTEM · OPERATOR IDENTITY</span>
-        <h1 class="ap-workspace-title">Account & Workspace Access</h1>
+    <div className="ap-workspace ap-account-workspace" data-testid="account-workspace">
+      <header className="ap-workspace-head">
+        <span className="ap-eyebrow">SYSTEM · OPERATOR IDENTITY</span>
+        <h1 className="ap-workspace-title">Account & Workspace Access</h1>
         <${ProviderSeparationNote} onNavigate=${props.onNavigate} />
       </header>
 
       ${session.kind === 'probing' && html`
-        <section class="ap-card" role="status">
-          <p class="ap-muted">인증 및 서버 상태를 확인하는 중…</p>
+        <section className="ap-card" role="status">
+          <p className="ap-muted">인증 및 서버 상태를 확인하는 중…</p>
         </section>
       `}
 
       ${session.kind === 'unavailable' && html`
-        <section class="ap-card" role="alert" data-testid="account-unavailable">
-          <h2 class="ap-card-title">Server Unavailable</h2>
-          <p class="ap-muted">${session.reason}</p>
+        <section className="ap-card" role="alert" data-testid="account-unavailable">
+          <h2 className="ap-card-title">Server Unavailable</h2>
+          <p className="ap-muted">${session.reason}</p>
           <button
             type="button"
-            class="btn-primary"
+            className="btn-primary"
             onClick=${() => { void bootstrapAuthSession().then(() => startObserverStream()) }}
           >
             Retry Connection
@@ -227,16 +226,16 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
       `}
 
       ${session.kind === 'account_changed' && html`
-        <section class="ap-card ap-inline-panel--err" role="alert" data-testid="account-changed-banner">
-          <h2 class="ap-card-title">다른 탭에서 계정이 변경되었습니다</h2>
-          <p class="ap-card-sub">
-            이전 계정(<code class="mono">${session.previousAccountId ?? '없음'}</code>)에서
-            새 계정(<code class="mono">${session.nextAccountId ?? '로그아웃'}</code>)(으)로 세션이 바뀌었습니다.
+        <section className="ap-card ap-inline-panel--err" role="alert" data-testid="account-changed-banner">
+          <h2 className="ap-card-title">다른 탭에서 계정이 변경되었습니다</h2>
+          <p className="ap-card-sub">
+            이전 계정(<code className="mono">${session.previousAccountId ?? '없음'}</code>)에서
+            새 계정(<code className="mono">${session.nextAccountId ?? '로그아웃'}</code>)(으)로 세션이 바뀌었습니다.
             오동작 방지를 위해 이 탭의 모든 변경 요청이 중단되었습니다.
           </p>
           <button
             type="button"
-            class="btn-primary"
+            className="btn-primary"
             onClick=${() => { void bootstrapAuthSession().then(() => startObserverStream()) }}
           >
             현재 세션 다시 불러오기
@@ -254,7 +253,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
         const isAdminTab = ADMIN_TABS.has(activeTab)
         return html`
           ${mobile && html`
-            <div class="ap-acct-tabs" role="tablist" aria-label="Account sections">
+            <div className="ap-acct-tabs" role="tablist" aria-label="Account sections">
               ${([
                 { id: 'profile', label: 'Profile & Sessions', requires: 'public' as const },
                 { id: 'pats', label: 'Personal Access Tokens', requires: 'member' as const },
@@ -270,12 +269,12 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
                     type="button"
                     role="tab"
                     aria-selected=${activeTab === tab.id ? 'true' : 'false'}
-                    class=${`ap-acct-tab${activeTab === tab.id ? ' is-active' : ''}${locked ? ' is-locked' : ''}`}
+                    className=${`ap-acct-tab${activeTab === tab.id ? ' is-active' : ''}${locked ? ' is-locked' : ''}`}
                     data-rbac-locked=${locked ? 'true' : undefined}
                     onClick=${() => props.onNavigate(`${ROUTE.account}/${tab.id}`)}
                   >
                     <span>${tab.label}</span>
-                    ${locked && html`<span class="ap-acct-lock" aria-label="권한 제한">🔒</span>`}
+                    ${locked && html`<span className="ap-acct-lock" aria-label="권한 제한">🔒</span>`}
                   </button>
                 `
               })}
@@ -284,25 +283,25 @@ export function AccountWorkspace(props: WorkspaceViewProps): VNode {
 
           ${isAdminTab && !isAdmin
             ? html`
-                <section class="ap-card" role="status" data-testid="account-admin-locked">
-                  <h2 class="ap-card-title">관리자 전용 영역</h2>
-                  <p class="ap-muted">
-                    현재 역할(<code class="mono">${session.role}</code>)은 <strong>${activeTab}</strong> 관리 권한이 없습니다.
+                <section className="ap-card" role="status" data-testid="account-admin-locked">
+                  <h2 className="ap-card-title">관리자 전용 영역</h2>
+                  <p className="ap-muted">
+                    현재 역할(<code className="mono">${session.role}</code>)은 <strong>${activeTab}</strong> 관리 권한이 없습니다.
                     권한 없는 API 요청은 전송하지 않습니다.
                   </p>
-                  <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
+                  <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
                     Profile로 돌아가기
                   </button>
                 </section>
               `
             : activeTab === 'pats' && !isMember
               ? html`
-                  <section class="ap-card" role="status" data-testid="account-role-restricted">
-                    <h2 class="ap-card-title">멤버 전용 영역</h2>
-                    <p class="ap-muted">
-                      현재 역할(<code class="mono">${session.role}</code>)은 Personal Access Token을 관리할 수 없습니다.
+                  <section className="ap-card" role="status" data-testid="account-role-restricted">
+                    <h2 className="ap-card-title">멤버 전용 영역</h2>
+                    <p className="ap-muted">
+                      현재 역할(<code className="mono">${session.role}</code>)은 Personal Access Token을 관리할 수 없습니다.
                     </p>
-                    <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
+                    <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
                       Profile로 돌아가기
                     </button>
                   </section>

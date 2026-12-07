@@ -9,9 +9,8 @@
  * - Columns with a declared `width` keep their place whichever rows are drawn.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useCallback, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import {
   createColumnHelper,
   createSortedRowModel,
@@ -21,7 +20,7 @@ import {
   tableFeatures,
   useTable,
   type SortingState,
-} from '@tanstack/preact-table'
+} from '@tanstack/react-table'
 import { formatObserved, type Observed } from '../../core/resource-cache'
 import { tCommon } from '../../lib/copy'
 import { EmptyState } from '../common/feedback-state'
@@ -39,7 +38,7 @@ export interface DataTableColumn<T> {
   readonly id: string
   readonly header: string
   readonly accessor?: (row: T) => unknown
-  readonly cell?: (row: T) => ComponentChildren
+  readonly cell?: (row: T) => ReactNode
   readonly observed?: (row: T) => Observed<unknown>
   readonly formatValue?: (value: unknown) => string
   readonly numeric?: boolean
@@ -115,19 +114,19 @@ function resolveCellTooltip<T>(col: DataTableColumn<T>, row: T): string | undefi
   return text.length > 24 ? text : undefined
 }
 
-function renderCellContent<T>(col: DataTableColumn<T>, row: T): ComponentChildren {
+function renderCellContent<T>(col: DataTableColumn<T>, row: T): ReactNode {
   if (col.cell) return col.cell(row)
   if (col.observed) {
     const obs = col.observed(row)
     const text = formatObserved(obs, col.formatValue)
     if (obs.kind === 'absent' || obs.kind === 'unreported') {
-      return html`<span class="dtable-absent">${text}</span>`
+      return html`<span className="dtable-absent">${text}</span>`
     }
     return text
   }
   const raw = col.accessor ? col.accessor(row) : undefined
   if (raw === undefined || raw === null) {
-    return html`<span class="dtable-absent">${tCommon('empty')}</span>`
+    return html`<span className="dtable-absent">${tCommon('empty')}</span>`
   }
   return col.formatValue ? col.formatValue(raw) : String(raw)
 }
@@ -249,10 +248,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     : undefined
 
   return html`
-    <div class=${`dtable-wrap ${props.className ?? ''}`.trim()}>
-      <div ref=${scrollRef} class="dtable-scroll ap-scroll-shadow" style=${scrollStyle}>
-        <table class="dtable" data-sized=${sized ? 'true' : undefined}>
-          ${props.caption && html`<caption class="sr-only">${props.caption}</caption>`}
+    <div className=${`dtable-wrap ${props.className ?? ''}`.trim()}>
+      <div ref=${scrollRef} className="dtable-scroll ap-scroll-shadow" style=${scrollStyle}>
+        <table className="dtable" data-sized=${sized ? 'true' : undefined}>
+          ${props.caption && html`<caption className="sr-only">${props.caption}</caption>`}
           ${sized && html`
             <colgroup>
               ${props.columns.map((col) => html`
@@ -277,7 +276,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                     <th
                       key=${header.id}
                       scope="col"
-                      class=${meta?.numeric ? 'is-num' : ''}
+                      className=${meta?.numeric ? 'is-num' : ''}
                       aria-sort=${ariaSort}
                       title=${sized ? meta?.header : undefined}
                     >
@@ -285,10 +284,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                         ? html`
                             <button
                               type="button"
-                              class="dtable-sort-btn"
+                              className="dtable-sort-btn"
                               onClick=${header.column.getToggleSortingHandler()}
                             >
-                              <span class="dtable-sort-label">${label}</span>
+                              <span className="dtable-sort-label">${label}</span>
                               <span aria-hidden="true">
                                 ${sorted === 'asc' ? '▲' : sorted === 'desc' ? '▼' : '↕'}
                               </span>
@@ -305,7 +304,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
             ${rows.length === 0
               ? html`
                   <tr>
-                    <td colspan=${Math.max(1, props.columns.length)}>
+                    <td colSpan=${Math.max(1, props.columns.length)}>
                       <${EmptyState} compact message=${props.emptyLabel ?? tCommon('noData')} />
                     </td>
                   </tr>
@@ -313,7 +312,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
               : html`
                   ${topPadding > 0 && html`
                     <tr aria-hidden="true">
-                      <td colspan=${props.columns.length} style=${{ height: `${topPadding}px`, padding: 0, border: 'none' }} />
+                      <td colSpan=${props.columns.length} style=${{ height: `${topPadding}px`, padding: 0, border: 'none' }} />
                     </tr>
                   `}
                   ${visibleRows.map(({ row, vi }) => {
@@ -348,7 +347,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                           return html`
                             <td
                               key=${cell.id}
-                              class=${meta?.numeric ? 'is-num' : ''}
+                              className=${meta?.numeric ? 'is-num' : ''}
                               data-label=${meta?.header ?? cell.column.id}
                               title=${cellTitle}
                             >
@@ -363,7 +362,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                   })}
                   ${bottomPadding > 0 && html`
                     <tr aria-hidden="true">
-                      <td colspan=${props.columns.length} style=${{ height: `${bottomPadding}px`, padding: 0, border: 'none' }} />
+                      <td colSpan=${props.columns.length} style=${{ height: `${bottomPadding}px`, padding: 0, border: 'none' }} />
                     </tr>
                   `}
                 `}

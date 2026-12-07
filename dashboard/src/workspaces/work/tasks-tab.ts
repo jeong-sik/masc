@@ -17,7 +17,8 @@
  *   `POST /api/v1/dashboard/schedule/prune`).
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import '../knowledge/wiki-editor.css'
 import './schedule.css'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -30,7 +31,6 @@ import {
   type ReviewStopCause,
 } from '../../lib/review-observation'
 import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, canManageWorkspaceContent, canWriteWorkspaceContent,
   isEpochCurrent, isSharedWorkspaceReadOnly, sessionEpoch,
@@ -122,7 +122,7 @@ function sourceAlert(label: string, observation: Observed<unknown>) {
     case 'failed': {
       const reason = observation.kind === 'failed' ? observation.error.message : observation.reason
       return html`
-        <div class="wk-notice wk-notice--warn wk-inset" role="alert">
+        <div className="wk-notice wk-notice--warn wk-inset" role="alert">
           ${label} 조회 불가${reason ? ` · ${reason}` : ''}
         </div>
       `
@@ -149,9 +149,9 @@ function renderTaskSyncPill(sources: readonly { label: string; observation: Obse
   const text = parts.join(' · ')
   const tone = staleLabels.length > 0 ? 'warn' : 'info'
   return html`
-    <span class=${`wk-status-pill wk-status-pill--${tone}`} role="status" title=${text}>
+    <span className=${`wk-status-pill wk-status-pill--${tone}`} role="status" title=${text}>
       ${loadingLabels.length > 0 && html`<${InlineSpinner} />`}
-      <span class="wk-status-pill-text">${text}</span>
+      <span className="wk-status-pill-text">${text}</span>
     </span>
   `
 }
@@ -958,20 +958,20 @@ export function TasksTab(props: TasksTabProps) {
       ])
 
   const masterPane = html`
-    <div class="wk-pane-col">
-      <div class="wk-pane-head">
-        <h2 class="wk-pane-title">
+    <div className="wk-pane-col">
+      <div className="wk-pane-head">
+        <h2 className="wk-pane-title">
           ${isSchedulesView && html`<${ShellIcon} name="layers" size=${17} />`}
           ${chip === 'schedules' ? '일정' : 'Tasks'}
         </h2>
-        <div class="wk-pane-status-slot" data-testid="tasks-sync-slot">
+        <div className="wk-pane-status-slot" data-testid="tasks-sync-slot">
           ${tasksSyncPill}
         </div>
-        <div class="wk-actions">
+        <div className="wk-actions">
           ${chip === 'schedules' && canPruneSchedules && html`
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               data-testid="prune-schedules-btn"
               disabled=${busyAction !== null}
               onClick=${() => openScheduleDialog({ kind: 'prune' })}
@@ -980,18 +980,18 @@ export function TasksTab(props: TasksTabProps) {
             </button>
           `}
           ${isSchedulesView
-            ? canWriteSchedules && html`<button type="button" class="btn-primary" disabled=${busyAction !== null} onClick=${() => openScheduleDialog({ kind: 'create' })}>+ 새 예약</button>`
-            : canWriteTasks && html`<button type="button" class="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 태스크'}</button>`}
+            ? canWriteSchedules && html`<button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => openScheduleDialog({ kind: 'create' })}>+ 새 예약</button>`
+            : canWriteTasks && html`<button type="button" className="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 태스크'}</button>`}
           <${RefreshButton} onRefresh=${() => isSchedulesView
             ? Promise.all([loadSchedules('manual'), loadScheduleDetail('manual')])
             : loadTaskSources('manual')} />
         </div>
       </div>
 
-      <div class="wk-filter-bar">
-        <div class="wk-filter-row">
+      <div className="wk-filter-bar">
+        <div className="wk-filter-row">
           <select
-            class="ap-select"
+            className="ap-select"
             data-testid="tasks-status-filter"
             aria-label="태스크 상태 필터"
             value=${chip}
@@ -1003,10 +1003,10 @@ export function TasksTab(props: TasksTabProps) {
           </select>
           ${chip === 'schedules'
             ? html`
-                <div class="wk-chips wk-schedule-switch" role="group" aria-label="예약 범위 필터">
+                <div className="wk-chips wk-schedule-switch" role="group" aria-label="예약 범위 필터">
                   <button
                     type="button"
-                    class="wk-chip"
+                    className="wk-chip"
                     aria-pressed=${schedulesActiveOnly}
                     onClick=${() => setScheduleScope({ ...scope, activeOnly: true, cursors: [null] })}
                   >
@@ -1014,7 +1014,7 @@ export function TasksTab(props: TasksTabProps) {
                   </button>
                   <button
                     type="button"
-                    class="wk-chip"
+                    className="wk-chip"
                     aria-pressed=${!schedulesActiveOnly}
                     onClick=${() => setScheduleScope({ ...scope, activeOnly: false, cursors: [null] })}
                   >
@@ -1022,7 +1022,7 @@ export function TasksTab(props: TasksTabProps) {
                   </button>
                 </div>
                 <select
-                  class="wk-select wk-schedule-keeper"
+                  className="wk-select wk-schedule-keeper"
                   aria-label="예약 대상 Keeper"
                   value=${scheduleKeeper}
                   onChange=${(e: Event) => setScheduleScope({
@@ -1036,7 +1036,7 @@ export function TasksTab(props: TasksTabProps) {
             : html`
                 <input
                   type="search"
-                  class="wk-input wk-filter-search"
+                  className="wk-input wk-filter-search"
                   placeholder="태스크 제목, ID, 담당 Keeper, Goal ID 검색…"
                   value=${query}
                   onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
@@ -1047,33 +1047,33 @@ export function TasksTab(props: TasksTabProps) {
       </div>
 
       ${canWriteTasks && showCreateTask && chip !== 'schedules' && html`
-        <form class="wk-form wk-inset" onSubmit=${handleCreateTask}>
-          <div class="wk-section-title">새 태스크 추가</div>
-          <div class="wk-field">
-            <label for="new-task-title">제목</label>
-            <input id="new-task-title" class="wk-input" required value=${newTaskTitle} onInput=${(e: Event) => setNewTaskTitle((e.target as HTMLInputElement).value)} />
+        <form className="wk-form wk-inset" onSubmit=${handleCreateTask}>
+          <div className="wk-section-title">새 태스크 추가</div>
+          <div className="wk-field">
+            <label htmlFor="new-task-title">제목</label>
+            <input id="new-task-title" className="wk-input" required value=${newTaskTitle} onInput=${(e: Event) => setNewTaskTitle((e.target as HTMLInputElement).value)} />
           </div>
-          <div class="wk-field">
-            <label for="new-task-desc">설명</label>
+          <div className="wk-field">
+            <label htmlFor="new-task-desc">설명</label>
             <div
-              class="kn-editor-dropzone"
+              className="kn-editor-dropzone"
               data-testid="task-desc-dropzone"
               data-drag-active=${taskDescMedia.dragActive ? 'true' : 'false'}
-              ondragenter=${taskDescMedia.handleDragEnter}
-              ondragover=${taskDescMedia.handleDragOver}
-              ondragleave=${taskDescMedia.handleDragLeave}
-              ondrop=${taskDescMedia.handleDrop}
+              onDragEnter=${taskDescMedia.handleDragEnter}
+              onDragOver=${taskDescMedia.handleDragOver}
+              onDragLeave=${taskDescMedia.handleDragLeave}
+              onDrop=${taskDescMedia.handleDrop}
             >
               <textarea
                 id="new-task-desc"
                 ref=${taskDescMedia.textareaRef}
-                class="wk-textarea"
+                className="wk-textarea"
                 value=${newTaskDesc}
                 onInput=${(e: Event) => {
                   taskDescMedia.syncSelection()
                   setNewTaskDesc((e.target as HTMLTextAreaElement).value)
                 }}
-                onpaste=${taskDescMedia.handlePaste}
+                onPaste=${taskDescMedia.handlePaste}
                 onSelect=${taskDescMedia.syncSelection}
                 onKeyUp=${taskDescMedia.syncSelection}
                 onClick=${taskDescMedia.syncSelection}
@@ -1086,69 +1086,69 @@ export function TasksTab(props: TasksTabProps) {
                 }}
               />
               ${taskDescMedia.dragActive && html`
-                <div class="kn-editor-drop-overlay">이미지를 놓아 업로드 (PNG, JPEG, GIF, WebP)</div>
+                <div className="kn-editor-drop-overlay">이미지를 놓아 업로드 (PNG, JPEG, GIF, WebP)</div>
               `}
             </div>
             ${taskDescMedia.uploadProgress && html`
-              <div class="kn-notice kn-notice--info kn-section-head" role="status" aria-live="polite" data-testid="task-desc-upload-status">
+              <div className="kn-notice kn-notice--info kn-section-head" role="status" aria-live="polite" data-testid="task-desc-upload-status">
                 <span>이미지 업로드 중… (${taskDescMedia.uploadProgress.current}/${taskDescMedia.uploadProgress.total})</span>
-                <button type="button" class="btn-ghost kn-btn-compact" onClick=${taskDescMedia.cancelUpload}>업로드 취소</button>
+                <button type="button" className="btn-ghost kn-btn-compact" onClick=${taskDescMedia.cancelUpload}>업로드 취소</button>
               </div>
             `}
             ${taskDescMedia.uploadError && html`
-              <div class="kn-notice kn-notice--err" role="alert" data-testid="task-desc-upload-error">${taskDescMedia.uploadError}</div>
+              <div className="kn-notice kn-notice--err" role="alert" data-testid="task-desc-upload-error">${taskDescMedia.uploadError}</div>
             `}
           </div>
-          <div class="wk-form-grid">
-            <div class="wk-field">
-              <label for="new-task-pri">우선순위</label>
-              <input id="new-task-pri" type="number" min="1" max="5" class="wk-input tnum" value=${newTaskPriority} onInput=${(e: Event) => setNewTaskPriority(Number((e.target as HTMLInputElement).value))} />
+          <div className="wk-form-grid">
+            <div className="wk-field">
+              <label htmlFor="new-task-pri">우선순위</label>
+              <input id="new-task-pri" type="number" min="1" max="5" className="wk-input tnum" value=${newTaskPriority} onInput=${(e: Event) => setNewTaskPriority(Number((e.target as HTMLInputElement).value))} />
             </div>
-            <div class="wk-field">
-              <label for="new-task-goal">연결 Goal (선택 — 미지정 시 독립 태스크)</label>
-              <select id="new-task-goal" class="wk-select" value=${newTaskGoalId} onChange=${(e: Event) => setNewTaskGoalId((e.target as HTMLSelectElement).value)}>
+            <div className="wk-field">
+              <label htmlFor="new-task-goal">연결 Goal (선택 — 미지정 시 독립 태스크)</label>
+              <select id="new-task-goal" className="wk-select" value=${newTaskGoalId} onChange=${(e: Event) => setNewTaskGoalId((e.target as HTMLSelectElement).value)}>
                 <option value="">(없음 — 독립 태스크)</option>
                 ${planning?.goals.map((g) => html`<option key=${g.id} value=${g.id}>${g.title} (${g.phase})</option>`)}
               </select>
             </div>
           </div>
-          <div class="wk-actions">
+          <div className="wk-actions">
             <input
               ref=${taskDescMedia.fileInputRef}
               type="file"
               accept=${WORKSPACE_MEDIA_ACCEPT}
               multiple
-              class="kn-editor-file-input"
+              className="kn-editor-file-input"
               tabIndex=${-1}
               aria-hidden="true"
               onChange=${taskDescMedia.handleFileInputChange}
             />
             <button
               type="button"
-              class="btn-ghost kn-btn-compact"
+              className="btn-ghost kn-btn-compact"
               data-testid="task-desc-upload-btn"
               disabled=${busyAction !== null || taskDescMedia.uploading}
               onClick=${taskDescMedia.openFilePicker}
             >
               ${taskDescMedia.uploading ? '업로드 중…' : '이미지 첨부'}
             </button>
-            <button type="submit" class="btn-primary" disabled=${busyAction !== null || taskDescMedia.uploading}>생성</button>
-            <button type="button" class="btn-ghost" onClick=${() => { taskDescMedia.reset(); setShowCreateTask(false) }}>취소</button>
+            <button type="submit" className="btn-primary" disabled=${busyAction !== null || taskDescMedia.uploading}>생성</button>
+            <button type="button" className="btn-ghost" onClick=${() => { taskDescMedia.reset(); setShowCreateTask(false) }}>취소</button>
           </div>
         </form>
       `}
 
       ${isSchedulesView
         ? html`
-            ${feedback && !selectedSchedule && html`<div class=${`wk-notice wk-notice--${feedback.kind} wk-inset`} role="alert">${feedback.message}</div>`}
+            ${feedback && !selectedSchedule && html`<div className=${`wk-notice wk-notice--${feedback.kind} wk-inset`} role="alert">${feedback.message}</div>`}
             ${sourceAlert('예약 목록', scheduleObs)}
             ${schedules?.state === 'unavailable' && html`
-              <div class="wk-notice wk-notice--warn wk-inset" role="alert">예약 저장소 조회 불가 · ${schedules.reason}</div>
+              <div className="wk-notice wk-notice--warn wk-inset" role="alert">예약 저장소 조회 불가 · ${schedules.reason}</div>
             `}
             ${schedules?.state === 'available' && html`
               <${ScheduleScopeSummary} page=${schedules} />
               ${schedules.truncated && html`
-                <div class="wk-notice wk-notice--warn wk-inset" role="note">
+                <div className="wk-notice wk-notice--warn wk-inset" role="note">
                   예약 목록이 표시 제한으로 일부만 표시됩니다 (${schedules.rows.length} / ${schedules.totalCount}건).
                 </div>
               `}
@@ -1161,7 +1161,7 @@ export function TasksTab(props: TasksTabProps) {
                 keyboardNavigation=${true}
                 getItemKey=${scheduleKey}
                 empty=${schedulesCurrent
-                  ? html`<div class="wk-detail-pad"><span class="dtable-absent">${schedulesActiveOnly ? '활성 예약이 없습니다 (0).' : '기록된 예약 이력이 없습니다 (0).'}</span></div>`
+                  ? html`<div className="wk-detail-pad"><span className="dtable-absent">${schedulesActiveOnly ? '활성 예약이 없습니다 (0).' : '기록된 예약 이력이 없습니다 (0).'}</span></div>`
                   : null}
                 renderItem=${(s: ScheduleRow, index: number) => {
                   const at = s.nextDueAt ?? s.dueAt
@@ -1169,22 +1169,22 @@ export function TasksTab(props: TasksTabProps) {
                   const previous = schedules.rows[index - 1]
                   const previousDay = scheduleDate(previous?.nextDueAt ?? previous?.dueAt ?? null)
                   return html`
-                  ${day && day !== previousDay && html`<div class="wk-schedule-day tnum">${day}</div>`}
-                  <div class="wk-schedule-list-item">
+                  ${day && day !== previousDay && html`<div className="wk-schedule-day tnum">${day}</div>`}
+                  <div className="wk-schedule-list-item">
                     <button
                       type="button"
-                      class="wk-schedule-row"
+                      className="wk-schedule-row"
                       aria-current=${selectedSchedule !== null && scheduleKey(selectedSchedule) === scheduleKey(s)}
                       onClick=${() => setSelectedScheduleId(scheduleKey(s))}
                     >
                       <${ScheduleClock} at=${at} />
-                      <span class="wk-schedule-row-body">
-                        <span class="wk-schedule-row-title" title=${s.summary ?? s.scheduleId}>${s.summary ?? s.scheduleId}</span>
-                        <span class="wk-schedule-row-meta">
+                      <span className="wk-schedule-row-body">
+                        <span className="wk-schedule-row-title" title=${s.summary ?? s.scheduleId}>${s.summary ?? s.scheduleId}</span>
+                        <span className="wk-schedule-row-meta">
                           ${s.keeperName ? html`<${KeeperBadge} id=${s.keeperName} size="sm" />` : s.target}
                           <${ScheduleBadge} label=${runStatus(s.lastWake, s.queueStatus)} />
                         </span>
-                        ${s.recurrence && html`<span class="wk-schedule-recurrence" title=${s.recurrence}>${s.recurrence}</span>`}
+                        ${s.recurrence && html`<span className="wk-schedule-recurrence" title=${s.recurrence}>${s.recurrence}</span>`}
                       </span>
                       <${ScheduleBadge} label=${scheduleStatus(s.status)} />
                     </button>
@@ -1193,11 +1193,11 @@ export function TasksTab(props: TasksTabProps) {
               />
             `}
             ${(scheduleCursors.length > 1 || (schedules?.state === 'available' && schedules.nextCursor)) && html`
-              <nav class="wk-inset wk-schedule-pager" aria-label="예약 원장 페이지">
-                <button type="button" class="btn-ghost" disabled=${scheduleCursors.length < 2}
+              <nav className="wk-inset wk-schedule-pager" aria-label="예약 원장 페이지">
+                <button type="button" className="btn-ghost" disabled=${scheduleCursors.length < 2}
                   onClick=${() => setScheduleScope({ ...scope, cursors: scheduleCursors.slice(0, -1) })}>이전 페이지</button>
                 <span>${scheduleCursors.length}쪽</span>
-                <button type="button" class="btn-ghost"
+                <button type="button" className="btn-ghost"
                   disabled=${!schedulesCurrent || schedules?.state !== 'available' || !schedules.nextCursor}
                   onClick=${() => {
                     if (schedules?.state === 'available' && schedules.nextCursor !== null) {
@@ -1211,7 +1211,7 @@ export function TasksTab(props: TasksTabProps) {
             ${sourceAlert('계획 목록', planningObs)}
             ${sourceAlert('실행 태스크', executionObs)}
             ${execution !== null && execution.omitted > 0 && html`
-              <div class="wk-notice wk-inset" role="note">
+              <div className="wk-notice wk-inset" role="note">
                 종료된 실행 태스크 ${execution.omitted}건이 현재 목록의 표시 범위 밖에 있습니다.
               </div>
             `}
@@ -1224,15 +1224,15 @@ export function TasksTab(props: TasksTabProps) {
                 getItemKey=${(t: TaskItem) => t.id}
                 empty=${tasksCurrent
                   ? html`
-                      <div class="wk-detail-pad">
-                        <span class="dtable-absent">${(execution?.omitted ?? 0) > 0
+                      <div className="wk-detail-pad">
+                        <span className="dtable-absent">${(execution?.omitted ?? 0) > 0
                           ? '표시 범위에 해당하는 태스크가 없습니다.'
                           : '조건에 맞는 태스크가 없습니다.'}</span>
                         ${idQuery !== '' && html`
-                          <div class="wk-actions wk-mt-1">
+                          <div className="wk-actions wk-mt-1">
                             <button
                               type="button"
-                              class="btn-ghost wk-btn-compact"
+                              className="btn-ghost wk-btn-compact"
                               data-testid="task-find-by-id"
                               data-opens-detail
                               onClick=${() => {
@@ -1252,23 +1252,23 @@ export function TasksTab(props: TasksTabProps) {
                 renderItem=${(t: TaskItem) => html`
                   <button
                     type="button"
-                    class="wk-row-btn"
+                    className="wk-row-btn"
                     title=${t.id}
                     data-selected=${selectedTask?.id === t.id ? 'true' : 'false'}
                     onClick=${() => setSelectedTaskId(t.id)}
                   >
-                    <div class="wk-row-top">
-                      <span class="wk-row-title">${t.title}</span>
-                      <span class=${`wk-badge wk-badge--${taskStatusTone(t.status)}`}>${t.status}</span>
+                    <div className="wk-row-top">
+                      <span className="wk-row-title">${t.title}</span>
+                      <span className=${`wk-badge wk-badge--${taskStatusTone(t.status)}`}>${t.status}</span>
                       <${TaskRejectionBadge} task=${t} />
                       <${TaskStateAge} task=${t} />
                     </div>
-                    <div class="wk-row-meta">
-                      <span class="mono">P${t.priority}</span>
+                    <div className="wk-row-meta">
+                      <span className="mono">P${t.priority}</span>
                       ${t.assignee ? html`<${KeeperBadge} id=${t.assignee} size="sm" />` : html`<span>미배정</span>`}
                       ${t.goalId
-                        ? html`<span class="wk-badge wk-badge--info" title=${t.goalId}>Goal 연결됨</span>`
-                        : html`<span class="wk-badge wk-badge--idle">Unlinked</span>`}
+                        ? html`<span className="wk-badge wk-badge--info" title=${t.goalId}>Goal 연결됨</span>`
+                        : html`<span className="wk-badge wk-badge--idle">Unlinked</span>`}
                     </div>
                   </button>
                 `}
@@ -1279,19 +1279,19 @@ export function TasksTab(props: TasksTabProps) {
 
   const scheduleViewRow = scheduleDetailCurrent ? scheduleDetail?.request ?? selectedSchedule : selectedSchedule
   const scheduleActions = scheduleViewRow && (canWriteSchedules || canPruneSchedules) && html`
-    <div class="wk-actions wk-schedule-actions">
+    <div className="wk-actions wk-schedule-actions">
       ${canWriteSchedules && (scheduleViewRow.status === 'scheduled' || scheduleViewRow.status === 'due') && html`
         ${scheduleViewRow.definition !== null && html`
-          <button type="button" class="btn-ghost"
+          <button type="button" className="btn-ghost"
             disabled=${busyAction !== null || !schedulesCurrent || scheduleViewRow.scheduleInstanceId === null}
             onClick=${() => openScheduleDialog({ kind: 'edit', row: scheduleViewRow })}>수정</button>
         `}
-        <button type="button" class="btn-ghost wk-schedule-destructive"
+        <button type="button" className="btn-ghost wk-schedule-destructive"
           disabled=${busyAction !== null || !schedulesCurrent || scheduleViewRow.scheduleInstanceId === null}
           onClick=${() => openScheduleDialog({ kind: 'cancel', row: scheduleViewRow })}>예약 취소</button>
       `}
       ${canPruneSchedules && isTerminalSchedule(scheduleViewRow.status) && html`
-        <button type="button" class="btn-ghost wk-schedule-destructive"
+        <button type="button" className="btn-ghost wk-schedule-destructive"
           disabled=${busyAction !== null || !schedulesCurrent || scheduleViewRow.scheduleInstanceId === null}
           onClick=${() => openScheduleDialog({ kind: 'delete', row: scheduleViewRow })}>실행 기록 삭제</button>
       `}
@@ -1300,22 +1300,22 @@ export function TasksTab(props: TasksTabProps) {
   const detailPane = chip === 'schedules'
     ? scheduleViewRow
       ? html`
-          <div class="wk-detail-pad wk-schedule-detail">
-            ${feedback && html`<div class=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
+          <div className="wk-detail-pad wk-schedule-detail">
+            ${feedback && html`<div className=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
             <${ScheduleOverview} row=${scheduleViewRow} detail=${scheduleDetailCurrent ? scheduleDetail : null} actions=${scheduleActions} />
             ${(scheduleViewRow.message !== null || scheduleViewRow.action !== undefined) && html`
-              <button type="button" class="btn-ghost wk-schedule-payload-jump"
+              <button type="button" className="btn-ghost wk-schedule-payload-jump"
                 onClick=${() => {
                   schedulePayloadRef.current?.focus({ preventScroll: true })
                   schedulePayloadRef.current?.scrollIntoView({ block: 'start' })
                 }}>${scheduleViewRow.message !== null ? '예약 프롬프트로 이동' : '예약 Lane 작업으로 이동'}
               </button>
             `}
-            <div class="wk-schedule-content">
-              <div class="wk-schedule-history-region">
+            <div className="wk-schedule-content">
+              <div className="wk-schedule-history-region">
                 ${sourceAlert('회차 원장', scheduleDetailObs)}
                 ${scheduleDetailObs.kind === 'value' && scheduleDetailObs.stale && html`
-                  <p class="wk-notice wk-notice--info" role="status">회차 원장 · 마지막 확인 기록</p>
+                  <p className="wk-notice wk-notice--info" role="status">회차 원장 · 마지막 확인 기록</p>
                 `}
                 ${detailInstance !== null && scheduleDetail === null && scheduleDetailObs.kind === 'loading'
                   && html`<${InlineSpinner} label="회차 원장을 읽는 중" />`}
@@ -1323,7 +1323,7 @@ export function TasksTab(props: TasksTabProps) {
               </div>
               <${SchedulePayload} row=${scheduleViewRow} panelRef=${schedulePayloadRef} />
             </div>
-            ${!canWriteSchedules && html`<div class="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">${sharedReadOnly
+            ${!canWriteSchedules && html`<div className="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">${sharedReadOnly
               ? '이 서버에서는 예약을 추가·수정·취소할 수 없습니다.'
               : '워크스페이스 구성원(Admin/Worker)만 예약 자동화를 추가·수정·취소할 수 있습니다.'}</div>`}
           </div>
@@ -1337,39 +1337,39 @@ export function TasksTab(props: TasksTabProps) {
           const canWriteTask = canWriteTasks && !selectedTaskArchived
           const canAdminThisTask = canAdminTask && !selectedTaskArchived
           return html`
-            <div class="wk-detail-pad">
-              ${feedback && html`<div class=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
-              <div class="wk-section-head">
-                <div class="wk-min-w-0">
-                  <div class="mono wk-sub-id">${selectedTask.id}</div>
-                  <h2 class="wk-heading">${selectedTask.title}</h2>
+            <div className="wk-detail-pad">
+              ${feedback && html`<div className=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
+              <div className="wk-section-head">
+                <div className="wk-min-w-0">
+                  <div className="mono wk-sub-id">${selectedTask.id}</div>
+                  <h2 className="wk-heading">${selectedTask.title}</h2>
                 </div>
-                <span class=${`wk-badge wk-badge--${taskStatusTone(selectedTask.status)}`}>${selectedTask.status}</span>
+                <span className=${`wk-badge wk-badge--${taskStatusTone(selectedTask.status)}`}>${selectedTask.status}</span>
               </div>
               ${selectedTaskArchived && html`
-                <div class="wk-notice wk-notice--info" role="note" data-testid="task-archived-notice">
+                <div className="wk-notice wk-notice--info" role="note" data-testid="task-archived-notice">
                   보관된 태스크입니다. 끝난 뒤 보존 기간이 지나 목록에서 빠졌고, 여기서는 읽기만 됩니다.
                 </div>
               `}
               ${unlistedTaskId !== null && !selectedTaskArchived && html`
-                <div class="wk-notice wk-notice--info" role="note" data-testid="task-unlisted-notice">
+                <div className="wk-notice wk-notice--info" role="note" data-testid="task-unlisted-notice">
                   현재 목록의 표시 범위 밖에 있는 태스크입니다.
                 </div>
               `}
 
-              <div class="wk-kv-grid">
-                <div class="wk-kv">
-                  <span class="wk-kv-k">담당자</span>
-                  <span class="wk-kv-v">${selectedTask.assignee ? html`<${KeeperBadge} id=${selectedTask.assignee} size="sm" />` : '없음'}</span>
+              <div className="wk-kv-grid">
+                <div className="wk-kv">
+                  <span className="wk-kv-k">담당자</span>
+                  <span className="wk-kv-v">${selectedTask.assignee ? html`<${KeeperBadge} id=${selectedTask.assignee} size="sm" />` : '없음'}</span>
                 </div>
-                <div class="wk-kv">
-                  <span class="wk-kv-k">연결 Goal</span>
-                  <span class="wk-kv-v">
+                <div className="wk-kv">
+                  <span className="wk-kv-k">연결 Goal</span>
+                  <span className="wk-kv-v">
                     ${selectedTask.goalId
                       ? html`
                           <button
                             type="button"
-                            class="btn-ghost wk-btn-compact"
+                            className="btn-ghost wk-btn-compact"
                             onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, selectedTask.goalId!))}
                           >
                             ${selectedTask.goalId} →
@@ -1378,21 +1378,21 @@ export function TasksTab(props: TasksTabProps) {
                       : '없음 (독립 태스크)'}
                   </span>
                 </div>
-                <div class="wk-kv">
-                  <span class="wk-kv-k">우선순위</span>
-                  <span class="wk-kv-v tnum">P${selectedTask.priority}</span>
+                <div className="wk-kv">
+                  <span className="wk-kv-k">우선순위</span>
+                  <span className="wk-kv-v tnum">P${selectedTask.priority}</span>
                 </div>
                 ${!canReadTaskVerifications && selectedTask.verificationId && html`
-                  <div class="wk-kv">
-                    <span class="wk-kv-k">검증 ID</span>
-                    <span class="wk-kv-v mono">${selectedTask.verificationId}</span>
+                  <div className="wk-kv">
+                    <span className="wk-kv-k">검증 ID</span>
+                    <span className="wk-kv-v mono">${selectedTask.verificationId}</span>
                   </div>
                 `}
               </div>
 
               ${selectedTask.description && html`
-                <section class="wk-section">
-                  <h3 class="wk-section-title">설명</h3>
+                <section className="wk-section">
+                  <h3 className="wk-section-title">설명</h3>
                   <${MarkdownContent} class="wk-prose" text=${selectedTask.description} document onNavigate=${props.onNavigate} />
                 </section>
               `}
@@ -1401,62 +1401,62 @@ export function TasksTab(props: TasksTabProps) {
                 target=${{ kind: 'task', id: selectedTask.id }} onNavigate=${props.onNavigate} />
 
               ${selectedTask.handoff.kind === 'unreadable' && html`
-                <div class="wk-notice wk-notice--warn" role="note">이 태스크에 남은 인계 메모를 읽을 수 없습니다. 원본 검사에서 값을 확인하세요.</div>
+                <div className="wk-notice wk-notice--warn" role="note">이 태스크에 남은 인계 메모를 읽을 수 없습니다. 원본 검사에서 값을 확인하세요.</div>
               `}
               ${selectedTask.handoff.kind === 'readable' && html`
-                <section class="wk-section" aria-label="인계 메모">
-                  <h3 class="wk-section-title">인계 메모 (handoff)</h3>
-                  <div class="wk-kv-grid">
-                    <div class="wk-kv">
-                      <span class="wk-kv-k">넘긴 이유</span>
-                      <span class="wk-kv-v">${selectedTask.handoff.context.reason ?? '없음'}</span>
+                <section className="wk-section" aria-label="인계 메모">
+                  <h3 className="wk-section-title">인계 메모 (handoff)</h3>
+                  <div className="wk-kv-grid">
+                    <div className="wk-kv">
+                      <span className="wk-kv-k">넘긴 이유</span>
+                      <span className="wk-kv-v">${selectedTask.handoff.context.reason ?? '없음'}</span>
                     </div>
-                    <div class="wk-kv">
-                      <span class="wk-kv-k">다음 단계</span>
-                      <span class="wk-kv-v">${selectedTask.handoff.context.next_step ?? '없음'}</span>
+                    <div className="wk-kv">
+                      <span className="wk-kv-k">다음 단계</span>
+                      <span className="wk-kv-v">${selectedTask.handoff.context.next_step ?? '없음'}</span>
                     </div>
-                    <div class="wk-kv">
-                      <span class="wk-kv-k">실패 유형</span>
-                      <span class="wk-kv-v">${selectedTask.handoff.context.failure_mode ?? '없음'}</span>
+                    <div className="wk-kv">
+                      <span className="wk-kv-k">실패 유형</span>
+                      <span className="wk-kv-v">${selectedTask.handoff.context.failure_mode ?? '없음'}</span>
                     </div>
-                    <div class="wk-kv">
-                      <span class="wk-kv-k">남긴 이 / 시각</span>
-                      <span class="wk-kv-v">${selectedTask.handoff.context.updated_by ?? '없음'} · ${formatRelativeTime(selectedTask.handoff.context.updated_at)}</span>
+                    <div className="wk-kv">
+                      <span className="wk-kv-k">남긴 이 / 시각</span>
+                      <span className="wk-kv-v">${selectedTask.handoff.context.updated_by ?? '없음'} · ${formatRelativeTime(selectedTask.handoff.context.updated_at)}</span>
                     </div>
                   </div>
                   ${selectedTask.handoff.context.summary && html`<${MarkdownContent} class="wk-prose" text=${selectedTask.handoff.context.summary} />`}
                   ${(selectedTask.handoff.context.evidence_refs?.length ?? 0) > 0 && html`
-                    <ul class="wk-prose">
-                      ${selectedTask.handoff.context.evidence_refs?.map((ref) => html`<li key=${ref} class="mono">${ref}</li>`)}
+                    <ul className="wk-prose">
+                      ${selectedTask.handoff.context.evidence_refs?.map((ref) => html`<li key=${ref} className="mono">${ref}</li>`)}
                     </ul>
                   `}
                 </section>
               `}
 
-              <section class="wk-section" aria-label="태스크 작업 제어">
-                <h3 class="wk-section-title">Lifecycle Actions</h3>
-                <div class="wk-actions">
+              <section className="wk-section" aria-label="태스크 작업 제어">
+                <h3 className="wk-section-title">Lifecycle Actions</h3>
+                <div className="wk-actions">
                   ${canWriteTask && selectedTask.status === 'Todo' && html`
-                    <button type="button" class="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'claim')}>
+                    <button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'claim')}>
                       Claim (담당 잡기)
                     </button>
                   `}
                   ${canWriteTask && selectedTask.status === 'Claimed' && html`
-                    <button type="button" class="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'start')}>
+                    <button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'start')}>
                       Start (진행 시작)
                     </button>
-                    <button type="button" class="btn-ghost" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'release')}>
+                    <button type="button" className="btn-ghost" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'release')}>
                       Release (담당 해제)
                     </button>
                   `}
                   ${canWriteTask && selectedTask.status === 'InProgress' && html`
-                    <button type="button" class="btn-ghost" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'release')}>
+                    <button type="button" className="btn-ghost" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'release')}>
                       Release
                     </button>
                   `}
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     onClick=${() => props.onInspect({
                       title: `Task: ${selectedTask.title}`,
                       subtitle: `${selectedTask.id} · ${selectedTask.status}`,
@@ -1469,32 +1469,32 @@ export function TasksTab(props: TasksTabProps) {
                 </div>
 
                 ${canAdminThisTask && selectedTask.status !== 'Done' && selectedTask.status !== 'Cancelled' && html`
-                  <div class="wk-row-wrap wk-mt-2">
+                  <div className="wk-row-wrap wk-mt-2">
                     <input
                       type="text"
-                      class="wk-input wk-flex-input"
+                      className="wk-input wk-flex-input"
                       placeholder="취소 사유 (선택)"
                       value=${cancelReason}
                       onInput=${(e: Event) => setCancelReason((e.target as HTMLInputElement).value)}
                       aria-label="태스크 취소 사유"
                     />
-                    <button type="button" class="wk-btn-warn" disabled=${busyAction !== null} onClick=${() => void handleCancelTask(selectedTask)}>
+                    <button type="button" className="wk-btn-warn" disabled=${busyAction !== null} onClick=${() => void handleCancelTask(selectedTask)}>
                       Cancel Task
                     </button>
-                    <button type="button" class="wk-btn-danger" disabled=${busyAction !== null} onClick=${() => void handleDeleteTask(selectedTask)}>
+                    <button type="button" className="wk-btn-danger" disabled=${busyAction !== null} onClick=${() => void handleDeleteTask(selectedTask)}>
                       Delete Task
                     </button>
                   </div>
                 `}
                 ${canAdminThisTask && (selectedTask.status === 'Done' || selectedTask.status === 'Cancelled') && html`
-                  <div class="wk-actions wk-mt-1">
-                    <button type="button" class="wk-btn-danger" disabled=${busyAction !== null} onClick=${() => void handleDeleteTask(selectedTask)}>
+                  <div className="wk-actions wk-mt-1">
+                    <button type="button" className="wk-btn-danger" disabled=${busyAction !== null} onClick=${() => void handleDeleteTask(selectedTask)}>
                       Delete Task
                     </button>
                   </div>
                 `}
                 ${!canAdminTask && !selectedTaskArchived && html`
-                  <div class="wk-muted-sm wk-mt-1" data-testid="task-admin-locked">
+                  <div className="wk-muted-sm wk-mt-1" data-testid="task-admin-locked">
                     ${sharedReadOnly
                       ? '이 서버에서는 태스크 취소·삭제와 Goal 연결을 지원하지 않습니다.'
                       : '태스크 취소·삭제 및 Goal 연결은 관리자 전용입니다.'}
@@ -1503,20 +1503,20 @@ export function TasksTab(props: TasksTabProps) {
               </section>
 
               ${canReadTaskVerifications && html`
-                <section class="wk-section" aria-label="태스크 검증 판정">
-                  <div class="wk-section-head">
-                    <h3 class="wk-section-title">
-                      Verification Verdicts <span class="wk-chip-count">(${visibleVerificationRead?.kind === 'ready' && verificationCoverageNotices.length === 0 ? taskVerifications.length : '—'})</span>
+                <section className="wk-section" aria-label="태스크 검증 판정">
+                  <div className="wk-section-head">
+                    <h3 className="wk-section-title">
+                      Verification Verdicts <span className="wk-chip-count">(${visibleVerificationRead?.kind === 'ready' && verificationCoverageNotices.length === 0 ? taskVerifications.length : '—'})</span>
                     </h3>
-                    <div class="wk-pane-status-slot">
+                    <div className="wk-pane-status-slot">
                       ${(!visibleVerificationRead || visibleVerificationRead.kind === 'loading') && html`
                         <span
-                          class="wk-status-pill wk-status-pill--info"
+                          className="wk-status-pill wk-status-pill--info"
                           role="status"
                           title=${visibleVerificationReport ? '검증 이력 갱신 중 · 마지막 조회 표시' : '검증 이력을 불러오는 중…'}
                         >
                           <${InlineSpinner} size="xs" />
-                          <span class="wk-status-pill-text">
+                          <span className="wk-status-pill-text">
                             ${visibleVerificationReport ? '갱신 중 · 마지막 조회' : '검증 이력 불러오는 중…'}
                           </span>
                         </span>
@@ -1524,37 +1524,37 @@ export function TasksTab(props: TasksTabProps) {
                     </div>
                   </div>
                   ${visibleVerificationRead?.kind === 'failed' && html`
-                    <div class="wk-notice wk-notice--err" role="alert">검증 이력 조회 실패 · ${visibleVerificationRead.message}${visibleVerificationReport ? ' · 마지막 조회 표시' : ''}</div>
+                    <div className="wk-notice wk-notice--err" role="alert">검증 이력 조회 실패 · ${visibleVerificationRead.message}${visibleVerificationReport ? ' · 마지막 조회 표시' : ''}</div>
                   `}
                   ${verificationCoverageNotices.length > 0 && html`
-                    <div class="wk-notice" role="status">${verificationCoverageNotices.join(' · ')}</div>
+                    <div className="wk-notice" role="status">${verificationCoverageNotices.join(' · ')}</div>
                   `}
                   ${visibleVerificationRead?.kind === 'ready' && verificationCoverageNotices.length === 0
-                    && taskVerifications.length === 0 && html`<p class="wk-muted-sm">표시할 검증 이력이 없습니다.</p>`}
-                  <div class="wk-stack-1">
+                    && taskVerifications.length === 0 && html`<p className="wk-muted-sm">표시할 검증 이력이 없습니다.</p>`}
+                  <div className="wk-stack-1">
                     ${taskVerifications.map((vr) => {
                       const reviewLabel = reviewObservationLabel(vr.review)
                       const reviewDetail = reviewObservationDetail(vr.review)
                       return html`
-                      <div key=${vr.requestId} class="wk-kv">
-                        <div class="wk-row-top">
-                          <span class="mono wk-sub-id" title=${vr.requestId}>${vr.requestId}</span>
+                      <div key=${vr.requestId} className="wk-kv">
+                        <div className="wk-row-top">
+                          <span className="mono wk-sub-id" title=${vr.requestId}>${vr.requestId}</span>
                           ${reviewLabel !== null && html`
-                            <span class=${`wk-badge wk-badge--${reviewTone(vr.review)}`} data-review=${vr.review.kind}>
+                            <span className=${`wk-badge wk-badge--${reviewTone(vr.review)}`} data-review=${vr.review.kind}>
                               ${reviewLabel}
                             </span>
                           `}
                         </div>
-                        <div class="wk-muted-sm">
+                        <div className="wk-muted-sm">
                           제출: ${vr.submittedBy}${vr.createdAt ? ` · ${formatRelativeTime(vr.createdAt)}` : ''}
                         </div>
-                        ${reviewDetail !== null && html`<div class="wk-body-pre">${reviewDetail}</div>`}
+                        ${reviewDetail !== null && html`<div className="wk-body-pre">${reviewDetail}</div>`}
                         <${VerificationSubmission} request=${vr} />
                         ${canAdminTask && !selectedTaskArchived && html`
-                          <div class="wk-actions wk-mt-1">
+                          <div className="wk-actions wk-mt-1">
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               disabled=${busyAction !== null}
                               onClick=${() => void handleInspectVerificationEvidence(vr)}
                             >
@@ -1569,10 +1569,10 @@ export function TasksTab(props: TasksTabProps) {
                             ? vr.requestId === selectedTask.verificationId
                             : (vr.review.kind !== 'approved' && vr.review.kind !== 'rejected' && vr.review.kind !== 'superseded'))
                           && html`
-                          <div class="wk-mt-1" data-testid="task-verdict-controls">
+                          <div className="wk-mt-1" data-testid="task-verdict-controls">
                             <input
                               type="text"
-                              class="wk-input"
+                              className="wk-input"
                               placeholder="반려 사유 (반려 시 필수)"
                               aria-label=${`${vr.requestId} 반려 사유`}
                               value=${verdictReasonByReq[vr.requestId] ?? ''}
@@ -1594,7 +1594,7 @@ export function TasksTab(props: TasksTabProps) {
                             >
                               <button
                                 type="button"
-                                class="wk-btn-ok"
+                                className="wk-btn-ok"
                                 disabled=${busyAction !== null || visibleVerificationRead?.kind !== 'ready'}
                                 onClick=${() => void handleTaskVerificationVerdict(vr, 'approve')}
                               >
@@ -1602,7 +1602,7 @@ export function TasksTab(props: TasksTabProps) {
                               </button>
                               <button
                                 type="button"
-                                class="wk-btn-danger"
+                                className="wk-btn-danger"
                                 disabled=${busyAction !== null || visibleVerificationRead?.kind !== 'ready'}
                                 onClick=${() => void handleTaskVerificationVerdict(vr, 'reject')}
                               >
@@ -1614,31 +1614,31 @@ export function TasksTab(props: TasksTabProps) {
                       </div>
                     `})}
                   </div>
-                  <div class="wk-mt-1" data-testid="task-verification-runs">
+                  <div className="wk-mt-1" data-testid="task-verification-runs">
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       disabled=${runsLoading}
                       onClick=${() => void handleLoadVerificationRuns(selectedTask.id)}
                     >
                       ${runsLoading ? '실행 기록 불러오는 중…' : (runsOpen ? '검증기 실행 기록 새로고침' : '검증기 실행 기록 조회')}
                     </button>
-                    ${runsError !== null && runsOwner?.taskId === selectedTask.id && runsOwner.epoch === epoch && html`<div class="wk-notice wk-notice--err wk-mt-1" role="alert">${runsError}</div>`}
+                    ${runsError !== null && runsOwner?.taskId === selectedTask.id && runsOwner.epoch === epoch && html`<div className="wk-notice wk-notice--err wk-mt-1" role="alert">${runsError}</div>`}
                     ${runsOpen && !runsLoading && runsError === null && runsOwner?.taskId === selectedTask.id && runsOwner.epoch === epoch && (
                       taskRuns.length === 0
-                        ? html`<p class="wk-muted-sm wk-mt-1">기록된 검증기 실행이 없습니다.</p>`
+                        ? html`<p className="wk-muted-sm wk-mt-1">기록된 검증기 실행이 없습니다.</p>`
                         : html`
-                            <div class="wk-stack-1 wk-mt-1">
+                            <div className="wk-stack-1 wk-mt-1">
                               ${taskRuns.map((run) => html`
-                                <div key=${`${run.verificationId}:${run.startedAt}`} class="wk-kv">
-                                  <div class="wk-row-top">
-                                    <span class="mono wk-sub-id">${run.verificationId}</span>
-                                    <span class="wk-badge">${run.status}</span>
+                                <div key=${`${run.verificationId}:${run.startedAt}`} className="wk-kv">
+                                  <div className="wk-row-top">
+                                    <span className="mono wk-sub-id">${run.verificationId}</span>
+                                    <span className="wk-badge">${run.status}</span>
                                   </div>
-                                  <div class="wk-muted-sm">
+                                  <div className="wk-muted-sm">
                                     ${run.authorityActor}${run.evaluatorRuntime ? ` · ${run.evaluatorRuntime}` : ''}${run.gate ? ` · gate:${run.gate}` : ''}
                                   </div>
-                                  ${run.cause && html`<div class="wk-body-pre">${run.cause}</div>`}
+                                  ${run.cause && html`<div className="wk-body-pre">${run.cause}</div>`}
                                 </div>
                               `)}
                             </div>
@@ -1648,16 +1648,16 @@ export function TasksTab(props: TasksTabProps) {
                 </section>
               `}
 
-              ${!selectedTaskArchived && linkCheck.ok && html`<section class="wk-section" aria-label="Goal 연결">
-                <h3 class="wk-section-title">목표(Goal) 연결</h3>
+              ${!selectedTaskArchived && linkCheck.ok && html`<section className="wk-section" aria-label="Goal 연결">
+                <h3 className="wk-section-title">목표(Goal) 연결</h3>
                 ${!canAdminTask
-                  ? html`<div class="wk-notice" data-testid="task-link-goal-admin-locked">${sharedReadOnly
+                  ? html`<div className="wk-notice" data-testid="task-link-goal-admin-locked">${sharedReadOnly
                     ? '이 서버에서는 Goal 연결을 지원하지 않습니다.'
                     : 'Goal 연결은 관리자 전용입니다.'}</div>`
                   : html`
-                      <div class="wk-row-wrap">
+                      <div className="wk-row-wrap">
                         <select
-                          class="wk-select wk-flex-input"
+                          className="wk-select wk-flex-input"
                           value=${linkGoalId}
                           onChange=${(e: Event) => setLinkGoalId((e.target as HTMLSelectElement).value)}
                           aria-label="연결할 Goal 선택"
@@ -1667,7 +1667,7 @@ export function TasksTab(props: TasksTabProps) {
                         </select>
                         <button
                           type="button"
-                          class="btn-primary"
+                          className="btn-primary"
                           disabled=${busyAction !== null || !linkGoalId}
                           onClick=${() => void handleLinkGoal(selectedTask)}
                         >
@@ -1678,45 +1678,45 @@ export function TasksTab(props: TasksTabProps) {
               </section>`}
 
               <details
-                class="ap-disclosure"
+                className="ap-disclosure"
                 data-testid="task-history-disclosure"
                 aria-label="태스크 이력 타임라인"
                 open=${(historyCurrent && Boolean(historyError)) || undefined}
               >
-                <summary class="ap-disclosure-trigger">
+                <summary className="ap-disclosure-trigger">
                   <span>
                     변경 이력 (${historyCurrent && !historyLoading ? `${historyEvents.length}건` : '…'})
                   </span>
                   <span aria-hidden="true">▸</span>
                 </summary>
-                <div class="ap-disclosure-body">
-                  <div class="wk-section-head">
+                <div className="ap-disclosure-body">
+                  <div className="wk-section-head">
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       onClick=${() => void loadHistoryPage(selectedTask.id, null, false)}
                     >
                       처음부터 다시 읽기
                     </button>
                   </div>
                   ${historyCurrent && historySourceChanged && html`
-                    <div class="wk-notice wk-notice--warn" role="alert">
+                    <div className="wk-notice wk-notice--warn" role="alert">
                       ${historyError}
                     </div>
                   `}
                   ${historyCurrent && !historySourceChanged && historyError && html`
-                    <div class="wk-notice wk-notice--err" role="alert">${historyError}</div>
+                    <div className="wk-notice wk-notice--err" role="alert">${historyError}</div>
                   `}
                   ${!historyCurrent || (historyLoading && historyEvents.length === 0)
-                    ? html`<span class="dtable-absent" role="status"><${InlineSpinner} /> 이력 불러오는 중…</span>`
+                    ? html`<span className="dtable-absent" role="status"><${InlineSpinner} /> 이력 불러오는 중…</span>`
                     : historyEvents.length === 0
-                      ? historyError ? null : html`<span class="dtable-absent">기록된 이력이 없습니다.</span>`
+                      ? historyError ? null : html`<span className="dtable-absent">기록된 이력이 없습니다.</span>`
                       : html`
-                          <ol class="wk-timeline">
+                          <ol className="wk-timeline">
                             ${historyEvents.map((ev, idx) => html`
-                              <li key=${`${ev.source}-${ev.offset}-${idx}`} class="wk-timeline-item">
-                                <div class="wk-row-top">
-                                  <span class="mono wk-sub-id" title=${`offset ${ev.offset}`}>
+                              <li key=${`${ev.source}-${ev.offset}-${idx}`} className="wk-timeline-item">
+                                <div className="wk-row-top">
+                                  <span className="mono wk-sub-id" title=${`offset ${ev.offset}`}>
                                     ${ev.source}
                                   </span>
                                 </div>
@@ -1730,7 +1730,7 @@ export function TasksTab(props: TasksTabProps) {
                           ${historyNextCursor && html`
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               disabled=${historyLoading}
                               onClick=${() => void loadHistoryPage(selectedTask.id, historyNextCursor, true)}
                             >
@@ -1745,7 +1745,7 @@ export function TasksTab(props: TasksTabProps) {
         })()
       : unlistedTaskId !== null
         ? html`
-            <div class="wk-detail-pad">
+            <div className="wk-detail-pad">
               <${TaskInspectionNotice}
                 taskId=${unlistedTaskId}
                 observation=${inspectionObs}
@@ -1773,7 +1773,7 @@ export function TasksTab(props: TasksTabProps) {
       linkedKey=${props.entityId ?? null}
       masterLabel=${chip === 'schedules' ? '예약 목록' : '태스크 목록'}
       detailLabel=${chip === 'schedules' ? '예약 상세' : '태스크 상세'}
-      emptyDetail=${html`<div class="wk-detail-pad"><span class="dtable-absent">항목을 선택하세요.</span></div>`}
+      emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">항목을 선택하세요.</span></div>`}
     />
   `
 }

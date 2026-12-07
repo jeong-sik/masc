@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act, fireEvent } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { render, act, fireEvent } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PopoverMenu, QuickPeekDrawer } from './index'
 
@@ -14,7 +13,7 @@ describe('PopoverMenu primitive', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
   })
 
@@ -43,7 +42,7 @@ describe('PopoverMenu primitive', () => {
             <button type="button" data-testid="outside-btn">Outside</button>
           </div>
         `,
-        container,
+        { container },
       )
     })
 
@@ -132,7 +131,7 @@ describe('PopoverMenu primitive', () => {
         ariaLabel="필터 메뉴"
       >
         ${({ close }: { readonly close: () => void }) => html`
-          <button type="button" role="menuitem" class="pm-item" data-testid="custom-close" onClick=${close}>
+          <button type="button" role="menuitem" className="pm-item" data-testid="custom-close" onClick=${close}>
             Done
           </button>
         `}
@@ -140,7 +139,7 @@ describe('PopoverMenu primitive', () => {
     `
 
     await act(async () => {
-      render(renderControlled(false), container)
+      render(renderControlled(false), { container })
     })
     expect(container.querySelector('[data-testid="ctrl-menu"]')).toBeNull()
 
@@ -150,7 +149,7 @@ describe('PopoverMenu primitive', () => {
     expect(onOpenChange).toHaveBeenCalledWith(true)
 
     await act(async () => {
-      render(renderControlled(true), container)
+      render(renderControlled(true), { container })
     })
     expect(container.querySelector('[data-testid="ctrl-menu"]')).not.toBeNull()
 
@@ -177,7 +176,7 @@ describe('PopoverMenu primitive', () => {
             ]}
           />
         `,
-        container,
+        { container },
       )
     })
 
@@ -236,7 +235,7 @@ describe('PopoverMenu primitive', () => {
               <//>
             </div>
           `,
-          container,
+          { container },
         )
       })
 
@@ -278,7 +277,7 @@ describe('PopoverMenu primitive', () => {
             <p>Body</p>
           <//>
         `,
-        container,
+        { container },
       )
     })
     const sub = container.querySelector('.qpeek-sub')
@@ -307,7 +306,7 @@ describe('PopoverMenu primitive', () => {
             </div>
           </div>
         `,
-        container,
+        { container },
       )
     })
 
@@ -337,7 +336,7 @@ describe('PopoverMenu primitive', () => {
             `}
           <//>
         `,
-        container,
+        { container },
       )
     })
 

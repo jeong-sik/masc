@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { html } from 'htm/preact'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import {

@@ -10,9 +10,9 @@
  * - Download, Copy ID/URL, and metadata footer (`lightbox-meta-*`)
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { render as preactRender, type ComponentChildren } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import { isMobileViewport } from '../../shell/shell-state'
 import { DialogOverlay } from './dialog'
 import './rich-code-preview.css'
@@ -129,29 +129,29 @@ function LightboxBody({
       overlayClass="media-lightbox-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
       panelClass="media-lightbox-panel relative flex max-h-[92vh] max-w-[92vw] flex-col overflow-hidden rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-3)]"
     >
-      <div class="media-lightbox-head">
-        <div class="media-lightbox-title-wrap">
-          <span id=${labelledBy} class="media-lightbox-title">${title}</span>
-          ${subtitle && html`<span class="media-lightbox-subtitle mono">${subtitle}</span>`}
+      <div className="media-lightbox-head">
+        <div className="media-lightbox-title-wrap">
+          <span id=${labelledBy} className="media-lightbox-title">${title}</span>
+          ${subtitle && html`<span className="media-lightbox-subtitle mono">${subtitle}</span>`}
         </div>
-        <div class="media-lightbox-actions">
+        <div className="media-lightbox-actions">
           ${isImage && html`
-            <div class="media-lightbox-zoom" role="group" aria-label="확대/축소">
+            <div className="media-lightbox-zoom" role="group" aria-label="확대/축소">
               <button
                 type="button"
-                class="btn-ghost btn-compact"
+                className="btn-ghost btn-compact"
                 aria-label="축소"
                 data-testid="lightbox-zoom-out"
                 onClick=${() => setZoom((cur) => stepLightboxZoom(cur, 'out'))}
               >
                 −
               </button>
-              <span class="media-lightbox-zoom-readout mono" data-testid="lightbox-zoom-level">
+              <span className="media-lightbox-zoom-readout mono" data-testid="lightbox-zoom-level">
                 ${zoomLabel}
               </span>
               <button
                 type="button"
-                class="btn-ghost btn-compact"
+                className="btn-ghost btn-compact"
                 aria-label="확대"
                 data-testid="lightbox-zoom-in"
                 onClick=${() => setZoom((cur) => stepLightboxZoom(cur, 'in'))}
@@ -160,7 +160,7 @@ function LightboxBody({
               </button>
               <button
                 type="button"
-                class="btn-ghost btn-compact"
+                className="btn-ghost btn-compact"
                 data-testid="lightbox-zoom-toggle"
                 onClick=${() => setZoom((cur) => (cur.kind === 'fit' ? { kind: 'percent', value: 100 } : { kind: 'fit' }))}
               >
@@ -171,7 +171,7 @@ function LightboxBody({
           ${actions}
           <button
             type="button"
-            class="btn-ghost btn-compact media-lightbox-close"
+            className="btn-ghost btn-compact media-lightbox-close"
             onClick=${onClose}
             aria-label="닫기"
           >
@@ -180,11 +180,11 @@ function LightboxBody({
         </div>
       </div>
 
-      <div class="media-lightbox-body chat-preview-modal-body">
+      <div className="media-lightbox-body chat-preview-modal-body">
         ${content.kind === 'image'
           ? html`
               <div
-                class=${zoom.kind === 'fit' ? 'media-lightbox-stage is-fit' : 'media-lightbox-stage is-zoomed'}
+                className=${zoom.kind === 'fit' ? 'media-lightbox-stage is-fit' : 'media-lightbox-stage is-zoomed'}
                 data-testid="lightbox-stage"
                 style=${zoom.kind === 'percent'
                   ? (naturalSize
@@ -196,7 +196,7 @@ function LightboxBody({
                   src=${content.src}
                   alt=${content.alt}
                   decoding="async"
-                  class=${zoom.kind === 'fit' ? 'media-lightbox-img is-fit' : 'media-lightbox-img is-zoomed'}
+                  className=${zoom.kind === 'fit' ? 'media-lightbox-img is-fit' : 'media-lightbox-img is-zoomed'}
                   onLoad=${(event: Event) => {
                     const el = event.currentTarget as HTMLImageElement
                     if (el.naturalWidth > 0 && el.naturalHeight > 0) {
@@ -210,7 +210,7 @@ function LightboxBody({
                     <button
                       key=${spot.id}
                       type="button"
-                      class=${selected ? 'media-hotspot-pin is-active' : 'media-hotspot-pin'}
+                      className=${selected ? 'media-hotspot-pin is-active' : 'media-hotspot-pin'}
                       style=${`left: ${clampPercent(spot.xPercent)}%; top: ${clampPercent(spot.yPercent)}%;`}
                       aria-label=${spot.label}
                       aria-pressed=${selected ? 'true' : 'false'}
@@ -226,7 +226,7 @@ function LightboxBody({
                 })}
               </div>
               ${activeHotspot && html`
-                <div class="media-hotspot-card" role="status" data-testid="lightbox-hotspot-detail">
+                <div className="media-hotspot-card" role="status" data-testid="lightbox-hotspot-detail">
                   <strong>${activeHotspot.label}</strong>
                   ${activeHotspot.detail && html`<span>${activeHotspot.detail}</span>`}
                 </div>
@@ -235,7 +235,7 @@ function LightboxBody({
           : content.kind === 'video'
             ? html`
                 <video
-                  class="att-video-modal-el"
+                  className="att-video-modal-el"
                   data-testid="lightbox-video"
                   controls
                   playsInline
@@ -247,7 +247,7 @@ function LightboxBody({
             : html`
                 <span
                   role="status"
-                  class="media-lightbox-status"
+                  className="media-lightbox-status"
                   data-testid=${content.kind === 'loading' ? 'lightbox-loading' : 'lightbox-error'}
                 >
                   ${content.kind === 'loading'
@@ -256,12 +256,12 @@ function LightboxBody({
                 </span>
               `}
         ${errorBanner && html`
-          <div class="ap-error mt-2" role="alert" data-testid="lightbox-download-error">${errorBanner}</div>
+          <div className="ap-error mt-2" role="alert" data-testid="lightbox-download-error">${errorBanner}</div>
         `}
       </div>
 
       ${footer && html`
-        <div class="media-lightbox-footer chat-preview-modal-footer">
+        <div className="media-lightbox-footer chat-preview-modal-footer">
           ${footer}
         </div>
       `}

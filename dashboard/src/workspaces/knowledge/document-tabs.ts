@@ -8,8 +8,8 @@
  * - 100% semantic OKLCH CSS tokens, 0 inline styles, >=44px mobile touch targets
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 
 export interface DocumentTabItem {
@@ -154,15 +154,15 @@ export function DocumentTabs({
   const pendingCloseTab = pendingCloseId ? tabs.find((t) => t.id === pendingCloseId) ?? null : null
 
   return html`
-    <div class="kn-doc-tabs-shell" data-testid="document-tabs">
-      <div class="kn-doc-tabs-bar" role="tablist" aria-label=${ariaLabel}>
+    <div className="kn-doc-tabs-shell" data-testid="document-tabs">
+      <div className="kn-doc-tabs-bar" role="tablist" aria-label=${ariaLabel}>
         ${visibleTabs.map((tab, idx) => {
           const isActive = tab.id === activeId
           const isDragOver = dragOverId === tab.id && draggingId !== tab.id
           return html`
             <div
               key=${tab.id}
-              class=${`kn-doc-tab-wrap${isActive ? ' kn-doc-tab-wrap--active' : ''}${isDragOver ? ' kn-doc-tab-wrap--drop' : ''}`}
+              className=${`kn-doc-tab-wrap${isActive ? ' kn-doc-tab-wrap--active' : ''}${isDragOver ? ' kn-doc-tab-wrap--drop' : ''}`}
               draggable=${Boolean(onReorder)}
               onDragStart=${(e: DragEvent) => {
                 setDraggingId(tab.id)
@@ -202,7 +202,7 @@ export function DocumentTabs({
                 }}
                 type="button"
                 role="tab"
-                class="kn-doc-tab-btn"
+                className="kn-doc-tab-btn"
                 aria-selected=${isActive ? 'true' : 'false'}
                 tabIndex=${isActive ? 0 : -1}
                 data-testid=${`doc-tab-${tab.id}`}
@@ -212,18 +212,18 @@ export function DocumentTabs({
               >
                 ${tab.dirty && html`
                   <span
-                    class="kn-doc-tab-dirty"
+                    className="kn-doc-tab-dirty"
                     data-testid=${`doc-tab-dirty-${tab.id}`}
                     aria-label="저장되지 않은 변경"
                     title="저장되지 않은 변경"
                   />
                 `}
-                <span class="kn-doc-tab-title">${tab.title}</span>
-                ${tab.badge && html`<span class="kn-doc-tab-badge">${tab.badge}</span>`}
+                <span className="kn-doc-tab-title">${tab.title}</span>
+                ${tab.badge && html`<span className="kn-doc-tab-badge">${tab.badge}</span>`}
               </button>
               <button
                 type="button"
-                class="kn-doc-tab-close"
+                className="kn-doc-tab-close"
                 aria-label=${`${tab.title} 탭 닫기`}
                 data-testid=${`doc-tab-close-${tab.id}`}
                 onClick=${(e: Event) => {
@@ -238,7 +238,7 @@ export function DocumentTabs({
         })}
 
         ${overflowTabs.length > 0 && html`
-          <div class="kn-doc-tabs-overflow">
+          <div className="kn-doc-tabs-overflow">
             <${PopoverMenu}
               align="right"
               triggerLabel=${`+${overflowTabs.length} 더 보기`}
@@ -260,16 +260,16 @@ export function DocumentTabs({
 
       ${pendingCloseTab && html`
         <div
-          class="kn-notice kn-notice--warn kn-doc-tab-confirm"
+          className="kn-notice kn-notice--warn kn-doc-tab-confirm"
           role="alertdialog"
           aria-label="저장되지 않은 변경 닫기 확인"
           data-testid="doc-tab-close-confirm"
         >
           <span>"${pendingCloseTab.title}"에 저장되지 않은 편집이 있습니다. 닫으시겠습니까?</span>
-          <div class="kn-actions">
+          <div className="kn-actions">
             <button
               type="button"
-              class="btn-ghost kn-btn-compact"
+              className="btn-ghost kn-btn-compact"
               data-testid="doc-tab-close-cancel"
               onClick=${() => setPendingCloseId(null)}
             >
@@ -277,7 +277,7 @@ export function DocumentTabs({
             </button>
             <button
               type="button"
-              class="btn-primary kn-btn-compact"
+              className="btn-primary kn-btn-compact"
               data-testid="doc-tab-close-confirm-btn"
               onClick=${confirmClose}
             >

@@ -8,9 +8,8 @@
  * - Responsive via `ResizeObserver` inside a `min-width: 0` `.uplot-host`.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type uPlot from 'uplot'
 import { getUPlotSync, publishCrosshair } from '../../core/time-window'
 import {
@@ -45,7 +44,7 @@ export interface UPlotBrushRange {
 export interface UPlotChartProps {
   readonly id?: string
   readonly title?: string
-  readonly subtitle?: ComponentChildren
+  readonly subtitle?: ReactNode
   /** uPlot columnar aligned data: [timestampsInSeconds, ...seriesValues] */
   readonly data: uPlot.AlignedData
   readonly series: readonly UPlotSeriesSpec[]
@@ -652,17 +651,17 @@ export function UPlotChart(props: UPlotChartProps) {
   }
 
   return html`
-    <section class=${`uplot-host ${props.className ?? ''}`.trim()} aria-label=${props.title ?? 'Telemetry chart'}>
+    <section className=${`uplot-host ${props.className ?? ''}`.trim()} aria-label=${props.title ?? 'Telemetry chart'}>
       ${(props.title || props.subtitle || props.brushRange || brushingEnabled || isZoomed) && html`
-        <header class="uplot-header">
-          ${props.title && html`<h3 class="uplot-title">${props.title}</h3>`}
-          <div class="uplot-header-meta">
+        <header className="uplot-header">
+          ${props.title && html`<h3 className="uplot-title">${props.title}</h3>`}
+          <div className="uplot-header-meta">
             ${isZoomed && html`
-              <span class="uplot-zoom-pill" data-testid="uplot-zoom-active">
+              <span className="uplot-zoom-pill" data-testid="uplot-zoom-active">
                 <span>확대됨</span>
                 <button
                   type="button"
-                  class="btn-ghost uplot-brush-clear"
+                  className="btn-ghost uplot-brush-clear"
                   data-testid="uplot-zoom-reset"
                   onClick=${resetZoom}
                 >
@@ -671,12 +670,12 @@ export function UPlotChart(props: UPlotChartProps) {
               </span>
             `}
             ${props.brushRange && html`
-              <span class="uplot-brush-pill" data-testid="uplot-brush-active">
-                <span class="mono">범위: ${formatBrushRangeLabel(props.brushRange)}</span>
+              <span className="uplot-brush-pill" data-testid="uplot-brush-active">
+                <span className="mono">범위: ${formatBrushRangeLabel(props.brushRange)}</span>
                 ${brushingEnabled && html`
                   <button
                     type="button"
-                    class="btn-ghost uplot-brush-clear"
+                    className="btn-ghost uplot-brush-clear"
                     data-testid="uplot-brush-reset"
                     onClick=${clearBrush}
                   >
@@ -686,17 +685,17 @@ export function UPlotChart(props: UPlotChartProps) {
               </span>
             `}
             ${!props.brushRange && brushingEnabled && hasPoints && html`
-              <span class="uplot-brush-hint">${props.brushHint ?? '드래그하여 시간 범위 필터'}</span>
+              <span className="uplot-brush-hint">${props.brushHint ?? '드래그하여 시간 범위 필터'}</span>
             `}
             ${props.subtitle && html`<div>${props.subtitle}</div>`}
           </div>
         </header>
       `}
       ${loadError
-        ? html`<div class="dtable-absent" role="status">차트 렌더 오류: ${loadError}</div>`
+        ? html`<div className="dtable-absent" role="status">차트 렌더 오류: ${loadError}</div>`
         : !hasPoints
-          ? html`<div class="dtable-absent" role="status">${props.emptyLabel ?? '데이터 없음'}</div>`
-          : html`<div ref=${mountRef} class="uplot-mount" />`}
+          ? html`<div className="dtable-absent" role="status">${props.emptyLabel ?? '데이터 없음'}</div>`
+          : html`<div ref=${mountRef} className="uplot-mount" />`}
     </section>
   `
 }

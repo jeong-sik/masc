@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effect } from '@preact/signals'
+import { effect } from '@preact/signals-react'
 import { err, ok, type Result } from '../lib/result'
 import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
 import type { ApiError } from './transport'

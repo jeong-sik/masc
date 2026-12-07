@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { OverflowTabs } from './overflow-tabs'
 
 describe('OverflowTabs', () => {
@@ -13,7 +13,7 @@ describe('OverflowTabs', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
   })
 
@@ -31,7 +31,7 @@ describe('OverflowTabs', () => {
           { id: 'doc-2', label: 'Notes', badge: '2' },
         ]}
       />`,
-      container,
+      { container },
     )
 
     const tablist = container.querySelector('[role="tablist"]')!
@@ -67,7 +67,7 @@ describe('OverflowTabs', () => {
         onSelect=${onSelect}
         tabs=${items}
       />`,
-      container,
+      { container },
     )
 
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
@@ -82,7 +82,7 @@ describe('OverflowTabs', () => {
         onSelect=${onSelect}
         tabs=${items}
       />`,
-      container,
+      { container },
     )
     const updatedTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
     updatedTabs[2]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))

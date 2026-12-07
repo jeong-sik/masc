@@ -6,8 +6,8 @@
  * Nothing is sent a second time on its own.
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useRef, useState } from 'react'
 import { isLoopbackHostname } from '../../api/core'
 import {
   fetchPublishedArtifact,
@@ -220,10 +220,10 @@ export function ArtifactShareControl(props: {
 
   return html`
     ${share === 'unknown' && html`
-      <span class="kn-badge kn-badge--warn" data-testid="artifact-share-unknown">공유 상태 미확인</span>
+      <span className="kn-badge kn-badge--warn" data-testid="artifact-share-unknown">공유 상태 미확인</span>
       <button
         type="button"
-        class="btn-ghost"
+        className="btn-ghost"
         data-testid="artifact-share-recheck"
         disabled=${busy}
         onClick=${() => void recheck()}
@@ -232,14 +232,14 @@ export function ArtifactShareControl(props: {
       </button>
     `}
     ${shared && html`
-      <span class="kn-badge kn-badge--warn" data-testid="artifact-share-badge" title=${REACH_OF_A_SHARE}>
+      <span className="kn-badge kn-badge--warn" data-testid="artifact-share-badge" title=${REACH_OF_A_SHARE}>
         외부 공유 중 · 새 버전도 바로 공개
       </span>
     `}
     ${props.canManage && share !== 'unknown' && html`
       <button
         type="button"
-        class="btn-ghost"
+        className="btn-ghost"
         data-testid="artifact-share-toggle"
         aria-pressed=${shared ? 'true' : 'false'}
         disabled=${busy || (!shared && props.latestShown === null)}
@@ -250,7 +250,7 @@ export function ArtifactShareControl(props: {
       </button>
     `}
     ${shared && html`
-      <button type="button" class="btn-ghost" data-testid="artifact-share-copy" onClick=${() => void copyLink()}>
+      <button type="button" className="btn-ghost" data-testid="artifact-share-copy" onClick=${() => void copyLink()}>
         공유 링크 복사
       </button>
     `}

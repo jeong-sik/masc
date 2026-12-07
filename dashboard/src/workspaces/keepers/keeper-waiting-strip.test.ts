@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { compactWaitingPreviewText, groupMembers, groupWaitingRows, KeeperWaitingStrip } from './keeper-waiting-strip'
 import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
@@ -105,7 +105,7 @@ describe('KeeperWaitingStrip', () => {
 
   afterEach(() => {
     if (host) {
-      render(null, host)
+      render(null, { container: host })
       host.remove()
       host = null
     }
@@ -114,7 +114,7 @@ describe('KeeperWaitingStrip', () => {
   function mount(rows: readonly KeeperWaitingRow[], nowUnix = 10_000): HTMLDivElement {
     host = document.createElement('div')
     document.body.appendChild(host)
-    render(html`<${KeeperWaitingStrip} inventory=${inventory(rows)} nowUnix=${nowUnix} />`, host)
+    render(html`<${KeeperWaitingStrip} inventory=${inventory(rows)} nowUnix=${nowUnix} />`, { container: host })
     return host
   }
 

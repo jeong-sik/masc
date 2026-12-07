@@ -1,6 +1,5 @@
-import type { ComponentChildren } from 'preact'
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useId, useState } from 'preact/hooks'
+import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
+import { html } from '../../lib/html'
 import { authSession, sessionEpoch } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { formatObserved } from '../../core/resource-cache'
@@ -38,17 +37,17 @@ const PROFILE = [
 interface ShopkeeperProps {
   readonly keeper: Buyer
   /** The shop's own facts, shown under the counter. */
-  readonly children?: ComponentChildren
+  readonly children?: ReactNode
 }
 
 /** The shop counter: his portrait on the wall, the receipt drawer under it, his story beside it. */
 export function ShopkeeperPortrait({ keeper, children }: ShopkeeperProps) {
-  return html`<div class="kp-shopkeeper">
+  return html`<div className="kp-shopkeeper">
     ${canAccessKeeperPrivateContent(keeper.ownership, authSession.value)
       ? html`<${ReceiptDrawer} key=${JSON.stringify([sessionEpoch.value, keeper.name, keeperOwnershipKey(keeper.ownership)])}
           keeper=${keeper} />`
-      : html`<div class="kp-shopkeeper-counter">
-          <figure class="kp-shopkeeper-wall"><${HungPortrait} alt="Candle 상점 주인의 초상화" /></figure>
+      : html`<div className="kp-shopkeeper-counter">
+          <figure className="kp-shopkeeper-wall"><${HungPortrait} alt="Candle 상점 주인의 초상화" /></figure>
           <${Profile} />
         </div>`}
     ${children}
@@ -56,11 +55,11 @@ export function ShopkeeperPortrait({ keeper, children }: ShopkeeperProps) {
 }
 
 function HungPortrait({ alt }: { readonly alt: string }) {
-  return html`<span class="kp-shopkeeper-frame"><img src=${shopPortrait} alt=${alt} /></span>`
+  return html`<span className="kp-shopkeeper-frame"><img src=${shopPortrait} alt=${alt} /></span>`
 }
 
 function Profile() {
-  return html`<section class="kp-shopkeeper-profile" aria-label="상점 주인 소개">
+  return html`<section className="kp-shopkeeper-profile" aria-label="상점 주인 소개">
     <header><small>상점 주인</small><h4>잠든 상인</h4></header>
     ${PROFILE.map(line => html`<p key=${line}>${line}</p>`)}
   </section>`
@@ -71,12 +70,12 @@ function ReceiptDrawer({ keeper }: { readonly keeper: Buyer }) {
   const id = useId()
   // The portrait inside the button is decorative; the drawer front names it.
   return html`
-    <div class="kp-shopkeeper-counter">
-      <button type="button" class="kp-shopkeeper-wall" aria-expanded=${open} aria-controls=${id}
+    <div className="kp-shopkeeper-counter">
+      <button type="button" className="kp-shopkeeper-wall" aria-expanded=${open} aria-controls=${id}
         aria-label=${open ? '상점 주인 영수증 서랍 닫기' : '상점 주인 영수증 서랍 열기'}
         onClick=${() => setOpen(!open)}>
         <${HungPortrait} alt="" />
-        <span class="kp-shopkeeper-drawer">${open ? '영수증 서랍 닫기' : '영수증 서랍 열기'}</span>
+        <span className="kp-shopkeeper-drawer">${open ? '영수증 서랍 닫기' : '영수증 서랍 열기'}</span>
       </button>
       <${Profile} />
     </div>
@@ -106,12 +105,12 @@ function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
   const entries = page?.rows
   const next = page?.next ?? null
   const receipt = entries?.find(row => row.seq === selected) ?? entries?.[0]
-  return html`<section class="kp-shop-receipt-book" aria-label="구매 영수증">
+  return html`<section className="kp-shop-receipt-book" aria-label="구매 영수증">
     <${KeeperReadNotice} read=${{ ...read, data: page }} label="구매 영수증" />
-    ${read.received && entries?.length === 0 && html`<p class="kp-empty">${before === null
+    ${read.received && entries?.length === 0 && html`<p className="kp-empty">${before === null
       ? '아직 이 Keeper의 구매 영수증이 없습니다.' : '이보다 오래된 영수증이 없습니다.'}</p>`}
-    ${entries && entries.length > 1 && html`<label class="kp-shop-receipt-picker">지난 영수증
-      <select class="kp-input" value=${String(receipt?.seq)} onChange=${(e: Event) =>
+    ${entries && entries.length > 1 && html`<label className="kp-shop-receipt-picker">지난 영수증
+      <select className="kp-input" value=${String(receipt?.seq)} onChange=${(e: Event) =>
         setSelected(Number((e.currentTarget as HTMLSelectElement).value))}>
         ${entries.map(row => html`<option key=${row.seq} value=${String(row.seq)}>
           № ${row.seq} · ${PORTRAIT_ITEM_LABELS[row.item]}
@@ -120,28 +119,28 @@ function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
     </label>`}
     ${receipt && html`<${PrintedReceipt} keeper=${name} receipt=${receipt} />`}
     ${read.data !== null && (cursors.length > 1 || next !== null) && html`
-      <div class="kp-lifecycle-bar" aria-label="영수증 페이지">
+      <div className="kp-lifecycle-bar" aria-label="영수증 페이지">
         ${cursors.length > 1 && html`
-          <button type="button" class="btn-ghost" disabled=${read.loading}
+          <button type="button" className="btn-ghost" disabled=${read.loading}
             onClick=${() => { setSelected(null); setCursors(current => current.slice(0, -1)) }}>최근 영수증</button>`}
         ${next !== null && html`
-          <button type="button" class="btn-ghost" disabled=${read.loading}
+          <button type="button" className="btn-ghost" disabled=${read.loading}
             onClick=${() => { setSelected(null); setCursors(current => [...current, next]) }}>이전 영수증</button>`}
       </div>`}
   </section>`
 }
 
 function PrintedReceipt({ keeper, receipt }: { readonly keeper: string; readonly receipt: ShopReceipt }) {
-  return html`<article class="kp-shop-receipt-paper" aria-label=${`영수증 ${receipt.seq}`}>
+  return html`<article className="kp-shop-receipt-paper" aria-label=${`영수증 ${receipt.seq}`}>
     <header><h4>Candle 상점</h4><span>№ ${receipt.seq}</span></header>
-    <p class="kp-shop-receipt-details">구매자 ${keeper} · <time datetime=${receipt.at}>${printedDate.format(Date.parse(receipt.at))}</time></p>
-    <div class="kp-shop-receipt-sale">
+    <p className="kp-shop-receipt-details">구매자 ${keeper} · <time dateTime=${receipt.at}>${printedDate.format(Date.parse(receipt.at))}</time></p>
+    <div className="kp-shop-receipt-sale">
       <strong>${PORTRAIT_ITEM_LABELS[receipt.item]}</strong>
       <span aria-label="결제 금액">${formatObserved(formatCandleMilli(receipt.amount_milli))} C</span>
     </div>
-    <figure class="kp-shop-receipt-print">
-      <div class="kp-shop-receipt-press">
-        <span class="kp-shop-receipt-ink" data-slot=${receipt.slot} aria-hidden="true"></span>
+    <figure className="kp-shop-receipt-print">
+      <div className="kp-shop-receipt-press">
+        <span className="kp-shop-receipt-ink" data-slot=${receipt.slot} aria-hidden="true"></span>
         <${ShopReceiptItemMark} item=${receipt.item} />
       </div>
       <figcaption>${REACTIONS[receipt.slot]}</figcaption>

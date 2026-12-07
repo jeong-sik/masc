@@ -21,8 +21,7 @@
  * only need lifecycle wiring can ignore the return value.
  */
 
-import type { RefObject } from 'preact'
-import { useEffect, useRef } from 'preact/hooks'
+import { type RefObject, useEffect, useRef } from 'react'
 import {
   createFocusScope,
   type FocusScope,

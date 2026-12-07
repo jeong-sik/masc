@@ -1,6 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -112,7 +111,7 @@ describe('workspaces/infra repos tab', () => {
 
   const mount = (onInspect = vi.fn()) => render(
     html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
-    container,
+    { container },
   )
   const buttonNamed = (name: string) => Array.from(container.querySelectorAll('button'))
     .find((button) => button.textContent?.trim() === name) as HTMLButtonElement | undefined
@@ -147,7 +146,7 @@ describe('workspaces/infra repos tab', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
@@ -687,7 +686,7 @@ describe('RepoTable when its status column folds', () => {
   })
 
   afterEach(() => {
-    render(null, host)
+    render(null, { container: host })
     host.remove()
   })
 
@@ -695,7 +694,7 @@ describe('RepoTable when its status column folds', () => {
     id, name: id, local_path: null, status: { kind }, auto_sync: true, sync_interval: 300, updated_at: NOW_SEC - 60,
   })
   const draw = (repos: readonly InfraRepository[]) => act(() => {
-    render(html`<${RepoTable} repos=${repos} pulls=${{ kind: 'loading' }} selectedId=${null} onSelect=${() => {}} />`, host)
+    render(html`<${RepoTable} repos=${repos} pulls=${{ kind: 'loading' }} selectedId=${null} onSelect=${() => {}} />`, { container: host })
   })
   const order = () => [...host.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('.rp-repo-btn')?.textContent?.trim())
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DOCUMENT_FORMAT_WIRE_MIME,

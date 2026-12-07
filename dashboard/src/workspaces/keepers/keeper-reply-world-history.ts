@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useId, useRef, useState } from 'react'
 import { decodeCapturedWorldFactVersion, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
@@ -88,10 +88,10 @@ function WorldWordingChange({ previous, next, captured }: {
 }) {
   const [open, setOpen] = useState(false)
   return html`
-    <details class="kpt-world-wording-change" onToggle=${(event: Event) => {
+    <details className="kpt-world-wording-change" onToggle=${(event: Event) => {
       setOpen((event.currentTarget as HTMLDetailsElement).open)
     }}>
-      <summary>문구 비교 <span class="tnum">${previous.revision} → ${next.revision}</span></summary>
+      <summary>문구 비교 <span className="tnum">${previous.revision} → ${next.revision}</span></summary>
       ${open && html`
         <dl aria-label="이전과 변경된 문구">
           <div><dt>버전 ${previous.revision}</dt><dd>${previous.claim ?? captured}</dd></div>
@@ -121,30 +121,30 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
     return () => controller.abort()
   }, [endpoint, index, turnRef, replyId, fact, attempt])
 
-  if (read.kind === 'loading') return html`<p class="kpt-formation-note" role="status">형성 기록을 불러오는 중…</p>`
+  if (read.kind === 'loading') return html`<p className="kpt-formation-note" role="status">형성 기록을 불러오는 중…</p>`
   if (read.kind === 'failed') return html`
-    <p class="kpt-formation-note" role="status">형성 기록을 읽지 못했어요.</p>
-    ${read.retryable && html`<button type="button" class="btn-ghost kpt-formation-trigger" onClick=${() => {
+    <p className="kpt-formation-note" role="status">형성 기록을 읽지 못했어요.</p>
+    ${read.retryable && html`<button type="button" className="btn-ghost kpt-formation-trigger" onClick=${() => {
       setRead({ kind: 'loading' })
       setAttempt(value => value + 1)
     }}>다시 시도</button>`}
   `
   if (read.history.status === 'unavailable') {
-    return html`<p class="kpt-formation-note" role="status">이 기억의 형성 기록을 확인할 수 없어요.</p>`
+    return html`<p className="kpt-formation-note" role="status">이 기억의 형성 기록을 확인할 수 없어요.</p>`
   }
 
   let previousDay: string | null = null
   let previousEvent: HistoryEvent | null = null
   return html`
     ${read.history.status === 'partial'
-      && html`<p class="kpt-formation-note" role="status">확인된 기록만 표시합니다.</p>`}
+      && html`<p className="kpt-formation-note" role="status">확인된 기록만 표시합니다.</p>`}
     ${read.history.events.length > 1 && html`
-      <button type="button" class="btn-ghost kpt-formation-source kpt-world-history-jump" onClick=${() => {
+      <button type="button" className="btn-ghost kpt-formation-source kpt-world-history-jump" onClick=${() => {
         answerEvent.current?.focus({ preventScroll: true })
         answerEvent.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
       }}>답변 당시 버전으로 이동</button>
     `}
-    <ol class="kpt-formation-timeline" role="list" aria-label="월드 메모리 형성 연대기">
+    <ol className="kpt-formation-timeline" role="list" aria-label="월드 메모리 형성 연대기">
       ${read.history.events.map(event => {
         const { seq, revision, instant, action, keeperId, claim, sourceAvailable } = event
         const day = formationDay(instant)
@@ -160,16 +160,16 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
         previousDay = day
         previousEvent = event
         return html`
-          <li key=${seq} class="kpt-formation-event" data-event-kind=${action} data-new-day=${dayChanged}
+          <li key=${seq} className="kpt-formation-event" data-event-kind=${action} data-new-day=${dayChanged}
             aria-current=${isAnswerVersion || undefined}
             tabIndex=${isAnswerVersion ? -1 : undefined} ref=${isAnswerVersion ? answerEvent : undefined}>
-            ${startsLaterVersions && html`<p class="kpt-world-history-later">입력에 포함된 버전 이후</p>`}
+            ${startsLaterVersions && html`<p className="kpt-world-history-later">입력에 포함된 버전 이후</p>`}
             <${FormationEventTime} instant=${instant} day=${day} showDay=${dayChanged} />
-            <div class="kpt-world-history-event-label">
+            <div className="kpt-world-history-event-label">
               <span>${ACTION_LABELS[action]} · 버전 ${revision}</span>
               ${isAnswerVersion && html`<strong>이 답변에 포함</strong>`}
-              ${keeperId !== null && html`<span class="kpt-world-history-keeper">Keeper ${keeperId}</span>`}
-              ${wording !== null && html`<p class="kpt-world-history-claim">${wording}</p>`}
+              ${keeperId !== null && html`<span className="kpt-world-history-keeper">Keeper ${keeperId}</span>`}
+              ${wording !== null && html`<p className="kpt-world-history-claim">${wording}</p>`}
             </div>
             ${change && html`<${WorldWordingChange} previous=${change} next=${event} captured=${fact.claim} />`}
             ${sourceAvailable && keeperId !== null && html`
@@ -190,11 +190,11 @@ export function WorldFactActions({ source, claimId }: {
   const [open, setOpen] = useState(false)
   const href = worldMemoryReplyHref(source.fact)
   return html`
-    <div class="kpt-world-evidence-actions">
-      <button type="button" class="btn-ghost kpt-formation-trigger"
+    <div className="kpt-world-evidence-actions">
+      <button type="button" className="btn-ghost kpt-formation-trigger"
         aria-expanded=${open} aria-controls=${regionId} aria-describedby=${claimId} onClick=${() => setOpen(!open)}
       >${LABEL}</button>
-      <a class="kpt-formation-trigger" href=${href} aria-describedby=${claimId}>현재 월드 메모리에서 같은 기록 보기</a>
+      <a className="kpt-formation-trigger" href=${href} aria-describedby=${claimId}>현재 월드 메모리에서 같은 기록 보기</a>
     </div>
     <div id=${regionId} hidden=${!open} role="region" aria-label=${LABEL} aria-describedby=${claimId}>
       ${open && html`<${WorldHistoryReadout} source=${source} />`}

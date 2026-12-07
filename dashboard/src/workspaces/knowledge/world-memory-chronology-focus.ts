@@ -1,5 +1,4 @@
-import type { RefObject } from 'preact'
-import { useLayoutEffect, useRef } from 'preact/hooks'
+import { type RefObject, useLayoutEffect, useRef } from 'react'
 import { sameChronicleRecord, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
 import type { WorldDiffViewModel } from './types'
 

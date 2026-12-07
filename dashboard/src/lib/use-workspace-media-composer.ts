@@ -9,8 +9,7 @@
  * pre-validation, and synchronous `draftKey`/`disabled` abort fences.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { RefObject } from 'preact'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { uploadAttachment, type AttachmentRef } from '../api/attachments'
 import {
   DEFAULT_MAX_ATTACHMENT_BYTES,

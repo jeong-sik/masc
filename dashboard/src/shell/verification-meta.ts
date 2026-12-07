@@ -4,7 +4,7 @@
 // what the review had come to were in the server's answer and not on the row,
 // so a request whose review had stopped looked like every other.
 
-import { html } from 'htm/preact'
+import { html } from '../lib/html'
 import { formatDuration } from '../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../lib/now-signal'
 import { reviewObservationDetail, reviewObservationLabel } from '../lib/review-observation'
@@ -35,7 +35,7 @@ export function VerificationMeta({ item }: { readonly item: VerificationMetaSour
   const detail = reviewObservationDetail(item.review)
   return html`
     <div
-      class="ap-qpeek-card-meta mono"
+      className="ap-qpeek-card-meta mono"
       data-testid="qpeek-verification-meta"
       data-review=${item.review.kind}
       title=${detail ?? undefined}

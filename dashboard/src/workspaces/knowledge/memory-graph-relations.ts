@@ -1,7 +1,15 @@
 import './memory-graph-relations.css'
-import { html } from 'htm/preact'
-import type { ComponentChildren, RefObject } from 'preact'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { GraphEdgePath, GraphNodeBox } from './memory-graph-model'
 
 const RELATIONS_PER_PAGE = 4
@@ -27,16 +35,16 @@ export function GraphPageControls({ label, count, page, pageSize, onPage }: {
 
   const pageButton = (text: string, target: number) => {
     const disabled = target === page || target < 0 || target > lastPage
-    return html`<button type="button" class="mg-zoom-btn" aria-disabled=${disabled} tabIndex=${lastPage < 1 ? -1 : undefined} onClick=${() => {
+    return html`<button type="button" className="mg-zoom-btn" aria-disabled=${disabled} tabIndex=${lastPage < 1 ? -1 : undefined} onClick=${() => {
       if (!disabled) onPage(target)
     }}>${text}</button>`
   }
   const start = count === 0 ? 0 : page * pageSize + 1
   const end = Math.min((page + 1) * pageSize, count)
   return html`
-    <nav class="mg-tree-pages" aria-label=${label}
-      onFocusIn=${() => setHasFocus(true)}
-      onFocusOut=${(event: FocusEvent) => {
+    <nav className="mg-tree-pages" aria-label=${label}
+      onFocus=${() => setHasFocus(true)}
+      onBlur=${(event: FocusEvent) => {
         const next = event.relatedTarget
         setHasFocus(next instanceof Node && (event.currentTarget as HTMLElement).contains(next))
       }}>
@@ -123,12 +131,12 @@ export function OffscreenMemoryRelations({ currentId, edges, visibleEdges, nodes
     return () => doc.removeEventListener('pointerdown', dismiss, true)
   }, [open])
   return html`
-    <div class="mg-atlas-offscreen" ref=${layerRef}
+    <div className="mg-atlas-offscreen" ref=${layerRef}
       onWheel=${(event: WheelEvent) => event.stopPropagation()}
-      onFocusIn=${(event: FocusEvent) => {
+      onFocus=${(event: FocusEvent) => {
         if (event.target instanceof HTMLElement) focusedControl.current = event.target
       }}
-      onFocusOut=${(event: FocusEvent) => {
+      onBlur=${(event: FocusEvent) => {
         if (event.relatedTarget instanceof Node && !layerRef.current?.contains(event.relatedTarget)) {
           focusedControl.current = null
           setOpen(false)
@@ -141,17 +149,17 @@ export function OffscreenMemoryRelations({ currentId, edges, visibleEdges, nodes
         triggerRef.current?.focus({ preventScroll: true })
         setOpen(false)
       }}>
-      <button type="button" ref=${triggerRef} class="mg-atlas-offscreen-trigger"
+      <button type="button" ref=${triggerRef} className="mg-atlas-offscreen-trigger"
         aria-expanded=${open} aria-controls=${open ? panelId : undefined}
         onClick=${() => setOpen(!open)}>
-        <i class="mg-selection-point" aria-hidden="true"></i>
+        <i className="mg-selection-point" aria-hidden="true"></i>
         화면 밖 연결 <span>${NUMBER.format(count)}개</span>
       </button>
       ${open && html`
-        <section id=${panelId} class="mg-atlas-offscreen-list" aria-label="화면 밖 연결">
+        <section id=${panelId} className="mg-atlas-offscreen-list" aria-label="화면 밖 연결">
           <ul>${rows.map(({ edge, target }) => html`
             <li key=${edge.id}>
-              <button type="button" class="mg-atlas-offscreen-item" onClick=${() => {
+              <button type="button" className="mg-atlas-offscreen-item" onClick=${() => {
                 setOpen(false)
                 onFollow(target)
               }}>
@@ -192,12 +200,12 @@ function RelationshipLane({ direction, relations, label, onFollow, replacement }
   const start = page * RELATIONS_PER_PAGE
   const title = LANES[direction]
   return html`
-    <section ref=${sectionRef} class=${`mg-relations mg-flow-${direction}`} aria-label=${title}>
+    <section ref=${sectionRef} className=${`mg-relations mg-flow-${direction}`} aria-label=${title}>
       <h4>
         <span>${title} <small>${NUMBER.format(relations.length)}</small></span>
-        <span class="mg-flow-arrow" aria-hidden="true">${direction === 'conflict' ? '↔' : html`
-          <span class="mg-flow-arrow-stacked">↓</span>
-          <span class="mg-flow-arrow-wide">→</span>
+        <span className="mg-flow-arrow" aria-hidden="true">${direction === 'conflict' ? '↔' : html`
+          <span className="mg-flow-arrow-stacked">↓</span>
+          <span className="mg-flow-arrow-wide">→</span>
         `}</span>
       </h4>
       <ul>${relations.slice(start, start + RELATIONS_PER_PAGE).map(({ edge, target }) => {
@@ -205,16 +213,16 @@ function RelationshipLane({ direction, relations, label, onFollow, replacement }
         const date = revision && replacement?.dateFor(revision)
         return html`
           <li key=${edge.id}>
-            <button type="button" class="mg-link-btn mg-relation" onClick=${() => onFollow(target)}>
-              <span class="mg-relation-kind">${label(edge)}</span>
+            <button type="button" className="mg-link-btn mg-relation" onClick=${() => onFollow(target)}>
+              <span className="mg-relation-kind">${label(edge)}</span>
               <span>${target.fullClaim}</span>
             </button>
-            ${edge.reason && html`<p class="mg-relation-reason">${edge.reason}</p>`}
+            ${edge.reason && html`<p className="mg-relation-reason">${edge.reason}</p>`}
             ${revision && replacement && html`
-              <button type="button" class="mg-replacement-record" onClick=${() => replacement.onOpen(revision)}>
+              <button type="button" className="mg-replacement-record" onClick=${() => replacement.onOpen(revision)}>
                 <span>대체 기록</span>
                 ${date ? html`<time dateTime=${date.toISOString()}>${REPLACEMENT_DATE.format(date)}</time>`
-                  : html`<span class="mono">r${NUMBER.format(revision.seq)}</span>`}
+                  : html`<span className="mono">r${NUMBER.format(revision.seq)}</span>`}
                 <span aria-hidden="true">↗</span>
               </button>
             `}
@@ -235,7 +243,7 @@ export function MemoryRelationshipFlow({ current, edges, nodeById, label, onFoll
   readonly onFollow: (target: GraphNodeBox) => void
   readonly readingOrder?: boolean
   readonly replacement?: ReplacementRecords
-  readonly children: ComponentChildren
+  readonly children: ReactNode
 }) {
   const lanes = useMemo(() => {
     const grouped: Record<Direction, Relation[]> = { incoming: [], outgoing: [], conflict: [] }
@@ -249,14 +257,14 @@ export function MemoryRelationshipFlow({ current, edges, nodeById, label, onFoll
   }, [current.id, edges, nodeById])
   const hasDirection = lanes.incoming.length > 0 || lanes.outgoing.length > 0
   const currentMemory = html`
-    <div class="mg-flow-current" data-directed=${hasDirection && !readingOrder}>
+    <div className="mg-flow-current" data-directed=${hasDirection && !readingOrder}>
       ${hasDirection && !readingOrder && html`<h4>현재 기억</h4>`}
       ${children}
     </div>
   `
   return html`
-    <div class=${readingOrder ? 'mg-flow mg-flow--reading' : 'mg-flow'}>
-      <div class="mg-flow-main">
+    <div className=${readingOrder ? 'mg-flow mg-flow--reading' : 'mg-flow'}>
+      <div className="mg-flow-main">
         ${readingOrder && currentMemory}
         ${lanes.incoming.length > 0 && html`<${RelationshipLane} key="incoming" direction="incoming" relations=${lanes.incoming}
           label=${label} onFollow=${onFollow} replacement=${replacement} />`}

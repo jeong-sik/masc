@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { decodeWorldDiff } from './types'

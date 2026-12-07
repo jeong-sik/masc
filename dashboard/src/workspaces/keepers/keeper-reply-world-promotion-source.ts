@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useId, useRef, useState } from 'react'
 import { decodeCapturedWorldFactVersion, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { fetchKeeperTurnTranscript, isMemoryOsMemoryId, type TurnTranscript } from '../../api/dashboard-turn-records'
 import { isRecord } from '../../components/common/normalize'
@@ -69,17 +69,17 @@ function SourceTranscript({ keeper, turnRef, onClose }: {
     return () => controller.abort()
   }, [keeper, turnRef])
   return html`
-    <section ref=${panelRef} class="kpt-world-source-transcript" aria-labelledby=${headingId} tabindex="-1">
-      <div class="kpt-world-source-heading">
+    <section ref=${panelRef} className="kpt-world-source-transcript" aria-labelledby=${headingId} tabIndex="-1">
+      <div className="kpt-world-source-heading">
         <strong id=${headingId}>원자료 대화 · ${keeper}</strong>
-        <button type="button" class="btn-ghost kpt-formation-trigger" onClick=${onClose}>대화 닫기</button>
+        <button type="button" className="btn-ghost kpt-formation-trigger" onClick=${onClose}>대화 닫기</button>
       </div>
       ${record === null
-        ? html`<p class="kpt-formation-note" role="status">대화를 불러오는 중…</p>`
+        ? html`<p className="kpt-formation-note" role="status">대화를 불러오는 중…</p>`
         : (record === 'failed' || !record.found
-          ? html`<p class="kpt-formation-note" role="status">이 대화를 열 수 없어요.</p>`
+          ? html`<p className="kpt-formation-note" role="status">이 대화를 열 수 없어요.</p>`
           : [...record.user, ...record.assistant].sort((a, b) => a.ts - b.ts).map((line, index) => html`
-            <div key=${index} class="kpt-world-source-turn">
+            <div key=${index} className="kpt-world-source-turn">
               <span>${TRANSCRIPT_ROLE[line.role]}</span>
               <p>${line.content}</p>
             </div>`))}
@@ -122,24 +122,24 @@ function SourceDetails({ endpoint, turnRef, replyId, index, fact, eventSeq, keep
     return () => controller.abort()
   }, [endpoint, turnRef, replyId, index, fact, eventSeq, keeper, attempt])
 
-  if (read.state === 'loading') return html`<p class="kpt-formation-note" role="status">승격 근거를 불러오는 중…</p>`
+  if (read.state === 'loading') return html`<p className="kpt-formation-note" role="status">승격 근거를 불러오는 중…</p>`
   if (read.state === 'failed') return html`
-    <p class="kpt-formation-note" role="status">승격 근거를 열 수 없어요.</p>
-    ${read.retryable && html`<button type="button" class="btn-ghost kpt-formation-trigger" onClick=${() => {
+    <p className="kpt-formation-note" role="status">승격 근거를 열 수 없어요.</p>
+    ${read.retryable && html`<button type="button" className="btn-ghost kpt-formation-trigger" onClick=${() => {
       setRead({ state: 'loading' })
       setAttempt(value => value + 1)
     }}>다시 시도</button>`}
   `
   return html`
-    <ul class="kpt-formation-facts kpt-world-source-facts" role="list" aria-label="승격 당시 Keeper가 읽은 기억">
+    <ul className="kpt-formation-facts kpt-world-source-facts" role="list" aria-label="승격 당시 Keeper가 읽은 기억">
       ${read.facts.map(({ key, claim, formation, pinnedTurns }) => html`
         <li key=${key}>
-          ${claim !== null && html`<p class="kpt-formation-claim">${claim}</p>`}
+          ${claim !== null && html`<p className="kpt-formation-claim">${claim}</p>`}
           <${FormationChronology} formation=${formation} onOpenSourceTurn=${openSourceTurn} />
           ${pinnedTurns.length > 0 && html`
-            <div class="kpt-formation-sources">
+            <div className="kpt-formation-sources">
               ${pinnedTurns.map((ref, index) => html`
-                <button key=${ref} type="button" class="btn-ghost kpt-formation-source"
+                <button key=${ref} type="button" className="btn-ghost kpt-formation-source"
                   onClick=${() => openSourceTurn(ref)}>
                   ${pinnedTurns.length === 1 ? '보존된 원자료 대화' : `보존된 원자료 대화 ${index + 1}`}
                 </button>`)}
@@ -156,8 +156,8 @@ export function WorldPromotionSource(props: SourceRequest) {
   const id = useId()
   const [open, setOpen] = useState(false)
   return html`
-    <div class="kpt-world-promotion-source">
-      <button type="button" class="btn-ghost kpt-formation-trigger"
+    <div className="kpt-world-promotion-source">
+      <button type="button" className="btn-ghost kpt-formation-trigger"
         aria-expanded=${open} aria-controls=${id} onClick=${() => setOpen(!open)}>승격 근거</button>
       <div id=${id} hidden=${!open} role="region" aria-label="승격 근거">
         ${open && html`<${SourceDetails} ...${props} />`}

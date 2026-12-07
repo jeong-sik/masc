@@ -3,9 +3,9 @@
 // workspace media hydration, YouTube click-to-play cards, and typed Obsidian embeds).
 
 import './markdown-embeds.css'
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'preact'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { decorateColorLiterals } from './color-swatch'
 import { Marked, Renderer, type TokenizerObject, type Tokens } from 'marked'
 import { enhanceRichCode } from './rich-code-preview'
@@ -844,7 +844,7 @@ export function MarkdownContent({
   return html`
     <div
       ref=${root}
-      class=${classes}
+      className=${classes}
       onClick=${(event: JSX.TargetedMouseEvent<HTMLDivElement>) => handleDocumentClick(event, onNavigate)}
       dangerouslySetInnerHTML=${{ __html: htmlStr }}
     ></div>

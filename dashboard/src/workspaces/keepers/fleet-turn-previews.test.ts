@@ -2,8 +2,8 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { html } from 'htm/preact'
-import { cleanup, render, waitFor } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'

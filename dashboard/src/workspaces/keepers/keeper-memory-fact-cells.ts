@@ -6,9 +6,8 @@
  * lines until it is opened.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import { formatDateTimeKo, formatTimeAgo } from '../../lib/format-time'
 import type { OrdinaryMemoryFact, SourceBoundMemoryFact } from './types'
 import type { RichOrdinaryMemoryFact } from './keeper-memory-graph-api'
@@ -34,19 +33,19 @@ export function digestHead(digest: string): string {
 
 /** A digest cut to its head. The whole value is the tooltip. */
 export function FactDigest(props: { readonly digest: string }) {
-  if (!props.digest) return html`<span class="dtable-absent">없음</span>`
-  return html`<span class="kp-mem-clip kp-mem-id" title=${props.digest}>${digestHead(props.digest)}</span>`
+  if (!props.digest) return html`<span className="dtable-absent">없음</span>`
+  return html`<span className="kp-mem-clip kp-mem-id" title=${props.digest}>${digestHead(props.digest)}</span>`
 }
 
 /** How long ago a fact was seen. The decoder reports a time it did not get as 0. */
 export function FactSeen(props: { readonly seenAt: number; readonly firstSeenAt?: number }) {
-  if (props.seenAt <= 0) return html`<span class="dtable-absent">없음</span>`
+  if (props.seenAt <= 0) return html`<span className="dtable-absent">없음</span>`
   const seen = formatDateTimeKo(props.seenAt)
   const first = props.firstSeenAt
   const title = first !== undefined && first > 0 && first !== props.seenAt
     ? `마지막 ${seen} · 처음 ${formatDateTimeKo(first)}`
     : seen
-  return html`<span class="kp-mem-clip" title=${title}>${formatTimeAgo(props.seenAt)}</span>`
+  return html`<span className="kp-mem-clip" title=${title}>${formatTimeAgo(props.seenAt)}</span>`
 }
 
 /**
@@ -57,7 +56,7 @@ export function FactSeen(props: { readonly seenAt: number; readonly firstSeenAt?
 export function FactClaim(props: {
   readonly open: boolean
   readonly onToggle: () => void
-  readonly children: ComponentChildren
+  readonly children: ReactNode
 }) {
   const box = useRef<HTMLDivElement>(null)
   const boxId = useId()
@@ -75,12 +74,12 @@ export function FactClaim(props: {
   }, [props.open])
 
   return html`
-    <div class="kp-mem-claim" data-open=${props.open ? 'true' : undefined}>
-      <div ref=${box} id=${boxId} class="kp-mem-claim-text">${props.children}</div>
+    <div className="kp-mem-claim" data-open=${props.open ? 'true' : undefined}>
+      <div ref=${box} id=${boxId} className="kp-mem-claim-text">${props.children}</div>
       ${(cut || props.open) && html`
         <button
           type="button"
-          class="kp-mem-claim-toggle"
+          className="kp-mem-claim-toggle"
           aria-expanded=${props.open}
           aria-controls=${boxId}
           onClick=${props.onToggle}
@@ -131,24 +130,24 @@ export function FactLineageCell(props: {
   }
 
   return html`
-    <div class="kp-pill-row">
-      <span class="kp-pill" data-tone=${basisTone}>${basisBadge}</span>
+    <div className="kp-pill-row">
+      <span className="kp-pill" data-tone=${basisTone}>${basisBadge}</span>
       ${fact.merged_from.length > 0 && html`
-        <span class="kp-pill" data-tone="warn" title=${`병합 원본 ${fact.merged_from.length}건`}>
+        <span className="kp-pill" data-tone="warn" title=${`병합 원본 ${fact.merged_from.length}건`}>
           ⊕${fact.merged_from.length}
         </span>
       `}
       ${fact.revised_from.length > 0 && html`
-        <span class="kp-pill" data-tone="info" title=${`수정 계승 ${fact.revised_from.length}건`}>
+        <span className="kp-pill" data-tone="info" title=${`수정 계승 ${fact.revised_from.length}건`}>
           ~${fact.revised_from.length}
         </span>
       `}
       ${fact.retrieved_count > 0 && html`
-        <span class="kp-roster-sub mono">${fact.retrieved_count}x</span>
+        <span className="kp-roster-sub mono">${fact.retrieved_count}x</span>
       `}
       <button
         type="button"
-        class="btn-ghost btn-compact"
+        className="btn-ghost btn-compact"
         onClick=${() => props.onFocusGraph(fact.memory_id)}
       >
         그래프

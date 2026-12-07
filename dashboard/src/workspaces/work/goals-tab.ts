@@ -9,11 +9,11 @@
  * - Verification verdicts strictly scoped to the selected Goal's linked tasks (zero unrelated fallback).
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { WorkMaterials } from './work-materials'
 import { copyToClipboard } from '../../components/common/copyable-code'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { GoalSourceUnavailableError, goalSourceUnavailable } from '../../api/dashboard-goals'
 import {
   fetchGoalVerificationRuns,
@@ -277,9 +277,9 @@ function readSyncPill(label: string, observation: Observed<unknown>, late: boole
 function renderSyncPill(pill: SyncPillState | null) {
   if (!pill) return null
   return html`
-    <span class=${`wk-status-pill wk-status-pill--${pill.tone}`} role="status" title=${pill.text}>
+    <span className=${`wk-status-pill wk-status-pill--${pill.tone}`} role="status" title=${pill.text}>
       ${pill.tone === 'info' && html`<${InlineSpinner} size="xs" />`}
-      <span class="wk-status-pill-text">${pill.text}</span>
+      <span className="wk-status-pill-text">${pill.text}</span>
     </span>
   `
 }
@@ -293,7 +293,7 @@ function showReadAlert(label: string, observation: Observed<unknown>, retained: 
     case 'unreported':
     case 'absent': {
       const detail = observation.kind === 'failed' ? observation.error.message : observation.reason
-      return html`<div class="wk-notice wk-notice--err" role="alert">
+      return html`<div className="wk-notice wk-notice--err" role="alert">
         ${label} 조회 불가${retained ? ' · 마지막 조회 표시 중' : ''}${detail ? ` · ${detail}` : ''}
       </div>`
     }
@@ -796,15 +796,15 @@ export function GoalsTab(props: WorkspaceViewProps) {
     : null
 
   const masterPane = html`
-    <div class="wk-pane-col">
-      <div class="wk-pane-head">
-        <h2 class="wk-pane-title">Goals <span class="wk-chip-count">(${goalCountsKnown ? filteredGoals.length : '—'})</span></h2>
-        <div class="wk-pane-status-slot">
+    <div className="wk-pane-col">
+      <div className="wk-pane-head">
+        <h2 className="wk-pane-title">Goals <span className="wk-chip-count">(${goalCountsKnown ? filteredGoals.length : '—'})</span></h2>
+        <div className="wk-pane-status-slot">
           ${renderSyncPill(goalSyncPill)}
         </div>
-        <div class="wk-actions">
+        <div className="wk-actions">
           ${canWriteGoals && html`
-            <button type="button" class="btn-primary" onClick=${() => setShowCreate((v) => !v)}>
+            <button type="button" className="btn-primary" onClick=${() => setShowCreate((v) => !v)}>
               ${showCreate ? '닫기' : '+ 새 목표'}
             </button>
           `}
@@ -812,8 +812,8 @@ export function GoalsTab(props: WorkspaceViewProps) {
         </div>
       </div>
 
-      <div class="wk-filter-bar">
-        <div class="wk-filter-row">
+      <div className="wk-filter-bar">
+        <div className="wk-filter-row">
           <${PopoverMenu}
             triggerLabel=${`단계: ${phaseFilterLabel(phaseFilter)} (${goalCountsKnown ? phaseCounts[phaseFilter] : '—'}) ▾`}
             triggerClassName="btn-ghost"
@@ -846,7 +846,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
           />
           <input
             type="search"
-            class="wk-input wk-filter-search"
+            className="wk-input wk-filter-search"
             placeholder="목표 제목, ID, 측정 조건 검색…"
             value=${query}
             onInput=${(e: Event) => setQuery((e.target as HTMLInputElement).value)}
@@ -854,32 +854,32 @@ export function GoalsTab(props: WorkspaceViewProps) {
           />
         </div>
         ${goalRead && goalRead.rejectedCount > 0 && html`
-          <div class="wk-notice wk-notice--warn" role="status">
+          <div className="wk-notice wk-notice--warn" role="status">
             형식이 올바르지 않은 목표 ${goalRead.rejectedCount}건을 읽지 못했습니다.
           </div>
         `}
       </div>
 
       ${canWriteGoals && showCreate && html`
-        <form class="wk-form wk-inset" onSubmit=${handleCreateGoal}>
-          <div class="wk-section-title">새 목표 생성</div>
-          <div class="wk-field">
-            <label for="goal-title">제목</label>
+        <form className="wk-form wk-inset" onSubmit=${handleCreateGoal}>
+          <div className="wk-section-title">새 목표 생성</div>
+          <div className="wk-field">
+            <label htmlFor="goal-title">제목</label>
             <input
               id="goal-title"
-              class="wk-input"
+              className="wk-input"
               required
               value=${title}
               onInput=${(e: Event) => setTitle((e.target as HTMLInputElement).value)}
               placeholder="예: 대시보드 DOM 1,200 이하 달성"
             />
           </div>
-          <div class="wk-form-grid">
-            <div class="wk-field">
-              <label for="goal-measure-kind">성공 조건 유형</label>
+          <div className="wk-form-grid">
+            <div className="wk-field">
+              <label htmlFor="goal-measure-kind">성공 조건 유형</label>
               <select
                 id="goal-measure-kind"
-                class="wk-select"
+                className="wk-select"
                 value=${measureKind}
                 onChange=${(e: Event) => setMeasureKind((e.target as HTMLSelectElement).value as 'done_when' | 'count' | 'quantity')}
               >
@@ -888,14 +888,14 @@ export function GoalsTab(props: WorkspaceViewProps) {
                 <option value="quantity">수량 기준</option>
               </select>
             </div>
-            <div class="wk-field">
-              <label for="goal-priority">우선순위 (1=최고)</label>
+            <div className="wk-field">
+              <label htmlFor="goal-priority">우선순위 (1=최고)</label>
               <input
                 id="goal-priority"
                 type="number"
                 min="1"
                 max="5"
-                class="wk-input tnum"
+                className="wk-input tnum"
                 value=${priority}
                 onInput=${(e: Event) => setPriority(Number((e.target as HTMLInputElement).value))}
               />
@@ -903,11 +903,11 @@ export function GoalsTab(props: WorkspaceViewProps) {
           </div>
 
           ${measureKind === 'done_when' && html`
-            <div class="wk-field">
-              <label for="goal-measure-cond">완료 조건</label>
+            <div className="wk-field">
+              <label htmlFor="goal-measure-cond">완료 조건</label>
               <input
                 id="goal-measure-cond"
-                class="wk-input"
+                className="wk-input"
                 value=${condition}
                 onInput=${(e: Event) => setCondition((e.target as HTMLInputElement).value)}
                 placeholder="참/거짓으로 판정 가능한 한 줄 조건"
@@ -915,42 +915,42 @@ export function GoalsTab(props: WorkspaceViewProps) {
             </div>
           `}
           ${measureKind === 'count' && html`
-            <div class="wk-form-grid">
-              <div class="wk-field">
-                <label for="goal-measure-noun">단위 명사</label>
-                <input id="goal-measure-noun" class="wk-input" value=${noun} onInput=${(e: Event) => setNoun((e.target as HTMLInputElement).value)} placeholder="예: PR" />
+            <div className="wk-form-grid">
+              <div className="wk-field">
+                <label htmlFor="goal-measure-noun">단위 명사</label>
+                <input id="goal-measure-noun" className="wk-input" value=${noun} onInput=${(e: Event) => setNoun((e.target as HTMLInputElement).value)} placeholder="예: PR" />
               </div>
-              <div class="wk-field">
-                <label for="goal-measure-total">목표 개수</label>
-                <input id="goal-measure-total" type="number" min="1" class="wk-input tnum" value=${total} onInput=${(e: Event) => setTotal((e.target as HTMLInputElement).value)} />
+              <div className="wk-field">
+                <label htmlFor="goal-measure-total">목표 개수</label>
+                <input id="goal-measure-total" type="number" min="1" className="wk-input tnum" value=${total} onInput=${(e: Event) => setTotal((e.target as HTMLInputElement).value)} />
               </div>
             </div>
           `}
           ${measureKind === 'quantity' && html`
-            <div class="wk-form-grid">
-              <div class="wk-field">
-                <label for="goal-measure-dir">방향</label>
-                <select id="goal-measure-dir" class="wk-select" value=${direction} onChange=${(e: Event) => setDirection((e.target as HTMLSelectElement).value as 'at_least' | 'at_most')}>
+            <div className="wk-form-grid">
+              <div className="wk-field">
+                <label htmlFor="goal-measure-dir">방향</label>
+                <select id="goal-measure-dir" className="wk-select" value=${direction} onChange=${(e: Event) => setDirection((e.target as HTMLSelectElement).value as 'at_least' | 'at_most')}>
                   <option value="at_least">이상 (≥)</option>
                   <option value="at_most">이하 (≤)</option>
                 </select>
               </div>
-              <div class="wk-field">
-                <label for="goal-measure-target">목표 수치</label>
-                <input id="goal-measure-target" type="number" step="any" class="wk-input tnum" value=${target} onInput=${(e: Event) => setTarget((e.target as HTMLInputElement).value)} />
+              <div className="wk-field">
+                <label htmlFor="goal-measure-target">목표 수치</label>
+                <input id="goal-measure-target" type="number" step="any" className="wk-input tnum" value=${target} onInput=${(e: Event) => setTarget((e.target as HTMLInputElement).value)} />
               </div>
-              <div class="wk-field">
-                <label for="goal-measure-unit">단위</label>
-                <input id="goal-measure-unit" class="wk-input" value=${unit} onInput=${(e: Event) => setUnit((e.target as HTMLInputElement).value)} placeholder="예: ms, KB" />
+              <div className="wk-field">
+                <label htmlFor="goal-measure-unit">단위</label>
+                <input id="goal-measure-unit" className="wk-input" value=${unit} onInput=${(e: Event) => setUnit((e.target as HTMLInputElement).value)} placeholder="예: ms, KB" />
               </div>
             </div>
           `}
 
-          <div class="wk-field">
-            <label for="goal-procedure">측정 절차 (필수)</label>
+          <div className="wk-field">
+            <label htmlFor="goal-procedure">측정 절차 (필수)</label>
             <textarea
               id="goal-procedure"
-              class="wk-textarea"
+              className="wk-textarea"
               value=${procedure}
               onInput=${(e: Event) => setProcedure((e.target as HTMLTextAreaElement).value)}
               onKeyDown=${(e: KeyboardEvent) => {
@@ -963,12 +963,12 @@ export function GoalsTab(props: WorkspaceViewProps) {
               placeholder="Verifier가 실재성·도달 가능성을 검증할 수 있는 구체적 측정 절차"
             />
           </div>
-          ${createError && html`<div class="wk-notice wk-notice--err" role="alert">${createError}</div>`}
-          <div class="wk-actions">
-            <button type="submit" class="btn-primary" disabled=${creating}>
+          ${createError && html`<div className="wk-notice wk-notice--err" role="alert">${createError}</div>`}
+          <div className="wk-actions">
+            <button type="submit" className="btn-primary" disabled=${creating}>
               ${creating ? '생성 중…' : '목표 저장'}
             </button>
-            <button type="button" class="btn-ghost" onClick=${() => setShowCreate(false)}>취소</button>
+            <button type="button" className="btn-ghost" onClick=${() => setShowCreate(false)}>취소</button>
           </div>
         </form>
       `}
@@ -983,7 +983,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
               ariaLabel="목표 목록"
               keyboardNavigation=${true}
               getItemKey=${(g: GoalItem) => g.id}
-              empty=${goalsCurrent && html`<div class="wk-detail-pad"><span class="dtable-absent">${goals.length > 0
+              empty=${goalsCurrent && html`<div className="wk-detail-pad"><span className="dtable-absent">${goals.length > 0
                 // Goals were read and the filter or search left none: say so,
                 // so an empty list is not read as no Goals at all.
                 ? `읽은 목표 ${goals.length}건 중 조건에 맞는 것이 없습니다.`
@@ -991,31 +991,31 @@ export function GoalsTab(props: WorkspaceViewProps) {
               renderItem=${(g: GoalItem) => html`
                 <button
                   type="button"
-                  class="wk-row-btn wk-goal-row"
+                  className="wk-row-btn wk-goal-row"
                   data-selected=${selectedGoal?.id === g.id ? 'true' : 'false'}
                   onClick=${() => setSelectedGoalId(g.id)}
                 >
-                  <div class="wk-row-top">
-                    <span class="wk-row-title" title=${g.title}>${g.title}</span>
-                    <span class=${`wk-badge wk-badge--${goalPhaseTone(g.phase)}`}>
+                  <div className="wk-row-top">
+                    <span className="wk-row-title" title=${g.title}>${g.title}</span>
+                    <span className=${`wk-badge wk-badge--${goalPhaseTone(g.phase)}`}>
                       ${goalPhaseLabel(g.phase)}
                       ${g.resumePhase ? ` ↩ ${g.resumePhase}` : ''}
                     </span>
                   </div>
                   ${g.measureText && html`
-                    <div class="wk-goal-measure" title=${g.measureText}>${g.measureText}</div>
+                    <div className="wk-goal-measure" title=${g.measureText}>${g.measureText}</div>
                   `}
-                  <div class="wk-row-meta">
-                    <span class="mono">P${g.priority}</span>
-                    <span class="tnum">Tasks: ${formatObserved(g.linkedTaskCount)}</span>
+                  <div className="wk-row-meta">
+                    <span className="mono">P${g.priority}</span>
+                    <span className="tnum">Tasks: ${formatObserved(g.linkedTaskCount)}</span>
                     ${g.pendingApprovalCount !== null && g.pendingApprovalCount > 0 && html`
-                      <span class="wk-badge wk-badge--warn tnum">승인 대기 ${g.pendingApprovalCount}</span>
+                      <span className="wk-badge wk-badge--warn tnum">승인 대기 ${g.pendingApprovalCount}</span>
                     `}
                     ${g.activity.kind === 'observed' && html`
-                      <span class="tnum">마지막 활동 <${GoalActivityAge} activity=${g.activity} /></span>
+                      <span className="tnum">마지막 활동 <${GoalActivityAge} activity=${g.activity} /></span>
                     `}
-                    ${g.criterionVerdict.kind === 'viable' && html`<span class="wk-badge wk-badge--ok">기준 적합</span>`}
-                    ${g.criterionVerdict.kind === 'needs_revision' && html`<span class="wk-badge wk-badge--err">기준 수정 필요</span>`}
+                    ${g.criterionVerdict.kind === 'viable' && html`<span className="wk-badge wk-badge--ok">기준 적합</span>`}
+                    ${g.criterionVerdict.kind === 'needs_revision' && html`<span className="wk-badge wk-badge--err">기준 수정 필요</span>`}
                   </div>
                 </button>
               `}
@@ -1026,14 +1026,14 @@ export function GoalsTab(props: WorkspaceViewProps) {
 
   const detailPane = selectedGoal
     ? html`
-        <div class="wk-detail-pad">
-          <div class="wk-section-head">
-            <div class="wk-min-w-0">
-              <div class="mono wk-sub-id">${selectedGoal.id}</div>
-              <h2 class="wk-heading">${selectedGoal.title}</h2>
+        <div className="wk-detail-pad">
+          <div className="wk-section-head">
+            <div className="wk-min-w-0">
+              <div className="mono wk-sub-id">${selectedGoal.id}</div>
+              <h2 className="wk-heading">${selectedGoal.title}</h2>
             </div>
-            <div class="wk-actions">
-              <span class=${`wk-badge wk-badge--${goalPhaseTone(selectedGoal.phase)}`}>
+            <div className="wk-actions">
+              <span className=${`wk-badge wk-badge--${goalPhaseTone(selectedGoal.phase)}`}>
                 ${goalPhaseLabel(selectedGoal.phase)}
                 ${selectedGoal.resumePhase ? ` (보존: ${selectedGoal.resumePhase})` : ''}
               </span>
@@ -1075,57 +1075,57 @@ export function GoalsTab(props: WorkspaceViewProps) {
           </div>
 
           ${actionFeedback && html`
-            <div class="wk-notice wk-notice--err" role="alert">
+            <div className="wk-notice wk-notice--err" role="alert">
               ${actionFeedback.message}
             </div>
           `}
 
-          <div class="wk-kv-grid">
-            <div class="wk-kv">
-              <span class="wk-kv-k">성공 조건</span>
-              <span class="wk-kv-v">${selectedGoal.measureText}</span>
+          <div className="wk-kv-grid">
+            <div className="wk-kv">
+              <span className="wk-kv-k">성공 조건</span>
+              <span className="wk-kv-v">${selectedGoal.measureText}</span>
             </div>
-            <div class="wk-kv">
-              <span class="wk-kv-k">우선순위 / 마감</span>
-              <span class="wk-kv-v tnum">P${selectedGoal.priority} · ${selectedGoal.dueDate ?? '없음'}</span>
+            <div className="wk-kv">
+              <span className="wk-kv-k">우선순위 / 마감</span>
+              <span className="wk-kv-v tnum">P${selectedGoal.priority} · ${selectedGoal.dueDate ?? '없음'}</span>
             </div>
-            <div class="wk-kv">
-              <span class="wk-kv-k">연결 태스크</span>
-              <span class="wk-kv-v tnum">${formatObserved(selectedGoal.linkedTaskCount)}</span>
+            <div className="wk-kv">
+              <span className="wk-kv-k">연결 태스크</span>
+              <span className="wk-kv-v tnum">${formatObserved(selectedGoal.linkedTaskCount)}</span>
             </div>
             ${observedTiming && html`
-              <div class="wk-kv">
-                <span class="wk-kv-k">생성부터 증명까지</span>
-                <span class="wk-kv-v tnum">${formatDuration(observedTiming.creationToProofSeconds)}</span>
+              <div className="wk-kv">
+                <span className="wk-kv-k">생성부터 증명까지</span>
+                <span className="wk-kv-v tnum">${formatDuration(observedTiming.creationToProofSeconds)}</span>
               </div>
-              <div class="wk-kv">
-                <span class="wk-kv-k">${observedTiming.stage === 'confirmed' ? '증명 후 운영자 확인까지' : '증명 판정 시각'}</span>
-                <span class="wk-kv-v tnum">${observedTiming.stage === 'confirmed'
+              <div className="wk-kv">
+                <span className="wk-kv-k">${observedTiming.stage === 'confirmed' ? '증명 후 운영자 확인까지' : '증명 판정 시각'}</span>
+                <span className="wk-kv-v tnum">${observedTiming.stage === 'confirmed'
                   ? formatDuration(observedTiming.proofToConfirmationSeconds)
                   : observedTiming.provenAt === null ? '확인 필요'
                     : html`<${TimeAgo} timestamp=${observedTiming.provenAt} mode="both" />`}</span>
               </div>
             `}
-            <div class="wk-kv">
-              <span class="wk-kv-k">승인 대기</span>
-              <span class="wk-kv-v tnum">${selectedGoal.pendingApprovalCount === null ? '확인 불가' : `${selectedGoal.pendingApprovalCount}건`}</span>
+            <div className="wk-kv">
+              <span className="wk-kv-k">승인 대기</span>
+              <span className="wk-kv-v tnum">${selectedGoal.pendingApprovalCount === null ? '확인 불가' : `${selectedGoal.pendingApprovalCount}건`}</span>
             </div>
-            <div class="wk-kv">
-              <span class="wk-kv-k">마지막 활동</span>
-              <span class="wk-kv-v tnum">${goalActivityText(selectedGoal.activity)}</span>
+            <div className="wk-kv">
+              <span className="wk-kv-k">마지막 활동</span>
+              <span className="wk-kv-v tnum">${goalActivityText(selectedGoal.activity)}</span>
             </div>
           </div>
 
-          <section class="wk-section" aria-label="측정 절차 및 기준 심사">
-            <div class="wk-section-head">
-              <h3 class="wk-section-title">측정 절차 및 기준 심사</h3>
-              ${selectedGoal.criterionVerdict.kind === 'viable' && html`<span class="wk-badge wk-badge--ok">Viable</span>`}
-              ${selectedGoal.criterionVerdict.kind === 'needs_revision' && html`<span class="wk-badge wk-badge--err">Needs Revision</span>`}
-              ${selectedGoal.criterionVerdict.kind === 'pending' && html`<span class="wk-badge wk-badge--idle">${selectedGoal.criterionVerdict.state}</span>`}
-              ${selectedGoal.criterionVerdict.kind === 'unavailable' && html`<span class="wk-badge wk-badge--warn">Unavailable</span>`}
+          <section className="wk-section" aria-label="측정 절차 및 기준 심사">
+            <div className="wk-section-head">
+              <h3 className="wk-section-title">측정 절차 및 기준 심사</h3>
+              ${selectedGoal.criterionVerdict.kind === 'viable' && html`<span className="wk-badge wk-badge--ok">Viable</span>`}
+              ${selectedGoal.criterionVerdict.kind === 'needs_revision' && html`<span className="wk-badge wk-badge--err">Needs Revision</span>`}
+              ${selectedGoal.criterionVerdict.kind === 'pending' && html`<span className="wk-badge wk-badge--idle">${selectedGoal.criterionVerdict.state}</span>`}
+              ${selectedGoal.criterionVerdict.kind === 'unavailable' && html`<span className="wk-badge wk-badge--warn">Unavailable</span>`}
               <button
                 type="button"
-                class="btn-ghost"
+                className="btn-ghost"
                 aria-label="측정 절차 복사"
                 title="측정 절차 복사"
                 disabled=${!selectedGoal.procedure}
@@ -1143,29 +1143,29 @@ export function GoalsTab(props: WorkspaceViewProps) {
                   : (selectedGoal.criterionVerdict.detail ?? 'Verifier 기준 심사 대기 중')
             } />
             ${selectedGoal.lastReviewNote && html`
-              <div class="wk-notice">최근 전환 메모<${MarkdownContent} text=${selectedGoal.lastReviewNote} /></div>
+              <div className="wk-notice">최근 전환 메모<${MarkdownContent} text=${selectedGoal.lastReviewNote} /></div>
             `}
           </section>
 
           <${WorkMaterials} key=${`${epoch}:${selectedGoal.id}`}
             target=${{ kind: 'goal', id: selectedGoal.id }} onNavigate=${props.onNavigate} />
 
-          ${canWriteGoals && html`<section class="wk-section" aria-label="목표 단계 전환">
-            <h3 class="wk-section-title">단계 전환</h3>
+          ${canWriteGoals && html`<section className="wk-section" aria-label="목표 단계 전환">
+            <h3 className="wk-section-title">단계 전환</h3>
             <input
               type="text"
-              class="wk-input"
+              className="wk-input"
               placeholder="전환 사유/메모 (선택)"
               value=${transitionNote}
               onInput=${(e: Event) => setTransitionNote((e.target as HTMLInputElement).value)}
               aria-label="단계 전환 메모"
             />
-            <div class="wk-actions">
+            <div className="wk-actions">
               ${availableGoalActions(selectedGoal.phase).map((act) => html`
                 <button
                   key=${act}
                   type="button"
-                  class=${act === 'drop' || act === 'block' ? 'wk-btn-danger' : act === 'request_complete' ? 'btn-primary' : 'btn-ghost'}
+                  className=${act === 'drop' || act === 'block' ? 'wk-btn-danger' : act === 'request_complete' ? 'btn-primary' : 'btn-ghost'}
                   disabled=${actionBusy !== null || !goalsCurrent}
                   onClick=${() => void handleTransition(selectedGoal, act)}
                 >
@@ -1176,16 +1176,16 @@ export function GoalsTab(props: WorkspaceViewProps) {
           </section>`}
 
           ${!sharedReadOnly && selectedGoal.phase === 'Awaiting_confirmation' && html`
-            <section class="wk-section" aria-label="목표 최종 완료 확인">
-              <div class="wk-section-head">
-                <h3 class="wk-section-title">Goal Completion Confirmation</h3>
-                <div class="wk-pane-status-slot">
+            <section className="wk-section" aria-label="목표 최종 완료 확인">
+              <div className="wk-section-head">
+                <h3 className="wk-section-title">Goal Completion Confirmation</h3>
+                <div className="wk-pane-status-slot">
                   ${renderSyncPill(confirmationSyncPill)}
                 </div>
                 ${currentConfirmation && html`
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     aria-label="완료 증거 복사"
                     title="완료 증거 복사"
                     onClick=${() => void copyText('완료 증거', currentConfirmation.evidence)}
@@ -1194,24 +1194,24 @@ export function GoalsTab(props: WorkspaceViewProps) {
                   </button>
                 `}
                 ${canAdminGoal && html`
-                  <button type="button" class="btn-ghost" disabled=${!goalsCurrent} onClick=${() => void loadConfirmation(selectedGoal.id, goalObservation)}>
+                  <button type="button" className="btn-ghost" disabled=${!goalsCurrent} onClick=${() => void loadConfirmation(selectedGoal.id, goalObservation)}>
                     증거 다시 읽기
                   </button>
                 `}
               </div>
               ${!canAdminGoal && html`
-                <div class="wk-notice wk-notice--info" data-testid="goal-confirm-admin-locked">
+                <div className="wk-notice wk-notice--info" data-testid="goal-confirm-admin-locked">
                   목표 완료 확인 증거 조회 및 확정은 관리자 전용입니다.
                 </div>
               `}
               ${!currentConfirmation && selectedConfirmationRead?.kind === 'loading' && html`
-                <span class="dtable-absent" role="status"><${InlineSpinner} /> Verifier 증명 증거 불러오는 중…</span>
+                <span className="dtable-absent" role="status"><${InlineSpinner} /> Verifier 증명 증거 불러오는 중…</span>
               `}
               ${selectedConfirmationRead?.kind === 'failed' && html`
-                <div class="wk-notice wk-notice--err" role="alert">${selectedConfirmationRead.message}</div>
+                <div className="wk-notice wk-notice--err" role="alert">${selectedConfirmationRead.message}</div>
               `}
               ${currentConfirmation && html`
-                <div class="wk-muted-sm">
+                <div className="wk-muted-sm">
                   증명 주체: <strong>${currentConfirmation.actor}</strong> (${currentConfirmation.authorityKind}) · 기록: ${formatRelativeTime(currentConfirmation.recordedAt)}
                 </div>
                 <${MarkdownContent} class="wk-prose" text=${currentConfirmation.evidence} />
@@ -1231,7 +1231,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                 >
                   <button
                     type="button"
-                    class="wk-btn-ok"
+                    className="wk-btn-ok"
                     disabled=${actionBusy !== null || !confirmationCurrent}
                     onClick=${() => void handleConfirmCompletion()}
                   >
@@ -1245,25 +1245,25 @@ export function GoalsTab(props: WorkspaceViewProps) {
           ${(proof?.state === 'proven' || proof?.state === 'refuted') && html`
             <details
               key=${selectedGoal.id}
-              class="ap-disclosure"
+              className="ap-disclosure"
               data-testid="goal-verification-evidence-disclosure"
               aria-label=${isStaleProof ? '이전 기준 검증 기록' : '목표 검증 증거'}
               open=${proof.state === 'refuted'}
             >
-              <summary class="ap-disclosure-trigger">
+              <summary className="ap-disclosure-trigger">
                 <span>
                   ${proofHeading} · ${proof.state === 'proven' ? '증명됨' : '반증됨'} (${proof.actor})
                 </span>
                 <span aria-hidden="true">▸</span>
               </summary>
-              <div class="ap-disclosure-body">
-                <div class="wk-section-head">
-                  <div class="wk-muted-sm">
+              <div className="ap-disclosure-body">
+                <div className="wk-section-head">
+                  <div className="wk-muted-sm">
                     ${proof.state === 'proven' ? '증명됨' : '반증됨'} · ${proof.actor} · ${formatRelativeTime(proof.recordedAt)}
                   </div>
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     aria-label="검증 증거 복사"
                     title="검증 증거 복사"
                     onClick=${() => void copyText('검증 증거', proof.evidence)}
@@ -1277,37 +1277,37 @@ export function GoalsTab(props: WorkspaceViewProps) {
             </details>
           `}
 
-          <section class="wk-section" aria-label="연결된 태스크">
-            <div class="wk-section-head">
-              <h3 class="wk-section-title">연결된 태스크 (${taskLinksIncomplete || !goalsCurrent ? '—' : selectedGoal.linkedTasks.length})</h3>
+          <section className="wk-section" aria-label="연결된 태스크">
+            <div className="wk-section-head">
+              <h3 className="wk-section-title">연결된 태스크 (${taskLinksIncomplete || !goalsCurrent ? '—' : selectedGoal.linkedTasks.length})</h3>
               <button
                 type="button"
-                class="btn-ghost"
+                className="btn-ghost"
                 onClick=${() => props.onNavigate(ROUTE.workTasks)}
               >
                 전체 태스크 보기 →
               </button>
             </div>
             ${taskLinksIncomplete && html`
-              <div class="wk-notice wk-notice--warn" role="status">연결된 태스크 목록을 모두 확인하지 못했습니다.</div>
+              <div className="wk-notice wk-notice--warn" role="status">연결된 태스크 목록을 모두 확인하지 못했습니다.</div>
             `}
             ${selectedGoal.linkedTasks.length === 0
-              ? !taskLinksIncomplete && goalsCurrent && html`<span class="dtable-absent">연결된 태스크가 없습니다.</span>`
+              ? !taskLinksIncomplete && goalsCurrent && html`<span className="dtable-absent">연결된 태스크가 없습니다.</span>`
               : html`
-                  <div class="wk-stack-1">
+                  <div className="wk-stack-1">
                     ${selectedGoal.linkedTasks.map((t) => html`
                       <button
                         key=${t.id}
                         type="button"
-                        class="wk-row-btn wk-linked-row"
+                        className="wk-row-btn wk-linked-row"
                         onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, t.id))}
                       >
-                        <div class="wk-row-top">
-                          <span class="wk-row-title">${t.title}</span>
-                          <span class="wk-badge">${t.status}</span>
+                        <div className="wk-row-top">
+                          <span className="wk-row-title">${t.title}</span>
+                          <span className="wk-badge">${t.status}</span>
                         </div>
-                        <div class="wk-row-meta">
-                          <span class="mono">${t.id}</span>
+                        <div className="wk-row-meta">
+                          <span className="mono">${t.id}</span>
                           ${t.assignee ? html`<${KeeperBadge} id=${t.assignee} size="sm" />` : html`<span>미배정</span>`}
                         </div>
                       </button>
@@ -1316,30 +1316,30 @@ export function GoalsTab(props: WorkspaceViewProps) {
                 `}
           </section>
 
-          <section class="wk-section" aria-label="연결 태스크 검증 판정">
-            <div class="wk-section-head">
-              <h3 class="wk-section-title">Verification Verdicts <span class="wk-chip-count">(${relatedVerificationsKnown ? relatedVerifications.length : '—'})</span></h3>
-              <div class="wk-pane-status-slot">
+          <section className="wk-section" aria-label="연결 태스크 검증 판정">
+            <div className="wk-section-head">
+              <h3 className="wk-section-title">Verification Verdicts <span className="wk-chip-count">(${relatedVerificationsKnown ? relatedVerifications.length : '—'})</span></h3>
+              <div className="wk-pane-status-slot">
                 ${renderSyncPill(verifSyncPill)}
               </div>
               ${canReadVerificationList && html`
-                <button type="button" class="btn-ghost" onClick=${() => void refreshVerificationList('manual')}>검증 다시 읽기</button>
+                <button type="button" className="btn-ghost" onClick=${() => void refreshVerificationList('manual')}>검증 다시 읽기</button>
               `}
             </div>
             ${!canReadVerificationList
-              ? html`<div class="wk-notice wk-notice--info">${sharedReadOnly
+              ? html`<div className="wk-notice wk-notice--info">${sharedReadOnly
                 ? '이 서버는 검증 대기열을 제공하지 않습니다.'
                 : '워크스페이스 구성원(Admin/Worker)만 검증 대기열을 조회할 수 있습니다.'}</div>`
               : html`
                   ${showReadAlert('검증 목록', verificationObservation, verificationRead !== null)}
                   ${verificationRead?.recovery && html`
-                    <div class="wk-notice wk-notice--warn" role="status">현재 검증 목록 조회 불가 · 복구 스냅샷 표시 중</div>
+                    <div className="wk-notice wk-notice--warn" role="status">현재 검증 목록 조회 불가 · 복구 스냅샷 표시 중</div>
                   `}
                   ${verificationRead?.incomplete && html`
-                    <div class="wk-notice wk-notice--warn" role="status">검증 목록의 일부만 확인되었습니다.</div>
+                    <div className="wk-notice wk-notice--warn" role="status">검증 목록의 일부만 확인되었습니다.</div>
                   `}
                   ${relatedVerifications.length === 0 && verificationsCurrent && goalsCurrent && html`
-                    <span class="dtable-absent">${verificationRead?.incomplete || taskLinksIncomplete
+                    <span className="dtable-absent">${verificationRead?.incomplete || taskLinksIncomplete
                       ? '읽은 범위에 이 목표의 검증 제출이 없습니다.'
                       : '이 목표에 연결된 태스크의 대기 중인 검증 제출이 없습니다.'}</span>
                   `}
@@ -1347,26 +1347,26 @@ export function GoalsTab(props: WorkspaceViewProps) {
                     const reviewLabel = reviewObservationLabel(req.review)
                     const reviewDetail = reviewObservationDetail(req.review)
                     return html`
-                    <div key=${req.requestId} class="wk-subcard">
-                      <div class="wk-row-top">
+                    <div key=${req.requestId} className="wk-subcard">
+                      <div className="wk-row-top">
                         <strong>${req.taskTitle}</strong>
-                        <span class="mono wk-sub-id">${req.requestId}</span>
+                        <span className="mono wk-sub-id">${req.requestId}</span>
                       </div>
-                      <div class="wk-row-meta">
+                      <div className="wk-row-meta">
                         <span>제출: <${KeeperBadge} id=${req.submittedBy} size="sm" /></span>
-                        <span>태스크: <span class="mono">${req.taskId}</span></span>
+                        <span>태스크: <span className="mono">${req.taskId}</span></span>
                         ${req.review.kind === 'running' && verificationsCurrent
-                          ? html`<span class="wk-badge wk-badge--info"><${InlineSpinner} /> ${reviewLabel}</span>`
-                          : reviewLabel !== null && html`<span class="wk-badge">${req.review.kind === 'running'
+                          ? html`<span className="wk-badge wk-badge--info"><${InlineSpinner} /> ${reviewLabel}</span>`
+                          : reviewLabel !== null && html`<span className="wk-badge">${req.review.kind === 'running'
                             ? `마지막 관측 · ${reviewLabel}` : reviewLabel}</span>`}
                       </div>
-                      ${reviewDetail !== null && html`<div class="wk-muted-sm">${reviewDetail}</div>`}
+                      ${reviewDetail !== null && html`<div className="wk-muted-sm">${reviewDetail}</div>`}
                       <${VerificationSubmission} request=${req} />
                       ${canAdminGoal
                         ? html`
                             <input
                               type="text"
-                              class="wk-input"
+                              className="wk-input"
                               placeholder="반려 사유 (reject 시 필수)"
                               value=${verdictReasonByReq[req.requestId] ?? ''}
                               onInput=${(e: Event) => setVerdictReasonByReq((prev) => ({
@@ -1375,10 +1375,10 @@ export function GoalsTab(props: WorkspaceViewProps) {
                               }))}
                               aria-label=${`검증 ${req.requestId} 반려 사유`}
                             />
-                            <div class="wk-actions">
+                            <div className="wk-actions">
                               <button
                                 type="button"
-                                class="wk-btn-ok"
+                                className="wk-btn-ok"
                                 disabled=${actionBusy !== null || !goalsCurrent || !verificationsCurrent}
                                 onClick=${() => void handleVerificationVerdict(req, 'approve')}
                               >
@@ -1386,7 +1386,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
                               </button>
                               <button
                                 type="button"
-                                class="wk-btn-danger"
+                                className="wk-btn-danger"
                                 disabled=${actionBusy !== null || !goalsCurrent || !verificationsCurrent}
                                 onClick=${() => void handleVerificationVerdict(req, 'reject')}
                               >
@@ -1394,37 +1394,37 @@ export function GoalsTab(props: WorkspaceViewProps) {
                               </button>
                             </div>
                           `
-                        : html`<div class="wk-muted-sm" data-testid="goal-verdict-admin-locked">검증 판정(승인/반려)은 관리자 전용입니다.</div>`}
+                        : html`<div className="wk-muted-sm" data-testid="goal-verdict-admin-locked">검증 판정(승인/반려)은 관리자 전용입니다.</div>`}
                     </div>
                   `})}
                 `}
             ${canReadVerificationList && html`
-              <div class="wk-mt-1" data-testid="goal-verification-runs">
+              <div className="wk-mt-1" data-testid="goal-verification-runs">
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   disabled=${goalRunsLoading}
                   onClick=${() => void handleLoadGoalVerificationRuns(selectedGoal.id)}
                 >
                   ${goalRunsLoading ? '실행 기록 불러오는 중…' : (goalRunsOpen ? '목표 검증기 실행 기록 새로고침' : '목표 검증기 실행 기록 조회')}
                 </button>
-                ${goalRunsError !== null && html`<div class="wk-notice wk-notice--err wk-mt-1" role="alert">${goalRunsError}</div>`}
+                ${goalRunsError !== null && html`<div className="wk-notice wk-notice--err wk-mt-1" role="alert">${goalRunsError}</div>`}
                 ${goalRunsOpen && !goalRunsLoading && goalRunsError === null && goalRunsOwner?.goalId === selectedGoal.id && goalRunsOwner.epoch === epoch && (
                   goalRuns.length === 0
-                    ? html`<p class="wk-muted-sm wk-mt-1">기록된 목표 검증기 실행이 없습니다.</p>`
+                    ? html`<p className="wk-muted-sm wk-mt-1">기록된 목표 검증기 실행이 없습니다.</p>`
                     : html`
-                        <div class="wk-stack-1 wk-mt-1">
+                        <div className="wk-stack-1 wk-mt-1">
                           ${goalRuns.map((run) => html`
-                            <div key=${run.runId} class="wk-kv">
-                              <div class="wk-row-top">
-                                <span class="mono wk-sub-id">${run.runId}</span>
-                                <span class="wk-badge">${run.status}</span>
+                            <div key=${run.runId} className="wk-kv">
+                              <div className="wk-row-top">
+                                <span className="mono wk-sub-id">${run.runId}</span>
+                                <span className="wk-badge">${run.status}</span>
                               </div>
-                              <div class="wk-muted-sm">
+                              <div className="wk-muted-sm">
                                 ${run.authorityActor}${run.evaluatorRuntime ? ` · ${run.evaluatorRuntime}` : ''}${run.evaluatedVerdict ? ` · ${run.evaluatedVerdict.decision}` : ''}
                               </div>
                               ${(run.detail || run.evaluatedVerdict?.reason) && html`
-                                <div class="wk-body-pre">${run.detail ?? run.evaluatedVerdict?.reason}</div>
+                                <div className="wk-body-pre">${run.detail ?? run.evaluatedVerdict?.reason}</div>
                               `}
                             </div>
                           `)}
@@ -1437,7 +1437,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
         </div>
       `
     : linkedGoalAbsent
-      ? html`<div class="wk-detail-pad"><${LinkedItemAbsent} kind="목표" id=${selectedGoalId} class="wk-notice wk-notice--warn" /></div>`
+      ? html`<div className="wk-detail-pad"><${LinkedItemAbsent} kind="목표" id=${selectedGoalId} class="wk-notice wk-notice--warn" /></div>`
       : null
 
   return html`
@@ -1450,7 +1450,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
       linkedKey=${props.entityId ?? null}
       masterLabel="목표 목록"
       detailLabel="목표 상세"
-      emptyDetail=${html`<div class="wk-detail-pad"><span class="dtable-absent">목표를 선택하면 단계 전환, 기준 심사, 검증 판정 및 연결 태스크를 확인할 수 있습니다.</span></div>`}
+      emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">목표를 선택하면 단계 전환, 기준 심사, 검증 판정 및 연결 태스크를 확인할 수 있습니다.</span></div>`}
     />
   `
 }

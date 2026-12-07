@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h, render } from 'preact'
-import { act, fireEvent } from '@testing-library/preact'
+import { h } from '../../lib/html'
+import { render, act, fireEvent } from '@testing-library/react'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { tCommon } from '../../lib/copy'
 import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs, userPrefs } from '../../lib/user-prefs'
@@ -25,14 +25,14 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
 
   afterEach(() => {
     disposePrefs()
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.restoreAllMocks()
   })
 
   it('updates theme presets, accents, sliders, density, live preview, and resets cleanly', async () => {
     await act(async () => {
-      render(h(AppearancePanel, {}), container)
+      render(h(AppearancePanel, {}), { container })
     })
 
     expect(container.querySelector('[data-testid="appearance-live-preview"]')).not.toBeNull()
@@ -106,7 +106,7 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
       return h('span', { 'data-testid': 'reactive-copy-probe' }, tCommon('apply'))
     }
     await act(async () => {
-      render(h('div', null, h(AppearancePanel, {}), h(ReactiveCopyProbe, {})), container)
+      render(h('div', null, h(AppearancePanel, {}), h(ReactiveCopyProbe, {})), { container })
     })
     expect(container.querySelector('[data-testid="reactive-copy-probe"]')?.textContent).toBe('적용')
     await act(async () => {
@@ -134,7 +134,7 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
 
   it('updates and resets microphone processing settings', async () => {
     await act(async () => {
-      render(h(MicrophonePrefsPanel, {}), container)
+      render(h(MicrophonePrefsPanel, {}), { container })
     })
 
     const noiseSuppression = container.querySelector<HTMLInputElement>('input[aria-label="소음 억제"]')!
@@ -170,7 +170,7 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
             csrfToken: 'csrf-token',
           }),
         }),
-        container,
+        { container },
       )
     })
 

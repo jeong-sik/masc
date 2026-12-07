@@ -1,5 +1,5 @@
 /** Track readiness probes for the selected workspace and the mounted shell. */
-import { effect } from '@preact/signals'
+import { effect } from '@preact/signals-react'
 import { authSession, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from './auth'
 import { observerConnected } from './observer'
 import { decodeReadiness, serverBoot, setServerBoot, type ServerBoot } from './server-boot'

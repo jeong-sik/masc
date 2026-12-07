@@ -11,9 +11,8 @@
  * - `GET /api/v1/auth/members/:id/access` (member-access.ts)
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { MemberAccessPanel } from './member-access'
@@ -63,7 +62,7 @@ interface Confirming {
   readonly userId: string
 }
 
-export function MembersTab(): VNode {
+export function MembersTab(): ReactElement {
   const epoch = sessionEpoch.value
   const [members, setMembers] = useState<readonly MemberRecord[]>([])
   const [permissionSets, setPermissionSets] = useState<readonly PermissionSetRecord[]>([])
@@ -184,26 +183,26 @@ export function MembersTab(): VNode {
   }
 
   return html`
-    <section class="ap-card" data-testid="account-members-tab">
-      <header class="ap-card-head">
+    <section className="ap-card" data-testid="account-members-tab">
+      <header className="ap-card-head">
         <div>
-          <h2 class="ap-card-title">구성원 (${members.length})</h2>
-          <p class="ap-card-sub">
+          <h2 className="ap-card-title">구성원 (${members.length})</h2>
+          <p className="ap-card-sub">
             관리자만 보는 화면이에요. 사람을 관리자로 올리거나 내리고, 비활성화하거나 지울 수 있어요.
             마지막으로 남은 관리자는 내리거나 지울 수 없어요. '권한 보기'를 누르면 그 사람이 할 수 있는 일이 나와요.
           </p>
         </div>
-        <button type="button" class="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
+        <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
       </header>
 
-      ${error && html`<div class="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
+      ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
 
       ${loading
-        ? html`<p class="ap-muted">구성원 목록을 불러오는 중…</p>`
+        ? html`<p className="ap-muted">구성원 목록을 불러오는 중…</p>`
         : members.length === 0
-          ? (error || !loadedOnce ? null : html`<p class="ap-muted">등록된 구성원이 없습니다.</p>`)
+          ? (error || !loadedOnce ? null : html`<p className="ap-muted">등록된 구성원이 없습니다.</p>`)
           : html`
-              <ul class="ap-acct-list">
+              <ul className="ap-acct-list">
                 ${members.map((member) => {
                   const busy = busyUserIds.has(member.userId)
                   const confirmingHere = confirming !== null && confirming.userId === member.userId ? confirming.action : null
@@ -213,25 +212,25 @@ export function MembersTab(): VNode {
                     ? rawSelected
                     : (permissionSets[0]?.id ?? '')
                   return html`
-                    <li key=${member.userId} class="ap-acct-row ap-acct-row--col" data-member-id=${member.userId}>
-                      <div class="ap-acct-row-split">
+                    <li key=${member.userId} className="ap-acct-row ap-acct-row--col" data-member-id=${member.userId}>
+                      <div className="ap-acct-row-split">
                         <div>
-                          <div class="ap-acct-row-top">
-                            <code class="mono">${member.userId}</code>
-                            <span class=${`ap-badge ap-badge--${member.role === 'admin' ? 'brass' : 'muted'}`} data-role=${member.role}>
+                          <div className="ap-acct-row-top">
+                            <code className="mono">${member.userId}</code>
+                            <span className=${`ap-badge ap-badge--${member.role === 'admin' ? 'brass' : 'muted'}`} data-role=${member.role}>
                               ${ROLE_WORDS[member.role]}
                             </span>
-                            <span class=${`ap-badge ap-badge--${member.status === 'active' ? 'ok' : 'warn'}`} data-status=${member.status}>
+                            <span className=${`ap-badge ap-badge--${member.status === 'active' ? 'ok' : 'warn'}`} data-status=${member.status}>
                               ${STATUS_WORDS[member.status]}
                             </span>
                             ${attachedSet && member.role === 'member' && html`
-                              <span class="ap-badge ap-badge--muted" data-member-permission-set=${attachedSet.id}>
+                              <span className="ap-badge ap-badge--muted" data-member-permission-set=${attachedSet.id}>
                                 묶음: ${attachedSet.name}
                               </span>
                             `}
                             ${attachedSet && member.role === 'admin' && html`
                               <span
-                                class="ap-badge ap-badge--muted"
+                                className="ap-badge ap-badge--muted"
                                 data-member-permission-set=${attachedSet.id}
                                 title="관리자 동안에는 쓰지 않고, 관리자를 내리면 다시 적용돼요."
                               >
@@ -239,16 +238,16 @@ export function MembersTab(): VNode {
                               </span>
                             `}
                             ${member.held.map((h) => html`
-                              <span key=${h} class="ap-badge ap-badge--err" title="기록되지 않은 변경이에요. 같은 변경을 한 번 더 하면 끝나요.">보류: ${h}</span>
+                              <span key=${h} className="ap-badge ap-badge--err" title="기록되지 않은 변경이에요. 같은 변경을 한 번 더 하면 끝나요.">보류: ${h}</span>
                             `)}
                           </div>
-                          <div class="ap-muted mono">${formatIdentity(member.identity)}</div>
+                          <div className="ap-muted mono">${formatIdentity(member.identity)}</div>
                         </div>
 
-                        <div class="ap-acct-actions">
+                        <div className="ap-acct-actions">
                           <button
                             type="button"
-                            class="btn-ghost"
+                            className="btn-ghost"
                             data-action="toggle-access"
                             aria-expanded=${accessOpenFor === member.userId ? 'true' : 'false'}
                             onClick=${() => setAccessOpenFor((prev) => (prev === member.userId ? null : member.userId))}
@@ -258,7 +257,7 @@ export function MembersTab(): VNode {
                           ${attachedSet && (member.role === 'member' || member.role === 'admin') && html`
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               disabled=${busy}
                               data-action="detach-permission-set"
                               onClick=${() => {
@@ -270,7 +269,7 @@ export function MembersTab(): VNode {
                           `}
                           ${!attachedSet && member.role === 'member' && permissionSets.length > 0 && html`
                             <select
-                              class="ap-input"
+                              className="ap-input"
                               aria-label="붙일 권한 묶음"
                               data-action="select-permission-set"
                               disabled=${busy}
@@ -286,7 +285,7 @@ export function MembersTab(): VNode {
                             </select>
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               disabled=${busy || chosenSetId.length === 0}
                               data-action="attach-permission-set"
                               onClick=${() => {
@@ -302,7 +301,7 @@ export function MembersTab(): VNode {
                             ? html`
                                 <button
                                   type="button"
-                                  class="btn-ghost"
+                                  className="btn-ghost"
                                   disabled=${busy}
                                   data-action="disable"
                                   onClick=${() => { void runAction(member.userId, '비활성화', () => disableMember(member.userId)) }}
@@ -314,7 +313,7 @@ export function MembersTab(): VNode {
                               ? html`
                                   <button
                                     type="button"
-                                    class="btn-ghost"
+                                    className="btn-ghost"
                                     disabled=${busy}
                                     data-action="enable"
                                     onClick=${() => { void runAction(member.userId, '다시 켜기', () => enableMember(member.userId)) }}
@@ -327,7 +326,7 @@ export function MembersTab(): VNode {
                           ${member.role === 'member' && member.status === 'active' && member.held.length === 0 && html`
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               disabled=${busy}
                               data-action="open-grant-admin"
                               onClick=${() => toggleConfirm('grant-admin', member.userId)}
@@ -339,7 +338,7 @@ export function MembersTab(): VNode {
                           ${member.role === 'admin' && html`
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               disabled=${busy}
                               data-action="open-revoke-admin"
                               onClick=${() => toggleConfirm('revoke-admin', member.userId)}
@@ -350,7 +349,7 @@ export function MembersTab(): VNode {
 
                           <button
                             type="button"
-                            class="btn-ghost ap-danger-btn"
+                            className="btn-ghost ap-danger-btn"
                             disabled=${busy}
                             data-action="open-delete"
                             onClick=${() => toggleConfirm('delete', member.userId)}
@@ -363,21 +362,21 @@ export function MembersTab(): VNode {
                       ${accessOpenFor === member.userId && html`<${MemberAccessPanel} key=${`${member.userId}-${accessRefreshSeq}`} userId=${member.userId} />`}
 
                       ${confirmingHere === 'grant-admin' && html`
-                        <div class="ap-inline-panel" data-testid="grant-admin-confirm">
+                        <div className="ap-inline-panel" data-testid="grant-admin-confirm">
                           <span>
-                            <code class="mono">${member.userId}</code> 을(를) 관리자로 올려요. 이 사람도 구성원과 초대를 관리하고, 다른 관리자를 내릴 수 있어요.
+                            <code className="mono">${member.userId}</code> 을(를) 관리자로 올려요. 이 사람도 구성원과 초대를 관리하고, 다른 관리자를 내릴 수 있어요.
                           </span>
-                          <div class="ap-acct-actions">
+                          <div className="ap-acct-actions">
                             <button
                               type="button"
-                              class="btn-primary"
+                              className="btn-primary"
                               disabled=${busy}
                               data-action="confirm-grant-admin"
                               onClick=${() => { void runAction(member.userId, '관리자로 올리기', () => grantAdminMember(member.userId)) }}
                             >
                               관리자로 올리기 확인
                             </button>
-                            <button type="button" class="btn-ghost" onClick=${() => setConfirming(null)}>
+                            <button type="button" className="btn-ghost" onClick=${() => setConfirming(null)}>
                               취소
                             </button>
                           </div>
@@ -386,7 +385,7 @@ export function MembersTab(): VNode {
 
                       ${confirmingHere === 'revoke-admin' && html`
                         <form
-                          class="ap-inline-panel"
+                          className="ap-inline-panel"
                           data-testid="revoke-admin-form"
                           onSubmit=${(e: Event) => {
                             e.preventDefault()
@@ -394,10 +393,10 @@ export function MembersTab(): VNode {
                             void runAction(member.userId, `관리자 내리기 (${CAUSE_LABELS[revokeCause]})`, () => revokeAdminMember(member.userId, revokeCause))
                           }}
                         >
-                          <label class="ap-field">
+                          <label className="ap-field">
                             <span>관리자를 내리는 이유</span>
                             <select
-                              class="ap-input"
+                              className="ap-input"
                               required
                               aria-label="관리자를 내리는 이유"
                               value=${revokeCause}
@@ -409,15 +408,15 @@ export function MembersTab(): VNode {
                               `)}
                             </select>
                           </label>
-                          <div class="ap-acct-actions">
+                          <div className="ap-acct-actions">
                             <button
                               type="submit"
-                              class="btn-primary"
+                              className="btn-primary"
                               disabled=${busy || (revokeCause !== 'security_incident' && revokeCause !== 'operational')}
                             >
                               관리자 내리기 확인
                             </button>
-                            <button type="button" class="btn-ghost" onClick=${() => { setConfirming(null); setRevokeCause('') }}>
+                            <button type="button" className="btn-ghost" onClick=${() => { setConfirming(null); setRevokeCause('') }}>
                               취소
                             </button>
                           </div>
@@ -425,20 +424,20 @@ export function MembersTab(): VNode {
                       `}
 
                       ${confirmingHere === 'delete' && html`
-                        <div class="ap-inline-panel ap-inline-panel--err" data-testid="delete-member-confirm">
+                        <div className="ap-inline-panel ap-inline-panel--err" data-testid="delete-member-confirm">
                           <span>
-                            <code class="mono">${member.userId}</code> 을(를) 지워요. 되돌릴 수 없어요. 마지막으로 남은 관리자는 지울 수 없어요.
+                            <code className="mono">${member.userId}</code> 을(를) 지워요. 되돌릴 수 없어요. 마지막으로 남은 관리자는 지울 수 없어요.
                           </span>
-                          <div class="ap-acct-actions">
+                          <div className="ap-acct-actions">
                             <button
                               type="button"
-                              class="btn-primary ap-danger-solid"
+                              className="btn-primary ap-danger-solid"
                               disabled=${busy}
                               onClick=${() => { void runAction(member.userId, '삭제', () => deleteMember(member.userId)) }}
                             >
                               삭제 확인
                             </button>
-                            <button type="button" class="btn-ghost" onClick=${() => setConfirming(null)}>
+                            <button type="button" className="btn-ghost" onClick=${() => setConfirming(null)}>
                               취소
                             </button>
                           </div>

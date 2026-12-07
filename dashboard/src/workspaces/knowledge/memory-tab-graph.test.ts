@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, within } from '@testing-library/preact'
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { act, fireEvent, within, render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as clipboard from '../../components/common/copyable-code'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
@@ -90,7 +89,7 @@ async function openDive(container: HTMLDivElement) {
 }
 
 async function renderDive(container: HTMLDivElement) {
-  render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+  render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
   await openDive(container)
 }
 
@@ -127,7 +126,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     resetRouterForTests()
     container.remove()
     globalThis.fetch = origFetch
@@ -160,7 +159,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
         added: [change('same-text', 2, 'Active shared text')],
       } })
     })
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     const reading = within(await view.findByRole('region', { name: '세계 기억 읽기' }))
     const titles = () => reading.getAllByRole('heading', { level: 4 }).map(h => h.textContent)
@@ -208,7 +207,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
         updated: [{ ...change('supported', '공유된 문장', 2), after: { kind: 'claim_shrank' } }],
       } })
     })
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     const reading = within(await view.findByRole('region', { name: '세계 기억 읽기' }))
     await reading.findByRole('heading', { name: '처음 등록한 문장' })
@@ -246,7 +245,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       const added = period === '7d' ? [{ fact_id: 'earlier', claim_text: '지난주에 기록한 문장', seq: 1, ts: 10 }] : []
       return jsonResponse({ ...envelope, data: { ...diff, range: { window: period }, added } })
     })
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const reading = within(await within(container).findByRole('region', { name: '세계 기억 읽기' }))
     await reading.findByText(notice)
     expect(reading.getByText('확인 가능한 변경 기록에서 이 조건에 맞는 기억을 찾지 못했습니다.')).toBeTruthy()
@@ -286,7 +285,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       } })
     })
     globalThis.fetch = request
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     navigate('/knowledge/memory?claim=wf-linked&claim_revision=2&claim_seq=37')
     const view = within(container)
     const link = () => within(view.getByRole('region', { name: '연결된 월드 메모리' }))
@@ -388,7 +387,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
           evidence: { kind: 'fact', current: { revision: 2, claim: 'Reply source wording', lifecycle: 'canonical' } } },
       }] } })
     })
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     const rail = await view.findByRole('region', { name: '연결된 월드 메모리' })
     const link = within(rail)
@@ -512,7 +511,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     setTimeWindow('7d')
     navigate('/knowledge/memory?claim=wf-second')
     const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     expect(view.queryByTestId('world-memory-link-unavailable')).toBeNull()
     releaseWorld?.()
@@ -534,12 +533,12 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     stubWorldFlowCanvas()
     stubDirectPicker(['atlas', 'moss'], () => [])
     navigate('/knowledge/memory')
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await within(container).findAllByText('Public claim from atlas')
-    render(null, container)
+    render(null, { container })
 
     navigate('/knowledge/memory?keeper=atlas')
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     const scope = await view.findByTestId('world-memory-linked-keeper')
     expect(scope.textContent).toContain('공개 기여 1건')
@@ -1173,7 +1172,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       return jsonResponse({ error: 'unexpected memory request' }, 404)
     })
     globalThis.fetch = request
-    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     fireEvent.click(await view.findByRole('button', { name: '최근 대체 관계 보기' }))
     const record = await view.findByRole('region', { name: '선택한 관계 기록' })

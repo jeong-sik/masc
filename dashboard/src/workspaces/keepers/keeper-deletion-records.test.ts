@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { html } from 'htm/preact'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'

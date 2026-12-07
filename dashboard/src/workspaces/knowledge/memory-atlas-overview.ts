@@ -1,4 +1,4 @@
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import type { AtlasTerritoryShape } from './memory-atlas-contours'
 import {
   toneForCategory,
@@ -210,11 +210,11 @@ export function AtlasTerritory({ cluster, shape, selected, overview, overviewWid
   const projectedWidth = overviewWidth ?? w
   const projectedX = x + (w - projectedWidth) / 2
   return html`
-    <g class=${`mg-atlas-territory mg-atlas-territory--${tone}${canShowTitle ? '' : ' is-compressed'}${selected ? ' has-selection' : ''}`}
+    <g className=${`mg-atlas-territory mg-atlas-territory--${tone}${canShowTitle ? '' : ' is-compressed'}${selected ? ' has-selection' : ''}`}
       data-testid="mg-cluster"
       data-territory-id=${cluster.id}
       role=${overview ? 'button' : undefined}
-      tabindex=${overview ? tabIndex : undefined}
+      tabIndex=${overview ? tabIndex : undefined}
       aria-label=${overview ? `${label}, ${subtitle}` : undefined}
       onClick=${overview ? () => onEnter(cluster) : undefined}
       onKeyDown=${overview ? (event: KeyboardEvent) => {
@@ -225,21 +225,21 @@ export function AtlasTerritory({ cluster, shape, selected, overview, overviewWid
       } : undefined}>
       ${shape && html`
         <g transform=${`translate(${projectedX} ${y}) scale(${projectedWidth / w} 1)`}
-          class="mg-atlas-territory-land" aria-hidden="true">
-          <path class="mg-atlas-territory-boundary" d=${shape.boundary} />
+          className="mg-atlas-territory-land" aria-hidden="true">
+          <path className="mg-atlas-territory-boundary" d=${shape.boundary} />
           ${canShowTitle && shape.rings.map((path, index) => html`
-            <path key=${index} class="mg-atlas-territory-contour" d=${path} />
+            <path key=${index} className="mg-atlas-territory-contour" d=${path} />
           `)}
         </g>
       `}
-      <rect class="mg-atlas-territory-hitbox" x=${projectedX} y=${y} width=${projectedWidth} height=${h} />
+      <rect className="mg-atlas-territory-hitbox" x=${projectedX} y=${y} width=${projectedWidth} height=${h} />
       ${canShowTitle && html`
-        <circle class="mg-atlas-category-mark" cx=${x + 19} cy=${y + labelY - labelUnits * 0.34}
+        <circle className="mg-atlas-category-mark" cx=${x + 19} cy=${y + labelY - labelUnits * 0.34}
           r=${labelUnits * 0.15} aria-hidden="true" />
-        <text class="mg-atlas-territory-title" x=${x + 32} y=${y + labelY} style=${{ fontSize: `${labelUnits}px` }}>${title}</text>
-        <text class="mg-atlas-territory-count" x=${x + w - 16} y=${y + labelY} text-anchor="end"
+        <text className="mg-atlas-territory-title" x=${x + 32} y=${y + labelY} style=${{ fontSize: `${labelUnits}px` }}>${title}</text>
+        <text className="mg-atlas-territory-count" x=${x + w - 16} y=${y + labelY} textAnchor="end"
           style=${{ fontSize: `${labelUnits * 0.76}px` }}>${subtitle}</text>
-        <path class="mg-atlas-territory-rule" d=${`M${x + 16},${y + Math.max(46, labelY + 12)}h${Math.max(0, w - 32)}`} />
+        <path className="mg-atlas-territory-rule" d=${`M${x + 16},${y + Math.max(46, labelY + 12)}h${Math.max(0, w - 32)}`} />
       `}
     </g>
   `

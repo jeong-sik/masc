@@ -1,6 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { REFRESH_AGAIN_HINT, REFRESH_BUSY_LABEL, REFRESH_MIN_BUSY_MS, RefreshButton } from './index'
 
@@ -27,7 +26,7 @@ describe('components/primitives RefreshButton', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.useRealTimers()
   })
@@ -41,7 +40,7 @@ describe('components/primitives RefreshButton', () => {
 
   const mount = async (onRefresh: () => Promise<unknown>, label?: string): Promise<void> => {
     await act(() => {
-      render(html`<${RefreshButton} onRefresh=${onRefresh} label=${label} />`, container)
+      render(html`<${RefreshButton} onRefresh=${onRefresh} label=${label} />`, { container })
     })
   }
   const press = async (): Promise<void> => {
@@ -208,7 +207,7 @@ describe('components/primitives RefreshButton', () => {
   it('says a read the screen started itself is in flight, and stops when the screen says it ended', async () => {
     const show = async (reading: boolean): Promise<void> => {
       await act(() => {
-        render(html`<${RefreshButton} onRefresh=${() => Promise.resolve()} reading=${reading} />`, container)
+        render(html`<${RefreshButton} onRefresh=${() => Promise.resolve()} reading=${reading} />`, { container })
       })
     }
 
@@ -234,7 +233,7 @@ describe('components/primitives RefreshButton', () => {
     await mount(() => read.promise)
     await press()
     await act(() => {
-      render(null, container)
+      render(null, { container })
     })
     read.end()
     await pass(REFRESH_MIN_BUSY_MS)

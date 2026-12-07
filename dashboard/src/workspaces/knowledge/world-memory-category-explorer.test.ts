@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { expect, it, vi } from 'vitest'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import type { WorldClaimRow } from './types'

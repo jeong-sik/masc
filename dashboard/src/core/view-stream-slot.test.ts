@@ -1,7 +1,7 @@
 import { observerHeaders } from '../../fixtures/observer/headers'
 import { OBSERVER_INSTANCE_HEADER } from '../lib/observer-protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effect } from '@preact/signals'
+import { effect } from '@preact/signals-react'
 import {
   authSession,
   bootstrapAuthSession,

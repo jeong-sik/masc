@@ -1,7 +1,7 @@
 import { afterAll, expect, vi } from 'vitest'
 import { options as preactOptions } from 'preact'
-import { html } from 'htm/preact'
-import { configure } from '@testing-library/preact'
+import { html } from './src/lib/html'
+import { configure } from '@testing-library/react'
 import { toHaveNoViolations } from 'jest-axe'
 
 // Preact's built-in afterPaint scheduler caches `typeof requestAnimationFrame === 'function'`
@@ -128,13 +128,13 @@ installStorageShim('sessionStorage')
 
 // Mock all lucide-preact icons to a lightweight span to avoid happy-dom timeout issues.
 // Uses a Proxy to avoid ESM frozen descriptor collisions across parallel test workers.
-vi.mock('lucide-preact', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('lucide-preact')>()
+vi.mock('lucide-react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('lucide-react')>()
   const iconCache = new Map<string, unknown>()
 
   const mockIcon = (key: string) =>
     ({ size, className, ...props }: any) =>
-      html`<span data-icon=${key} width=${size} height=${size} class=${className} ...${props}></span>`
+      html`<span data-icon=${key} width=${size} height=${size} className=${className} ...${props}></span>`
 
   return new Proxy(actual, {
     get(target, prop: string) {

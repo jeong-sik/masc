@@ -6,7 +6,7 @@
 // shows a warning on `stale` alone flashes it with every re-read. These hooks
 // hold the warning back until the value has stayed stale for a while.
 
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useState } from 'react'
 import type { Observed } from './resource-cache'
 
 /** How long a value may stay stale before a screen says so. */

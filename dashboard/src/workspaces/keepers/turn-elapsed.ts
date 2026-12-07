@@ -1,4 +1,4 @@
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { nowMs1sSignal, useNowMs1sTicker } from '../../lib/now-signal'
 import { formatElapsedCompact } from './chat-blocks'
 
@@ -21,7 +21,7 @@ export function KeeperTurnElapsed({ startedAt, observedAt, live }: {
   const now = useNowMs(live)
   const elapsedAt = live ? Math.max(now, observedAt) : observedAt
   const seconds = (elapsedAt - startedAt) / 1000
-  return html`<span class="kp-turn-elapsed" role="timer" aria-label=${TURN_ELAPSED_HINT} title=${TURN_ELAPSED_HINT}>${formatElapsedCompact(seconds)}</span>`
+  return html`<span className="kp-turn-elapsed" role="timer" aria-label=${TURN_ELAPSED_HINT} title=${TURN_ELAPSED_HINT}>${formatElapsedCompact(seconds)}</span>`
 }
 
 /** How long the state the progress line names has lasted. Drawn for a turn
@@ -29,5 +29,5 @@ export function KeeperTurnElapsed({ startedAt, observedAt, live }: {
  *  it still is. */
 export function OpenWorkSince({ sinceUnix }: { readonly sinceUnix: number }) {
   const seconds = Math.max(0, useNowMs(true) / 1000 - sinceUnix)
-  return html`<span class="kp-turn-elapsed" role="timer" aria-label=${OPEN_WORK_SINCE_HINT} title=${OPEN_WORK_SINCE_HINT}>${formatElapsedCompact(seconds)}</span>`
+  return html`<span className="kp-turn-elapsed" role="timer" aria-label=${OPEN_WORK_SINCE_HINT} title=${OPEN_WORK_SINCE_HINT}>${formatElapsedCompact(seconds)}</span>`
 }

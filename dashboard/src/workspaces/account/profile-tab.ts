@@ -4,9 +4,8 @@
  * multi-workspace target management (add/switch/remove), and appearance/microphone prefs.
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useEffect, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactElement, useEffect, useState } from 'react'
 import {
   activeWorkspaceId,
   bootstrapAuthSession,
@@ -34,7 +33,7 @@ export function ProfileSessionsTab({
   session,
 }: {
   readonly session: SignedInSession
-}): VNode {
+}): ReactElement {
   const [whoami, setWhoami] = useState<WhoamiInfo | null>(null)
   const [whoamiError, setWhoamiError] = useState<string | null>(null)
   const [signingOut, setSigningOut] = useState(false)
@@ -146,18 +145,18 @@ export function ProfileSessionsTab({
   }
 
   return html`
-    <div class="ap-acct-stack" data-testid="account-profile-tab">
-      <section class="ap-card">
-        <header class="ap-card-head">
+    <div className="ap-acct-stack" data-testid="account-profile-tab">
+      <section className="ap-card">
+        <header className="ap-card-head">
           <div>
-            <h2 class="ap-card-title">Profile & Active Browser Session</h2>
-            <p class="ap-card-sub">
+            <h2 className="ap-card-title">Profile & Active Browser Session</h2>
+            <p className="ap-card-sub">
               Cookie-authenticated same-origin session with CSRF header protection (zero tokens stored in Web Storage).
             </p>
           </div>
           <button
             type="button"
-            class="btn-ghost"
+            className="btn-ghost"
             disabled=${signingOut}
             onClick=${() => { void handleSignOut() }}
           >
@@ -165,46 +164,46 @@ export function ProfileSessionsTab({
           </button>
         </header>
 
-        <dl class="ap-kv-grid mono">
+        <dl className="ap-kv-grid mono">
           <div><dt>Principal</dt><dd>${session.displayName}</dd></div>
           <div><dt>Account ID</dt><dd>${verifiedWhoami?.id ?? session.accountId}</dd></div>
           <div><dt>Role</dt><dd>${session.role === 'admin' ? 'Admin' : session.role === 'worker' ? 'Worker (Member)' : 'Player'}</dd></div>
           <div><dt>Email</dt><dd>${session.email ?? '없음'}</dd></div>
           <div><dt>Sign-in</dt><dd data-testid="profile-sign-in">${formatIdentityProviderName(verifiedWhoami?.identityProvider ?? null)}</dd></div>
-          <div><dt>Session Epoch</dt><dd class="tnum">${String(epoch)}</dd></div>
+          <div><dt>Session Epoch</dt><dd className="tnum">${String(epoch)}</dd></div>
           <div><dt>CSRF Guard</dt><dd>${session.csrfToken ? 'Active' : 'Missing'}</dd></div>
         </dl>
 
         ${whoamiError && html`
-          <div class="ap-inline-alert ap-inline-alert--warn" role="alert">
+          <div className="ap-inline-alert ap-inline-alert--warn" role="alert">
             whoami 조회 실패: ${whoamiError}
           </div>
         `}
       </section>
 
-      <section class="ap-card">
-        <header class="ap-card-head">
+      <section className="ap-card">
+        <header className="ap-card-head">
           <div>
-            <h2 class="ap-card-title">Connected Workspace Targets (${targets.length})</h2>
-            <p class="ap-card-sub">
+            <h2 className="ap-card-title">Connected Workspace Targets (${targets.length})</h2>
+            <p className="ap-card-sub">
               Switching workspace increments the monotonic session epoch and drops stale in-flight fetches.
             </p>
           </div>
         </header>
 
-        <ul class="ap-acct-list">
+        <ul className="ap-acct-list">
           ${targets.map((target) => {
             const active = target.id === activeWs
             return html`
-              <li key=${target.id} class="ap-acct-row" data-ws-row=${target.id}>
+              <li key=${target.id} className="ap-acct-row" data-ws-row=${target.id}>
                 <div>
                   <strong>${target.label}</strong>
-                  <div class="mono ap-muted">${target.baseUrl ?? 'same-origin'} · id=${target.id}</div>
+                  <div className="mono ap-muted">${target.baseUrl ?? 'same-origin'} · id=${target.id}</div>
                 </div>
-                <div class="ap-acct-actions">
+                <div className="ap-acct-actions">
                   <button
                     type="button"
-                    class=${active ? 'btn-primary' : 'btn-ghost'}
+                    className=${active ? 'btn-primary' : 'btn-ghost'}
                     disabled=${active}
                     onClick=${() => {
                       if (selectWorkspace(target.id)) {
@@ -218,7 +217,7 @@ export function ProfileSessionsTab({
                   ${targets.length > 1 && target.id !== 'default' && html`
                     <button
                       type="button"
-                      class="btn-ghost"
+                      className="btn-ghost"
                       onClick=${() => handleRemoveWorkspace(target.id)}
                     >
                       Remove
@@ -230,47 +229,47 @@ export function ProfileSessionsTab({
           })}
         </ul>
 
-        <form class="ap-form-row" onSubmit=${handleAddWorkspace}>
-          <label class="ap-field">
+        <form className="ap-form-row" onSubmit=${handleAddWorkspace}>
+          <label className="ap-field">
             <span>Workspace Label</span>
             <input
               type="text"
-              class="ap-input"
+              className="ap-input"
               placeholder="e.g. Staging MASC"
               value=${wsLabel}
               onInput=${(e: Event) => setWsLabel((e.currentTarget as HTMLInputElement).value)}
             />
           </label>
-          <label class="ap-field ap-field--grow">
+          <label className="ap-field ap-field--grow">
             <span>Same-Origin Path Prefix or URL (optional)</span>
             <input
               type="text"
-              class="ap-input mono"
+              className="ap-input mono"
               placeholder="/workspace-b"
               value=${wsBaseUrl}
               onInput=${(e: Event) => setWsBaseUrl((e.currentTarget as HTMLInputElement).value)}
             />
           </label>
-          <button type="submit" class="btn-ghost">Add Workspace</button>
+          <button type="submit" className="btn-ghost">Add Workspace</button>
         </form>
-        ${wsError && html`<div class="ap-inline-alert ap-inline-alert--err" role="alert">${wsError}</div>`}
+        ${wsError && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${wsError}</div>`}
       </section>
 
-      <section class="ap-card" data-testid="account-user-prefs">
-        <header class="ap-card-head">
+      <section className="ap-card" data-testid="account-user-prefs">
+        <header className="ap-card-head">
           <div>
-            <h2 class="ap-card-title">Appearance & Microphone</h2>
-            <p class="ap-card-sub">
+            <h2 className="ap-card-title">Appearance & Microphone</h2>
+            <p className="ap-card-sub">
               Theme, font size, layout density, and microphone settings for this browser.
             </p>
           </div>
           <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             ${prefsOpen && html`
-              <div class="up-tabs" role="tablist" aria-label="개인 환경설정 탭">
+              <div className="up-tabs" role="tablist" aria-label="개인 환경설정 탭">
                 <button
                   type="button"
                   role="tab"
-                  class=${`up-tab${prefsTab === 'appearance' ? ' is-active' : ''}`}
+                  className=${`up-tab${prefsTab === 'appearance' ? ' is-active' : ''}`}
                   aria-selected=${prefsTab === 'appearance'}
                   data-testid="prefs-tab-appearance"
                   onClick=${() => setPrefsTab('appearance')}
@@ -280,7 +279,7 @@ export function ProfileSessionsTab({
                 <button
                   type="button"
                   role="tab"
-                  class=${`up-tab${prefsTab === 'microphone' ? ' is-active' : ''}`}
+                  className=${`up-tab${prefsTab === 'microphone' ? ' is-active' : ''}`}
                   aria-selected=${prefsTab === 'microphone'}
                   data-testid="prefs-tab-microphone"
                   onClick=${() => setPrefsTab('microphone')}
@@ -291,7 +290,7 @@ export function ProfileSessionsTab({
             `}
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               aria-expanded=${prefsOpen}
               onClick=${() => setPrefsOpen((v) => !v)}
             >

@@ -4,9 +4,9 @@
 // lifecycle wiring (mount → activate, unmount → deactivate, active
 // toggle → re-activate) on top of the unit-tested FocusScope core.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
-import { useRef, useEffect } from 'preact/hooks'
+import { render } from '@testing-library/react'
+import { html } from '../../src/lib/html'
+import { useRef, useEffect } from 'react'
 import { useFocusScope } from './use-focus-scope'
 
 // Flush Preact's useEffect macrotasks. Preact 10 schedules effects via
@@ -34,7 +34,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  render(null, container)
+  render(null, { container })
   document.body.innerHTML = ''
 })
 
@@ -56,7 +56,7 @@ function Probe({ active = true }: ProbeProps): unknown {
 
 describe('useFocusScope', () => {
   it('activates on mount: focus moves to first tabbable inside the container', async () => {
-    render(html`<${Probe} />`, container)
+    render(html`<${Probe} />`, { container })
     // Allow Preact's effect to flush.
     await expectFocus('b1')
   })
@@ -64,39 +64,39 @@ describe('useFocusScope', () => {
   it('restores focus on unmount', async () => {
     outsideButton.focus()
     expect(document.activeElement?.id).toBe('outside')
-    render(html`<${Probe} />`, container)
+    render(html`<${Probe} />`, { container })
     await expectFocus('b1')
 
-    render(null, container)
+    render(null, { container })
     expect(document.activeElement?.id).toBe('outside')
   })
 
   it('active=false at mount does not move focus', async () => {
     outsideButton.focus()
-    render(html`<${Probe} active=${false} />`, container)
+    render(html`<${Probe} active=${false} />`, { container })
     await expectFocus('outside')
   })
 
   it('toggling active false → true activates the scope', async () => {
     outsideButton.focus()
-    render(html`<${Probe} active=${false} />`, container)
+    render(html`<${Probe} active=${false} />`, { container })
     await expectFocus('outside')
 
-    render(html`<${Probe} active=${true} />`, container)
+    render(html`<${Probe} active=${true} />`, { container })
     await expectFocus('b1')
   })
 
   it('toggling active true → false deactivates and restores focus', async () => {
     outsideButton.focus()
-    render(html`<${Probe} active=${true} />`, container)
+    render(html`<${Probe} active=${true} />`, { container })
     await expectFocus('b1')
 
-    render(html`<${Probe} active=${false} />`, container)
+    render(html`<${Probe} active=${false} />`, { container })
     await expectFocus('outside')
   })
 
   it('Tab cycles inside the container while active (loop default true)', async () => {
-    render(html`<${Probe} />`, container)
+    render(html`<${Probe} />`, { container })
     // Waiting for the scope element is not enough: it exists as soon as render
     // returns, while the Tab handler arrives with the activation effect. The
     // effect's own observable is the initial focus move, so that is what this
@@ -127,7 +127,7 @@ describe('useFocusScope', () => {
         </div>
       `
     }
-    render(html`<${Capturing} />`, container)
+    render(html`<${Capturing} />`, { container })
     await vi.waitFor(() => { expect(captured).not.toBeNull() })
     expect(typeof captured!.scope.focusLast).toBe('function')
     captured!.scope.focusLast()

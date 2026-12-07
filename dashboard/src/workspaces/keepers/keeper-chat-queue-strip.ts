@@ -11,8 +11,8 @@
  *   registration time, sequence, operation ID, and copy actions without modal churn.
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { formatElapsedCompact } from './chat-blocks'
 import { useNowMs } from './turn-elapsed'
@@ -179,17 +179,17 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
 
   return html`
     <section
-      class="kp-queue-strip"
+      className="kp-queue-strip"
       data-testid="chat-queue-strip"
       data-expanded=${isExpanded ? 'true' : 'false'}
       aria-label="대기 중인 큐 작업"
     >
-      <div class="kp-queue-header">
+      <div className="kp-queue-header">
         ${queuedOps.length > 0
           ? html`
               <button
                 type="button"
-                class="kp-queue-toggle"
+                className="kp-queue-toggle"
                 data-testid="chat-queue-toggle"
                 aria-expanded=${isExpanded ? 'true' : 'false'}
                 aria-controls=${isExpanded ? rowsListId : undefined}
@@ -199,42 +199,42 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
                   if (!next) setExpandedOpId(null)
                 }}
               >
-                <span class="kp-queue-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
-                <span class="kp-pill" data-tone="info">
+                <span className="kp-queue-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
+                <span className="kp-pill" data-tone="info">
                   채팅 큐 ${queuedOps.length}건
                 </span>
                 ${!isExpanded && firstPreview && html`
-                  <span class="kp-queue-summary-preview" title=${firstPreview}>
-                    <span class="kp-queue-next-tag mono">#1</span>
+                  <span className="kp-queue-summary-preview" title=${firstPreview}>
+                    <span className="kp-queue-next-tag mono">#1</span>
                     ${firstPreview}
                   </span>
                 `}
                 ${!isExpanded && queuedOps.length > 1 && html`
-                  <span class="kp-queue-more-badge mono">+${queuedOps.length - 1}</span>
+                  <span className="kp-queue-more-badge mono">+${queuedOps.length - 1}</span>
                 `}
               </button>
             `
           : html`
-              <div class="kp-queue-heading-static">
-                <span class="kp-pill" data-tone="info">채팅 큐</span>
+              <div className="kp-queue-heading-static">
+                <span className="kp-pill" data-tone="info">채팅 큐</span>
               </div>
             `}
 
-        <div class="kp-queue-header-right">
+        <div className="kp-queue-header-right">
           ${oldestAge && html`
             <span
-              class="kp-queue-meta-pill mono"
+              className="kp-queue-meta-pill mono"
               title="채팅 대기열에서 가장 오래 기다린 항목의 경과 시간"
             >
               최장 ${oldestAge}
             </span>
           `}
           ${queueState === 'ready' && refreshing && html`
-            <span class="kp-queue-refreshing">갱신 중…</span>
+            <span className="kp-queue-refreshing">갱신 중…</span>
           `}
           <button
             type="button"
-            class="btn-ghost kp-queue-btn"
+            className="btn-ghost kp-queue-btn"
             aria-label="대기열 새로고침"
             onClick=${onRefresh}
           >
@@ -244,15 +244,15 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
       </div>
 
       ${queueState === 'loading' && html`
-        <div class="kp-queue-status" role="status">대기열 조회 중…</div>
+        <div className="kp-queue-status" role="status">대기열 조회 중…</div>
       `}
       ${queueState === 'error' && html`
-        <div class="kp-queue-status kp-queue-status--err" role="status" title=${errorMessage}>
+        <div className="kp-queue-status kp-queue-status--err" role="status" title=${errorMessage}>
           ${queuedOps.length > 0 ? '이전에 조회한 대기열입니다.' : '대기열을 불러오지 못했습니다.'}
         </div>
       `}
       ${mutationError && html`
-        <div class="kp-queue-status kp-queue-status--err" role="alert" data-testid="chat-queue-mutation-error">
+        <div className="kp-queue-status kp-queue-status--err" role="alert" data-testid="chat-queue-mutation-error">
           ${mutationError}
         </div>
       `}
@@ -260,7 +260,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
       ${isExpanded && queuedOps.length > 0 && html`
         <div
           id=${rowsListId}
-          class="kp-queue-rows ap-scroll-shadow"
+          className="kp-queue-rows ap-scroll-shadow"
           data-testid="chat-queue-rows"
           role="list"
           aria-label="채팅 대기열 목록"
@@ -285,12 +285,12 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
               <div
                 key=${op.operationId}
                 role="listitem"
-                class=${`kp-queue-item ${detailOpen ? 'is-detail-open' : ''}`}
+                className=${`kp-queue-item ${detailOpen ? 'is-detail-open' : ''}`}
                 data-testid="chat-queue-item"
               >
-                <div class="kp-queue-row">
+                <div className="kp-queue-row">
                   <span
-                    class="kp-queue-rank mono"
+                    className="kp-queue-rank mono"
                     data-next=${idx === 0 ? 'true' : 'false'}
                     title=${idx === 0 ? '다음 실행 예정 (#1)' : `대기 순번 #${idx + 1}`}
                   >
@@ -299,23 +299,23 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
 
                   <button
                     type="button"
-                    class="kp-queue-msg-btn"
+                    className="kp-queue-msg-btn"
                     aria-expanded=${detailOpen ? 'true' : 'false'}
                     aria-controls=${detailOpen ? detailId : undefined}
                     title=${singleLine}
                     onClick=${() => toggleDetail(op.operationId)}
                   >
-                    <span class="kp-queue-msg-text">${singleLine}</span>
+                    <span className="kp-queue-msg-text">${singleLine}</span>
                   </button>
 
-                  <div class="kp-queue-actions">
+                  <div className="kp-queue-actions">
                     ${age && html`
-                      <span class="kp-queue-age mono" title=${clock ? `등록 ${clock}` : undefined}>${age}</span>
+                      <span className="kp-queue-age mono" title=${clock ? `등록 ${clock}` : undefined}>${age}</span>
                     `}
                     ${canAdminLocalChat && html`
                       <button
                         type="button"
-                        class="btn-ghost kp-queue-btn"
+                        className="btn-ghost kp-queue-btn"
                         disabled=${queueBusy}
                         onClick=${() => onRunNext(op.operationId)}
                       >
@@ -325,7 +325,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
                     ${canMoveBack && html`
                       <button
                         type="button"
-                        class="btn-ghost kp-queue-btn"
+                        className="btn-ghost kp-queue-btn"
                         disabled=${queueBusy}
                         onClick=${() => onMoveToEnd(op.operationId)}
                       >
@@ -334,7 +334,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
                     `}
                     <button
                       type="button"
-                      class="kp-btn-danger kp-queue-btn"
+                      className="kp-btn-danger kp-queue-btn"
                       disabled=${queueBusy}
                       onClick=${() => onCancel(op.operationId)}
                     >
@@ -342,7 +342,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
                     </button>
                     <button
                       type="button"
-                      class=${`btn-ghost kp-queue-btn kp-queue-more-btn ${detailOpen ? 'is-active' : ''}`}
+                      className=${`btn-ghost kp-queue-btn kp-queue-more-btn ${detailOpen ? 'is-active' : ''}`}
                       aria-label="대기 항목 상세"
                       aria-expanded=${detailOpen ? 'true' : 'false'}
                       aria-controls=${detailOpen ? detailId : undefined}
@@ -355,27 +355,27 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
                 </div>
 
                 ${detailOpen && html`
-                  <div id=${detailId} class="kp-queue-detail" data-testid="chat-queue-detail">
-                    <p class="kp-queue-detail-body" tabIndex=${0}>${fullBody}</p>
-                    <div class="kp-queue-detail-foot">
-                      <div class="kp-queue-detail-meta mono">
+                  <div id=${detailId} className="kp-queue-detail" data-testid="chat-queue-detail">
+                    <p className="kp-queue-detail-body" tabIndex=${0}>${fullBody}</p>
+                    <div className="kp-queue-detail-foot">
+                      <div className="kp-queue-detail-meta mono">
                         <span>순번 #${idx + 1}/${queuedOps.length}</span>
                         ${clock && html`<span>등록 ${clock}</span>`}
                         ${age && html`<span>대기 ${age}</span>`}
                         <span>seq:${op.sequence}</span>
-                        <code class="kp-queue-detail-id" data-testid="chat-queue-detail-id">${op.operationId}</code>
+                        <code className="kp-queue-detail-id" data-testid="chat-queue-detail-id">${op.operationId}</code>
                       </div>
-                      <div class="kp-queue-detail-actions">
+                      <div className="kp-queue-detail-actions">
                         <button
                           type="button"
-                          class="btn-ghost kp-queue-btn"
+                          className="btn-ghost kp-queue-btn"
                           onClick=${() => void handleCopy(msgCopyKey, fullBody)}
                         >
                           ${msgCopyLabel}
                         </button>
                         <button
                           type="button"
-                          class="btn-ghost kp-queue-btn"
+                          className="btn-ghost kp-queue-btn"
                           onClick=${() => void handleCopy(idCopyKey, op.operationId)}
                         >
                           ${idCopyLabel}

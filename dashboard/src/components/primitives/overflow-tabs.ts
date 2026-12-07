@@ -8,15 +8,14 @@
  *   multi-document / multi-category tab strips.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren, VNode } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { tCommon } from '../../lib/copy'
 import { isImeComposing } from '../../lib/keyboard'
 
 export interface OverflowTabItem<T extends string = string> {
   readonly id: T
-  readonly label: ComponentChildren
+  readonly label: ReactNode
   readonly badge?: string | number
   readonly dirty?: boolean
   readonly disabled?: boolean
@@ -37,7 +36,7 @@ export interface OverflowTabsProps<T extends string = string> {
 
 const SCROLL_STEP_PX = 180
 
-export function OverflowTabs<T extends string = string>(props: OverflowTabsProps<T>): VNode {
+export function OverflowTabs<T extends string = string>(props: OverflowTabsProps<T>): ReactElement {
   const { tabs, activeId, onSelect, onClose, ariaLabel, className, testId } = props
   const trackRef = useRef<HTMLDivElement>(null)
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
@@ -128,11 +127,11 @@ export function OverflowTabs<T extends string = string>(props: OverflowTabsProps
   const closeLabel = tCommon('close')
 
   return html`
-    <div class=${`ap-otabs ${className ?? ''}`.trim()} data-testid=${testId}>
+    <div className=${`ap-otabs ${className ?? ''}`.trim()} data-testid=${testId}>
       ${canScrollLeft && html`
         <button
           type="button"
-          class="ap-otabs-btn"
+          className="ap-otabs-btn"
           aria-label=${tCommon('scrollTabsLeft')}
           onClick=${() => scrollTrack(-SCROLL_STEP_PX)}
         >
@@ -142,7 +141,7 @@ export function OverflowTabs<T extends string = string>(props: OverflowTabsProps
 
       <div
         ref=${trackRef}
-        class="ap-otabs-track ap-scroll-shadow-x"
+        className="ap-otabs-track ap-scroll-shadow-x"
         role="tablist"
         aria-label=${ariaLabel}
         onScroll=${syncOverflow}
@@ -152,13 +151,13 @@ export function OverflowTabs<T extends string = string>(props: OverflowTabsProps
           return html`
             <div
               key=${tab.id}
-              class=${`ap-otab-item${isSelected ? ' is-selected' : ''}`}
+              className=${`ap-otab-item${isSelected ? ' is-selected' : ''}`}
             >
               <button
                 ref=${(el: HTMLButtonElement | null) => { tabRefs.current[idx] = el }}
                 type="button"
                 role="tab"
-                class="ap-otab"
+                className="ap-otab"
                 aria-selected=${isSelected ? 'true' : 'false'}
                 tabIndex=${idx === focusableIndex ? 0 : -1}
                 disabled=${tab.disabled}
@@ -169,16 +168,16 @@ export function OverflowTabs<T extends string = string>(props: OverflowTabsProps
                 }}
                 onKeyDown=${(e: KeyboardEvent) => onTabKeyDown(e, idx)}
               >
-                ${tab.dirty && html`<span class="ap-otab-dirty" aria-hidden="true" />`}
+                ${tab.dirty && html`<span className="ap-otab-dirty" aria-hidden="true" />`}
                 <span>${tab.label}</span>
                 ${tab.badge !== undefined && tab.badge !== '' && html`
-                  <span class="ap-otab-badge">${tab.badge}</span>
+                  <span className="ap-otab-badge">${tab.badge}</span>
                 `}
               </button>
               ${tab.closable && onClose && html`
                 <button
                   type="button"
-                  class="ap-otab-close"
+                  className="ap-otab-close"
                   aria-label=${closeLabel}
                   title=${closeLabel}
                   onClick=${() => onClose(tab.id)}
@@ -194,7 +193,7 @@ export function OverflowTabs<T extends string = string>(props: OverflowTabsProps
       ${canScrollRight && html`
         <button
           type="button"
-          class="ap-otabs-btn"
+          className="ap-otabs-btn"
           aria-label=${tCommon('scrollTabsRight')}
           onClick=${() => scrollTrack(SCROLL_STEP_PX)}
         >

@@ -16,8 +16,8 @@
  *   (/api/v1/setup/accounts/login), verify & remove, plus 1-click Re-auth & Open Config Key remediation.
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type uPlot from 'uplot'
 import {
   apiGet,
@@ -1215,18 +1215,18 @@ export function QuotasTab(props: WorkspaceViewProps) {
       },
       render: () => html`
         <div data-testid="quota-scope-detail" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
-          <section class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
             <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
               <div>
                 <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap', fontWeight: 600, fontSize: 'var(--fs-14)', color: 'var(--fg-1)' }}>
                   <span>${item.displayName}</span>
-                  ${scopeVision && html`<span class="mono rt-cap-chip" data-testid=${`scope-${pid}-cap-vision`}>Vision</span>`}
-                  ${scopeImageGen && html`<span class="mono rt-cap-chip rt-cap-chip--gen" data-testid=${`scope-${pid}-cap-image-gen`}>Image Gen</span>`}
+                  ${scopeVision && html`<span className="mono rt-cap-chip" data-testid=${`scope-${pid}-cap-vision`}>Vision</span>`}
+                  ${scopeImageGen && html`<span className="mono rt-cap-chip rt-cap-chip--gen" data-testid=${`scope-${pid}-cap-image-gen`}>Image Gen</span>`}
                 </div>
-                <div class="mono" data-testid="quota-detail-credential-source" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${item.credentialSourceLabel}</div>
+                <div className="mono" data-testid="quota-detail-credential-source" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${item.credentialSourceLabel}</div>
               </div>
               <span
-                class="mono tnum"
+                className="mono tnum"
                 style=${{
                   ...badge.style,
                   padding: 'var(--sp-0) var(--sp-2)',
@@ -1239,12 +1239,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
               </span>
             </div>
             ${item.creditBalances.length > 0 && html`
-              <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--info-fg)', fontWeight: 600 }}>
+              <div className="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--info-fg)', fontWeight: 600 }}>
                 잔액: ${item.creditBalances.map((b) => b.label).join(' · ')}
               </div>
             `}
             ${item.creditFlags.length > 0 && html`
-              <div class="mono" style=${{ fontSize: 'var(--fs-12)', color: 'var(--ok-fg)', fontWeight: 600 }}>
+              <div className="mono" style=${{ fontSize: 'var(--fs-12)', color: 'var(--ok-fg)', fontWeight: 600 }}>
                 ${item.creditFlags.join(' · ')}
               </div>
             `}
@@ -1256,7 +1256,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
             ${item.accountLines.length > 0 && html`
               <div style=${{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                 ${item.accountLines.map((line) => html`
-                  <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${line}</div>
+                  <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${line}</div>
                 `)}
               </div>
             `}
@@ -1269,7 +1269,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
               <div data-testid="quota-detail-actions" style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => setCredForm({ scope: canManageHost ? 'host' : 'personal', providerId: pid, secret: '', mode: 'api_key' })}
                 >
                   Re-auth
@@ -1277,7 +1277,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 ${!adminLocked && html`
                   <button
                     type="button"
-                    class="btn-ghost"
+                    className="btn-ghost"
                     onClick=${() => props.onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(pid)}`)}
                   >
                     Open Config Key
@@ -1298,7 +1298,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                       ? `${quotaRestCauseMeta(activeRest.cause).shortLabel} · ${rel?.countdown ?? '미정'}${rel?.localTime ? ` (${rel.localTime})` : ''}`
                       : '429 속도 제한'
                   return html`
-                    <div key=${rt.id} class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                    <div key=${rt.id} className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <span>${rt.id}</span>
                       <span>${statusText}</span>
                     </div>
@@ -1308,10 +1308,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
             `}
           </section>
 
-          <section class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
             <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>창별 잔액 · 소진 · 지속 시간 분석</h4>
             ${windowBurns.length === 0
-              ? html`<div class="dtable-absent">${item.apiUnreportedKind !== null ? apiUnreportedDescription(item.apiUnreportedKind) : '보고된 할당량 창이 없습니다.'}</div>`
+              ? html`<div className="dtable-absent">${item.apiUnreportedKind !== null ? apiUnreportedDescription(item.apiUnreportedKind) : '보고된 할당량 창이 없습니다.'}</div>`
               : html`
                   <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     ${windowBurns.map((burn, bIdx) => {
@@ -1348,22 +1348,22 @@ export function QuotasTab(props: WorkspaceViewProps) {
                           }}
                         >
                           <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>
-                            <span class="mono" style=${{ fontWeight: 600 }}>
+                            <span className="mono" style=${{ fontWeight: 600 }}>
                               ${burn.label}${burn.limitId ? ` (${burn.limitId})` : ''}${auxTag}
                             </span>
-                            <span class="mono tnum" style=${{ color: burn.spent ? 'var(--err-fg)' : 'var(--fg-2)', fontWeight: 600 }}>
+                            <span className="mono tnum" style=${{ color: burn.spent ? 'var(--err-fg)' : 'var(--fg-2)', fontWeight: 600 }}>
                               ${valueText}${resetText}
                             </span>
                           </div>
                           ${burn.spent && burn.elapsedSinceStartSec !== null
                             ? html`
-                                <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)', fontWeight: 600 }}>
+                                <div className="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)', fontWeight: 600 }}>
                                   ⏱ 창 시작 후 ${formatDurationKo(burn.elapsedSinceStartSec)} 시점에 마지막 소진 관측
                                 </div>
                               `
                             : burn.elapsedSinceStartSec !== null
                               ? html`
-                                  <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+                                  <div className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
                                     창 경과 ${formatDurationKo(burn.elapsedSinceStartSec)}${burn.projectedTotalSec !== null
                                       ? ` · 현재 페이스 기준 약 ${formatDurationKo(burn.projectedTotalSec)} 지속 예상`
                                       : ''}
@@ -1372,11 +1372,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
                               : (u?.unit === 'credit_balance' || u?.unit === 'credit_unlimited' || u?.unit === 'credit_overage')
                                 ? null
                                 : html`
-                                    <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                                    <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                                       창 길이 또는 리셋 시각 미보고 — 소진 경과 계산 불가
                                     </div>
                                   `}
-                          <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                          <div className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                             ${burn.windowStartSec !== null && html`<span>추정 시작 ${formatUnixTime(burn.windowStartSec)}</span>`}
                             <span>마지막 관측 ${formatUnixTime(burn.observedAtSec)}</span>
                             <span>출처 ${burn.source}</span>
@@ -1391,14 +1391,14 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 `}
           </section>
 
-          <section class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
             <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>
               최근 이력 통계${history ? ` (${history.days}일)` : ''}
             </h4>
             ${history === null || history.points.length === 0
-              ? html`<div class="dtable-absent">선택 기간 내 이 스코프의 저장된 사용량 이력이 없습니다.</div>`
+              ? html`<div className="dtable-absent">선택 기간 내 이 스코프의 저장된 사용량 이력이 없습니다.</div>`
               : html`
-                  <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                  <div className="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
                     <span>관측 일수 ${history.observedDays}일</span>
                     <span style=${{ color: history.exhaustedDays > 0 ? 'var(--err-fg)' : 'var(--ok-fg)', fontWeight: 600 }}>
                       소진 일수 ${history.exhaustedDays}일
@@ -1406,7 +1406,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                     ${history.peakPct !== null && html`<span>최고 사용률 ${history.peakPct.toFixed(1)}%</span>`}
                   </div>
                   <div style=${{ overflowX: 'auto' }}>
-                    <table class="dtable" style=${{ width: '100%', fontSize: 'var(--fs-11)' }}>
+                    <table className="dtable" style=${{ width: '100%', fontSize: 'var(--fs-11)' }}>
                       <thead>
                         <tr>
                           <th>관측 시각</th>
@@ -1420,12 +1420,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
                           const ptPct = utilizationToPct(pt.utilization)
                           return html`
                             <tr key=${`${pt.observed_at}-${pt.kind}-${pt.limit_id ?? pIdx}`}>
-                              <td class="mono tnum">${formatUnixTime(pt.observed_at)}</td>
-                              <td class="mono">${pt.kind}${pt.limit_id ? ` (${pt.limit_id})` : ''}</td>
-                              <td class="mono tnum" style=${{ color: ptPct !== null && ptPct >= 100 ? 'var(--err-fg)' : 'var(--fg-1)' }}>
+                              <td className="mono tnum">${formatUnixTime(pt.observed_at)}</td>
+                              <td className="mono">${pt.kind}${pt.limit_id ? ` (${pt.limit_id})` : ''}</td>
+                              <td className="mono tnum" style=${{ color: ptPct !== null && ptPct >= 100 ? 'var(--err-fg)' : 'var(--fg-1)' }}>
                                 ${historyPointValueLabel(pt)}
                               </td>
-                              <td class="mono tnum">${pt.resets_at ? formatUnixTime(pt.resets_at) : '—'}</td>
+                              <td className="mono tnum">${pt.resets_at ? formatUnixTime(pt.resets_at) : '—'}</td>
                             </tr>
                           `
                         })}
@@ -1435,20 +1435,20 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 `}
           </section>
 
-          <section class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
             <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>이 계정을 쓰는 런타임 · 레인 · Keeper</h4>
             <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
               <div>
                 <span style=${{ color: 'var(--fg-3)' }}>런타임 (${impact.runtimeIds.length}): </span>
-                <span class="mono">${impact.runtimeIds.length > 0 ? impact.runtimeIds.join(', ') : '없음'}</span>
+                <span className="mono">${impact.runtimeIds.length > 0 ? impact.runtimeIds.join(', ') : '없음'}</span>
               </div>
               <div>
                 <span style=${{ color: 'var(--fg-3)' }}>레인 (${impact.laneIds.length}): </span>
-                <span class="mono">${impact.laneIds.length > 0 ? impact.laneIds.join(', ') : '없음'}</span>
+                <span className="mono">${impact.laneIds.length > 0 ? impact.laneIds.join(', ') : '없음'}</span>
               </div>
               <div>
                 <span style=${{ color: 'var(--fg-3)' }}>Keeper (${impact.keepers.length}): </span>
-                <span class="mono">${impact.keepers.length > 0 ? impact.keepers.join(', ') : '직접 연결 없음'}</span>
+                <span className="mono">${impact.keepers.length > 0 ? impact.keepers.join(', ') : '직접 연결 없음'}</span>
               </div>
             </div>
           </section>
@@ -1541,12 +1541,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
   ]
 
   return html`
-    <div class="ov" data-testid="runtime-quotas-tab">
-      <header class="ov-head">
+    <div className="ov" data-testid="runtime-quotas-tab">
+      <header className="ov-head">
         <div>
-          <span class="ov-eyebrow">5 RUNTIME · USAGE & BALANCES</span>
+          <span className="ov-eyebrow">5 RUNTIME · USAGE & BALANCES</span>
           <h1>런타임 사용량 및 한도</h1>
-          <p class="ov-sub">
+          <p className="ov-sub">
             사용 가능 런타임 · 잔여 크레딧 · 조회 창 ${win} (${providerDays}d)
           </p>
         </div>
@@ -1554,7 +1554,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           ${canManageProviders && html`
             <button
               type="button"
-              class="btn-primary"
+              className="btn-primary"
               onClick=${() => setCredForm({
                 scope: canManageHost ? 'host' : 'personal',
                 providerId: canManageHost
@@ -1572,13 +1572,13 @@ export function QuotasTab(props: WorkspaceViewProps) {
       </header>
 
       ${actionBanner && html`
-        <div role="alert" class="ap-error">
+        <div role="alert" className="ap-error">
           ${actionBanner.text}
         </div>
       `}
 
       ${resolvedObs.kind === 'failed' && html`
-        <div class="ap-error" role="alert">할당량 요약 조회 실패: ${resolvedObs.error.message}</div>
+        <div className="ap-error" role="alert">할당량 요약 조회 실패: ${resolvedObs.error.message}</div>
       `}
 
       <${QuotasOverview}
@@ -1600,15 +1600,15 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
       <!-- Inline Credential Form & CLI OAuth Receipt (shown above the fold when active) -->
       ${canManageProviders && credForm && html`
-        <form class="wka-card" onSubmit=${handleSaveCredential} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--line-2)' }}>
-          <div class="wka-h">
+        <form className="wka-card" onSubmit=${handleSaveCredential} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--line-2)' }}>
+          <div className="wka-h">
             <h3>제공자 API 키 등록 / 갱신 (${credForm.scope === 'personal' ? '개인 계정' : '워크스페이스 / 호스트'})</h3>
             <div style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
               ${canManageHost && html`
-                <div class="ap-viewseg" role="group" aria-label="자격 증명 저장 범위" data-testid="cred-form-scope-switcher">
+                <div className="ap-viewseg" role="group" aria-label="자격 증명 저장 범위" data-testid="cred-form-scope-switcher">
                   <button
                     type="button"
-                    class=${`ap-viewbtn ${credForm.scope === 'host' ? 'on' : ''}`}
+                    className=${`ap-viewbtn ${credForm.scope === 'host' ? 'on' : ''}`}
                     aria-pressed=${credForm.scope === 'host'}
                     onClick=${() => setCredForm((prev) => (prev ? {
                       ...prev,
@@ -1620,7 +1620,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                   </button>
                   <button
                     type="button"
-                    class=${`ap-viewbtn ${credForm.scope === 'personal' ? 'on' : ''}`}
+                    className=${`ap-viewbtn ${credForm.scope === 'personal' ? 'on' : ''}`}
                     aria-pressed=${credForm.scope === 'personal'}
                     onClick=${() => setCredForm((prev) => (prev ? {
                       ...prev,
@@ -1634,7 +1634,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                   </button>
                 </div>
               `}
-              <button type="button" class="btn-ghost" onClick=${() => setCredForm(null)}>닫기</button>
+              <button type="button" className="btn-ghost" onClick=${() => setCredForm(null)}>닫기</button>
             </div>
           </div>
           <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--sp-2)' }}>
@@ -1673,7 +1673,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
               <span>API 키 / 시크릿</span>
               <input
                 type="password"
-                autocomplete="off"
+                autoComplete="off"
                 placeholder="sk-..."
                 value=${credForm.secret}
                 onInput=${(e: Event) => {
@@ -1686,12 +1686,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
             </label>
           </div>
           <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-            <button type="submit" class="btn-primary" disabled=${actionBusy === 'save-cred'}>
+            <button type="submit" className="btn-primary" disabled=${actionBusy === 'save-cred'}>
               ${actionBusy === 'save-cred' ? '저장 중…' : '저장'}
             </button>
             <button
               type="button"
-              class="btn-ghost"
+              className="btn-ghost"
               onClick=${() => void handleStartOAuthLogin(credForm.providerId, credForm.scope)}
               disabled=${actionBusy !== null}
             >
@@ -1703,21 +1703,21 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
       ${canManageProviders && loginReceipt && html`
         <section
-          class="wka-card"
+          className="wka-card"
           data-testid="setup-login-panel"
           style=${{ borderColor: 'var(--info-border)', background: 'var(--info-soft)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
         >
-          <div class="wka-h">
+          <div className="wka-h">
             <h3>CLI OAuth 로그인 스트림 · ${loginReceipt.integrationId}</h3>
             <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
               ${loginReceipt.streaming && html`
-                <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleCancelSetupLogin()}>
+                <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleCancelSetupLogin()}>
                   로그인 취소
                 </button>
               `}
               <button
                 type="button"
-                class="btn-ghost"
+                className="btn-ghost"
                 onClick=${() => {
                   loginAbortRef.current?.abort('dismissed')
                   setLoginReceipt(null)
@@ -1728,7 +1728,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
             </div>
           </div>
 
-          <div class="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-3)' }}>
+          <div className="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-3)' }}>
             <span>login_id: ${loginReceipt.loginId || '연결 중…'}</span>
             <span>상태: ${loginReceipt.status}${loginReceipt.streaming ? ' (SSE 실시간)' : ''}</span>
             ${loginReceipt.authentication && html`<span>인증: ${loginReceipt.authentication}</span>`}
@@ -1742,19 +1742,19 @@ export function QuotasTab(props: WorkspaceViewProps) {
                   href=${loginReceipt.authUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="btn-primary"
+                  className="btn-primary"
                   data-testid="setup-login-auth-url"
                 >
                   OAuth 인증 페이지 열기 ↗
                 </a>
               `}
               ${loginReceipt.deviceCode && html`
-                <span class="mono" data-testid="setup-login-device-code" style=${{ padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--brass-soft)', color: 'var(--brass-1)', fontWeight: 700, fontSize: 'var(--fs-13)' }}>
+                <span className="mono" data-testid="setup-login-device-code" style=${{ padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--brass-soft)', color: 'var(--brass-1)', fontWeight: 700, fontSize: 'var(--fs-13)' }}>
                   ${loginReceipt.deviceCode}
                 </span>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   onClick=${() => {
                     const code = loginReceipt.deviceCode ?? ''
                     void copyToClipboard(code).then((copied) => {
@@ -1790,13 +1790,13 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 placeholder="인증 코드 또는 응답을 입력하세요…"
                 value=${loginInputText}
                 onInput=${(e: Event) => setLoginInputText((e.target as HTMLInputElement).value)}
-                class="mono"
+                className="mono"
                 style=${{ flex: '1 1 220px', minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
               />
-              <button type="submit" class="btn-primary" disabled=${actionBusy === 'login-input' || !loginInputText.trim()}>
+              <button type="submit" className="btn-primary" disabled=${actionBusy === 'login-input' || !loginInputText.trim()}>
                 응답 전송
               </button>
-              <button type="button" class="btn-ghost" disabled=${actionBusy === 'login-input'} onClick=${() => void handleSendLoginEnterKey()}>
+              <button type="button" className="btn-ghost" disabled=${actionBusy === 'login-input'} onClick=${() => void handleSendLoginEnterKey()}>
                 Enter 전송
               </button>
             </form>
@@ -1805,7 +1805,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           ${loginReceipt.outputTail && html`
             <details>
               <summary style=${{ cursor: 'pointer', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>CLI 로그인 출력 로그</summary>
-              <pre class="mono" style=${{ margin: 'var(--sp-1) 0 0', padding: 'var(--sp-2)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-11)', maxHeight: '180px', overflow: 'auto', whiteSpace: 'pre-wrap' }}>
+              <pre className="mono" style=${{ margin: 'var(--sp-1) 0 0', padding: 'var(--sp-2)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-11)', maxHeight: '180px', overflow: 'auto', whiteSpace: 'pre-wrap' }}>
                 ${loginReceipt.outputTail}
               </pre>
             </details>
@@ -1818,7 +1818,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
             ${loginReceipt.scope === 'personal' && loginReceipt.accountRef && html`
               <button
                 type="button"
-                class="btn-primary"
+                className="btn-primary"
                 onClick=${() => void handleVerifyAccount(loginReceipt.integrationId, loginReceipt.accountRef ?? undefined)}
               >
                 계정 검증
@@ -1830,7 +1830,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
       ${pausedSummary.restingCount > 0 && html`
         <section
-          class="wka-card"
+          className="wka-card"
           data-testid="paused-runtimes-panel"
           aria-label="일시 중지 런타임"
           style=${{
@@ -1844,7 +1844,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             <button
               type="button"
-              class="ap-disclosure-trigger"
+              className="ap-disclosure-trigger"
               data-testid="paused-panel-toggle"
               aria-expanded=${pausedPanelOpen}
               onClick=${() => setPausedPanelPref(!pausedPanelOpen)}
@@ -1859,12 +1859,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 ${pausedPanelOpen
                   ? html`
                       <span>일시 중지 런타임 (${pausedSummary.restingCount}/${pausedSummary.totalRegistered})</span>
-                      <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', fontWeight: 500, color: 'var(--fg-2)' }}>
+                      <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', fontWeight: 500, color: 'var(--fg-2)' }}>
                         ${pausedSummary.groupCount}개 계정
                       </span>
                     `
                   : html`
-                      <span class="mono tnum" style=${{ fontSize: 'var(--fs-12)' }}>
+                      <span className="mono tnum" style=${{ fontSize: 'var(--fs-12)' }}>
                         일시 중지 ${pausedSummary.restingCount}/${pausedSummary.totalRegistered} (${pausedSummary.groupCount}개 계정)${globalSoonestRelease ? ` · ${soonestReleaseWords(globalSoonestRelease)}` : ''}
                       </span>
                     `}
@@ -1874,7 +1874,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
             ${pausedPanelOpen && html`
               <div style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', flexShrink: 0 }}>
                 ${globalSoonestRelease && html`
-                  <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: globalSoonestRelease.isSoon ? 'var(--ok-fg)' : 'var(--fg-2)' }}>
+                  <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: globalSoonestRelease.isSoon ? 'var(--ok-fg)' : 'var(--fg-2)' }}>
                     ${soonestReleaseWords(globalSoonestRelease)}
                   </span>
                 `}
@@ -1913,7 +1913,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                   >
                     <button
                       type="button"
-                      class="ap-disclosure-trigger"
+                      className="ap-disclosure-trigger"
                       aria-expanded=${isOpen}
                       onClick=${() => togglePausedGroup(group.provider)}
                       style=${{
@@ -1927,10 +1927,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
                         <span aria-hidden="true" style=${{ color: 'var(--fg-3)' }}>${isOpen ? '▾' : '▸'}</span>
                         <span style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${group.displayName}</span>
                         ${group.displayName !== group.provider && html`
-                          <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${group.provider}</span>
+                          <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${group.provider}</span>
                         `}
                         ${group.accountLineText && html`
-                          <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${group.accountLineText}</span>
+                          <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${group.accountLineText}</span>
                         `}
                         ${group.causes.map((cause) => {
                           const meta = quotaRestCauseMeta(cause)
@@ -1952,7 +1952,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                         })}
                       </span>
 
-                      <span class="mono tnum" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>
+                      <span className="mono tnum" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>
                         <span style=${{ color: 'var(--fg-2)', fontWeight: 600 }}>
                           ${group.restingCount}/${group.totalInProvider} 중지
                         </span>
@@ -2012,7 +2012,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                               <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', minWidth: 0 }}>
                                 <span style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${rt.model || rt.id}</span>
                                 ${rt.model && rt.model !== rt.id && html`
-                                  <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                                  <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                                     ${rt.id}
                                   </span>
                                 `}
@@ -2022,7 +2022,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                                   </span>
                                 `}
                               </span>
-                              <span class="mono tnum" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-11)' }}>
+                              <span className="mono tnum" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-11)' }}>
                                 <span style=${{ ...causeBadgeStyle(rMeta.tone), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontWeight: 600 }}>
                                   ${rMeta.shortLabel}
                                 </span>
@@ -2043,7 +2043,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                           ${canManageProviders && !adminLocked && html`
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               style=${{ padding: 'var(--sp-0) var(--sp-2)', fontSize: 'var(--fs-11)' }}
                               onClick=${() => props.onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(group.provider)}`)}
                             >
@@ -2053,7 +2053,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                           ${canManageProviders && hasPayment && html`
                             <button
                               type="button"
-                              class="btn-primary"
+                              className="btn-primary"
                               style=${{ padding: 'var(--sp-0) var(--sp-2)', fontSize: 'var(--fs-11)' }}
                               onClick=${() => setCredForm({ scope: canManageHost ? 'host' : 'personal', providerId: group.provider, secret: '', mode: 'api_key' })}
                             >
@@ -2076,19 +2076,19 @@ export function QuotasTab(props: WorkspaceViewProps) {
       <!-- Provider Usage History UPlotChart (Strictly days=1|7|14 & HTTP 200 unavailable honesty) -->
       <section aria-label="제공자 사용량 이력">
         ${!canManagePersonal && html`
-          <div class="wka-card dtable-absent" data-testid="provider-usage-mode-notice" role="status">
+          <div className="wka-card dtable-absent" data-testid="provider-usage-mode-notice" role="status">
             워크스페이스 구성원(Admin/Worker)만 제공자 사용량 이력을 조회할 수 있습니다.
           </div>
         `}
         ${canManagePersonal && historyState.kind === 'loading' && html`
-          <div class="wka-card dtable-absent">사용량 이력 불러오는 중… (${providerDays}d)</div>
+          <div className="wka-card dtable-absent">사용량 이력 불러오는 중… (${providerDays}d)</div>
         `}
         ${canManagePersonal && historyState.kind === 'failed' && html`
-          <div class="ap-error" role="alert">사용량 이력 조회 실패: ${historyState.message}</div>
+          <div className="ap-error" role="alert">사용량 이력 조회 실패: ${historyState.message}</div>
         `}
         ${canManagePersonal && historyState.kind === 'unavailable' && html`
           <div
-            class="wka-card"
+            className="wka-card"
             data-testid="provider-usage-unavailable"
             role="status"
             style=${{ borderColor: 'var(--warn-border)', background: 'var(--warn-soft)' }}
@@ -2097,7 +2097,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
               ⚠ 제공자 사용량 이력 사용 불가 (state: unavailable)
             </div>
             <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-              사유: <span class="mono">${historyState.reason}</span>
+              사유: <span className="mono">${historyState.reason}</span>
             </div>
           </div>
         `}
@@ -2106,11 +2106,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
             id="runtime-quotas-history"
             title=${`제공자 사용량 이력 & 일시 중지 추이 (${historyState.days}일 · ${historyState.pointsCount}포인트)`}
             subtitle=${historyState.unreadable > 0 || historyState.undecodable > 0
-              ? html`<span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>${[
+              ? html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>${[
                   historyState.unreadable > 0 ? `판독 불가 보고서 ${historyState.unreadable}건` : null,
                   historyState.undecodable > 0 ? `읽지 못한 포인트 ${historyState.undecodable}건 (차트에서 빠짐)` : null,
                 ].filter((part) => part !== null).join(' · ')}</span>`
-              : html`<span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>days=${providerDays}</span>`}
+              : html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>days=${providerDays}</span>`}
             data=${historyState.data}
             series=${HISTORY_SERIES}
             height=${210}
@@ -2120,10 +2120,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
       </section>
 
       <!-- Dual Personal + Host Provider Credentials & OAuth Inventory (default-collapsed via .ap-disclosure) -->
-      <section class="ap-disclosure" data-testid="provider-inventory-disclosure" aria-label="제공자 자격 증명 목록">
+      <section className="ap-disclosure" data-testid="provider-inventory-disclosure" aria-label="제공자 자격 증명 목록">
         <button
           type="button"
-          class="ap-disclosure-trigger"
+          className="ap-disclosure-trigger"
           data-testid="provider-inventory-toggle"
           aria-expanded=${inventoryOpen}
           onClick=${() => setInventoryToggled(!inventoryOpen)}
@@ -2137,18 +2137,18 @@ export function QuotasTab(props: WorkspaceViewProps) {
         </button>
 
         ${inventoryOpen && html`
-          <div class="ap-disclosure-body" data-testid="provider-inventory-body">
+          <div className="ap-disclosure-body" data-testid="provider-inventory-body">
             ${!canManagePersonal
-              ? html`<div class="dtable-absent">워크스페이스 구성원(Admin/Worker) 세션에서만 제공자 자격 증명을 관리할 수 있습니다.</div>`
+              ? html`<div className="dtable-absent">워크스페이스 구성원(Admin/Worker) 세션에서만 제공자 자격 증명을 관리할 수 있습니다.</div>`
               : html`
                   <!-- Personal Provider Accounts (Worker + Admin) -->
                   <div data-testid="personal-provider-accounts-section" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                     <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>내 제공자 계정 (Personal)</h3>
                     ${personalAccountsObs.kind === 'failed' && html`
-                      <div class="ap-error" role="alert">개인 제공자 계정 조회 실패: ${personalAccountsObs.error.message}</div>
+                      <div className="ap-error" role="alert">개인 제공자 계정 조회 실패: ${personalAccountsObs.error.message}</div>
                     `}
                     ${personIntegObs.kind === 'failed' && html`
-                      <div class="ap-error" role="alert">제공자 연동 목록 조회 실패: ${personIntegObs.error.message}</div>
+                      <div className="ap-error" role="alert">제공자 연동 목록 조회 실패: ${personIntegObs.error.message}</div>
                     `}
                     <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <label style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>검증용 모델 (선택 시 우선 적용):</label>
@@ -2158,7 +2158,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                         placeholder="예: gpt-5-codex (비우면 통합 기본 모델)"
                         value=${verifyModelInput}
                         onInput=${(e: Event) => setVerifyModelInput((e.target as HTMLInputElement).value)}
-                        class="mono"
+                        className="mono"
                         style=${{ flex: '1 1 200px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
                       />
                     </div>
@@ -2173,7 +2173,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                     ${multiAccounts.length === 0
                       ? (personalAccountsObs.kind === 'failed'
                         ? null
-                        : html`<div class="dtable-absent">${personalAccountsObs.kind === 'loading'
+                        : html`<div className="dtable-absent">${personalAccountsObs.kind === 'loading'
                           ? '불러오는 중…'
                           : personIntegObs.kind === 'value'
                             ? '연결된 개인 제공자 계정이 없어요. 위 목록에서 구독을 연결해요.'
@@ -2194,15 +2194,15 @@ export function QuotasTab(props: WorkspaceViewProps) {
                                 <div key=${ref} style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}>
                                   <div>
                                     <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${acc.display_name ?? acc.label ?? pid}</div>
-                                    <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                                    <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                                       ${ref} · ${statusLabel}
                                     </div>
                                   </div>
                                   <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-                                    <button type="button" class="btn-ghost" onClick=${() => void handleVerifyAccount(pid, acc.provider_account_id ?? acc.account_ref)}>검증</button>
-                                    <button type="button" class="btn-ghost" onClick=${() => void handleStartOAuthLogin(pid, 'personal')}>Re-auth</button>
+                                    <button type="button" className="btn-ghost" onClick=${() => void handleVerifyAccount(pid, acc.provider_account_id ?? acc.account_ref)}>검증</button>
+                                    <button type="button" className="btn-ghost" onClick=${() => void handleStartOAuthLogin(pid, 'personal')}>Re-auth</button>
                                     ${acc.kind !== 'login' && html`
-                                      <button type="button" class="btn-ghost" onClick=${() => void handleRemoveKey(ref)} style=${{ color: 'var(--err-fg)' }}>제거</button>
+                                      <button type="button" className="btn-ghost" onClick=${() => void handleRemoveKey(ref)} style=${{ color: 'var(--err-fg)' }}>제거</button>
                                     `}
                                   </div>
                                 </div>
@@ -2216,15 +2216,15 @@ export function QuotasTab(props: WorkspaceViewProps) {
                   <div data-testid="host-provider-inventory-section" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-3)', marginTop: 'var(--sp-2)' }}>
                     <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>워크스페이스 / 호스트 제공자 인벤토리 (Admin)</h3>
                     ${adminLocked
-                      ? html`<div class="dtable-absent" data-testid="provider-inventory-admin-locked" role="status">워크스페이스 제공자 자격 증명 관리는 관리자 전용입니다.</div>`
+                      ? html`<div className="dtable-absent" data-testid="provider-inventory-admin-locked" role="status">워크스페이스 제공자 자격 증명 관리는 관리자 전용입니다.</div>`
                       : html`
                           ${hostInventoryObs.kind === 'failed' && html`
-                            <div class="ap-error" role="alert">제공자 자격 증명 조회 실패: ${hostInventoryObs.error.message}</div>
+                            <div className="ap-error" role="alert">제공자 자격 증명 조회 실패: ${hostInventoryObs.error.message}</div>
                           `}
                           ${integrations.length === 0
                             ? (hostInventoryObs.kind === 'failed'
                               ? null
-                              : html`<div class="dtable-absent">${hostInventoryObs.kind === 'loading' ? '불러오는 중…' : '등록된 제공자 인벤토리가 없습니다.'}</div>`)
+                              : html`<div className="dtable-absent">${hostInventoryObs.kind === 'loading' ? '불러오는 중…' : '등록된 제공자 인벤토리가 없습니다.'}</div>`)
                             : html`
                                 <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 'var(--sp-2)' }}>
                                   ${integrations.map((integ) => html`
@@ -2232,27 +2232,27 @@ export function QuotasTab(props: WorkspaceViewProps) {
                                       <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)' }}>
                                         <div>
                                           <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${integ.display_name}</div>
-                                          <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                                          <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                                             ${integ.id} · ${integ.credential_kind ?? integ.protocol ?? '없음'}
                                           </div>
                                           ${accountLine(accountEmails.get(integ.id)) !== null && html`
-                                            <div data-testid="provider-account-line" class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+                                            <div data-testid="provider-account-line" className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
                                               ${accountLine(accountEmails.get(integ.id))}
                                             </div>
                                           `}
                                         </div>
-                                        <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: integ.enabled === false ? 'var(--fg-3)' : 'var(--ok-fg)' }}>
+                                        <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: integ.enabled === false ? 'var(--fg-3)' : 'var(--ok-fg)' }}>
                                           ${integ.enabled === false ? '비활성' : '활성'}
                                         </span>
                                       </div>
                                       <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-                                        <button type="button" class="btn-ghost" onClick=${() => setCredForm({ scope: 'host', providerId: integ.id, secret: '', mode: 'api_key' })}>
+                                        <button type="button" className="btn-ghost" onClick=${() => setCredForm({ scope: 'host', providerId: integ.id, secret: '', mode: 'api_key' })}>
                                           API 키
                                         </button>
-                                        <button type="button" class="btn-ghost" data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void handleStartOAuthLogin(integ.id, 'host')}>
+                                        <button type="button" className="btn-ghost" data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void handleStartOAuthLogin(integ.id, 'host')}>
                                           CLI OAuth
                                         </button>
-                                        <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(integ.id)}`)}>
+                                        <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(integ.id)}`)}>
                                           Open Config Key
                                         </button>
                                       </div>

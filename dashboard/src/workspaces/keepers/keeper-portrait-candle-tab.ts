@@ -1,6 +1,6 @@
 /** Keeper-owned wardrobe. All try-ons are read-only portrait requests. */
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -196,24 +196,24 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
   const giftLink = route.workspace === 'keepers' && route.entityId === keeper.name
     && route.entityTab === 'portrait-candle' && route.query['gift-windows'] === '1'
   return html`
-    <div class="kp-scroll-pane" data-keeper-tab="portrait-candle">
-      <div class="kp-card-head">
+    <div className="kp-scroll-pane" data-keeper-tab="portrait-candle">
+      <div className="kp-card-head">
         <h3>Portrait & Candle · ${keeper.name}</h3>
         <${RefreshButton} reading=${loading} onRefresh=${() => { setSceneRefresh(value => value + 1); return loadAll() }} />
       </div>
 
-      <p class="kp-roster-sub" role="note" title="장신구를 골라 미리 입혀 보세요. 실제 구매와 착용은 Keeper가 자신의 지갑에서 결정합니다.">
+      <p className="kp-roster-sub" role="note" title="장신구를 골라 미리 입혀 보세요. 실제 구매와 착용은 Keeper가 자신의 지갑에서 결정합니다.">
         미리보기 전용 · 실제 구매와 착용은 Keeper가 결정합니다.
       </p>
 
-      <div class="kp-grid-2 kp-wardrobe-grid" data-landscape=${scene !== null}>
-        <section class="kp-portrait-stage" aria-label="Keeper 미리보기">
+      <div className="kp-grid-2 kp-wardrobe-grid" data-landscape=${scene !== null}>
+        <section className="kp-portrait-stage" aria-label="Keeper 미리보기">
             ${canSeeScenes && html`
-              <fieldset class="kp-portrait-styles kp-scene-selector">
+              <fieldset className="kp-portrait-styles kp-scene-selector">
                 <legend>초상화와 기억 풍경</legend>
-                <div class="kp-modes">
+                <div className="kp-modes">
                   ${SCENE_OPTIONS.map(option => html`
-                    <button key=${option.label} type="button" class="kp-mode-btn"
+                    <button key=${option.label} type="button" className="kp-mode-btn"
                       title=${option.scene ? `현재 기억과 착용한 장비로 ${option.label} 장면 그리기` : undefined}
                       aria-pressed=${scene === option.scene} onClick=${() => setScene(option.scene)}>
                       ${option.label}
@@ -229,7 +229,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
               : authenticatedPortraitSrc !== null && failedSrc !== authenticatedPortraitSrc
               ? html`
                   <img
-                    class="kp-portrait-preview"
+                    className="kp-portrait-preview"
                     src=${authenticatedPortraitSrc}
                     data-portrait-url=${portraitUrl}
                     alt=${imageLabel}
@@ -238,7 +238,7 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                 `
               : html`
                   <div
-                    class="kp-portrait-preview kp-hero-portrait-sigil"
+                    className="kp-portrait-preview kp-hero-portrait-sigil"
                     data-portrait-url=${portraitUrl}
                     role="img"
                     aria-label=${imageLabel}
@@ -247,11 +247,11 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                   </div>
                 `}
             ${!scene && canPreview && html`
-              <fieldset class="kp-portrait-styles">
+              <fieldset className="kp-portrait-styles">
                 <legend>화풍 미리보기</legend>
-                <div class="kp-modes">
+                <div className="kp-modes">
                   ${PORTRAIT_STYLES.map(({ style, label }) => html`
-                    <button key=${label} type="button" class="kp-mode-btn"
+                    <button key=${label} type="button" className="kp-mode-btn"
                       aria-pressed=${portraitStyle === style} onClick=${() => setPortraitStyle(style)}>
                       ${label}
                     </button>
@@ -259,26 +259,26 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                 </div>
               </fieldset>
             `}
-            <div class="kp-pill-row">
-              <span class="kp-pill" data-tone="brass">
+            <div className="kp-pill-row">
+              <span className="kp-pill" data-tone="brass">
                 잔액 ${balanceDisplay} C
               </span>
-              <span class="kp-pill">
+              <span className="kp-pill">
                 누적 감쇠 ${decayedDisplay} C
               </span>
               ${!scene && previewItemId !== null && html`
-                <span class="kp-pill" data-tone="info">미리보기 · ${PORTRAIT_ITEM_LABELS[previewItemId]}</span>
-                <button type="button" class="btn-ghost" onClick=${() => setPreviewItemId(null)}>
+                <span className="kp-pill" data-tone="info">미리보기 · ${PORTRAIT_ITEM_LABELS[previewItemId]}</span>
+                <button type="button" className="btn-ghost" onClick=${() => setPreviewItemId(null)}>
                   미리보기 초기화
                 </button>
               `}
             </div>
         </section>
-        <section class="kp-card kp-wardrobe-outfit" aria-label="착용 장신구">
+        <section className="kp-card kp-wardrobe-outfit" aria-label="착용 장신구">
 
           ${closedPortrait?.state === 'unavailable' && html`<p role="status">${closedPortrait.reason}</p>`}
           ${requestText && onOpenChatDraft && html`
-            <button type="button" class="btn-primary" onClick=${() => {
+            <button type="button" className="btn-primary" onClick=${() => {
               if (!loadAbortRef.current) onOpenChatDraft(requestText)
             }}>
               채팅 초안에 담기
@@ -287,25 +287,25 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
           ${requestText && html`
             <details>
               <summary>Keeper 채팅 요청 문구</summary>
-              <textarea class="kp-input" aria-label="Keeper에게 보낼 문구" readonly value=${requestText}
+              <textarea className="kp-input" aria-label="Keeper에게 보낼 문구" readOnly value=${requestText}
                 onFocus=${(e: FocusEvent) => (e.currentTarget as HTMLTextAreaElement).select()} />
             </details>
           `}
 
-          <div class="kp-card-head">
+          <div className="kp-card-head">
             <h3>착용 장신구</h3>
           </div>
-          <div class="kp-outfit">
+          <div className="kp-outfit">
             ${PORTRAIT_SLOTS.map(slot => html`
-              <div key=${slot} class="kp-kv-box">
-                <span class="kp-kv-k">${SLOT_NAMES[slot]}</span>
-                <span class="kp-kv-v">${equipped ? PORTRAIT_ITEM_LABELS[equipped[slot]] : '미확인'}</span>
+              <div key=${slot} className="kp-kv-box">
+                <span className="kp-kv-k">${SLOT_NAMES[slot]}</span>
+                <span className="kp-kv-v">${equipped ? PORTRAIT_ITEM_LABELS[equipped[slot]] : '미확인'}</span>
               </div>
             `)}
           </div>
           ${!wallet && canReadItems && html`
-            <label class="kp-field-row">장신구 미리보기
-              <select class="kp-input" value=${previewItemId ?? ''} onInput=${(e: Event) => {
+            <label className="kp-field-row">장신구 미리보기
+              <select className="kp-input" value=${previewItemId ?? ''} onInput=${(e: Event) => {
                 const id = (e.currentTarget as HTMLSelectElement).value
                 setPreviewItemId(PORTRAIT_SLOTS.flatMap(slot => EQUIPMENT_IDS[slot].slice(1)).find(item => item === id) ?? null)
               }}>
@@ -319,10 +319,10 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
         </section>
 
         <!-- Candle Balance, Policy & Ornament Catalog -->
-        <section class="kp-card kp-wardrobe-shop" aria-label="Candle 상점 및 원장 정책">
-          <div class="kp-card-head">
+        <section className="kp-card kp-wardrobe-shop" aria-label="Candle 상점 및 원장 정책">
+          <div className="kp-card-head">
             <h3>Candle 상점</h3>
-            <span class="kp-pill" data-tone=${loadError ? 'bad' : ledger?.policy_configuration === 'enabled' ? 'brass' : 'default'}>
+            <span className="kp-pill" data-tone=${loadError ? 'bad' : ledger?.policy_configuration === 'enabled' ? 'brass' : 'default'}>
               ${loading && !ledger && !items
                 ? '불러오는 중'
                 : loadError
@@ -332,37 +332,37 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
           </div>
           ${ledger?.balance_error && html`<p role="alert">잔액 계산 실패 · ${ledger.balance_error}</p>`}
           ${loadError && html`
-            <div class="ap-error" role="alert">${loadError}</div>
+            <div className="ap-error" role="alert">${loadError}</div>
           `}
 
           <${ShopkeeperPortrait} keeper=${keeper}>
-            <div class="kp-grid-2">
-              <div class="kp-kv-box">
-                <span class="kp-kv-k">가격 정책</span>
-                <span class="kp-kv-v">${ledger?.pricing_mode ?? '없음'}</span>
+            <div className="kp-grid-2">
+              <div className="kp-kv-box">
+                <span className="kp-kv-k">가격 정책</span>
+                <span className="kp-kv-v">${ledger?.pricing_mode ?? '없음'}</span>
               </div>
-              <div class="kp-kv-box">
-                <span class="kp-kv-k">잔액 반감기</span>
-                <span class="kp-kv-v">${ledger?.half_life_hours != null ? `${ledger.half_life_hours}h` : '없음'}</span>
+              <div className="kp-kv-box">
+                <span className="kp-kv-k">잔액 반감기</span>
+                <span className="kp-kv-v">${ledger?.half_life_hours != null ? `${ledger.half_life_hours}h` : '없음'}</span>
               </div>
-              <div class="kp-kv-box">
-                <span class="kp-kv-k">전체 유통량</span>
-                <span class="kp-kv-v">
+              <div className="kp-kv-box">
+                <span className="kp-kv-k">전체 유통량</span>
+                <span className="kp-kv-v">
                   ${ledger?.supply ? `${formatObserved(formatCandleMilli(ledger.supply.circulating_milli))} C` : '미확인'}
                 </span>
               </div>
-              <div class="kp-kv-box">
-                <span class="kp-kv-k">내 장신구</span>
-                <span class="kp-kv-v">${owned ? `${owned.length}개` : '미확인'}</span>
+              <div className="kp-kv-box">
+                <span className="kp-kv-k">내 장신구</span>
+                <span className="kp-kv-v">${owned ? `${owned.length}개` : '미확인'}</span>
               </div>
             </div>
           </${ShopkeeperPortrait}>
 
           ${wallet
             ? html`
-                <div class="kp-card-head">
+                <div className="kp-card-head">
                   <h3>장신구 ${displayedCatalog.length}개</h3>
-                  <select class="kp-input" aria-label="카탈로그 필터" value=${catalogFilter}
+                  <select className="kp-input" aria-label="카탈로그 필터" value=${catalogFilter}
                     onInput=${(e: Event) => {
                       const slot = (e.currentTarget as HTMLSelectElement).value
                       setCatalogFilter(isPortraitSlot(slot) || slot === 'owned' || slot === 'affordable' ? slot : '')
@@ -373,8 +373,8 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                     ${PORTRAIT_SLOTS.map(slot => html`<option key=${slot} value=${slot}>${SLOT_NAMES[slot]}</option>`)}
                   </select>
                 </div>
-                <div class="kp-catalog">
-                  ${displayedCatalog.length === 0 && html`<div class="kp-empty">해당하는 장신구가 없습니다.</div>`}
+                <div className="kp-catalog">
+                  ${displayedCatalog.length === 0 && html`<div className="kp-empty">해당하는 장신구가 없습니다.</div>`}
                   ${displayedCatalog.map(cat => {
                     const price = cat.price_milli === null ? null : BigInt(cat.price_milli)
                     const shortfall = price !== null
@@ -383,16 +383,16 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
                     const have = wallet.owned_items.includes(cat.id)
                     const priceText = price === null ? '가격 미설정' : price === 0n ? '무료' : `${formatObserved(formatCandleMilli(cat.price_milli))} C`
                     return html`
-                      <div key=${cat.id} class="kp-field-row">
+                      <div key=${cat.id} className="kp-field-row">
                         <div>
-                          <div class="kp-roster-name">${PORTRAIT_ITEM_LABELS[cat.id]}</div>
-                          <div class="kp-roster-sub">${SLOT_NAMES[cat.slot]} · ${priceText}
+                          <div className="kp-roster-name">${PORTRAIT_ITEM_LABELS[cat.id]}</div>
+                          <div className="kp-roster-sub">${SLOT_NAMES[cat.slot]} · ${priceText}
                             ${have ? ' · 보유' : shortfall !== null && shortfall > 0n
                               ? ` · ${formatObserved(formatCandleMilli(shortfall.toString()))} C 부족` : shortfall !== null ? ' · 구매 가능' : ''}
                             ${worn ? ' · 착용 중' : ''}
                           </div>
                         </div>
-                        <button type="button" class="btn-ghost" aria-label=${`${PORTRAIT_ITEM_LABELS[cat.id]} 미리보기`}
+                        <button type="button" className="btn-ghost" aria-label=${`${PORTRAIT_ITEM_LABELS[cat.id]} 미리보기`}
                           aria-pressed=${previewItemId === cat.id}
                           onClick=${() => { setScene(null); setPreviewItemId(previewItemId === cat.id ? null : cat.id) }}>
                           미리보기
@@ -404,24 +404,24 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
               `
             : !canReadItems
               ? html`
-                  <div class="kp-empty" data-testid="candle-catalog-member-locked" role="status">
+                  <div className="kp-empty" data-testid="candle-catalog-member-locked" role="status">
                     Candle 상점 카탈로그 조회는 워크스페이스 멤버 로그인 세션 전용입니다.
                   </div>
                 `
               : loading
                 ? html`
-                    <div class="kp-empty" role="status">
+                    <div className="kp-empty" role="status">
                       Candle 상점 카탈로그를 불러오는 중…
                     </div>
                   `
                 : loadError && !items
                   ? html`
-                      <div class="kp-empty" role="alert">
+                      <div className="kp-empty" role="alert">
                         Candle 상점 카탈로그를 불러오지 못했습니다.
                       </div>
                     `
                   : html`
-                      <div class="kp-empty">
+                      <div className="kp-empty">
                         ${items?.status === 'disabled'
                           ? `Candle 상점 비활성: ${items.reason}`
                           : 'Candle 상점이 꺼져 있습니다 (초상화 장신구 전용 보상 화폐).'}
@@ -433,8 +433,8 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
       <${KeeperGiftWindows} keeper=${keeper} linked=${giftLink} />
 
       <!-- Candle Personal History -->
-      <section class="kp-card" aria-label="Candle 원장 이력">
-        <div class="kp-card-head">
+      <section className="kp-card" aria-label="Candle 원장 이력">
+        <div className="kp-card-head">
           <h3>Candle Ledger History (${ledger?.recent_events.length ?? 0})</h3>
         </div>
         <${DataTable}

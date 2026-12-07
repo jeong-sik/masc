@@ -4,9 +4,8 @@
  * once above it (RFC runtime-and-infra-screens D5, rules 3 and 4).
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useMemo } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useMemo } from 'react'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { findSameValueColumns } from './same-value-columns'
@@ -32,7 +31,7 @@ const POOL_KEEPER_CHIPS = 4
 /** Words in their tone. The code the server wrote shows on hover. */
 export function WordText(props: { readonly word: Word; readonly title?: string }) {
   return html`
-    <span class="sbx-word" data-tone=${props.word.tone} title=${props.title ?? props.word.raw ?? undefined}>
+    <span className="sbx-word" data-tone=${props.word.tone} title=${props.title ?? props.word.raw ?? undefined}>
       ${props.word.text}
     </span>
   `
@@ -40,7 +39,7 @@ export function WordText(props: { readonly word: Word; readonly title?: string }
 
 export function WordPill(props: { readonly word: Word; readonly testId?: string }) {
   return html`
-    <span class="sbx-pill" data-tone=${props.word.tone} data-testid=${props.testId} title=${props.word.raw ?? undefined}>
+    <span className="sbx-pill" data-tone=${props.word.tone} data-testid=${props.testId} title=${props.word.raw ?? undefined}>
       ${props.word.text}
     </span>
   `
@@ -62,7 +61,7 @@ function SandboxTable<R extends object>(props: {
   readonly getRowId: (row: R, index: number) => string
   readonly maxHeight: number
   readonly testId: string
-  readonly headExtra?: ComponentChildren
+  readonly headExtra?: ReactNode
 }) {
   const { rows, columns } = props
   const same = useMemo(
@@ -76,7 +75,7 @@ function SandboxTable<R extends object>(props: {
 
   if (rows.length === 0) {
     return html`
-      <p class="sbx-empty-line" data-testid=${props.testId}>
+      <p className="sbx-empty-line" data-testid=${props.testId}>
         <strong>${props.title}</strong>
         <span>${props.emptyText}</span>
       </p>
@@ -90,18 +89,18 @@ function SandboxTable<R extends object>(props: {
       ? [{ id: column.id, label: column.same.label, word: column.same.word(first) }]
       : []))
   return html`
-    <section class="v2-sandbox-section" data-testid=${props.testId}>
-      <div class="wka-h">
-        <h3>${props.title} (<span class="tnum">${rows.length}</span>)</h3>
+    <section className="v2-sandbox-section" data-testid=${props.testId}>
+      <div className="wka-h">
+        <h3>${props.title} (<span className="tnum">${rows.length}</span>)</h3>
         ${props.headExtra}
       </div>
       ${shared.length > 0 && html`
-        <p class="sbx-same" data-testid=${`${props.testId}-same`}>
+        <p className="sbx-same" data-testid=${`${props.testId}-same`}>
           ${shared.map(({ id, label, word }) => html`
-            <span key=${id} class="sbx-same-item">
-              ${label !== '' && html`<span class="sbx-same-k">${label}</span>`}
+            <span key=${id} className="sbx-same-item">
+              ${label !== '' && html`<span className="sbx-same-k">${label}</span>`}
               <${WordText} word=${word} />
-              <span class="sbx-same-n tnum">${rows.length}/${rows.length}</span>
+              <span className="sbx-same-n tnum">${rows.length}/${rows.length}</span>
             </span>
           `)}
         </p>
@@ -118,15 +117,15 @@ function SandboxTable<R extends object>(props: {
 }
 
 function KeeperCell(props: { readonly keeper: string | null; readonly title?: string | null }) {
-  if (props.keeper === null) return html`<span class="mono">${props.title ?? '없음'}</span>`
+  if (props.keeper === null) return html`<span className="mono">${props.title ?? '없음'}</span>`
   return html`<span title=${props.title ?? props.keeper}><${KeeperBadge} id=${props.keeper} size="sm" /></span>`
 }
 
 function ConfigButton(props: { readonly keeper: string | null; readonly label: string; readonly onOpen: (keeper: string) => void }) {
   const { keeper } = props
-  if (keeper === null) return html`<span class="dtable-absent">—</span>`
+  if (keeper === null) return html`<span className="dtable-absent">—</span>`
   return html`
-    <button type="button" class="btn-ghost v2-sandbox-row-btn" onClick=${() => props.onOpen(keeper)}>
+    <button type="button" className="btn-ghost v2-sandbox-row-btn" onClick=${() => props.onOpen(keeper)}>
       ${props.label}
     </button>
   `
@@ -223,23 +222,23 @@ function sessionsWord(pool: SshPool): Word {
 
 function PoolKeepers(props: { readonly pool: SshPool; readonly onOpen: (keeper: string) => void }) {
   const { keepers } = props.pool
-  if (keepers === null) return html`<span class="dtable-absent">미보고</span>`
-  if (keepers.length === 0) return html`<span class="mono tnum">0</span>`
+  if (keepers === null) return html`<span className="dtable-absent">미보고</span>`
+  if (keepers.length === 0) return html`<span className="mono tnum">0</span>`
   return html`
-    <div class="v2-sandbox-keeper-links" title=${keepers.join(', ')}>
-      <span class="mono tnum">${keepers.length}</span>
+    <div className="v2-sandbox-keeper-links" title=${keepers.join(', ')}>
+      <span className="mono tnum">${keepers.length}</span>
       ${keepers.slice(0, POOL_KEEPER_CHIPS).map((keeper) => html`
         <button
           key=${keeper}
           type="button"
-          class="btn-ghost v2-sandbox-keeper-chip"
+          className="btn-ghost v2-sandbox-keeper-chip"
           title=${`${keeper} 샌드박스 설정 열기`}
           onClick=${() => props.onOpen(keeper)}
         >
           ${keeper}
         </button>
       `)}
-      ${keepers.length > POOL_KEEPER_CHIPS && html`<span class="mono tnum">+${keepers.length - POOL_KEEPER_CHIPS}</span>`}
+      ${keepers.length > POOL_KEEPER_CHIPS && html`<span className="mono tnum">+${keepers.length - POOL_KEEPER_CHIPS}</span>`}
     </div>
   `
 }
@@ -260,10 +259,10 @@ function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColum
       sortable: true,
       sortValue: (pool) => pool.name ?? pool.host ?? '',
       cell: (pool) => html`
-        <span class="sbx-pool-name">
+        <span className="sbx-pool-name">
           <span>${pool.name ?? pool.host ?? '—'}</span>
           ${pool.note !== null && html`
-            <span class="sbx-sub" data-testid="ssh-pool-note">${pool.note}</span>
+            <span className="sbx-sub" data-testid="ssh-pool-note">${pool.note}</span>
           `}
         </span>
       `,
@@ -274,7 +273,7 @@ function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColum
       sortable: true,
       sortValue: formatSshHost,
       cell: (pool) => html`
-        <span class="mono sbx-host" title=${pool.remoteRoot ?? undefined}>${formatSshHost(pool)}</span>
+        <span className="mono sbx-host" title=${pool.remoteRoot ?? undefined}>${formatSshHost(pool)}</span>
       `,
       same: { label: '호스트', word: (pool) => ({ text: formatSshHost(pool), tone: 'muted', raw: pool.remoteRoot }) },
     },
@@ -284,14 +283,14 @@ function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColum
       numeric: true,
       sortable: true,
       sortValue: rttSortValue,
-      cell: (pool) => html`<span class="mono tnum"><${WordText} word=${reachabilityWord(pool)} /></span>`,
+      cell: (pool) => html`<span className="mono tnum"><${WordText} word=${reachabilityWord(pool)} /></span>`,
       same: { label: '도달성', word: reachabilityWord },
     },
     {
       id: 'sessions',
       header: '활성 / 최대 세션',
       numeric: true,
-      cell: (pool) => html`<span class="mono tnum">${sessionsText(pool)}</span>`,
+      cell: (pool) => html`<span className="mono tnum">${sessionsText(pool)}</span>`,
       same: { label: '세션', word: sessionsWord },
     },
     {
@@ -373,7 +372,7 @@ export function UnboundTable(props: { readonly keepers: readonly UnboundKeeper[]
       getRowId=${(row: UnboundKeeper, index: number) => row.keeper ?? `unbound-${index}`}
       maxHeight=${240}
       testId="sandbox-ssh-unbound"
-      headExtra=${html`<span class="v2-sync-pill v2-sync-pill--warn">엔드포인트 연결 필요</span>`}
+      headExtra=${html`<span className="v2-sync-pill v2-sync-pill--warn">엔드포인트 연결 필요</span>`}
     />
   `
 }

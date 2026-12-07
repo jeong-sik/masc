@@ -1,6 +1,6 @@
 // MASC Dashboard — Runtime providers / model metrics / runtime.toml config.
 
-import { batch } from '@preact/signals'
+import { batch } from '@preact/signals-react'
 import { ApiRequestError, get, type AbortableRequestOptions } from './core'
 import { currentSessionEpoch, isEpochCurrent } from '../core/auth'
 import { apiGet, apiMutate } from '../core/transport'

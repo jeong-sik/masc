@@ -1,6 +1,6 @@
-import { signal } from '@preact/signals'
-import { html } from 'htm/preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { signal } from '@preact/signals-react'
+import { html } from '../../lib/html'
+import { useEffect, useId, useRef, useState } from 'react'
 import { clearRuntimeParam, fetchRuntimeParams, setRuntimeParam, type RuntimeParam } from '../../api/dashboard-runtime'
 import { authSession, canAccessAdmin, isEpochCurrent } from '../../core'
 
@@ -133,18 +133,18 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
   const invalid = draft !== null && draftedValue === undefined
 
   return html`
-    <section class="flex min-w-0 flex-col gap-3 px-4 py-4 sm:px-6" aria-labelledby=${`${id}-title`}>
-      <div class="flex flex-wrap items-center gap-2">
-        <h2 id=${`${id}-title`} class="text-base font-semibold">실시간 파라미터</h2>
-        <button type="button" class="btn-ghost" disabled=${busy} onClick=${() => void read()}>현재값 새로고침</button>
+    <section className="flex min-w-0 flex-col gap-3 px-4 py-4 sm:px-6" aria-labelledby=${`${id}-title`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id=${`${id}-title`} className="text-base font-semibold">실시간 파라미터</h2>
+        <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => void read()}>현재값 새로고침</button>
       </div>
       ${feedback && html`<p role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.text}</p>`}
       ${busy && html`<p role="status">서버 응답을 기다리는 중입니다.</p>`}
-      ${rows?.length === 0 && html`<p class="ap-muted">등록된 파라미터가 없습니다.</p>`}
+      ${rows?.length === 0 && html`<p className="ap-muted">등록된 파라미터가 없습니다.</p>`}
       ${selected && html`
-        <div class="flex flex-col gap-2">
-          <label for=${`${id}-key`}>파라미터</label>
-          <select id=${`${id}-key`} class="ap-select mono" disabled=${busy} value=${selected.key}
+        <div className="flex flex-col gap-2">
+          <label htmlFor=${`${id}-key`}>파라미터</label>
+          <select id=${`${id}-key`} className="ap-select mono" disabled=${busy} value=${selected.key}
             onChange=${(event: Event) => {
               setKey((event.currentTarget as HTMLSelectElement).value)
               setDraft(null)
@@ -152,29 +152,29 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
             }}>
             ${rows?.map((param) => html`<option key=${param.key} value=${param.key}>${param.key}</option>`)}
           </select>
-          ${selected.meta?.description && html`<p class="ap-muted">${selected.meta.description}</p>`}
-          <dl class="flex flex-wrap gap-4">
-            <div><dt>현재값</dt><dd class="mono break-all">${displayValue(selected.current)}</dd></div>
-            <div><dt>설정된 기본값</dt><dd class="mono break-all">${displayValue(selected.default)}</dd></div>
+          ${selected.meta?.description && html`<p className="ap-muted">${selected.meta.description}</p>`}
+          <dl className="flex flex-wrap gap-4">
+            <div><dt>현재값</dt><dd className="mono break-all">${displayValue(selected.current)}</dd></div>
+            <div><dt>설정된 기본값</dt><dd className="mono break-all">${displayValue(selected.default)}</dd></div>
             ${selected.has_override && html`<div><dt>적용 중</dt><dd>실시간 변경값</dd></div>`}
           </dl>
         </div>
-        <form class="flex flex-col gap-2" onSubmit=${(event: Event) => {
+        <form className="flex flex-col gap-2" onSubmit=${(event: Event) => {
           event.preventDefault()
           if (!busy && changed && draftedValue !== undefined) {
             void writeParam(epoch, { kind: 'set', key: selected.key, value: draftedValue })
           }
         }}>
           ${editable && html`
-            <label for=${`${id}-value`}>새 값</label>
+            <label htmlFor=${`${id}-value`}>새 값</label>
             ${isBool ? html`
-              <select id=${`${id}-value`} class="ap-select" disabled=${busy} value=${draftText}
+              <select id=${`${id}-value`} className="ap-select" disabled=${busy} value=${draftText}
                 onChange=${(event: Event) => setDraft((event.currentTarget as HTMLSelectElement).value)}>
                 <option value="true">true</option>
                 <option value="false">false</option>
               </select>
             ` : html`
-              <input id=${`${id}-value`} class="ap-input mono" disabled=${busy}
+              <input id=${`${id}-value`} className="ap-input mono" disabled=${busy}
                 type=${isNumber ? 'number' : 'text'} value=${draftText}
                 aria-invalid=${invalid ? 'true' : undefined}
                 aria-describedby=${invalid ? `${id}-invalid` : undefined}
@@ -182,7 +182,7 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
                 step=${isNumber ? (type === 'int' ? 1 : 'any') : undefined}
                 list=${choices?.length ? `${id}-choices` : undefined}
                 onInput=${(event: Event) => setDraft((event.currentTarget as HTMLInputElement).value)} />
-              ${invalid && html`<p id=${`${id}-invalid`} class="ap-field-error">허용 범위의 ${type === 'int' ? '정수' : '숫자'}를 입력하세요.</p>`}
+              ${invalid && html`<p id=${`${id}-invalid`} className="ap-field-error">허용 범위의 ${type === 'int' ? '정수' : '숫자'}를 입력하세요.</p>`}
               ${choices && choices.length > 0 && html`
                 <datalist id=${`${id}-choices`}>
                   ${choices.map((choice) => html`<option key=${choice} value=${choice} />`)}
@@ -190,10 +190,10 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
               `}
             `}
           `}
-          <div class="flex flex-wrap gap-2">
-            ${editable && html`<button type="submit" class="btn-primary" disabled=${busy || !changed}>저장</button>`}
+          <div className="flex flex-wrap gap-2">
+            ${editable && html`<button type="submit" className="btn-primary" disabled=${busy || !changed}>저장</button>`}
             ${selected.has_override && html`
-              <button type="button" class="btn-ghost" disabled=${busy}
+              <button type="button" className="btn-ghost" disabled=${busy}
                 onClick=${() => void writeParam(epoch, { kind: 'clear', key: selected.key })}>기본값 복원</button>
             `}
           </div>

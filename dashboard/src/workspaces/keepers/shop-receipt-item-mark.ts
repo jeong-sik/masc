@@ -1,4 +1,4 @@
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import type { EQUIPMENT_IDS, KeeperEquipment, PortraitSlot } from '../../lib/keeper-portrait'
 import marks from '../../assets/candle/shop-receipt-items.webp'
 
@@ -23,7 +23,7 @@ export function ShopReceiptItemMark({ item }: { readonly item: EquipmentId }) {
   const rows = 5
   const x = ((cell % columns) / (columns - 1)) * 100
   const y = (Math.floor(cell / columns) / (rows - 1)) * 100
-  return html`<span aria-hidden="true" class="kp-shop-item-mark" style=${{
+  return html`<span aria-hidden="true" className="kp-shop-item-mark" style=${{
     display: 'inline-block',
     aspectRatio: '1',
     backgroundImage: `url("${marks}")`,

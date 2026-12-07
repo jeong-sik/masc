@@ -9,8 +9,8 @@
  *           Browser Lane clients & on-demand open tabs (HTTP 503 unattached state per #36).
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   apiGet,
   apiMutate,
@@ -736,11 +736,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       render: () => html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           ${tabs.length === 0
-            ? html`<div class="dtable-absent">열린 탭 없음</div>`
+            ? html`<div className="dtable-absent">열린 탭 없음</div>`
             : tabs.map((t) => html`
-                <div key=${t.id} class="wka-card" style=${{ fontSize: 'var(--fs-12)' }}>
+                <div key=${t.id} className="wka-card" style=${{ fontSize: 'var(--fs-12)' }}>
                   <div style=${{ fontWeight: 600 }}>${t.active ? '● ' : ''}${t.title || '(제목 없음)'}</div>
-                  <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--info-fg)', wordBreak: 'break-all' }}>${t.url}</div>
+                  <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--info-fg)', wordBreak: 'break-all' }}>${t.url}</div>
                 </div>
               `)}
         </div>
@@ -774,44 +774,44 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const masterPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
-      <div class="wka-h">
+      <div className="wka-h">
         <h3>Add-on 랙 · 모듈 ${modules.length}</h3>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-          <button type="button" class="btn-ghost" data-opens-detail onClick=${() => void loadCatalog()}>패키지 탐색</button>
+          <button type="button" className="btn-ghost" data-opens-detail onClick=${() => void loadCatalog()}>패키지 탐색</button>
           <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
         </div>
       </div>
 
       ${props.entityId && addonsObs.kind === 'value' && html`
         ${!addressedDeclared
-          ? html`<div class="ap-error" role="alert" data-testid="addon-address-missing">
-            주소의 Add-on 설치 <span class="mono">${props.entityId}</span> 를 찾을 수 없습니다. 떨어져 나갔거나 이 워크스페이스의 설치가 아닐 수 있어요.
+          ? html`<div className="ap-error" role="alert" data-testid="addon-address-missing">
+            주소의 Add-on 설치 <span className="mono">${props.entityId}</span> 를 찾을 수 없습니다. 떨어져 나갔거나 이 워크스페이스의 설치가 아닐 수 있어요.
           </div>`
-          : html`<div class="dtable-absent" data-testid="addon-address-opened">
-            주소로 연 설치 <span class="mono">${props.entityId}</span>
+          : html`<div className="dtable-absent" data-testid="addon-address-opened">
+            주소로 연 설치 <span className="mono">${props.entityId}</span>
           </div>`}
       `}
 
       <div role="group" aria-label="보기" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-        <button type="button" class="btn-ghost" aria-pressed=${!showPast} onClick=${() => setShowPast(false)}>랙</button>
-        <button type="button" class="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
+        <button type="button" className="btn-ghost" aria-pressed=${!showPast} onClick=${() => setShowPast(false)}>랙</button>
+        <button type="button" className="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
       </div>
 
       ${subscriptionsObs.kind === 'failed' && html`
-        <div class="dtable-absent" role="status" data-testid="addon-subscriptions-unread">Keeper 구독을 읽지 못했습니다: ${subscriptionsObs.error.message}</div>
+        <div className="dtable-absent" role="status" data-testid="addon-subscriptions-unread">Keeper 구독을 읽지 못했습니다: ${subscriptionsObs.error.message}</div>
       `}
 
       ${addonsObs.kind === 'failed'
-        ? html`<div class="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`
+        ? html`<div className="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`
         : !showPast
           ? rack === null
-            ? html`<div class="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '선언된 Add-on 이 없습니다.'}</div>`
+            ? html`<div className="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '선언된 Add-on 이 없습니다.'}</div>`
             : html`<${AddonRackView} rack=${rack} configuration=${configuration} subscriptions=${subscriptions}
                 subscriptionsReadAt=${subscriptionsObs.kind === 'value' ? subscriptionsObs.updatedAt : null}
                 subscriptionEditing=${subscriptionEditing}
                 selectedModuleId=${selectedModule?.id ?? null} onSelect=${setSelectedModuleId} />`
           : past.length === 0
-            ? html`<div class="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '지난 기록이 없습니다.'}</div>`
+            ? html`<div className="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '지난 기록이 없습니다.'}</div>`
             : html`
             <${VirtualList}
               key="past"
@@ -845,11 +845,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   >
                     <div style=${{ minWidth: 0 }}>
                       <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${inst.title}</div>
-                      <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }} title=${`${inst.instance_id} · seq ${inst.observation_seq}`}>
+                      <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }} title=${`${inst.instance_id} · seq ${inst.observation_seq}`}>
                         ${shortIdentifier(inst.instance_id)} · 관측 ${inst.rows_count}건
                       </div>
                     </div>
-                    <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: inst.runtime_presence === 'live' ? 'var(--ok-fg)' : 'var(--fg-3)' }} title=${`${inst.runtime_presence ?? 'retained'} / ${inst.phase?.kind ?? 'unknown'}`}>
+                    <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: inst.runtime_presence === 'live' ? 'var(--ok-fg)' : 'var(--fg-3)' }} title=${`${inst.runtime_presence ?? 'retained'} / ${inst.phase?.kind ?? 'unknown'}`}>
                       ${inst.runtime_presence === 'live' ? '실행 중' : '보관됨'}
                     </span>
                   </button>
@@ -863,25 +863,25 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const detailPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
       ${catalog && html`
-        <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-          <div class="wka-h">
+        <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <div className="wka-h">
             <h3>설치된 패키지 (${readyPackages.length})</h3>
-            <button type="button" class="btn-ghost" onClick=${closeCatalog}>닫기</button>
+            <button type="button" className="btn-ghost" onClick=${closeCatalog}>닫기</button>
           </div>
           <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
             ${readyPackages.map((entry) => html`
               <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
                 <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                  <span class="mono" title=${entry.revision}>${entry.id} @ ${/^[0-9a-f]{24,64}$/i.test(entry.revision) ? `${entry.revision.slice(0, 12)}…` : entry.revision}</span>
+                  <span className="mono" title=${entry.revision}>${entry.id} @ ${/^[0-9a-f]{24,64}$/i.test(entry.revision) ? `${entry.revision.slice(0, 12)}…` : entry.revision}</span>
                   <span style=${{ color: 'var(--fg-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.title}</span>
-                  <span class="mono" title=${entry.manifest_path} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.manifest_path}</span>
+                  <span className="mono" title=${entry.manifest_path} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.manifest_path}</span>
                   ${preview?.manifest_path === entry.manifest_path && preview.execution.imageIssue && html`
                     <span role="status" style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
                       이미지 확인 실패 · ${preview.execution.imageIssue}
                     </span>
                   `}
                 </span>
-                <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
+                <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
                   미리보기
                 </button>
               </div>
@@ -894,11 +894,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${unverifiedPackages.map((entry) => html`
                 <div key=${entry.manifest_path} role="status" data-testid="addon-catalog-image-unverified" style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
                   <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', minWidth: 0 }}>
-                    <span class="mono" style=${{ overflowWrap: 'anywhere' }}>${entry.id} @ ${entry.revision} · ${entry.title}</span>
+                    <span className="mono" style=${{ overflowWrap: 'anywhere' }}>${entry.id} @ ${entry.revision} · ${entry.title}</span>
                     <span style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>⚠ 이미지를 확인할 수 없음 · ${catalogImageIssue(entry)}</span>
-                    <span class="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
+                    <span className="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
                   </span>
-                  <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
+                  <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
                     미리보기
                   </button>
                 </div>
@@ -920,7 +920,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       <span>binding (JSON)</span>
                       <textarea
                         rows=${4}
-                        class="mono"
+                        className="mono"
                         data-testid="addon-attach-binding"
                         value=${bindingText}
                         onInput=${(e: Event) => setBindingText((e.target as HTMLTextAreaElement).value)}
@@ -930,7 +930,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     ${preview.package.binding_schema !== null && html`
                       <details>
                         <summary style=${{ fontSize: 'var(--fs-12)', cursor: 'pointer' }}>binding_schema</summary>
-                        <pre class="mono" style=${{ margin: 0, maxHeight: '320px', overflow: 'auto', padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', borderRadius: 'var(--radius-sm)' }}>${JSON.stringify(preview.package.binding_schema, null, 2)}</pre>
+                        <pre className="mono" style=${{ margin: 0, maxHeight: '320px', overflow: 'auto', padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', borderRadius: 'var(--radius-sm)' }}>${JSON.stringify(preview.package.binding_schema, null, 2)}</pre>
                       </details>
                     `}
                     <div style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
@@ -948,7 +948,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       `}
                       <button
                         type="button"
-                        class="btn-primary"
+                        className="btn-primary"
                         disabled=${preview.execution.imageIssue !== null}
                         title=${preview.execution.imageIssue === null ? undefined : '이미지를 확인할 수 없어 Attach 할 수 없습니다'}
                         onClick=${() => void handleAttach(preview)}
@@ -958,7 +958,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     </div>
                   `
                 : html`
-                    <div class="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
+                    <div className="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
                       애드온 Attach/Detach는 관리자 전용입니다.
                     </div>
                   `}
@@ -1002,19 +1002,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
 
       ${selectedInstance && html`
-        <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
-          <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
+        <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
+          <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
             <h3>${selectedInstance.title} 제어</h3>
             <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
               ${musicStudioAddress !== undefined && html`
-                <button type="button" class="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
+                <button type="button" className="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
               `}
               ${selectedSource && html`
-                <button type="button" class="btn-ghost" onClick=${(event: MouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
+                <button type="button" className="btn-ghost" onClick=${(event: MouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
-              ${selectedAttached && html`<button type="button" class="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>`}
+              ${selectedAttached && html`<button type="button" className="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>`}
               ${selectedAttached && canAdminAddons && html`
-                <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => requestDetach(selectedInstance)}>Detach</button>
+                <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => requestDetach(selectedInstance)}>Detach</button>
               `}
             </div>
           </div>
@@ -1024,12 +1024,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </p>
           `}
           ${detachConfirm !== null && detachConfirm.instanceId === selectedInstance.instance_id && html`
-            <div role="alertdialog" aria-label="Detach 확인" data-testid="addon-detach-confirm" class="wka-card"
+            <div role="alertdialog" aria-label="Detach 확인" data-testid="addon-detach-confirm" className="wka-card"
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--err-fg)' }}>
               <div style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>${detachConfirmText(detachConfirm)}</div>
               <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                <button type="button" class="btn-ghost" onClick=${() => setDetachConfirm(null)}>취소</button>
-                <button type="button" class="btn-primary" style=${{ background: 'var(--err-fg)' }} onClick=${() => void handleDetach(detachConfirm.instanceId)}>Detach 확인</button>
+                <button type="button" className="btn-ghost" onClick=${() => setDetachConfirm(null)}>취소</button>
+                <button type="button" className="btn-primary" style=${{ background: 'var(--err-fg)' }} onClick=${() => void handleDetach(detachConfirm.instanceId)}>Detach 확인</button>
               </div>
             </div>
           `}
@@ -1041,7 +1041,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 onSubmit=${(action: Record<string, unknown>) => void handleInvokeAction(selectedInstance, action)}
                 onInvalid=${(message: string) => setBanner({ kind: 'err', text: `액션 입력 오류: ${message}` })}
               />`
-            : html`<div class="dtable-absent">${selectedAttached ? '이 instance 는 action 을 광고하지 않습니다.' : '지난 기록에는 action 을 보낼 수 없습니다.'}</div>`}
+            : html`<div className="dtable-absent">${selectedAttached ? '이 instance 는 action 을 광고하지 않습니다.' : '지난 기록에는 action 을 보낼 수 없습니다.'}</div>`}
 
           ${(selectedInstance.host_requests?.waiting?.length ?? 0) > 0 && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
@@ -1049,7 +1049,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 대기 중인 호스트 요청 (${selectedInstance.host_requests!.waiting!.length})
               </div>
               ${selectedInstance.host_requests!.waiting!.map((w) => html`
-                <div key=${w.request_id} class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+                <div key=${w.request_id} className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
                   ${w.request_id} · ${String(w.reason?.reason ?? 'waiting')}
                 </div>
               `)}
@@ -1059,18 +1059,18 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
 
       ${asksObs.kind === 'failed' && html`
-        <div class="ap-error" role="alert">Lane-Addon 질문 조회 실패: ${asksObs.error.message}</div>
+        <div className="ap-error" role="alert">Lane-Addon 질문 조회 실패: ${asksObs.error.message}</div>
       `}
 
       ${asksObs.kind === 'value' && (asksObs.data.asks?.length ?? 0) > 0 && html`
-        <div class="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
-          <div class="wka-h">
+        <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
+          <div className="wka-h">
             <h3>열린 Lane-Addon 질문 (${asksObs.data.asks!.length})</h3>
           </div>
           ${asksObs.data.asks!.map((ask, askIndex) => html`
             <div key=${ask.ask_id} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
               <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${ask.title}</div>
-              <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+              <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                 declaration=${ask.declaration_id} · ask=${ask.ask_id}
               </div>
               ${(ask.questions ?? []).map((q, qIdx) => {
@@ -1099,7 +1099,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 ? html`
                     <button
                       type="button"
-                      class="btn-primary"
+                      className="btn-primary"
                       style=${{ alignSelf: 'flex-start' }}
                       onClick=${() => void handleAnswerAddonAsk(ask)}
                     >
@@ -1107,7 +1107,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     </button>
                   `
                 : html`
-                    <div class="dtable-absent" data-testid="addon-ask-admin-locked" role="status">
+                    <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">
                       애드온 질문 응답 제출은 관리자 전용입니다.
                     </div>
                   `}
@@ -1116,36 +1116,36 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      <section class="wka-card" aria-label="Machine 스트림" tabIndex=${-1} ref=${spectatorPanel}>
-        <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
+      <section className="wka-card" aria-label="Machine 스트림" tabIndex=${-1} ref=${spectatorPanel}>
+        <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
           <h3>Machine 스트림</h3>
           <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
             <div role="group" aria-label="출력 소스" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
               ${machineStreamSources.map((source) => html`
-                <button key=${source.id} type="button" class="btn-ghost" aria-pressed=${spectator === source}
+                <button key=${source.id} type="button" className="btn-ghost" aria-pressed=${spectator === source}
                   onClick=${(event: MouseEvent) => {
                     if (spectator === null) spectatorOpener.current = event.currentTarget as HTMLButtonElement
                     setSpectator(source)
                   }}>${source.label}</button>
               `)}
             </div>
-            ${spectator !== null && html`<button type="button" class="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
-            <a class="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">게임룸</a>
+            ${spectator !== null && html`<button type="button" className="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
+            <a className="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">게임룸</a>
           </div>
         </div>
         ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator.id} source=${spectator} epoch=${epoch} />`}
       </section>
 
-      <div class="wka-h">
+      <div className="wka-h">
         <h3>Browser Lane 클라이언트 & 온디맨드 탭</h3>
         <${RefreshButton} onRefresh=${() => loadBrowserLane()} />
       </div>
 
-      ${browserState.kind === 'loading' && html`<div class="dtable-absent">Browser Lane 상태 확인 중…</div>`}
+      ${browserState.kind === 'loading' && html`<div className="dtable-absent">Browser Lane 상태 확인 중…</div>`}
 
       ${browserState.kind === 'unattached_503' && html`
         <div
-          class="wka-card"
+          className="wka-card"
           data-testid="browser-lane-503"
           role="status"
           style=${{ borderColor: 'var(--warn-border)', background: 'var(--warn-soft)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
@@ -1157,14 +1157,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
             ${browserState.reason}
           </div>
           <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-            <button type="button" class="btn-ghost" onClick=${() => void loadCatalog()}>왼쪽 카탈로그에서 애드온 Attach</button>
+            <button type="button" className="btn-ghost" onClick=${() => void loadCatalog()}>왼쪽 카탈로그에서 애드온 Attach</button>
             <${RefreshButton} label="다시 확인" onRefresh=${() => loadBrowserLane()} />
           </div>
         </div>
       `}
 
       ${browserState.kind === 'failed' && html`
-        <div class="ap-error" role="alert">Browser Lane 조회 실패: ${browserState.message}</div>
+        <div className="ap-error" role="alert">Browser Lane 조회 실패: ${browserState.message}</div>
       `}
 
       ${browserState.kind === 'ready' && (() => {
@@ -1172,14 +1172,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
         const inventoryIssues = browserState.data.inventoryIssues
         return html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-          <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+          <div className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
             클라이언트 ${browserClients.length}개 · 인벤토리 ${browserState.data.inventoryComplete ? '완전' : '불완전'}
           </div>
 
           ${inventoryIssues.length > 0 && html`
-            <div class="ap-error sev-warn" role="alert">
+            <div className="ap-error sev-warn" role="alert">
               ${inventoryIssues.map((iss, i) => html`
-                <div key=${i} class="mono" style=${{ fontSize: 'var(--fs-11)' }}>
+                <div key=${i} className="mono" style=${{ fontSize: 'var(--fs-11)' }}>
                   [${iss.kind}] ${iss.message ?? iss.instanceId ?? ''}
                 </div>
               `)}
@@ -1187,21 +1187,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
 
           ${browserClients.length === 0
-            ? html`<div class="dtable-absent">연결된 브라우저 클라이언트가 없습니다.</div>`
+            ? html`<div className="dtable-absent">연결된 브라우저 클라이언트가 없습니다.</div>`
             : browserClients.map((client) => {
                 const tabs = tabsByClient[client.clientId]
                 return html`
-                  <article key=${client.clientId} class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
+                  <article key=${client.clientId} className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
                     <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <div>
                         <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${client.browser} (${client.version})</div>
-                        <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                        <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                           ${client.clientId} · ${client.transport} ${client.space ? `· space:${client.space.name}` : ''}
                         </div>
                       </div>
                       <button
                         type="button"
-                        class="btn-primary"
+                        className="btn-primary"
                         style=${{ minWidth: '116px' }}
                         disabled=${readingClient === client.clientId}
                         onClick=${() => void handleReadOpenTabs(client)}
@@ -1212,7 +1212,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     ${tabs && html`
                       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-1)' }}>
                         ${tabs.length === 0
-                          ? html`<span class="dtable-absent" style=${{ fontSize: 'var(--fs-11)' }}>열린 탭 없음</span>`
+                          ? html`<span className="dtable-absent" style=${{ fontSize: 'var(--fs-11)' }}>열린 탭 없음</span>`
                           : tabs.slice(0, 8).map((t) => html`
                               <div key=${t.id} style=${{ fontSize: 'var(--fs-11)', display: 'flex', gap: 'var(--sp-1)', minWidth: 0 }}>
                                 <span style=${{ color: t.active ? 'var(--ok-fg)' : 'var(--fg-3)' }}>${t.active ? '●' : '○'}</span>
@@ -1231,10 +1231,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
   `
 
   return html`
-    <div class="ov ov--split" data-testid="runtime-addons-tab">
-      <header class="ov-head" style=${{ flexShrink: 0 }}>
+    <div className="ov ov--split" data-testid="runtime-addons-tab">
+      <header className="ov-head" style=${{ flexShrink: 0 }}>
         <div>
-          <span class="ov-eyebrow">5 RUNTIME · LANE ADD-ONS</span>
+          <span className="ov-eyebrow">5 RUNTIME · LANE ADD-ONS</span>
           <h1>Lane Add-on 랙</h1>
         </div>
       </header>
@@ -1242,7 +1242,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${banner && html`
         <div
           role="alert"
-          class="ap-error"
+          className="ap-error"
           style=${{ flexShrink: 0 }}
         >
           ${banner.text}
@@ -1251,7 +1251,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${!canUseAddons
         ? html`
-            <div class="wka-card" data-testid="addons-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
+            <div className="wka-card" data-testid="addons-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
               Lane-Addons 및 Browser Lane 제어는 워크스페이스 접근 권한이 있는 구성원(Admin/Worker) 세션에서만 사용할 수 있습니다.
             </div>
           `

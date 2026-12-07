@@ -1,7 +1,6 @@
 import './world-memory-chronology.css'
-import { html } from 'htm/preact'
-import type { RefObject } from 'preact'
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import { currentUiLang, type UiLang } from '../../lib/copy'
 import { labelForWorldEdgeKind } from './memory-graph-model'
@@ -147,8 +146,8 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
   }, [claimId, chronology, status])
 
   return html`
-    <section class="wc-claim-dates" aria-label="선택한 기억의 변경일">
-      <div class="wc-claim-dates-head">
+    <section className="wc-claim-dates" aria-label="선택한 기억의 변경일">
+      <div className="wc-claim-dates-head">
         <h5 ref=${heading} tabIndex="-1">기억의 변경일</h5>
         <span>최근 ${WINDOW_LABELS[window]} · ${partialCoverage ? '날짜별 마지막 확인 기록 · 일부 기록' : '날짜별 마지막 변경'}</span>
       </div>
@@ -156,7 +155,7 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
         <ol>
           ${[...changesByDate].map(([day, { date, event }]) => html`
             <li key=${JSON.stringify([event.key, event.factId, event.timestampSec, event.seq === null ? snapshotKey : null])}>
-              <button type="button" class="wc-claim-date" aria-current=${selectedEvent && sameChronicleRecord(event, selectedEvent) ? 'date' : undefined}
+              <button type="button" className="wc-claim-date" aria-current=${selectedEvent && sameChronicleRecord(event, selectedEvent) ? 'date' : undefined}
                 aria-label=${`${formats.fullDate.format(date)} ${formats.recordTime.format(date)} ${KIND_LABELS[event.kind]}${event.seq === null ? '' : ` 리비전 ${formats.number.format(event.seq)}`} 연대기에서 보기`}
                 onFocus=${(e: FocusEvent) => { focusedDate.current = e.currentTarget as HTMLButtonElement }}
                 onBlur=${(e: FocusEvent) => {
@@ -172,14 +171,14 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
                   })
                 }}
                 onClick=${() => onOpen(event)}>
-                <span class="wc-claim-date-point" aria-hidden="true"></span>
+                <span className="wc-claim-date-point" aria-hidden="true"></span>
                 <time dateTime=${date.toISOString()}>${day}</time>
                 <span>${KIND_LABELS[event.kind]} · ${formats.recordTime.format(date)}</span>
               </button>
             </li>
           `)}
         </ol>
-      ` : html`<p class="wc-claim-dates-note" role="status">${status === 'loading' ? '변경 기록을 불러오는 중입니다.'
+      ` : html`<p className="wc-claim-dates-note" role="status">${status === 'loading' ? '변경 기록을 불러오는 중입니다.'
         : status === 'ready' ? '이 기간에서 확인된 변경 날짜가 없습니다.' : '변경 기록을 확인할 수 없습니다.'}</p>`}
     </section>
   `
@@ -196,12 +195,12 @@ export function WorldMemorySelectionCaption({ claim, event, linked }: {
     ? event.relation?.resultTitle ?? event.claimLabel ?? event.summary ?? chronicleDisplayFactId(event) ?? KIND_LABELS[event.kind]
     : claim?.claim
   return html`
-    <span class="mg-selection-point" aria-hidden="true"></span>
+    <span className="mg-selection-point" aria-hidden="true"></span>
     <div>
       <strong title=${title} dir="auto">${title}</strong>
-      <div class="mg-selection-meta">
+      <div className="mg-selection-meta">
         <span>${linked ? '연결된 변경' : event ? KIND_LABELS[event.kind] : '기억'}</span>
-        ${event?.seq != null && html`<span class="mono">r${event.seq}</span>`}
+        ${event?.seq != null && html`<span className="mono">r${event.seq}</span>`}
         ${date ? html`<time dateTime=${date.toISOString()}>${dayKey(date)} ${recordTime.format(date)}</time>`
           : event && html`<span>시각 미상</span>`}
       </div>
@@ -225,34 +224,34 @@ export function WorldMemoryReplacementRoute({
   const date = recordDate(event.timestampSec)
   if (!date || seq === null || relation?.kind !== 'supersedes') return null
   const endpoint = (id: string, label: string, title: string) => html`
-    <button type="button" class="mg-replacement-endpoint"
+    <button type="button" className="mg-replacement-endpoint"
       aria-label=${`${label} ${title}`} aria-pressed=${selectedClaimId === id} onClick=${() => onFocusClaim(id)}>
       <span>${label}</span>
       <strong dir="auto">${title}</strong>
     </button>
   `
   return html`
-    <section class="mg-replacement-route" aria-label="선택한 대체 관계" ref=${anchor} tabIndex=${-1}>
-      <header class="mg-replacement-header">
+    <section className="mg-replacement-route" aria-label="선택한 대체 관계" ref=${anchor} tabIndex=${-1}>
+      <header className="mg-replacement-header">
         <h4>기억의 대체 관계</h4>
-        <div class="mg-replacement-date mono">
+        <div className="mg-replacement-date mono">
           <time dateTime=${date.toISOString()}>${dayKey(date)} ${formats.recordTime.format(date)}</time>
           <span aria-label=${`리비전 ${formats.number.format(seq)}`}>r${formats.number.format(seq)}</span>
         </div>
       </header>
-      <div class="mg-replacement-endpoints" role="group" aria-label=${priorId === null ? '공개 대체 관계의 두 기억' : '현재 공개 기억'}>
+      <div className="mg-replacement-endpoints" role="group" aria-label=${priorId === null ? '공개 대체 관계의 두 기억' : '현재 공개 기억'}>
         ${priorId === null ? html`
-          <div class="mg-replacement-endpoint mg-replacement-endpoint--retired">
+          <div className="mg-replacement-endpoint mg-replacement-endpoint--retired">
             <span>이전 기억 · 대체됨</span>
             <strong dir="auto">${relation.sourceTitle}</strong>
           </div>
         ` : endpoint(priorId, '이전 기억', relation.sourceTitle)}
-        <span class="mg-replacement-arrow" aria-hidden="true"></span>
+        <span className="mg-replacement-arrow" aria-hidden="true"></span>
         ${endpoint(successorId, priorId === null ? '대체한 기억 · 현재 공개 문장' : '대체한 기억', relation.resultTitle)}
       </div>
-      <footer class="mg-replacement-footer">
+      <footer className="mg-replacement-footer">
         ${relation.reason && html`<p dir="auto">${relation.reason}</p>`}
-        <button type="button" class="wc-link" onClick=${onShowRecord}>
+        <button type="button" className="wc-link" onClick=${onShowRecord}>
           연대기에서 기록 보기 <span aria-hidden="true">↗</span>
         </button>
       </footer>
@@ -339,26 +338,26 @@ function ChronologyAxis({ axis, selectedEvent }: {
     label: `${formats.fullDate.format(date)} ${formats.recordTime.format(date)}`,
   } : null
   return html`
-    <figure class="wc-axis" aria-label="기록 시각 분포">
-      <figcaption class="wc-axis-title">기록 시각 <span>현지 시각</span></figcaption>
+    <figure className="wc-axis" aria-label="기록 시각 분포">
+      <figcaption className="wc-axis-title">기록 시각 <span>현지 시각</span></figcaption>
       ${lanes.map(({ kind, path }) => html`
-        <div class="wc-axis-lane" key=${kind} data-kind=${kind}>
+        <div className="wc-axis-lane" key=${kind} data-kind=${kind}>
           <span>${KIND_LABELS[kind]}</span>
-          <div class="wc-axis-track">
+          <div className="wc-axis-track">
             <svg aria-hidden="true" viewBox=${`0 0 ${AXIS_WIDTH} ${AXIS_HEIGHT}`} preserveAspectRatio="none">
-              <path class="wc-axis-baseline" d=${`M0 8H${AXIS_WIDTH}`} vector-effect="non-scaling-stroke" />
-              <path class="wc-axis-marks" d=${path} vector-effect="non-scaling-stroke" />
+              <path className="wc-axis-baseline" d=${`M0 8H${AXIS_WIDTH}`} vectorEffect="non-scaling-stroke" />
+              <path className="wc-axis-marks" d=${path} vectorEffect="non-scaling-stroke" />
             </svg>
             ${selection && selectedEvent?.kind === kind && html`
-              <time class="wc-axis-selection" dateTime=${selection.date.toISOString()}
+              <time className="wc-axis-selection" dateTime=${selection.date.toISOString()}
                 style=${{ left: `${selection.position / AXIS_WIDTH * 100}%` }} title=${selection.label}>
-                <span class="sr-only">선택한 변경 시각 ${selection.label}</span>
+                <span className="sr-only">선택한 변경 시각 ${selection.label}</span>
               </time>
             `}
           </div>
         </div>
       `)}
-      <div class="wc-axis-labels" data-single=${sameInstant}>
+      <div className="wc-axis-labels" data-single=${sameInstant}>
         <time dateTime=${start.toISOString()}>${formats.axisTime.format(start)}</time>
         ${!sameInstant && html`<time dateTime=${end.toISOString()}>${formats.axisTime.format(end)}</time>`}
       </div>
@@ -379,37 +378,37 @@ function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false
   const factId = chronicleDisplayFactId(event)
   const title = relation ? labelForWorldEdgeKind(relation.kind) : claimLabel ?? summary ?? KIND_LABELS[kind]
   return html`
-    <li class="wc-entry" data-kind=${kind} aria-current=${selected ? 'true' : undefined}>
+    <li className="wc-entry" data-kind=${kind} aria-current=${selected ? 'true' : undefined}>
       ${date
-        ? html`<time class="wc-entry-time" dateTime=${date.toISOString()}>${(showDate ? formats.recordTime : formats.time).format(date)}</time>`
-        : html`<span class="wc-entry-time">시각 미상</span>`}
-      <div class="wc-entry-body">
-        <div class="wc-entry-meta">
-          <span class="wc-entry-kind">${KIND_LABELS[kind]}</span>
+        ? html`<time className="wc-entry-time" dateTime=${date.toISOString()}>${(showDate ? formats.recordTime : formats.time).format(date)}</time>`
+        : html`<span className="wc-entry-time">시각 미상</span>`}
+      <div className="wc-entry-body">
+        <div className="wc-entry-meta">
+          <span className="wc-entry-kind">${KIND_LABELS[kind]}</span>
           ${category && html`<span title="현재 기억의 카테고리">${categoryLabel(category)}</span>`}
           ${authorKeeper && html`<span>${authorKeeper}</span>`}
           ${showDate && date && html`<time dateTime=${dayKey(date)}>${formats.fullDate.format(date)}</time>`}
         </div>
-        <h6 class="wc-entry-title">${title}</h6>
+        <h6 className="wc-entry-title">${title}</h6>
         ${summary && summary !== title && html`<p>${summary}</p>`}
         ${relation ? html`
-          <dl class="wc-entry-relation" aria-label=${relation.retiredPredecessor ? '공개 대체 관계의 두 기억' : '현재 공개 기억'}>
+          <dl className="wc-entry-relation" aria-label=${relation.retiredPredecessor ? '공개 대체 관계의 두 기억' : '현재 공개 기억'}>
             <div><dt>${relation.retiredPredecessor ? '이전 기억 · 대체됨' : relation.kind === 'contradicts' ? '기억 1' : '출처 기억'}</dt><dd>${relation.sourceTitle}</dd></div>
             <div><dt>${relation.retiredPredecessor ? '대체한 기억 · 조회 시점 문장' : relation.kind === 'contradicts' ? '기억 2' : '결과 기억'}</dt><dd>${relation.resultTitle}</dd></div>
           </dl>
           ${relation.reason && html`<p>${relation.reason}</p>`}
-        ` : !claimLabel && !summary && factId && html`<p class="wc-entry-id">${factId}</p>`}
+        ` : !claimLabel && !summary && factId && html`<p className="wc-entry-id">${factId}</p>`}
         ${previousClaimText && html`
-          <details class="wc-entry-before">
+          <details className="wc-entry-before">
             <summary>수정 전 기록</summary>
             <p>${previousClaimText}</p>
           </details>
         `}
       </div>
-      <div class="wc-entry-actions">
-        ${seq !== null && html`<span class="wc-revision" aria-label=${`리비전 ${formats.number.format(seq)}`}>r${formats.number.format(seq)}</span>`}
+      <div className="wc-entry-actions">
+        ${seq !== null && html`<span className="wc-revision" aria-label=${`리비전 ${formats.number.format(seq)}`}>r${formats.number.format(seq)}</span>`}
         ${currentClaimId && html`
-          <button type="button" class="wc-link" ...${focusAction(event)} onClick=${() => onOpenEventClaim(event)}>
+          <button type="button" className="wc-link" ...${focusAction(event)} onClick=${() => onOpenEventClaim(event)}>
             현재 기억을 지도에서 보기 <span aria-hidden="true">↗</span>
           </button>
         `}
@@ -423,7 +422,7 @@ export function WorldMemoryPeriodPicker({ window, onWindowChange }: {
   readonly onWindowChange: (window: TimeWindow) => void
 }) {
   return html`
-    <div class="wc-period" role="group" aria-label="조회 기간">
+    <div className="wc-period" role="group" aria-label="조회 기간">
       ${TIME_WINDOWS.map((period) => html`
         <button key=${period} type="button" aria-pressed=${window === period} onClick=${() => onWindowChange(period)}>
           ${WINDOW_LABELS[period]}
@@ -443,7 +442,7 @@ export function WorldMemoryHistoryCoverage({ coverage }: {
   const missing = missingEvidenceCount !== null && missingEvidenceCount > 0
   if (!retained && !missing && unparseableTimestamps === 0) return null
   return html`
-    <p class="wc-coverage">
+    <p className="wc-coverage">
       ${retained && html`보존 로그 시작 r${number.format(retainedFromSequence)}. `}
       ${missing && html`이 기간에 원문 근거가 없는 변경 ${number.format(missingEvidenceCount)}건. `}
       ${unparseableTimestamps > 0 && html`시각을 확인할 수 없는 변경 ${number.format(unparseableTimestamps)}건은 기간 조회에서 제외됐습니다.`}
@@ -508,18 +507,18 @@ export function WorldMemoryChronology({
   const detailTitle = selectedChange ? '선택한 변경' : '선택한 기억의 관련 변경'
   const filteredChronology = useMemo(() => chronology && { ...chronology, events: matches }, [chronology, matches])
   const detail = (selectedEvent: WorldMemoryChronicleEvent, outsideFilters = false) => html`
-    <section class="wc-chosen" aria-label=${detailTitle} aria-current=${outsideFilters ? 'true' : undefined}>
+    <section className="wc-chosen" aria-label=${detailTitle} aria-current=${outsideFilters ? 'true' : undefined}>
       <h5>${outsideFilters ? `${detailTitle} · 현재 필터 밖` : detailTitle}</h5>
-      <ul class="wc-entries" role="list">
+      <ul className="wc-entries" role="list">
         <${ChronicleEntry} event=${selectedEvent} onOpenEventClaim=${onOpenEventClaim} focusAction=${focusAction} showDate=${true} />
       </ul>
     </section>
   `
   const selectedDetail = showSelectedDetail && detail(selectedEvent)
   const pinnedDetail = (event: WorldMemoryChronicleEvent, title: string, selected: boolean) => html`
-    <section class="wc-chosen" aria-label=${title} ref=${selected ? selectedRecordAnchor : undefined} tabIndex=${selected ? -1 : undefined}>
+    <section className="wc-chosen" aria-label=${title} ref=${selected ? selectedRecordAnchor : undefined} tabIndex=${selected ? -1 : undefined}>
       <h5>${title}${outsidePeriod(event.timestampSec) ? ' · 조회 기간 밖' : ''}</h5>
-      <ul class="wc-entries" role="list">
+      <ul className="wc-entries" role="list">
         <${ChronicleEntry} event=${event} onOpenEventClaim=${onOpenEventClaim}
           focusAction=${focusAction} showDate=${true} selected=${selected} />
       </ul>
@@ -534,12 +533,12 @@ export function WorldMemoryChronology({
   }
 
   return html`
-    <section class="wc-chronology" aria-label="월드 메모리 연대기" data-testid="world-memory-chronology">
-      <header class="wc-header">
+    <section className="wc-chronology" aria-label="월드 메모리 연대기" data-testid="world-memory-chronology">
+      <header className="wc-header">
         <div>
-          <h4 class="wc-title" ref=${heading} tabIndex=${-1}>기억의 연대기</h4>
+          <h4 className="wc-title" ref=${heading} tabIndex=${-1}>기억의 연대기</h4>
           ${status === 'ready' && events.length > 0 && html`
-            <p class="wc-header-detail">
+            <p className="wc-header-detail">
               최근 ${WINDOW_LABELS[window]}의 ${partialHistory ? '확인 가능한 변경 기록' : '변경 기록'} <strong>${formats.number.format(events.length)}건</strong>
             </p>
           `}
@@ -548,7 +547,7 @@ export function WorldMemoryChronology({
       </header>
 
       ${relationLookup && html`
-        <p class="wc-coverage" role="status">${relationLookup.status === 'loading'
+        <p className="wc-coverage" role="status">${relationLookup.status === 'loading'
           ? `관계 기록 r${formats.number.format(relationLookup.seq)}을 불러오는 중입니다.`
           : relationLookup.status === 'failed'
             ? `관계 기록 r${formats.number.format(relationLookup.seq)}을 조회하지 못했습니다.`
@@ -557,27 +556,27 @@ export function WorldMemoryChronology({
       ${pinnedChange && pinnedDetail(pinnedChange, pinnedTitle, true)}
       ${replyChange && selectedChange?.origin !== 'reply-link' && pinnedDetail(replyChange, '연결된 변경 기록', false)}
       ${status === 'ready' && html`<${WorldMemoryHistoryCoverage} coverage=${diff?.historyCoverage} />`}
-      ${status === 'loading' && html`<p class="wc-empty" role="status">변경 기록을 불러오는 중입니다.</p>`}
-      ${status === 'failed' && html`<p class="wc-empty" role="status">변경 기록을 불러오지 못했습니다.</p>`}
-      ${status === 'unavailable' && html`<p class="wc-empty" role="status">변경 기록을 확인할 수 없습니다.</p>`}
+      ${status === 'loading' && html`<p className="wc-empty" role="status">변경 기록을 불러오는 중입니다.</p>`}
+      ${status === 'failed' && html`<p className="wc-empty" role="status">변경 기록을 불러오지 못했습니다.</p>`}
+      ${status === 'unavailable' && html`<p className="wc-empty" role="status">변경 기록을 확인할 수 없습니다.</p>`}
       ${status === 'ready' && filteredDate && detail(filteredDate, true)}
       ${status === 'ready' && selectedRecord && !selectedEvent && !pinnedChange && !filteredDate && html`
-        <p class="wc-coverage" role="status">선택한 변경${selectedRecord.seq === null ? '' : ` (r${formats.number.format(selectedRecord.seq)})`}이 현재 조회 결과에 없습니다.</p>
+        <p className="wc-coverage" role="status">선택한 변경${selectedRecord.seq === null ? '' : ` (r${formats.number.format(selectedRecord.seq)})`}이 현재 조회 결과에 없습니다.</p>
       `}
       ${status === 'ready' && (events.length === 0
-        ? html`<p class="wc-empty" role="status">${hasMissingEvidence
+        ? html`<p className="wc-empty" role="status">${hasMissingEvidence
           ? '이 기간에 기록된 변경의 원문 근거를 확인할 수 없습니다.'
           : partialHistory ? '날짜가 확인된 변경 중 이 기간에 해당하는 기록이 없습니다.' : '이 기간에 기록된 변경이 없습니다.'}</p>`
         : html`
-          <div class="wc-controls">
-            <div class="wc-period wc-views" role="group" aria-label="연대기 보기">
+          <div className="wc-controls">
+            <div className="wc-period wc-views" role="group" aria-label="연대기 보기">
               ${CHRONOLOGY_VIEWS.map(([value, label]) => html`
                 <button type="button" key=${value} aria-pressed=${value === view} onClick=${() => onViewChange(value)}>${label}</button>
               `)}
             </div>
-            <div class="wc-filters">
-              <span class=${kind || category ? "wc-filter-count" : "sr-only"} role="status">${formats.number.format(matches.length)}건</span>
-              <label class="sr-only" for="wc-chronology-kind">변경 유형</label>
+            <div className="wc-filters">
+              <span className=${kind || category ? "wc-filter-count" : "sr-only"} role="status">${formats.number.format(matches.length)}건</span>
+              <label className="sr-only" htmlFor="wc-chronology-kind">변경 유형</label>
               <select id="wc-chronology-kind" value=${kind} onChange=${(event: Event) => {
                 const selected = (event.currentTarget as HTMLSelectElement).value
                 const next = KINDS.find((option) => option === selected) ?? ''
@@ -589,7 +588,7 @@ export function WorldMemoryChronology({
                 `)}
               </select>
               ${choices.categories.length > 0 && html`
-                <label class="sr-only" for="wc-chronology-category">현재 기억의 카테고리</label>
+                <label className="sr-only" htmlFor="wc-chronology-category">현재 기억의 카테고리</label>
                 <select id="wc-chronology-category" value=${category} onChange=${(event: Event) => {
                   setFilter({ category: (event.currentTarget as HTMLSelectElement).value, kind, page: 0 })
                 }}>
@@ -614,20 +613,20 @@ export function WorldMemoryChronology({
           `}
           ${view !== 'slices' && selectedDetail}
           ${!selectedChange && !relationLookup && selectedClaimId !== null && !selectedEvent && html`
-            <p class="wc-coverage" role="status">이 조회 결과에 선택한 기억의 변경 기록이 없습니다.</p>
+            <p className="wc-coverage" role="status">이 조회 결과에 선택한 기억의 변경 기록이 없습니다.</p>
           `}
           ${view === 'list' && html`
-            ${days.length === 0 ? html`<p class="wc-empty">선택한 범위에서 확인할 수 있는 변경 기록이 없습니다.</p>` : html`
-              <div class="wc-days">
+            ${days.length === 0 ? html`<p className="wc-empty">선택한 범위에서 확인할 수 있는 변경 기록이 없습니다.</p>` : html`
+              <div className="wc-days">
                 ${days.map(({ key, date, events: dayEvents }) => html`
-                  <section class="wc-day" key=${key}>
-                    <h5 class="wc-day-heading">
+                  <section className="wc-day" key=${key}>
+                    <h5 className="wc-day-heading">
                       ${date ? html`<time dateTime=${key} aria-label=${formats.fullDate.format(date)}>
-                        <span class="wc-date-numeral"><strong>${formats.day.format(date.getDate())}</strong><span>${formats.month.format(date)}</span></span>
-                        <span class="wc-date-context">${formats.dateContext.format(date)}</span>
+                        <span className="wc-date-numeral"><strong>${formats.day.format(date.getDate())}</strong><span>${formats.month.format(date)}</span></span>
+                        <span className="wc-date-context">${formats.dateContext.format(date)}</span>
                       </time>` : html`<strong>날짜 미상</strong>`}
                     </h5>
-                    <ol class="wc-entries" role="list">
+                    <ol className="wc-entries" role="list">
                       ${dayEvents.map((event) => html`<${ChronicleEntry} key=${event.key} event=${event}
                         onOpenEventClaim=${onOpenEventClaim} focusAction=${focusAction} selected=${event.key === selectedEvent?.key} />`)}
                     </ol>
@@ -636,7 +635,7 @@ export function WorldMemoryChronology({
               </div>
             `}
             ${totalPages > 1 && html`
-              <div class="wc-pagination" role="group" aria-label="연대기 페이지">
+              <div className="wc-pagination" role="group" aria-label="연대기 페이지">
                 <span role="status">${formats.number.format(start + 1)}–${formats.number.format(end)} / ${formats.number.format(matches.length)}</span>
                 <button type="button" aria-label="이전 기록 페이지" aria-disabled=${page === 0} onClick=${() => {
                   if (page > 0) setFilter({ kind, category, page: page - 1 })

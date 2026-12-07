@@ -14,8 +14,8 @@
  *   joined with /api/v1/keeper-efficiency).
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type uPlot from 'uplot'
 import {
   acquireViewStream,
@@ -543,13 +543,13 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const cacheStats = cacheObs.kind === 'value' ? cacheObs.data : null
 
   return html`
-    <div class="ov" data-testid="runtime-efficiency-tab">
-      <header class="ov-head">
+    <div className="ov" data-testid="runtime-efficiency-tab">
+      <header className="ov-head">
         <div>
-          <span class="ov-eyebrow">5 RUNTIME · EFFICIENCY & CACHE</span>
+          <span className="ov-eyebrow">5 RUNTIME · EFFICIENCY & CACHE</span>
           <h1>프롬프트 캐시 · 토큰 속도 · 4패널 상관 피드백 루프</h1>
-          <p class="ov-sub">
-            공유 크로스헤어 (<span class="mono">masc-telemetry</span>) · 2+1 SSE 규율 준수
+          <p className="ov-sub">
+            공유 크로스헤어 (<span className="mono">masc-telemetry</span>) · 2+1 SSE 규율 준수
           </p>
         </div>
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
@@ -558,29 +558,29 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       </header>
 
       ${streamDecodeError && html`
-        <div class="ap-error" role="alert">실시간 모델 지표 디코드 오류: ${streamDecodeError}</div>
+        <div className="ap-error" role="alert">실시간 모델 지표 디코드 오류: ${streamDecodeError}</div>
       `}
 
-      <section class="ov-kpis" aria-label="효율성 핵심 지표">
-        <div class="ov-kpi">
-          <div class="ov-kpi-k">프롬프트 캐시 적중률 (paired 입력)</div>
-          <div class="ov-kpi-v ok">${formatObserved(kpis.cacheHitObs, (v) => formatPercent(v))}</div>
-          ${kpis.cacheCoverage.expectedSamples > 0 && html`<div class="ov-sub" data-testid="efficiency-cache-coverage">캐시 telemetry ${kpis.cacheCoverage.reportedSamples}/${kpis.cacheCoverage.expectedSamples} 샘플</div>`}
+      <section className="ov-kpis" aria-label="효율성 핵심 지표">
+        <div className="ov-kpi">
+          <div className="ov-kpi-k">프롬프트 캐시 적중률 (paired 입력)</div>
+          <div className="ov-kpi-v ok">${formatObserved(kpis.cacheHitObs, (v) => formatPercent(v))}</div>
+          ${kpis.cacheCoverage.expectedSamples > 0 && html`<div className="ov-sub" data-testid="efficiency-cache-coverage">캐시 telemetry ${kpis.cacheCoverage.reportedSamples}/${kpis.cacheCoverage.expectedSamples} 샘플</div>`}
         </div>
-        <div class="ov-kpi">
-          <div class="ov-kpi-k">보고된 비용 합계 (${modelsWindowLabel})</div>
-          <div class="ov-kpi-v volt">${formatObserved(kpis.spendObs, (v) => formatUsd(v))}</div>
-          ${(kpis.costCoverage.successModels + kpis.costCoverage.unknownSuccessModels) > 0 && html`<div class="ov-sub" data-testid="efficiency-cost-coverage">성공 기록 기준 · 비용 보고 ${kpis.costCoverage.reportedSuccessModels}/${kpis.costCoverage.successModels} 성공 모델${kpis.costCoverage.unknownSuccessModels > 0 ? ` · 성공 수 미확인 ${kpis.costCoverage.unknownSuccessModels}개 모델` : ''} · 전체 여부 미확인</div>`}
+        <div className="ov-kpi">
+          <div className="ov-kpi-k">보고된 비용 합계 (${modelsWindowLabel})</div>
+          <div className="ov-kpi-v volt">${formatObserved(kpis.spendObs, (v) => formatUsd(v))}</div>
+          ${(kpis.costCoverage.successModels + kpis.costCoverage.unknownSuccessModels) > 0 && html`<div className="ov-sub" data-testid="efficiency-cost-coverage">성공 기록 기준 · 비용 보고 ${kpis.costCoverage.reportedSuccessModels}/${kpis.costCoverage.successModels} 성공 모델${kpis.costCoverage.unknownSuccessModels > 0 ? ` · 성공 수 미확인 ${kpis.costCoverage.unknownSuccessModels}개 모델` : ''} · 전체 여부 미확인</div>`}
         </div>
-        <div class="ov-kpi">
-          <div class="ov-kpi-k">도구 오류율</div>
-          <div class=${`ov-kpi-v ${kpis.toolErrObs.kind === 'value' && kpis.toolErrObs.data > 5 ? 'bad' : ''}`}>
+        <div className="ov-kpi">
+          <div className="ov-kpi-k">도구 오류율</div>
+          <div className=${`ov-kpi-v ${kpis.toolErrObs.kind === 'value' && kpis.toolErrObs.data > 5 ? 'bad' : ''}`}>
             ${formatObserved(kpis.toolErrObs, (v) => formatPercent(v))}
           </div>
         </div>
-        <div class="ov-kpi">
-          <div class="ov-kpi-k">Exact-Output 통과율</div>
-          <div class=${`ov-kpi-v ${adminLocked ? '' : 'ok'}`} data-testid="efficiency-exact-pass-kpi">
+        <div className="ov-kpi">
+          <div className="ov-kpi-k">Exact-Output 통과율</div>
+          <div className=${`ov-kpi-v ${adminLocked ? '' : 'ok'}`} data-testid="efficiency-exact-pass-kpi">
             ${adminLocked ? '관리자 전용' : formatObserved(kpis.exactPassObs, (v) => formatPercent(v))}
           </div>
         </div>
@@ -588,7 +588,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
       <!-- 4-Panel Synchronized uPlot Suite (balanced 2x2 on >=1024px) -->
       <section
-        class="uplot-grid-2x2"
+        className="uplot-grid-2x2"
         aria-label="4패널 동기화 텔레메트리 차트"
       >
         <!-- Panel 1: Prompt Cache Hit % & Savings -->
@@ -596,10 +596,10 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           id="eff-panel-1-cache"
           title="1. Prompt Cache Hit % & 대시보드 캐시"
           subtitle=${cacheStats
-            ? html`<span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+            ? html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                 ${cacheBucketCoverage} · API 캐시 적중 ${(cacheStats.hit_ratio * 100).toFixed(1)}% · 항목 ${cacheStats.entries}/${cacheStats.max_entries} (신선 ${cacheStats.fresh})
               </span>`
-            : html`<span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${cacheBucketCoverage} · 스냅샷</span>`}
+            : html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${cacheBucketCoverage} · 스냅샷</span>`}
           data=${cacheChartData}
           series=${CACHE_SERIES}
           height=${190}
@@ -614,10 +614,10 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           id="eff-panel-2-velocity"
           title="2. Token Velocity vs Spend"
           subtitle=${html`<span
-            class="mono"
+            className="mono"
             data-testid="efficiency-stream-badge"
             style=${{ fontSize: 'var(--fs-11)', color: live ? 'var(--ok-fg)' : 'var(--fg-3)' }}
-          >${seriesSource}</span><span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+          >${seriesSource}</span><span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
             · 구간 기록 기준 보고 비용 · 전체 여부 미확인 (미보고 버킷은 공백)
           </span>`}
           data=${velocitySpendChartData}
@@ -633,7 +633,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         <${UPlotChart}
           id="eff-panel-3-cooldown"
           title="3. 429 / Quota Cooldown Pressure"
-          subtitle=${html`<button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
+          subtitle=${html`<button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
             Quotas →
           </button>`}
           data=${cooldownChartData}
@@ -657,10 +657,10 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           title="4. Tool Error Rate & Call Volume"
           subtitle=${html`
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-              <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeTools)}>
+              <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeTools)}>
                 Tools →
               </button>
-              <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeLanes)}>
+              <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeLanes)}>
                 Lanes →
               </button>
             </div>
@@ -677,21 +677,21 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
       <!-- Virtualized Keeper Spend & Prompt Cache Outcomes Table -->
       <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
-        <div class="wka-h">
+        <div className="wka-h">
           <h3>Keeper별 24h 비용 · 월간 프롬프트 캐시 성과 (${joinedKeepers.length})</h3>
-          <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+          <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
             비용은 24h 상한 창 · 미보고 구독 비용은 0이 아닌 "미보고"로 표기
           </span>
         </div>
         ${(costsObs.kind === 'failed' || effObs.kind === 'failed') && html`
-          <div class="ap-error" role="alert">
+          <div className="ap-error" role="alert">
             ${costsObs.kind === 'failed' ? `Keeper 비용 조회 실패: ${costsObs.error.message}` : ''}
             ${costsObs.kind === 'failed' && effObs.kind === 'failed' ? ' · ' : ''}
             ${effObs.kind === 'failed' ? `Keeper 효율 조회 실패: ${effObs.error.message}` : ''}
           </div>
         `}
         ${costsObs.kind === 'value' && costsObs.refreshError && html`
-          <div class="wka-card dtable-absent" data-testid="efficiency-costs-refresh-failed" role="status">
+          <div className="wka-card dtable-absent" data-testid="efficiency-costs-refresh-failed" role="status">
             ${RETAINED_VALUE_NOTE}: ${costsObs.refreshError.message}
           </div>
         `}

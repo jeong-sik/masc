@@ -2,9 +2,8 @@
 // jsdom: DOMPurify fails its smoke test under happy-dom and the renderer then
 // escapes the whole body, so no link would reach the DOM.
 
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -48,7 +47,7 @@ describe('WikiTab body links', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
@@ -113,7 +112,7 @@ describe('WikiTab body links', () => {
     }) as typeof fetch
 
     act(() => {
-      render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     })
     await settle()
   }
@@ -274,7 +273,7 @@ describe('WikiTab body links', () => {
     }) as typeof fetch
 
     act(() => {
-      render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     })
     await settle()
 
@@ -493,7 +492,7 @@ describe('WikiTab body links', () => {
     act(() => {
       render(
         html`<${KnowledgeWorkspace} subroute="wiki" entityId="page-a" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-        container,
+        { container },
       )
     })
     await settle()
@@ -614,7 +613,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
@@ -625,7 +624,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
 
   async function openKnowledge(subroute: string): Promise<void> {
     act(() => {
-      render(html`<${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     })
     await settle()
   }
@@ -646,7 +645,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     expect(viewOptions()).toEqual(['pages', 'lint', 'log'])
     expect(container.querySelector('select[aria-label="출처 필터"]')).not.toBeNull()
 
-    render(null, container)
+    render(null, { container })
     await openKnowledge('memory')
     expect(requested.some((url) => url.startsWith('/api/v1/memory/world'))).toBe(true)
   })

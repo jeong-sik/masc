@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { h, render } from 'preact'
+import { h } from './lib/html'
+import { render } from '@testing-library/react'
 import { sourceHtml } from '../dev/source-context-runtime'
 import { instrumentSource, sourceContextPlugin } from '../dev/source-context-plugin'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
@@ -60,14 +61,14 @@ describe('development browser source context', () => {
     const host = document.createElement('div')
     let clicked = 0, reference: Element | null = null
     function Button() { return child`<button ref=${(element: Element) => { reference = element }} onClick=${() => { clicked++ }}>Click</button>` }
-    render(parent`<section><${Button} />${[1,2].map(i => child`<span key=${i}>${i}</span>`)}</section>`,host)
+    render(parent`<section><${Button} />${[1,2].map(i => child`<span key=${i}>${i}</span>`)}</section>`,{ container: host })
     expect(host.querySelector('section')?.getAttribute('data-masc-source')).toBe('parent')
     expect(host.querySelector('button')?.getAttribute('data-masc-source')).toBe('child')
     expect(reference).toBe(host.querySelector('button'))
     host.querySelector('button')!.click()
     expect(clicked).toBe(1)
     expect([...host.querySelectorAll('span')].map(el => el.textContent)).toEqual(['1','2'])
-    render(h('div',null),host)
+    render(h('div',null),{ container: host })
     expect(reference).toBeNull()
   })
   it('adds JSX source after spread props and only to native elements', () => {

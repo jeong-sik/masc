@@ -1,5 +1,5 @@
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
-import type { ComponentChildren } from 'preact'
+import type { ReactNode } from 'react'
 import { isWindowCurrentlySpent } from '../../lib/quota-window'
 import { decodeCachedInput, type CachedInputMetric } from '../../lib/cached-input'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
@@ -47,7 +47,7 @@ export interface WorkspaceInspectPayload {
   subtitle?: string
   kind: string
   data?: unknown
-  render?: () => ComponentChildren
+  render?: () => ReactNode
 }
 
 export interface WorkspaceViewProps {

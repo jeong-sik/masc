@@ -7,8 +7,8 @@
 // zero-regression. axe verifies aria-modal + role="dialog" + the
 // labelledBy / describedBy id wiring.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { axe } from 'jest-axe'
 import { DialogOverlay } from './dialog'
 
@@ -19,7 +19,7 @@ describe('DialogOverlay a11y', () => {
     document.body.appendChild(container)
   })
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.removeChild(container)
   })
 
@@ -33,7 +33,7 @@ describe('DialogOverlay a11y', () => {
         <p>Are you sure?</p>
         <button>OK</button>
       <//>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })
@@ -50,7 +50,7 @@ describe('DialogOverlay a11y', () => {
         <button>Delete</button>
         <button>Cancel</button>
       <//>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })
@@ -67,7 +67,7 @@ describe('DialogOverlay a11y', () => {
         <button>Secondary</button>
         <button>Cancel</button>
       <//>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })

@@ -7,7 +7,7 @@
  *   bounded to the shell + vendor runtime.
  */
 
-import { lazy } from 'preact/compat'
+import { lazy } from '../lib/html'
 import { preloadWorkSubroute } from './work/subroutes'
 import type {
   WorkspaceComponent,

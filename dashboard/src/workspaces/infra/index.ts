@@ -1,4 +1,4 @@
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { LogsTab } from './logs-tab'
 import { ReposTab } from './repos-tab'
 import { SandboxesTab } from './sandboxes-tab'

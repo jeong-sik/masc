@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import {
@@ -31,7 +31,7 @@ function renderCreateFieldEditor(
     case 'enum':
       return html`
         <select
-          class="kp-input"
+          className="kp-input"
           aria-label=${field.label ?? field.full_key}
           disabled=${disabled}
           value=${value}
@@ -44,7 +44,7 @@ function renderCreateFieldEditor(
     case 'text':
       return html`
         <textarea
-          class="kp-textarea"
+          className="kp-textarea"
           rows="6"
           aria-label=${field.label ?? field.full_key}
           placeholder=${String(field.default_value ?? '')}
@@ -63,7 +63,7 @@ function renderCreateFieldEditor(
       return html`
         <input
           type="text"
-          class="kp-input"
+          className="kp-input"
           aria-label=${field.label ?? field.full_key}
           placeholder=${String(field.default_value ?? '')}
           disabled=${disabled}
@@ -214,7 +214,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   return html`
     <div
       ref=${modalRef}
-      class="kp-modal-backdrop"
+      className="kp-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="새 Keeper 생성"
@@ -222,20 +222,20 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         if (e.target === e.currentTarget) props.onClose()
       }}
     >
-      <div class="kp-modal">
-        <div class="kp-card-head">
+      <div className="kp-modal">
+        <div className="kp-card-head">
           <h3>+ Create Keeper (target=keeper_create)</h3>
-          <button type="button" class="btn-ghost" onClick=${props.onClose}>닫기</button>
+          <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
         </div>
 
-        ${!schema && error && html`<div class="ap-error" role="alert">${error}</div>`}
+        ${!schema && error && html`<div className="ap-error" role="alert">${error}</div>`}
 
-        <label class="kp-kv-box">
-          <span class="kp-kv-k">Keeper Name (필수)</span>
+        <label className="kp-kv-box">
+          <span className="kp-kv-k">Keeper Name (필수)</span>
           <input
             ref=${nameInputRef}
             type="text"
-            class="kp-input"
+            className="kp-input"
             placeholder="e.g. code-reviewer-alpha"
             value=${keeperName}
             disabled=${busy}
@@ -248,16 +248,16 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         </label>
 
         ${loading
-          ? html`<div class="kp-empty">keeper_create 스키마 불러오는 중…</div>`
+          ? html`<div className="kp-empty">keeper_create 스키마 불러오는 중…</div>`
           : html`
               <div>
                 ${editableFields.map((field) => html`
-                  <div key=${field.full_key} class="kp-field-row">
+                  <div key=${field.full_key} className="kp-field-row">
                     <div>
-                      <div class="kp-roster-name">${field.label ?? field.full_key}</div>
+                      <div className="kp-roster-name">${field.label ?? field.full_key}</div>
                       ${field.description
                         ? html`<${MarkdownContent} class="kp-roster-sub" text=${field.description} />`
-                        : html`<div class="kp-roster-sub">${field.kind.type}</div>`}
+                        : html`<div className="kp-roster-sub">${field.kind.type}</div>`}
                     </div>
                     ${renderCreateFieldEditor(
                       field,
@@ -272,24 +272,24 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
 
         ${preview && html`
           <div>
-            <div class="kp-pill-row">
-              <span class="kp-pill" data-tone="info">reload: ${preview.reload_scope}</span>
+            <div className="kp-pill-row">
+              <span className="kp-pill" data-tone="info">reload: ${preview.reload_scope}</span>
               ${preview.validation_warnings.map((w, i) => html`
-                <span key=${i} class="kp-pill" data-tone="warn">⚠ ${w}</span>
+                <span key=${i} className="kp-pill" data-tone="warn">⚠ ${w}</span>
               `)}
             </div>
-            <pre class="kp-diff">${preview.unified_diff || '(변경 diff 없음)'}</pre>
+            <pre className="kp-diff">${preview.unified_diff || '(변경 diff 없음)'}</pre>
           </div>
         `}
 
         ${schema && error && html`
-          <div ref=${actionErrorRef} class="ap-error" role="alert">${error}</div>
+          <div ref=${actionErrorRef} className="ap-error" role="alert">${error}</div>
         `}
-        <div class="kp-lifecycle-bar">
-          <button type="button" class="btn-ghost" disabled=${busy || !schema} onClick=${() => void runPatch(true)}>
+        <div className="kp-lifecycle-bar">
+          <button type="button" className="btn-ghost" disabled=${busy || !schema} onClick=${() => void runPatch(true)}>
             Dry-Run Diff 미리보기
           </button>
-          <button type="button" class="btn-primary" disabled=${busy || !schema} onClick=${() => void runPatch(false)}>
+          <button type="button" className="btn-primary" disabled=${busy || !schema} onClick=${() => void runPatch(false)}>
             Keeper 생성 적용
           </button>
         </div>

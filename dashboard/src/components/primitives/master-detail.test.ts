@@ -1,7 +1,7 @@
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { act } from '@testing-library/react'
+import { useState } from 'react'
 import { options, render } from 'preact'
-import { act } from 'preact/test-utils'
-import { useState } from 'preact/hooks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MasterDetail } from './master-detail'
 

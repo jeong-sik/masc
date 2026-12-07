@@ -27,8 +27,8 @@
  */
 
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
-import { html } from 'htm/preact'
-import { useEffect, useLayoutEffect, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { apiGet, apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
 import type { Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
@@ -211,8 +211,8 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   }
 
   const master = html`
-    <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', height: '100%', minHeight: 0 }}>
-      <div class="wka-h">
+    <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', height: '100%', minHeight: 0 }}>
+      <div className="wka-h">
         <h3>프리셋 (${listing === null ? '—' : listing.presets.length})</h3>
         <${RefreshButton} onRefresh=${() => reread(true)} />
       </div>
@@ -232,49 +232,49 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
             <input aria-label="새 프리셋 설명" placeholder="설명 (선택)" value=${description} disabled=${busy}
               onInput=${(e: Event) => { setDescription((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
               style=${{ ...fieldStyle, minWidth: 0, flex: '2 1 12rem' }} />
-            <button type="submit" class="btn-primary" data-testid="preset-save" disabled=${busy || !nameOk}>지금 상태 저장</button>
+            <button type="submit" className="btn-primary" data-testid="preset-save" disabled=${busy || !nameOk}>지금 상태 저장</button>
           </div>
           ${trimmed !== '' && !nameOk && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>이름에는 영문, 숫자, 점, 밑줄, 하이픈만 쓸 수 있어요.</div>`}
           ${taken !== null && html`
-            <div class="ap-inline-panel ap-inline-panel--err" role="alert" data-testid="preset-taken">
-              <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span class="mono">${taken.name}</span> 프리셋이 이미 있어요. 지금 상태로 덮어쓸까요?</span>
+            <div className="ap-inline-panel ap-inline-panel--err" role="alert" data-testid="preset-taken">
+              <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span className="mono">${taken.name}</span> 프리셋이 이미 있어요. 지금 상태로 덮어쓸까요?</span>
               <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                <button type="button" class="btn-primary ap-danger-solid" data-testid="preset-replace" disabled=${busy} onClick=${() => void save(taken, true)}>덮어쓰기</button>
-                <button type="button" class="btn-ghost" disabled=${busy} onClick=${() => dismissTaken(epoch)}>취소</button>
+                <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-replace" disabled=${busy} onClick=${() => void save(taken, true)}>덮어쓰기</button>
+                <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => dismissTaken(epoch)}>취소</button>
               </div>
             </div>
           `}
         </form>
       `}
-      ${obs.kind === 'failed' && html`<div role="alert" class="ap-error">프리셋 목록을 읽지 못했어요: ${obs.error.message}</div>`}
+      ${obs.kind === 'failed' && html`<div role="alert" className="ap-error">프리셋 목록을 읽지 못했어요: ${obs.error.message}</div>`}
       ${listing !== null && listing.unreadable.length > 0 && html`
-        <div role="alert" class="ap-error" data-testid="presets-unreadable">
+        <div role="alert" className="ap-error" data-testid="presets-unreadable">
           <div>읽지 못한 프리셋 ${listing.unreadable.length}개</div>
           ${listing.unreadable.map(u => html`
             <div key=${u.name} style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span class="mono" style=${{ fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>${u.name}: ${u.reason}</span>
+              <span className="mono" style=${{ fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>${u.name}: ${u.reason}</span>
               ${canEdit && isValidPresetName(u.name) && (unreadableDelete === u.name
                 ? html`
-                  <button type="button" class="btn-primary btn-compact ap-danger-solid" data-testid="preset-unreadable-delete-go" disabled=${busy} onClick=${() => void remove(u.name)}>정말 삭제</button>
-                  <button type="button" class="btn-ghost btn-compact" disabled=${busy} onClick=${() => setUnreadableDelete(null)}>취소</button>
+                  <button type="button" className="btn-primary btn-compact ap-danger-solid" data-testid="preset-unreadable-delete-go" disabled=${busy} onClick=${() => void remove(u.name)}>정말 삭제</button>
+                  <button type="button" className="btn-ghost btn-compact" disabled=${busy} onClick=${() => setUnreadableDelete(null)}>취소</button>
                 `
-                : html`<button type="button" class="btn-ghost btn-compact" data-testid="preset-unreadable-delete" disabled=${busy} onClick=${() => setUnreadableDelete(u.name)}>삭제</button>`)}
+                : html`<button type="button" className="btn-ghost btn-compact" data-testid="preset-unreadable-delete" disabled=${busy} onClick=${() => setUnreadableDelete(u.name)}>삭제</button>`)}
             </div>
           `)}
         </div>
       `}
       <div role="list" aria-label="프리셋 목록" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', overflowY: 'auto', minHeight: 0 }}>
         ${listing === null
-          ? html`<div class="dtable-absent">${obs.kind === 'loading' ? '프리셋 불러오는 중…' : '프리셋 목록이 없어요.'}</div>`
+          ? html`<div className="dtable-absent">${obs.kind === 'loading' ? '프리셋 불러오는 중…' : '프리셋 목록이 없어요.'}</div>`
           : listing.presets.length === 0
-            ? html`<div class="dtable-absent">저장한 프리셋이 없어요.</div>`
+            ? html`<div className="dtable-absent">저장한 프리셋이 없어요.</div>`
             : listing.presets.map(p => html`
               <div key=${p.name} role="listitem">
-                <button type="button" class="btn-ghost" aria-current=${p.name === selected ? 'true' : undefined}
+                <button type="button" className="btn-ghost" aria-current=${p.name === selected ? 'true' : undefined}
                   onClick=${() => (p.name === selected ? void loadPresetShow(p.name, 'manual') : setSelected(p.name))}
                   style=${{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 'var(--sp-0)', width: '100%', textAlign: 'left', background: p.name === selected ? 'var(--bg-4)' : undefined }}>
                   <span style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span class="mono" style=${{ fontSize: 'var(--fs-12)', overflowWrap: 'anywhere' }}>${p.name}</span>
+                    <span className="mono" style=${{ fontSize: 'var(--fs-12)', overflowWrap: 'anywhere' }}>${p.name}</span>
                     ${p.name === AUTOSAVE_PRESET && html`<${Chip} tone="info" title="복원은 그 직전 상태를 이 이름으로 저장해요">복원할 때마다 덮어씀</${Chip}>`}
                   </span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${p.description}</span>
@@ -302,7 +302,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
       detail=${detail}
       hasSelection=${selected !== null}
       selectionKey=${selected}
-      emptyDetail=${html`<div class="wka-card dtable-absent">목록에서 프리셋을 고르면 그 프리셋이 바꿀 것을 모두 보여 줘요.</div>`}
+      emptyDetail=${html`<div className="wka-card dtable-absent">목록에서 프리셋을 고르면 그 프리셋이 바꿀 것을 모두 보여 줘요.</div>`}
     />
   `
 }

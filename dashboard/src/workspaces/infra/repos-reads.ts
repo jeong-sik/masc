@@ -7,7 +7,7 @@
  * - GET /api/v1/ide/repository-activity         Keeper file writes (OkData envelope)
  */
 
-import { useEffect } from 'preact/hooks'
+import { useEffect } from 'react'
 import {
   apiGet,
   apiRequest,

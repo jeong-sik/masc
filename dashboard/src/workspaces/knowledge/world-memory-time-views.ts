@@ -1,7 +1,6 @@
 import './world-memory-time-views.css'
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { TimeWindow } from '../../core/time-window'
 import { currentUiLang, type UiLang } from '../../lib/copy'
 import type { ChronicleActionFocus } from './world-memory-chronology-focus'
@@ -106,7 +105,7 @@ function relativeTime(timestamp: number, { start, end }: DateDomain): number {
 function ChangeKindLegend({ dated }: { readonly dated: readonly DatedChange[] }) {
   const shownKinds = useMemo(() => new Set(dated.map((event) => event.kind)), [dated])
   return html`
-    <ul class="wt-kind-legend" aria-label="변경 유형 범례" role="list">
+    <ul className="wt-kind-legend" aria-label="변경 유형 범례" role="list">
       ${CHANGE_KINDS.filter((kind) => shownKinds.has(kind)).map((kind) => html`
         <li key=${kind} data-kind=${kind}>${CHANGE_LABELS[kind]}</li>
       `)}
@@ -122,7 +121,7 @@ function PageControls({ page, total, label, onPage }: {
 }) {
   const { number } = timeViewFormatsByLanguage[currentUiLang()]
   return total > 1 && html`
-    <nav class="wt-pagination" aria-label=${label}>
+    <nav className="wt-pagination" aria-label=${label}>
       <button type="button" disabled=${page === 0} onClick=${() => onPage(page - 1)}>이전</button>
       <span>${number.format(page + 1)} / ${number.format(total)}</span>
       <button type="button" disabled=${page + 1 === total} onClick=${() => onPage(page + 1)}>다음</button>
@@ -145,18 +144,18 @@ function ChangeList({ title, events, props }: {
   const index = draft.anchor === anchor && draft.revealRequest === revealRequest ? draft.index : anchoredPage
   const page = Math.min(index, Math.max(0, total - 1))
   return html`
-    <section class="wt-evidence" aria-label=${title}>
+    <section className="wt-evidence" aria-label=${title}>
       <h6>${title} <span>${formats.number.format(events.length)}건</span></h6>
-      ${events.length === 0 ? html`<p class="wt-hint">이 구간에서 확인할 수 있는 변경 기록이 없습니다.</p>` : html`
-        <ul class="wt-changes" role="list">
+      ${events.length === 0 ? html`<p className="wt-hint">이 구간에서 확인할 수 있는 변경 기록이 없습니다.</p>` : html`
+        <ul className="wt-changes" role="list">
           ${events.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((event) => {
             const date = event.timestampSec === null ? null : new Date(event.timestampSec * 1000)
             return html`
               <li key=${event.key}>
                 <button type="button" data-kind=${event.kind} aria-pressed=${changeSelected(event, props)}
                   ...${props.focusAction?.(event)} onClick=${() => props.onSelectEvent(event)}>
-                  <span class="wt-kind">${CHANGE_LABELS[event.kind]}</span> <strong>${changeTitle(event)}</strong>
-                  <span class="wt-change-meta">
+                  <span className="wt-kind">${CHANGE_LABELS[event.kind]}</span> <strong>${changeTitle(event)}</strong>
+                  <span className="wt-change-meta">
                     ${date ? html`<time dateTime=${date.toISOString()}>${formats.exactTime.format(date)}</time>` : '시각 미상'}
                     <span>${keeperLabel(event.authorKeeper)}</span>
                   </span>
@@ -247,7 +246,7 @@ function TimeTicks({ domain }: { readonly domain: DateDomain }) {
   const formats = timeViewFormatsByLanguage[currentUiLang()]
   const ticks = domain.start === domain.end ? [0.5] : [0, 0.25, 0.5, 0.75, 1]
   return html`
-    <div class="wt-lane-ticks">
+    <div className="wt-lane-ticks">
       ${ticks.map((fraction) => {
         const date = new Date((domain.start + fraction * (domain.end - domain.start)) * 1000)
         return html`<time key=${fraction} style=${{ '--position': `${fraction * 100}%` }}
@@ -330,32 +329,32 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
   const exactChanges = currentBucket?.changes ?? keeper?.lane.changes ?? EMPTY_CHANGES
 
   return html`
-    <figure class="wt-figure" aria-label="Keeper별 시간 레인">
-      <figcaption class="wt-title">
+    <figure className="wt-figure" aria-label="Keeper별 시간 레인">
+      <figcaption className="wt-title">
         <div>
           <h5>Keeper별 시간 레인</h5>
           <p>각 행은 변경을 기록한 Keeper입니다. 인접 시각의 점은 묶어서 표시합니다.</p>
-          <p class="wt-scroll-hint">옆으로 밀어 날짜를 더 볼 수 있습니다.</p>
+          <p className="wt-scroll-hint">옆으로 밀어 날짜를 더 볼 수 있습니다.</p>
         </div>
-        <span class="wt-stamp">${LOCAL_TIME_ZONE}</span>
+        <span className="wt-stamp">${LOCAL_TIME_ZONE}</span>
       </figcaption>
       ${domain && html`
-        <div class="wt-lane-scroll" ref=${laneScroll} role="region" aria-label="Keeper와 변경 시각" tabIndex=${0}>
-          <div class="wt-lane-grid">
-            <div class="wt-lane-row">
-              <span class="wt-keeper wt-keeper-axis" aria-hidden="true">Keeper</span>
+        <div className="wt-lane-scroll" ref=${laneScroll} role="region" aria-label="Keeper와 변경 시각" tabIndex=${0}>
+          <div className="wt-lane-grid">
+            <div className="wt-lane-row">
+              <span className="wt-keeper wt-keeper-axis" aria-hidden="true">Keeper</span>
               <${TimeTicks} domain=${domain} />
             </div>
             ${visibleLanes.map(({ lane: { keeper: laneKeeper, changes }, marks }) => html`
-              <div class="wt-lane-row" key=${laneKeeper === null ? 'unknown' : `keeper:${laneKeeper}`}>
-                <div class="wt-keeper" data-active=${laneKeeper === keeper?.lane.keeper}>
+              <div className="wt-lane-row" key=${laneKeeper === null ? 'unknown' : `keeper:${laneKeeper}`}>
+                <div className="wt-keeper" data-active=${laneKeeper === keeper?.lane.keeper}>
                   <strong>${keeperLabel(laneKeeper)}</strong><span>${formats.number.format(changes.length)}건</span>
                 </div>
-                <div class="wt-lane-track">
+                <div className="wt-lane-track">
                   ${marks.map(({ mark, count, label }) => {
                     const { first, position } = mark
                     return html`
-                      <button class="wt-mark" type="button" key=${first.key} data-kind=${count === null ? first.kind : undefined}
+                      <button className="wt-mark" type="button" key=${first.key} data-kind=${count === null ? first.kind : undefined}
                         style=${{ '--position': `${position * 100}%` }} aria-label=${label} title=${label}
                         aria-pressed=${mark === currentBucket}
                         onFocus=${(event: FocusEvent) => {
@@ -382,7 +381,7 @@ export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
           title=${`${keeperLabel(keeper.lane.keeper)} 변경 기록`} events=${exactChanges} props=${props} />`}
       `}
       ${undated.length > 0 && html`<${ChangeList} title="시각 미상" events=${undated} props=${props} />`}
-      ${dated.length === 0 && undated.length === 0 && html`<p class="wt-hint">이 보기에서 확인할 수 있는 변경 기록이 없습니다.</p>`}
+      ${dated.length === 0 && undated.length === 0 && html`<p className="wt-hint">이 보기에서 확인할 수 있는 변경 기록이 없습니다.</p>`}
     </figure>
   `
 }
@@ -410,7 +409,7 @@ export interface WorldMemoryTimeSlicePosition {
 }
 
 interface TimeSlicesProps extends TimeViewProps {
-  readonly selectedDetail?: ComponentChildren
+  readonly selectedDetail?: ReactNode
   readonly position?: { readonly current: WorldMemoryTimeSlicePosition }
 }
 
@@ -540,50 +539,50 @@ function TimeSlicePlot({ slices, active, focus, daily, initialAngle, onAngleChan
     onAngleChange?.(next)
   }
   return html`
-    <svg class="wt-slices-stage" aria-hidden="true" viewBox=${`0 0 ${width} ${height}`}>
+    <svg className="wt-slices-stage" aria-hidden="true" viewBox=${`0 0 ${width} ${height}`}>
       <defs>
         <radialGradient id=${glowId}>
-          <stop offset="0%" class="wt-slice-glow-core" />
-          <stop offset="100%" class="wt-slice-glow-edge" />
+          <stop offset="0%" className="wt-slice-glow-core" />
+          <stop offset="100%" className="wt-slice-glow-edge" />
         </radialGradient>
       </defs>
       ${levels.map(({ transform }, index) => html`
-        <g key=${index} class="wt-slice-layer" data-active=${active === index} data-slice-index=${index} transform=${transform}>
-          <rect class="wt-slice-plane" x=${-SLICE_HALF_WIDTH} y=${-SLICE_HALF_DEPTH}
+        <g key=${index} className="wt-slice-layer" data-active=${active === index} data-slice-index=${index} transform=${transform}>
+          <rect className="wt-slice-plane" x=${-SLICE_HALF_WIDTH} y=${-SLICE_HALF_DEPTH}
             width=${SLICE_HALF_WIDTH * 2} height=${SLICE_HALF_DEPTH * 2} onClick=${() => onSlice(index)} />
           ${active === index && SLICE_TICK_FRACTIONS.map((fraction) => {
             const x = sliceTimePosition(fraction)
-            return html`<line key=${fraction} class="wt-slice-guide" x1=${x} y1=${-SLICE_HALF_DEPTH}
+            return html`<line key=${fraction} className="wt-slice-guide" x1=${x} y1=${-SLICE_HALF_DEPTH}
               x2=${x} y2=${SLICE_HALF_DEPTH} />`
           })}
           ${marks[index]?.map(({ kind, density, path }) => html`
-            <path key=${`${kind}-${density}`} class="wt-slice-marks" data-kind=${kind} data-density=${density} d=${path} />
+            <path key=${`${kind}-${density}`} className="wt-slice-marks" data-kind=${kind} data-density=${density} d=${path} />
           `)}
         </g>
       `)}
-      <line class="wt-slice-rail" x1=${railX} y1=${levels[0]?.y} x2=${railX} y2=${levels.at(-1)?.y} />
+      <line className="wt-slice-rail" x1=${railX} y1=${levels[0]?.y} x2=${railX} y2=${levels.at(-1)?.y} />
       ${levels.map(({ y }, index) => html`
-        <g class="wt-slice-level" key=${index} data-active=${active === index}>
+        <g className="wt-slice-level" key=${index} data-active=${active === index}>
           <line x1=${railX - 6} x2=${railX + 5} y1=${y} y2=${y} />
-          <text x=${railX + 14} y=${y + 4} class="wt-slice-order">
+          <text x=${railX + 14} y=${y + 4} className="wt-slice-order">
             ${railLabels[index]}
           </text>
         </g>
       `)}
       ${pin && html`
-        <g class="wt-slice-pin" data-slice-index=${pin.index} transform=${`translate(${pin.x} ${pin.y})`}>
+        <g className="wt-slice-pin" data-slice-index=${pin.index} transform=${`translate(${pin.x} ${pin.y})`}>
           <circle r="24" fill=${`url(#${glowId})`} />
-          <circle r="8" class="wt-slice-pin-ring" />
-          <circle r="3.2" class="wt-slice-pin-core" />
-          <circle r="13" class="wt-slice-pin-target" onClick=${() => onSlice(pin.index)} />
+          <circle r="8" className="wt-slice-pin-ring" />
+          <circle r="3.2" className="wt-slice-pin-core" />
+          <circle r="13" className="wt-slice-pin-target" onClick=${() => onSlice(pin.index)} />
         </g>
       `}
     </svg>
-    <div class="wt-slice-controls">
+    <div className="wt-slice-controls">
       <label>좌우 회전 <input type="range" min="-60" max="60" value=${angle}
         onInput=${(event: Event) => changeAngle((event.currentTarget as HTMLInputElement).valueAsNumber)} /></label>
       <button type="button" onClick=${() => changeAngle(DEFAULT_ANGLE)}>기본 각도</button>
-      <span class="wt-stamp">${LOCAL_TIME_ZONE}</span>
+      <span className="wt-stamp">${LOCAL_TIME_ZONE}</span>
     </div>
   `
 }
@@ -627,28 +626,28 @@ export function WorldMemoryTimeSlices(props: TimeSlicesProps) {
     if (props.position) props.position.current.period = period
   }
   return html`
-    <figure class="wt-figure" aria-label="3D 시간 단면">
-      <figcaption class="wt-title">
+    <figure className="wt-figure" aria-label="3D 시간 단면">
+      <figcaption className="wt-title">
         <div>
           <h5>3D 시간 단면</h5>
           <p>위로 갈수록 최근입니다. 각 단면의 가로축은 시각, 깊이는 변경 유형입니다.</p>
         </div>
       </figcaption>
-      <div class="wt-slice-layout">
+      <div className="wt-slice-layout">
         ${slices.length > 0 && html`
-          <div class="wt-slice-plot">
+          <div className="wt-slice-plot">
             <${TimeSlicePlot} slices=${slices} active=${active} focus=${focus} daily=${props.window === '24h'}
               initialAngle=${props.position?.current.angle} onAngleChange=${(angle: number) => {
                 if (props.position) props.position.current.angle = angle
               }} onSlice=${choose} />
             <${ChangeKindLegend} dated=${dated} />
-            <p class="wt-density-key">같은 유형의 기록이 가까운 시각에 많을수록 표식이 진해집니다.</p>
+            <p className="wt-density-key">같은 유형의 기록이 가까운 시각에 많을수록 표식이 진해집니다.</p>
           </div>
         `}
-        <div class="wt-slice-reading">
+        <div className="wt-slice-reading">
           ${props.selectedDetail}
           ${slices.length > 0 && html`
-            <div class="wt-slice-periods" role="group" aria-label="단면 시간 구간">
+            <div className="wt-slice-periods" role="group" aria-label="단면 시간 구간">
               ${slices.map((slice, index) => html`
                 <button type="button" key=${index} aria-pressed=${index === active} onClick=${() => choose(index)}>
                   <span>${sliceLabel(slice, formats.axisTime)}</span><small>${formats.number.format(slice.changes.length)}건</small>
@@ -662,7 +661,7 @@ export function WorldMemoryTimeSlices(props: TimeSlicesProps) {
         ${picked && html`<${ChangeList} key=${picked.start} title="선택한 단면의 변경" events=${picked.changes} props=${props} />`}
       `}
       ${undated.length > 0 && html`<${ChangeList} title="시각 미상" events=${undated} props=${props} />`}
-      ${dated.length === 0 && undated.length === 0 && html`<p class="wt-hint">이 보기에서 확인할 수 있는 변경 기록이 없습니다.</p>`}
+      ${dated.length === 0 && undated.length === 0 && html`<p className="wt-hint">이 보기에서 확인할 수 있는 변경 기록이 없습니다.</p>`}
     </figure>
   `
 }

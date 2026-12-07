@@ -1,9 +1,8 @@
 // Keeper attribution primitive — two-channel identity (OKLCH slot + collision-free sigil)
 // with soft-tinted chip surface (16% bg / 35% border) and optional 28–36px portrait.png thumbnail.
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useState } from 'preact/hooks'
+import { html } from '../lib/html'
+import { type ReactElement, useState } from 'react'
 import { useAuthenticatedPortrait } from '../lib/portrait-cache'
 
 // FNV-1a 32-bit hash mapped onto 1..12 (1-indexed OKLCH keeper slot).
@@ -66,7 +65,7 @@ export function KeeperBadge({
   title,
   beat = false,
   portrait = false,
-}: KeeperBadgeProps): VNode {
+}: KeeperBadgeProps): ReactElement {
   const slot = kSlot(id)
   const sigil = kSigil(id)
   const display = name ?? id
@@ -84,7 +83,7 @@ export function KeeperBadge({
   const avatarEl = showPortrait
     ? html`
         <img
-          class=${`kb-portrait kb-portrait--${size}${beat ? ' kb-beat' : ''}`}
+          className=${`kb-portrait kb-portrait--${size}${beat ? ' kb-beat' : ''}`}
           src=${authenticatedPortraitSrc}
           data-portrait-url=${portraitSrc ?? undefined}
           alt=${variant === 'full' ? '' : display}
@@ -96,7 +95,7 @@ export function KeeperBadge({
       `
     : html`
         <span
-          class=${`kb-sigil kb-sigil--${size}${beat ? ' kb-beat' : ''}`}
+          className=${`kb-sigil kb-sigil--${size}${beat ? ' kb-beat' : ''}`}
           aria-hidden=${variant === 'full' ? 'true' : 'false'}
         >${sigil}</span>
       `
@@ -104,7 +103,7 @@ export function KeeperBadge({
   if (variant === 'sigil') {
     return html`
       <span
-        class=${`kb-root kb-slot-${slot}`}
+        className=${`kb-root kb-slot-${slot}`}
         data-keeper-slot=${slot}
         title=${title || display}
         aria-label=${display}
@@ -114,7 +113,7 @@ export function KeeperBadge({
 
   if (variant === 'name') {
     return html`
-      <span class=${`kb-name kb-slot-${slot}`} data-keeper-slot=${slot} title=${title}>
+      <span className=${`kb-name kb-slot-${slot}`} data-keeper-slot=${slot} title=${title}>
         ${display}
       </span>
     `
@@ -122,12 +121,12 @@ export function KeeperBadge({
 
   return html`
     <span
-      class=${`kb-chip kb-chip--${size} kb-slot-${slot}`}
+      className=${`kb-chip kb-chip--${size} kb-slot-${slot}`}
       data-keeper-slot=${slot}
       title=${title}
     >
       ${avatarEl}
-      <span class="kb-label">${display}</span>
+      <span className="kb-label">${display}</span>
     </span>
   `
 }

@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   AttachmentComposer,
   hasFailedAttachments,
@@ -53,13 +53,13 @@ function MaterialPreview({ artifact, onNavigate }: {
   }, [artifact.id, artifact.format, artifact.revision, attempt, epoch])
 
   return html`
-    <div class="work-material-preview">
+    <div className="work-material-preview">
       ${artifact.format === 'markdown' && (read.kind === 'ready'
         ? html`<${MarkdownContent} text=${read.content} document onNavigate=${onNavigate} />`
         : read.kind === 'loading'
-          ? html`<p role="status" class="wk-muted-sm">자료 불러오는 중…</p>`
-          : html`<div class="wk-notice wk-notice--warn">자료를 불러오지 못했습니다.
-              <button type="button" class="btn-ghost" onClick=${() => setAttempt(attempt + 1)}>다시 읽기</button>
+          ? html`<p role="status" className="wk-muted-sm">자료 불러오는 중…</p>`
+          : html`<div className="wk-notice wk-notice--warn">자료를 불러오지 못했습니다.
+              <button type="button" className="btn-ghost" onClick=${() => setAttempt(attempt + 1)}>다시 읽기</button>
             </div>`)}
       <a href=${`#${route}`} onClick=${(event: MouseEvent) => {
         if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -201,43 +201,43 @@ export function WorkMaterials({ target, onNavigate }: {
   }
 
   return html`
-    <section class="wk-section work-materials" aria-label="자료">
-      <div class="work-materials-header">
-        <h3 class="wk-section-title">자료</h3>
-        <div class="work-material-actions">
+    <section className="wk-section work-materials" aria-label="자료">
+      <div className="work-materials-header">
+        <h3 className="wk-section-title">자료</h3>
+        <div className="work-material-actions">
           <${RefreshButton} label="자료 새로고침" onRefresh=${() => readPublishedArtifactsList('manual')} />
           ${writable && !composing && html`
-            <button type="button" class="wk-btn" onClick=${() => setComposing(true)}>자료 추가</button>
+            <button type="button" className="wk-btn" onClick=${() => setComposing(true)}>자료 추가</button>
           `}
         </div>
       </div>
       ${composing && writable && html`
-        <form class="work-material-form" onSubmit=${save}>
-          <label for=${titleId}>제목</label>
+        <form className="work-material-form" onSubmit=${save}>
+          <label htmlFor=${titleId}>제목</label>
           <input id=${titleId} value=${title} onInput=${(e: Event) => setTitle((e.target as HTMLInputElement).value)} disabled=${publication !== 'idle'} />
-          <label for=${bodyId}>내용</label>
+          <label htmlFor=${bodyId}>내용</label>
           <textarea id=${bodyId} value=${body} rows="3" placeholder="설명이나 링크를 넣을 수 있어요"
             onInput=${(e: Event) => setBody((e.target as HTMLTextAreaElement).value)} disabled=${publication !== 'idle'} />
           <${AttachmentComposer} items=${attachments} onChange=${setAttachments} disabled=${publication !== 'idle'}
             triggerLabel="이미지·파일 첨부" onError=${setProblem} />
-          ${problem && html`<div class="wk-notice wk-notice--warn" role="alert">${problem}</div>`}
-          <div class="work-material-actions">
-            <button type="button" class="wk-btn" disabled=${publishing} onClick=${closeComposer}>${publication === 'unconfirmed' ? '자료 목록 보기' : '취소'}</button>
+          ${problem && html`<div className="wk-notice wk-notice--warn" role="alert">${problem}</div>`}
+          <div className="work-material-actions">
+            <button type="button" className="wk-btn" disabled=${publishing} onClick=${closeComposer}>${publication === 'unconfirmed' ? '자료 목록 보기' : '취소'}</button>
             ${publication !== 'unconfirmed' && html`
-              <button type="submit" class="btn-primary" disabled=${!canPublish}>${publishing ? '등록 중…' : '자료 등록'}</button>
+              <button type="submit" className="btn-primary" disabled=${!canPublish}>${publishing ? '등록 중…' : '자료 등록'}</button>
             `}
           </div>
         </form>
       `}
       ${observation.kind === 'failed' && html`
-        <p role="status" class="wk-notice wk-notice--warn">자료 목록을 불러오지 못했습니다.</p>
+        <p role="status" className="wk-notice wk-notice--warn">자료 목록을 불러오지 못했습니다.</p>
       `}
-      ${observation.kind === 'loading' && html`<p role="status" class="wk-muted-sm">자료 불러오는 중…</p>`}
-      ${observation.kind === 'value' && linked.length === 0 && !composing && html`<p class="wk-muted-sm">연결된 자료가 없습니다.</p>`}
+      ${observation.kind === 'loading' && html`<p role="status" className="wk-muted-sm">자료 불러오는 중…</p>`}
+      ${observation.kind === 'value' && linked.length === 0 && !composing && html`<p className="wk-muted-sm">연결된 자료가 없습니다.</p>`}
       ${linked.length > 0 && html`
-        <div class="work-material-tabs" aria-label="연결된 자료">
+        <div className="work-material-tabs" aria-label="연결된 자료">
           ${linked.map((artifact) => html`
-            <button key=${artifact.id} type="button" class="wk-btn" aria-pressed=${artifact.id === opened?.id}
+            <button key=${artifact.id} type="button" className="wk-btn" aria-pressed=${artifact.id === opened?.id}
               onClick=${() => setActive(artifact.id)}>${artifact.title}</button>
           `)}
         </div>

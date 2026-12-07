@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useId, useRef, useState } from 'react'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiGet, type ApiError } from '../../core/transport'
@@ -133,20 +133,20 @@ function RequestRecords({ requests, sender, receiver }: {
   const { day } = requestDateFormatsByLanguage[currentUiLang()]
   let currentDay = ''
   return html`
-    <ol class="wk-direct-list" aria-label="직접 요청 기록">
+    <ol className="wk-direct-list" aria-label="직접 요청 기록">
       ${requests.map((request) => {
         const dateLabel = day.format(request.createdAt)
         const startsDay = currentDay !== dateLabel
         currentDay = dateLabel
         return html`
-          <li key=${request.operationId} class="wk-direct-record" data-request-id=${request.operationId}>
+          <li key=${request.operationId} className="wk-direct-record" data-request-id=${request.operationId}>
             ${startsDay && html`<h4>${dateLabel}</h4>`}
-            <details name=${groupId} class="wk-direct-request">
-              <summary class="wk-direct-entry">
-                <span class="wk-direct-time"><${Timestamp} date=${request.createdAt} /></span>
-                <strong class="wk-direct-state" data-state=${request.state}>${STATUS_LABELS[request.state]}</strong>
+            <details name=${groupId} className="wk-direct-request">
+              <summary className="wk-direct-entry">
+                <span className="wk-direct-time"><${Timestamp} date=${request.createdAt} /></span>
+                <strong className="wk-direct-state" data-state=${request.state}>${STATUS_LABELS[request.state]}</strong>
               </summary>
-              <dl class="wk-direct-detail">
+              <dl className="wk-direct-detail">
                 <dt>보낸 Keeper</dt><dd>${sender}</dd>
                 <dt>받은 Keeper</dt><dd>${receiver}</dd>
                 <dt>접수 시각</dt><dd><${Timestamp} absolute date=${request.createdAt} /></dd>
@@ -215,13 +215,13 @@ function DirectRequestPeerPicker({ pair, onChange, refreshVersion }: {
   }, [attempt, refreshVersion])
 
   if (result === null) return html`<div ref=${resultRegion} tabIndex="-1">
-    <p class="wk-direct-message" role="status">조회할 수 있는 Keeper 목록을 불러오는 중…</p>
+    <p className="wk-direct-message" role="status">조회할 수 있는 Keeper 목록을 불러오는 중…</p>
   </div>`
 
   if (result.kind === 'failed') return html`<div ref=${resultRegion} tabIndex="-1">
-    <p class="wk-direct-message" role="status">${result.error.kind === 'forbidden'
+    <p className="wk-direct-message" role="status">${result.error.kind === 'forbidden'
       ? unavailableMessage('unavailable') : '직접 요청에 사용할 Keeper 목록을 불러오지 못했습니다.'}</p>
-    ${result.error.retryable && html`<button type="button" class="mg-zoom-btn wk-direct-retry"
+    ${result.error.retryable && html`<button type="button" className="mg-zoom-btn wk-direct-retry"
       onClick=${() => {
         resultRegion.current?.focus({ preventScroll: true })
         setResult(null)
@@ -229,7 +229,7 @@ function DirectRequestPeerPicker({ pair, onChange, refreshVersion }: {
       }}>Keeper 목록 다시 불러오기</button>`}
   </div>`
 
-  if (result.keepers.length < 2) return html`<p class="wk-direct-message" role="status">
+  if (result.keepers.length < 2) return html`<p className="wk-direct-message" role="status">
     직접 요청을 비교하려면 조회 권한이 있는 Keeper가 두 명 이상 필요합니다.
   </p>`
 
@@ -237,7 +237,7 @@ function DirectRequestPeerPicker({ pair, onChange, refreshVersion }: {
   const first = allowed.has(pair[0]) ? pair[0] : ''
   const second = allowed.has(pair[1]) ? pair[1] : ''
   return html`
-    <div class="wk-comparison-pair wk-direct-pair">
+    <div className="wk-comparison-pair wk-direct-pair">
       ${([first, second] as const).map((value, index) => html`
         <label key=${index}>
           <span>${index === 0 ? '첫 번째 Keeper' : '두 번째 Keeper'}</span>
@@ -265,9 +265,9 @@ export function WorldMemoryDirectRequestComparison({ access, pair, onChange, ref
   readonly onChange: (pair: DirectRequestPair) => void
   readonly refreshVersion: number
 }) {
-  return html`<section class="wk-direct" aria-label="두 Keeper의 비공개 직접 요청">
+  return html`<section className="wk-direct" aria-label="두 Keeper의 비공개 직접 요청">
     ${access === 'available' ? html`<${DirectRequestPeerPicker} pair=${pair} onChange=${onChange} refreshVersion=${refreshVersion} />` :
-      html`<p class="wk-direct-message" role="status">${unavailableMessage(access)}</p>`}
+      html`<p className="wk-direct-message" role="status">${unavailableMessage(access)}</p>`}
   </section>`
 }
 
@@ -360,33 +360,33 @@ function DirectRequestHistory({ sender, receiver, refreshVersion }: {
 
   const error = current?.kind === 'failed' ? current.error : null
   return html`
-    <div class="wk-direct-history">
-      ${indexing && html`<p class="wk-direct-indexing" role="status">
+    <div className="wk-direct-history">
+      ${indexing && html`<p className="wk-direct-indexing" role="status">
         <strong>직접 요청 기록을 준비하고 있습니다.</strong>
         <span>${page?.requests.length ? '마지막으로 불러온 기록을 표시하고 있습니다.' : '준비되면 자동으로 표시됩니다.'}</span>
       </p>`}
       <div ref=${results} tabIndex="-1" role="group" aria-label="직접 요청 기록 결과" aria-busy=${reading}>
         ${current === null
-          ? html`<p class="wk-direct-message" role="status">직접 요청 기록을 불러오는 중…</p>`
+          ? html`<p className="wk-direct-message" role="status">직접 요청 기록을 불러오는 중…</p>`
           : error
-            ? html`<p class="wk-direct-message" role="status">${messageForError(error)}</p>`
+            ? html`<p className="wk-direct-message" role="status">${messageForError(error)}</p>`
             : page?.requests.length
               ? html`<${RequestRecords} requests=${page.requests} sender=${sender} receiver=${receiver} />`
-              : !indexing && html`<p class="wk-direct-message" role="status">${hasPrevious || next !== null
+              : !indexing && html`<p className="wk-direct-message" role="status">${hasPrevious || next !== null
                 ? '이 페이지에 표시할 요청이 없습니다.'
                 : '이 방향으로 기록된 직접 요청이 없습니다.'}</p>`}
       </div>
       ${(address.hasPaged || next !== null || error?.retryable) && html`
-        <nav class="wk-comparison-pages wk-direct-pages" aria-label="직접 요청 기록 페이지">
+        <nav className="wk-comparison-pages wk-direct-pages" aria-label="직접 요청 기록 페이지">
           ${error?.retryable && html`
-            <button type="button" class="mg-zoom-btn" onClick=${() => {
+            <button type="button" className="mg-zoom-btn" onClick=${() => {
               results.current?.focus({ preventScroll: true })
               setAddress({ ...address })
             }}>다시 불러오기</button>`}
-          <button type="button" class="mg-zoom-btn" aria-disabled=${!hasPrevious}
+          <button type="button" className="mg-zoom-btn" aria-disabled=${!hasPrevious}
             onClick=${() => { if (hasPrevious) setAddress({ cursors: address.cursors.slice(0, -1), hasPaged: true }) }}>더 최근</button>
           <span aria-live="polite">${address.cursors.length}페이지</span>
-          <button type="button" class="mg-zoom-btn" aria-disabled=${next === null}
+          <button type="button" className="mg-zoom-btn" aria-disabled=${next === null}
             onClick=${() => { if (next !== null) setAddress({ cursors: [...address.cursors, next], hasPaged: true }) }}>더 이전</button>
         </nav>`}
     </div>`
@@ -410,14 +410,14 @@ export function WorldMemoryDirectRequests({ pair, access, refreshVersion }: {
   const sender = pair[direction]
   const receiver = pair[direction === 0 ? 1 : 0]
   return html`
-    <div class="wk-direct-content">
+    <div className="wk-direct-content">
       ${access === 'available' ? html`
-        <div class="wk-direct-directions" role="group" aria-label="직접 요청 방향">
+        <div className="wk-direct-directions" role="group" aria-label="직접 요청 방향">
           ${([0, 1] as const).map((index) => {
             const from = pair[index]
             const to = pair[index === 0 ? 1 : 0]
             return html`
-              <button key=${index} type="button" class="wk-direct-direction" aria-pressed=${index === direction}
+              <button key=${index} type="button" className="wk-direct-direction" aria-pressed=${index === direction}
                 aria-label=${`${from}에서 ${to}(으)로 보낸 요청`} onClick=${() => setDirection(index)}>
                 <${DirectionKeeper} name=${from} />
                 <span aria-hidden="true">→</span>
@@ -427,7 +427,7 @@ export function WorldMemoryDirectRequests({ pair, access, refreshVersion }: {
         </div>
         <${DirectRequestHistory} key=${JSON.stringify([epoch, sender, receiver])}
           sender=${sender} receiver=${receiver} refreshVersion=${refreshVersion} />
-      ` : html`<p class="wk-direct-message" role="status">${unavailableMessage(access)}</p>`}
+      ` : html`<p className="wk-direct-message" role="status">${unavailableMessage(access)}</p>`}
     </div>
   `
 }

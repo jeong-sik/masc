@@ -6,9 +6,8 @@
  *   `Account`, `Queue & Context`, `Incidents`, and `Command Palette`.
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useEffect, useRef } from 'preact/hooks'
+import { html } from '../lib/html'
+import { type ReactElement, useEffect, useRef } from 'react'
 import { useFocusScope } from '../../design-system/headless-preact/use-focus-scope'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { focusNavigationControl } from '../lib/keyboard'
@@ -35,7 +34,7 @@ import {
 const MOBILE_PRIMARY_TABS: readonly WorkspaceId[] = ['pulse', 'work', 'keepers', 'runtime']
 const MOBILE_MORE_WORKSPACES: readonly WorkspaceId[] = ['knowledge', 'infra', 'settings', 'account']
 
-export function MobileNav(): VNode {
+export function MobileNav(): ReactElement {
   const route = currentRoute.value
   const session = authSession.value
   const moreOpen = mobileMoreOpen.value
@@ -75,23 +74,23 @@ export function MobileNav(): VNode {
   return html`
     ${moreOpen && html`
       <div
-        class="ap-sheet-backdrop"
+        className="ap-sheet-backdrop"
         aria-hidden="true"
         onClick=${() => { mobileMoreOpen.value = false }}
       />
       <div
         ref=${sheetRef}
-        class="ap-more-sheet"
+        className="ap-more-sheet"
         role="dialog"
         aria-modal="true"
         aria-label="더 보기 메뉴"
         data-testid="mobile-more-sheet"
       >
-        <div class="ap-more-head">
+        <div className="ap-more-head">
           <strong>More</strong>
           <button
             type="button"
-            class="btn-ghost ap-touch-target"
+            className="btn-ghost ap-touch-target"
             aria-label="닫기"
             onClick=${() => { mobileMoreOpen.value = false }}
           >
@@ -99,7 +98,7 @@ export function MobileNav(): VNode {
           </button>
         </div>
 
-        <div class="ap-more-grid">
+        <div className="ap-more-grid">
           ${MOBILE_MORE_WORKSPACES.map((id) => {
             const def = WORKSPACE_NAV_BY_ID[id]
             const locked = isRouteLockedForSession(def.access, session)
@@ -108,7 +107,7 @@ export function MobileNav(): VNode {
               <button
                 key=${id}
                 type="button"
-                class=${`ap-more-item ap-touch-target${active ? ' is-active' : ''}${locked ? ' is-locked' : ''}`}
+                className=${`ap-more-item ap-touch-target${active ? ' is-active' : ''}${locked ? ' is-locked' : ''}`}
                 data-rbac-locked=${locked ? 'true' : undefined}
                 onClick=${() => {
                   mobileMoreOpen.value = false
@@ -123,10 +122,10 @@ export function MobileNav(): VNode {
           })}
         </div>
 
-        <div class="ap-more-tools">
+        <div className="ap-more-tools">
           <button
             type="button"
-            class="ap-more-item ap-touch-target"
+            className="ap-more-item ap-touch-target"
             onClick=${() => {
               mobileMoreOpen.value = false
               toggleQueueContextOverlay()
@@ -137,18 +136,18 @@ export function MobileNav(): VNode {
           </button>
           <button
             type="button"
-            class="ap-more-item ap-touch-target"
+            className="ap-more-item ap-touch-target"
             onClick=${() => {
               mobileMoreOpen.value = false
               toggleIncidentsOverlay()
             }}
           >
             <${ShellIcon} name="bell" size=${16} />
-            <span>Incidents ${unreadInc > 0 ? html`(<span class="tnum">${unreadInc}</span>)` : ''}</span>
+            <span>Incidents ${unreadInc > 0 ? html`(<span className="tnum">${unreadInc}</span>)` : ''}</span>
           </button>
           <button
             type="button"
-            class="ap-more-item ap-touch-target"
+            className="ap-more-item ap-touch-target"
             onClick=${() => {
               mobileMoreOpen.value = false
               openCommandPalette()
@@ -162,7 +161,7 @@ export function MobileNav(): VNode {
     `}
 
     <nav
-      class="ap-mobile-bar"
+      className="ap-mobile-bar"
       aria-label="모바일 탐색"
       aria-keyshortcuts="ArrowLeft ArrowRight Home End"
       data-testid="mobile-nav-bar"
@@ -176,7 +175,7 @@ export function MobileNav(): VNode {
           <a
             key=${id}
             href=${`#${def.defaultPath}`}
-            class=${`ap-mobile-tab ap-touch-target${active ? ' is-active' : ''}`}
+            className=${`ap-mobile-tab ap-touch-target${active ? ' is-active' : ''}`}
             aria-current=${active ? 'page' : undefined}
             aria-label=${badge !== null ? `${def.label} (${workBadgeLabel})` : undefined}
             data-mobile-nav-id=${id}
@@ -190,14 +189,14 @@ export function MobileNav(): VNode {
             <${ShellIcon} name=${id as ShellIconName} size=${18} />
             <span>${def.shortLabel}</span>
             ${badge !== null && html`
-              <span class="ap-mobile-badge tnum" aria-hidden="true" title=${workBadgeLabel}>${badge}</span>
+              <span className="ap-mobile-badge tnum" aria-hidden="true" title=${workBadgeLabel}>${badge}</span>
             `}
           </a>
         `
       })}
       <button
         type="button"
-        class=${`ap-mobile-tab ap-touch-target${moreOpen || inMore ? ' is-active' : ''}`}
+        className=${`ap-mobile-tab ap-touch-target${moreOpen || inMore ? ' is-active' : ''}`}
         aria-expanded=${moreOpen ? 'true' : 'false'}
         aria-label=${unreadInc > 0 ? `더 보기 (읽지 않은 장애 ${unreadInc}건)` : '더 보기'}
         data-testid="mobile-more-trigger"
@@ -205,7 +204,7 @@ export function MobileNav(): VNode {
       >
         <${ShellIcon} name="more" size=${18} />
         <span>More</span>
-        ${unreadInc > 0 && html`<span class="ap-mobile-badge tnum" aria-hidden="true">${unreadInc}</span>`}
+        ${unreadInc > 0 && html`<span className="ap-mobile-badge tnum" aria-hidden="true">${unreadInc}</span>`}
       </button>
     </nav>
   `

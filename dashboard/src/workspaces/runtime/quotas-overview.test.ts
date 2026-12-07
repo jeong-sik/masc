@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { decodeRuntimeMetrics24h, enrichQuotaScopes } from './quota-scope-view'
@@ -58,7 +57,7 @@ describe('QuotasOverview', () => {
   })
 
   afterEach(() => {
-    render(null, host)
+    render(null, { container: host })
     host.remove()
   })
 
@@ -73,7 +72,7 @@ describe('QuotasOverview', () => {
         onInspect=${() => {}}
         onOpenAccount=${() => {}}
       />
-    `, host)
+    `, { container: host })
   })
   const shown = () => [...host.querySelectorAll('[data-testid^="qo-pool-pool"]')].map((row) => row.getAttribute('data-testid'))
 
@@ -198,7 +197,7 @@ describe('QuotasOverview', () => {
           onInspect=${() => {}}
           onOpenAccount=${onOpenAccount}
         />
-      `, host)
+      `, { container: host })
     })
 
     // Collapsed: 1 pool row, canonical email label in tokens table, no raw hex hash or secret home path.
@@ -294,7 +293,7 @@ describe('QuotasOverview', () => {
           onInspect=${() => {}}
           onOpenAccount=${() => {}}
         />
-      `, host)
+      `, { container: host })
     })
 
     expect(host.querySelector('[data-testid="qo-turn-economics"]')?.textContent).toContain('활동 Keeper 조회 실패')

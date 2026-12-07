@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { html } from 'htm/preact'
-import { useState } from 'preact/hooks'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { useState } from 'react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, currentSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'

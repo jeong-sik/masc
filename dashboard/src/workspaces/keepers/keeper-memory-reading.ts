@@ -1,6 +1,5 @@
-import { html } from 'htm/preact'
-import { createContext } from 'preact'
-import { useCallback, useContext, useLayoutEffect, useMemo, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react'
 import { apiGet, type ApiError } from '../../core/transport'
 import { currentUiLang } from '../../lib/copy'
 import type { Result } from '../../lib/result'
@@ -89,17 +88,17 @@ function TurnScene({ keeper, turn, canReadChat }: { keeper: string; turn: Prompt
   const firstUser = utterances.find(line => line.role === 'user')
   const lastReply = utterances.filter(line => line.role !== 'user').at(-1)
   const visible = full ? utterances : utterances.filter(line => line === firstUser || line === lastReply)
-  return html`<section class="km-scene" aria-label=${`${turn.absolute_turn}턴의 대화`}>
+  return html`<section className="km-scene" aria-label=${`${turn.absolute_turn}턴의 대화`}>
     ${canReadChat && html`<${KeeperReadNotice} label="턴 발화" read=${read} />`}
-    ${read.received && !utterances.length && html`<p class="kp-roster-sub">이 턴에 연결된 발화 원문이 없습니다.</p>`}
-    ${visible.map((line, i) => html`<div key=${i} class="km-line">
+    ${read.received && !utterances.length && html`<p className="kp-roster-sub">이 턴에 연결된 발화 원문이 없습니다.</p>`}
+    ${visible.map((line, i) => html`<div key=${i} className="km-line">
       <span>${line.role === 'user' ? '사용자' : line.role === 'request_failure' ? '요청 실패' : keeper}</span>
-      <p class=${full ? '' : 'km-excerpt'}>${line.content}</p>
+      <p className=${full ? '' : 'km-excerpt'}>${line.content}</p>
     </div>`)}
-    <div class="km-actions">
-      ${utterances.length > 0 && html`<button type="button" class="btn-ghost" aria-expanded=${full}
+    <div className="km-actions">
+      ${utterances.length > 0 && html`<button type="button" className="btn-ghost" aria-expanded=${full}
         onClick=${() => setFull(!full)}>${full ? '발화 접기' : `${turn.absolute_turn}턴 발화 원문`}</button>`}
-      <button type="button" class="btn-ghost" aria-expanded=${inputOpen}
+      <button type="button" className="btn-ghost" aria-expanded=${inputOpen}
         onClick=${() => setInputOpen(!inputOpen)}>${inputOpen ? '기억 입력 접기' : '기억 입력 원문'}</button>
     </div>
     ${inputOpen && canReadChat && html`<${CapturedMemoryText} keeper=${keeper} turnRef=${ref} />`}
@@ -107,11 +106,11 @@ function TurnScene({ keeper, turn, canReadChat }: { keeper: string; turn: Prompt
 }
 
 function ChangeEvidence({ event }: { event: KeeperGraphEvent }) {
-  return html`<div class="km-scene">
-    <span class="kp-roster-sub">${labelForActivityKind(event.kind)} · 개정 ${event.revision}
+  return html`<div className="km-scene">
+    <span className="kp-roster-sub">${labelForActivityKind(event.kind)} · 개정 ${event.revision}
       ${event.recordedAt > 0 && ` · ${new Date(event.recordedAt * 1000).toLocaleString(currentUiLang())}`}</span>
-    ${event.before.map(ref => ref.claim && html`<div class="km-line" key=${ref.memoryId}><span>이전</span><p>${ref.claim}</p></div>`)}
-    ${event.after.map(ref => ref.claim && html`<div class="km-line" key=${ref.memoryId}><span>이후</span><p>${ref.claim}</p></div>`)}
+    ${event.before.map(ref => ref.claim && html`<div className="km-line" key=${ref.memoryId}><span>이전</span><p>${ref.claim}</p></div>`)}
+    ${event.after.map(ref => ref.claim && html`<div className="km-line" key=${ref.memoryId}><span>이후</span><p>${ref.claim}</p></div>`)}
     ${event.reason && html`<p>${event.reason}</p>`}
   </div>`
 }
@@ -122,7 +121,7 @@ function FallbackTurnBrowser({ keeper, turns, canReadChat }: {
   const [ref, setRef] = useState<string | null>(null)
   const turn = turns.find(candidate => candidate.turn_ref === ref) ?? turns[0]
   if (!turn) return null
-  return html`<label class="km-turn">캡처 원문
+  return html`<label className="km-turn">캡처 원문
       <select aria-label="기억별 연결 없이 볼 턴" value=${turn.turn_ref}
         onChange=${(e: Event) => setRef((e.currentTarget as HTMLSelectElement).value)}>
         ${turns.map(t => html`<option key=${t.turn_ref} value=${t.turn_ref}>
@@ -168,16 +167,16 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
       if (order !== 'changes' && inlineCount) facts.push(`입력에 포함 ${inlineCount}턴`)
       if (order !== 'changes' && row.searches) facts.push(`검색 결과 ${row.searches}회`)
       if (order === 'changes') facts.push(`저널 변화 ${row.changes.length}회`)
-      return html`<article key=${row.id} class="km-item">
-        <button type="button" class="km-claim" aria-pressed=${open}
+      return html`<article key=${row.id} className="km-item">
+        <button type="button" className="km-claim" aria-pressed=${open}
           onClick=${() => { select(row.id); selectTurn(null) }}>${row.claim ?? '현재 목록에 본문이 없는 기억'}</button>
-        <div class="kp-roster-sub">${facts.join(' · ')}</div>
+        <div className="kp-roster-sub">${facts.join(' · ')}</div>
         ${open && html`
           ${order === 'changes' ? html`<${ChangeEvidence} event=${row.changes[0]} />
             ${row.changes.length > 1 && html`<details><summary>이전 변화 ${row.changes.length - 1}건</summary>
               ${row.changes.slice(1).map(event => html`<${ChangeEvidence} key=${event.identity} event=${event} />`)}
             </details>`}` : recent && html`
-            <label class="km-turn">대화
+            <label className="km-turn">대화
               <select aria-label="기억이 등장한 턴" value=${recent.turn_ref}
                 onChange=${(event: Event) => {
                   const ref = (event.currentTarget as HTMLSelectElement).value
@@ -190,19 +189,19 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
               </select>
             </label>
             <${TurnScene} key=${recent.turn_ref} keeper=${keeper} turn=${recent} canReadChat=${canReadChat} />`}
-          ${activeDerivations !== null && html`<p class="kp-roster-sub">현재 전제가 모두 남은 근거 경로 ${activeDerivations}개</p>`}
-          <div class="km-actions">
+          ${activeDerivations !== null && html`<p className="kp-roster-sub">현재 전제가 모두 남은 근거 경로 ${activeDerivations}개</p>`}
+          <div className="km-actions">
             ${row.fact?.basis.kind === 'observed_board' && html`<a href=${boardMemorySourceHref(row.fact.basis)}>
               ${row.fact.basis.commentId ? 'Board 댓글 열기' : 'Board 게시물 열기'}</a>`}
-            ${row.fact && html`<button type="button" class="btn-ghost" onClick=${() => dive(row.id)}>이 기억의 관계 · Dive</button>`}
+            ${row.fact && html`<button type="button" className="btn-ghost" onClick=${() => dive(row.id)}>이 기억의 관계 · Dive</button>`}
           </div>
         `}
       </article>`
     })}
-    ${rows.length > PAGE_SIZE && html`<nav class="km-actions" aria-label="기억 페이지">
-      <button type="button" class="btn-ghost" disabled=${start === 0} onClick=${() => move(start - PAGE_SIZE)}>이전</button>
+    ${rows.length > PAGE_SIZE && html`<nav className="km-actions" aria-label="기억 페이지">
+      <button type="button" className="btn-ghost" disabled=${start === 0} onClick=${() => move(start - PAGE_SIZE)}>이전</button>
       <span>${start + 1}–${Math.min(start + PAGE_SIZE, rows.length)} / ${rows.length}</span>
-      <button type="button" class="btn-ghost" disabled=${start + PAGE_SIZE >= rows.length} onClick=${() => move(start + PAGE_SIZE)}>다음</button>
+      <button type="button" className="btn-ghost" disabled=${start + PAGE_SIZE >= rows.length} onClick=${() => move(start + PAGE_SIZE)}>다음</button>
     </nav>`}
   </div>`
 }
@@ -233,20 +232,20 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
         || a.memory_id.localeCompare(b.memory_id)).slice(0, PAGE_SIZE)
   }, [visible.length, facts, order, query])
   const views = [['recent', '최근 대화'], ['search', '자주 찾은 기억'], ['changes', '바뀐 기억']] as const
-  return html`<${SceneReads.Provider} value=${scope}><section class="kp-card km-reading" aria-label="기억과 대화">
-    <div class="kp-card-head"><h3>기억과 대화</h3>
-      ${order !== 'changes' && html`<div class="km-actions" role="group" aria-label="기억을 살펴볼 턴 범위">
-        ${[10, 100].map(n => html`<button type="button" class="btn-ghost" aria-pressed=${range === n}
+  return html`<${SceneReads.Provider} value=${scope}><section className="kp-card km-reading" aria-label="기억과 대화">
+    <div className="kp-card-head"><h3>기억과 대화</h3>
+      ${order !== 'changes' && html`<div className="km-actions" role="group" aria-label="기억을 살펴볼 턴 범위">
+        ${[10, 100].map(n => html`<button type="button" className="btn-ghost" aria-pressed=${range === n}
           onClick=${() => setRange(n)}>최근 ${n}턴</button>`)}
       </div>`}
     </div>
-    <div class="km-actions" role="group" aria-label="기억 보기">
-      ${views.map(([id, label]) => html`<button type="button" class="btn-ghost" aria-pressed=${id === order}
+    <div className="km-actions" role="group" aria-label="기억 보기">
+      ${views.map(([id, label]) => html`<button type="button" className="btn-ghost" aria-pressed=${id === order}
         onClick=${() => setOrder(id)}>${label}</button>`)}
     </div>
-    ${order === 'changes' ? html`<p class="kp-roster-sub">${journal?.activity
+    ${order === 'changes' ? html`<p className="kp-roster-sub">${journal?.activity
       ? `최근 저널의 활동 ${journal.activity.events.length}건` : '기억 변화 기록을 확인할 수 없습니다.'}</p>`
-      : html`<p class="kp-roster-sub">${captures ? `${turns.length}개 턴 캡처` : '턴 캡처 범위 미확인'}
+      : html`<p className="kp-roster-sub">${captures ? `${turns.length}개 턴 캡처` : '턴 캡처 범위 미확인'}
         ${unknown > 0 && ` · 기억별 입력 기록이 없는 턴 ${unknown}개`}
         ${captures && captures.skipped_rows > 0 && ` · 읽지 못한 캡처 ${captures.skipped_rows}건`}
         ${facts?.searchHistory === 'partial' && ' · 일부 검색 기록만 포함'}
@@ -259,10 +258,10 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
         ${storedFallback.length > 0 && html`
           <h4>${order === 'search' ? '누적 조회 · 기록 전체' : '마지막으로 관측된 기억'}</h4>
           ${order === 'search' && facts && (facts.events_read_error || facts.events_unreadable_lines > 0)
-            && html`<p class="kp-roster-sub">읽을 수 있었던 조회 기록만 집계했습니다.</p>`}
-          ${storedFallback.map(fact => html`<div class="km-item" key=${fact.memory_id}>
-            <button type="button" class="km-claim" onClick=${() => dive(fact.memory_id)}>${fact.claim}</button>
-            <div class="kp-roster-sub">${order === 'search' ? `누적 조회 ${fact.retrieved_count}회`
+            && html`<p className="kp-roster-sub">읽을 수 있었던 조회 기록만 집계했습니다.</p>`}
+          ${storedFallback.map(fact => html`<div className="km-item" key=${fact.memory_id}>
+            <button type="button" className="km-claim" onClick=${() => dive(fact.memory_id)}>${fact.claim}</button>
+            <div className="kp-roster-sub">${order === 'search' ? `누적 조회 ${fact.retrieved_count}회`
               : `${new Date(fact.last_seen * 1000).toLocaleString(currentUiLang())} · 사실 저장소`}</div>
           </div>`)}`}
         ${order === 'recent' && turns.length > 0 && !query.trim() && html`

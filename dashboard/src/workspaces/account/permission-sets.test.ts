@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h, render } from 'preact'
-import { act, fireEvent, waitFor } from '@testing-library/preact'
+import { h } from '../../lib/html'
+import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
@@ -44,7 +44,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.restoreAllMocks()
   })
@@ -264,7 +264,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
       return jsonResp({ error: `unexpected ${method} ${url}` }, 404)
     }))
 
-    act(() => { render(h(PermissionSetsTab, {}), container) })
+    act(() => { render(h(PermissionSetsTab, {}), { container }) })
 
     await waitFor(() => {
       expect(container.querySelector('[data-permission-set-id="ps-held"]')).not.toBeNull()
@@ -352,7 +352,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
       return jsonResp({ error: `unexpected ${method} ${url}` }, 404)
     }))
 
-    act(() => { render(h(MembersTab, {}), container) })
+    act(() => { render(h(MembersTab, {}), { container }) })
 
     await waitFor(() => {
       expect(container.querySelector('[data-member-id="member-attached"] [data-member-permission-set="ps-ro"]')).not.toBeNull()

@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ErrorBoundary } from './error-boundary'
 
@@ -32,7 +32,7 @@ describe('ErrorBoundary', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.restoreAllMocks()
   })
@@ -41,7 +41,7 @@ describe('ErrorBoundary', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
 
     expect(() => {
-      render(html`<${ErrorBoundary} label="overview"><${Boom} /><//>`, container)
+      render(html`<${ErrorBoundary} label="overview"><${Boom} /><//>`, { container })
     }).not.toThrow()
     await flushUi()
 
@@ -54,7 +54,7 @@ describe('ErrorBoundary', () => {
   it('renders fallback text when the error message is blank', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    render(html`<${ErrorBoundary} label="empty-message"><${BoomEmpty} /><//>`, container)
+    render(html`<${ErrorBoundary} label="empty-message"><${BoomEmpty} /><//>`, { container })
     await flushUi()
 
     const pre = container.querySelector('.error-card pre')
@@ -65,7 +65,7 @@ describe('ErrorBoundary', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
 
     expect(() => {
-      render(html`<${ErrorBoundary} label="string-throw"><${BoomString} /><//>`, container)
+      render(html`<${ErrorBoundary} label="string-throw"><${BoomString} /><//>`, { container })
     }).not.toThrow()
     await flushUi()
 
@@ -76,7 +76,7 @@ describe('ErrorBoundary', () => {
   it('renders children untouched when no error is thrown', async () => {
     render(
       html`<${ErrorBoundary} label="ok"><span data-testid="child">hi</span><//>`,
-      container,
+      { container },
     )
     await flushUi()
     const child = container.querySelector('[data-testid="child"]')
@@ -92,7 +92,7 @@ describe('ErrorBoundary', () => {
       html`<${ErrorBoundary} label="telemetry" onError=${onError}>
         <${Boom} />
       <//>`,
-      container,
+      { container },
     )
     await flushUi()
 
@@ -115,7 +115,7 @@ describe('ErrorBoundary', () => {
       html`<${ErrorBoundary} label="ordered" onError=${onError}>
         <${Boom} />
       <//>`,
-      container,
+      { container },
     )
     await flushUi()
 
@@ -137,7 +137,7 @@ describe('ErrorBoundary', () => {
       html`<${ErrorBoundary} label="custom" fallback=${fallback}>
         <${Boom} />
       <//>`,
-      container,
+      { container },
     )
     await flushUi()
 
@@ -166,7 +166,7 @@ describe('ErrorBoundary', () => {
       html`<${ErrorBoundary} label="reset" fallback=${fallback}>
         <${Child} shouldThrow=${true} />
       <//>`,
-      container,
+      { container },
     )
     await flushUi()
     expect(container.querySelector('[data-testid="fb"]')).not.toBeNull()
@@ -177,7 +177,7 @@ describe('ErrorBoundary', () => {
       html`<${ErrorBoundary} label="reset" fallback=${fallback}>
         <${Child} shouldThrow=${false} />
       <//>`,
-      container,
+      { container },
     )
     await flushUi()
 

@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { randomUuid } from '../../lib/uuid'
 import { memoryPostcardsPath, readMemoryPostcards, writeMemoryPostcard, type PostcardAction } from './keeper-memory-postcards-api'
@@ -13,12 +13,12 @@ sessionEpoch.subscribe(() => unansweredDraws.clear())
 function PostcardImage({ src, label }: { readonly src: string; readonly label: string }) {
   const [failed, setFailed] = useState(false)
   if (failed) return html`
-    <div role="alert" class="kp-lifecycle-bar">
+    <div role="alert" className="kp-lifecycle-bar">
       엽서 그림을 불러오지 못했습니다.
-      <button type="button" class="btn-ghost" onClick=${() => setFailed(false)}>그림 다시 열기</button>
+      <button type="button" className="btn-ghost" onClick=${() => setFailed(false)}>그림 다시 열기</button>
     </div>
   `
-  return html`<img class="kp-postcard-image" src=${src} alt=${label} referrerpolicy="no-referrer"
+  return html`<img className="kp-postcard-image" src=${src} alt=${label} referrerPolicy="no-referrer"
     onError=${() => setFailed(true)} />`
 }
 
@@ -127,21 +127,21 @@ export function KeeperMemoryPostcards({ keeper, fact, onClose, onAccessLost }: {
   }
 
   return html`
-    <section ref=${panel} tabindex="-1" class="kp-card" aria-label="기억 엽서">
-      <div class="kp-card-head">
+    <section ref=${panel} tabIndex="-1" className="kp-card" aria-label="기억 엽서">
+      <div className="kp-card-head">
         <h3>기억 엽서</h3>
-        <button type="button" class="btn-ghost btn-compact" onClick=${onClose}>엽서 닫기</button>
+        <button type="button" className="btn-ghost btn-compact" onClick=${onClose}>엽서 닫기</button>
       </div>
-      <blockquote class="kp-postcard-claim kp-wrap-text">${fact.claim}</blockquote>
+      <blockquote className="kp-postcard-claim kp-wrap-text">${fact.claim}</blockquote>
       <${KeeperReadNotice} label="엽서" read=${read} />
       ${read.received && inventory && html`
         ${shown && html`
-          <figure class="kp-postcard-figure">
+          <figure className="kp-postcard-figure">
             <${PostcardImage} key=${shown} src=${resolveWorkspaceUrl(`${path}/${shown}/image`)}
               label=${`${keeper}의 기억 엽서 · 판본 ${index + 1}`} />
-            <figcaption class="kp-lifecycle-bar">
+            <figcaption className="kp-lifecycle-bar">
               <label>판본
-                <select class="kp-input" disabled=${busy !== null} value=${shown}
+                <select className="kp-input" disabled=${busy !== null} value=${shown}
                   onInput=${(event: Event) => {
                     setPreviewId((event.currentTarget as HTMLSelectElement).value)
                     setError(null)
@@ -153,19 +153,19 @@ export function KeeperMemoryPostcards({ keeper, fact, onClose, onAccessLost }: {
                   `)}
                 </select>
               </label>
-              ${shown !== saved && html`<button type="button" class="btn-primary" disabled=${busy !== null}
+              ${shown !== saved && html`<button type="button" className="btn-primary" disabled=${busy !== null}
                 onClick=${() => void write('select')}>${busy === 'select' ? '보관 중…' : '이 판본 보관'}</button>`}
             </figcaption>
           </figure>
         `}
-        <div class="kp-postcard-draw">
+        <div className="kp-postcard-draw">
           <p>그리기를 누르면 이 기억의 문장이 설정된 이미지 생성 런타임에 전달됩니다.</p>
-          <button type="button" class="btn-ghost" disabled=${busy !== null} onClick=${() => void write('draw')}>
+          <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void write('draw')}>
             ${busy === 'draw' ? '엽서 그리는 중…' : retryId ? '같은 요청 다시 시도' : shown ? '다시 그리기' : '엽서 그리기'}
           </button>
         </div>
       `}
-      ${error && html`<p class="ap-error" role="alert">${error}</p>`}
+      ${error && html`<p className="ap-error" role="alert">${error}</p>`}
     </section>
   `
 }

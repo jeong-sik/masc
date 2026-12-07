@@ -5,9 +5,8 @@
  * not hide the pull requests and a failed GitHub read does not hide the clone.
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useEffect, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useEffect, useState } from 'react'
 import type { Observed } from '../../core'
 import { SECONDS_PER_MINUTE, formatTimestampKo } from '../../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
@@ -29,8 +28,8 @@ const WAIT_SHOW_SECONDS_AFTER = 3
 /** A directory with more files than this opens closed, as one counted line. */
 const DIR_OPEN_MAX = 6
 
-export function Chip(props: { readonly tone?: Tone; readonly children: ComponentChildren }) {
-  return html`<span class="rp-chip" data-tone=${props.tone ?? 'neutral'}>${props.children}</span>`
+export function Chip(props: { readonly tone?: Tone; readonly children: ReactNode }) {
+  return html`<span className="rp-chip" data-tone=${props.tone ?? 'neutral'}>${props.children}</span>`
 }
 
 /** A chip only for a state someone has to act on. A good state is coloured
@@ -38,8 +37,8 @@ export function Chip(props: { readonly tone?: Tone; readonly children: Component
 export function StateWord(props: { readonly fact: Fact }) {
   const { text, tone } = props.fact
   if (tone === 'warn' || tone === 'bad') return html`<${Chip} tone=${tone}>${text}<//>`
-  if (tone === 'ok') return html`<span class="rp-plain rp-toned" data-tone="ok">${text}</span>`
-  return html`<span class="rp-plain">${text}</span>`
+  if (tone === 'ok') return html`<span className="rp-plain rp-toned" data-tone="ok">${text}</span>`
+  return html`<span className="rp-plain">${text}</span>`
 }
 
 /** The wall clock in seconds. The shared tick re-renders only the component
@@ -57,7 +56,7 @@ export function Ago(props: { readonly atSec: number; readonly what?: string }) {
   const age = useNowSec() - props.atSec
   const tail = props.what ? ` ${props.what}` : ''
   const text = age < SECONDS_PER_MINUTE ? `방금${tail}` : `${formatSpan(age)} 전${tail}`
-  return html`<span class="rp-section-note rp-nowrap" title=${formatTimestampKo(props.atSec)}>${text}</span>`
+  return html`<span className="rp-section-note rp-nowrap" title=${formatTimestampKo(props.atSec)}>${text}</span>`
 }
 
 /** Seconds since this element appeared, shown once the wait is noticeable. */
@@ -77,14 +76,14 @@ export function WaitText(props: { readonly what: string }) {
 }
 
 export function WaitLine(props: { readonly what: string }) {
-  return html`<div class="rp-empty" role="status"><${WaitText} what=${`${props.what} 불러오는 중…`} /></div>`
+  return html`<div className="rp-empty" role="status"><${WaitText} what=${`${props.what} 불러오는 중…`} /></div>`
 }
 
 export function FailLine(props: { readonly what: string; readonly message: string; readonly onRetry: () => void }) {
   return html`
-    <div class="rp-notice" data-tone="bad" role="alert">
+    <div className="rp-notice" data-tone="bad" role="alert">
       <span>${props.what} 조회 실패: ${props.message}</span>
-      <button type="button" class="btn-ghost" onClick=${props.onRetry}>다시 시도</button>
+      <button type="button" className="btn-ghost" onClick=${props.onRetry}>다시 시도</button>
     </div>
   `
 }
@@ -93,16 +92,16 @@ export function FailLine(props: { readonly what: string; readonly message: strin
 
 function SummaryCell(props: {
   readonly label: string
-  readonly value: ComponentChildren
+  readonly value: ReactNode
   readonly tone?: Tone
-  readonly sub?: ComponentChildren
+  readonly sub?: ReactNode
 }) {
   return html`
-    <div class="rp-fact">
+    <div className="rp-fact">
       <dt>${props.label}</dt>
       <dd>
-        <span class="rp-fact-v rp-toned" data-tone=${props.tone ?? 'neutral'}>${props.value}</span>
-        <span class="rp-fact-sub">${props.sub}</span>
+        <span className="rp-fact-v rp-toned" data-tone=${props.tone ?? 'neutral'}>${props.value}</span>
+        <span className="rp-fact-sub">${props.sub}</span>
       </dd>
     </div>
   `
@@ -111,7 +110,7 @@ function SummaryCell(props: {
 const GIT_LABELS = ['브랜치', '원격과 차이', '커밋 안 된 변경'] as const
 
 /** Three cells share one git call, so they wait and fail together. */
-function gitCells(git: Observed<RepoGitState>, onRetry: () => void, filesToggle: ComponentChildren) {
+function gitCells(git: Observed<RepoGitState>, onRetry: () => void, filesToggle: ReactNode) {
   if (git.kind === 'value') {
     const counts = countChanges(git.data.changes)
     const head = headFact(git.data.head)
@@ -120,12 +119,12 @@ function gitCells(git: Observed<RepoGitState>, onRetry: () => void, filesToggle:
     const breakdown = workingTreeBreakdown(counts)
     const ref = upstreamRef(git.data.upstream)
     return html`
-      <${SummaryCell} label=${GIT_LABELS[0]} value=${html`<span class="mono">${head.text}</span>`} tone=${head.tone} />
+      <${SummaryCell} label=${GIT_LABELS[0]} value=${html`<span className="mono">${head.text}</span>`} tone=${head.tone} />
       <${SummaryCell}
         label=${GIT_LABELS[1]}
         value=${upstream.text}
         tone=${upstream.tone}
-        sub=${ref && html`<span class="mono">${ref}</span>`}
+        sub=${ref && html`<span className="mono">${ref}</span>`}
       />
       <${SummaryCell}
         label=${GIT_LABELS[2]}
@@ -141,7 +140,7 @@ function gitCells(git: Observed<RepoGitState>, onRetry: () => void, filesToggle:
         label=${GIT_LABELS[0]}
         value="조회 실패"
         tone="bad"
-        sub=${html`<span>${git.error.message}</span><button type="button" class="rp-textbtn" onClick=${onRetry}>다시 시도</button>`}
+        sub=${html`<span>${git.error.message}</span><button type="button" className="rp-textbtn" onClick=${onRetry}>다시 시도</button>`}
       />
       <${SummaryCell} label=${GIT_LABELS[1]} value="–" />
       <${SummaryCell} label=${GIT_LABELS[2]} value="–" />
@@ -182,7 +181,7 @@ function keeperCell(activity: Observed<RepoActivityData> | null, fileCount: numb
         label=${label}
         value="조회 실패"
         tone="bad"
-        sub=${html`<button type="button" class="rp-textbtn" onClick=${onRetry}>다시 시도</button>`}
+        sub=${html`<button type="button" className="rp-textbtn" onClick=${onRetry}>다시 시도</button>`}
       />
     `
   }
@@ -213,7 +212,7 @@ export function SummaryRow(props: {
   const filesToggle = changes.length > 0 && html`
     <button
       type="button"
-      class="rp-textbtn"
+      className="rp-textbtn"
       aria-expanded=${showFiles}
       onClick=${() => setShowFiles((value) => !value)}
     >
@@ -222,7 +221,7 @@ export function SummaryRow(props: {
   `
   return html`
     <dl
-      class="rp-facts"
+      className="rp-facts"
       aria-busy=${props.git.kind === 'loading' || rereading(props.git) || rereading(props.activity)}
       data-rereading=${rereading(props.git) || rereading(props.activity)}
     >
@@ -230,13 +229,13 @@ export function SummaryRow(props: {
       ${keeperCell(props.activity, props.fileCount, props.onRetryActivity)}
     </dl>
     ${showFiles && changes.length > 0 && html`
-      <div class="rp-files" aria-label="커밋 안 된 파일">
+      <div className="rp-files" aria-label="커밋 안 된 파일">
         ${groupChangesByKind(changes).map((group) => html`
-          <section key=${group.kind} class="rp-files-group">
+          <section key=${group.kind} className="rp-files-group">
             <h4>${group.kind} ${formatCount(group.paths.length)}</h4>
             ${groupByDirectory(group.paths).map((folder) => html`
-              <details key=${folder.dir} class="rp-dir" open=${folder.names.length <= DIR_OPEN_MAX}>
-                <summary><span class="mono">${folder.dir}</span> <span class="rp-count">${formatCount(folder.names.length)}</span></summary>
+              <details key=${folder.dir} className="rp-dir" open=${folder.names.length <= DIR_OPEN_MAX}>
+                <summary><span className="mono">${folder.dir}</span> <span className="rp-count">${formatCount(folder.names.length)}</span></summary>
                 <ul>
                   ${folder.names.map((name) => html`<li key=${name}>${name}</li>`)}
                 </ul>

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { html } from 'htm/preact'
-import { render, cleanup, fireEvent, waitFor } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { render, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { resourceCache } from '../../core/resource-cache'
 import { resetAuthStateForTests, authSession } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'

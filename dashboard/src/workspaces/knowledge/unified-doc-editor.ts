@@ -19,8 +19,8 @@
  * 100% OKLCH semantic tokens, 0 raw hex, 0 inline styles, ZERO Yjs / browser Office libs.
  */
 
-import { html } from 'htm/preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DRAFT_EXPORT_FORMATS,
   applyDraftDelta,
@@ -201,26 +201,26 @@ export function SlashCommandMenu({ query, activeIndex, onSelect, onClose }: Slas
 
   return html`
     <div
-      class="kn-slash-menu"
+      className="kn-slash-menu"
       role="listbox"
       aria-label="슬래시 블록 명령 메뉴"
       data-testid="slash-command-menu"
     >
-      <div class="kn-slash-menu-head">
+      <div className="kn-slash-menu-head">
         <span>/ 블록 삽입${query ? `: "${query}"` : ''}</span>
-        <button type="button" class="btn-ghost kn-btn-compact" onClick=${onClose} aria-label="슬래시 메뉴 닫기">
+        <button type="button" className="btn-ghost kn-btn-compact" onClick=${onClose} aria-label="슬래시 메뉴 닫기">
           ESC
         </button>
       </div>
       ${matches.length === 0
-        ? html`<div class="kn-slash-empty">일치하는 블록 명령이 없습니다.</div>`
+        ? html`<div className="kn-slash-empty">일치하는 블록 명령이 없습니다.</div>`
         : matches.map((cmd, idx) => html`
             <button
               key=${cmd.id}
               type="button"
               role="option"
               aria-selected=${idx === activeIndex ? 'true' : 'false'}
-              class=${`kn-slash-item${idx === activeIndex ? ' kn-slash-item--active' : ''}`}
+              className=${`kn-slash-item${idx === activeIndex ? ' kn-slash-item--active' : ''}`}
               data-testid=${`slash-cmd-${cmd.id}`}
               onMouseDown=${(e: MouseEvent) => {
                 e.preventDefault()
@@ -228,8 +228,8 @@ export function SlashCommandMenu({ query, activeIndex, onSelect, onClose }: Slas
               }}
               onClick=${() => onSelect(cmd)}
             >
-              <span class="kn-slash-label">${cmd.label}</span>
-              <span class="kn-slash-hint mono">${cmd.hint}</span>
+              <span className="kn-slash-label">${cmd.label}</span>
+              <span className="kn-slash-hint mono">${cmd.hint}</span>
             </button>
           `)}
     </div>
@@ -254,12 +254,12 @@ export function EditorFormatBar({ disabled = false, onInsertSnippet, onToggleSla
     { id: 'callout', label: '콜아웃', title: 'Note 콜아웃', snippet: '\n> [!NOTE]\n> 참고 내용\n' },
   ]
   return html`
-    <div class="kn-format-bar" role="toolbar" aria-label="서식 도구모음" data-testid="editor-format-bar">
+    <div className="kn-format-bar" role="toolbar" aria-label="서식 도구모음" data-testid="editor-format-bar">
       ${buttons.map((b) => html`
         <button
           key=${b.id}
           type="button"
-          class="btn-ghost kn-btn-compact"
+          className="btn-ghost kn-btn-compact"
           disabled=${disabled}
           title=${b.title}
           data-testid=${`fmt-${b.id}`}
@@ -271,7 +271,7 @@ export function EditorFormatBar({ disabled = false, onInsertSnippet, onToggleSla
       ${onToggleSlashMenu && html`
         <button
           type="button"
-          class="btn-ghost kn-btn-compact mono"
+          className="btn-ghost kn-btn-compact mono"
           disabled=${disabled}
           title="슬래시 블록 삽입 메뉴"
           data-testid="fmt-slash-trigger"
@@ -300,30 +300,30 @@ export function UploadQueuePanel({
   if (items.length === 0) return null
   const hasErrors = items.some((i) => i.status === 'error')
   return html`
-    <section class="kn-upload-queue" aria-label="파일 업로드 대기열" data-testid="upload-queue">
-      <div class="kn-upload-queue-head">
-        <span class="kn-field-label">업로드 대기열 (${items.length})</span>
-        <div class="kn-actions">
+    <section className="kn-upload-queue" aria-label="파일 업로드 대기열" data-testid="upload-queue">
+      <div className="kn-upload-queue-head">
+        <span className="kn-field-label">업로드 대기열 (${items.length})</span>
+        <div className="kn-actions">
           ${uploading && html`
-            <button type="button" class="btn-ghost kn-btn-compact" onClick=${onCancel}>중단</button>
+            <button type="button" className="btn-ghost kn-btn-compact" onClick=${onCancel}>중단</button>
           `}
           ${!uploading && hasErrors && html`
-            <button type="button" class="btn-ghost kn-btn-compact" data-testid="upload-queue-retry" onClick=${onRetryFailed}>
+            <button type="button" className="btn-ghost kn-btn-compact" data-testid="upload-queue-retry" onClick=${onRetryFailed}>
               실패 재시도
             </button>
           `}
           ${!uploading && html`
-            <button type="button" class="btn-ghost kn-btn-compact" data-testid="upload-queue-clear" onClick=${onClear}>
+            <button type="button" className="btn-ghost kn-btn-compact" data-testid="upload-queue-clear" onClick=${onClear}>
               닫기
             </button>
           `}
         </div>
       </div>
-      <div class="kn-upload-queue-list" role="list">
+      <div className="kn-upload-queue-list" role="list">
         ${items.map((item) => html`
-          <div key=${item.id} class="kn-upload-queue-row" role="listitem" data-status=${item.status}>
-            <span class="kn-upload-queue-name">${item.filename}</span>
-            <span class=${`kn-badge ${
+          <div key=${item.id} className="kn-upload-queue-row" role="listitem" data-status=${item.status}>
+            <span className="kn-upload-queue-name">${item.filename}</span>
+            <span className=${`kn-badge ${
               item.status === 'done'
                 ? 'kn-badge--ok'
                 : item.status === 'error'
@@ -340,7 +340,7 @@ export function UploadQueuePanel({
                     ? '완료'
                     : '실패'}
             </span>
-            ${item.error && html`<span class="kn-upload-queue-err">${item.error}</span>`}
+            ${item.error && html`<span className="kn-upload-queue-err">${item.error}</span>`}
           </div>
         `)}
       </div>
@@ -1372,45 +1372,45 @@ export function ArtifactDraftEditor({
   }, [draft, commentFilter])
 
   if (loading) {
-    return html`<div class="kn-detail-pad" data-testid="artifact-draft-loading"><span class="dtable-absent">공동 편집 초안 여는 중…</span></div>`
+    return html`<div className="kn-detail-pad" data-testid="artifact-draft-loading"><span className="dtable-absent">공동 편집 초안 여는 중…</span></div>`
   }
 
   if (loadError || !draft) {
     return html`
-      <div class="kn-detail-pad" data-testid="artifact-draft-error">
-        <div class="kn-notice kn-notice--err" role="alert">${loadError ?? '초안을 열 수 없습니다.'}</div>
-        <div class="kn-actions">
-          <button type="button" class="btn-ghost" onClick=${() => void loadOrOpen()}>다시 시도</button>
-          <button type="button" class="btn-ghost" onClick=${onClose}>읽기 보기로 돌아가기</button>
+      <div className="kn-detail-pad" data-testid="artifact-draft-error">
+        <div className="kn-notice kn-notice--err" role="alert">${loadError ?? '초안을 열 수 없습니다.'}</div>
+        <div className="kn-actions">
+          <button type="button" className="btn-ghost" onClick=${() => void loadOrOpen()}>다시 시도</button>
+          <button type="button" className="btn-ghost" onClick=${onClose}>읽기 보기로 돌아가기</button>
         </div>
       </div>
     `
   }
 
   return html`
-    <div class="kn-draft-shell" data-testid="artifact-draft-editor">
-      <div class="kn-section-head">
-        <div class="kn-min-w-0">
-          <div class="kn-row-meta">
-            <span class="kn-badge kn-badge--info">공동 편집 Draft</span>
-            <span class="mono tnum" data-testid="artifact-draft-rev">draft rev ${draft.rev}</span>
-            <span class="mono tnum">base r${draft.base_publication}</span>
-            ${hasDirty && html`<span class="kn-badge kn-badge--warn">미저장 ${Object.keys(dirtyTextByBlock).length}개 블록</span>`}
+    <div className="kn-draft-shell" data-testid="artifact-draft-editor">
+      <div className="kn-section-head">
+        <div className="kn-min-w-0">
+          <div className="kn-row-meta">
+            <span className="kn-badge kn-badge--info">공동 편집 Draft</span>
+            <span className="mono tnum" data-testid="artifact-draft-rev">draft rev ${draft.rev}</span>
+            <span className="mono tnum">base r${draft.base_publication}</span>
+            ${hasDirty && html`<span className="kn-badge kn-badge--warn">미저장 ${Object.keys(dirtyTextByBlock).length}개 블록</span>`}
           </div>
-          <h2 class="kn-heading">${artifactTitle}</h2>
+          <h2 className="kn-heading">${artifactTitle}</h2>
         </div>
-        <div class="kn-actions">
-          <div class="kn-chips" role="tablist" aria-label="초안 편집 보기 모드">
-            <button type="button" role="tab" class="kn-chip" aria-selected=${viewMode === 'write' ? 'true' : 'false'} onClick=${() => setViewMode('write')}>편집</button>
-            <button type="button" role="tab" class="kn-chip" aria-selected=${viewMode === 'split' ? 'true' : 'false'} onClick=${() => setViewMode('split')}>분할</button>
-            <button type="button" role="tab" class="kn-chip" aria-selected=${viewMode === 'preview' ? 'true' : 'false'} onClick=${() => setViewMode('preview')}>미리보기</button>
+        <div className="kn-actions">
+          <div className="kn-chips" role="tablist" aria-label="초안 편집 보기 모드">
+            <button type="button" role="tab" className="kn-chip" aria-selected=${viewMode === 'write' ? 'true' : 'false'} onClick=${() => setViewMode('write')}>편집</button>
+            <button type="button" role="tab" className="kn-chip" aria-selected=${viewMode === 'split' ? 'true' : 'false'} onClick=${() => setViewMode('split')}>분할</button>
+            <button type="button" role="tab" className="kn-chip" aria-selected=${viewMode === 'preview' ? 'true' : 'false'} onClick=${() => setViewMode('preview')}>미리보기</button>
           </div>
           <input
             ref=${mediaUpload.fileInputRef}
             type="file"
             accept=${WORKSPACE_DOCUMENT_MEDIA_ACCEPT}
             multiple
-            class="kn-editor-file-input"
+            className="kn-editor-file-input"
             tabIndex=${-1}
             aria-hidden="true"
             data-testid="artifact-draft-file-input"
@@ -1418,7 +1418,7 @@ export function ArtifactDraftEditor({
           />
           <button
             type="button"
-            class="btn-ghost kn-btn-compact"
+            className="btn-ghost kn-btn-compact"
             disabled=${saving || mediaUpload.uploading}
             onClick=${mediaUpload.openFilePicker}
             data-testid="artifact-draft-upload-btn"
@@ -1427,7 +1427,7 @@ export function ArtifactDraftEditor({
           </button>
           <button
             type="button"
-            class="btn-primary kn-btn-compact"
+            className="btn-primary kn-btn-compact"
             disabled=${saving || !hasDirty}
             onClick=${() => void saveDirtyBlocks()}
             data-testid="artifact-draft-save-btn"
@@ -1438,7 +1438,7 @@ export function ArtifactDraftEditor({
             ? html`
                 <button
                   type="button"
-                  class="btn-ghost kn-btn-compact"
+                  className="btn-ghost kn-btn-compact"
                   disabled
                   title=${exportTriggerTitle}
                   aria-label="문서 형식으로 내보내기"
@@ -1461,7 +1461,7 @@ export function ArtifactDraftEditor({
               `}
           <button
             type="button"
-            class="btn-primary kn-btn-compact"
+            className="btn-primary kn-btn-compact"
             disabled=${publishing || hasDirty}
             title=${hasDirty ? '먼저 미저장 블록을 저장하세요' : '현재 초안 리비전을 아티팩트로 발행'}
             onClick=${() => void handlePublish()}
@@ -1469,27 +1469,27 @@ export function ArtifactDraftEditor({
           >
             ${publishing ? '발행 중…' : '발행 (Publish)'}
           </button>
-          <button type="button" class="btn-ghost kn-btn-compact" onClick=${onClose}>닫기</button>
+          <button type="button" className="btn-ghost kn-btn-compact" onClick=${onClose}>닫기</button>
         </div>
       </div>
 
-      ${saveError && html`<div class="kn-notice kn-notice--err" role="alert" data-testid="artifact-draft-save-error">${saveError}</div>`}
+      ${saveError && html`<div className="kn-notice kn-notice--err" role="alert" data-testid="artifact-draft-save-error">${saveError}</div>`}
 
       ${exportNotice && html`
         <div
-          class=${`kn-notice ${exportNotice.kind === 'error' ? 'kn-notice--err' : 'kn-notice--warn'} kn-draft-export-notice`}
+          className=${`kn-notice ${exportNotice.kind === 'error' ? 'kn-notice--err' : 'kn-notice--warn'} kn-draft-export-notice`}
           role=${exportNotice.kind === 'error' ? 'alert' : 'status'}
           data-testid="artifact-draft-export-notice"
           data-export-error-kind=${exportNotice.kind}
         >
-          <div class="kn-draft-export-notice-body">
+          <div className="kn-draft-export-notice-body">
             <span>${exportNotice.message}</span>
             ${exportNotice.kind === 'image_missing' && html`
-              <div class="kn-draft-export-cmd-row">
-                <code class="kn-draft-export-cmd" data-testid="draft-export-setup-command">${exportNotice.setupCommand}</code>
+              <div className="kn-draft-export-cmd-row">
+                <code className="kn-draft-export-cmd" data-testid="draft-export-setup-command">${exportNotice.setupCommand}</code>
                 <button
                   type="button"
-                  class="btn-ghost kn-btn-compact"
+                  className="btn-ghost kn-btn-compact"
                   data-testid="draft-export-copy-setup-cmd"
                   onClick=${() => {
                     void copyToClipboard(exportNotice.setupCommand).then((copied) => {
@@ -1510,7 +1510,7 @@ export function ArtifactDraftEditor({
           </div>
           <button
             type="button"
-            class="btn-ghost kn-btn-compact"
+            className="btn-ghost kn-btn-compact"
             aria-label="내보내기 안내 닫기"
             onClick=${() => setExportNotice(null)}
           >
@@ -1521,26 +1521,26 @@ export function ArtifactDraftEditor({
 
       ${draftExports.length > 0 && html`
         <section
-          class="kn-draft-exports-bar"
+          className="kn-draft-exports-bar"
           role="region"
           aria-label="내보낸 파일 기록"
           data-testid="draft-exports-bar"
         >
-          <span class="kn-field-label">내보낸 파일 (${draftExports.length})</span>
-          <div class="kn-draft-exports-list" role="list">
+          <span className="kn-field-label">내보낸 파일 (${draftExports.length})</span>
+          <div className="kn-draft-exports-list" role="list">
             ${draftExports.map((receipt, idx) => html`
               <div
                 key=${`${receipt.attachment}-${receipt.format}-${receipt.draft_revision}-${idx}`}
-                class="kn-draft-export-chip"
+                className="kn-draft-export-chip"
                 role="listitem"
                 data-testid=${`draft-export-receipt-${receipt.format}-${idx}`}
               >
-                <span class="kn-badge kn-badge--ok">${DOCUMENT_FORMAT_LABELS[receipt.format]}</span>
-                <span class="mono tnum">r${receipt.draft_revision}</span>
-                <span class="kn-draft-export-meta">${receipt.actor} · ${formatRelativeTime(receipt.at)}</span>
+                <span className="kn-badge kn-badge--ok">${DOCUMENT_FORMAT_LABELS[receipt.format]}</span>
+                <span className="mono tnum">r${receipt.draft_revision}</span>
+                <span className="kn-draft-export-meta">${receipt.actor} · ${formatRelativeTime(receipt.at)}</span>
                 <button
                   type="button"
-                  class="btn-ghost kn-btn-compact"
+                  className="btn-ghost kn-btn-compact"
                   disabled=${downloadingExportId === receipt.attachment}
                   data-testid=${`draft-export-download-${receipt.format}-${idx}`}
                   onClick=${() => void handleDownloadExportReceipt(receipt)}
@@ -1555,7 +1555,7 @@ export function ArtifactDraftEditor({
 
       ${publishNotice && html`
         <div
-          class=${`kn-notice ${publishNotice.kind === 'error' ? 'kn-notice--err' : 'kn-notice--warn'} kn-section-head`}
+          className=${`kn-notice ${publishNotice.kind === 'error' ? 'kn-notice--err' : 'kn-notice--warn'} kn-section-head`}
           role="alert"
           data-testid="artifact-draft-publish-notice"
         >
@@ -1563,7 +1563,7 @@ export function ArtifactDraftEditor({
           ${publishNotice.kind === 'base_uncertain' && html`
             <button
               type="button"
-              class="btn-primary kn-btn-compact"
+              className="btn-primary kn-btn-compact"
               data-testid="artifact-draft-publish-retry"
               onClick=${() => void handlePublish()}
             >
@@ -1582,21 +1582,21 @@ export function ArtifactDraftEditor({
       />
 
       ${orphanedDirtyBlocks.length > 0 && html`
-        <section class="kn-draft-conflict" role="region" aria-label="원격에서 삭제된 미저장 블록" data-testid="orphaned-dirty-blocks">
-          <div class="kn-section-head">
+        <section className="kn-draft-conflict" role="region" aria-label="원격에서 삭제된 미저장 블록" data-testid="orphaned-dirty-blocks">
+          <div className="kn-section-head">
             <strong>원격에서 삭제된 블록에 미저장 편집 ${orphanedDirtyBlocks.length}건이 남아 있습니다</strong>
           </div>
           ${orphanedDirtyBlocks.map((item) => html`
-            <div key=${item.id} class="kn-draft-conflict-card" data-testid=${`orphaned-dirty-block-${item.id}`}>
-              <div class="kn-row-meta">
-                <span class="mono">${item.id}</span>
-                <span class="kn-badge kn-badge--warn">원격 삭제됨</span>
+            <div key=${item.id} className="kn-draft-conflict-card" data-testid=${`orphaned-dirty-block-${item.id}`}>
+              <div className="kn-row-meta">
+                <span className="mono">${item.id}</span>
+                <span className="kn-badge kn-badge--warn">원격 삭제됨</span>
               </div>
-              <pre class="kn-diff-pre" data-testid=${`orphaned-dirty-text-${item.id}`}>${item.text}</pre>
-              <div class="kn-actions">
+              <pre className="kn-diff-pre" data-testid=${`orphaned-dirty-text-${item.id}`}>${item.text}</pre>
+              <div className="kn-actions">
                 <button
                   type="button"
-                  class="btn-ghost kn-btn-compact"
+                  className="btn-ghost kn-btn-compact"
                   data-testid=${`orphaned-copy-btn-${item.id}`}
                   onClick=${() => {
                     void copyToClipboard(item.text).then((ok) => {
@@ -1608,7 +1608,7 @@ export function ArtifactDraftEditor({
                 </button>
                 <button
                   type="button"
-                  class="btn-primary kn-btn-compact"
+                  className="btn-primary kn-btn-compact"
                   disabled=${saving}
                   data-testid=${`orphaned-reinsert-btn-${item.id}`}
                   onClick=${() => void reinsertOrphanedDirtyBlock(item.id, item.text, item.originalBody)}
@@ -1617,7 +1617,7 @@ export function ArtifactDraftEditor({
                 </button>
                 <button
                   type="button"
-                  class="btn-ghost kn-btn-compact"
+                  className="btn-ghost kn-btn-compact"
                   disabled=${saving}
                   data-testid=${`orphaned-discard-btn-${item.id}`}
                   onClick=${() => discardOrphanedDirtyBlock(item.id)}
@@ -1631,27 +1631,27 @@ export function ArtifactDraftEditor({
       `}
 
       ${conflictState && html`
-        <section class="kn-draft-conflict" role="region" aria-label="3-Way 충돌 병합 해결기" data-testid="edit-conflict">
-          <div class="kn-section-head">
+        <section className="kn-draft-conflict" role="region" aria-label="3-Way 충돌 병합 해결기" data-testid="edit-conflict">
+          <div className="kn-section-head">
             <div>
               <strong>충돌 해결 필요 (서버 rev ${conflictState.currentRev})</strong>
               ${conflictState.mergedBlocks.length > 0 && html`
-                <span class="kn-badge kn-badge--ok" data-testid="conflict-merged-count">
+                <span className="kn-badge kn-badge--ok" data-testid="conflict-merged-count">
                   자동 병합 유지: ${conflictState.mergedBlocks.length}개 블록
                 </span>
               `}
             </div>
-            <div class="kn-actions">
+            <div className="kn-actions">
               <button
                 type="button"
-                class="btn-primary kn-btn-compact"
+                className="btn-primary kn-btn-compact"
                 data-testid="conflict-resolve-retry-btn"
                 disabled=${saving}
                 onClick=${() => void applyConflictResolution()}
               >
                 선택 반영 후 재전송
               </button>
-              <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => setConflictState(null)}>취소</button>
+              <button type="button" className="btn-ghost kn-btn-compact" onClick=${() => setConflictState(null)}>취소</button>
             </div>
           </div>
 
@@ -1664,20 +1664,20 @@ export function ArtifactDraftEditor({
               && baseDirty !== undefined
               && currentDirty.text !== baseDirty
             return html`
-            <div key=${conflict.block} class="kn-draft-conflict-card" data-testid=${`conflict-block-${conflict.block}`}>
-              <div class="kn-row-meta">
-                <span class="mono">${conflict.block}</span>
-                <span class="kn-badge kn-badge--err">${conflict.reason.kind}</span>
+            <div key=${conflict.block} className="kn-draft-conflict-card" data-testid=${`conflict-block-${conflict.block}`}>
+              <div className="kn-row-meta">
+                <span className="mono">${conflict.block}</span>
+                <span className="kn-badge kn-badge--err">${conflict.reason.kind}</span>
               </div>
               ${hasManualEdit && html`
-                <div class="kn-notice kn-notice--info" role="status" data-testid=${`conflict-manual-edit-notice-${conflict.block}`}>
+                <div className="kn-notice kn-notice--info" role="status" data-testid=${`conflict-manual-edit-notice-${conflict.block}`}>
                   직접 편집한 본문이 감지되었습니다 — 재전송 시 직접 편집한 본문이 저장됩니다. 3-Way 선택을 누르면 해당 선택으로 전환됩니다.
                 </div>
               `}
               ${conflict.reason.kind === 'overlap'
                 ? conflict.reason.hunks.map((hunk, hIdx) => {
                     if (hunk.kind === 'same') {
-                      return html`<pre key=${hIdx} class="kn-diff-hunk kn-diff-hunk--same">${hunk.lines.join('\n')}</pre>`
+                      return html`<pre key=${hIdx} className="kn-diff-hunk kn-diff-hunk--same">${hunk.lines.join('\n')}</pre>`
                     }
                     const currentChoice = conflictState.choicesByBlock[conflict.block]?.[hIdx] ?? 'ours'
                     const overlapHunks = conflict.reason.kind === 'overlap' ? conflict.reason.hunks : []
@@ -1716,39 +1716,39 @@ export function ArtifactDraftEditor({
                       })
                     }
                     return html`
-                      <div key=${hIdx} class="kn-diff-hunk kn-diff-hunk--changed" data-testid=${`conflict-hunk-${hIdx}`}>
-                        <div class="kn-chips" role="group" aria-label="충돌 선택">
-                          <button type="button" class="kn-chip" aria-pressed=${currentChoice === 'ours'} data-testid=${`hunk-${hIdx}-ours`} onClick=${() => setChoice('ours')}>내 변경</button>
-                          <button type="button" class="kn-chip" aria-pressed=${currentChoice === 'theirs'} data-testid=${`hunk-${hIdx}-theirs`} onClick=${() => setChoice('theirs')}>상대 변경</button>
-                          <button type="button" class="kn-chip" aria-pressed=${currentChoice === 'both'} data-testid=${`hunk-${hIdx}-both`} onClick=${() => setChoice('both')}>둘 다</button>
-                          <button type="button" class="kn-chip" aria-pressed=${currentChoice === 'base'} data-testid=${`hunk-${hIdx}-base`} onClick=${() => setChoice('base')}>원본</button>
+                      <div key=${hIdx} className="kn-diff-hunk kn-diff-hunk--changed" data-testid=${`conflict-hunk-${hIdx}`}>
+                        <div className="kn-chips" role="group" aria-label="충돌 선택">
+                          <button type="button" className="kn-chip" aria-pressed=${currentChoice === 'ours'} data-testid=${`hunk-${hIdx}-ours`} onClick=${() => setChoice('ours')}>내 변경</button>
+                          <button type="button" className="kn-chip" aria-pressed=${currentChoice === 'theirs'} data-testid=${`hunk-${hIdx}-theirs`} onClick=${() => setChoice('theirs')}>상대 변경</button>
+                          <button type="button" className="kn-chip" aria-pressed=${currentChoice === 'both'} data-testid=${`hunk-${hIdx}-both`} onClick=${() => setChoice('both')}>둘 다</button>
+                          <button type="button" className="kn-chip" aria-pressed=${currentChoice === 'base'} data-testid=${`hunk-${hIdx}-base`} onClick=${() => setChoice('base')}>원본</button>
                         </div>
-                        <div class="kn-diff-3way-grid">
-                          <div class="kn-diff-col">
-                            <span class="kn-field-label">내 변경 (Ours)</span>
-                            <pre class="kn-diff-pre">${hunk.ours.join('\n')}</pre>
+                        <div className="kn-diff-3way-grid">
+                          <div className="kn-diff-col">
+                            <span className="kn-field-label">내 변경 (Ours)</span>
+                            <pre className="kn-diff-pre">${hunk.ours.join('\n')}</pre>
                           </div>
-                          <div class="kn-diff-col">
-                            <span class="kn-field-label">상대 변경 (Theirs)</span>
-                            <pre class="kn-diff-pre">${hunk.theirs.join('\n')}</pre>
+                          <div className="kn-diff-col">
+                            <span className="kn-field-label">상대 변경 (Theirs)</span>
+                            <pre className="kn-diff-pre">${hunk.theirs.join('\n')}</pre>
                           </div>
                         </div>
                       </div>
                     `
                   })
                 : conflictState.originalOps.some((o) => o.id === conflict.block && o.op === 'move')
-                  ? html`<p class="kn-subcopy">이동 충돌(${conflict.reason.kind}) — 재전송 시 위치 이동만 다시 시도하며, 미저장 본문은 원래 리비전 기준으로 유지되어 일반 저장 시 3-Way 병합됩니다.</p>`
-                  : html`<p class="kn-subcopy">구조/상태 충돌(${conflict.reason.kind}) — 최신 초안 내용을 확인한 뒤 다시 저장하세요.</p>`}
+                  ? html`<p className="kn-subcopy">이동 충돌(${conflict.reason.kind}) — 재전송 시 위치 이동만 다시 시도하며, 미저장 본문은 원래 리비전 기준으로 유지되어 일반 저장 시 3-Way 병합됩니다.</p>`
+                  : html`<p className="kn-subcopy">구조/상태 충돌(${conflict.reason.kind}) — 최신 초안 내용을 확인한 뒤 다시 저장하세요.</p>`}
             </div>
           `
           })}
         </section>
       `}
 
-      <div class="kn-draft-layout">
-        <div class=${viewMode === 'split' ? 'kn-editor-workspace kn-editor-workspace--split' : 'kn-editor-workspace'}>
+      <div className="kn-draft-layout">
+        <div className=${viewMode === 'split' ? 'kn-editor-workspace kn-editor-workspace--split' : 'kn-editor-workspace'}>
           ${viewMode !== 'preview' && html`
-            <div class="kn-draft-blocks" role="list" aria-label="초안 블록 목록" data-testid="draft-blocks-list">
+            <div className="kn-draft-blocks" role="list" aria-label="초안 블록 목록" data-testid="draft-blocks-list">
               ${draft.blocks.map((block) => {
                 const serverText = renderDraftBlockToMarkdown(block.body)
                 const anchorSource = renderDraftBlockAnchorSource(block.body)
@@ -1760,22 +1760,22 @@ export function ArtifactDraftEditor({
                   <div
                     key=${block.id}
                     role="listitem"
-                    class=${`kn-draft-block${isNested ? ' kn-draft-block--nested' : ''}${isDirty ? ' kn-draft-block--dirty' : ''}`}
+                    className=${`kn-draft-block${isNested ? ' kn-draft-block--nested' : ''}${isDirty ? ' kn-draft-block--dirty' : ''}`}
                     data-testid=${`draft-block-${block.id}`}
                   >
-                    <div class="kn-draft-block-head">
-                      <div class="kn-row-meta">
-                        <span class="kn-badge">${blockKindLabel(block.body)}</span>
+                    <div className="kn-draft-block-head">
+                      <div className="kn-row-meta">
+                        <span className="kn-badge">${blockKindLabel(block.body)}</span>
                         <${KeeperBadge} id=${block.edited_by} size="sm" />
-                        <span class="mono tnum">r${block.rev}</span>
+                        <span className="mono tnum">r${block.rev}</span>
                         <span>${formatRelativeTime(block.edited_at)}</span>
                       </div>
-                      <div class="kn-actions">
-                        <button type="button" class="btn-ghost kn-btn-compact" aria-label="위로 이동" onClick=${() => void moveBlock(block, 'up')}>↑</button>
-                        <button type="button" class="btn-ghost kn-btn-compact" aria-label="아래로 이동" onClick=${() => void moveBlock(block, 'down')}>↓</button>
+                      <div className="kn-actions">
+                        <button type="button" className="btn-ghost kn-btn-compact" aria-label="위로 이동" onClick=${() => void moveBlock(block, 'up')}>↑</button>
+                        <button type="button" className="btn-ghost kn-btn-compact" aria-label="아래로 이동" onClick=${() => void moveBlock(block, 'down')}>↓</button>
                         <button
                           type="button"
-                          class="btn-ghost kn-btn-compact"
+                          className="btn-ghost kn-btn-compact"
                           data-testid=${`block-comment-btn-${block.id}`}
                           onClick=${() => {
                             setCommentTargetBlockId(block.id)
@@ -1786,7 +1786,7 @@ export function ArtifactDraftEditor({
                         </button>
                         <button
                           type="button"
-                          class="btn-ghost kn-btn-compact"
+                          className="btn-ghost kn-btn-compact"
                           data-testid=${`block-insert-after-${block.id}`}
                           onClick=${() => setSlashAfterBlockId((prev) => (prev === block.id ? null : block.id))}
                         >
@@ -1794,7 +1794,7 @@ export function ArtifactDraftEditor({
                         </button>
                         <button
                           type="button"
-                          class="btn-ghost kn-btn-compact"
+                          className="btn-ghost kn-btn-compact"
                           aria-label="블록 삭제"
                           onClick=${() => void deleteBlock(block.id)}
                         >
@@ -1804,16 +1804,16 @@ export function ArtifactDraftEditor({
                     </div>
 
                     ${hasRemoteBanner && html`
-                      <div class="kn-notice kn-notice--warn" role="status" data-testid=${`remote-edit-banner-${block.id}`}>
+                      <div className="kn-notice kn-notice--warn" role="status" data-testid=${`remote-edit-banner-${block.id}`}>
                         다른 쪽이 이 블록을 고쳤어요 — 내 편집은 그대로 유지됩니다. 저장하면 3-Way 병합이 실행됩니다.
                       </div>
                     `}
 
                     ${block.body.kind === 'divider'
-                      ? html`<hr class="kn-draft-hr" />`
+                      ? html`<hr className="kn-draft-hr" />`
                       : html`
                           <textarea
-                            class="kn-textarea kn-draft-block-input"
+                            className="kn-textarea kn-draft-block-input"
                             value=${value}
                             data-testid=${`draft-block-input-${block.id}`}
                             aria-label=${`${blockKindLabel(block.body)} 블록 편집`}
@@ -1847,10 +1847,10 @@ export function ArtifactDraftEditor({
                 `
               })}
 
-              <div class="kn-draft-add-root">
+              <div className="kn-draft-add-root">
                 <button
                   type="button"
-                  class="btn-ghost kn-btn-compact"
+                  className="btn-ghost kn-btn-compact"
                   data-testid="draft-add-block-end"
                   onClick=${() => {
                     const lastTop = [...draft.blocks].reverse().find((b) => b.parent === null) ?? null
@@ -1864,33 +1864,33 @@ export function ArtifactDraftEditor({
           `}
 
           ${viewMode !== 'write' && html`
-            <article class="kn-md-panel kn-editor-preview-pane" data-testid="artifact-draft-preview" aria-label="초안 미리보기">
-              <div class="kn-editor-preview-head">
+            <article className="kn-md-panel kn-editor-preview-pane" data-testid="artifact-draft-preview" aria-label="초안 미리보기">
+              <div className="kn-editor-preview-head">
                 <span>미리보기</span>
-                <span class="mono">${draft.blocks.length}개 블록</span>
+                <span className="mono">${draft.blocks.length}개 블록</span>
               </div>
               <${MarkdownContent} text=${renderedPreviewMarkdown} document onNavigate=${onNavigate} />
             </article>
           `}
         </div>
 
-        <aside class="kn-draft-comments" aria-label="댓글 및 수정 제안" data-testid="draft-comment-rail">
-          <div class="kn-section-head">
-            <h3 class="kn-section-title">댓글 · 제안 (${draft.threads.length})</h3>
-            <div class="kn-chips" role="group" aria-label="댓글 필터">
-              <button type="button" class="kn-chip" aria-pressed=${commentFilter === 'open'} onClick=${() => setCommentFilter('open')}>열림</button>
-              <button type="button" class="kn-chip" aria-pressed=${commentFilter === 'all'} onClick=${() => setCommentFilter('all')}>전체</button>
+        <aside className="kn-draft-comments" aria-label="댓글 및 수정 제안" data-testid="draft-comment-rail">
+          <div className="kn-section-head">
+            <h3 className="kn-section-title">댓글 · 제안 (${draft.threads.length})</h3>
+            <div className="kn-chips" role="group" aria-label="댓글 필터">
+              <button type="button" className="kn-chip" aria-pressed=${commentFilter === 'open'} onClick=${() => setCommentFilter('open')}>열림</button>
+              <button type="button" className="kn-chip" aria-pressed=${commentFilter === 'all'} onClick=${() => setCommentFilter('all')}>전체</button>
             </div>
           </div>
 
           ${lastMentionDeliveries.length > 0 && html`
-            <div class="kn-notice kn-notice--info" role="status" data-testid="mention-delivery-receipts">
+            <div className="kn-notice kn-notice--info" role="status" data-testid="mention-delivery-receipts">
               ${lastMentionDeliveries.map((m) => {
                 const badge = mentionDeliveryBadge(m.delivery)
                 return html`
-                  <span key=${m.request_id} class="kn-mention-receipt">
+                  <span key=${m.request_id} className="kn-mention-receipt">
                     <${KeeperBadge} id=${m.keeper} size="sm" />
-                    <span class=${`kn-badge ${badge.cls}`}>${badge.label}</span>
+                    <span className=${`kn-badge ${badge.cls}`}>${badge.label}</span>
                   </span>
                 `
               })}
@@ -1898,18 +1898,18 @@ export function ArtifactDraftEditor({
           `}
 
           ${commentTargetBlockId && html`
-            <div class="kn-draft-comment-form" data-testid="new-comment-form">
-              <span class="kn-field-label">새 댓글 · 수정 제안 (블록 ${commentTargetBlockId.slice(0, 8)})</span>
+            <div className="kn-draft-comment-form" data-testid="new-comment-form">
+              <span className="kn-field-label">새 댓글 · 수정 제안 (블록 ${commentTargetBlockId.slice(0, 8)})</span>
               <input
                 type="text"
-                class="kn-input"
+                className="kn-input"
                 placeholder="인용할 원문 (quote)"
                 value=${commentQuote}
                 data-testid="new-comment-quote"
                 onInput=${(e: Event) => setCommentQuote((e.target as HTMLInputElement).value)}
               />
               <textarea
-                class="kn-textarea"
+                className="kn-textarea"
                 placeholder="댓글 내용 (@keeper 이름으로 호출 가능)"
                 value=${commentBody}
                 data-testid="new-comment-body"
@@ -1917,53 +1917,53 @@ export function ArtifactDraftEditor({
               />
               <input
                 type="text"
-                class="kn-input"
+                className="kn-input"
                 placeholder="선택: 대체 텍스트 제안 (proposal)"
                 value=${commentProposal}
                 data-testid="new-comment-proposal"
                 onInput=${(e: Event) => setCommentProposal((e.target as HTMLInputElement).value)}
               />
-              <div class="kn-actions">
+              <div className="kn-actions">
                 <button
                   type="button"
-                  class="btn-primary kn-btn-compact"
+                  className="btn-primary kn-btn-compact"
                   disabled=${discussing || !commentQuote.trim() || !commentBody.trim()}
                   data-testid="new-comment-submit"
                   onClick=${() => void submitNewComment()}
                 >
                   등록
                 </button>
-                <button type="button" class="btn-ghost kn-btn-compact" onClick=${() => setCommentTargetBlockId(null)}>취소</button>
+                <button type="button" className="btn-ghost kn-btn-compact" onClick=${() => setCommentTargetBlockId(null)}>취소</button>
               </div>
             </div>
           `}
 
-          <div class="kn-draft-thread-list" role="list">
+          <div className="kn-draft-thread-list" role="list">
             ${visibleThreads.length === 0
-              ? html`<span class="dtable-absent">표시할 댓글 스레드가 없습니다.</span>`
+              ? html`<span className="dtable-absent">표시할 댓글 스레드가 없습니다.</span>`
               : visibleThreads.map((thread) => {
                   const anchorBadge = anchorStateBadge(thread)
                   const replyText = replyDraftByThread[thread.id] ?? ''
                   return html`
-                    <div key=${thread.id} class="kn-draft-thread" role="listitem" data-testid=${`draft-thread-${thread.id}`}>
-                      <div class="kn-row-meta">
+                    <div key=${thread.id} className="kn-draft-thread" role="listitem" data-testid=${`draft-thread-${thread.id}`}>
+                      <div className="kn-row-meta">
                         <${KeeperBadge} id=${thread.author} size="sm" />
-                        <span class=${`kn-badge ${anchorBadge.cls}`} data-testid=${`thread-anchor-${thread.id}`}>
+                        <span className=${`kn-badge ${anchorBadge.cls}`} data-testid=${`thread-anchor-${thread.id}`}>
                           ${anchorBadge.label}
                         </span>
-                        <span class="kn-badge">${thread.status === 'resolved' ? '해결됨' : '열림'}</span>
+                        <span className="kn-badge">${thread.status === 'resolved' ? '해결됨' : '열림'}</span>
                       </div>
-                      <blockquote class="kn-draft-quote">"${thread.anchor.quote}"</blockquote>
-                      <p class="kn-draft-comment-text">${thread.body_text}</p>
+                      <blockquote className="kn-draft-quote">"${thread.anchor.quote}"</blockquote>
+                      <p className="kn-draft-comment-text">${thread.body_text}</p>
 
                       ${thread.mentions.length > 0 && html`
-                        <div class="kn-row-meta" data-testid=${`thread-mentions-${thread.id}`}>
+                        <div className="kn-row-meta" data-testid=${`thread-mentions-${thread.id}`}>
                           ${thread.mentions.map((m) => {
                             const badge = mentionDeliveryBadge(m.delivery)
                             return html`
-                              <span key=${m.request_id} class="kn-mention-receipt">
+                              <span key=${m.request_id} className="kn-mention-receipt">
                                 <${KeeperBadge} id=${m.keeper} size="sm" />
-                                <span class=${`kn-badge ${badge.cls}`}>${badge.label}</span>
+                                <span className=${`kn-badge ${badge.cls}`}>${badge.label}</span>
                               </span>
                             `
                           })}
@@ -1971,14 +1971,14 @@ export function ArtifactDraftEditor({
                       `}
 
                       ${thread.proposal !== null && html`
-                        <div class="kn-draft-proposal">
-                          <span class="kn-field-label">제안 (${thread.proposal_status})</span>
-                          <pre class="kn-diff-pre">${thread.proposal}</pre>
+                        <div className="kn-draft-proposal">
+                          <span className="kn-field-label">제안 (${thread.proposal_status})</span>
+                          <pre className="kn-diff-pre">${thread.proposal}</pre>
                           ${thread.proposal_status === 'pending' && html`
-                            <div class="kn-actions">
+                            <div className="kn-actions">
                               <button
                                 type="button"
-                                class="btn-primary kn-btn-compact"
+                                className="btn-primary kn-btn-compact"
                                 disabled=${discussing || !anchorBadge.canAccept}
                                 title=${anchorBadge.canAccept ? '제안을 본문에 적용' : '앵커가 고정(anchored)된 상태에서만 적용할 수 있습니다'}
                                 data-testid=${`thread-accept-${thread.id}`}
@@ -1988,7 +1988,7 @@ export function ArtifactDraftEditor({
                               </button>
                               <button
                                 type="button"
-                                class="btn-ghost kn-btn-compact"
+                                className="btn-ghost kn-btn-compact"
                                 disabled=${discussing}
                                 onClick=${() => void runDiscussion({ kind: 'reject', thread_id: thread.id })}
                               >
@@ -2000,19 +2000,19 @@ export function ArtifactDraftEditor({
                       `}
 
                       ${thread.replies.map((r) => html`
-                        <div key=${r.id} class="kn-draft-reply">
-                          <div class="kn-row-meta">
+                        <div key=${r.id} className="kn-draft-reply">
+                          <div className="kn-row-meta">
                             <${KeeperBadge} id=${r.actor} size="sm" />
                             <span>${formatRelativeTime(r.at)}</span>
                           </div>
-                          <p class="kn-draft-comment-text">${r.body_text}</p>
+                          <p className="kn-draft-comment-text">${r.body_text}</p>
                         </div>
                       `)}
 
-                      <div class="kn-actions">
+                      <div className="kn-actions">
                         <input
                           type="text"
-                          class="kn-input"
+                          className="kn-input"
                           placeholder="답글 입력 (@keeper 가능)…"
                           data-testid=${`thread-reply-input-${thread.id}`}
                           value=${replyText}
@@ -2023,7 +2023,7 @@ export function ArtifactDraftEditor({
                         />
                         <button
                           type="button"
-                          class="btn-ghost kn-btn-compact"
+                          className="btn-ghost kn-btn-compact"
                           data-testid=${`thread-reply-submit-${thread.id}`}
                           disabled=${discussing || !replyText.trim()}
                           onClick=${async () => {
@@ -2046,7 +2046,7 @@ export function ArtifactDraftEditor({
                           ? html`
                               <button
                                 type="button"
-                                class="btn-ghost kn-btn-compact"
+                                className="btn-ghost kn-btn-compact"
                                 disabled=${discussing}
                                 onClick=${() => void runDiscussion({ kind: 'resolve', thread_id: thread.id })}
                               >
@@ -2056,7 +2056,7 @@ export function ArtifactDraftEditor({
                           : html`
                               <button
                                 type="button"
-                                class="btn-ghost kn-btn-compact"
+                                className="btn-ghost kn-btn-compact"
                                 disabled=${discussing}
                                 onClick=${() => void runDiscussion({ kind: 'reopen', thread_id: thread.id })}
                               >

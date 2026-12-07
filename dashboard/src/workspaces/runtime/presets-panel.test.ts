@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
@@ -106,7 +106,7 @@ describe('Runtime → Prompts → 프리셋', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     bumpSessionEpoch()
     resetShellStateForTests()
     container.remove()
@@ -131,7 +131,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     await flushUi()
   }
   const mount = () => {
-    render(html`<${RuntimeWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${RuntimeWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     click('[data-section="presets"]')
   }
   const open = async (name: string) => {
@@ -301,7 +301,7 @@ describe('Runtime → Prompts → 프리셋', () => {
 
   it('names the Prompts view drafts the restore leaves, in its confirm', async () => {
     serve(() => jsonResponse({}))
-    render(html`<${RuntimeWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${RuntimeWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await pick('keeper.worldview')
     click('[data-view="edit"]')
     await flushUi()

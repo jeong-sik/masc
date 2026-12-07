@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { effect, signal } from '@preact/signals'
+import { effect, signal } from '@preact/signals-react'
 import { readSse } from './sse-reader'
 const chunks = (values: Uint8Array[]) => new ReadableStream<Uint8Array>({ start(controller) { values.forEach(value => controller.enqueue(value)); controller.close() } })
 afterEach(() => vi.useRealTimers())

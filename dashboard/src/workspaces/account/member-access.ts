@@ -7,9 +7,8 @@
  * panel only shows the answer; it decides nothing.
  */
 
-import { html } from 'htm/preact'
-import type { VNode } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactElement, useEffect, useRef, useState } from 'react'
 import { apiGet, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import {
@@ -236,7 +235,7 @@ type Shown =
   | { readonly kind: 'failed'; readonly message: string }
   | { readonly kind: 'read'; readonly access: MemberAccess }
 
-export function MemberAccessPanel({ userId }: { readonly userId: string }): VNode {
+export function MemberAccessPanel({ userId }: { readonly userId: string }): ReactElement {
   const [shown, setShown] = useState<Shown>({ kind: 'reading' })
   const [toolName, setToolName] = useState('')
   const [check, setCheck] = useState<ToolCheck | null>(null)
@@ -276,14 +275,14 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): VNod
   }
 
   if (shown.kind === 'reading') {
-    return html`<div class="ap-inline-panel" data-testid="member-access"><p class="ap-muted">권한을 읽는 중…</p></div>`
+    return html`<div className="ap-inline-panel" data-testid="member-access"><p className="ap-muted">권한을 읽는 중…</p></div>`
   }
   if (shown.kind === 'failed') {
-    return html`<div class="ap-inline-panel ap-inline-panel--err" data-testid="member-access" role="alert">${shown.message}</div>`
+    return html`<div className="ap-inline-panel ap-inline-panel--err" data-testid="member-access" role="alert">${shown.message}</div>`
   }
   const { access } = shown
   return html`
-    <div class="ap-inline-panel ap-inline-panel--col" data-testid="member-access">
+    <div className="ap-inline-panel ap-inline-panel--col" data-testid="member-access">
       <p data-testid="member-access-acts">
         ${access.acts
           ? '이 사람은 지금 아래 권한으로 행동할 수 있어요.'
@@ -302,23 +301,23 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): VNod
             : ' — 붙어 있으나 Admin 이라 쓰지 않음'}
         </p>
       `}
-      <dl class="ap-kv-grid" data-testid="member-access-permissions">
+      <dl className="ap-kv-grid" data-testid="member-access-permissions">
         ${access.permissions.map((row) => html`
           <div key=${row.name} data-permission=${row.name} data-held=${row.held ? 'yes' : 'no'}>
-            <dt>${permissionWords(row.name)} <span class="mono">${row.name}</span></dt>
+            <dt>${permissionWords(row.name)} <span className="mono">${row.name}</span></dt>
             <dd>
               ${row.held ? '있음' : '없음'} · 도구 ${row.tools.length}개
               ${row.tools.length > 0 && html`
                 <details>
                   <summary>도구 보기</summary>
-                  <p class="mono ap-muted">${row.tools.join(', ')}</p>
+                  <p className="mono ap-muted">${row.tools.join(', ')}</p>
                 </details>
               `}
             </dd>
           </div>
         `)}
       </dl>
-      <dl class="ap-kv-grid">
+      <dl className="ap-kv-grid">
         <div>
           <dt>모델 계정(runtime)</dt>
           <dd data-testid="member-access-runtimes">
@@ -326,8 +325,8 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): VNod
               ? '없음'
               : access.runtimes.map((runtime) => html`
                   <div key=${runtime.runtimeId}>
-                    <span class="mono">${runtime.runtimeId}</span>
-                    <span class="ap-muted"> · ${runtime.effects.join(', ')}</span>
+                    <span className="mono">${runtime.runtimeId}</span>
+                    <span className="ap-muted"> · ${runtime.effects.join(', ')}</span>
                   </div>
                 `)}
           </dd>
@@ -339,8 +338,8 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): VNod
               ? '없음'
               : access.keepers.map((keeper) => html`
                   <div key=${keeper.engineName}>
-                    <span class="mono">${keeper.engineName}</span>
-                    ${keeper.runtimeId !== null && html`<span class="ap-muted"> · ${keeper.runtimeId}</span>`}
+                    <span className="mono">${keeper.engineName}</span>
+                    ${keeper.runtimeId !== null && html`<span className="ap-muted"> · ${keeper.runtimeId}</span>`}
                   </div>
                 `)}
           </dd>
@@ -351,30 +350,30 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): VNod
         </div>
       </dl>
       <form
-        class="ap-form-row"
+        className="ap-form-row"
         data-testid="member-access-tool-form"
         onSubmit=${(e: Event) => { e.preventDefault(); void askTool() }}
       >
-        <label class="ap-field ap-field--grow">
+        <label className="ap-field ap-field--grow">
           <span>이 도구를 쓸 수 있나요?</span>
           <input
-            class="ap-input mono"
+            className="ap-input mono"
             name="tool"
             placeholder="masc_status"
-            autocomplete="off"
+            autoComplete="off"
             value=${toolName}
             onInput=${(e: Event) => setToolName((e.currentTarget as HTMLInputElement).value)}
           />
         </label>
-        <button type="submit" class="btn-ghost" disabled=${checking || toolName.trim() === ''}>확인</button>
+        <button type="submit" className="btn-ghost" disabled=${checking || toolName.trim() === ''}>확인</button>
       </form>
-      ${checkError !== null && html`<div class="ap-inline-alert ap-inline-alert--err" role="alert">${checkError}</div>`}
+      ${checkError !== null && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${checkError}</div>`}
       ${check !== null && html`
         <p data-testid="member-access-tool-answer" data-answer=${check.answer}>
-          <span class="mono">${check.name}</span>: ${toolAnswerWords(check)}
+          <span className="mono">${check.name}</span>: ${toolAnswerWords(check)}
         </p>
       `}
-      <p class="ap-muted">토큰(PAT)으로 접속하면 그 토큰의 범위가 여기서 더 좁혀질 수 있어요.</p>
+      <p className="ap-muted">토큰(PAT)으로 접속하면 그 토큰의 범위가 여기서 더 좁혀질 수 있어요.</p>
     </div>
   `
 }

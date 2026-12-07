@@ -9,9 +9,8 @@
 
 import type { WorkspaceInspectPayload } from '../types'
 import { parseTaskStatus } from '../work/types'
-import { html } from 'htm/preact'
-import { Fragment } from 'preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
@@ -59,7 +58,7 @@ function observedCount(received: boolean, count: number | undefined, limited: bo
 
 function RetainedNotice({ observation }: { observation?: KeeperRetainedProjection | null }) {
   if (!observation) return null
-  return html`<p class="kp-roster-sub" role="status">
+  return html`<p className="kp-roster-sub" role="status">
     ${['마지막 성공 조회 표시 중', observation.lastSuccessAt, observation.reason].filter(Boolean).join(' · ')}
   </p>`
 }
@@ -123,54 +122,54 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
   const isTerminalOpen = terminalOpen ?? false
 
   return html`
-    <div class="kp-scroll-pane" data-keeper-tab="work-sandbox">
-      <div class="kp-grid-2">
+    <div className="kp-scroll-pane" data-keeper-tab="work-sandbox">
+      <div className="kp-grid-2">
         <!-- Linked Tasks -->
-        <section class="kp-card" aria-label="연결된 작업">
-          <div class="kp-card-head">
+        <section className="kp-card" aria-label="연결된 작업">
+          <div className="kp-card-head">
             <h3>Linked Tasks (${observedCount(tasksRead.received, tasks?.tasks.length, limited)})</h3>
             ${canReadMember && html`
-              <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workTasks)}>
+              <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workTasks)}>
                 Tasks →
               </button>
             `}
           </div>
           ${!canReadMember
             ? html`
-                <div class="kp-empty" data-testid="keeper-tasks-access-denied" role="status">
+                <div className="kp-empty" data-testid="keeper-tasks-access-denied" role="status">
                   워크스페이스 구성원(Admin/Worker)만 연결 작업을 조회할 수 있습니다.
                 </div>
               `
             : html`
                 <${KeeperReadNotice} label="연결 작업" read=${tasksRead} />
                 <${RetainedNotice} observation=${tasks?.retained} />
-                ${sampled && html`<p class="kp-roster-sub">작업공간 전체 ${scope.total}건 중 ${scope.shown}건 조회</p>`}
-                ${tasksRead.received && tasks?.tasks.length === 0 && html`<div class="kp-empty">
+                ${sampled && html`<p className="kp-roster-sub">작업공간 전체 ${scope.total}건 중 ${scope.shown}건 조회</p>`}
+                ${tasksRead.received && tasks?.tasks.length === 0 && html`<div className="kp-empty">
                   ${limited ? '이 조회 결과에서 담당 작업을 찾지 못했습니다.' : '조회된 담당 작업 없음'}
                 </div>`}
                 ${tasks?.tasks.map((t) => html`
-                      <div key=${t.id} class="kp-kv-box">
-                        <div class="kp-card-head">
-                          <span class="kp-roster-name">${t.title}</span>
-                          <span class="kp-pill" data-tone=${t.status === 'Done' ? 'ok' : t.status === 'AwaitingVerification' ? 'warn' : 'info'}>
+                      <div key=${t.id} className="kp-kv-box">
+                        <div className="kp-card-head">
+                          <span className="kp-roster-name">${t.title}</span>
+                          <span className="kp-pill" data-tone=${t.status === 'Done' ? 'ok' : t.status === 'AwaitingVerification' ? 'warn' : 'info'}>
                             ${t.status}
                           </span>
                         </div>
-                        <span class="kp-roster-sub">${t.id}${t.goal_id ? ` · goal ${t.goal_id}` : ''}</span>
+                        <span className="kp-roster-sub">${t.id}${t.goal_id ? ` · goal ${t.goal_id}` : ''}</span>
                       </div>
                     `)}
               `}
         </section>
 
         <!-- Keeper Sandbox Status -->
-        <section class="kp-card" aria-label="Keeper 샌드박스 상태">
-          <div class="kp-card-head">
+        <section className="kp-card" aria-label="Keeper 샌드박스 상태">
+          <div className="kp-card-head">
             <h3>Sandbox Status</h3>
             ${!adminLocked && html`
-              <div class="kp-pill-row">
+              <div className="kp-pill-row">
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   data-testid="keeper-sandbox-config-btn"
                   onClick=${() => props.onNavigate(`${keeperPath(keeperName, 'config')}?section=sandbox`)}
                 >
@@ -178,7 +177,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                 </button>
                 <button
                   type="button"
-                  class="btn-ghost"
+                  className="btn-ghost"
                   data-testid="keeper-sandbox-infra-btn"
                   onClick=${() => props.onNavigate(ROUTE.infraSandboxes)}
                 >
@@ -189,7 +188,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
           </div>
           ${!canSandbox
             ? html`
-                <div class="kp-empty" data-testid="keeper-sandbox-access-denied" role="status">
+                <div className="kp-empty" data-testid="keeper-sandbox-access-denied" role="status">
                   ${personOwned
                     ? '개인 Keeper의 샌드박스 텔레메트리는 소유자 또는 관리자만 조회할 수 있습니다.'
                     : !operatorOwned
@@ -202,26 +201,26 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                 ${sandbox === 'pending'
                   ? html`<p role="status">샌드박스 관측 대기 중</p>`
                   : sandbox ? html`
-                      <div class="kp-grid-2">
-                        <div class="kp-kv-box">
-                          <span class="kp-kv-k">Backend</span>
-                          <span class="kp-kv-v">${sandbox.backend}</span>
+                      <div className="kp-grid-2">
+                        <div className="kp-kv-box">
+                          <span className="kp-kv-k">Backend</span>
+                          <span className="kp-kv-v">${sandbox.backend}</span>
                         </div>
-                        <div class="kp-kv-box">
-                          <span class="kp-kv-k">Probe State</span>
-                          <span class="kp-kv-v">${sandbox.probe_kind}</span>
+                        <div className="kp-kv-box">
+                          <span className="kp-kv-k">Probe State</span>
+                          <span className="kp-kv-v">${sandbox.probe_kind}</span>
                         </div>
                       </div>
-                      <details class="ap-disclosure kst-sandbox-details" data-testid="keeper-sandbox-details-disclosure">
-                        <summary class="ap-disclosure-trigger">
+                      <details className="ap-disclosure kst-sandbox-details" data-testid="keeper-sandbox-details-disclosure">
+                        <summary className="ap-disclosure-trigger">
                           <span>샌드박스 세부 동작</span>
-                          <span class="mono kst-host-logs-hint">${sandbox.backend} · ${sandbox.probe_kind}</span>
+                          <span className="mono kst-host-logs-hint">${sandbox.backend} · ${sandbox.probe_kind}</span>
                         </summary>
-                        <div class="ap-disclosure-body">
-                          <div class="kp-pill-row">
+                        <div className="ap-disclosure-body">
+                          <div className="kp-pill-row">
                             <button
                               type="button"
-                              class="btn-ghost"
+                              className="btn-ghost"
                               onClick=${() => props.onInspect({
                                 title: `Sandbox · ${keeperName}`,
                                 subtitle: sandbox.backend,
@@ -232,16 +231,16 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                               샌드박스 원시 상태 보기
                             </button>
                             ${sandboxRead.received && html`<button
-                              type="button" class="btn-ghost"
+                              type="button" className="btn-ghost"
                               onClick=${() => void sandboxRead.refresh()}
                             >샌드박스 다시 읽기</button>`}
                           </div>
                         </div>
                       </details>
                     `
-                  : sandboxRead.received && html`<div class="kp-lifecycle-bar">
+                  : sandboxRead.received && html`<div className="kp-lifecycle-bar">
                       <span>현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.</span>
-                      <button type="button" class="btn-ghost" onClick=${() => void sandboxRead.refresh()}>샌드박스 다시 읽기</button>
+                      <button type="button" className="btn-ghost" onClick=${() => void sandboxRead.refresh()}>샌드박스 다시 읽기</button>
                     </div>`}
               `}
         </section>
@@ -249,18 +248,18 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
 
       ${canSandbox && html`
         <details
-          class="ap-disclosure"
+          className="ap-disclosure"
           data-testid="keeper-sandbox-terminal-disclosure"
           open=${isTerminalOpen}
           onToggle=${(e: Event) => {
             setTerminalOpen((e.currentTarget as HTMLDetailsElement).open)
           }}
         >
-          <summary class="ap-disclosure-trigger">
+          <summary className="ap-disclosure-trigger">
             <span>샌드박스 터미널</span>
             <span aria-hidden="true">${isTerminalOpen ? '▾' : '▸'}</span>
           </summary>
-          <div class="ap-disclosure-body">
+          <div className="ap-disclosure-body">
             <${KeeperSandboxTerminal}
               keeperName=${keeperName}
               ownership=${ownership}
@@ -273,10 +272,10 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
       ${canReadWork
         ? html`<${KeeperLocalWork} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} hasActiveTask=${hasActiveTask} tasksReceived=${tasksRead.received} />`
         : personOwned
-          ? html`<p class="kp-card" data-testid="keeper-work-owner-only" role="status">개인 Keeper의 운영자 노트·도구 호출 통계·상세 내역은 소유자 전용입니다. (샌드박스 텔레메트리는 소유자 및 관리자 접근 가능)</p>`
+          ? html`<p className="kp-card" data-testid="keeper-work-owner-only" role="status">개인 Keeper의 운영자 노트·도구 호출 통계·상세 내역은 소유자 전용입니다. (샌드박스 텔레메트리는 소유자 및 관리자 접근 가능)</p>`
           : !operatorOwned
-            ? html`<p class="kp-card" data-testid="keeper-work-ownership-unknown" role="status">Keeper 소유권을 확인할 수 없어 운영자 노트와 도구 호출 통계·내역이 차단되었습니다.</p>`
-            : html`<p class="kp-card">운영자 노트와 도구 호출 통계·내역은 워크스페이스 멤버 로그인 후 사용할 수 있습니다.</p>`}
+            ? html`<p className="kp-card" data-testid="keeper-work-ownership-unknown" role="status">Keeper 소유권을 확인할 수 없어 운영자 노트와 도구 호출 통계·내역이 차단되었습니다.</p>`
+            : html`<p className="kp-card">운영자 노트와 도구 호출 통계·내역은 워크스페이스 멤버 로그인 후 사용할 수 있습니다.</p>`}
     </div>
   `
 }
@@ -340,13 +339,13 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
   return html`
     <${Fragment}>
       <!-- Operator-Note Editor -->
-      <section class="kp-card" aria-label="운영자 노트 편집기">
-        <div class="kp-card-head">
+      <section className="kp-card" aria-label="운영자 노트 편집기">
+        <div className="kp-card-head">
           <h3 title=${`${noteBytes} B`}>Operator Note</h3>
-          <div class="kp-pill-row">
+          <div className="kp-pill-row">
             ${noteRead.received && html`
               <span
-                class="kp-pill"
+                className="kp-pill"
                 data-tone=${note?.pending ? 'brass' : 'default'}
                 role="status"
                 title=${note?.consumed_turn != null ? `턴 #${note.consumed_turn}에 반영됨 · ${noteBytes} B` : `${noteBytes} B`}
@@ -356,12 +355,12 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
                   : note ? '저장된 노트' : '저장된 노트 없음'}
               </span>
             `}
-            ${editedNote !== null && html`<span class="kp-pill" data-tone="warn">저장되지 않은 초안</span>`}
+            ${editedNote !== null && html`<span className="kp-pill" data-tone="warn">저장되지 않은 초안</span>`}
           </div>
         </div>
         <${KeeperReadNotice} label="저장된 운영자 노트" read=${noteRead} />
         <textarea
-          class="kp-textarea"
+          className="kp-textarea"
           rows=${3}
           aria-label="운영자 노트 입력"
           placeholder="다음 턴 시작 시 Keeper에게 전달할 운영자 지시를 작성하세요… (⌘↵ 저장)"
@@ -378,35 +377,35 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
             }
           }}
         />
-        <div class="kp-lifecycle-bar">
+        <div className="kp-lifecycle-bar">
           ${adminLocked
-            ? html`<span class="kp-roster-sub" data-testid="keeper-note-admin-locked">운영자 노트 저장은 관리자 전용입니다.</span>`
+            ? html`<span className="kp-roster-sub" data-testid="keeper-note-admin-locked">운영자 노트 저장은 관리자 전용입니다.</span>`
             : html`
-                <button type="button" class="btn-primary" disabled=${noteSaving || noteDraft.trim() === ''} onClick=${() => void handleSaveNote()}>
+                <button type="button" className="btn-primary" disabled=${noteSaving || noteDraft.trim() === ''} onClick=${() => void handleSaveNote()}>
                   ${noteSaving ? html`<${InlineSpinner} size="xs" /> 저장 중…` : '운영자 노트 저장'}
                 </button>
               `}
-          ${noteSaving && html`<span class="sr-only" role="status">운영자 노트 저장 중…</span>`}
-          ${noteFeedback?.kind === 'failed' && html`<span class="ap-error" role="alert">저장 실패 · ${noteFeedback.text}</span>`}
+          ${noteSaving && html`<span className="sr-only" role="status">운영자 노트 저장 중…</span>`}
+          ${noteFeedback?.kind === 'failed' && html`<span className="ap-error" role="alert">저장 실패 · ${noteFeedback.text}</span>`}
         </div>
       </section>
 
       <!-- Tool Stats 24h Summary -->
-      <section class="kp-card" aria-label="도구 호출 통계">
-        <div class="kp-card-head">
+      <section className="kp-card" aria-label="도구 호출 통계">
+        <div className="kp-card-head">
           <h3>Tool Stats (24h · ${observedCount(statsRead.received, toolStats?.total_entries, statsLimited)} calls)</h3>
         </div>
         <${KeeperReadNotice} label="도구 호출 통계" read=${statsRead} />
         <${RetainedNotice} observation=${toolStats?.retained} />
-        ${statsWarning && html`<p class="kp-roster-sub" role="status">${statsWarning}</p>`}
-        ${statsRead.received && !statsLimited && toolStats?.tools.length === 0 && html`<div class="kp-empty">24h 도구 통계 없음</div>`}
+        ${statsWarning && html`<p className="kp-roster-sub" role="status">${statsWarning}</p>`}
+        ${statsRead.received && !statsLimited && toolStats?.tools.length === 0 && html`<div className="kp-empty">24h 도구 통계 없음</div>`}
         ${toolStats && toolStats.tools.length > 0 && html`
-              <div class="kp-grid-4">
+              <div className="kp-grid-4">
                 ${toolStats.tools.slice(0, 8).map((st) => html`
-                  <div key=${st.name} class="kp-kv-box">
-                    <span class="kp-kv-k kst-tool-stat-key" title=${st.name}>${st.name}</span>
-                    <span class="kp-kv-v">${st.call_count} calls</span>
-                    <span class="kp-roster-sub">
+                  <div key=${st.name} className="kp-kv-box">
+                    <span className="kp-kv-k kst-tool-stat-key" title=${st.name}>${st.name}</span>
+                    <span className="kp-kv-v">${st.call_count} calls</span>
+                    <span className="kp-roster-sub">
                       ok ${st.success_count} · fail ${st.failure_count} · p95 ${Math.round(st.p95_duration_ms)}ms
                     </span>
                   </div>
@@ -417,29 +416,29 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
 
       ${!canReadToolCalls
         ? html`
-            <section class="kp-card" aria-label="도구 호출 내역">
-              <div class="kp-card-head">
+            <section className="kp-card" aria-label="도구 호출 내역">
+              <div className="kp-card-head">
                 <h3>Tool Calls</h3>
               </div>
-              <div class="kp-empty" data-testid="keeper-tool-calls-admin-locked" role="status">
+              <div className="kp-empty" data-testid="keeper-tool-calls-admin-locked" role="status">
                 도구 호출 상세 내역 조회는 관리자 전용입니다.
               </div>
             </section>
           `
         : html`
             <details
-              class="ap-disclosure"
+              className="ap-disclosure"
               data-testid="keeper-tool-calls-disclosure"
               open=${isToolCallsOpen}
               onToggle=${(e: Event) => {
                 setToolCallsOpen((e.currentTarget as HTMLDetailsElement).open)
               }}
             >
-              <summary class="ap-disclosure-trigger">
+              <summary className="ap-disclosure-trigger">
                 <span>도구 호출 내역</span>
                 <span aria-hidden="true">${isToolCallsOpen ? '▾' : '▸'}</span>
               </summary>
-              <div class="ap-disclosure-body">
+              <div className="ap-disclosure-body">
                 <${KeeperLocalToolCalls} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} />
               </div>
             </details>
@@ -464,7 +463,7 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
       header: 'Outcome',
       width: '7rem',
       cell: (r) => html`
-        <span class="kp-pill" data-tone=${recordedToolOutcomeTone(r)}>
+        <span className="kp-pill" data-tone=${recordedToolOutcomeTone(r)}>
           ${r.disposition ?? r.wire_outcome}
         </span>
       `,
@@ -485,13 +484,13 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
 
   return html`
     <!-- Paginated Virtualized Tool Calls -->
-    <section class="kp-card" aria-label="도구 호출 내역">
-      <div class="kp-card-head">
+    <section className="kp-card" aria-label="도구 호출 내역">
+      <div className="kp-card-head">
         <h3>Tool Calls (${observedCount(callsRead.received, toolCalls?.count, callsLimited)})</h3>
-        <div class="kp-pill-row">
+        <div className="kp-pill-row">
           <button
             type="button"
-            class="btn-ghost"
+            className="btn-ghost"
             disabled=${!callsRead.received || toolLimit >= 200}
             onClick=${() => setToolLimit((n) => Math.min(200, n + 50))}
           >
@@ -501,7 +500,7 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
       </div>
       <${KeeperReadNotice} label="도구 호출 내역" read=${callsRead} />
       <${RetainedNotice} observation=${toolCalls?.retained} />
-      ${callsWarning && html`<p class="kp-roster-sub" role="status">${callsWarning}</p>`}
+      ${callsWarning && html`<p className="kp-roster-sub" role="status">${callsWarning}</p>`}
       ${toolCalls && (toolCalls.entries.length > 0 || (callsRead.received && !callsLimited)) && html`
       <${DataTable}
         data=${toolCalls.entries}

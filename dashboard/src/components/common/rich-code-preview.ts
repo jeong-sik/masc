@@ -20,9 +20,9 @@
  */
 
 import { formatByteSize } from '../../workspaces/keepers/tool-result-state'
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { render } from 'preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { ChatPreviewModal } from '../primitives/chat-preview-modal'
 import { AlphaTexScoreView, resolveCssColorToRgba } from './alphatab-score'
 import { copyToClipboard } from './copyable-code'
@@ -323,36 +323,36 @@ function PeleDiagramView({
 
   if (loading) {
     return html`
-      <div ref=${hostRef} class="rich-code-card" data-kind="diagram" data-testid="pele-diagram-card">
-        <div class="rich-code-loading">다이어그램 렌더링 중…</div>
+      <div ref=${hostRef} className="rich-code-card" data-kind="diagram" data-testid="pele-diagram-card">
+        <div className="rich-code-loading">다이어그램 렌더링 중…</div>
       </div>
     `
   }
 
   if (renderError || !dataUri || !svgMarkup) {
     return html`
-      <div ref=${hostRef} class="rich-code-card is-error" data-kind="diagram" data-testid="pele-error-card">
-        <div class="rich-code-toolbar">
-          <span class="rich-code-badge mono">${badgeLabel} · 오류</span>
+      <div ref=${hostRef} className="rich-code-card is-error" data-kind="diagram" data-testid="pele-error-card">
+        <div className="rich-code-toolbar">
+          <span className="rich-code-badge mono">${badgeLabel} · 오류</span>
         </div>
-        <div class="rich-code-error" role="alert">
+        <div className="rich-code-error" role="alert">
           <strong>다이어그램 렌더링 오류:</strong> ${renderError ?? '유효하지 않은 다이어그램 문법입니다.'}
         </div>
-        <pre class="rich-code-source-fallback"><code>${source}</code></pre>
+        <pre className="rich-code-source-fallback"><code>${source}</code></pre>
       </div>
     `
   }
 
   return html`
-    <div ref=${hostRef} class="rich-code-card" data-kind="diagram" data-testid="pele-diagram-card">
-      <div class="rich-code-toolbar">
-        <div class="rich-code-toolbar-left">
-          <span class="rich-code-badge mono">${badgeLabel}</span>
+    <div ref=${hostRef} className="rich-code-card" data-kind="diagram" data-testid="pele-diagram-card">
+      <div className="rich-code-toolbar">
+        <div className="rich-code-toolbar-left">
+          <span className="rich-code-badge mono">${badgeLabel}</span>
         </div>
-        <div class="rich-code-toolbar-right">
+        <div className="rich-code-toolbar-right">
           <button
             type="button"
-            class="rich-code-btn"
+            className="rich-code-btn"
             onClick=${async () => {
               if (await copyToClipboard(source)) {
                 setCopiedSource(true)
@@ -365,7 +365,7 @@ function PeleDiagramView({
           </button>
           <button
             type="button"
-            class="rich-code-btn"
+            className="rich-code-btn"
             onClick=${() => triggerSvgDownload(svgMarkup, `${(diagramType ?? lang ?? 'diagram').toLowerCase()}.svg`)}
             aria-label="SVG 다운로드"
           >
@@ -373,7 +373,7 @@ function PeleDiagramView({
           </button>
           <button
             type="button"
-            class="rich-code-btn"
+            className="rich-code-btn"
             onClick=${() => setZoomOpen(true)}
             aria-label="다이어그램 확대 보기"
           >
@@ -384,19 +384,19 @@ function PeleDiagramView({
 
       <button
         type="button"
-        class="rich-code-diagram-btn"
+        className="rich-code-diagram-btn"
         onClick=${() => setZoomOpen(true)}
         aria-label="다이어그램 크게 보기"
       >
         <img
           src=${dataUri}
           alt=${`${badgeLabel} diagram`}
-          class="rich-code-diagram-img"
+          className="rich-code-diagram-img"
         />
       </button>
 
       ${showSourceToggle && html`
-        <details class="rich-code-source">
+        <details className="rich-code-source">
           <summary>원본 다이어그램 보기</summary>
           <pre><code>${source}</code></pre>
         </details>
@@ -408,7 +408,7 @@ function PeleDiagramView({
           actions=${html`
             <button
               type="button"
-              class="btn-ghost btn-compact"
+              className="btn-ghost btn-compact"
               onClick=${() => triggerSvgDownload(svgMarkup, `${(diagramType ?? lang ?? 'diagram').toLowerCase()}.svg`)}
             >
               SVG 다운로드
@@ -419,7 +419,7 @@ function PeleDiagramView({
           <img
             src=${dataUri}
             alt=${`${badgeLabel} diagram`}
-            class="rich-code-diagram-modal-img"
+            className="rich-code-diagram-modal-img"
           />
         <//>
       `}
@@ -448,22 +448,22 @@ export function RichCodePreviewCard({
     const parsed = useMemo(() => parseChartFenceJson(source), [source])
     if (!parsed) {
       return html`
-        <div class="rich-code-card is-error" data-kind="chart" data-testid="chart-error-card">
-          <div class="rich-code-toolbar">
-            <span class="rich-code-badge mono">CHART · JSON 오류</span>
+        <div className="rich-code-card is-error" data-kind="chart" data-testid="chart-error-card">
+          <div className="rich-code-toolbar">
+            <span className="rich-code-badge mono">CHART · JSON 오류</span>
           </div>
-          <div class="rich-code-error" role="alert">
+          <div className="rich-code-error" role="alert">
             유효한 차트 JSON(<code>series</code> 배열 포함)이 아닙니다. 원본 코드를 표시합니다.
           </div>
-          <pre class="rich-code-source-fallback"><code>${source}</code></pre>
+          <pre className="rich-code-source-fallback"><code>${source}</code></pre>
         </div>
       `
     }
     return html`
-      <div class="rich-code-card" data-kind="chart" data-testid="chart-preview-card">
+      <div className="rich-code-card" data-kind="chart" data-testid="chart-preview-card">
         <${StructuredChartView} block=${parsed} />
         ${showSourceToggle && html`
-          <details class="rich-code-source">
+          <details className="rich-code-source">
             <summary>원본 차트 JSON 보기</summary>
             <pre><code>${source}</code></pre>
           </details>
@@ -544,27 +544,27 @@ export function HighlightedCodeBlock({
 
   return html`
     <div
-      class=${`rich-code-card rich-code-block${wrapped ? ' is-wrapped' : ''}`}
+      className=${`rich-code-card rich-code-block${wrapped ? ' is-wrapped' : ''}`}
       data-kind="code"
       data-lang=${rawLang || 'plain'}
       data-testid="rich-code-block"
       data-collapsed=${foldable ? String(!expanded) : undefined}
     >
-      <div class="rich-code-toolbar">
-        <div class="rich-code-toolbar-left">
-          <span class="rich-code-badge mono">${badge}</span>
-          <span class="rich-code-line-count mono">${foldable ? formatByteSize(bytes) + ' · ' : ''}${plainLines.length}줄</span>
+      <div className="rich-code-toolbar">
+        <div className="rich-code-toolbar-left">
+          <span className="rich-code-badge mono">${badge}</span>
+          <span className="rich-code-line-count mono">${foldable ? formatByteSize(bytes) + ' · ' : ''}${plainLines.length}줄</span>
         </div>
-        <div class="rich-code-toolbar-right">
+        <div className="rich-code-toolbar-right">
           ${foldable && html`
-            <button type="button" class="rich-code-btn" aria-expanded=${expanded ? 'true' : 'false'}
+            <button type="button" className="rich-code-btn" aria-expanded=${expanded ? 'true' : 'false'}
               data-testid="md-code-toggle" onClick=${() => setExpanded(value => !value)}>
               ${expanded ? '접기' : '펼치기'}
             </button>
           `}
           <button
             type="button"
-            class=${`rich-code-btn${wrapped ? ' is-active' : ''}`}
+            className=${`rich-code-btn${wrapped ? ' is-active' : ''}`}
             aria-pressed=${wrapped ? 'true' : 'false'}
             data-testid="rich-code-wrap-btn"
             onClick=${() => setWrapped((cur) => !cur)}
@@ -573,7 +573,7 @@ export function HighlightedCodeBlock({
           </button>
           <button
             type="button"
-            class="rich-code-btn"
+            className="rich-code-btn"
             data-testid="rich-code-copy-btn"
             onClick=${async () => {
               if (await copyToClipboard(normalized)) {
@@ -586,14 +586,14 @@ export function HighlightedCodeBlock({
           </button>
         </div>
       </div>
-      <pre class="rich-code-pre mono" ref=${preRef}><code>${plainLines.map((line, idx) => {
+      <pre className="rich-code-pre mono" ref=${preRef}><code>${plainLines.map((line, idx) => {
         const diffKind = classifyDiffLineRow(line, isDiff)
         const base = diffKind ? `rich-code-row is-diff-${diffKind}` : 'rich-code-row'
         const cls = idx === targetRow ? `${base} is-marked` : base
         return html`
-          <span key=${idx} class=${cls} data-row=${idx}>
-            <span class="rich-code-gutter" aria-hidden="true">${firstLine === null ? '' : idx + firstLine}</span>
-            <span class="rich-code-line">${tokens === null ? (line || ' ') : codeLineContent(tokens, idx, line)}</span>
+          <span key=${idx} className=${cls} data-row=${idx}>
+            <span className="rich-code-gutter" aria-hidden="true">${firstLine === null ? '' : idx + firstLine}</span>
+            <span className="rich-code-line">${tokens === null ? (line || ' ') : codeLineContent(tokens, idx, line)}</span>
           </span>
         `
       })}</code></pre>

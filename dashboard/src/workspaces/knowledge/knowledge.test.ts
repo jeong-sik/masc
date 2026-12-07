@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('uplot', () => {
@@ -118,7 +118,7 @@ describe('workspaces/knowledge', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
@@ -200,7 +200,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi()
 
@@ -264,7 +264,7 @@ describe('workspaces/knowledge', () => {
     }) as typeof fetch
 
     const route = resolveRoute('#board?post=archived-1')
-    render(html`<${KnowledgeWorkspace} subroute=${route.subroute} entityId=${route.entityId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute=${route.subroute} entityId=${route.entityId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     expect(container.querySelector('h2.kn-heading')?.textContent).toBe('Archived post title')
@@ -281,7 +281,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     expect(container.textContent).toContain('게시글을 찾지 못했습니다.')
@@ -318,7 +318,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     // Click 답글 on Post A's comment and type a draft
@@ -417,7 +417,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(10)
 
@@ -462,10 +462,10 @@ describe('workspaces/knowledge', () => {
 
     // Player makes zero board fetches and sees no write controls
     fetchedUrls.length = 0
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
     authSession.value = makePlayerSession()
-    render(html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(8)
     expect(fetchedUrls).toEqual([])
     expect(container.querySelector('form.kn-reply-form')).toBeNull()
@@ -495,7 +495,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(10)
 
@@ -520,7 +520,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(10)
     hearthsUp = false
@@ -556,7 +556,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(10)
 
@@ -587,7 +587,7 @@ describe('workspaces/knowledge', () => {
       })
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith(label))!
     selectWikiView(container, 'lint')
@@ -681,7 +681,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(4)
 
@@ -786,7 +786,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi()
 
@@ -880,7 +880,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi()
 
@@ -1043,7 +1043,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi()
 
@@ -1164,7 +1164,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     expect(container.querySelectorAll('.kn-comment')).toHaveLength(40)
     const parentRow = [...container.querySelectorAll('.kn-comment')].find((row) => row.textContent?.includes(parentEvidence))
@@ -1220,7 +1220,7 @@ describe('workspaces/knowledge', () => {
 
     resetRouterForTests(`/knowledge/board/${post.id}?comment=${comment.id}`)
     try {
-      render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => expect(container.querySelector('.kn-comment')?.textContent).toContain(comment.content))
       expect(reads).toContain(comment.id)
     } finally {
@@ -1299,7 +1299,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(4)
 
@@ -1386,7 +1386,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(6)
     expect(container.textContent).toContain('댓글 더 불러오기 (40 / 120)')
@@ -1485,7 +1485,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(4)
 
@@ -1581,7 +1581,7 @@ describe('workspaces/knowledge', () => {
 
     render(
       html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     await flushUi(4)
     expect(container.textContent).toContain('Before disconnect #2')
@@ -1722,7 +1722,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(3)
 
     const filters = container.querySelector<HTMLDetailsElement>('.kn-wiki-filters')!
@@ -1739,9 +1739,9 @@ describe('workspaces/knowledge', () => {
     expect(linksDisclosure?.querySelector('summary')?.textContent).toContain('Backlinks 1 · Outgoing 1')
 
     // Memory tab removes duplicate timeWindow chips and collapses Temporal Diff raw JSON
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(3)
 
     expect(container.querySelector('[aria-label="전역 시간 창 (timeWindow)"]')).toBeNull()
@@ -1767,7 +1767,7 @@ describe('workspaces/knowledge', () => {
       },
     })) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const shownPane = () => container.querySelector('.md-split')!.getAttribute('data-pane')
     const paneButtons = () => [...container.querySelectorAll<HTMLButtonElement>('.md-switch-btn')]
@@ -1835,7 +1835,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const shownPane = () => container.querySelector('.md-split')!.getAttribute('data-pane')
     const buttonNamed = (scope: string, label: string) =>
@@ -1872,7 +1872,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="board" entityId="post-gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="board" entityId="post-gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
@@ -1931,7 +1931,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="wiki" entityId="page-b" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" entityId="page-b" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const shownPane = () => container.querySelector('.md-split')!.getAttribute('data-pane')
 
     // As it is first drawn, before anything is read: the page, on its way.
@@ -1966,7 +1966,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="artifacts" entityId=${linked.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="artifacts" entityId=${linked.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 
     // As it is first drawn, before anything is read: the artifact, on its way.
     expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
@@ -2019,7 +2019,7 @@ describe('workspaces/knowledge', () => {
     }) as typeof fetch
     const reads = (path: string) => fetchedUrls.filter(url => url.startsWith(path)).length
 
-    render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([1, 1])
     expect(container.textContent).toContain('MVCC World DB')
@@ -2100,7 +2100,7 @@ describe('workspaces/knowledge', () => {
 
     it('Wiki says a linked page is not in the list, and shows no other page in its place', async () => {
       globalThis.fetch = wikiFetch(['page-a'])
-      render(html`<${KnowledgeWorkspace} subroute="wiki" entityId="page-gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${KnowledgeWorkspace} subroute="wiki" entityId="page-gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
 
       expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
@@ -2114,7 +2114,7 @@ describe('workspaces/knowledge', () => {
 
     it('Wiki keeps the page picked after a link when the index is read again', async () => {
       globalThis.fetch = wikiFetch(['page-a', 'page-b'])
-      render(html`<${KnowledgeWorkspace} subroute="wiki" entityId="page-b" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${KnowledgeWorkspace} subroute="wiki" entityId="page-b" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
       expect(detail().textContent).toContain('Body of page-b')
 
@@ -2134,7 +2134,7 @@ describe('workspaces/knowledge', () => {
       const first = artifact('1', 'First report')
       const gone = `artifact-${'9'.repeat(32)}`
       globalThis.fetch = artifactFetch([first])
-      render(html`<${KnowledgeWorkspace} subroute="artifacts" entityId=${gone} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${KnowledgeWorkspace} subroute="artifacts" entityId=${gone} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
 
       expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
@@ -2149,7 +2149,7 @@ describe('workspaces/knowledge', () => {
       const first = artifact('1', 'First report')
       const linked = artifact('2', 'Linked report')
       globalThis.fetch = artifactFetch([first, linked])
-      render(html`<${KnowledgeWorkspace} subroute="artifacts" entityId=${linked.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      render(html`<${KnowledgeWorkspace} subroute="artifacts" entityId=${linked.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
       expect(detail().textContent).toContain('Text of Linked report')
 
@@ -2231,7 +2231,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const shownPane = () => container.querySelector('.md-split')!.getAttribute('data-pane')
     const toList = async () => {
@@ -2347,7 +2347,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(3)
 
     expect(container.textContent).toContain('Ops Runbook')
@@ -2357,7 +2357,7 @@ describe('workspaces/knowledge', () => {
     expect(writeButtons).toHaveLength(0)
 
     // Tolerate omitted pages/backlinks arrays on partial wire response and hide "+ 새 페이지" hint for workers
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
     globalThis.fetch = vi.fn(async () => jsonResponse({
       schema_version: 1,
@@ -2365,7 +2365,7 @@ describe('workspaces/knowledge', () => {
       generated_at_unix: 1732430000,
       data: {},
     })) as typeof fetch
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(3)
     expect(container.textContent).toContain('등록된 Wiki 페이지가 없습니다.')
     expect(container.textContent).not.toContain('+ 새 페이지')
@@ -2401,7 +2401,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const indexAlert = container.querySelector('[role="alert"]')
       expect(indexAlert?.textContent).toContain('pages')
@@ -2532,7 +2532,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Good body')
     })
@@ -2651,7 +2651,7 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Stable initial body')
     })
@@ -2692,9 +2692,9 @@ describe('workspaces/knowledge', () => {
       }
       return jsonResponse({})
     }) as typeof fetch
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const alert = container.querySelector('[role="alert"]')
       expect(alert?.textContent).toContain('pages[0]')
@@ -2740,53 +2740,53 @@ describe('workspaces/knowledge', () => {
 
     // 1. Admin: Artifacts reads /api/v1/published-artifacts; Memory reads /api/v1/memory/world without legacy fallback
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(8)
     expect(seenUrls.some((u) => u === '/api/v1/published-artifacts')).toBe(true)
 
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(8)
     expect(seenUrls.some((u) => u.startsWith('/api/v1/memory/world'))).toBe(true)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/workspace-memory-inventory'))).toBe(false)
 
     // 2. Worker: Board hides Pin & Delete (CanAdmin) while allowing member reads/writes, and reads Artifacts
     seenUrls.length = 0
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'worker' })
-    render(html`<${KnowledgeWorkspace} subroute="board" entityId="post-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="board" entityId="post-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     const buttons = [...container.querySelectorAll('button')].map((b) => b.textContent ?? '')
     expect(buttons.some((t) => t.includes('고정') || t.includes('삭제'))).toBe(false)
 
     seenUrls.length = 0
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(seenUrls.some((u) => u === '/api/v1/published-artifacts')).toBe(true)
 
     // 3. Player: denied Artifacts, Memory, and Wiki (0 fetches)
     seenUrls.length = 0
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
     authSession.value = makePlayerSession()
-    render(html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(container.querySelector('[data-testid="artifacts-admin-locked"]')).not.toBeNull()
     expect(seenUrls).toEqual([])
 
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(seenUrls).toEqual([])
 
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
-    render(html`<${KnowledgeWorkspace} subroute="wiki" entityId="index" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${KnowledgeWorkspace} subroute="wiki" entityId="index" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(seenUrls).toEqual([])
   })

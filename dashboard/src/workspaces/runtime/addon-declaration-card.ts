@@ -13,8 +13,8 @@
  * the file again is the reader's own step, because it replaces the draft.
  */
 
-import { html } from 'htm/preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useEffect, useId, useRef, useState } from 'react'
 import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -289,56 +289,56 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
 
   const rows = Math.min(MAX_ROWS, Math.max(MIN_ROWS, draft.split('\n').length + 1))
   return html`
-    <section class="wka-card rack-declaration" aria-label="선언 파일" data-testid="addon-declaration">
-      <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
+    <section className="wka-card rack-declaration" aria-label="선언 파일" data-testid="addon-declaration">
+      <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
         <h3>선언 파일</h3>
         <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
-          <button type="button" class="btn-ghost" data-testid="addon-declaration-power" disabled=${busy || dirty}
+          <button type="button" className="btn-ghost" data-testid="addon-declaration-power" disabled=${busy || dirty}
             title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
             onClick=${() => void switchPower()}>${enabledNow ? '끄기' : '켜기'}</button>
           ${open
-            ? html`<button type="button" class="btn-ghost" disabled=${busy} onClick=${() => { setOpen(false); setNotice(null) }}>닫기</button>`
-            : html`<button type="button" class="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>열기</button>`}
+            ? html`<button type="button" className="btn-ghost" disabled=${busy} onClick=${() => { setOpen(false); setNotice(null) }}>닫기</button>`
+            : html`<button type="button" className="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>열기</button>`}
         </div>
       </div>
       ${notice !== null && html`
-        <div class=${notice.tone === 'err' ? 'ap-error' : 'dtable-absent'} role=${notice.tone === 'err' ? 'alert' : 'status'}>${notice.text}</div>
+        <div className=${notice.tone === 'err' ? 'ap-error' : 'dtable-absent'} role=${notice.tone === 'err' ? 'alert' : 'status'}>${notice.text}</div>
       `}
       ${awaitsServer && html`
-        <div class="dtable-absent" data-testid="addon-declaration-awaits-server">
+        <div className="dtable-absent" data-testid="addon-declaration-awaits-server">
           파일은 ${enabledNow ? '켜짐' : '꺼짐'}이고, 서버는 아직 ${props.enabled ? '켜짐' : '꺼짐'}으로 알고 있어요. 서버가 설정을 다시 읽으면 바뀌어요.
         </div>
       `}
-      <div class="rack-declaration-run" data-testid="addon-declaration-run">
-        <span>묶음 <span class="mono">${runNow ?? '기록 없음'}</span></span>
+      <div className="rack-declaration-run" data-testid="addon-declaration-run">
+        <span>묶음 <span className="mono">${runNow ?? '기록 없음'}</span></span>
         ${runNow !== null && props.run.applied !== null && runNow !== props.run.applied && html`
-          <span data-testid="addon-declaration-run-awaits-server">· 서버는 아직 <span class="mono">${props.run.applied}</span> 묶음으로 알고 있어요</span>
+          <span data-testid="addon-declaration-run-awaits-server">· 서버는 아직 <span className="mono">${props.run.applied}</span> 묶음으로 알고 있어요</span>
         `}
-        <span class="rack-declaration-run-move">
+        <span className="rack-declaration-run-move">
           <input type="text" list=${runListId} value=${runTarget} placeholder="옮길 묶음 이름" aria-label="옮길 묶음" disabled=${busy}
             onInput=${(event: Event) => setRunTarget((event.currentTarget as HTMLInputElement).value)} />
           <datalist id=${runListId}>${props.run.known.map((run) => html`<option key=${run} value=${run}></option>`)}</datalist>
-          <button type="button" class="btn-ghost" data-testid="addon-declaration-move" disabled=${busy || dirty || move === null}
+          <button type="button" className="btn-ghost" data-testid="addon-declaration-move" disabled=${busy || dirty || move === null}
             title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
             onClick=${() => void moveRun()}>묶음 옮기기</button>
         </span>
       </div>
       ${move !== null && html`
-        <ul class="rack-declaration-move" data-testid="addon-declaration-move-effects">
+        <ul className="rack-declaration-move" data-testid="addon-declaration-move-effects">
           <li data-move="joins">${move.joins.length === 0
-            ? html`<span class="mono">${targetRun}</span> 는 이 모듈 혼자 있는 새 묶음이 됨`
-            : html`<span class="mono">${targetRun}</span> 에서 <span class="mono">${move.joins.join(' ')}</span> 와 같은 묶음이 됨`}</li>
+            ? html`<span className="mono">${targetRun}</span> 는 이 모듈 혼자 있는 새 묶음이 됨`
+            : html`<span className="mono">${targetRun}</span> 에서 <span className="mono">${move.joins.join(' ')}</span> 와 같은 묶음이 됨`}</li>
           ${move.restarts && html`<li data-move="restarts">worker 가 내려갔다가 새로 뜸</li>`}
-          ${move.inputsLost.length > 0 && html`<li data-move="inputs_lost"><span class="mono">${move.inputsLost.join(' ')}</span> 의 출력을 받는 연결이 끊김</li>`}
-          ${move.inputsGained.length > 0 && html`<li data-move="inputs_gained"><span class="mono">${move.inputsGained.join(' ')}</span> 의 출력을 받는 연결이 이어짐</li>`}
-          ${move.readersLost.length > 0 && html`<li data-move="readers_lost"><span class="mono">${move.readersLost.join(' ')}</span> 가 이 모듈의 출력을 받는 연결이 끊김</li>`}
-          ${move.readersGained.length > 0 && html`<li data-move="readers_gained"><span class="mono">${move.readersGained.join(' ')}</span> 가 이 모듈의 출력을 받는 연결이 이어짐</li>`}
+          ${move.inputsLost.length > 0 && html`<li data-move="inputs_lost"><span className="mono">${move.inputsLost.join(' ')}</span> 의 출력을 받는 연결이 끊김</li>`}
+          ${move.inputsGained.length > 0 && html`<li data-move="inputs_gained"><span className="mono">${move.inputsGained.join(' ')}</span> 의 출력을 받는 연결이 이어짐</li>`}
+          ${move.readersLost.length > 0 && html`<li data-move="readers_lost"><span className="mono">${move.readersLost.join(' ')}</span> 가 이 모듈의 출력을 받는 연결이 끊김</li>`}
+          ${move.readersGained.length > 0 && html`<li data-move="readers_gained"><span className="mono">${move.readersGained.join(' ')}</span> 가 이 모듈의 출력을 받는 연결이 이어짐</li>`}
           ${move.unknown.length > 0 && html`
-            <li data-move="unknown"><span class="mono">${move.unknown.join(' ')}</span> 와의 연결은 한쪽 묶음을 몰라 어떻게 되는지 말하지 못함</li>
+            <li data-move="unknown"><span className="mono">${move.unknown.join(' ')}</span> 와의 연결은 한쪽 묶음을 몰라 어떻게 되는지 말하지 못함</li>
           `}
           ${props.run.subscribers.length > 0 && html`
             <li data-move="subscriptions_stay">
-              Keeper <span class="mono">${props.run.subscribers.join(' ')}</span> 의 구독은 떠나는 묶음을 가리킨 채 남음 · 옮긴 뒤 모듈 상세의 끊긴 구독에서 옮기거나 지울 수 있음
+              Keeper <span className="mono">${props.run.subscribers.join(' ')}</span> 의 구독은 떠나는 묶음을 가리킨 채 남음 · 옮긴 뒤 모듈 상세의 끊긴 구독에서 옮기거나 지울 수 있음
             </li>
           `}
         </ul>
@@ -347,14 +347,14 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         <${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} locked=${inputsLocked} onChange=${changeInput} />
       `}
       ${open && read !== null && html`
-        <textarea class="rack-declaration-text mono" aria-label="선언 TOML" spellcheck=${false} rows=${rows} readOnly=${busy}
+        <textarea className="rack-declaration-text mono" aria-label="선언 TOML" spellCheck=${false} rows=${rows} readOnly=${busy}
           value=${draft} onInput=${(event: Event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
-        ${read.messages.map((message, idx) => html`<div key=${idx} class="rack-reason">${message}</div>`)}
-        <div class="rack-declaration-foot">
-          <span class="mono">${read.fileName} · ${read.sourceRevision.slice(0, REVISION_SHOWN)}</span>
+        ${read.messages.map((message, idx) => html`<div key=${idx} className="rack-reason">${message}</div>`)}
+        <div className="rack-declaration-foot">
+          <span className="mono">${read.fileName} · ${read.sourceRevision.slice(0, REVISION_SHOWN)}</span>
           <span style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-            <button type="button" class="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>다시 읽기</button>
-            <button type="button" class="btn-primary" disabled=${busy || !dirty} onClick=${() => void during(async () => { await save(read, draft) })}>저장</button>
+            <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>다시 읽기</button>
+            <button type="button" className="btn-primary" disabled=${busy || !dirty} onClick=${() => void during(async () => { await save(read, draft) })}>저장</button>
           </span>
         </div>
       `}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { html } from 'htm/preact'
-import { cleanup, fireEvent, render } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 

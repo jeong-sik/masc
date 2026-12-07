@@ -7,7 +7,7 @@
  * name the server step that consumes the row, not something the operator does.
  */
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { formatElapsedCompact, formatWaitingSourceLabel } from './chat-blocks'
 import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
 
@@ -117,18 +117,18 @@ export function KeeperWaitingStrip(props: {
     ))
     .join(' · ')
   return html`
-    <details class="kp-waiting-strip" data-testid="chat-waiting-strip">
-      <summary class="kp-activity-group-summary">
-        <span class="kp-pill" data-tone="warn">대기 ${total}건</span>
+    <details className="kp-waiting-strip" data-testid="chat-waiting-strip">
+      <summary className="kp-activity-group-summary">
+        <span className="kp-pill" data-tone="warn">대기 ${total}건</span>
         ${inventory.oldest_age_seconds !== null && html`
-          <span class="kp-pill" title="실제로 기다리는 항목 중 가장 오래된 것의 나이예요. 시각이 안 된 예약은 세지 않아요.">
+          <span className="kp-pill" title="실제로 기다리는 항목 중 가장 오래된 것의 나이예요. 시각이 안 된 예약은 세지 않아요.">
             가장 오래 ${formatElapsedCompact(inventory.oldest_age_seconds)}
           </span>
         `}
-        <span class="kp-block-preview">${preview}${groups.length > 3 ? ` 외 ${groups.length - 3}종` : ''}</span>
+        <span className="kp-block-preview">${preview}${groups.length > 3 ? ` 외 ${groups.length - 3}종` : ''}</span>
       </summary>
       <div
-        class="kp-waiting-groups"
+        className="kp-waiting-groups"
         data-testid="chat-waiting-groups"
         role="region"
         aria-label="대기 목록"
@@ -142,26 +142,26 @@ export function KeeperWaitingStrip(props: {
           return html`
             <div
               key=${group.key}
-              class="kp-waiting-group"
+              className="kp-waiting-group"
               data-waiting-source=${group.source}
               title=${group.nextActions.length > 0 ? `서버 다음 단계: ${group.nextActions.join(', ')}` : undefined}
             >
-              <div class="kp-waiting-group-head">
-                <span class="kp-pill" data-tone="brass">${formatWaitingSourceLabel(group.source)}</span>
-                ${(group.sharedWhat !== null || group.rows.length === 1) && html`<span class="kp-waiting-what">${groupLabel(group)}</span>`}
-                <span class="kp-waiting-count">${group.rows.length}건</span>
-                ${age && html`<span class="kp-waiting-age">${age}</span>`}
+              <div className="kp-waiting-group-head">
+                <span className="kp-pill" data-tone="brass">${formatWaitingSourceLabel(group.source)}</span>
+                ${(group.sharedWhat !== null || group.rows.length === 1) && html`<span className="kp-waiting-what">${groupLabel(group)}</span>`}
+                <span className="kp-waiting-count">${group.rows.length}건</span>
+                ${age && html`<span className="kp-waiting-age">${age}</span>`}
               </div>
               ${single && single.detail_lines.map((line, index) => html`
-                <div class="kp-block-status" key=${`detail:${index}`}>${line}</div>
+                <div className="kp-block-status" key=${`detail:${index}`}>${line}</div>
               `)}
               ${members.length > 0 && html`
-                <ul class="kp-waiting-members">
+                <ul className="kp-waiting-members">
                   ${shown.map((member) => html`
                     <li key=${member.key}>
                       ${member.label}
                       ${member.details.map((line, index) => html`
-                        <div class="kp-block-status" key=${`detail:${index}`}>${line}</div>
+                        <div className="kp-block-status" key=${`detail:${index}`}>${line}</div>
                       `)}
                     </li>
                   `)}
@@ -171,7 +171,7 @@ export function KeeperWaitingStrip(props: {
             </div>
           `
         })}
-        ${unlisted > 0 && html`<div class="kp-block-status">+ 목록에 실리지 않은 ${unlisted}건</div>`}
+        ${unlisted > 0 && html`<div className="kp-block-status">+ 목록에 실리지 않은 ${unlisted}건</div>`}
       </div>
     </details>
   `

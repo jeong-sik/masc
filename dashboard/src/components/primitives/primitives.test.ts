@@ -1,6 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   bumpSessionEpoch,
@@ -33,7 +32,7 @@ describe('components/primitives', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     resetAuthStateForTests()
   })
@@ -59,7 +58,7 @@ describe('components/primitives', () => {
 
     render(
       html`<${DataTable} data=${rows} columns=${columns} getRowId=${(r: MetricRow) => r.id} />`,
-      container,
+      { container },
     )
 
     const bodyRows = container.querySelectorAll('tbody tr')
@@ -97,7 +96,7 @@ describe('components/primitives', () => {
 
     render(
       html`<${DataTable} data=${rows} columns=${columns} getRowId=${(r: Row) => r.id} onRowClick=${onRowClick} />`,
-      container,
+      { container },
     )
 
     const nestedBtn = container.querySelector('[data-testid="nested-btn"]') as HTMLButtonElement
@@ -122,10 +121,10 @@ describe('components/primitives', () => {
       render(
         html`
           <${TargetLockedAction} target=${target} currentRevision=${currentRevision}>
-            <button type="button" class="btn-primary">승인</button>
+            <button type="button" className="btn-primary">승인</button>
           <//>
         `,
-        container,
+        { container },
       )
     }
 
@@ -169,7 +168,7 @@ describe('components/primitives', () => {
           <button type="button">실행</button>
         <//>
       `,
-      container,
+      { container },
     )
     expect(container.querySelector('.tla')!.getAttribute('data-locked')).toBe('true')
 
@@ -181,7 +180,7 @@ describe('components/primitives', () => {
           <button type="button">승인</button>
         <//>
       `,
-      container,
+      { container },
     )
     bumpSessionEpoch()
     render(
@@ -190,7 +189,7 @@ describe('components/primitives', () => {
           <button type="button">승인</button>
         <//>
       `,
-      container,
+      { container },
     )
     expect(container.querySelector('.tla')!.getAttribute('data-locked')).toBe('true')
 
@@ -201,7 +200,7 @@ describe('components/primitives', () => {
           <button type="button">승인</button>
         <//>
       `,
-      container,
+      { container },
     )
     expect(container.querySelector('.tla')!.getAttribute('data-locked')).toBe('false')
   })
@@ -219,7 +218,7 @@ describe('components/primitives', () => {
             <input id="peek-input" type="text" />
           <//>
         `,
-        container,
+        { container },
       )
       await new Promise((r) => setTimeout(r, 0))
 
@@ -238,7 +237,7 @@ describe('components/primitives', () => {
             <input id="peek-input" type="text" />
           <//>
         `,
-        container,
+        { container },
       )
       await new Promise((r) => setTimeout(r, 0))
       expect(document.activeElement).toBe(input)
@@ -281,7 +280,7 @@ describe('components/primitives', () => {
           emptyDetail=${html`<p>선택된 항목 없음</p>`}
         />
       `,
-      container,
+      { container },
     )
     expect(container.querySelector('.md-split')).not.toBeNull()
     expect(container.querySelector('.md-master')!.textContent).toContain('Item 1')
@@ -290,13 +289,13 @@ describe('components/primitives', () => {
     // Switching selectionKey resets detail pane scrollTop to 0
     render(
       html`<${MasterDetail} selectionKey="item-1" master=${html`<div>M</div>`} detail=${html`<div>D1</div>`} />`,
-      container,
+      { container },
     )
     const detailEl = container.querySelector('.md-detail') as HTMLElement
     detailEl.scrollTop = 320
     render(
       html`<${MasterDetail} selectionKey="item-2" master=${html`<div>M</div>`} detail=${html`<div>D2</div>`} />`,
-      container,
+      { container },
     )
     expect(detailEl.scrollTop).toBe(0)
   })
@@ -312,7 +311,7 @@ describe('components/primitives', () => {
           renderItem=${(item: string) => html`<span>${item}</span>`}
         />
       `,
-      container,
+      { container },
     )
 
     const renderedRows = container.querySelectorAll('.vlist-row')
@@ -332,7 +331,7 @@ describe('components/primitives', () => {
         keyboardNavigation=${true}
         renderItem=${(item: string) => html`<button type="button" onClick=${onPick}>${item}</button>`}
       />
-    `, container))
+    `, { container }))
     await draw(items)
 
     const row = (index: number) => container.querySelector<HTMLButtonElement>(`[data-index="${index}"] > button`)
@@ -385,7 +384,7 @@ describe('components/primitives', () => {
             renderItem=${(item: string) => html`<span>${item}</span>`}
           />
         `,
-        container,
+        { container },
       )
       await new Promise((r) => setTimeout(r, 0))
       expect(drawnIndexes('.vlist-row')).toContain(0)
@@ -417,7 +416,7 @@ describe('components/primitives', () => {
             renderItem=${(item: string) => html`<span>${item}</span>`}
           />
         `,
-        container,
+        { container },
       )
       await new Promise((r) => setTimeout(r, 0))
 
@@ -443,7 +442,7 @@ describe('components/primitives', () => {
             renderItem=${(item: string) => html`<span>${item}</span>`}
           />
         `,
-        container,
+        { container },
       )
       await new Promise((r) => setTimeout(r, 0))
 
@@ -467,7 +466,7 @@ describe('components/primitives', () => {
           renderItem=${(item: string) => html`<span>${item}</span>`}
         />
       `,
-      container,
+      { container },
     )
     await new Promise((r) => setTimeout(r, 0))
 
@@ -491,7 +490,7 @@ describe('components/primitives', () => {
     try {
       render(
         html`<${DataTable} data=${longRows} columns=${longColumns} getRowId=${(r: LongRow) => r.id} maxHeight=${280} />`,
-        container,
+        { container },
       )
       await new Promise((r) => setTimeout(r, 0))
       expect(drawnIndexes('tbody tr[data-index]')).toContain(0)
@@ -516,7 +515,7 @@ describe('components/primitives', () => {
     try {
       render(
         html`<${DataTable} data=${longRows} columns=${longColumns} getRowId=${(r: LongRow) => r.id} maxHeight=${280} />`,
-        container,
+        { container },
       )
       await new Promise((r) => setTimeout(r, 0))
 
@@ -542,12 +541,12 @@ describe('components/primitives', () => {
     try {
       const table = (rows: readonly LongRow[]) =>
         html`<${DataTable} data=${rows} columns=${longColumns} getRowId=${(r: LongRow) => r.id} maxHeight=${280} />`
-      render(table(longRows), container)
+      render(table(longRows), { container })
       await new Promise((r) => setTimeout(r, 0))
       expect([...watched].some((element) => element.getAttribute('data-index') === '0')).toBe(true)
 
       // A filter leaves three rows: too few for a window, and they were drawn in it.
-      render(table(longRows.slice(0, 3)), container)
+      render(table(longRows.slice(0, 3)), { container })
       await new Promise((r) => setTimeout(r, 0))
       expect(container.querySelectorAll('tbody tr').length).toBe(3)
 
@@ -567,7 +566,7 @@ describe('components/primitives', () => {
       { id: 'label', header: 'Label', accessor: (r) => r.label },
       { id: 'id', header: 'Id', width: '6rem', accessor: (r) => r.id },
     ]
-    render(html`<${DataTable} data=${longRows.slice(0, 3)} columns=${columns} />`, container)
+    render(html`<${DataTable} data=${longRows.slice(0, 3)} columns=${columns} />`, { container })
 
     expect(container.querySelector('table.dtable')?.getAttribute('data-sized')).toBe('true')
     const widths = [...container.querySelectorAll<HTMLElement>('colgroup col')].map((col) => col.style.width)
@@ -577,7 +576,7 @@ describe('components/primitives', () => {
   })
 
   it('DataTable without column widths stays laid out from its rows', () => {
-    render(html`<${DataTable} data=${longRows.slice(0, 3)} columns=${longColumns} />`, container)
+    render(html`<${DataTable} data=${longRows.slice(0, 3)} columns=${longColumns} />`, { container })
 
     expect(container.querySelector('table.dtable')?.hasAttribute('data-sized')).toBe(false)
     expect(container.querySelector('colgroup')).toBeNull()
@@ -590,7 +589,7 @@ describe('components/primitives', () => {
     ]
     render(
       html`<${DataTable} data=${longRows.slice(0, 3)} columns=${columns} initialSort=${{ id: 'label', desc: true }} />`,
-      container,
+      { container },
     )
 
     expect([...container.querySelectorAll('tbody td')].map((cell) => cell.textContent)).toEqual(['Row 2', 'Row 1', 'Row 0'])
@@ -610,7 +609,7 @@ describe('components/primitives', () => {
 
     render(
       html`<${DataTable} data=${longRows.slice(0, 3)} columns=${columns} initialSort=${{ id: 'label', desc: true }} />`,
-      container,
+      { container },
     )
     const orders: (string | null)[] = [said()]
     for (let presses = 0; presses < 4; presses++) {
@@ -622,8 +621,8 @@ describe('components/primitives', () => {
     expect(orders).toEqual(['descending', 'ascending', 'descending', 'ascending', 'descending'])
     expect(labels()).toEqual(['Row 2', 'Row 1', 'Row 0'])
 
-    render(null, container)
-    render(html`<${DataTable} data=${longRows.slice(0, 3)} columns=${columns} />`, container)
+    render(null, { container })
+    render(html`<${DataTable} data=${longRows.slice(0, 3)} columns=${columns} />`, { container })
     const unsorted: (string | null)[] = [said()]
     for (let presses = 0; presses < 3; presses++) {
       await press()
@@ -672,7 +671,7 @@ describe('components/primitives', () => {
             renderItem=${renderRow}
           />
         `,
-        container,
+        { container },
       )
       await new Promise((r) => setTimeout(r, 0))
       const scroller = container.querySelector<HTMLElement>('.vlist')!
@@ -709,7 +708,7 @@ describe('components/primitives', () => {
             renderItem=${renderRow}
           />
         `,
-        container,
+        { container },
       )
       expect(container.querySelector('.vlist')).toBe(scroller)
       expect(scroller.getAttribute('role')).toBeNull()
@@ -727,7 +726,7 @@ describe('components/primitives', () => {
             renderItem=${renderRow}
           />
         `,
-        container,
+        { container },
       )
       expect(container.querySelector('.vlist')).toBe(scroller)
       expect(scroller.getAttribute('role')).toBe('list')

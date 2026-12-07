@@ -2,7 +2,7 @@
 // or a failed last attempt affects. Wording follows the TUI Runtime screen
 // ("Cred refused", "Rate limit" with a countdown, the failure name).
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { formatRelativeSec } from '../../lib/format-time'
 import { causeBadgeStyle, formatLocalReleaseTime, formatReleaseSummary } from './quota-rest-groups'
 import {
@@ -60,9 +60,9 @@ function LivenessRow({ row, nowUnix }: { row: RuntimeLivenessRow; nowUnix: numbe
     >
       <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', minWidth: 0 }}>
         <span style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${runtime.model || runtime.id}</span>
-        <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${runtime.id}</span>
+        <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${runtime.id}</span>
       </span>
-      <span class="mono tnum" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-11)' }}>
+      <span className="mono tnum" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-11)' }}>
         ${blocked && html`
           <span style=${{ ...causeBadgeStyle(blocked.tone), ...PILL_STYLE }}>${blocked.label}</span>
           <span style=${{ color: 'var(--fg-2)' }}>${blocked.when}</span>
@@ -89,7 +89,7 @@ export function RuntimeLivenessPanel({
   const anyRefused = rows.some((row) => row.block?.kind === 'credential_refused')
   return html`
     <section
-      class="wka-card"
+      className="wka-card"
       data-testid="runtime-liveness-panel"
       aria-label="호출이 막히거나 실패한 런타임"
       style=${{

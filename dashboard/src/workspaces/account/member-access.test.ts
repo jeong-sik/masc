@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h, render } from 'preact'
-import { act, fireEvent, waitFor } from '@testing-library/preact'
+import { h } from '../../lib/html'
+import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
@@ -137,7 +137,7 @@ describe('Members tab shows one person access', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     container.remove()
     vi.restoreAllMocks()
   })
@@ -172,7 +172,7 @@ describe('Members tab shows one person access', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'members', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+      render(h(AccountWorkspace, { subroute: 'members', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => {
       expect(container.querySelector('[data-member-id="u-member-3"]')).not.toBeNull()
@@ -252,7 +252,7 @@ describe('Members tab shows one person access', () => {
     })
 
     await act(async () => {
-      render(h(AccountWorkspace, { subroute: 'members', onNavigate: vi.fn(), onInspect: vi.fn() }), container)
+      render(h(AccountWorkspace, { subroute: 'members', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => {
       expect(container.querySelector('[data-member-id="u-admin-1"]')).not.toBeNull()

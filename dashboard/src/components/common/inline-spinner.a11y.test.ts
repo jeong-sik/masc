@@ -9,8 +9,8 @@
 // require a label) AND that consumer-supplied aria-label is
 // surfaced correctly when the spinner stands alone in a region.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { axe } from 'jest-axe'
 import { InlineSpinner } from './inline-spinner'
 
@@ -21,7 +21,7 @@ describe('InlineSpinner a11y', () => {
     document.body.appendChild(container)
   })
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     document.body.removeChild(container)
   })
 
@@ -31,7 +31,7 @@ describe('InlineSpinner a11y', () => {
     // visual. axe should accept this — no role, no aria-label.
     render(
       html`<p><${InlineSpinner} /> Saving changes...</p>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })
@@ -39,7 +39,7 @@ describe('InlineSpinner a11y', () => {
   it('size=xs passes axe', async () => {
     render(
       html`<p><${InlineSpinner} size="xs" /> Loading</p>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })
@@ -47,7 +47,7 @@ describe('InlineSpinner a11y', () => {
   it('size=md tone=muted passes axe', async () => {
     render(
       html`<p><${InlineSpinner} size="md" tone="muted" /> Working</p>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })
@@ -59,9 +59,9 @@ describe('InlineSpinner a11y', () => {
     render(
       html`<div role="status" aria-live="polite">
         <${InlineSpinner} />
-        <span class="sr-only">Loading</span>
+        <span className="sr-only">Loading</span>
       </div>`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })
@@ -69,7 +69,7 @@ describe('InlineSpinner a11y', () => {
   it('standalone with ariaLabel passes axe', async () => {
     render(
       html`<${InlineSpinner} ariaLabel="Loading task state" />`,
-      container,
+      { container },
     )
     expect(await axe(container)).toHaveNoViolations()
   })

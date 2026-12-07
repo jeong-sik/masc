@@ -1,6 +1,6 @@
-import { html } from 'htm/preact'
-import { cleanup, fireEvent, render } from '@testing-library/preact'
-import { useRef } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   SplitHandle,

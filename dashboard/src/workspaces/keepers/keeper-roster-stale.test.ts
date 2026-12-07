@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { html } from 'htm/preact'
-import { act, cleanup, render } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { act, cleanup, render } from '@testing-library/react'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import { observedValue } from '../../core/resource-cache'
 import { formatTimeHmMs } from '../../lib/format-time'

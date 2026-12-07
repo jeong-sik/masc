@@ -6,9 +6,8 @@
  * - Strictly read-only inspector surface (never owns inline HITL mutations).
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 import { isEditableTarget } from '../../lib/keyboard'
 import { SplitHandle, useSplitSize } from './split-handle'
@@ -24,12 +23,12 @@ const QPEEK_WIDE_THRESHOLD = 640
 export interface QuickPeekDrawerProps {
   readonly open: boolean
   readonly title: string
-  readonly subtitle?: ComponentChildren
+  readonly subtitle?: ReactNode
   readonly mode?: QuickPeekMode
   readonly defaultWide?: boolean
   readonly onClose: () => void
-  readonly headerActions?: ComponentChildren
-  readonly children: ComponentChildren
+  readonly headerActions?: ReactNode
+  readonly children: ReactNode
 }
 
 function detectDesktopPush(): boolean {
@@ -157,14 +156,14 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
   return html`
     ${isOverlay && html`
       <div
-        class="qpeek-backdrop"
+        className="qpeek-backdrop"
         aria-hidden="true"
         onClick=${props.onClose}
       />
     `}
     <aside
       ref=${drawerRef}
-      class="qpeek"
+      className="qpeek"
       role=${isOverlay ? 'dialog' : 'complementary'}
       aria-modal=${isOverlay ? 'true' : undefined}
       aria-label=${props.title}
@@ -187,16 +186,16 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
         label="미리보기 서랍 너비 조절"
         className="qpeek-split-handle"
       />
-      <header class="qpeek-head">
+      <header className="qpeek-head">
         <div>
-          <h2 class="qpeek-title">${props.title}</h2>
-          ${props.subtitle && html`<div class="qpeek-sub">${props.subtitle}</div>`}
+          <h2 className="qpeek-title">${props.title}</h2>
+          ${props.subtitle && html`<div className="qpeek-sub">${props.subtitle}</div>`}
         </div>
-        <div class="qpeek-actions">
+        <div className="qpeek-actions">
           ${props.headerActions}
           <button
             type="button"
-            class="btn-ghost"
+            className="btn-ghost"
             aria-pressed=${wide ? 'true' : 'false'}
             aria-label=${wide ? '기본 너비로 축소' : '넓게 보기'}
             title=${wide ? '기본 너비로 축소' : '넓게 보기'}
@@ -207,7 +206,7 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
           <button
             ref=${closeBtnRef}
             type="button"
-            class="btn-ghost"
+            className="btn-ghost"
             aria-label="닫기"
             onClick=${props.onClose}
           >
@@ -215,7 +214,7 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
           </button>
         </div>
       </header>
-      <div ref=${bodyRef} class="qpeek-body">
+      <div ref=${bodyRef} className="qpeek-body">
         ${props.children}
       </div>
     </aside>

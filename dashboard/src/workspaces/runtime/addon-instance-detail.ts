@@ -5,8 +5,8 @@
  * the server validates every action against the same schema.
  */
 
-import { html } from 'htm/preact'
-import { useState } from 'preact/hooks'
+import { html } from '../../lib/html'
+import { useState } from 'react'
 import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
 
 const ROWS_PER_LANE = 5
@@ -82,19 +82,19 @@ export function LaneAddonReadings({ instance, rows }: {
     <section data-testid="addon-readings" aria-label="패키지 readings" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
       ${description && html`<p style=${{ margin: 0, color: 'var(--fg-2)' }}>${description}</p>`}
       ${instance.runtime_presence !== 'live'
-        ? html`<div class="dtable-absent">지난 기록이라 현재 관측 행이 없습니다.</div>`
+        ? html`<div className="dtable-absent">지난 기록이라 현재 관측 행이 없습니다.</div>`
         : readings.length === 0
-          ? html`<div class="dtable-absent">이 패키지는 readings 를 선언하지 않았습니다.</div>`
+          ? html`<div className="dtable-absent">이 패키지는 readings 를 선언하지 않았습니다.</div>`
           : laneIds.map((laneId) => {
               const laneRows = rows.filter((row) => row.lane_id === `${instance.instance_id}/${laneId}`)
               const shown = laneRows.slice(0, ROWS_PER_LANE)
               return html`
                 <div key=${laneId}>
-                  <div class="mono" style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>
+                  <div className="mono" style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>
                     ${laneId}${laneRows.length > shown.length ? ` · ${laneRows.length}행 중 ${shown.length}행` : ''}
                   </div>
                   ${laneRows.length === 0
-                    ? html`<div class="dtable-absent">관측 행 없음</div>`
+                    ? html`<div className="dtable-absent">관측 행 없음</div>`
                     : shown.map((row, rowIndex) => html`
                         <div key=${String(row.id ?? rowIndex)} style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-1)' }}>
                           ${typeof row.title === 'string' && html`<div style=${{ fontWeight: 600 }}>${row.title}</div>`}
@@ -248,7 +248,7 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
     const required = requiredNames(variant!).includes(name)
     const control = choices
       ? required && choices.length === 1
-        ? html`<input name=${name} class="mono" readOnly value=${String(choices[0])} style=${inputStyle} />`
+        ? html`<input name=${name} className="mono" readOnly value=${String(choices[0])} style=${inputStyle} />`
         : html`
             <select name=${name} value=${value} onChange=${onInput} style=${inputStyle}>
               <option value="">${required ? '선택…' : '(보내지 않음)'}</option>
@@ -257,10 +257,10 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
           `
       : property.type === 'string' || property.type === 'integer' || property.type === 'number'
         ? html`<input name=${name} type="text" inputMode=${property.type === 'string' ? 'text' : 'decimal'} value=${value} onInput=${onInput} style=${inputStyle} />`
-        : html`<textarea name=${name} rows=${2} class="mono" placeholder="JSON" value=${value} onInput=${onInput} style=${inputStyle} />`
+        : html`<textarea name=${name} rows=${2} className="mono" placeholder="JSON" value=${value} onInput=${onInput} style=${inputStyle} />`
     return html`
       <label key=${`${variantIndex}-${name}`} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-        <span><span class="mono">${name}</span>${required ? ' *' : ''}</span>
+        <span><span className="mono">${name}</span>${required ? ' *' : ''}</span>
         ${typeof property.description === 'string' && html`<span style=${{ color: 'var(--fg-3)' }}>${property.description}</span>`}
         ${control}
       </label>
@@ -282,20 +282,20 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
         ? html`
             <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
               <span>액션 호출 (JSON)</span>
-              <textarea rows=${3} class="mono" value=${rawJson} style=${inputStyle}
+              <textarea rows=${3} className="mono" value=${rawJson} style=${inputStyle}
                 onInput=${(e: Event) => setRawJson((e.target as HTMLTextAreaElement).value)} />
             </label>
           `
         : Object.entries(variant!.properties as Json).map(([name, property]) => field(name, property))}
       <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-        <button type="button" class="btn-primary" onClick=${submit}>액션 실행</button>
+        <button type="button" className="btn-primary" onClick=${submit}>액션 실행</button>
         ${variant !== null && html`
-          <button type="button" class="btn-ghost" aria-pressed=${rawMode} onClick=${() => setRawMode(!rawMode)}>JSON 직접 입력</button>
+          <button type="button" className="btn-ghost" aria-pressed=${rawMode} onClick=${() => setRawMode(!rawMode)}>JSON 직접 입력</button>
         `}
       </div>
       <details>
         <summary>광고된 action schema</summary>
-        <pre class="mono" style=${{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 'var(--fs-11)' }}>${JSON.stringify(schema, null, 2)}</pre>
+        <pre className="mono" style=${{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 'var(--fs-11)' }}>${JSON.stringify(schema, null, 2)}</pre>
       </details>
     </div>
   `

@@ -4,8 +4,8 @@
 // runtime row names the account by the email the setup inventory read.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { html } from 'htm/preact'
-import { cleanup, fireEvent, render } from '@testing-library/preact'
+import { html } from '../../lib/html'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { observedLoading, observedValue, resourceCache } from '../../core/resource-cache'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'

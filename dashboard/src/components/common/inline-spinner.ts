@@ -14,7 +14,7 @@
 //     border-[var(--color-accent-fg)] border-t-transparent animate-spin
 // This primitive pins the canonical 3 sizes + 2 tones.
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 
 export type InlineSpinnerSize = 'xs' | 'sm' | 'md'
 export type InlineSpinnerTone = 'accent' | 'muted'
@@ -125,7 +125,7 @@ export function InlineSpinner({
   const normalizedAriaLabel = normalizeInlineSpinnerAriaLabel(ariaLabel)
   const cls = inlineSpinnerClasses(size, tone, cx)
   return html`<span
-    class=${cls}
+    className=${cls}
     role=${summary.hasSemanticLabel ? 'status' : undefined}
     aria-label=${normalizedAriaLabel}
     aria-hidden=${summary.hasSemanticLabel ? undefined : 'true'}

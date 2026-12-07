@@ -10,7 +10,7 @@
  * - Automatically clears cached entries & aborts in-flight loaders on `sessionEpoch` advance.
  */
 
-import { batch, signal, type ReadonlySignal, type Signal } from '@preact/signals'
+import { batch, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import type { Result } from '../lib/result'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from './auth'
 import type { ApiError } from './transport'

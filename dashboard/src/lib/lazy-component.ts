@@ -1,4 +1,5 @@
-import { createElement, type ComponentType, type VNode } from 'preact'
+import { h } from './html'
+import type { ComponentType, ReactElement } from 'react'
 
 export interface PreloadableLazy<P extends object> {
   readonly Component: ComponentType<P>
@@ -46,8 +47,8 @@ export function createPreloadableLazy<P extends object>(
     return pending
   }
 
-  function PreloadableLazyComponent(props: P): VNode<P> {
-    if (resolved !== null) return createElement(resolved, props)
+  function PreloadableLazyComponent(props: P): ReactElement<P> {
+    if (resolved !== null) return h(resolved, props)
     if (renderError !== null) {
       const err = renderError
       renderError = null

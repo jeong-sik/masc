@@ -6,8 +6,8 @@
 // hot path; the fallback is verified by directly importing the
 // generator and checking that __resetForTests is symmetric with it.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { render } from 'preact'
-import { html } from 'htm/preact'
+import { render } from '@testing-library/react'
+import { html } from '../../src/lib/html'
 import { useId, __resetForTests } from './use-id'
 
 let container: HTMLElement
@@ -19,7 +19,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  render(null, container)
+  render(null, { container })
   container.remove()
 })
 
@@ -30,7 +30,7 @@ describe('useId — stability', () => {
       captured.push(useId())
       return html`<span>ok</span>`
     }
-    render(html`<${Probe} />`, container)
+    render(html`<${Probe} />`, { container })
     expect(captured.length).toBeGreaterThan(0)
     expect(typeof captured[0]).toBe('string')
     expect(captured[0]!.length).toBeGreaterThan(0)
@@ -42,9 +42,9 @@ describe('useId — stability', () => {
       captured.push(useId())
       return html`<span>ok</span>`
     }
-    render(html`<${Probe} />`, container)
-    render(html`<${Probe} />`, container)
-    render(html`<${Probe} />`, container)
+    render(html`<${Probe} />`, { container })
+    render(html`<${Probe} />`, { container })
+    render(html`<${Probe} />`, { container })
     // Re-render of the same component instance is observed as repeated
     // useId() calls; all must yield the same string.
     expect(captured.length).toBeGreaterThanOrEqual(2)
@@ -62,7 +62,7 @@ describe('useId — uniqueness across instances', () => {
       ids.push(useId())
       return html`<span>x</span>`
     }
-    render(html`<div><${Probe} /><${Probe} /></div>`, container)
+    render(html`<div><${Probe} /><${Probe} /></div>`, { container })
     expect(ids.length).toBe(2)
     expect(ids[0]).not.toBe(ids[1])
   })
@@ -75,7 +75,7 @@ describe('useId — uniqueness across instances', () => {
     }
     render(
       html`<${Probe}><${Probe}><${Probe} /><//><//>`,
-      container,
+      { container },
     )
     expect(ids.length).toBe(3)
     expect(new Set(ids).size).toBe(3)
@@ -89,7 +89,7 @@ describe('useId — id format', () => {
       captured = useId()
       return html`<span id=${captured}>x</span>`
     }
-    render(html`<${Probe} />`, container)
+    render(html`<${Probe} />`, { container })
     // Must round-trip through DOM without selector escaping
     const found = container.querySelector(`#${CSS.escape(captured)}`)
     expect(found).not.toBeNull()

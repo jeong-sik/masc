@@ -1,4 +1,4 @@
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { HighlightedCodeBlock } from './rich-code-preview'
 import {
   editBody,
@@ -21,9 +21,9 @@ function fieldValue(value: unknown): string {
 
 function editRows(side: EditSide, body: string, tokens: CodeTokenRows | null) {
   return sourceLines(body).map((line, index) => html`
-    <span key=${`${side}:${index}`} class="udiff-row source-edit-row" data-kind=${side}>
-      <span class="udiff-gutter" aria-hidden="true">${EDIT_MARKER[side]}</span>
-      <span class="udiff-code">${codeLineContent(tokens, index, line)}</span>
+    <span key=${`${side}:${index}`} className="udiff-row source-edit-row" data-kind=${side}>
+      <span className="udiff-gutter" aria-hidden="true">${EDIT_MARKER[side]}</span>
+      <span className="udiff-code">${codeLineContent(tokens, index, line)}</span>
     </span>
   `)
 }
@@ -43,8 +43,8 @@ function EditDiffBlock(props: {
   const oldTokens = useCodeTokens(oldBody, props.rawLang)
   const newTokens = useCodeTokens(newBody, props.rawLang)
   return html`
-    <div class="udiff-shell">
-      <pre class="udiff-pre mono" data-testid="source-edit-diff">${editRows('del', oldBody, oldTokens)}${editRows('add', newBody, newTokens)}</pre>
+    <div className="udiff-shell">
+      <pre className="udiff-pre mono" data-testid="source-edit-diff">${editRows('del', oldBody, oldTokens)}${editRows('add', newBody, newTokens)}</pre>
     </div>
   `
 }
@@ -62,11 +62,11 @@ export function SourcePayloadView(props: {
   const { source, rest } = props.payload
   const rawLang = languageTagOfPath(source.path)
   return html`
-    <div class="source-payload" data-testid="source-payload">
+    <div className="source-payload" data-testid="source-payload">
       ${rest.length > 0 && html`
-        <div class="source-payload-fields">
+        <div className="source-payload-fields">
           ${rest.map(([key, value]) => html`
-            <span key=${key} class="source-payload-field mono">${key}: ${fieldValue(value)}</span>
+            <span key=${key} className="source-payload-field mono">${key}: ${fieldValue(value)}</span>
           `)}
         </div>
       `}

@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/preact'
-import { html } from 'htm/preact'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { html } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'

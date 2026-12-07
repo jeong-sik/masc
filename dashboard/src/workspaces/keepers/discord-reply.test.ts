@@ -3,9 +3,8 @@ import { webcrypto } from 'node:crypto'
 import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
-import { html } from 'htm/preact'
-import { render } from 'preact'
-import { act } from 'preact/test-utils'
+import { html } from '../../lib/html'
+import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ObserverFrame } from '../../core/observer'
 import { DiscordReplyPanel } from './discord-reply-panel'
@@ -81,7 +80,7 @@ function button(name: string): HTMLButtonElement {
 
 async function mount() {
   await act(async () => {
-    render(html`<${DiscordReplyPanel} target=${target} authority=${{ actor: "local-admin", epoch: currentSessionEpoch(), workspace }} onClose=${() => {}} />`, container)
+    render(html`<${DiscordReplyPanel} target=${target} authority=${{ actor: "local-admin", epoch: currentSessionEpoch(), workspace }} onClose=${() => {}} />`, { container })
   })
 }
 
@@ -139,7 +138,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  act(() => render(null, container))
+  act(() => render(null, { container }))
   container.remove()
   sessionStorage.clear()
   vi.unstubAllGlobals()
@@ -174,7 +173,7 @@ describe('Dashboard Discord reply', () => {
           originLabel="Discord · 연구실 · #support"
           onClose=${() => {}}
         />`,
-        container,
+        { container },
       )
     })
     expect(container.querySelector('.kp-msg-head .kp-pill')?.textContent?.trim()).toBe('Discord · 연구실 · #support')
@@ -206,7 +205,7 @@ describe('Dashboard Discord reply', () => {
       { id: body.operation_id, fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/) },
     ])
 
-    act(() => render(null, container))
+    act(() => render(null, { container }))
     await mount()
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
     await vi.waitFor(() => expect(container.querySelector('a[href$="/400"]')).not.toBeNull())
@@ -369,7 +368,7 @@ describe('Dashboard Discord reply', () => {
     await act(async () => { sendButton().click() })
     await vi.waitFor(() => expect(container.textContent).toContain('offline before admission'))
     offline = false
-    act(() => render(null, container))
+    act(() => render(null, { container }))
     await mount()
     await vi.waitFor(() => expect(container.querySelector('textarea')).not.toBeNull())
     await pick('second.pdf')
@@ -470,7 +469,7 @@ describe('Dashboard Discord reply', () => {
     await mount()
     await submitText('이 답장을 보냅니다.')
     await vi.waitFor(() => expect(container.textContent).toContain('offline before admission'))
-    act(() => render(null, container))
+    act(() => render(null, { container }))
     await mount()
     await vi.waitFor(() => expect(container.querySelector('textarea')).not.toBeNull())
     await submitText('다른 답장', '같은 작업으로 다시 보내기')

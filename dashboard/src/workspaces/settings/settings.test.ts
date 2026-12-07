@@ -1,5 +1,5 @@
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -97,7 +97,7 @@ describe('workspaces/settings', () => {
 
   afterEach(() => {
     disposePrefs()
-    render(null, container)
+    render(null, { container })
     container.remove()
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
@@ -154,7 +154,7 @@ describe('workspaces/settings', () => {
     const inspected: WorkspaceInspectPayload[] = []
     render(
       html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => inspected.push(p)} />`,
-      container,
+      { container },
     )
     const selectEl = await vi.waitFor(() => {
       const el = container.querySelector<HTMLSelectElement>('select[aria-label="server.log_level"]')
@@ -272,7 +272,7 @@ describe('workspaces/settings', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${SettingsWorkspace} subroute="runtime" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${SettingsWorkspace} subroute="runtime" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const input = await vi.waitFor(() => {
       const field = container.querySelector<HTMLInputElement>('[aria-label="server.port"]')
       expect(field).not.toBeNull()
@@ -325,7 +325,7 @@ describe('workspaces/settings', () => {
 
     render(
       html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      container,
+      { container },
     )
     const selectEl = await vi.waitFor(() => {
       const el = container.querySelector<HTMLSelectElement>('select[aria-label="server.log_level"]')
@@ -363,7 +363,7 @@ describe('workspaces/settings', () => {
     })) as typeof fetch
 
     navigate('/settings?section=candle')
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const activeCategory = container.querySelector('nav button[aria-current="page"]')
       expect(activeCategory?.textContent).toContain('Board, Memory & Candle')
@@ -417,7 +417,7 @@ describe('workspaces/settings', () => {
       role: 'admin',
       csrfToken: 'csrf-ma',
     })
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('select[aria-label="server.log_level"]')).not.toBeNull()
     })
@@ -428,18 +428,18 @@ describe('workspaces/settings', () => {
 
     // 2. Worker makes zero config/schema or export fetches
     seenUrls.length = 0
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'worker' })
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(seenUrls).toEqual([])
 
     // 3. Player makes zero config/schema or export fetches
-    render(null, container)
+    render(null, { container })
     resourceCache.clearAll()
     authSession.value = makePlayerSession()
-    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(seenUrls).toEqual([])
   })

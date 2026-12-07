@@ -8,8 +8,8 @@
  * to `<DocumentAttachmentCard>` for other binaries or custom `renderDocumentPreview`).
  */
 
-import { html } from 'htm/preact'
-import type { ComponentChildren } from 'preact'
+import { html } from '../../lib/html'
+import type { ReactNode } from 'react'
 import {
   dedupeAttachments,
   documentFormatOfFilename,
@@ -37,7 +37,7 @@ export interface AttachmentGalleryProps {
   readonly hwpStudioUrl?: string
   readonly onImportedDraft?: DocumentPreviewCardProps['onImportedDraft']
   readonly onHwpSaved?: DocumentPreviewCardProps['onHwpSaved']
-  readonly renderDocumentPreview?: (attachment: AttachmentRef) => ComponentChildren
+  readonly renderDocumentPreview?: (attachment: AttachmentRef) => ReactNode
 }
 
 export function AttachmentGallery({
@@ -57,9 +57,9 @@ export function AttachmentGallery({
   const others = unique.filter((a) => a.kind !== 'image' && !isWorkspaceRasterMime(a.mime_type))
 
   return html`
-    <div class=${`att-gallery${compact ? ' att-gallery--compact' : ''}`} data-testid="attachment-gallery">
+    <div className=${`att-gallery${compact ? ' att-gallery--compact' : ''}`} data-testid="attachment-gallery">
       ${images.length > 0 && html`
-        <div class=${`att-image-grid${images.length === 1 ? ' att-image-grid--single' : ''}`}>
+        <div className=${`att-image-grid${images.length === 1 ? ' att-image-grid--single' : ''}`}>
           ${images.map((att) => html`
             <${WorkspaceChatImage}
               key=${att.attachment_id || att.url}
@@ -73,7 +73,7 @@ export function AttachmentGallery({
         </div>
       `}
       ${others.length > 0 && html`
-        <div class="att-nonimage-list">
+        <div className="att-nonimage-list">
           ${others.map((att) => {
             const key = att.attachment_id || att.url
             if (isMidiMimeType(att.mime_type, att.filename)) {

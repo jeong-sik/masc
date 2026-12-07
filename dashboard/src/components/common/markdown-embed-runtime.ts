@@ -2,7 +2,7 @@
 // (images + audio/video/MIDI/document fallback), YouTube click-to-play slots,
 // and lazy MathML hydration for `markdown-renderer.ts`.
 
-import { html } from 'htm/preact'
+import { html } from '../../lib/html'
 import { render as preactRender } from 'preact'
 import type { AttachmentRef } from '../../api/attachments'
 import {

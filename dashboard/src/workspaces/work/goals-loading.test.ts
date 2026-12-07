@@ -1,5 +1,5 @@
-import { fireEvent, render, waitFor, within } from '@testing-library/preact'
-import { h } from 'preact'
+import { fireEvent, render, waitFor, within } from '@testing-library/react'
+import { h } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { App } from '../../app'
 import * as auth from '../../core/auth'

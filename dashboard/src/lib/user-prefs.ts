@@ -8,7 +8,7 @@
  * corrupt or partial `localStorage` payloads can never crash the dashboard.
  */
 
-import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/signals'
+import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/signals-react'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
 import { persistentSignal } from './persisted-ui-signal'
 

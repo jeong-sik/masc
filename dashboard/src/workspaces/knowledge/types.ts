@@ -9,7 +9,7 @@
  *   on `/api/v1/memory/diff`, Memory Flow `uPlot` series builder, and all 5 Librarian Recovery Acts.
  */
 
-import type { ComponentChildren } from 'preact'
+import type { ReactNode } from 'react'
 import { decodeAttachmentRef, dedupeAttachments, type AttachmentRef } from '../../api/attachments'
 import { boardTypedMedia, normalizeBoardAttachments, type BoardTypedMedia } from '../../api/board'
 import type { TimeWindow } from '../../core/time-window'
@@ -20,7 +20,7 @@ export interface WorkspaceInspectPayload {
   subtitle?: string
   kind: string
   data?: unknown
-  render?: () => ComponentChildren
+  render?: () => ReactNode
 }
 
 export interface WorkspaceViewProps {

@@ -15,8 +15,8 @@
  *   without naming the preset.
  */
 
-import { html } from 'htm/preact'
-import { signal } from '@preact/signals'
+import { html } from '../../lib/html'
+import { signal } from '@preact/signals-react'
 import { sessionEpoch } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import { RestoreReportView } from './preset-restore-report'
@@ -106,14 +106,14 @@ export function PresetFeedback() {
   if (state.epoch !== epoch) return null
   return html`
     ${state.active !== null && html`
-      <div class="wka-card" role="status" data-testid="preset-write-pending">
+      <div className="wka-card" role="status" data-testid="preset-write-pending">
         ${state.active.target} 프리셋 ${state.active.action} 중…
       </div>
     `}
     ${state.refusal !== null && html`
-      <div role="alert" class="ap-error" data-testid="preset-refusal" style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
+      <div role="alert" className="ap-error" data-testid="preset-refusal" style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
         <span style=${{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>${state.refusal}</span>
-        <button type="button" class="btn-ghost btn-compact" data-testid="preset-refusal-dismiss" onClick=${() => dismiss('refusal', epoch)}>닫기</button>
+        <button type="button" className="btn-ghost btn-compact" data-testid="preset-refusal-dismiss" onClick=${() => dismiss('refusal', epoch)}>닫기</button>
       </div>
     `}
     ${state.report !== null && html`

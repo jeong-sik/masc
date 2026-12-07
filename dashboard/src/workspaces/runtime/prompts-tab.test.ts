@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { html } from 'htm/preact'
-import { render } from 'preact'
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
@@ -88,7 +88,7 @@ describe('Runtime → Prompts', () => {
   })
 
   afterEach(() => {
-    render(null, container)
+    render(null, { container })
     // Drafts and requests outlast the tab within a session; a new one starts empty.
     bumpSessionEpoch()
     resetShellStateForTests()
@@ -99,7 +99,7 @@ describe('Runtime → Prompts', () => {
   })
 
   const mount = (subroute = 'prompts') =>
-    render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
   const lastToast = () => shellToasts.value.at(-1)
   const listKeys = () => Array.from(container.querySelectorAll('[role="listitem"] .mono')).map(n => n.textContent)
   const pick = async (key: string) => {

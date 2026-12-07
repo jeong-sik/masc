@@ -4458,10 +4458,10 @@ let a_member_reads_what_the_workspace_shares () =
            ~recipient_lookup:every_name_declared
            ());
       let operator = Masc_board_handlers.Board_access.Operator in
-      let create_post ?(author = "author-a") ?visibility ?hearth ~title content =
+      let create_post ?visibility ?hearth ~title content =
         match
           Masc.Board_dispatch.create_post
-            ~author
+            ~author:"author-a"
             ~title
             ~content
             ?visibility
@@ -4599,28 +4599,14 @@ let a_member_reads_what_the_workspace_shares () =
           ~retention:(Attachment_store.Ephemeral { keeper = engine_name })
           (gif_marked "own")
       in
-      let member_mention = "@" ^ User_id.to_string (user_of t worker) in
+      (* The lookup here declares every name. A post to the member's Keeper
+         asks the server's own lookup in
+         [a_member_keeper_receives_a_direct_post]. *)
       let for_the_member =
         create_post
           ~visibility:Masc.Board.Direct
           ~title:"For the member"
-          (member_mention ^ " a note for you")
-      in
-      (* The engine name the server drew is a Board id: a post names the
-         Keeper as its recipient, and the Keeper writes as its author
-         (issue #55858). *)
-      let for_the_keeper =
-        create_post
-          ~visibility:Masc.Board.Direct
-          ~title:"For the member's Keeper"
-          ("@" ^ engine_name ^ " a note for your Keeper")
-      in
-      let from_the_keeper =
-        create_post
-          ~author:engine_name
-          ~visibility:Masc.Board.Direct
-          ~title:"From the member's Keeper"
-          (member_mention ^ " a note from your Keeper")
+          ("@" ^ User_id.to_string (user_of t worker) ^ " a note for you")
       in
       let get browser path = send browser router ~meth:"GET" ~path in
       let status_of browser path = (get browser path).status in
@@ -4645,15 +4631,12 @@ let a_member_reads_what_the_workspace_shares () =
         "nor the Admin's"
         404
         (status_of admin direct_path);
-      List.iter
-        (fun (label, direct, sub) ->
-          let path = "/api/v1/board/" ^ direct ^ "?format=flat" in
-          has label sub (read label path);
-          Alcotest.(check int) (label ^ ", closed to the Admin") 404 (status_of admin path))
-        [ "a Direct post addressed to the member", for_the_member, "a note for you"
-        ; "one addressed to the member's Keeper", for_the_keeper, "a note for your Keeper"
-        ; "one their Keeper wrote to them", from_the_keeper, "a note from your Keeper"
-        ];
+      let own_direct = "/api/v1/board/" ^ for_the_member ^ "?format=flat" in
+      has
+        "a Direct post addressed to the member"
+        "a note for you"
+        (read "their Direct post" own_direct);
+      Alcotest.(check int) "closed to the Admin" 404 (status_of admin own_direct);
       let spoofed = read "a voter named in the query" (post_path ^ "&voter=author-b") in
       has "is not taken" {|"has_voted":false|} spoofed;
       Alcotest.(check bool)
@@ -4787,6 +4770,133 @@ let a_member_reads_what_the_workspace_shares () =
         (send worker router ~meth:"POST" ~path:"/api/v1/board/sub-boards"
            ~headers:(("Content-Type", "application/json") :: changing ()) ~body:{|{}|})
           .status)))
+;;
+
+(* A Direct post names a member's Keeper, and the member reads it (issue
+   #55858). The Board asks the server's own lookup: the engine does not run a
+   person's Keeper, so the lookup finds its engine name in the authorization
+   log. The engine name is also a Board author. *)
+let a_member_keeper_receives_a_direct_post () =
+  with_installation (fun t ->
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fun.protect
+      ~finally:(fun () ->
+        match previous_fs with
+        | Some fs -> Fs_compat.set_fs fs
+        | None -> Fs_compat.clear_fs ())
+    @@ fun () ->
+    Fs_compat.set_fs (Eio.Stdenv.fs t.env);
+    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board.reset_global_for_test
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
+    @@ fun () ->
+    Eio.Switch.run (fun sw ->
+      let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
+      let config = Masc.Mcp_server.workspace_config state in
+      ignore (Masc.Workspace.init config ~agent_name:None);
+      Masc.Board.reset_global_for_test ();
+      Masc.Board_dispatch.reset_for_test ();
+      Result.get_ok
+        (Masc.Board_dispatch.init_jsonl
+           ~base_path:(Env_config_core.base_path ())
+           ~recipient_lookup:(Masc.Keeper_board_recipient_lookup.make ~config)
+           ());
+      let create_post ~author ~visibility ~title content =
+        Masc.Board_dispatch.create_post
+          ~author
+          ~title
+          ~content
+          ~visibility
+          ~post_kind:Masc.Board.Human_post
+          ()
+        |> Result.map (fun (post : Masc.Board.post) -> Masc.Board.Post_id.to_string post.id)
+      in
+      let posted label = function
+        | Ok post_id -> post_id
+        | Error failure ->
+          Alcotest.failf "%s: %s" label (Masc.Board.Post_publication_failure.to_string failure)
+      in
+      with_unified_router ~t ~sw ~state (fun router ->
+        let admin = fresh_browser () in
+        Alcotest.(check int)
+          "Admin signs in"
+          200
+          (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:621).status;
+        let admin_csrf = csrf_of t admin in
+        let (_ : string) =
+          registration_of
+            (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":622}|})
+        in
+        let worker = fresh_browser () in
+        Alcotest.(check int) "Worker joins" 200 (sign_in t worker ~user_id:622).status;
+        let made =
+          send
+            worker
+            router
+            ~meth:"POST"
+            ~path:Masc.Auth_preview_keeper.keepers_path
+            ~headers:
+              (("Content-Type", "application/json") :: changing ~csrf:(csrf_of t worker) ())
+            ~body:{|{"keeper_id":"keeper-1"}|}
+        in
+        Alcotest.(check int) ("the member makes a Keeper: " ^ made.body) 200 made.status;
+        let engine_name =
+          match Authz_zone.read t.routes.R.zone with
+          | Error (_ : Authz_zone.uncertain) -> Alcotest.fail "the zone is unreadable"
+          | Ok trusted ->
+            let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+            (match Authz_keeper_state.owned_by authz.Authz_state.keepers (user_of t worker) with
+             | [ (_, (keeper : Authz_keeper_state.keeper)) ] ->
+               Engine_name.to_string keeper.engine_name
+             | keepers -> Alcotest.failf "%d Keepers of the member" (List.length keepers))
+        in
+        let for_the_keeper =
+          posted
+            "a Direct post to the member's Keeper"
+            (create_post
+               ~author:"author-a"
+               ~visibility:Masc.Board.Direct
+               ~title:"For the member's Keeper"
+               ("@" ^ engine_name ^ " a note for your Keeper"))
+        in
+        let by_the_keeper =
+          posted
+            "a post the Keeper writes"
+            (create_post
+               ~author:engine_name
+               ~visibility:Masc.Board.Public
+               ~title:"From the member's Keeper"
+               "a note from your Keeper")
+        in
+        Alcotest.(check bool)
+          "a Keeper name the log does not hold is no recipient"
+          true
+          (Result.is_error
+             (create_post
+                ~author:"author-a"
+                ~visibility:Masc.Board.Direct
+                ~title:"For nobody"
+                ("@kp-" ^ String.make 32 '0' ^ " a note for nobody")));
+        let get browser post_id =
+          send browser router ~meth:"GET" ~path:("/api/v1/board/" ^ post_id ^ "?format=flat")
+        in
+        let to_the_keeper = get worker for_the_keeper in
+        Alcotest.(check int)
+          ("the member reads the post to their Keeper: " ^ to_the_keeper.body)
+          200
+          to_the_keeper.status;
+        Alcotest.(check bool)
+          "with its body"
+          true
+          (contains ~sub:"a note for your Keeper" to_the_keeper.body);
+        Alcotest.(check int) "the Admin does not" 404 (get admin for_the_keeper).status;
+        let from_the_keeper = get worker by_the_keeper in
+        Alcotest.(check int)
+          ("the member reads what the Keeper wrote: " ^ from_the_keeper.body)
+          200
+          from_the_keeper.status)))
 ;;
 
 let preview_return_to_and_http_diagnostic () =
@@ -6339,6 +6449,10 @@ let () =
             "a member reads what the workspace shares"
             `Quick
             a_member_reads_what_the_workspace_shares
+        ; Alcotest.test_case
+            "a member's Keeper receives a Direct post"
+            `Quick
+            a_member_keeper_receives_a_direct_post
         ; Alcotest.test_case
             "unified RBAC D1/D2/D3/D4 and #55931 Keeper subpath privacy matrix"
             `Quick

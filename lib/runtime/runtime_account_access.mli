@@ -245,8 +245,8 @@ type refusal =
       (** A turn of a Keeper of the operator, by its name, that is not
           registered as an Operator Keeper in [authz.jsonl]. *)
   | Operator_cannot_use_person_home
-      (** An operator Keeper or operator call tried to use a home under
-          [.masc/accounts]. *)
+      (** An operator Keeper or operator call tried to use a home or an API
+          key file under [.masc/accounts]. *)
   | Operator_cannot_use_person_runtime of Authz_types.Runtime_id.t
       (** An operator Keeper tried to use a Runtime registered to a person in
           [authz.jsonl]. *)
@@ -330,12 +330,12 @@ type refusal =
 
 val refusal_to_string : refusal -> string
 
-val check_key_file_before_capture : string -> (unit, refusal) result
-(** Refuse a person's key location under [.masc/accounts] before a host
-    declaration reads the file. Authorization checks the location again when
-    the client starts. *)
-
-(** Authorizes [sealed] for [request] by the access the process published. *)
+(** Authorizes [sealed] for [request] by the access the process published.
+    A key file under [.masc/accounts] is judged here, by who asks: the
+    runtime of a person's Claude Code key account is captured on that file
+    ({!Runtime_account_runtime.of_template}), and an operator request on an
+    account captured there is [Operator_cannot_use_person_home] or
+    [No_operator]. *)
 val authorize : request -> 'client sealed -> ('client authorized, refusal) result
 
 (** What the log says of a turn of a person's Keeper, judged before the

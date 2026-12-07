@@ -1404,15 +1404,8 @@ let test_multi_account () =
         allowed "a key account, on the key of its records" (own frank_key ()) on_its_key;
         allowed "a turn on a key account, on the key of its records" (turn frank_key ()) on_its_key;
         (* Operator Keeper and Operator_call with an Operator home + Person key
-           file under .masc/accounts are strictly refused, both before capture
-           and at authorization time. *)
-        (match Access.check_key_file_before_capture key_of_frank with
-         | Error Access.Operator_cannot_use_person_home -> ()
-         | Error refusal ->
-           Alcotest.failf
-             "check_key_file_before_capture refused person key for another reason: %s"
-             (Access.refusal_to_string refusal)
-         | Ok () -> Alcotest.fail "check_key_file_before_capture allowed a person key file");
+           file under .masc/accounts are refused at authorization time, where
+           the request says who asks. *)
         let op_on_person_key = captured_on_key op_home ~key_file:key_of_frank in
         refused
           "registered Operator Keeper on Operator home with Person key file"
@@ -1670,6 +1663,46 @@ default = "claude_code.sonnet"
           | Ok cfg -> cfg
           | Error _ -> Alcotest.fail "the person template fixture does not parse"
         in
+        (* RFC a-persons-api-key-is-their-own-provider-account 3.4: the key
+           of a key account goes the way of the declaration of the provider.
+           The runtime of Frank's key account is made on his own key file
+           under .masc/accounts while the multi-account access is published,
+           and the turn on it is judged by who asks (issue #57142). *)
+        (match
+           Runtime_account_runtime.of_template
+             template_cfg
+             ~template:"claude_code"
+             ~provider_id:(Provider_account_id.to_string frank_key.account)
+             ~account_home:(Some frank_key.home)
+             ~account:(Runtime_account_runtime.Key { key_file = key_of_frank })
+             ~binding:(Runtime_account_runtime.Model "sonnet")
+         with
+         | Error error ->
+           Alcotest.failf
+             "the runtime of a key account was not made on its key: %s"
+             (Runtime_account_runtime.error_to_string error)
+         | Ok runtime ->
+           (match runtime.Runtime_instance.execution with
+            | Runtime_execution.Claude_code execution ->
+              (match Access.authorize (turn frank_key ()) execution.account_home with
+               | Ok authorized ->
+                 Alcotest.(check (option string))
+                   "a turn on the runtime of a key account runs on its key file"
+                   (Some key_of_frank)
+                   (Account.key_file (Access.account authorized))
+               | Error refusal ->
+                 Alcotest.failf
+                   "a turn on the runtime of a key account was refused: %s"
+                   (Access.refusal_to_string refusal));
+              refused_sealed
+                "registered Operator Keeper on the runtime of a key account"
+                op_turn
+                execution.account_home
+                (fun refusal -> refusal = Access.Operator_cannot_use_person_home)
+            | Runtime_execution.Agent_core _
+            | Runtime_execution.Codex_app_server _
+            | Runtime_execution.Acp _ ->
+              Alcotest.fail "the runtime of a Claude Code key account is not of Claude Code"));
         (* Build both person seals and runtime BEFORE any key file exists on
            disk AND with an operator credential in the process env. *)
         let sealed_grace_person, grace_person_runtime =

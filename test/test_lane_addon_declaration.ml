@@ -1127,10 +1127,10 @@ run_id = "scope-run-b"
       check string (label ^ " run_id") "editor-world" (text "run_id" shared);
       check string (label ^ " package id") "editor-test" (text "id" (member "package" shared));
       check_json (label ^ " shared visibility") (`Assoc ["kind", `String "shared"]) (member "visibility" shared);
-      check_json (label ^ " strips paths, browser details, grant scopes, and secrets")
+      check_json (label ^ " projects binding to minimal rack-wiring fields")
         expected_shared_projection (member "binding" shared);
       let prod = find_decl "producer" decls in
-      check_json (label ^ " omits records key when empty and strips secrets")
+      check_json (label ^ " omits empty records key and custom binding keys")
         (`Assoc ["sources", `List []]) (member "binding" prod) in
     (* Unauthenticated sees only shared declarations with projected binding. *)
     let anon_decls = declarations_for ~access:Lane_addon_sources.Unauthenticated () in
@@ -1142,8 +1142,9 @@ run_id = "scope-run-b"
     check (Alcotest.list string) "keeper-b excludes keeper-a, operator-only, and missing-upstream"
       [ "producer"; "shared-decl" ] (decl_ids kb_decls);
     assert_shared_projected "keeper-b" kb_decls;
-    (* Owning keeper sees shared + own Keeper_only declaration, both projected
-       (fusion_run.run_id and custom binding secrets stripped). *)
+    (* Owning keeper sees shared + own Keeper_only declaration, both with
+       declaration.binding projected to minimal rack-wiring fields
+       (fusion_run.run_id and package-specific binding keys omitted). *)
     let ka_decls = declarations_for ~caller:"keeper-a" ~access:(Lane_addon_sources.Keeper "keeper-a") () in
     check (Alcotest.list string) "keeper-a sees shared and own keeper-only declarations"
       [ "keeper-a-only"; "producer"; "shared-decl" ] (decl_ids ka_decls);
@@ -1151,7 +1152,7 @@ run_id = "scope-run-b"
     let ka_own = find_decl "keeper-a-only" ka_decls in
     check_json "keeper-a visibility"
       (`Assoc ["kind", `String "keeper"; "keeper", `String "keeper-a"]) (member "visibility" ka_own);
-    check_json "keeper-a fusion_run.run_id and custom secret are stripped"
+    check_json "keeper-a omits fusion_run.run_id and custom binding keys"
       (`Assoc ["sources", `List [`Assoc ["source_id", `String "fusion"; "kind", `String "fusion_run"]]])
       (member "binding" ka_own))
 

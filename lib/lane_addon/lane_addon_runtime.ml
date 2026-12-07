@@ -3429,9 +3429,14 @@ let retain_unconfirmed m args =
         | Some (Cleaning _ | Cleanup_request_failed _ | Cleanup_unconfirmed _ | Publishing_cleanup _) ->
             Error (Runtime_failed "retained, but the record's publication did not finish"))
 
-(* Non-admin Read_auth callers already admitted by [reads_declaration] see only
-   rack-wiring metadata: never host file paths, Fusion run IDs, browser session
-   details, record grant scopes, or custom [binding] keys. *)
+(* Minimal rack-wiring projection of [declaration.binding] for non-operator
+   Read_auth callers already admitted by [reads_declaration]. Retains only
+   source/record identifiers and target installation/port links ([sources],
+   optional [records]) and omits unattached binding parameters
+   ([Snapshot_file.path], [Fusion_run.run_id], browser tab/request selectors,
+   record grant scopes, and package-specific [binding] keys). Declaration
+   [source_path], [package], and live/retained worker records keep their
+   existing read surface. *)
 let declaration_binding_projection binding =
   let source_json = function
     | Lane_addon_sources.Fusion_run { id; _ } ->

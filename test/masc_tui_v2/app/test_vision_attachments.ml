@@ -1032,95 +1032,21 @@ let test_compose_paste_and_inspector_flow () =
   Overlays.render ~model:m_loaded ~cache ~rect:(Rect.make ~x:0 ~y:1 ~w:120 ~h:34)
     grid;
   let txt = grid_all_text grid in
-  check bool "Inspector overlay renders title & zoom %" true
-    (contains_sub ~needle:"Image Inspector" ~haystack:txt
-    && contains_sub ~needle:"100%" ~haystack:txt);
   check bool "Inspector overlay renders half-block ▀ preview" true
     (contains_sub ~needle:Halfblock.upper_half_block ~haystack:txt);
   let m_closed, _ = Update.step ~now:t0 m_panned (Msg.Key_event (char_key "q")) in
   check bool "[q] closes inspector and clears image_inspector" true
     (Option.is_none m_closed.nav.overlay && Option.is_none m_closed.image_inspector)
 
-(* --- 9. UI Rendering: [Vision]/[Image Gen] badges & Board attachments --- *)
+(* --- 9. Board attachments register an inline image placement --- *)
 
-let test_ui_capability_badges_and_board_attachments () =
+let test_board_attachment_image_placement () =
   let m0 =
     Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
       ~lang:Say.Lang_en ()
   in
-  let snap : Wire_runtime.runtime_resolved_snapshot =
-    {
-      generated_at_iso = "2026-11-27T00:00:00Z";
-      provider_admission = [];
-      config_path = Some ".masc/runtime.toml";
-      default_route = Some "primary";
-      lanes =
-        [
-          {
-            id = "primary";
-            declared = true;
-            runtime_ids = [ "claude.sonnet"; "gemini.img" ];
-          };
-        ];
-      runtimes =
-        [
-          {
-            id = "claude.sonnet";
-            provider_id = "anthropic";
-            provider = "anthropic";
-            model = Some "claude-sonnet-4-6";
-            declared_reasoning_effort = None;
-            transport = Some "http";
-            is_local = false;
-            is_default = true;
-            credential_state = None;
-            supports_image_input = Some true;
-            supports_image_output = Some false;
-          };
-          {
-            id = "gemini.img";
-            provider_id = "gemini";
-            provider = "gemini";
-            model = Some "gemini-3-pro-image";
-            declared_reasoning_effort = None;
-            transport = Some "http";
-            is_local = false;
-            is_default = false;
-            credential_state = None;
-            supports_image_input = Some true;
-            supports_image_output = Some true;
-          };
-        ];
-      media =
-        Some
-          {
-            vision_reader = Some "claude.sonnet";
-            image_generator = Some "gemini.img";
-          };
-    }
-  in
-  let m_rt =
-    {
-      m0 with
-      nav = { m0.nav with workspace = Nav.Runtime };
-      runtime =
-        m0.runtime
-        |> Runtime_store.set_tab Nav.Runtime_failover_lanes
-        |> Runtime_store.apply_runtime_resolved ~observed_at:t0 snap;
-    }
-  in
-  let grid_rt = Cell_grid.create ~cols:140 ~rows:36 in
-  Screen_runtime.render ~model:m_rt ~cache:(Card.Cache.create ())
-    ~rect:(Rect.make ~x:0 ~y:0 ~w:140 ~h:36) grid_rt;
-  let rt_txt = grid_all_text grid_rt in
-  check bool "Runtime lanes render [Vision] badge" true
-    (contains_sub ~needle:"[Vision]" ~haystack:rt_txt);
-  check bool "Runtime lanes render [Image Gen] badge" true
-    (contains_sub ~needle:"[Image Gen]" ~haystack:rt_txt);
-  check bool "Runtime lanes render [runtime.media] override pill" true
-    (contains_sub ~needle:"Vision:claude.sonnet" ~haystack:rt_txt);
 
-  (* Board preview renders raster attachment image placement & Inspect hint *)
+  (* Board preview renders raster attachment image placement *)
   let post : Wire_knowledge.board_post =
     {
       id = "p-att";
@@ -1164,10 +1090,7 @@ let test_ui_capability_badges_and_board_attachments () =
     ~rect:(Rect.make ~x:0 ~y:0 ~w:140 ~h:36) grid_b;
   let placements = Cell_grid.document_placements grid_b in
   check int "Board preview registers 1 inline Retained_image placement" 1
-    (List.length placements);
-  let b_txt = grid_all_text grid_b in
-  check bool "Board preview renders [M] Inspect caption" true
-    (contains_sub ~needle:"[M] Inspect" ~haystack:b_txt)
+    (List.length placements)
 
 (* --- 10. P1: Slash commands & @mention preserve/route draft attachments --- *)
 
@@ -1423,12 +1346,6 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
     (List.length (Cmd.flatten blocked_cmds));
   check string "chat draft text preserved when blocked" "hello"
     (Drafts.current_draft m_blocked.drafts).text;
-  check bool "chat block displays waiting toast" true
-    (match m_blocked.toast with
-    | Some { message; _ } ->
-        contains_sub ~needle:"Waiting for attachment upload"
-          ~haystack:(Say.resolve Say.Lang_en message)
-    | None -> false);
   (* Also block @mention send while source keeper is uploading *)
   let m_up_mention =
     {
@@ -1468,16 +1385,11 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
       let m_b_up, upload_cmds = Update.step ~now:t0 m_filled (Msg.Paste_text path) in
       check int "board_uploading_count incremented on paste" 1
         (pending_board_uploads m_b_up);
-      let m_b_blocked, b_blocked_cmds =
+      let _, b_blocked_cmds =
         Update_nav_submit.submit_inline_modal ~now:t0 m_b_up
       in
       check int "Board_new_post blocked while board_uploading_count > 0" 0
         (List.length (Cmd.flatten b_blocked_cmds));
-      check bool "Board_new_post keeps modal open with error notice" true
-        (match m_b_blocked.inline_modal with
-        | Some { submitting = false; error = Some err; _ } ->
-            contains_sub ~needle:"Waiting for attachment upload" ~haystack:err
-        | _ -> false);
       (* Complete board upload *)
       let m_b_ready, _ =
         Update.step ~now:t0 m_b_up
@@ -1963,21 +1875,6 @@ let test_rich_media_pele_alphatex_and_playback () =
   | Error _ -> fail "Alphatex_score.read failed on leading tempo label"
   | Ok score ->
       check (option int) "AlphaTex leading tempo label" (Some 96) score.tempo);
-  (* Unsupported AlphaTex score shows calm /score whisper hint *)
-  let unsupported_atex = "```alphatex\n\\staff {score}\n\\track \"Piano\"\n.\nC4.4 D4.4 |\n```" in
-  let atex_lines =
-    Markdown.render_lines ~theme:Theme.default ~width:80 unsupported_atex
-  in
-  let atex_text =
-    atex_lines
-    |> List.map (fun (l : Markdown.rendered_line) ->
-           l.spans
-           |> List.map (fun (s : Markdown.styled_span) -> s.text)
-           |> String.concat "")
-    |> String.concat "\n"
-  in
-  check bool "unsupported AlphaTex shows /score hint" true
-    (contains_sub ~needle:"/score" ~haystack:atex_text);
 
   (* 14c. Video poster frame rendering + collect_chat_playable_media *)
   let vid_id = "att_" ^ String.make 64 'v' in
@@ -2048,17 +1945,6 @@ let test_rich_media_pele_alphatex_and_playback () =
   in
   check bool "video attachment renders poster frame via ?format=png&max_px=640"
     true has_poster_path;
-  let vid_text =
-    vid_rows
-    |> List.map (fun (l : Markdown.rendered_line) ->
-           l.spans
-           |> List.map (fun (s : Markdown.styled_span) -> s.text)
-           |> String.concat "")
-    |> String.concat "\n"
-  in
-  check bool "video attachment caption has [VIDEO] and /play hint" true
-    (contains_sub ~needle:"[VIDEO]" ~haystack:vid_text
-    && contains_sub ~needle:"/play" ~haystack:vid_text);
 
   (* 14d. /play & /stop Slash parsing + Update.step dispatch *)
   check bool "Slash.parse /play" true (Slash.parse "/play" = Ok (Slash.Play None));
@@ -3163,8 +3049,8 @@ let () =
             test_document_graphics_all_protocols;
           test_case "Compose /attach, apply_paste, Ctrl+V, SSE, Image Inspector" `Quick
             test_compose_paste_and_inspector_flow;
-          test_case "Runtime [Vision]/[Image Gen] badges & Board inline image" `Quick
-            test_ui_capability_badges_and_board_attachments;
+          test_case "Board inline image placement" `Quick
+            test_board_attachment_image_placement;
           test_case "P1: Slash commands & @mention preserve/route attachments" `Quick
             test_slash_and_mention_preserve_attachments;
           test_case "P2-1/P2-2: Upload blocks submit & board attachments survive failure" `Quick

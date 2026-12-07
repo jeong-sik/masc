@@ -116,22 +116,6 @@ mcp_extract_result() {
   '
 }
 
-mcp_extract_is_error() {
-  jq -r 'try (.result.isError) catch "true"'
-}
-
-mcp_extract_error() {
-  jq -r '
-    if ._harness_error? then
-      ._harness_error.message // ""
-    elif (.error | type) == "object" and (.error.message | type) == "string" then
-      .error.message
-    else
-      try (.result.content[0].text | fromjson | .message) catch ""
-    end
-  '
-}
-
 mcp_require_json() {
   local payload="$1"
   local label="${2:-response}"

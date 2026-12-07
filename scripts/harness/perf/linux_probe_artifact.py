@@ -1,7 +1,6 @@
 """Download and verify the exact output of linux-x64-probe.yml, without building."""
 import hashlib
 import json
-from pathlib import Path
 import re
 import subprocess
 import zipfile

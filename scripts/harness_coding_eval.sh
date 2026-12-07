@@ -597,15 +597,6 @@ json_string_or_null() {
   fi
 }
 
-json_number_or_null() {
-  local value="$1"
-  if [[ "${value}" =~ ^-?[0-9]+([.][0-9]+)?$ ]]; then
-    printf '%s' "${value}"
-  else
-    printf 'null'
-  fi
-}
-
 # Count how many of the reference-solution target files the candidate actually
 # changed, comparing the graded workspace against the case's pristine copy by
 # content (cmp, never output parsing). A target file the candidate created that

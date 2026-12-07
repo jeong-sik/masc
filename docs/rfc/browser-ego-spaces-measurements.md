@@ -95,3 +95,31 @@ listTaskSpaces()
 - 2026-10-22, 0.6.0.16: Space 들은 같은 Profile 의 쿠키를 공유했다(RFC §2 "로그인").
 - 2026-11-02, 0.6.2.5: task 가 끝나 user 소유가 된 Space 에 `takeOverTaskSpace` 를 하면 `nodejs` 프로세스 전체가 끝난다. `claimTaskSpace` 만 되찾는다.
 - 2026-11-04, 0.6.2.5: ownership 이 `user` 로 바뀌는 때는 task 가 끝날 때다. Space 안에서 클릭하거나 서버를 다시 시작해도 바뀌지 않는다.
+
+## 사용 기록 실측 (2026-12-07)
+
+### U1. Keeper 의 브라우저 호출이 일을 못 하고 끝난 이유
+
+운영 workspace 의 tool call 기록(`.masc/tool_calls/2026-12/` 의 01~07일 파일 52개)에서 `Browser` 로 시작하는 도구의 행을 셌다.
+읽기만 했다. Keeper 이름과 URL 은 옮기지 않는다.
+
+| 항목 | 값 |
+|---|---|
+| 브라우저 호출 | 2,930번 (`BrowserRead` 1,130, `BrowserInteract` 943, `BrowserGoto` 362, `BrowserTabs` 347, `BrowserAct` 148) |
+| 브라우저를 쓴 Keeper | 11명 |
+| 일을 못 하고 끝난 답 | 256번 (문구 36가지) |
+| "the operator holds this ego task space, so nothing was done" | 55번. ownership 이 `agentDelegatedToUser` 일 때 36번, `user` 일 때 19번 |
+| 그 거절을 받은 Keeper | 11명 중 11명. Keeper 하나가 29번, 나머지는 1~6번 |
+| 그 거절이 나온 날 | 12-01 에 11번, 12-02 에 5번, 12-03 에 35번, 12-07 에 4번 |
+| `selected_client_disconnected` | 20번, Keeper 6명 |
+
+읽은 것:
+
+- 모든 Keeper 가 Space 하나를 같이 쓴다. 그 Space 가 운영자에게 넘어가면 넘긴 Keeper 가 아닌 Keeper 도 거절을 받는다.
+- 이 거절 가운데 넘긴 Keeper 자신이 받은 것과 나머지가 받은 것을 나누어 세지는 않았다.
+- "일을 못 하고 끝난 답"은 답의 `ok`, `error`, `status` 와 기록의 오류 칸으로 가렸다. 도구가 정한 분류가 아니라 이 측정의 기준이다.
+
+### U2. worker 프로세스 하나의 메모리
+
+`ps` 로 한 번 읽었다. `masc-browser-addon-worker` 의 RSS 는 53.8MB, 그 아래 `ego-browser nodejs` 는 58.5MB 였다.
+worker 는 뜬 지 1분 19초였다. 오래 돈 뒤의 값은 재지 않았다.

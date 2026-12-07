@@ -1,143 +1,137 @@
 ---
 rfc: "browser-ego-spaces"
-title: "One browser Add-on worker serves several ego lite Spaces and Keepers choose among them"
+title: "Keepers open their own ego lite Spaces, one browser Add-on worker per Space"
 status: Draft
 created: 2026-12-07
 author: vincent + claude
 related: ["browser-live-ego"]
 ---
 
-# RFC — worker 하나가 ego Space 여러 개를 맡고, Keeper 가 고른다
+# RFC — Keeper 가 ego Space 를 스스로 열고 고른다
 
 ## 1. 문제
 
-운영자는 ego lite 에 Space 를 여러 개 만들어 두었다. Profile 마다 로그인이 다르다.
-Keeper 는 그중 Space 하나에만 붙고, 나머지는 쓰지 못한다. 원인은 넷이다. (기준 커밋 `1a4d0990fdd`)
+Keeper 는 ego lite 의 Space 하나를 다 같이 쓴다. 그 Space 가 운영자에게 넘어가면 모든 Keeper 가 멈춘다.
 
-1. 설정이 Space 하나를 담는다. `Browser_configuration.live_ego = {command; space}` 이고
-   `runtime.toml` 의 `[browser.live.ego]` 도 `space` 를 하나만 받는다.
-   설치 binding 의 `space` 가 이를 덮어쓸 수 있지만, 설치 하나가 Space 하나다.
-2. worker 가 Space 하나를 연다. `Browser_addon_owner` 는 ego 연결을 transport 당 하나만 받고
-   (`attach_live`), `ego_space` 도 값 하나다. `Browser_addon_live_ego.run` 은 `serve_space` 를 한 번 돈다.
-3. 운영자가 만든 Space 는 열지 않는다. ownership 이 `user` 이면 `Browser_ego_peer.open_space` 가
-   "belongs to ..., not to an agent" 로 끝낸다. ego SDK 도 `claimTaskSpace` 없이는 `user` 소유 Space 를 열지 못한다.
-4. Keeper 는 Space 가 무엇을 위한 것인지 모른다. 고르는 데 쓸 수 있는 값은 `space.id` 와 `space.name` 뿐이다.
+2026-12-01 부터 12-07 까지의 tool call 기록을 셌다([실측 기록](browser-ego-spaces-measurements.md) U1).
 
-추가로 `lib/browser_lane_ego_setup.ml` 의 `default_space` 상수가 setup 때 Space 이름을 `runtime.toml` 에 써 넣는다.
-운영 값이 코드에 있다.
+- 브라우저 호출은 2,930번이고, 일을 못 하고 끝난 답은 256번이다.
+- 그중 55번이 "the operator holds this ego task space, so nothing was done" 이다. 문구 하나로는 가장 많다.
+- 그 주에 브라우저를 쓴 Keeper 11명이 모두 한 번 이상 받았다. 넘긴 Keeper 하나가 아니라 같은 Space 를 쓰던 나머지도 받는다.
+
+원인은 넷이다. (기준 커밋 `1a4d0990fdd`)
+
+1. 설정이 Space 하나를 담는다. `[browser.live.ego]` 의 `space` 가 값 하나이고,
+   `lib/browser_lane_ego_setup.ml` 의 `default_space` 상수가 setup 때 그 이름을 써 넣는다. 운영 값이 코드에 있다.
+2. Keeper 는 Space 를 더 열 수 없다. Space 를 하나 더 쓰려면 ego 설치를 하나 더 붙여야 하는데,
+   host 프로세스 설치는 운영자만 붙인다(`Lane_addon_runtime.authorize_execution`).
+3. 운영자가 만든 Space 는 열지 않는다. ownership 이 `user` 이면 `Browser_ego_peer.open_space` 가 거절한다.
+4. Keeper 는 Space 가 어느 Profile 에 있는지 모른다. 로그인은 Profile 을 따라가는데 연결 정보에는 `space.id` 와 `space.name` 뿐이다.
 
 ## 2. 측정한 사실
 
 [실측 기록](browser-ego-spaces-measurements.md)에 있다. 이 RFC 에 필요한 것만 옮긴다.
 
 - 로그인은 Space 가 아니라 브라우저 Profile 을 따라간다. `listTaskSpaces()` 행에 `profileId` 가 있다.
+- 쿠키는 Profile 단위로 공유된다(E5). 같은 Profile 에 새로 만든 agent Space 는 운영자 Space 의 로그인을 읽는다.
 - masc 가 `taskSpace(name)` 으로 만든 Space 는 기본 Profile 에 만들어졌다. masc 는 `profileId` 를 넘긴 적이 없다.
-- `taskSpace(name, {profileId})` 는 새 Space 에만 `profileId` 를 받는다. 값은 `profiles()` 가 돌려주는 `id` 다.
-- user 소유 Space 를 agent 가 쓰는 길은 `claimTaskSpace` 하나다. 소유가 agent 로 바뀐다.
-- 설치 여러 개의 Keeper 쪽 라우팅은 이미 된다. `Browser_addon_host.resolve` 가 clientId 로 worker 를 고른다.
-  브라우저 설치끼리 `browser_command` export 이름이 겹쳐도 충돌이 아니다(`lane_addon_runtime.ml` 의 `serves_public_tools`).
-  실제 worker 와 실제 ego 로는 검증된 적이 없다.
-- `Browser_ego_peer.t` 는 이미 Space 별 상태(`space`, `input`, `finish_state`, `pages`, `uploads`)다.
-- `claimTaskSpace`, `takeOverTaskSpace`, `handOff` 는 SDK 가 승인 대화상자로 막지 않는다(E2, E3).
-  claim 하면 소유가 `agent` 로 바뀌고 열려 있던 탭이 남는다. 탭은 라벨이 없어서 `adopt` 가 있어야 다시 라벨이 붙는다.
-- 쿠키는 Space 가 아니라 Profile 단위로 공유된다(E5). 같은 Profile 에 새로 만든 agent Space 는 운영자 Space 의 로그인을 읽는다.
+- `taskSpace(name, {profileId})` 는 새 Space 에만 `profileId` 를 받는다. 값은 `profiles()` 가 돌려주는 `id` 다(E8).
 - 프로필 없이 만든 새 Space 는 그 시점의 `isDefault` Profile 에 들어간다(E8). `isDefault` 는 운영자가 바꾸는 상태다(R3).
+- user 소유 Space 를 agent 가 쓰는 길은 `claimTaskSpace` 하나다. 소유가 agent 로 바뀌고 열려 있던 탭이 남는다(E2).
+  SDK 는 `claimTaskSpace`, `takeOverTaskSpace`, `handOff` 를 승인 대화상자로 막지 않는다(E2, E3).
 - `taskSpace(id)` 나 `takeOverTaskSpace(id)` 를 user 소유 Space 에 부르면 `nodejs` 프로세스가 끝난다(E1).
   이름으로 부르면 `EGO_TASK_SPACE_NAME_IN_USE` 가 `code` 로 오고 프로세스는 산다(E7).
-- `finish` 는 user 나 unknown 출처의 탭을 닫지 않고 Space 를 사용자 소유로 돌린다. `adopt` 한 탭도 출처가 `unknown` 이다(E4, E9).
+- `finish` 는 user 나 unknown 출처의 탭을 닫지 않고 Space 를 사용자 소유로 돌린다(E4, E9).
 - Space 셋을 `nodejs` 프로세스 셋으로 동시에 돌려도 대화상자와 `takeOverTaskSpace` 종료가 프로세스를 넘어 퍼지지 않는다(E6).
+- 설치 여러 개의 Keeper 쪽 라우팅은 이미 된다. `Browser_addon_host` 가 모든 worker 의 연결을 모으고 clientId 로 worker 를 고른다.
+  실제 worker 와 실제 ego 로 설치 둘 이상을 동시에 돌려 본 적은 없다.
+- 설치 하나는 worker 프로세스 하나다. 떠 있는 `masc-browser-addon-worker` 의 RSS 는 53.8MB 였다(U2, 한 번 측정).
+  `ego-browser nodejs` 프로세스는 어느 설계에서나 Space 마다 하나다.
+- `Browser_addon_host` 는 이미 `Lane_addon_runtime` 을 부른다. runtime 에는 설치를 붙이는 `dispatch ~operation:Attach` 가 있다.
 
 ## 3. 결정 (2026-12-07, 운영자)
 
 1. 운영자가 만든 Space 를 그대로 쓰고, 필요하면 새 Space 도 만들고, Keeper 가 알아서 고른다.
 2. 기존 Space 를 쓰는 길은 두 개를 다 구현한다. `claim`(소유를 agent 로 바꿔 열린 탭까지 쓴다)과
    `profile`(같은 Profile 에 새 agent Space 를 만들어 로그인만 쓴다). 실측(E2, E5)에서 둘 다 되어서 둘 다 남긴다.
-3. 범위는 worker 하나가 Space 여러 개를 만들고 관리하는 데까지다.
+3. Keeper 는 충돌이나 점유를 이유로 멈추지 않는다. 쓰던 Space 를 못 쓰면 자기 Space 를 열어 계속한다.
+4. Keeper 가 Profile 을 스스로 판단해 Space 를 직접 연다. Profile 허용 목록은 두지 않는다.
+
+같은 날 앞서 정한 "worker 하나가 Space 여러 개를 만들고 관리한다"는 결정 3, 4 로 바꾼다.
+그 결정이 풀려던 것은 Keeper 가 Space 를 여럿 쓰는 일이고, 설치 단위로도 된다(§4.5).
 
 ## 4. 설계
 
-### 4.1 타입
+### 4.1 Space 하나에 worker 하나
+
+- 설치 하나가 Space 하나를 맡는다. 지금 구조 그대로다. `Browser_addon_owner` 와 `Browser_addon_live_ego` 는 바꾸지 않는다.
+- Space 마다 worker, `ego-browser nodejs` 프로세스, socket, capture 디렉터리, downloads 폴더가 따로다.
+  한 Space 가 운영자에게 넘어가거나 그 프로세스가 끝나도 다른 Space 는 계속 돈다.
+
+### 4.2 선언
 
 `Browser_configuration.ego_space` 와 `live_ego.space` 를 아래로 바꾼다. 옛 형식을 읽는 코드는 만들지 않는다(hard cut).
 
 ```ocaml
-type reference = Named of string | Numbered of int
-type profile = Profile_id of string        (* profiles() 의 id. 이름이 아니다 *)
 type admission =
-  | Agent_space of reference               (* 이미 있는 agent Space 를 이어 연다. 만들지 않는다. user 소유는 거절 *)
-  | Claim_operator_space of int            (* claimTaskSpace *)
-  | Profiled_space of { name : string; profile : profile }
-type declared = { admission : admission; purpose : purpose option }
-type served = { declared : declared list; on_demand : on_demand option }
+  | Agent_space of int                       (* 이미 있는 agent Space 를 번호로 이어 연다. 만들지 않는다 *)
+  | Claim_operator_space of int              (* 운영자가 만든 Space. take_over 가 claimTaskSpace 로 되찾는다 *)
+  | Profiled_space of { name : string; profile_id : string }  (* profiles() 의 id. 이름이 아니다 *)
+type live_ego = { command : string; space : admission option }
 ```
 
-- `live_ego = { command; served }`. `runtime.toml` 은 `[[browser.live.ego.spaces]]`, 설치 binding 은 `spaces` 배열이다.
-  설치 binding 의 `spaces` 는 `runtime.toml` 의 목록 전체를 바꾼다. 필드별 덮어쓰기는 없다.
-- worker CLI 는 `--live-ego-space` 와 `--live-ego-space-id` 를 지우고 `--live-ego-spaces <json>` 하나를 받는다.
-  CLI 와 binding schema 는 같은 decoder 를 쓴다.
-- `default_space` 상수를 지운다. setup 은 Space 를 지정하지 않으면 에러로 끝난다.
-- 새 Space 는 항상 `Profiled_space` 로 만든다. `profileId` 를 생략하면 그 시점의 `isDefault` Profile 에 들어가고
-  운영자가 `isDefault` 를 옮기면 바뀐다(E8). 그래서 `Agent_space` 는 만들지 않고 이어 열기만 한다.
-  지금 `masc-keepers` 같은 Space 는 `Profiled_space` 로 같은 Profile 을 적는다.
-- `Profiled_space` 는 같은 이름의 agent Space 가 이미 있으면 이어 열고, 그 행의 `profileId` 가 선언과 다르면 거절한다.
-  기본 Profile 로 대신 열지 않는다.
-- Space 를 열기 전에 `listTaskSpaces()` 로 `ownership` 을 읽는다. user 소유 Space 에 `taskSpace(id)` 를 부르면
-  `nodejs` 프로세스가 끝나기 때문이다(E1). 이름이 user 소유와 겹치면 `EGO_TASK_SPACE_NAME_IN_USE` 를 `code` 로 읽는다(E7).
-- 이름이 빈 Space 는 이름을 붙이기 전에는 쓰지 않는다. `ego_space` 가 이름을 비우지 않는다는 규칙을 Goal Space binding 저장소도 쓴다.
-- `Claim_operator_space` 는 `ownership` 이 `user` 인 Space 만 claim 한다. 선언이 운영자의 승인이다.
-  claim 은 Keeper 가 `recover` 를 부를 때 한 번만 실행한다. worker 를 시작할 때 일괄 claim 하지 않는다.
-- claim 한 Space 에는 `finish` 규칙을 따로 두지 않는다. `finish` 는 user 나 unknown 출처의 탭을 닫지 않는다(E4).
-  `adopt` 한 탭도 `openedBy` 가 `unknown` 으로 남아서 닫지 않는다(E9). 닫는 것은 agent 가 연 탭이다.
-  그래서 claim 한 Space 의 `adopt` 와 `finish` 에 규칙을 더하지 않는다.
+- `runtime.toml` 은 `[browser.live.ego.space]` 표 하나, 설치 binding 은 `space` 표 하나다.
+  키는 `name` 과 `profile`, 또는 `agent_space_id`, 또는 `operator_space_id` 다. 섞으면 거절한다.
+- 설치 binding 의 `space` 가 없으면 `runtime.toml` 의 것을 쓴다. 둘 다 없으면 그 설치는 시작하지 않고 이유를 말한다.
+- worker CLI 는 `--live-ego-space <json>` 하나를 받는다. TOML, binding, CLI 가 같은 decoder 를 쓴다.
+- `default_space` 상수를 지운다. setup 은 `command` 만 쓴다.
+- 새 Space 는 항상 `Profiled_space` 로 만든다. `profileId` 를 생략하면 운영자가 `isDefault` 를 옮길 때 다른 Profile 에 생긴다(E8).
+- `Profiled_space` 는 같은 이름의 agent Space 가 있으면 이어 연다. 연 뒤 `profileId` 를 읽어 선언과 다르면 거절한다.
+- Space 를 열기 전에 `listTaskSpaces()` 로 `ownership` 을 읽는다(E1). 번호로 선언한 Space 는 목록을 못 읽으면 열지 않는다.
+- `Claim_operator_space` 만 claim 한다. claim 은 Keeper 가 `take_over` 를 부를 때 한 번 실행한다. worker 를 시작할 때 claim 하지 않는다.
+- claim 한 Space 에는 `finish` 규칙을 따로 두지 않는다. `finish` 는 user 나 unknown 출처의 탭을 닫지 않는다(E4, E9).
 
-### 4.2 owner 와 supervisor 를 Space 별로
+### 4.3 Keeper 가 Space 를 연다
 
-- 연결된 Space 는 `client_id` 로, 못 연 Space 는 새 `slot_id`(UUID)로 가리킨다. 이름 비교로 대상을 찾지 않는다.
-- `Browser_addon_owner`: `ego_space` 를 목록으로 바꾼다. "transport 당 연결 하나"를 "Space id 당 하나"로 바꾼다.
-  못 연 Space 의 기록, 복구 함수, claim 진행 표시를 slot 별로 둔다. 같은 slot 의 claim 두 개는 계속 거절한다.
-- `Browser_addon_live_ego.run`: 선언한 slot 마다 `serve_space` 반복을 띄운다. slot 마다 session, socket,
-  `ego-browser nodejs` 프로세스, capture 디렉터리, downloads 폴더(`ego/<client_id>`)가 따로다.
-  [RFC-browser-live-ego](RFC-browser-live-ego.md) §4 의 "연결 하나 = 프로세스 하나"를 Space 단위로 지킨다.
-- 시작한 뒤 한 slot 이 실패하면 worker 를 끝내지 않고 그 slot 의 못 연 기록을 게시한다. 지금은 worker 가 끝난다.
-  ego 버전을 읽지 못하는 것처럼 모든 slot 이 함께 겪는 실패만 worker 를 끝낸다.
-- `take_over` 는 clientId 가 있는 경우만 남긴다. clientId 가 없는 경우는 worker 범위 제어 `Recover_space of slot_id` 로 나눈다.
-  못 연 Space 가 여럿이면 Keeper 가 slot 을 지정한다.
+- BrowserAct 에 `open_space { name; profile }` 을 더한다. clientId 는 받지 않는다. 답은 새 연결의 clientId 다.
+- host 가 runtime 에 설치를 하나 더 붙인다. 패키지는 운영자 설정으로 이미 붙어서 돌고 있는 ego 설치의 것을 그대로 쓴다.
+  binding 은 `space = { name, profile }` 이다. host 에서 도는 명령은 운영자가 설치한 그대로이고, Keeper 가 주는 것은 이름과 Profile 뿐이다.
+- 그래서 Keeper 에게 host 프로세스 설치를 붙이는 권한을 주지 않는다. `authorize_execution` 은 바꾸지 않는다.
+  넓어지는 것은 Keeper 가 닿는 로그인 Profile 이고, 이는 결정 4 다.
+- 같은 이름의 Space 를 이미 worker 가 맡고 있으면 그 연결을 답한다. worker 를 하나 더 띄우지 않는다.
+  같은 이름을 user 소유 Space 가 쥐고 있으면 거절한다. claim 하지 않는다.
+- masc 는 Space 목록을 저장하지 않는다. Space 의 존재와 소유는 ego 가 가진다.
+  Keeper 가 연 Space 는 `finish_space` 로 닫는다. 닫지 않은 Space 는 ego 에 남고, 같은 이름으로 `open_space` 하면 이어 연다.
 
-### 4.3 Keeper 가 새 Space 를 연다
+### 4.4 Keeper 가 판단할 재료
 
-- BrowserAct 에 `open_space { name; purpose }` 를 더한다. clientId 는 받지 않는다.
-  host 가 `on_demand` 를 선언한 worker 로 보낸다. 그런 worker 가 여럿이면 목록을 담은 거절을 낸다.
-- Profile 은 운영자가 쓴 `on_demand` 선언에서 온다. Keeper 는 이름과 purpose 만 준다.
-  Keeper 는 설치를 붙일 수 없다(`operator_authority`). 이미 허가된 worker 안에서 Space 를 여는 것이라 새 권한이 필요 없다.
-- 같은 이름을 user 소유 Space 가 쥐고 있으면 거절한다.
-- masc 는 Space 목록을 저장하지 않는다. Space 의 존재와 소유는 ego 가, 권한은 선언이 가진다.
-  서버를 다시 시작하면 선언한 slot 만 서빙하고, on-demand Space 는 Keeper 가 `open_space` 를 다시 불러 이름으로 이어 연다.
-
-### 4.4 Keeper 가 고른다
-
-- `Browser_lane.client_info` 에 `purpose : purpose option` 을 `space` 옆에 더한다. `ego_space` 안에 넣지 않는다.
-  `ego_space` 의 정확한 필드 decoder 를 Goal Space binding 저장소도 쓴다.
-- `client_json` 과 observation 의 정확한 필드 목록, `Browser_addon_wire.client_of_json` 을 같이 바꾼다.
-- `lane=live` 에 clientId 가 없는 모호한 거절도 `clients` 를 싣는다. 지금은 id 만 간다.
-- Keeper 가 `space.name` 과 `purpose` 를 읽고 의미로 고른다. 코드는 문자열을 비교해 고르지 않는다.
-  Keeper 가 쓴 `purpose` 는 지시가 아니라 데이터다. 스킬 문서에 그렇게 적는다.
+- 연결 목록(`BrowserTabs` 의 `mode=connections`)에 ego 의 Profile 목록과 Space 목록을 싣는다.
+  Profile 은 `id` 와 이름, Space 는 `id`, 이름, `profileId`, `ownership` 이다. 연결되지 않은 Space 도 보인다.
+  Keeper 는 운영자가 붙인 Space 이름과 그 Profile 을 보고 어느 Profile 에 열지 판단한다.
+- 운영자가 Space 를 쥐고 있을 때의 거절 문구가 나갈 길 둘을 말한다. 운영자를 기다리거나, 자기 Space 를 열어 계속한다.
+- `skills/browser-lanes` 와 `addons/browser/ego/skills/browser-ego` 에 같은 내용을 적는다.
+- 코드는 문자열을 비교해 Space 를 고르지 않는다. 고르는 것은 Keeper 다.
 
 ### 4.5 Why 이 설계
 
 | 선택 | 얻는 것 | 치르는 것 |
 |---|---|---|
-| Space 별 프로세스 | 대화상자 등 프로세스 안 상태가 Space 끼리 섞이지 않는다(E6) | Space 수만큼 `ego-browser nodejs` 프로세스가 뜬다. 셋까지 동시에 돌려 봤고 그 이상은 안 봤다 |
+| Space 하나에 worker 하나 | owner 와 supervisor(957줄)를 다시 쓰지 않는다. Space 끼리 프로세스, 파일, 실패가 이미 나뉘어 있다(E6) | Space 마다 worker 프로세스가 하나 더 뜬다(53.8MB, U2). 설치 목록에 행이 Space 수만큼 생긴다 |
+| worker 하나에 Space 여럿(버림) | 프로세스가 Space 당 하나 적다 | owner 의 연결, 복구, claim 상태를 모두 Space 별로 다시 쓴다. PR 이 넷 더 든다 |
+| Keeper 가 Profile 을 고른다 | 운영자가 Space 마다 선언하지 않아도 된다 | Keeper 가 운영자의 모든 Profile 로그인에 닿는다 |
 | `claim` 과 `profile` 둘 다 | `claim` 은 열린 탭까지 쓰고, `profile` 은 운영자 Space 를 건드리지 않고 로그인만 쓴다(E2, E5) | 타입에 변형이 둘이다. `claim` 한 Space 의 탭은 라벨이 없어서 `adopt` 가 필요하다 |
-| 설치 대신 worker 가 Space 를 만든다 | Keeper 가 새 권한 없이 Space 를 만든다 | owner 와 supervisor 를 Space 별 상태로 바꾸는 재설계다 |
-| Space 목록을 masc 가 저장하지 않는다 | ego 와 이중 SSOT 가 없다 | 서버를 다시 시작하면 on-demand Space 를 Keeper 가 다시 열어야 한다 |
+| Space 목록을 masc 가 저장하지 않는다 | ego 와 이중 SSOT 가 없다 | 서버를 다시 시작하면 Keeper 가 연 Space 를 다시 열어야 할 수 있다(§7) |
 
 ## 5. 하지 않는 것
 
+- worker 하나가 Space 여럿을 맡는 구조. 얻는 것이 Space 당 프로세스 하나다.
+- Profile 허용 목록과 `on_demand` 선언. 필요해지면 더한다.
+- Space 의 `purpose` 필드. Space 이름과 Profile 이 그 역할을 한다. 모자라면 더한다.
+- 자동으로 Keeper 마다 Space 를 만드는 코드. 여는 것은 Keeper 가 고른다.
 - claim 없이 user 소유 Space 를 여는 길. SDK 에 없다.
 - Space 개수 상한. ego 자체 한계를 경계로 본다.
 - 문자열 비교로 Space 를 고르는 코드.
-- 옛 `space` 키를 읽는 reader 나 converter.
-- 연결되지 않은 Space 목록을 보여 주는 화면. 실측 R1 의 행 모양이 나왔으니 따로 판단한다.
+- 옛 `space` 값(문자열이나 숫자)을 읽는 reader 나 converter.
 
 ## 6. 구현 순서
 
@@ -145,20 +139,21 @@ native stack 으로 올린다. PR 하나는 출력 20k token 이하다.
 
 | PR | 내용 |
 |---|---|
-| 0 | 이 RFC 와 실측 기록(E1~E9). `Profile` 은 `profiles()` 의 `id` 문자열이고, 지울 admission 은 없다 |
-| 1 | 타입, 설정, CLI, peer. `default_space` 삭제. worker 는 임시로 slot 하나만 받는다 |
-| 2 | owner 를 slot 별로. `Recover_space`. host 라우팅 |
-| 3 | supervisor 를 slot 별로. 임시 slot 한도를 지운다 |
-| 4 | `open_space` 와 `on_demand` |
-| 5 | `purpose`, 거절 응답의 `clients`, 스킬 문서, 화면 |
-| 6 | 생략. `claim` 과 `profile` 이 둘 다 실측을 통과해서 지울 admission 이 없다 |
+| 0 | 이 RFC 와 실측 기록(E1~E9, U1~U2) |
+| 1 | 선언 타입, 설정, CLI, peer 의 열기 규칙. `default_space` 삭제 |
+| 2 | `open_space`, 연결 목록의 Profile 과 Space, 운영자가 쥔 Space 의 거절 문구, 스킬 문서 |
+| 3 | 못 연 운영자 Space 가 여럿일 때 `take_over` 가 되찾을 Space 를 번호로 받는다 |
 
-운영 `runtime.toml` 의 `space` 키는 새 빌드가 거절한다. PR 1 이 병합되면 운영자가 백업한 뒤 `[[spaces]]` 로 바꾼다.
+운영 `runtime.toml` 의 `space = "..."` 는 새 빌드가 거절한다. PR 1 이 병합되면 운영자가 백업한 뒤 `[browser.live.ego.space]` 표로 바꾼다.
+
+PR 1 을 설치한 뒤 실제 ego 로 worker 둘 이상을 동시에 돌려 본다. 결과를 실측 기록에 더한다.
 
 ## 7. 열린 질문
 
-- 이름이 빈 Space(운영자가 Profile 창을 열면 생긴다)는 이름을 붙이기 전에는 쓰지 못한다. 빈 이름을 받게 할지는 Goal Space binding 저장소의 규칙과 함께 정한다.
-- Profile 단위 쿠키 공유는 같은 사이트에 다른 계정으로 로그인한 두 Space 를 같은 Profile 에 두면 서로 덮어쓴다는 뜻이다. 선언에서 Space 마다 다른 Profile 을 적는 것이 이를 피하는 수단이다.
-- `on_demand` 선언은 사실상 게이트다. 필요한 이유는 새 Space 의 Profile 을 어디서 받느냐 하나뿐이다. PR 4 전에 다시 판단한다.
-- slot 하나가 보존 상태로 끝나면 모든 Space 의 downloads 가 함께 보존된다(`Browser_addon_downloads` 의 정리 단위). 보수적이지만 거칠다.
-- 서버를 다시 시작한 뒤 Goal 에 묶인 on-demand Space 는 Keeper 가 다시 열 때까지 서빙되지 않는다. 얼마나 자주 일어나는지는 운영해 보고 판단한다.
+- 수동으로 붙인 설치가 서버를 다시 시작한 뒤 다시 뜨는지 읽지 않았다. 뜨지 않으면 Keeper 가 같은 이름으로 다시 연다.
+- ego 가 worker 몇 개까지 버티는지 모른다. `nodejs` 프로세스 셋까지 돌려 봤다(E6).
+- Keeper 가 `open_space` 로 운영자 Space 를 claim 하게 할지. 지금은 운영자가 `operator_space_id` 로 선언한 Space 만 claim 한다.
+  같은 Profile 에 자기 Space 를 열면 로그인은 이미 쓴다(E5). claim 은 운영자가 쓰던 탭의 소유를 가져온다.
+- Keeper 가 닫지 않은 Space 가 ego 에 쌓인다. 얼마나 쌓이는지 운영해 보고 판단한다.
+- 이름이 빈 Space(운영자가 Profile 창을 열면 생긴다)는 이름을 붙이기 전에는 쓰지 못한다.
+- Profile 단위 쿠키 공유는 같은 사이트에 다른 계정으로 로그인한 두 Space 를 같은 Profile 에 두면 서로 덮어쓴다는 뜻이다.

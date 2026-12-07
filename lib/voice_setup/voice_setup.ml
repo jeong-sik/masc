@@ -18,7 +18,7 @@ type error =
   | Endpoint_path_unusable of string
   | Standalone_source_active of string
   | Voice_not_on_endpoint of string
-  | Value_left_open of Toml_line_editor.unclosed_value
+  | Line_edit_refused of Toml_line_editor.refusal
 
 type source =
   | Runtime_toml
@@ -43,7 +43,7 @@ let error_message = function
        nothing was written. Configure voice in that file, or move it into \
        runtime.toml first"
       path
-  | Value_left_open unclosed -> Toml_line_editor.unclosed_value_message unclosed
+  | Line_edit_refused refusal -> Toml_line_editor.refusal_message refusal
   | Voice_not_on_endpoint detail ->
     "a voice this edit names is not one its endpoint has, so nothing was written: "
     ^ detail
@@ -106,12 +106,12 @@ let endpoint_fields (endpoint : Voice_config.endpoint) =
 ;;
 
 exception Entry_refused of Toml_line_editor.entry_error
-exception Value_unclosed of Toml_line_editor.unclosed_value
+exception Line_editor_refused of Toml_line_editor.refusal
 
 (* The edit's text, or the refusal raised out of [apply_change]'s fold. *)
 let closed = function
   | Ok updated -> updated
-  | Error unclosed -> raise (Value_unclosed unclosed)
+  | Error refusal -> raise (Line_editor_refused refusal)
 ;;
 
 let put_endpoint contents ~path (endpoint : Voice_config.endpoint) =
@@ -124,7 +124,7 @@ let put_endpoint contents ~path (endpoint : Voice_config.endpoint) =
       ~fields:(endpoint_fields endpoint)
   with
   | Ok updated -> updated
-  | Error (Toml_line_editor.Unclosed_value unclosed) -> raise (Value_unclosed unclosed)
+  | Error (Toml_line_editor.Entry_refused refusal) -> raise (Line_editor_refused refusal)
   | Error
       ((Toml_line_editor.Inline_key_at_path _ | Toml_line_editor.Standard_table_at_path _) as
        error) -> raise (Entry_refused error)
@@ -301,7 +301,7 @@ let preview
       | exception Voice_missing reason -> Error (Voice_not_on_endpoint reason)
       | exception Entry_refused error ->
         Error (Endpoint_path_unusable (Toml_line_editor.entry_error_message error))
-      | exception Value_unclosed unclosed -> Error (Value_left_open unclosed))
+      | exception Line_editor_refused refusal -> Error (Line_edit_refused refusal))
 ;;
 
 let commit ~runtime_config_path ~standalone_path ~expected_revision changes =
@@ -327,7 +327,7 @@ let commit ~runtime_config_path ~standalone_path ~expected_revision changes =
   | exception Voice_invalid message -> Error (Voice_section_invalid message)
   | exception Entry_refused error ->
     Error (Endpoint_path_unusable (Toml_line_editor.entry_error_message error))
-  | exception Value_unclosed unclosed -> Error (Value_left_open unclosed)
+  | exception Line_editor_refused refusal -> Error (Line_edit_refused refusal)
 ;;
 
 let apply

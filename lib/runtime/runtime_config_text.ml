@@ -10,15 +10,11 @@ let assignments_table = String.concat "." assignments_path
 let fusion_presets_table = Runtime_toml_namespace.(path Fusion) "presets"
 
 (* Every writer below replaces a span it located by structural lines. A value
-   left open runs that span to the end of the file, so a replacement would
-   drop every line after it and the result would still load. Such a file is
-   refused before anything is located. *)
-let closed_lines content =
-  let lines, trailing_newline = Toml_line_editor.split_lines content in
-  match Toml_line_editor.find_unclosed_value lines with
-  | Some unclosed -> Error unclosed
-  | None -> Ok (lines, trailing_newline)
-;;
+   left open runs that span to the end of the file, and a stray bracket in a
+   file that does not parse can close a value past the lines that follow it;
+   either way a replacement would drop those lines and the result would still
+   load. Such a file is refused before anything is located. *)
+let closed_lines = Toml_line_editor.readable_lines
 
 (* The lines after the value opening on [opening]. Reached only through
    [closed_lines], so the value closes before the lines run out; were it not

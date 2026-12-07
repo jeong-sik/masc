@@ -145,7 +145,7 @@ let or_fail = function
 module Edited = struct
   let edited = function
     | Ok text -> text
-    | Error unclosed -> Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
+    | Error refusal -> Alcotest.fail (Toml_line_editor.refusal_message refusal)
 
   let edit_table_bool text ~path ~key ~value =
     edited (Toml_line_editor.edit_table_bool text ~path ~key ~value)

@@ -42,7 +42,7 @@ let save ~secret () =
 exception Provider_rejected
 exception Revision_changed
 exception Scope_changed
-exception Value_left_open
+exception Line_edit_refused
 let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revision
     ?expected_scope_id pending =
   let edit contents =
@@ -67,7 +67,7 @@ let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revisio
     List.fold_left (fun text (key, value) ->
       match Toml_line_editor.edit_table_scalar text ~path:table ~key ~value with
       | Ok text -> text
-      | Error (_ : Toml_line_editor.unclosed_value) -> raise Value_left_open)
+      | Error (_ : Toml_line_editor.refusal) -> raise Line_edit_refused)
       contents ["type", Some "file"; "path", Some pending.path; "key", None; "value", None]
   in
   try
@@ -78,4 +78,4 @@ let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revisio
   | Provider_rejected -> Error Provider_not_http
   | Revision_changed -> Error Configuration_changed
   | Scope_changed -> Error Account_scope_changed
-  | Value_left_open -> Error Configuration_rejected
+  | Line_edit_refused -> Error Configuration_rejected

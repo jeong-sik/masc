@@ -995,7 +995,7 @@ let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes co
             ~values:lane.cli_slots))
     (Ok content)
     lanes
-  |> Result.map_error Toml_line_editor.unclosed_value_message
+  |> Result.map_error Toml_line_editor.refusal_message
 ;;
 
 let compare_string_pair (k1, v1) (k2, v2) =

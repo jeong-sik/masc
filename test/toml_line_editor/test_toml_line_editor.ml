@@ -20,11 +20,11 @@ judge = "old-judge"
 judge_max_output_tokens = 4096
 |}
 
-(* Every case outside the "values left open" group edits a file whose values
-   all close, so an [Error] from an editor fails that case. *)
+(* Every case outside the refusal groups edits a file that parses, at a key
+   that holds a value or nothing, so an [Error] from an editor fails that case. *)
 let edited = function
   | Ok text -> text
-  | Error unclosed -> Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
+  | Error refusal -> Alcotest.fail (Toml_line_editor.refusal_message refusal)
 
 module Editor = struct
   let edit_table_scalar content ~path ~key ~value =
@@ -559,8 +559,8 @@ let removed content ~path =
   match Toml_line_editor.remove_table content ~path with
   | Toml_line_editor.Table_removed out -> out
   | Toml_line_editor.Table_absent -> Alcotest.failf "no table %s was found" path
-  | Toml_line_editor.Table_removal_unclosed unclosed ->
-    Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
+  | Toml_line_editor.Table_removal_refused refusal ->
+    Alcotest.fail (Toml_line_editor.refusal_message refusal)
 
 let test_remove_table_drops_one_lane () =
   let out = removed lanes_fixture ~path:{|runtime.lanes."a.one"|} in
@@ -581,8 +581,8 @@ let test_rename_table_moves_only_the_header () =
       ~path:{|runtime.lanes."a.one"|} ~to_path:"pairing"
   with
   | Toml_line_editor.Table_rename_absent -> Alcotest.fail "the header was not found"
-  | Toml_line_editor.Table_rename_unclosed unclosed ->
-    Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
+  | Toml_line_editor.Table_rename_refused refusal ->
+    Alcotest.fail (Toml_line_editor.refusal_message refusal)
   | Toml_line_editor.Table_rename_conflict -> Alcotest.fail "the new name is free"
   | Toml_line_editor.Table_renamed out ->
     Alcotest.(check bool) "the old header is gone" false
@@ -603,8 +603,8 @@ let test_rename_table_refuses_a_name_the_file_declares () =
   | Toml_line_editor.Table_renamed _ ->
     Alcotest.fail "renaming onto a declared table went through"
   | Toml_line_editor.Table_rename_absent -> Alcotest.fail "the header was not found"
-  | Toml_line_editor.Table_rename_unclosed unclosed ->
-    Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
+  | Toml_line_editor.Table_rename_refused refusal ->
+    Alcotest.fail (Toml_line_editor.refusal_message refusal)
 
 let test_rename_table_of_an_absent_path_is_absent () =
   match
@@ -613,7 +613,7 @@ let test_rename_table_of_an_absent_path_is_absent () =
   with
   | Toml_line_editor.Table_rename_absent -> ()
   | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_conflict
-  | Toml_line_editor.Table_rename_unclosed _ ->
+  | Toml_line_editor.Table_rename_refused _ ->
     Alcotest.fail "an absent table was renamed"
 
 let test_rename_table_ignores_target_header_inside_multiline_string () =
@@ -630,8 +630,8 @@ wake_prompt = """
       ~path:{|runtime.lanes."a.one"|} ~to_path:"runtime.lanes.pairing"
   with
   | Toml_line_editor.Table_rename_absent -> Alcotest.fail "the header was not found"
-  | Toml_line_editor.Table_rename_unclosed unclosed ->
-    Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
+  | Toml_line_editor.Table_rename_refused refusal ->
+    Alcotest.fail (Toml_line_editor.refusal_message refusal)
   | Toml_line_editor.Table_rename_conflict ->
     Alcotest.fail "a non-structural line inside a multiline string was treated as a conflict"
   | Toml_line_editor.Table_renamed out ->
@@ -645,7 +645,7 @@ let test_rename_table_absent_source_precedes_existing_target () =
   with
   | Toml_line_editor.Table_rename_absent -> ()
   | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_conflict
-  | Toml_line_editor.Table_rename_unclosed _ ->
+  | Toml_line_editor.Table_rename_refused _ ->
     Alcotest.fail "an absent source path should report Table_rename_absent"
 
 let test_rename_table_allows_canonicalizing_same_path () =
@@ -658,7 +658,7 @@ let test_rename_table_allows_canonicalizing_same_path () =
     Alcotest.(check bool) "canonical header written" true
       (has_line out "[runtime.lanes.coding]")
   | Toml_line_editor.Table_rename_absent | Toml_line_editor.Table_rename_conflict
-  | Toml_line_editor.Table_rename_unclosed _ ->
+  | Toml_line_editor.Table_rename_refused _ ->
     Alcotest.fail "canonicalizing a single table to its own path should succeed"
 
 let test_rename_table_refuses_table_array_and_inline_key_conflicts () =
@@ -671,7 +671,7 @@ let test_rename_table_refuses_table_array_and_inline_key_conflicts () =
    with
    | Toml_line_editor.Table_rename_conflict -> ()
    | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent
-   | Toml_line_editor.Table_rename_unclosed _ ->
+   | Toml_line_editor.Table_rename_refused _ ->
      Alcotest.fail "renaming onto a table array must report Table_rename_conflict");
   let with_inline =
     "[runtime.lanes]\ntaken = { candidates = [\"b.two\"] }\n\n[runtime.lanes.old]\ncandidates = [\"a.one\"]\n"
@@ -682,9 +682,11 @@ let test_rename_table_refuses_table_array_and_inline_key_conflicts () =
   with
   | Toml_line_editor.Table_rename_conflict -> ()
   | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent
-  | Toml_line_editor.Table_rename_unclosed _ ->
+  | Toml_line_editor.Table_rename_refused _ ->
     Alcotest.fail "renaming onto an inline parent key must report Table_rename_conflict"
 
+(* A file that declares one table twice does not load, so it is refused as a
+   file the grammar does not read, before any header is renamed. *)
 let test_rename_table_refuses_duplicate_source_tables () =
   let duplicate =
     "[runtime.lanes.dup]\ncandidates = [\"a.one\"]\n\n[runtime.lanes.dup]\ncandidates = [\"b.two\"]\n"
@@ -693,15 +695,17 @@ let test_rename_table_refuses_duplicate_source_tables () =
     Toml_line_editor.rename_table duplicate
       ~path:"runtime.lanes.dup" ~to_path:"runtime.lanes.fresh"
   with
-  | Toml_line_editor.Table_rename_conflict -> ()
+  | Toml_line_editor.Table_rename_refused (Toml_line_editor.Unparsable _) -> ()
+  | Toml_line_editor.Table_rename_refused
+      (Toml_line_editor.Unclosed _ | Toml_line_editor.Key_held_as_table _)
   | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent
-  | Toml_line_editor.Table_rename_unclosed _ ->
-    Alcotest.fail "renaming duplicate source tables must report Table_rename_conflict"
+  | Toml_line_editor.Table_rename_conflict ->
+    Alcotest.fail "renaming duplicate source tables must refuse the file as unparsable"
 
 let is_absent content ~path =
   match Toml_line_editor.remove_table content ~path with
   | Toml_line_editor.Table_absent -> true
-  | Toml_line_editor.Table_removed _ | Toml_line_editor.Table_removal_unclosed _ -> false
+  | Toml_line_editor.Table_removed _ | Toml_line_editor.Table_removal_refused _ -> false
 
 let test_remove_table_of_an_absent_path_is_absent () =
   Alcotest.(check bool) "absent" true (is_absent lanes_fixture ~path:"runtime.lanes.absent")
@@ -1159,18 +1163,19 @@ let test_a_unicode_escape_before_hex_letters_reads_back_as_written () =
     [ "[voice.tts.agent_voices]"; {|"\u0001cafe" = "second"|} ]
     (lines_of (set (set source "first") "second"))
 
-(* ["foo".bar] is the path foo, bar. Setting the key foo must not rewrite that
-   line: the editor would replace a table with a string and drop bar without a
-   word. Here foo is already a table, so a string for it is a conflict. The
-   result says so by not loading, which the callers check before they write;
-   a file that loads with bar gone would say nothing. *)
-let test_setting_a_key_leaves_a_dotted_path_under_it () =
+(* ["foo".bar] is the path foo, bar, so foo is already a table. Rewriting that
+   line would replace the table with a string and drop bar without a word;
+   adding [foo = "z"] beside it makes the loader refuse the file as a second
+   definition of foo. The edit is refused instead and names the table. *)
+let test_setting_a_key_a_dotted_path_holds_is_refused () =
   let source = "[t]\n\"foo\".bar = 1\nother = 2\n" in
-  let out = Editor.edit_table_scalar source ~path:"t" ~key:"foo" ~value:(Some "z") in
-  Alcotest.(check bool) "the dotted line is not rewritten" true (has_line out {|"foo".bar = 1|});
-  Alcotest.(check bool) "the sibling is untouched" true (has_line out "other = 2");
-  Alcotest.(check bool) "the conflict does not load" true
-    (Result.is_error (Otoml.Parser.from_string_result out))
+  check_loads "the source" source;
+  match Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"foo" ~value:(Some "z") with
+  | Error (Toml_line_editor.Key_held_as_table key) ->
+    Alcotest.(check string) "the refusal names the table" "t.foo" key
+  | Error ((Toml_line_editor.Unclosed _ | Toml_line_editor.Unparsable _) as other) ->
+    Alcotest.failf "wrong refusal: %s" (Toml_line_editor.refusal_message other)
+  | Ok produced -> Alcotest.failf "a key held as a table was set:\n%s" produced
 
 (* A multi-line basic string may end in one or two quotes before its closing
    delimiter: four quotes after x close the string, and the string holds x and
@@ -1183,26 +1188,6 @@ let test_an_array_closes_after_a_string_ending_in_a_quote () =
   let out = Editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new") in
   Alcotest.(check string) "only k changes" "[t]\narr = [\"\"\"\nx\"\"\"\", \"y\"]\nk = \"new\"\n" out;
   check_loads "the edit" out
-
-(* A one-line string left open ends at its line, as TOML ends it, and so does
-   a bad value that opens nothing. Read as a value that runs on, either would
-   take every later line with it, and setting the key would write the file
-   back without them. The operator who fixes a typo by setting the key is the
-   one who meets this. *)
-let test_an_unclosed_one_line_string_ends_at_its_line () =
-  let source = "[t]\nk = \"old\nother = 1\n\n[u]\nx = 2\n" in
-  Alcotest.(check string) "setting the key replaces that line only"
-    "[t]\nk = \"new\"\nother = 1\n\n[u]\nx = 2\n"
-    (Editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new"));
-  Alcotest.(check string) "removing it removes that line only"
-    "[t]\nother = 1\n\n[u]\nx = 2\n"
-    (Editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:None);
-  match Toml_line_editor.remove_table "[b]\ny = tru\n\n[c]\nz = 1\n" ~path:"b" with
-  | Toml_line_editor.Table_removed out ->
-    Alcotest.(check bool) "removing its table leaves the next one" true (has_line out "[c]")
-  | Toml_line_editor.Table_absent -> Alcotest.fail "the table was not found"
-  | Toml_line_editor.Table_removal_unclosed unclosed ->
-    Alcotest.fail (Toml_line_editor.unclosed_value_message unclosed)
 
 (* The scanner is a lexer; Otoml is the judge. On a file the
    loader reads, every structural line starts a block that parses alone, and
@@ -1434,16 +1419,21 @@ let test_the_same_declaration_is_recognised_after_its_line_moves () =
    file back as one line, and the file that comes out loads, so no check of the
    result would see what was lost. Every editor refuses such a file instead and
    names the line the value opens on. *)
-let check_refused what ~line ~key = function
-  | Ok produced ->
-    Alcotest.failf "%s: a value left open must be refused, but the edit produced:\n%s"
-      what produced
-  | Error (unclosed : Toml_line_editor.unclosed_value) ->
+let check_unclosed what ~line ~key = function
+  | Toml_line_editor.Unclosed unclosed ->
     Alcotest.(check (pair int (option string))) what (line, key)
       (unclosed.line, unclosed.key)
+  | (Toml_line_editor.Unparsable _ | Toml_line_editor.Key_held_as_table _) as other ->
+    Alcotest.failf "%s: wrong refusal: %s" what (Toml_line_editor.refusal_message other)
 
-let check_every_editor_refuses source ~line ~key =
-  let refused what result = check_refused what ~line ~key result in
+(* Every editor, given [source], refuses it; [check] judges each refusal and
+   [check_nested] the one {!Toml_line_editor.edit_nested_scalar} gives. *)
+let every_editor_refuses source ~check ~check_nested =
+  let refused what = function
+    | Ok produced ->
+      Alcotest.failf "%s: the file must be refused, but the edit produced:\n%s" what produced
+    | Error refusal -> check what refusal
+  in
   refused "setting the open key"
     (Toml_line_editor.edit_table_scalar source ~path:"t" ~key:"k" ~value:(Some "new"));
   refused "removing the open key"
@@ -1462,35 +1452,36 @@ let check_every_editor_refuses source ~line ~key =
   (match
      Toml_line_editor.upsert_table_array_entry source ~path:"e" ~id_key:"id" ~id:"a" ~fields:[]
    with
-   | Error (Toml_line_editor.Unclosed_value unclosed) ->
-     Alcotest.(check (pair int (option string))) "adding an entry" (line, key)
-       (unclosed.line, unclosed.key)
-   | Error other ->
+   | Error (Toml_line_editor.Entry_refused refusal) -> check "adding an entry" refusal
+   | Error ((Toml_line_editor.Inline_key_at_path _ | Toml_line_editor.Standard_table_at_path _)
+            as other) ->
      Alcotest.failf "adding an entry: wrong refusal: %s"
        (Toml_line_editor.entry_error_message other)
    | Ok produced -> Alcotest.failf "adding an entry: produced:\n%s" produced);
   (match Toml_line_editor.remove_table source ~path:"t" with
-   | Toml_line_editor.Table_removal_unclosed unclosed ->
-     Alcotest.(check (pair int (option string))) "removing the table" (line, key)
-       (unclosed.line, unclosed.key)
+   | Toml_line_editor.Table_removal_refused refusal -> check "removing the table" refusal
    | Toml_line_editor.Table_removed produced ->
      Alcotest.failf "removing the table: produced:\n%s" produced
    | Toml_line_editor.Table_absent -> Alcotest.fail "removing the table: absent");
   (match Toml_line_editor.rename_table source ~path:"t" ~to_path:"v" with
-   | Toml_line_editor.Table_rename_unclosed unclosed ->
-     Alcotest.(check (pair int (option string))) "renaming the table" (line, key)
-       (unclosed.line, unclosed.key)
+   | Toml_line_editor.Table_rename_refused refusal -> check "renaming the table" refusal
    | Toml_line_editor.Table_renamed produced ->
      Alcotest.failf "renaming the table: produced:\n%s" produced
    | Toml_line_editor.Table_rename_absent | Toml_line_editor.Table_rename_conflict ->
      Alcotest.fail "renaming the table: refused for another reason");
   match Toml_line_editor.edit_nested_scalar source ~path:[ "t"; "deep" ] ~key:"on" ~value:(Some (Bool true)) with
-  | Error (Toml_line_editor.Unclosed_nested_value unclosed) ->
-    Alcotest.(check (pair int (option string))) "nested scalar edit" (line, key)
-      (unclosed.line, unclosed.key)
-  | Error (Toml_line_editor.Invalid_document | Toml_line_editor.Unreachable_table) ->
-    Alcotest.fail "nested scalar edit refused for another reason"
+  | Error nested -> check_nested nested
   | Ok produced -> Alcotest.failf "a nested bool: produced:\n%s" produced
+
+let check_every_editor_refuses source ~line ~key =
+  every_editor_refuses source
+    ~check:(fun what refusal -> check_unclosed what ~line ~key refusal)
+    ~check_nested:(function
+      | Toml_line_editor.Unclosed_nested_value unclosed ->
+        Alcotest.(check (pair int (option string))) "nested scalar edit" (line, key)
+          (unclosed.line, unclosed.key)
+      | Toml_line_editor.Invalid_document | Toml_line_editor.Unreachable_table ->
+        Alcotest.fail "nested scalar edit refused for another reason")
 
 let test_an_array_left_open_refuses_every_edit () =
   check_every_editor_refuses "[t]\nk = [1, 2\nother = 1\n\n[u]\nx = 2\n" ~line:2 ~key:(Some "k")
@@ -1517,6 +1508,151 @@ let test_the_redefinition_reader_reports_a_value_left_open () =
   | Error unreadable ->
     Alcotest.(check int) "the line the value opens on" 2 unreadable.unreadable_line
   | Ok _ -> Alcotest.fail "a value left open must not read as declarations"
+
+(* ── files the grammar does not read ── *)
+
+(* The scanner counts brackets; the grammar reads them. In the first file the
+   stray bracket on the last line closes, by count, the array [k] opens, so
+   setting [k] used to replace all three lines with one: [other] and [m] were
+   gone and the file that came out loaded. Removing [t] from the second took
+   [u] with it the same way. A file the grammar does not read is refused by
+   every editor, whichever key the edit names, and nothing in it is repaired:
+   setting the key of a one-line string left open is not a way to fix it. *)
+let check_unparsable what = function
+  | Toml_line_editor.Unparsable _ -> ()
+  | (Toml_line_editor.Unclosed _ | Toml_line_editor.Key_held_as_table _) as other ->
+    Alcotest.failf "%s: wrong refusal: %s" what (Toml_line_editor.refusal_message other)
+
+let check_every_editor_refuses_unparsable source =
+  Alcotest.(check bool) "the source does not load" true
+    (Result.is_error (Otoml.Parser.from_string_result source));
+  every_editor_refuses source ~check:check_unparsable ~check_nested:(function
+    | Toml_line_editor.Invalid_document -> ()
+    | Toml_line_editor.Unclosed_nested_value _ | Toml_line_editor.Unreachable_table ->
+      Alcotest.fail "nested scalar edit refused for another reason")
+
+let test_a_stray_bracket_does_not_close_a_value_for_any_editor () =
+  check_every_editor_refuses_unparsable "[t]\nk = [1, 2\nother = 1\nm = [3]]\n";
+  check_every_editor_refuses_unparsable "[t]\nk = [1, 2\n[u]\nx = [2]]\n"
+
+let test_a_line_the_loader_refuses_is_not_repaired_by_an_edit () =
+  check_every_editor_refuses_unparsable "[t]\nk = \"old\nother = 1\n\n[u]\nx = 2\n";
+  check_every_editor_refuses_unparsable "[t]\nk = tru\n\n[u]\nx = 2\n"
+
+(* ── keys held as tables ── *)
+
+(* A dotted key that starts with [foo], or a header under [foo], already makes
+   [foo] a table. Setting [foo] used to add [foo = ...] beside it, a second
+   definition the loader refuses; removing it reported success and left the
+   table. Both are refused, and the refusal names the table. *)
+let check_held what ~expected = function
+  | Ok produced -> Alcotest.failf "%s: a key held as a table was edited:\n%s" what produced
+  | Error (Toml_line_editor.Key_held_as_table key) -> Alcotest.(check string) what expected key
+  | Error ((Toml_line_editor.Unclosed _ | Toml_line_editor.Unparsable _) as other) ->
+    Alcotest.failf "%s: wrong refusal: %s" what (Toml_line_editor.refusal_message other)
+
+let check_every_setter_refuses_the_key source ~path ~key ~expected =
+  check_loads "the source" source;
+  let held what result = check_held what ~expected result in
+  held "a string" (Toml_line_editor.edit_table_scalar source ~path ~key ~value:(Some "new"));
+  held "a removal" (Toml_line_editor.edit_table_scalar source ~path ~key ~value:None);
+  held "an int" (Toml_line_editor.edit_table_int source ~path ~key ~value:3);
+  held "a bool" (Toml_line_editor.edit_table_bool source ~path ~key ~value:true);
+  held "a float" (Toml_line_editor.edit_table_float source ~path ~key ~value:1.5);
+  held "a multi-line array"
+    (Toml_line_editor.edit_table_multiline_array source ~path ~key ~values:[ "a" ])
+
+let test_a_dotted_key_holds_its_first_segment_as_a_table () =
+  List.iter
+    (fun body ->
+       check_every_setter_refuses_the_key ("[voice.stt]\n" ^ body ^ "\nother = 2\n")
+         ~path:"voice.stt" ~key:"foo" ~expected:"voice.stt.foo")
+    [ "foo.bar = 1"; "\"foo\".bar = 1"; "'foo'.bar = 1"; "foo . bar . baz = 1" ]
+
+let test_a_header_under_the_key_holds_it_as_a_table () =
+  List.iter
+    (fun source ->
+       check_every_setter_refuses_the_key source ~path:"voice.stt" ~key:"foo"
+         ~expected:"voice.stt.foo")
+    [ "[voice.stt]\nx = 1\n\n[voice.stt.foo]\nbar = 1\n"
+    ; "[voice.stt]\nx = 1\n\n[[voice.stt.foo]]\nbar = 1\n"
+    ; "[voice.stt.foo.deep]\nbar = 1\n\n[voice.stt]\nx = 1\n"
+      (* No [voice.stt] header: a new one would carry the second definition. *)
+    ; "[voice.stt.foo]\nbar = 1\n"
+    ]
+
+let test_a_root_key_held_as_a_table_is_refused () =
+  List.iter
+    (fun source ->
+       check_loads "the source" source;
+       check_held "a root bool" ~expected:"foo"
+         (Toml_line_editor.edit_root_bool source ~key:"foo" ~value:true))
+    [ "foo.bar = true\n\n[t]\nx = 1\n"; "enabled = true\n\n[foo]\nx = 1\n" ]
+
+let test_an_entry_field_held_as_a_table_is_refused () =
+  List.iter
+    (fun source ->
+       check_loads "the source" source;
+       match
+         Toml_line_editor.upsert_table_array_entry source ~path:"e" ~id_key:"id" ~id:"a"
+           ~fields:[ "headers", Some (Toml_line_editor.String "y") ]
+       with
+       | Error (Toml_line_editor.Entry_refused refusal) ->
+         check_held "an entry field" ~expected:"e.headers" (Error refusal)
+       | Error ((Toml_line_editor.Inline_key_at_path _
+                | Toml_line_editor.Standard_table_at_path _) as other) ->
+         Alcotest.failf "wrong refusal: %s" (Toml_line_editor.entry_error_message other)
+       | Ok produced -> Alcotest.failf "an entry field held as a table was set:\n%s" produced)
+    [ "[[e]]\nid = \"a\"\nheaders.x = \"1\"\n"
+    ; "[[e]]\nid = \"a\"\n\n[e.headers]\nx = \"1\"\n"
+    ]
+
+(* What is set reads back as set. The keys below only look like the table's
+   neighbours: a quoted key holding a dot, a key that merely starts with the
+   same letters, a table beside the key, and an inline table on the key's own
+   line, which is one value the line can replace. Each edit loads, and the
+   loader reads the value that was set beside the values that were there. *)
+let test_keys_beside_a_table_are_still_set () =
+  let read text path =
+    match Otoml.Parser.from_string_result text with
+    | Ok document -> Otoml.find_opt document Fun.id path
+    | Error message -> Alcotest.failf "the edit does not load: %s\n%s" message text
+  in
+  List.iter
+    (fun (name, body, kept) ->
+       let source = "[voice.stt]\n" ^ body ^ "\n" in
+       check_loads name source;
+       let out =
+         Editor.edit_table_scalar source ~path:"voice.stt" ~key:"foo" ~value:(Some "new")
+       in
+       Alcotest.(check bool) (name ^ ": foo reads back as set") true
+         (read out [ "voice"; "stt"; "foo" ] = Some (Otoml.TomlString "new"));
+       Alcotest.(check bool) (name ^ ": the neighbour is kept") true
+         (read out kept = read source kept))
+    [ "a quoted dotted key", "\"foo.bar\" = 1", [ "voice"; "stt"; "foo.bar" ]
+    ; "a longer key", "foobar.x = 1", [ "voice"; "stt"; "foobar"; "x" ]
+    ; "a sibling table", "x = 1\n[voice.stt.foobar]\ny = 2", [ "voice"; "stt"; "foobar"; "y" ]
+    ; "an inline table", "foo = { bar = 1 }\nx = 3", [ "voice"; "stt"; "x" ]
+    ];
+  (* An entry's own sub-table is not another entry's: entry b has none, so
+     it takes the field while entry a keeps its table. *)
+  let source = "[[e]]\nid = \"a\"\n\n[e.headers]\nx = \"1\"\n\n[[e]]\nid = \"b\"\n" in
+  match
+    Toml_line_editor.upsert_table_array_entry source ~path:"e" ~id_key:"id" ~id:"b"
+      ~fields:[ "headers", Some (Toml_line_editor.String "y") ]
+  with
+  | Error error -> Alcotest.fail (Toml_line_editor.entry_error_message error)
+  | Ok out ->
+    (match Otoml.Parser.from_string_result out with
+     | Ok document ->
+       (match Otoml.find_opt document Fun.id [ "e" ] with
+        | Some (Otoml.TomlTableArray [ first; second ]) ->
+          Alcotest.(check bool) "entry a keeps its table" true
+            (Otoml.find_opt first Fun.id [ "headers"; "x" ] = Some (Otoml.TomlString "1"));
+          Alcotest.(check bool) "entry b holds the value" true
+            (Otoml.find_opt second Fun.id [ "headers" ] = Some (Otoml.TomlString "y"))
+        | Some _ | None -> Alcotest.failf "two entries were expected:\n%s" out)
+     | Error message -> Alcotest.failf "the edit does not load: %s\n%s" message out)
 
 (* ── key escapes the loader reads ── *)
 
@@ -1795,12 +1931,10 @@ let () =
             test_a_unicode_escape_in_a_key_reads_back_as_written
         ; Alcotest.test_case "a unicode escape before hex letters reads back as written" `Quick
             test_a_unicode_escape_before_hex_letters_reads_back_as_written
-        ; Alcotest.test_case "setting a key leaves a dotted path under it" `Quick
-            test_setting_a_key_leaves_a_dotted_path_under_it
+        ; Alcotest.test_case "setting a key a dotted path holds is refused" `Quick
+            test_setting_a_key_a_dotted_path_holds_is_refused
         ; Alcotest.test_case "an array closes after a string ending in a quote" `Quick
             test_an_array_closes_after_a_string_ending_in_a_quote
-        ; Alcotest.test_case "an unclosed one-line string ends at its line" `Quick
-            test_an_unclosed_one_line_string_ends_at_its_line
         ; Alcotest.test_case "the scanner agrees with the grammar" `Quick
             test_the_scanner_agrees_with_the_grammar
         ] )
@@ -1813,6 +1947,24 @@ let () =
             test_a_value_that_closes_on_the_last_line_is_edited
         ; Alcotest.test_case "the redefinition reader reports a value left open" `Quick
             test_the_redefinition_reader_reports_a_value_left_open
+        ] )
+    ; ( "files the grammar does not read"
+      , [ Alcotest.test_case "a stray bracket does not close a value for any editor" `Quick
+            test_a_stray_bracket_does_not_close_a_value_for_any_editor
+        ; Alcotest.test_case "a line the loader refuses is not repaired by an edit" `Quick
+            test_a_line_the_loader_refuses_is_not_repaired_by_an_edit
+        ] )
+    ; ( "keys held as tables"
+      , [ Alcotest.test_case "a dotted key holds its first segment as a table" `Quick
+            test_a_dotted_key_holds_its_first_segment_as_a_table
+        ; Alcotest.test_case "a header under the key holds it as a table" `Quick
+            test_a_header_under_the_key_holds_it_as_a_table
+        ; Alcotest.test_case "a root key held as a table is refused" `Quick
+            test_a_root_key_held_as_a_table_is_refused
+        ; Alcotest.test_case "an entry field held as a table is refused" `Quick
+            test_an_entry_field_held_as_a_table_is_refused
+        ; Alcotest.test_case "keys beside a table are still set" `Quick
+            test_keys_beside_a_table_are_still_set
         ] )
     ; ( "key escapes the loader reads"
       , [ Alcotest.test_case "a backspace escape in a key reads as the loader reads it" `Quick

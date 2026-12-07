@@ -76,9 +76,35 @@ type unclosed_value =
 val unclosed_value_message : unclosed_value -> string
 
 val find_unclosed_value : string list -> unclosed_value option
-(** The value still open when [lines] (from {!split_lines}) run out. A writer
-    that replaces a span it located by {!structural_lines} checks this first:
-    a value left open runs that span to the end of the file. *)
+(** The value still open when [lines] (from {!split_lines}) run out: a value
+    left open runs a span located by {!structural_lines} to the end of the
+    file. {!readable_lines} checks this first. *)
+
+type refusal =
+  | Unclosed of unclosed_value
+      (** The file has a value left open; see {!unclosed_value}. *)
+  | Unparsable of string
+      (** The file does not parse as TOML; the parser's message. The scanner
+          behind {!structural_lines} counts brackets and quotes and nothing
+          more, so it can read such a file as closed: a stray closing bracket
+          further down closes an array the grammar never closes. An edit would
+          then replace the lines in between as the array's continuation, and
+          the file that comes out loads with them gone. *)
+  | Key_held_as_table of string
+      (** The key the edit names, as a dotted path, is a table: a dotted key in
+          its table starts with it ([key.x = 1]), or a header names a table
+          under it ([\[path.key\]], [\[\[path.key.x\]\]]). There is no
+          [key] line to rewrite, and a [key = value] line beside the table
+          would make the loader refuse the file. *)
+(** Why an editor below changed nothing. *)
+
+val refusal_message : refusal -> string
+
+val readable_lines : string -> (string list * bool, refusal) result
+(** [split_lines content] when the editors may change [content]: every value
+    closes ({!find_unclosed_value}) and the whole text parses as TOML. A writer
+    that replaces a span it located by {!structural_lines} checks this first.
+    A file that fails is refused as it is; nothing in it is repaired. *)
 
 val key_path_of_line : string -> string list option
 (** Return the key path of a [key = value] line, if present. A bare dotted key
@@ -91,36 +117,38 @@ val key_of_line : string -> string option
 
 val edit_table_scalar :
   string -> path:string -> key:string -> value:string option ->
-  (string, unclosed_value) result
+  (string, refusal) result
 (** Set or remove a scalar key inside [[path]]. A key the table does not hold
     yet goes below its last value line, above the blank lines and comments
     that trail the table; the other [edit_table_*] setters place one the same
-    way. Every [edit_table_*] setter and {!edit_root_bool} answer [Error] for
-    a file with a value left open, and change nothing. *)
+    way. Every [edit_table_*] setter and {!edit_root_bool} answer [Error] and
+    change nothing for a file {!readable_lines} refuses, and for a key the
+    table holds as a table ([Key_held_as_table]), whether setting or
+    removing it. *)
 
 val edit_table_multiline_array :
   string -> path:string -> key:string -> values:string list ->
-  (string, unclosed_value) result
+  (string, refusal) result
 (** Set a multi-line string array key inside [[path]]. *)
 
 val edit_table_int :
-  string -> path:string -> key:string -> value:int -> (string, unclosed_value) result
+  string -> path:string -> key:string -> value:int -> (string, refusal) result
 (** Set a typed integer while retaining unrelated lines and comments. *)
 
 val edit_table_bool :
-  string -> path:string -> key:string -> value:bool -> (string, unclosed_value) result
+  string -> path:string -> key:string -> value:bool -> (string, refusal) result
 (** Set a typed boolean while retaining unrelated lines and comments. Bare
     [true]/[false], not a quoted string: a reader that expects a boolean
     refuses ["true"]. When replacing an existing boolean, its trailing
     comment and preceding whitespace are retained. *)
 
-val edit_root_bool : string -> key:string -> value:bool -> (string, unclosed_value) result
+val edit_root_bool : string -> key:string -> value:bool -> (string, refusal) result
 (** Update a boolean in the root table, before any table header. Unrelated
     bytes and the key's trailing comment are retained. The caller validates
     the document and boolean type before editing and parses the result. *)
 
 val edit_table_float :
-  string -> path:string -> key:string -> value:float -> (string, unclosed_value) result
+  string -> path:string -> key:string -> value:float -> (string, refusal) result
 (** Set a typed float while retaining unrelated lines and comments. The value
     always carries a decimal point or exponent, so a reader that expects a
     float does not read it back as an integer. *)
@@ -165,8 +193,10 @@ type entry_error =
   | Standard_table_at_path of string
       (** The path already exists as a standard table [[a.b]]. One path cannot
           be both spellings, and a line editor cannot merge them. *)
-  | Unclosed_value of unclosed_value
-      (** The file has a value left open; see {!unclosed_value}. *)
+  | Entry_refused of refusal
+      (** The file is one {!readable_lines} refuses, or a named field is a
+          table in the entry: a dotted key in the entry or a header under the
+          entry's path opens it. *)
 
 val entry_error_message : entry_error -> string
 
@@ -220,7 +250,7 @@ val remove_table_array_entry
   -> path:string
   -> id_key:string
   -> id:string
-  -> (string, unclosed_value) result
+  -> (string, refusal) result
 (** Drop the [\[\[path\]\]] entry whose [id_key] is [id]: its header, its body,
     and any table named under its path, which is that entry's own.
 
@@ -240,8 +270,8 @@ type table_removal =
       (** No line opens [[path]] as a standard table. A table written inline in
           its parent ([[a]] then [b = { ... }]) is absent here: this editor
           removes only a table that has its own header. *)
-  | Table_removal_unclosed of unclosed_value
-      (** The file has a value left open, so nothing was removed. *)
+  | Table_removal_refused of refusal
+      (** The file is one {!readable_lines} refuses, so nothing was removed. *)
 
 val remove_table : string -> path:string -> table_removal
 (** Drop the standard table [[path]]: its header, its body, and any table named
@@ -253,7 +283,7 @@ type table_rename =
   | Table_renamed of string
   | Table_rename_absent
   | Table_rename_conflict
-  | Table_rename_unclosed of unclosed_value
+  | Table_rename_refused of refusal
 
 val rename_table : string -> path:string -> to_path:string -> table_rename
 (** Rewrite the header of the standard table at [path] to name [to_path],

@@ -43,13 +43,13 @@ type error =
   | Slot_at_boundary of { lane_id : string; slot : string; move : exact_slot_move }
   | Replacement_already_declared of string
   | Replacement_changes_group
-  | Unclosed_value of Toml_line_editor.unclosed_value
+  | Line_edit_refused of Toml_line_editor.refusal
 
 let exact_lane_table_path lane = Runtime_schema.exact_lane_table_name (Runtime_schema.Builtin lane)
 
 let error_to_string = function
   | Invalid_input detail | Reference_edit_refused detail -> detail
-  | Unclosed_value unclosed -> Toml_line_editor.unclosed_value_message unclosed
+  | Line_edit_refused refusal -> Toml_line_editor.refusal_message refusal
   | Lane_exists lane_id -> Printf.sprintf "lane %S already exists" lane_id
   | Lane_absent lane_id ->
     Printf.sprintf "lane %S is not declared in [runtime.lanes]" lane_id
@@ -155,7 +155,7 @@ let replace_exact_slot ~lane ~slot ~replacement =
     Ok (Replace_exact_slot { lane; slot; replacement })
 
 let reference_edit result = Result.map_error (fun detail -> Reference_edit_refused detail) result
-let closed_edit result = Result.map_error (fun unclosed -> Unclosed_value unclosed) result
+let closed_edit result = Result.map_error (fun refusal -> Line_edit_refused refusal) result
 
 let plan_create ~content config ~lane_id ~runtime_ids =
   if Text.lane_is_declared config lane_id then Error (Lane_exists lane_id)
@@ -171,7 +171,7 @@ let plan_rename ~content config ~lane_id ~new_lane_id =
     match Toml_line_editor.rename_table content
         ~path:(Text.lane_table_path lane_id) ~to_path:(Text.lane_table_path new_lane_id) with
     | Toml_line_editor.Table_rename_conflict -> Error (Lane_name_conflict new_lane_id)
-    | Toml_line_editor.Table_rename_unclosed unclosed -> Error (Unclosed_value unclosed)
+    | Toml_line_editor.Table_rename_refused refusal -> Error (Line_edit_refused refusal)
     | Toml_line_editor.Table_rename_absent ->
       Error (Lane_table_unaddressable { lane_id; operation = Rename_table })
     | Toml_line_editor.Table_renamed renamed ->
@@ -208,7 +208,7 @@ let plan_remove ~content config ~lane_id =
        | Toml_line_editor.Table_removed next -> Ok next
        | Toml_line_editor.Table_absent ->
          Error (Lane_table_unaddressable { lane_id; operation = Remove_table })
-       | Toml_line_editor.Table_removal_unclosed unclosed -> Error (Unclosed_value unclosed))
+       | Toml_line_editor.Table_removal_refused refusal -> Error (Line_edit_refused refusal))
 
 let exact_lane_decl (config : Runtime_schema.config) lane =
   List.find_opt

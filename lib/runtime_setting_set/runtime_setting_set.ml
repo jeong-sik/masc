@@ -17,7 +17,7 @@ type error =
   | Not_valid of string
   | Not_read_back of string
   | Configuration_rejected of string
-  | Value_left_open of Toml_line_editor.unclosed_value
+  | Line_edit_refused of Toml_line_editor.refusal
 
 exception Refused of error
 
@@ -44,7 +44,7 @@ let error_message = function
        was written: the line editor and the loader disagree about where it is"
       key
   | Configuration_rejected detail -> "the commit was refused: " ^ detail
-  | Value_left_open unclosed -> Toml_line_editor.unclosed_value_message unclosed
+  | Line_edit_refused refusal -> Toml_line_editor.refusal_message refusal
 ;;
 
 let toml_key { table; key; _ } = table ^ "." ^ key
@@ -148,7 +148,7 @@ let apply_change contents { table; key; value; _ } =
   in
   match edited with
   | Ok edited -> edited
-  | Error unclosed -> raise (Refused (Value_left_open unclosed))
+  | Error refusal -> raise (Refused (Line_edit_refused refusal))
 ;;
 
 (* A table reached by dotted keys at the root, or written as an inline table,

@@ -35,7 +35,7 @@ type error =
   | Exact_lane_emptied of string
   | Unsupported_layout of string
   | Rejected of Runtime_toml.parse_error list
-  | Value_left_open of E.unclosed_value
+  | Line_edit_refused of E.refusal
 
 open Result.Syntax
 
@@ -53,7 +53,7 @@ let error_message = function
       "exact-output lane %s has no other slot; give it one or remove the lane first"
       lane
   | Unsupported_layout detail -> detail
-  | Value_left_open unclosed -> E.unclosed_value_message unclosed
+  | Line_edit_refused refusal -> E.refusal_message refusal
   | Rejected errors ->
     String.concat
       "; "
@@ -101,12 +101,12 @@ let remove_tables text paths =
        match E.remove_table text ~path:(spell path) with
        | E.Table_removed text -> Ok (text, Table (spell path) :: removed)
        | E.Table_absent -> Ok (text, removed)
-       | E.Table_removal_unclosed unclosed -> Error (Value_left_open unclosed))
+       | E.Table_removal_refused refusal -> Error (Line_edit_refused refusal))
     (Ok (text, []))
     paths
 ;;
 
-let closed_edit result = Result.map_error (fun unclosed -> Value_left_open unclosed) result
+let closed_edit result = Result.map_error (fun refusal -> Line_edit_refused refusal) result
 
 let edit_list text ~table ~key ~values ~what =
   let path = spell table in
@@ -239,7 +239,7 @@ let remove text ~id =
          match E.remove_table text ~path:(spell path) with
          | E.Table_removed text -> Ok (text, Table (spell path) :: removed)
          | E.Table_absent -> Error (cannot_reach id ("binding " ^ spell path))
-         | E.Table_removal_unclosed unclosed -> Error (Value_left_open unclosed))
+         | E.Table_removal_refused refusal -> Error (Line_edit_refused refusal))
       (edited, [])
       binding_paths
   in

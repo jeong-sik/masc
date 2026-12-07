@@ -129,7 +129,7 @@ let test_dev_origin_settings exe () = with_workspace (fun root ->
     match Toml_line_editor.edit_table_scalar (seed ())
         ~path:"transport" ~key:"dev_mutation_origins" ~value:(Some origins) with
     | Ok source -> write_runtime_config root source
-    | Error problem -> fail (Toml_line_editor.unclosed_value_message problem)
+    | Error problem -> fail (Toml_line_editor.refusal_message problem)
   in
   configure "http://localhost:4173, http://127.0.0.1:5173/path";
   let output = refuses "a development Origin with a path is refused" (run_helper exe root []) in

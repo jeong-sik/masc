@@ -236,7 +236,7 @@ let initialize_searxng_locally ~refuse ~runtime_config_path url =
          | Web_search_setup.Table_not_reachable
          | Web_search_setup.Not_read_back _
          | Web_search_setup.Configuration_rejected _
-         | Web_search_setup.Value_left_open _ ) as error) ->
+         | Web_search_setup.Line_edit_refused _ ) as error) ->
       Error (Web_search_setup.error_message error)
   in
   initialize_searxng ~refuse ~observe ~store url

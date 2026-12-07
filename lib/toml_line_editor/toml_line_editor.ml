@@ -12,6 +12,8 @@
    editing so the fusion settings writer can reuse them without
    depending on the runtime library. [Runtime] delegates to these. *)
 
+let ( let* ) = Result.bind
+
 (* ── string / line helpers ─────────────────────────────────────────────── *)
 
 let escape_string s =
@@ -407,6 +409,22 @@ let key_of_line line =
   | None -> None
 ;;
 
+let render_path path = String.concat "." (List.map render_key path)
+
+let path_segments path =
+  match header_of_line (Printf.sprintf "[%s]" path) with
+  | Some (Table segments) | Some (Table_array segments) -> segments
+  | None -> []
+;;
+
+let rec is_prefix prefix segments =
+  match prefix, segments with
+  | [], _ -> true
+  | left :: rest_prefix, right :: rest_segments ->
+    String.equal left right && is_prefix rest_prefix rest_segments
+  | _ :: _, [] -> false
+;;
+
 (* ── section-scoped edits ───────────────────────────────────────────────── *)
 
 (* [with_table content ~path ~on_missing ~edit] locates the [\[path\]] table,
@@ -611,6 +629,45 @@ let find_unclosed_value lines =
   loop 0 None outside lines
 ;;
 
+(* ── what the editors refuse ───────────────────────────────────────────── *)
+
+type refusal =
+  | Unclosed of unclosed_value
+  | Unparsable of string
+  | Key_held_as_table of string
+
+let refusal_message = function
+  | Unclosed unclosed -> unclosed_value_message unclosed
+  | Unparsable detail ->
+    Printf.sprintf
+      "the file does not parse as TOML (%s), so the editor changed nothing; fix the file, \
+       then retry"
+      detail
+  | Key_held_as_table key ->
+    Printf.sprintf
+      "%s is a table here, opened by a dotted key or a table header under it, not a value \
+       on one line, so the editor changed nothing"
+      key
+;;
+
+(* The lines of a file the editors may change: every value closes, and the
+   grammar reads the whole text. The scanner counts brackets and quotes and
+   nothing more, so a file the grammar refuses can still close by its count.
+   In [k = \[1, 2], then [other = 1], then [m = \[3\]\]], the stray bracket on
+   the last line closes the array the first line opened. Setting [k] would then
+   replace all three lines with one, the file that comes out loads, and [other]
+   and [m] are gone without a word. A file that does not parse is refused
+   whole, and nothing in it is repaired. *)
+let readable_lines content =
+  let lines, trailing_newline = split_lines content in
+  match find_unclosed_value lines with
+  | Some unclosed -> Error (Unclosed unclosed)
+  | None ->
+    (match Otoml_strings.parse content with
+     | Ok (_ : Otoml.t) -> Ok (lines, trailing_newline)
+     | Error detail -> Error (Unparsable detail))
+;;
+
 (* ── typed values ─────────────────────────────────────────────────────── *)
 
 type value =
@@ -666,29 +723,28 @@ let value_line ~key ~value = render_key key ^ " = " ^ value_text value
    section body (the lines up to the next table header of any kind, including
    array-of-tables), and reassembles. [on_missing] produces the whole updated
    line list when the table is absent. Trailing newline is normalized to true,
-   matching the runtime editor. A file with a value left open is refused
-   before anything is located. *)
+   matching the runtime editor. A file {!readable_lines} refuses is refused
+   before anything is located. [edit] also gets every line of the file, since
+   a header anywhere in it can open a table under one of the section's keys. *)
 let with_table content ~path ~on_missing ~edit =
-  let lines, _trailing = split_lines content in
-  match find_unclosed_value lines with
-  | Some unclosed -> Error unclosed
-  | None ->
-    let updated =
-      match find_structural_index (is_table ~path) lines with
-      | None -> on_missing lines
-      | Some header_index ->
-        let before, from_header = split_at header_index lines in
-        (match from_header with
-         | [] -> on_missing lines
-         | header :: after_header ->
-           let section_lines, after_section =
-             match find_structural_index is_table_header after_header with
-             | None -> after_header, []
-             | Some next -> split_at next after_header
-           in
-           before @ (header :: edit section_lines) @ after_section)
-    in
-    Ok (join_lines updated ~trailing_newline:true)
+  let* lines, _trailing = readable_lines content in
+  let* updated =
+    match find_structural_index (is_table ~path) lines with
+    | None -> on_missing lines
+    | Some header_index ->
+      let before, from_header = split_at header_index lines in
+      (match from_header with
+       | [] -> on_missing lines
+       | header :: after_header ->
+         let section_lines, after_section =
+           match find_structural_index is_table_header after_header with
+           | None -> after_header, []
+           | Some next -> split_at next after_header
+         in
+         let* section = edit ~lines section_lines in
+         Ok (before @ (header :: section) @ after_section))
+  in
+  Ok (join_lines updated ~trailing_newline:true)
 ;;
 
 let has_key ~key line =
@@ -696,6 +752,43 @@ let has_key ~key line =
   | Some found -> List.equal String.equal found [ key ]
   | None -> false
 ;;
+
+(* How a table body holds [key]. A dotted key in the body that starts with
+   it ([key.x = 1], ["key".x = 1]) or a header naming a table under it
+   ([\[table.key\]], [\[\[table.key.x\]\]], anywhere in [headers]) makes [key]
+   a table. The table then has no [key] line to rewrite, and a [key = value]
+   line added beside it makes the loader refuse the file. The key path is
+   compared rather than the key text, so [foo.bar = 1] holds the table [foo]
+   while ["foo.bar" = 1] holds a key of its own. *)
+type key_in_body =
+  | Assigned_at of int
+  | Held_as_table
+  | Not_held
+
+let starts_dotted_key ~key line =
+  match key_path_of_line line with
+  | Some (first :: _ :: _) -> String.equal first key
+  | Some ([] | [ _ ]) | None -> false
+;;
+
+let opens_table_under path line =
+  match header_of_line line with
+  | Some (Table found | Table_array found) -> is_prefix path found
+  | None -> false
+;;
+
+let holds_as_table ~table ~headers ~key body =
+  Option.is_some (find_structural_index (starts_dotted_key ~key) body)
+  || Option.is_some (find_structural_index (opens_table_under (table @ [ key ])) headers)
+;;
+
+let key_in_body ~table ~headers ~key body =
+  match find_structural_index (has_key ~key) body with
+  | Some index -> Assigned_at index
+  | None -> if holds_as_table ~table ~headers ~key body then Held_as_table else Not_held
+;;
+
+let held_as_table ~table ~key = Key_held_as_table (render_path (table @ [ key ]))
 
 (* The continuation lines of the value opening on [opening], and the lines after
    it. A value can run past its own line -- a bracketed array, a triple-quoted
@@ -720,8 +813,8 @@ let value_span ~opening rest =
 let skip_value ~opening rest = Option.map snd (value_span ~opening rest)
 
 (* [value_span] for the section editors below. They run only on content that
-   {!find_unclosed_value} passed, so every value closes before the lines run
-   out; were one not to, keeping [rest] whole would lose nothing. *)
+   {!readable_lines} passed, so every value closes before the lines run out;
+   were one not to, keeping [rest] whole would lose nothing. *)
 let split_value ~opening rest =
   match value_span ~opening rest with
   | Some span -> span
@@ -827,48 +920,68 @@ let insert_into_section section_lines block =
   before @ block @ after
 ;;
 
-let replace_or_append_value section_lines ~key ~value =
+(* [table] is the key path of the table the body belongs to, and [headers] the
+   lines whose headers can open a table under one of its keys; see
+   {!key_in_body}. *)
+let replace_or_append_value section_lines ~table ~headers ~key ~value =
   let line = value_line ~key ~value in
-  match find_structural_index (has_key ~key) section_lines with
-  | None -> insert_into_section section_lines [ line ]
-  | Some index ->
+  match key_in_body ~table ~headers ~key section_lines with
+  | Not_held -> Ok (insert_into_section section_lines [ line ])
+  | Held_as_table -> Error (held_as_table ~table ~key)
+  | Assigned_at index ->
     let before, from_key = split_at index section_lines in
     (match from_key with
-     | [] -> before @ [ line ]
+     | [] -> Ok (before @ [ line ])
      | opening :: rest ->
        let extra_lines, after = split_value ~opening rest in
        let line = match value with
          | Bool _ | String _ | Int _ | Float _ ->
            line ^ trailing_comment_of_span ~opening ~extra_lines
        in
-       before @ (line :: after))
+       Ok (before @ (line :: after)))
 ;;
 
-let remove_key section_lines ~key =
-  match find_structural_index (has_key ~key) section_lines with
-  | None -> section_lines
-  | Some index ->
+let remove_key section_lines ~table ~headers ~key =
+  match key_in_body ~table ~headers ~key section_lines with
+  | Not_held -> Ok section_lines
+  | Held_as_table -> Error (held_as_table ~table ~key)
+  | Assigned_at index ->
     let before, from_key = split_at index section_lines in
     (match from_key with
-     | [] -> before
-     | opening :: rest -> before @ snd (split_value ~opening rest))
+     | [] -> Ok before
+     | opening :: rest -> Ok (before @ snd (split_value ~opening rest)))
 ;;
 
-let edit_table_value content ~path ~key ~value =
-  let append_table lines =
-    match value with
-    | None -> lines
-    | Some value ->
-      let section = [ Printf.sprintf "[%s]" path; value_line ~key ~value ] in
+(* A file without the [\[path\]] header gets one, unless a header elsewhere
+   already opens a table under [key]: the appended line would then define that
+   table a second time. *)
+let append_table_section lines ~table ~key ~section =
+  if holds_as_table ~table ~headers:lines ~key []
+  then Error (held_as_table ~table ~key)
+  else
+    Ok
       (match List.rev lines with
        | [] -> section
        | last :: _ when String.equal (String.trim last) "" -> lines @ section
        | _ :: _ -> lines @ ("" :: section))
-  in
-  with_table content ~path ~on_missing:append_table ~edit:(fun section ->
+;;
+
+let edit_table_value content ~path ~key ~value =
+  let table = path_segments path in
+  let append_table lines =
     match value with
-    | None -> remove_key section ~key
-    | Some value -> replace_or_append_value section ~key ~value)
+    | None ->
+      if holds_as_table ~table ~headers:lines ~key []
+      then Error (held_as_table ~table ~key)
+      else Ok lines
+    | Some value ->
+      append_table_section lines ~table ~key
+        ~section:[ Printf.sprintf "[%s]" path; value_line ~key ~value ]
+  in
+  with_table content ~path ~on_missing:append_table ~edit:(fun ~lines section ->
+    match value with
+    | None -> remove_key section ~table ~headers:lines ~key
+    | Some value -> replace_or_append_value section ~table ~headers:lines ~key ~value)
 ;;
 
 let edit_table_scalar content ~path ~key ~value =
@@ -884,22 +997,22 @@ let edit_table_bool content ~path ~key ~value =
 ;;
 
 let edit_root_bool content ~key ~value =
-  let lines, trailing_newline = split_lines content in
-  match find_unclosed_value lines with
-  | Some unclosed -> Error unclosed
-  | None ->
-    let root, rest = match find_structural_index is_table_header lines with
-      | None -> lines, [] | Some index -> split_at index lines in
-    let line = value_line ~key ~value:(Bool value) in
-    let root = match find_structural_index (boolean_assignment ~key) root with
-      | None -> line :: root
-      | Some index ->
-          let before, found = split_at index root in
-          match found with
-          | [] -> line :: root
-          | opening :: after ->
-              before @ ((line ^ boolean_trailing_comment ~key opening) :: after) in
-    Ok (join_lines (root @ rest) ~trailing_newline)
+  let* lines, trailing_newline = readable_lines content in
+  let root, rest = match find_structural_index is_table_header lines with
+    | None -> lines, [] | Some index -> split_at index lines in
+  let line = value_line ~key ~value:(Bool value) in
+  let* root = match find_structural_index (boolean_assignment ~key) root with
+    | None ->
+        if holds_as_table ~table:[] ~headers:rest ~key root
+        then Error (held_as_table ~table:[] ~key)
+        else Ok (line :: root)
+    | Some index ->
+        let before, found = split_at index root in
+        match found with
+        | [] -> Ok (line :: root)
+        | opening :: after ->
+            Ok (before @ ((line ^ boolean_trailing_comment ~key opening) :: after)) in
+  Ok (join_lines (root @ rest) ~trailing_newline)
 ;;
 
 type nested_edit_error =
@@ -919,8 +1032,6 @@ let rec relative prefix path =
   | first :: prefix, next :: path when String.equal first next -> relative prefix path
   | (_ :: _, [] | _ :: _, _ :: _) -> None
 ;;
-
-let render_path path = String.concat "." (List.map render_key path)
 
 type inline_member =
   { key_path : string list
@@ -1178,8 +1289,8 @@ let edit_nested_scalar content ~path ~key ~value =
       let assignment = render_path (remaining @ [key]) ^ " = " ^ value_text value in
       let candidate = if ancestor = [] then
           Ok (join_lines (assignment :: lines) ~trailing_newline)
-        else with_table content ~path:(render_path ancestor) ~on_missing:Fun.id
-          ~edit:(fun body -> insert_into_section body [assignment]) in
+        else with_table content ~path:(render_path ancestor) ~on_missing:Result.ok
+          ~edit:(fun ~lines:_ body -> Ok (insert_into_section body [assignment])) in
       (match candidate with
        | Ok candidate when confirms candidate -> Ok (keep_newline candidate)
        | Ok _ -> Error Unreachable_table
@@ -1198,7 +1309,7 @@ let edit_table_float content ~path ~key ~value =
    The span ends where the scanner says the value closes, rather than at the
    first closing bracket outside a comment: a bracket can also sit inside a
    string element. *)
-let replace_or_append_multiline_array section_lines ~key ~values =
+let replace_or_append_multiline_array section_lines ~table ~headers ~key ~values =
   let block = multiline_array_lines ~key ~values in
   let append_comment comment lines =
     if String.equal comment "" then lines
@@ -1207,28 +1318,27 @@ let replace_or_append_multiline_array section_lines ~key ~values =
       | [] -> lines
       | last :: rev_rest -> List.rev ((last ^ comment) :: rev_rest)
   in
-  match find_structural_index (has_key ~key) section_lines with
-  | None -> insert_into_section section_lines block
-  | Some index ->
+  match key_in_body ~table ~headers ~key section_lines with
+  | Not_held -> Ok (insert_into_section section_lines block)
+  | Held_as_table -> Error (held_as_table ~table ~key)
+  | Assigned_at index ->
     let before, from_key = split_at index section_lines in
     (match from_key with
-     | [] -> before @ block
+     | [] -> Ok (before @ block)
      | opening :: rest ->
        let extra_lines, after = split_value ~opening rest in
        let comment = trailing_comment_of_span ~opening ~extra_lines in
-       before @ append_comment comment block @ after)
+       Ok (before @ append_comment comment block @ after))
 ;;
 
 let edit_table_multiline_array content ~path ~key ~values =
+  let table = path_segments path in
   let append_table lines =
-    let section = Printf.sprintf "[%s]" path :: multiline_array_lines ~key ~values in
-    match List.rev lines with
-    | [] -> section
-    | last :: _ when String.equal (String.trim last) "" -> lines @ section
-    | _ :: _ -> lines @ ("" :: section)
+    append_table_section lines ~table ~key
+      ~section:(Printf.sprintf "[%s]" path :: multiline_array_lines ~key ~values)
   in
-  with_table content ~path ~on_missing:append_table ~edit:(fun section ->
-    replace_or_append_multiline_array section ~key ~values)
+  with_table content ~path ~on_missing:append_table ~edit:(fun ~lines section ->
+    replace_or_append_multiline_array section ~table ~headers:lines ~key ~values)
 ;;
 
 (* ── array-of-tables entries ───────────────────────────────────────────── *)
@@ -1241,7 +1351,7 @@ let edit_table_multiline_array content ~path ~key ~values =
 type entry_error =
   | Inline_key_at_path of string
   | Standard_table_at_path of string
-  | Unclosed_value of unclosed_value
+  | Entry_refused of refusal
 
 let entry_error_message = function
   | Inline_key_at_path path ->
@@ -1255,27 +1365,13 @@ let entry_error_message = function
       "%s already exists as a standard table, so an entry cannot be added under it: \
        the two spellings cannot both describe one path"
       path
-  | Unclosed_value unclosed -> unclosed_value_message unclosed
+  | Entry_refused refusal -> refusal_message refusal
 ;;
 
 let is_table_array ~path line =
   match header_of_line (Printf.sprintf "[[%s]]" path), header_of_line line with
   | Some expected, Some found -> equal_header expected found
   | Some _, None | None, Some _ | None, None -> false
-;;
-
-let path_segments path =
-  match header_of_line (Printf.sprintf "[%s]" path) with
-  | Some (Table segments) | Some (Table_array segments) -> segments
-  | None -> []
-;;
-
-let rec is_prefix prefix segments =
-  match prefix, segments with
-  | [], _ -> true
-  | left :: rest_prefix, right :: rest_segments ->
-    String.equal left right && is_prefix rest_prefix rest_segments
-  | _ :: _, [] -> false
 ;;
 
 (* A table opened below an entry and named under its path belongs to that entry:
@@ -1453,11 +1549,11 @@ let path_conflict lines ~path =
 ;;
 
 let upsert_table_array_entry content ~path ~id_key ~id ~fields =
-  let lines, _trailing = split_lines content in
-  match find_unclosed_value lines, path_conflict lines ~path with
-  | Some unclosed, (Some _ | None) -> Error (Unclosed_value unclosed)
-  | None, Some error -> Error error
-  | None, None ->
+  let refused result = Result.map_error (fun refusal -> Entry_refused refusal) result in
+  let* lines, _trailing = refused (readable_lines content) in
+  match path_conflict lines ~path with
+  | Some error -> Error error
+  | None ->
     let segments = path_segments path in
     (* [id] is the entry's identity; a second spelling of it in [fields] could
        disagree with the entry this call just addressed. *)
@@ -1472,27 +1568,31 @@ let upsert_table_array_entry content ~path ~id_key ~id ~fields =
         | None -> body, []
         | Some first_header -> split_at first_header body
       in
-      let updated = List.fold_left
+      let* updated = List.fold_left
         (fun body (key, value) ->
+          let* body = body in
           match value with
-          | Some value -> replace_or_append_value body ~key ~value
-          | None -> remove_key body ~key)
-        direct
+          | Some value ->
+            replace_or_append_value body ~table:segments ~headers:nested ~key ~value
+          | None -> remove_key body ~table:segments ~headers:nested ~key)
+        (Ok direct)
         fields
       in
-      updated @ nested
+      Ok (updated @ nested)
     in
     let rec edit acc found state = function
-      | [] -> List.rev acc, found
+      | [] -> Ok (List.rev acc, found)
       | line :: rest when is_structural state && is_table_array ~path line ->
         let body, after = split_entry_body ~segments rest in
-        let body, found =
-          if entry_has_id ~id_key ~id body then set_fields body, true else body, found
+        let* body, found =
+          if entry_has_id ~id_key ~id body
+          then Result.map (fun body -> body, true) (set_fields body)
+          else Ok (body, found)
         in
         edit (List.rev_append body (line :: acc)) found outside after
       | line :: rest -> edit (line :: acc) found (scan_line state line) rest
     in
-    let edited, found = edit [] false outside lines in
+    let* edited, found = refused (edit [] false outside lines) in
     let updated =
       if found
       then edited
@@ -1517,10 +1617,7 @@ let documentation_of_next_header body =
 ;;
 
 let remove_table_array_entry content ~path ~id_key ~id =
-  let lines, _trailing = split_lines content in
-  match find_unclosed_value lines with
-  | Some unclosed -> Error unclosed
-  | None ->
+  let* lines, _trailing = readable_lines content in
   let segments = path_segments path in
   let rec loop acc state = function
     | [] -> List.rev acc
@@ -1538,17 +1635,16 @@ let remove_table_array_entry content ~path ~id_key ~id =
 type table_removal =
   | Table_removed of string
   | Table_absent
-  | Table_removal_unclosed of unclosed_value
+  | Table_removal_refused of refusal
 
 (* Whether a header was matched is decided while walking the lines, not by
    comparing the result with the input: the join adds a final newline the input
    may not have had, so a file without one would read as edited when nothing
    was removed. *)
 let remove_table content ~path =
-  let lines, _trailing = split_lines content in
-  match find_unclosed_value lines with
-  | Some unclosed -> Table_removal_unclosed unclosed
-  | None ->
+  match readable_lines content with
+  | Error refusal -> Table_removal_refused refusal
+  | Ok (lines, _trailing) ->
   let segments = path_segments path in
   let rec loop acc ~removed state = function
     | [] -> List.rev acc, removed
@@ -1568,7 +1664,7 @@ type table_rename =
   | Table_renamed of string
   | Table_rename_absent
   | Table_rename_conflict
-  | Table_rename_unclosed of unclosed_value
+  | Table_rename_refused of refusal
 
 (* Rename one standard table's header, leaving its body and the comments
    around it where they are. Only the header line changes, so a rename cannot
@@ -1578,18 +1674,19 @@ type table_rename =
    The walk is the one {!remove_table} does, for the same reason: a header
    inside a multi-line string is not a header, and [is_structural] is what
    tells them apart. A file that already declares [to_path] is refused rather
-   than left with the name twice, which would fail the whole load. *)
+   than left with the name twice, which would fail the whole load. A file that
+   declares [path] twice does not parse, so {!readable_lines} refuses it before
+   the walk. *)
 let rename_table content ~path ~to_path =
-  let lines, _trailing = split_lines content in
-  match find_unclosed_value lines with
-  | Some unclosed -> Table_rename_unclosed unclosed
-  | None ->
+  match readable_lines content with
+  | Error refusal -> Table_rename_refused refusal
+  | Ok (lines, _trailing) ->
   let renamed_header = Printf.sprintf "[%s]" to_path in
   let to_segments = path_segments to_path in
-  let rec loop acc ~matched ~other_conflict state = function
-    | [] -> List.rev acc, matched, other_conflict
+  let rec loop acc ~renamed ~other_conflict state = function
+    | [] -> List.rev acc, renamed, other_conflict
     | line :: rest when is_structural state && is_table ~path line ->
-      loop (renamed_header :: acc) ~matched:(matched + 1) ~other_conflict
+      loop (renamed_header :: acc) ~renamed:true ~other_conflict
         (scan_line state line) rest
     | line :: rest ->
       let other_conflict =
@@ -1597,14 +1694,12 @@ let rename_table content ~path ~to_path =
         || (is_structural state
             && (is_table ~path:to_path line || is_table_array ~path:to_path line))
       in
-      loop (line :: acc) ~matched ~other_conflict (scan_line state line) rest
+      loop (line :: acc) ~renamed ~other_conflict (scan_line state line) rest
   in
-  match loop [] ~matched:0 ~other_conflict:false outside lines with
-  | _, 0, _ -> Table_rename_absent
-  | _, matched, other_conflict
-    when matched > 1
-         || other_conflict
-         || inline_key_at_path lines ~segments:to_segments ->
+  match loop [] ~renamed:false ~other_conflict:false outside lines with
+  | _, false, _ -> Table_rename_absent
+  | _, true, other_conflict
+    when other_conflict || inline_key_at_path lines ~segments:to_segments ->
     Table_rename_conflict
-  | kept, _, _ -> Table_renamed (join_lines kept ~trailing_newline:true)
+  | kept, true, _ -> Table_renamed (join_lines kept ~trailing_newline:true)
 ;;

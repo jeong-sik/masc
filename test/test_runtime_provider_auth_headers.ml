@@ -1058,7 +1058,7 @@ let test_runtime_adapter_file_credentials () =
       ; bindings = [ runpod_binding ]
       ; default_runtime_id = Some "runpod_mtp.qwen"
       ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []
-      ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+      ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
       ; egress_allowlists = []; lsp_servers = []
       }
     in
@@ -1109,7 +1109,7 @@ let test_runtime_adapter_keeps_auth_out_of_headers () =
     ; media = Runtime_schema.empty_media_overrides
     ; lane_decls = []
     ; exact_output_lane_decls = []
-    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
     ; lsp_servers = []
     }
@@ -1144,7 +1144,7 @@ let test_runtime_adapter_filters_toml_auth_headers () =
     ; media = Runtime_schema.empty_media_overrides
     ; lane_decls = []
     ; exact_output_lane_decls = []
-    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
     ; lsp_servers = []
     }
@@ -1180,7 +1180,7 @@ let provider_cfg () =
     ; media = Runtime_schema.empty_media_overrides
     ; lane_decls = []
     ; exact_output_lane_decls = []
-    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
     ; lsp_servers = []
     }
@@ -1380,7 +1380,7 @@ thinking_control_format = "ollama_think"
          ; media = Runtime_schema.empty_media_overrides
          ; lane_decls = []
          ; exact_output_lane_decls = []
-         ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+         ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
          ; egress_allowlists = []
          ; lsp_servers = []
          }
@@ -1421,7 +1421,7 @@ let glm_vision_binding_config ?(model_id = "glm-unlisted") ~runtime_caps () =
     { Runtime_schema.providers = [ provider ]; models = [ model ]
     ; bindings = [ binding ]; default_runtime_id = Some ("glm-coding." ^ model_id)
     ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []
-    ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+    ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []; lsp_servers = [] }
   in
   match provider_config_for_binding cfg binding with
@@ -1471,7 +1471,7 @@ let uncatalogued_effort_binding ~runtime_caps =
     ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []
     ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []
     ; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []
-    ; typesafeai = Runtime_schema.default_typesafeai
+    ; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []; lsp_servers = [] }
   in
   match provider_config_for_binding cfg binding with
@@ -1677,7 +1677,7 @@ let runtime_or_fail ?(provider = runpod_provider) () =
     ; media = Runtime_schema.empty_media_overrides
     ; lane_decls = []
     ; exact_output_lane_decls = []
-    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
     ; lsp_servers = []
     }
@@ -1897,7 +1897,7 @@ let test_runtime_of_binding_preserves_failure_reason () =
     ; media = Runtime_schema.empty_media_overrides
     ; lane_decls = []
     ; exact_output_lane_decls = []
-    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
     ; lsp_servers = []
     }
@@ -2226,7 +2226,7 @@ let test_dashboard_runtime_probe_groups_models_by_provider () =
     ; media = Runtime_schema.empty_media_overrides
     ; lane_decls = []
     ; exact_output_lane_decls = []
-    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
     ; lsp_servers = []
     }

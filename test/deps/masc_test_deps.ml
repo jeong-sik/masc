@@ -184,6 +184,22 @@ let with_file_owned_values values f =
   Fun.protect ~finally:Config_boot_overrides.reset_for_tests f
 ;;
 
+(** The [typesafeai] table of the runtime.toml this build carries, which a
+    runtime.toml without the table reads. A test that needs a whole policy
+    starts from it and changes what it is about. *)
+let shipped_typesafeai () =
+  match Runtime_toml.shipped_typesafeai () with
+  | Ok policy -> policy
+  | Error errors ->
+    Alcotest.failf
+      "this build's runtime.toml cannot supply [typesafeai]: %s"
+      (String.concat
+         "; "
+         (List.map
+            (fun (refusal : Runtime_toml.parse_error) -> refusal.path ^ ": " ^ refusal.message)
+            errors))
+;;
+
 (** Publish a [typesafeai] policy for the duration of [f], then restore the
     one that was published: what [Runtime.set_loaded] does on load, for a test
     that has no runtime.toml. *)

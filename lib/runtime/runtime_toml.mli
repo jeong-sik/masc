@@ -79,6 +79,22 @@ val parse_string : string -> (Runtime_schema.config, parse_error list) result
 val parse_file : string -> (Runtime_schema.config, parse_error list) result
 (** Parse a TOML file into a Runtime config. *)
 
+val parse_typesafeai :
+  shipped:(unit -> (Otoml.t, string) result)
+  -> Otoml.t
+  -> (Runtime_schema.typesafeai, parse_error list) result
+(** The [\[typesafeai\]] table of a runtime.toml document, read strictly: an
+    unknown key or a value of the wrong type is an error. Each key the table
+    leaves out, or the whole table when there is none, is read from the same
+    table of [shipped ()], the runtime.toml this masc build carries
+    ({!Shipped_runtime_toml.document} when {!parse_toml} asks). [shipped] is
+    not called when the table writes every key. A key neither file writes is
+    an error: the code holds no value of its own. *)
+
+val shipped_typesafeai : unit -> (Runtime_schema.typesafeai, parse_error list) result
+(** What a runtime.toml without a [\[typesafeai\]] table means: that table of
+    the runtime.toml this masc build carries. *)
+
 val ignored_legacy_keys : string -> string list
 (** Dotted paths of the legacy keys this text still carries -- e.g.
     ["models.gpt-5.max-prompt-bytes"] -- which {!parse_string} now reads past

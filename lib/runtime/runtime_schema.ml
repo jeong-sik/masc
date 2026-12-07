@@ -691,38 +691,6 @@ type typesafeai =
   }
 [@@deriving show, eq]
 
-(* The vendor's own server, its latest model, and the variable the lane read
-   before the table could name destinations. *)
-let typesafe_destination =
-  { endpoint = "https://api.typesafe.ai/v1/systemone"
-  ; model = "jev-latest"
-  ; api_key_env = "TYPESAFEAI_API_KEY"
-  }
-;;
-
-(* What an absent [typesafeai] table means: the lane on when a key is set,
-   the vendor's own server alone, Board attention on, nobody excluded.
-
-   The Board attention confidence floor follows TypeSafe's confidence-gated
-   routing (https://docs.typesafe.ai/confidence.md: act when confidence is
-   high, fall back to a different system when it is low). With the three
-   relevance choices, confidence = (3 x top probability - 1) / 2, so 0.3 means
-   Jev's top choice holds about 53% of the probability. Measured on the
-   2026-09-23..30 logs: of 36,807 not-relevant Jev answers the LLM lane judged
-   again, it overturned 1,304. Below 0.3 were 7.3% of those answers and 41% of
-   the overturns; at or above it the LLM overturned 2.3%. *)
-let default_typesafeai =
-  { lane_enabled = true
-  ; destinations = typesafe_destination, []
-  ; board_attention = true
-  ; board_attention_confidence_floor = 0.3
-  ; context_review = false
-  ; skill_applicability = false
-  ; workspace_memory_selection_enabled = false
-  ; excluded_keepers = []
-  }
-;;
-
 type media_reader_adapter = Markitdown_mcp
 [@@deriving show, eq]
 
@@ -796,7 +764,9 @@ type config =
   ; machines : Machine_configuration.t
     (** MSX and DOS activity from the same TOML snapshot. *)
   ; typesafeai : typesafeai
-    (** [\[typesafeai\]] -- see {!typesafeai}. Absent is {!default_typesafeai}. *)
+    (** [\[typesafeai\]] -- see {!typesafeai}. A key the table leaves out, or
+        the whole table, is the value of the runtime.toml the binary carries
+        (see {!Runtime_toml.parse_typesafeai}). *)
   ; operator_keeper_readers : Runtime_keeper_readers.operator_keepers
     (** [\[keeper_readers\] operator_keepers] -- who reads an Operator Keeper
         besides an Admin session. Absent is the value of the runtime.toml the

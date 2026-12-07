@@ -727,16 +727,31 @@ let result_errors = function
   | Error errors -> errors
 ;;
 
+(* {!parse_typesafeai} fills every key a workspace table leaves out from the
+   table of the runtime.toml this build carries before any key is read, so a
+   key still missing here is in neither file. *)
+let typesafeai_missing ~(path : string) key =
+  error
+    (path ^ "." ^ key)
+    (key ^ " is in neither this runtime.toml nor the one this masc build carries")
+;;
+
+let typesafeai_switch ~(path : string) (tbl : Otoml.t) key =
+  match typed_find "a boolean" path tbl key Otoml.get_boolean with
+  | Error errors -> Error errors
+  | Ok None -> Error (typesafeai_missing ~path key)
+  | Ok (Some value) -> Ok value
+;;
+
 (* A keeper name in [excluded_keepers]: a keeper is named by its directory
    name, so an empty name or one with whitespace names nothing and would
    exclude nothing while looking as if it did. Whether the name is a keeper of
-   this base path is checked at boot, where the keepers are known. A key that
-   is not there excludes nobody. *)
+   this base path is checked at boot, where the keepers are known. *)
 let parse_typesafeai_excluded_keepers ~(path : string) (tbl : Otoml.t) =
   let key = "excluded_keepers" in
   match typed_find "an array of strings" path tbl key (Otoml.get_array Otoml.get_string) with
   | Error errors -> Error errors
-  | Ok None -> Ok []
+  | Ok None -> Error (typesafeai_missing ~path key)
   | Ok (Some names) ->
     let bad =
       List.concat_map
@@ -794,8 +809,7 @@ let parse_typesafeai_destination ~(path : string) (entry : Otoml.t)
       (error path "each destination must be a table with endpoint, model and api_key_env")
 ;;
 
-(* [destinations]: an absent key means the vendor's own server alone; a
-   present array names every server asked, in order, and must name at least
+(* [destinations]: every server asked, in order; the array must name at least
    one. The same server asked for the same model twice would be asked twice,
    so that pair is refused. *)
 let parse_typesafeai_destinations ~(path : string) (tbl : Otoml.t)
@@ -805,7 +819,7 @@ let parse_typesafeai_destinations ~(path : string) (tbl : Otoml.t)
   =
   let key_path = path ^ ".destinations" in
   match Otoml.find_opt tbl Fun.id [ "destinations" ] with
-  | None -> Ok Runtime_schema.default_typesafeai.Runtime_schema.destinations
+  | None -> Error (typesafeai_missing ~path "destinations")
   (* An array of inline tables and [[typesafeai.destinations]] headers are the
      same list written two ways. *)
   | Some (Otoml.TomlArray entries | Otoml.TomlTableArray entries) ->
@@ -839,7 +853,8 @@ let parse_typesafeai_destinations ~(path : string) (tbl : Otoml.t)
        Error
          (error
             key_path
-            "destinations must name at least one server; leave the key out for the vendor's own")
+            "destinations must name at least one server; leave the key out for the ones in \
+             the runtime.toml this masc build carries")
      | errors, _ -> Error errors)
   | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
   | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
@@ -850,107 +865,138 @@ let parse_typesafeai_destinations ~(path : string) (tbl : Otoml.t)
 (* [board_attention_confidence_floor] is a confidence Jev reports, so it is a
    number from 0 to 1. A value outside that range would settle every answer or
    none while looking like a floor. *)
-let parse_typesafeai_confidence_floor ~(path : string) (tbl : Otoml.t) ~default =
+let parse_typesafeai_confidence_floor ~(path : string) (tbl : Otoml.t) =
   let key = "board_attention_confidence_floor" in
-  match typed_find_or "a float" path tbl key Otoml.get_float ~default with
-  | Error _ as refused -> refused
-  | Ok floor
+  match typed_find "a float" path tbl key Otoml.get_float with
+  | Error errors -> Error errors
+  | Ok None -> Error (typesafeai_missing ~path key)
+  | Ok (Some floor)
     when Float.is_nan floor || Float.compare floor 0.0 < 0 || Float.compare floor 1.0 > 0 ->
     Error
       (error
          (path ^ "." ^ key)
          (Printf.sprintf "must be a number from 0 to 1, got %g" floor))
-  | Ok floor -> Ok floor
+  | Ok (Some floor) -> Ok floor
 ;;
 
-(* [\[typesafeai\]] -- the TypeSafe AI lane; the key is not here. An absent
-   table is {!Runtime_schema.default_typesafeai}; a present one is read
-   strictly, so a misspelt key is a load error rather than a switch that
-   silently did nothing. *)
-let parse_typesafeai (toml : Otoml.t)
+(* The [typesafeai] table of the runtime.toml this masc build carries. *)
+let shipped_typesafeai_entries ~(path : string) (shipped : unit -> (Otoml.t, string) result)
+  : ((string * Otoml.t) list, parse_error list) result
+  =
+  let refuse detail = Error (error path ("the runtime.toml this masc build carries " ^ detail)) in
+  match shipped () with
+  | Error detail -> refuse ("cannot be read: " ^ detail)
+  | Ok document ->
+    (match Otoml.find_opt document Fun.id [ path ] with
+     | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) -> Ok entries
+     | None -> refuse "has no [typesafeai] table"
+     | Some
+         ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+         | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+         | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ) ->
+       refuse "has a [typesafeai] that is not a table")
+;;
+
+(* Every key is read strictly, so a misspelt key is a load error rather than
+   a switch that silently did nothing. *)
+let parse_typesafeai_entries ~(path : string) (entries : (string * Otoml.t) list)
+  : (Runtime_schema.typesafeai, parse_error list) result
+  =
+  let tbl = Otoml.TomlTable entries in
+  let unknown = unknown_table_keys ~path ~expected:typesafeai_keys entries in
+  let enabled = typesafeai_switch ~path tbl "enabled" in
+  let destinations = parse_typesafeai_destinations ~path tbl in
+  let board_attention = typesafeai_switch ~path tbl "board_attention" in
+  let board_attention_confidence_floor = parse_typesafeai_confidence_floor ~path tbl in
+  let context_review = typesafeai_switch ~path tbl "context_review" in
+  let skill_applicability = typesafeai_switch ~path tbl "skill_applicability" in
+  let excluded_keepers = parse_typesafeai_excluded_keepers ~path tbl in
+  let workspace_memory_selection_enabled =
+    typesafeai_switch ~path tbl "workspace_memory_selection_enabled"
+  in
+  (match
+     ( unknown
+     , enabled
+     , destinations
+     , board_attention
+     , board_attention_confidence_floor
+     , context_review
+     , skill_applicability
+     , workspace_memory_selection_enabled
+     , excluded_keepers )
+   with
+   | ( []
+     , Ok lane_enabled
+     , Ok destinations
+     , Ok board_attention
+     , Ok board_attention_confidence_floor
+     , Ok context_review
+     , Ok skill_applicability
+     , Ok workspace_memory_selection_enabled
+     , Ok excluded_keepers ) ->
+     Ok
+       { Runtime_schema.lane_enabled
+       ; destinations
+       ; board_attention
+       ; board_attention_confidence_floor
+       ; context_review
+       ; skill_applicability
+       ; workspace_memory_selection_enabled
+       ; excluded_keepers
+       }
+   | ( ([] | _ :: _)
+     , (Ok _ | Error _)
+     , (Ok _ | Error _)
+     , (Ok _ | Error _)
+     , (Ok _ | Error _)
+     , (Ok _ | Error _)
+     , (Ok _ | Error _)
+     , (Ok _ | Error _)
+     , (Ok _ | Error _) ) ->
+     Error
+       (unknown
+        @ result_errors enabled
+        @ result_errors destinations
+        @ result_errors board_attention
+        @ result_errors board_attention_confidence_floor
+        @ result_errors context_review
+        @ result_errors skill_applicability
+        @ result_errors workspace_memory_selection_enabled
+        @ result_errors excluded_keepers))
+;;
+
+(* [\[typesafeai\]] -- the TypeSafe AI lane; the key is not here. The code
+   holds no value of its own: a workspace table names what it changes, and
+   every key it leaves out -- or the whole table -- is read from the runtime.toml
+   this build carries. That file is read only when a key is missing. *)
+let parse_typesafeai ~(shipped : unit -> (Otoml.t, string) result) (toml : Otoml.t)
   : (Runtime_schema.typesafeai, parse_error list) result
   =
   let path = Ns.(key Typesafeai) in
   match Otoml.find_opt toml Fun.id [ path ] with
-  | None -> Ok Runtime_schema.default_typesafeai
-  | Some ((Otoml.TomlTable entries | Otoml.TomlInlineTable entries) as tbl) ->
-    let unknown = unknown_table_keys ~path ~expected:typesafeai_keys entries in
-    let d = Runtime_schema.default_typesafeai in
-    let enabled = typed_find_or "a boolean" path tbl "enabled" Otoml.get_boolean ~default:d.lane_enabled in
-    let destinations = parse_typesafeai_destinations ~path tbl in
-    let board_attention =
-      typed_find_or "a boolean" path tbl "board_attention" Otoml.get_boolean ~default:d.board_attention
+  | None -> Result.bind (shipped_typesafeai_entries ~path shipped) (parse_typesafeai_entries ~path)
+  | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
+    let missing =
+      List.filter (fun key -> not (List.mem_assoc key entries)) typesafeai_keys
     in
-    let board_attention_confidence_floor =
-      parse_typesafeai_confidence_floor
-        ~path
-        tbl
-        ~default:d.board_attention_confidence_floor
-    in
-    let context_review =
-      typed_find_or "a boolean" path tbl "context_review" Otoml.get_boolean ~default:d.context_review
-    in
-    let skill_applicability =
-      typed_find_or "a boolean" path tbl "skill_applicability" Otoml.get_boolean ~default:d.skill_applicability
-    in
-    let excluded_keepers = parse_typesafeai_excluded_keepers ~path tbl in
-    let workspace_memory_selection_enabled =
-      typed_find_or "a boolean" path tbl "workspace_memory_selection_enabled" Otoml.get_boolean
-        ~default:d.workspace_memory_selection_enabled
-    in
-    (match
-       ( unknown
-       , enabled
-       , destinations
-       , board_attention
-       , board_attention_confidence_floor
-       , context_review
-       , skill_applicability
-       , workspace_memory_selection_enabled
-       , excluded_keepers )
-     with
-     | ( []
-       , Ok lane_enabled
-       , Ok destinations
-       , Ok board_attention
-       , Ok board_attention_confidence_floor
-       , Ok context_review
-       , Ok skill_applicability
-       , Ok workspace_memory_selection_enabled
-       , Ok excluded_keepers ) ->
-       Ok
-         { Runtime_schema.lane_enabled
-         ; destinations
-         ; board_attention
-         ; board_attention_confidence_floor
-         ; context_review
-         ; skill_applicability
-         ; workspace_memory_selection_enabled
-         ; excluded_keepers
-         }
-     | ( ([] | _ :: _)
-       , (Ok _ | Error _)
-       , (Ok _ | Error _)
-       , (Ok _ | Error _)
-       , (Ok _ | Error _)
-       , (Ok _ | Error _)
-       , (Ok _ | Error _)
-       , (Ok _ | Error _)
-       , (Ok _ | Error _) ) ->
-       Error
-         (unknown
-          @ result_errors enabled
-          @ result_errors destinations
-          @ result_errors board_attention
-          @ result_errors board_attention_confidence_floor
-          @ result_errors context_review
-          @ result_errors skill_applicability
-          @ result_errors workspace_memory_selection_enabled
-          @ result_errors excluded_keepers))
+    (match missing with
+     | [] -> parse_typesafeai_entries ~path entries
+     | _ :: _ ->
+       Result.bind (shipped_typesafeai_entries ~path shipped) (fun shipped_entries ->
+         parse_typesafeai_entries
+           ~path
+           (entries @ List.filter (fun (key, _) -> List.mem key missing) shipped_entries)))
   | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
   | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
   | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _)
   | Some (Otoml.TomlArray _) | Some (Otoml.TomlTableArray _) -> Error (error path "[typesafeai] must be a TOML table")
+;;
+
+let shipped_typesafeai () =
+  let path = Ns.(key Typesafeai) in
+  Result.bind
+    (shipped_typesafeai_entries ~path Shipped_runtime_toml.document)
+    (parse_typesafeai_entries ~path)
 ;;
 
 let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error list) result =
@@ -976,7 +1022,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
   let exec_ssh_endpoints_result = parse_exec_endpoints toml in
   let egress_allowlists_result = parse_egress_allowlists toml in
   let lsp_servers_result = parse_lsp_servers toml in
-  let typesafeai_result = parse_typesafeai toml in
+  let typesafeai_result = parse_typesafeai ~shipped:Shipped_runtime_toml.document toml in
   let browser_result = Browser_configuration.parse toml
     |> Result.map_error (fun message -> error (Ns.key Ns.Browser) message) in
   let machines_result = Machine_configuration.parse toml

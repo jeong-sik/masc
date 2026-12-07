@@ -5143,7 +5143,7 @@ let test_of_binding_reports_an_undeclared_provider () =
     ; lane_decls = []
     ; exact_output_lane_decls = []
     ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []
-    ; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Runtime_schema.default_typesafeai
+    ; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
     ; lsp_servers = []
     }
@@ -6959,8 +6959,10 @@ let test_lsp_servers_reads_a_command_per_language () =
       config.Runtime_schema.lsp_servers
 ;;
 
-(* [typesafeai] is the lane's table; the key is not in it. Absent is the
-   default; present is read strictly, so a misspelt key is a load error. *)
+(* [typesafeai] is the lane's table; the key is not in it. A key the table
+   leaves out, or the whole table, is read from the runtime.toml this build
+   carries; a key written is read strictly, so a misspelt key is a load
+   error. *)
 let typesafeai_table =
   "[typesafeai]\nenabled = false\n\
    destinations = [\n\
@@ -6972,22 +6974,33 @@ let typesafeai_table =
    excluded_keepers = [\"kidsnote-slack-context-collector\", \"other\"]\n"
 ;;
 
-let test_typesafeai_absent_is_the_default () =
-  match Runtime_toml.parse_string (lsp_probe_config "") with
-  | Error errors -> failf "no [typesafeai] must parse: %s" (error_messages errors)
-  | Ok config ->
-    let t = config.Runtime_schema.typesafeai in
-    check bool "the lane is on with a key" true t.Runtime_schema.lane_enabled;
-    check bool "the vendor's own server alone" true
-      (t.Runtime_schema.destinations = (Runtime_schema.typesafe_destination, []));
-    check bool "the Board gate is on" true t.Runtime_schema.board_attention;
-    check (float 0.0) "the Board confidence floor is the default"
-      Runtime_schema.default_typesafeai.Runtime_schema.board_attention_confidence_floor
-      t.Runtime_schema.board_attention_confidence_floor;
-    check bool "Context review is off" false t.Runtime_schema.context_review;
-    check bool "Skill applicability is off" false t.Runtime_schema.skill_applicability;
-    check bool "Shared memory selection is off" false t.Runtime_schema.workspace_memory_selection_enabled;
-    check (list string) "nobody is excluded" [] t.Runtime_schema.excluded_keepers
+let typesafeai_document text =
+  match Otoml.Parser.from_string_result text with
+  | Ok document -> document
+  | Error detail -> failf "the fixture must parse: %s" detail
+;;
+
+(* Two ways into the same values: a runtime.toml without the table, and the
+   build file's own table read as a present one. The second also proves that
+   table writes every key, since it may read no other file. *)
+let test_typesafeai_absent_is_the_shipped_table () =
+  let shipped_document =
+    match Shipped_runtime_toml.document () with
+    | Ok document -> document
+    | Error detail -> failf "this build's runtime.toml must parse: %s" detail
+  in
+  match
+    ( Runtime_toml.parse_string (lsp_probe_config "")
+    , Runtime_toml.parse_typesafeai
+        ~shipped:(fun () -> Error "a table that writes every key reads no other file")
+        shipped_document )
+  with
+  | Error errors, (Ok _ | Error _) -> failf "no [typesafeai] must parse: %s" (error_messages errors)
+  | Ok _, Error errors ->
+    failf "this build's [typesafeai] must write every key: %s" (error_messages errors)
+  | Ok config, Ok shipped ->
+    check bool "the values of this build's [typesafeai]" true
+      (Runtime_schema.equal_typesafeai shipped config.Runtime_schema.typesafeai)
 ;;
 
 let test_typesafeai_reads_the_whole_table () =
@@ -7113,6 +7126,58 @@ let test_typesafeai_refuses_a_value_that_names_nothing () =
   typesafeai_rejects ~what:"a non-string keeper list"
     "[typesafeai]\nexcluded_keepers = [1]\n" "excluded_keepers must be an array of strings";
   typesafeai_rejects ~what:"a non-boolean switch" "[typesafeai]\nenabled = \"yes\"\n" "enabled must be a boolean"
+;;
+
+(* A workspace table names what it changes. Each key it leaves out comes from
+   the build's table, here [typesafeai_table], whose every value differs from
+   the workspace's. *)
+let test_typesafeai_reads_a_left_out_key_from_the_shipped_table () =
+  match
+    Runtime_toml.parse_typesafeai
+      ~shipped:(fun () -> Ok (typesafeai_document typesafeai_table))
+      (typesafeai_document "[typesafeai]\nenabled = true\ncontext_review = false\n")
+  with
+  | Error errors -> failf "a table that leaves keys out must parse: %s" (error_messages errors)
+  | Ok t ->
+    check bool "the workspace's enabled" true t.Runtime_schema.lane_enabled;
+    check bool "the workspace's context_review" false t.Runtime_schema.context_review;
+    let first, rest = t.Runtime_schema.destinations in
+    check (list string) "the shipped destinations, in order"
+      [ "http://127.0.0.1:9/judge"; "http://127.0.0.1:9/reserve" ]
+      (List.map (fun (d : Runtime_schema.typesafeai_destination) -> d.endpoint) (first :: rest));
+    check bool "the shipped board_attention" false t.Runtime_schema.board_attention;
+    check (float 0.0) "the shipped board_attention_confidence_floor" 0.45
+      t.Runtime_schema.board_attention_confidence_floor;
+    check (list string) "the shipped excluded_keepers"
+      [ "kidsnote-slack-context-collector"; "other" ]
+      t.Runtime_schema.excluded_keepers
+;;
+
+(* The code holds no value of its own: a key neither file writes is a load
+   error, and so is a build file that cannot supply the table. *)
+let test_typesafeai_refuses_a_key_neither_file_writes () =
+  let refuses ~what ~shipped workspace expected =
+    match
+      Runtime_toml.parse_typesafeai ~shipped:(fun () -> shipped) (typesafeai_document workspace)
+    with
+    | Ok _ -> failf "%s must not parse" what
+    | Error errors ->
+      let messages = error_messages errors in
+      if not (has_substring messages expected)
+      then failf "%s: expected %S in %S" what expected messages
+  in
+  refuses ~what:"a table in neither file"
+    ~shipped:(Ok (typesafeai_document "[otel]\nenabled = false\n"))
+    "" "has no [typesafeai] table";
+  refuses ~what:"a key in neither table"
+    ~shipped:(Ok (typesafeai_document "[typesafeai]\nenabled = true\n"))
+    "[typesafeai]\ncontext_review = false\n"
+    "typesafeai.destinations: destinations is in neither this runtime.toml nor the one this \
+     masc build carries";
+  refuses ~what:"a build file that cannot be read"
+    ~shipped:(Error "the file is not embedded")
+    "[typesafeai]\nenabled = false\n"
+    "cannot be read: the file is not embedded"
 ;;
 
 let test_lsp_servers_absent_is_empty () =
@@ -8298,7 +8363,12 @@ let () =
             test_runtime_lsp_servers_answers_the_operator_then_the_table
         ] )
     ; ( "typesafeai"
-      , [ test_case "absent is the default" `Quick test_typesafeai_absent_is_the_default
+      , [ test_case "absent is this build's table" `Quick
+            test_typesafeai_absent_is_the_shipped_table
+        ; test_case "reads a left-out key from this build's table" `Quick
+            test_typesafeai_reads_a_left_out_key_from_the_shipped_table
+        ; test_case "refuses a key neither file writes" `Quick
+            test_typesafeai_refuses_a_key_neither_file_writes
         ; test_case "reads the whole table" `Quick test_typesafeai_reads_the_whole_table
         ; test_case "reads destinations written as table headers" `Quick
             test_typesafeai_reads_destinations_written_as_table_headers

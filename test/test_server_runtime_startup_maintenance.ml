@@ -271,7 +271,7 @@ let test_unknown_typesafeai_exclusions_come_from_declarations () =
     [ "alpha.toml"; "beta.toml"; "alpha.memory-current.json" ];
   let inherited = Runtime_typesafeai_policy.current () in
   Runtime_typesafeai_policy.publish
-    { Runtime_schema.default_typesafeai with excluded_keepers = [ "alpha"; "gamma" ] };
+    { (Masc_test_deps.shipped_typesafeai ()) with excluded_keepers = [ "alpha"; "gamma" ] };
   Fun.protect
     ~finally:(fun () -> Runtime_typesafeai_policy.publish inherited)
     (fun () ->

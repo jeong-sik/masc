@@ -2414,6 +2414,66 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[role="alert"]')).not.toBeNull()
   })
 
+  function goalsFetch(tree: readonly { id: string; title: string; phase: string }[]) {
+    return vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/goals')) {
+        return jsonResponse({
+          tree: tree.map((goal) => ({
+            ...goal,
+            priority: 1,
+            measure: { kind: 'done_when', condition: 'All checks pass' },
+            procedure: 'Run vitest',
+            linked_tasks: [],
+          })),
+        })
+      }
+      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
+      return jsonResponse({})
+    }) as typeof fetch
+  }
+
+  // The tab opens on the Goals not finished yet. With nothing chosen, the
+  // detail shows a row the list shows: the first Goal of the read is one the
+  // filter leaves out.
+  it('Goals opens on the unfinished ones and with nothing chosen shows the first row the list shows', async () => {
+    globalThis.fetch = goalsFetch([
+      { id: 'goal-done', title: 'Finished goal', phase: 'Completed' },
+      { id: 'goal-open', title: 'Goal under way', phase: 'Executing' },
+    ])
+    render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(4)
+
+    const list = container.querySelector('[aria-label="목표 목록"]')!.textContent
+    expect(list).toContain('Goal under way')
+    expect(list).not.toContain('Finished goal')
+    const detail = container.querySelector('.md-detail')!.textContent
+    expect(detail).toContain('Goal under way')
+    expect(detail).not.toContain('Finished goal')
+  })
+
+  it('Goals says the filter left none when Goals were read, and that there are none when none were', async () => {
+    globalThis.fetch = goalsFetch([{ id: 'goal-done', title: 'Finished goal', phase: 'Completed' }])
+    render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(4)
+
+    expect(container.textContent).toContain('읽은 목표 1건 중 조건에 맞는 것이 없습니다.')
+    expect(container.textContent).not.toContain('표시할 목표가 없습니다.')
+    container.querySelector<HTMLButtonElement>('[data-testid="goals-phase-filter"]')!.click()
+    await flushUi()
+    container.querySelector<HTMLButtonElement>('[data-testid="goals-phase-ALL"]')!.click()
+    await flushUi(3)
+    expect(container.querySelector('[aria-label="목표 목록"]')!.textContent).toContain('Finished goal')
+
+    render(null, container)
+    resourceCache.clearAll()
+    globalThis.fetch = goalsFetch([])
+    render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(4)
+    expect(container.textContent).toContain('표시할 목표가 없습니다.')
+    expect(container.textContent).not.toContain('조건에 맞는 것이 없습니다.')
+  })
+
   it('uses PopoverMenu for Goals phase filter and secondary detail actions, and collapses 0-hold Candle diagnostics by default', async () => {
     const onNavigate = vi.fn()
     const onInspect = vi.fn()

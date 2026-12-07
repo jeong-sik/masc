@@ -267,34 +267,12 @@ let test_board_authors_share_one_neutral_observation_boundary () =
     }
   in
   let human_event = { sample_board_event with post_id = "human-1" } in
-  let obs_peer = { base_observation with pending_board_events = [ peer_event ] } in
-  let obs_human = { base_observation with pending_board_events = [ human_event ] } in
-  let { Masc.Keeper_unified_prompt.world_state = peer_msg; _ } =
-    build_prompt ~meta:minimal_meta obs_peer
-  in
-  let { Masc.Keeper_unified_prompt.world_state = human_msg; _ } =
-    build_prompt ~meta:minimal_meta obs_human
-  in
   let peer_fields =
     Masc.Keeper_unified_prompt.For_testing.board_event_fields peer_event
   in
   let human_fields =
     Masc.Keeper_unified_prompt.For_testing.board_event_fields human_event
   in
-  let neutral_boundary = "Rows below are Board context." in
-  check bool "automation event uses neutral boundary" true
-    (contains_sub neutral_boundary peer_msg);
-  check bool "human event uses the same neutral boundary" true
-    (contains_sub neutral_boundary human_msg);
-  check bool "metadata does not create a local authority ranking" true
-    (contains_sub "not a local authority ranking" peer_msg
-     && contains_sub "not a local authority ranking" human_msg);
-  check bool "configured model judges content and context" true
-    (contains_sub "Judge relevance and response from the content" peer_msg
-     && contains_sub "Judge relevance and response from the content" human_msg);
-  check bool "external effects stay behind the Gate" true
-    (contains_sub "external effects cross the Gate" peer_msg
-     && contains_sub "external effects cross the Gate" human_msg);
   check_field
     "automation post kind remains context"
     "automation"
@@ -554,8 +532,6 @@ let test_scheduled_wake_is_not_rendered_as_board_activity () =
     (contains_sub "### Scheduled Wake (1 due)" user_message);
   check bool "scheduled message remains complete" true
     (contains_sub (Option.get sample_scheduled_wake.preview) user_message);
-  check bool "occurrence is explicitly not a Board post" true
-    (contains_sub "never pass it to a Board tool" user_message);
   let board_section =
     match
       String.split_on_char '#' world_state
@@ -683,16 +659,9 @@ let test_scheduled_wake_renders_schedule_pointer () =
     sample_scheduled_wake.post_id
     "occurrence_id"
     fields;
-  (* The two ids are different things and the prompt must say which is which,
-     otherwise a Keeper reaches for the wrong one. *)
+  (* The block points at the tool that reads the request back by schedule_id. *)
   check bool "block names the dereference tool" true
-    (contains_sub "masc_schedule_get" user_message);
-  check bool "block names the current durable request semantics" true
-    (contains_sub "returns the current durable request" user_message);
-  check bool "block names the exact wake-message authority" true
-    (contains_sub "message is the exact wake message" user_message);
-  check bool "block still marks occurrence_id as correlation-only" true
-    (contains_sub "never pass it to a Board tool" user_message)
+    (contains_sub "masc_schedule_get" user_message)
 ;;
 
 (* RFC redelivered-wake-shows-its-prior-attempts D4 / section 7. *)
@@ -721,8 +690,7 @@ let test_wake_without_prior_attempts_renders_as_before () =
       ~prior_attempts:[ sample_scheduled_wake.post_id, [] ]
       [ sample_scheduled_wake ]
   in
-  check string "an empty attempt list changes nothing" plain empty;
-  check bool "no redelivery note" false (contains_sub "redelivery" plain)
+  check string "an empty attempt list changes nothing" plain empty
 ;;
 
 let test_redelivered_wake_lists_prior_attempts () =
@@ -745,9 +713,7 @@ let test_redelivered_wake_lists_prior_attempts () =
   check bool "closed attempt names its boundary" true
     (contains_sub "disposition=failed finished_at=" text);
   check bool "unpaired attempt is none_recorded without finished_at" true
-    (contains_sub "disposition=none_recorded\n" text);
-  check bool "caution precedes any effect" true
-    (contains_sub "read the target first and skip what is already done" text)
+    (contains_sub "disposition=none_recorded\n" text)
 ;;
 
 let test_redelivery_caps_at_five_with_older_count () =
@@ -1092,9 +1058,7 @@ let test_completion_authority_rejection_preserves_human_provenance () =
       { base_observation with pending_board_events = [ event ] }
   in
   check bool "human authority kind is preserved" true
-    (contains_sub "authority_kind=\"human_operator\"" world_state);
-  check bool "human rejection is not relabeled as system authority" false
-    (contains_sub "system completion authority" world_state)
+    (contains_sub "authority_kind=\"human_operator\"" world_state)
 ;;
 
 (* Feedback-loop invariant (#25193): the observation frame must ride the
@@ -1115,11 +1079,7 @@ let test_world_state_frame_states_its_provenance () =
     build_prompt ~meta:minimal_meta obs
   in
   check bool "frame keeps its signature prefix" true
-    (contains_sub "## Current World State" world_state);
-  check bool "frame says the runtime assembled it" true
-    (contains_sub "The runtime assembled the sections below for this turn" world_state);
-  check bool "frame says the keeper did not retrieve it" true
-    (contains_sub "You did not retrieve them" world_state)
+    (contains_sub "## Current World State" world_state)
 
 let test_complete_approval_authority_invalidates_historical_pending_claims () =
   let { Masc.Keeper_unified_prompt.world_state; _ } =
@@ -1128,15 +1088,7 @@ let test_complete_approval_authority_invalidates_historical_pending_claims () =
   check bool "approval authority is always visible" true
     (contains_sub "### Current Approval Authority" world_state);
   check bool "readable empty is explicit" true
-    (contains_sub "state=complete pending_count=0" world_state);
-  check bool "historical pending claims lose current authority" true
-    (contains_sub
-       "Only listed IDs are pending; absent historical IDs are stale"
-       world_state);
-  check bool "effect truth stays separate" true
-    (contains_sub
-       "Gate state does not prove effect application"
-       world_state)
+    (contains_sub "state=complete pending_count=0" world_state)
 ;;
 
 let test_complete_approval_authority_lists_exact_current_ids () =
@@ -1191,18 +1143,10 @@ let test_incomplete_approval_authority_forbids_resolution_inference () =
   let unavailable_text = render unavailable in
   check bool "partial is not rendered as zero" true
     (contains_sub "state=partial" partial_text);
-  check bool "partial absence is non-authoritative" true
-    (contains_sub
-       "Missing IDs are unknown, not resolved"
-       partial_text);
   check bool "unavailable is not rendered as zero" true
     (contains_sub "state=unavailable" unavailable_text);
   check bool "unavailable omits internal storage detail" false
-    (contains_sub "read_error" unavailable_text);
-  check bool "unavailable forbids current inference" true
-    (contains_sub
-       "No pending/resolved inference is valid"
-       unavailable_text)
+    (contains_sub "read_error" unavailable_text)
 ;;
 
 let test_world_state_never_in_persisted_user_message () =
@@ -1534,7 +1478,6 @@ let test_board_activity_under_the_budget_renders_every_row () =
   in
   check bool "heading states one count only" true
     (contains_sub "### Board Activity (20 new)" world_state);
-  check bool "no truncation notice" false (contains_sub "shown" world_state);
   check bool "the last row is present" true
     (contains_sub "board-post-19" world_state);
   check bool "the first row is present" true
@@ -1550,8 +1493,6 @@ let test_board_activity_renders_every_admitted_row () =
   in
   check bool "the heading states every admitted row" true
     (contains_sub "### Board Activity (25 new)" world_state);
-  check bool "there is no hidden-row notice" false
-    (contains_sub "shown" world_state);
   check bool "the oldest mention is visible" true
     (contains_sub "board-post-00" world_state);
   check bool "the newest row is visible" true

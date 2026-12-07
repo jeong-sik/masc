@@ -45,10 +45,10 @@ function pngOf(width, height, rgb) {
   return Buffer.concat([PNG_SIGNATURE, pngChunk('IHDR', header),
     pngChunk('IDAT', zlib.deflateSync(Buffer.concat(rows))), pngChunk('IEND', Buffer.alloc(0))]).toString('base64');
 }
-// What the browser's createImageBitmap does for the page: only an image/png
-// blob is decoded, and its pixels come out as RGBA.
+// What the browser's createImageBitmap does for the page: it decodes the
+// bytes by their content, whatever the blob's type, and the pixels come out
+// as RGBA. Only the page checks the answer's media type.
 function decodePng(blob) {
-  if (blob.type !== 'image/png') throw new Error('the frame blob is not announced as image/png');
   const bytes = Buffer.concat(blob.parts.map(part => Buffer.from(part)));
   if (!bytes.subarray(0, 8).equals(PNG_SIGNATURE)) throw new Error('not a PNG');
   let width = 0, height = 0;

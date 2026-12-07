@@ -24,6 +24,7 @@ import { navigate } from '../routes/router'
 import {
   commandPaletteOpen,
   formatInboxPendingCount,
+  hitlLoading,
   inboxUncheckedSources,
   isMobileViewport,
   mobileMoreOpen,
@@ -163,13 +164,17 @@ export function FastApprovalStrip(): VNode | null {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [headApproval, headAsk, headGate, headGoalConfirm, capturedEpoch, lockedRevision, submittingId, openInbox])
 
+  const loadingHitl = hitlLoading.value
+  const visibleUnchecked = loadingHitl
+    ? inboxUnchecked.filter((source) => source.state.kind !== 'unread')
+    : inboxUnchecked
   const totalPending = approvals.length + asks.length + gates.length + goalConfirms.length
   const countTag = formatInboxPendingCount(totalPending, inboxUnchecked.length > 0)
 
-  // 0px when genuinely clear with all inbox HITL sources observed.
+  // 0px when genuinely clear with all inbox HITL sources observed, or while initial reads are still in flight.
   if (!headApproval && !headAsk && !headGate && !headGoalConfirm) {
-    if (!canAccessMemberWorkspace(session) || inboxUnchecked.length === 0) return null
-    const detailText = inboxUnchecked
+    if (!canAccessMemberWorkspace(session) || visibleUnchecked.length === 0) return null
+    const detailText = visibleUnchecked
       .map((source) => `${source.label}(${uncheckedHitlStatusLabel(source.state)})`)
       .join(' · ')
     return html`

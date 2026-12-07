@@ -95,33 +95,37 @@ export function TargetLockedAction(props: TargetLockedActionProps) {
     ? props.children(lockState)
     : props.children
 
+  const targetSummary = `workspace_id=${props.target.workspaceId} · keeper=${props.target.keeper} · request_id=${props.target.requestId} · revision=${String(props.target.revision)}`
+
   return html`
     <div
       class=${`tla ${props.className ?? ''}`.trim()}
       data-locked=${lockState.locked ? 'true' : 'false'}
       data-workspace-id=${props.target.workspaceId}
+      data-keeper=${props.target.keeper}
       data-request-id=${props.target.requestId}
+      data-revision=${String(props.target.revision)}
+      title=${targetSummary}
     >
-      <dl class="tla-meta" aria-label="대상 식별 정보">
-        <span class="tla-kv">
-          <dt class="tla-k">workspace_id:</dt>
-          <dd>${props.target.workspaceId}</dd>
-        </span>
-        <span class="tla-kv">
-          <dt class="tla-k">keeper:</dt>
-          <dd>${props.target.keeper}</dd>
-        </span>
-        <span class="tla-kv">
-          <dt class="tla-k">request_id:</dt>
-          <dd>${props.target.requestId}</dd>
-        </span>
-        <span class="tla-kv">
-          <dt class="tla-k">revision:</dt>
-          <dd>${String(props.target.revision)}</dd>
-        </span>
-      </dl>
-
       ${lockState.locked && html`
+        <dl class="tla-meta" aria-label="대상 식별 정보">
+          <span class="tla-kv">
+            <dt class="tla-k">workspace_id:</dt>
+            <dd>${props.target.workspaceId}</dd>
+          </span>
+          <span class="tla-kv">
+            <dt class="tla-k">keeper:</dt>
+            <dd>${props.target.keeper}</dd>
+          </span>
+          <span class="tla-kv">
+            <dt class="tla-k">request_id:</dt>
+            <dd>${props.target.requestId}</dd>
+          </span>
+          <span class="tla-kv">
+            <dt class="tla-k">revision:</dt>
+            <dd>${String(props.target.revision)}</dd>
+          </span>
+        </dl>
         <div class="tla-lock-banner" role="alert">
           <span>${lockState.reason}</span>
           ${props.onRefresh && html`

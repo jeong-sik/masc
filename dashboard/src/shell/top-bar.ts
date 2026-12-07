@@ -344,10 +344,6 @@ function AccountWorkspaceSwitcher(): VNode {
               </button>
             `}
           </div>
-
-          <div class="ap-popover-hint">
-            Operator identity & workspace access — manage LLM Provider keys in Runtime → Quotas.
-          </div>
         </div>
       `}
     </div>

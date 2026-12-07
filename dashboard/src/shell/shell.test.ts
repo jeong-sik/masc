@@ -282,7 +282,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).toContain('Pending Tool Approvals (조회 대기)')
     expect(container.textContent).toContain('Open Keeper Asks (조회 대기)')
     expect(container.textContent).not.toContain(askEmpty)
-    expect(strip()?.textContent).toContain('일부 미확인')
+    expect(strip()).toBeNull()
     expect(inboxBadge()).toBe('?')
 
     release()
@@ -367,19 +367,24 @@ describe('Proposal A+ Shell components', () => {
 
     const strip = container.querySelector('[data-testid="fast-approval-strip"]')
     expect(strip).not.toBeNull()
-    expect(strip?.textContent).toContain('workspace_id:')
+    expect(strip?.textContent).not.toContain('workspace_id:')
     expect(strip?.textContent).toContain('code-reviewer-sister')
-    expect(strip?.textContent).toContain('apr-42')
-    expect(strip?.textContent).toContain('rev-7')
 
     const tla = strip?.querySelector('.tla')
     expect(tla?.getAttribute('data-locked')).toBe('false')
+    expect(tla?.getAttribute('data-workspace-id')).toBe('default')
+    expect(tla?.getAttribute('data-keeper')).toBe('code-reviewer-sister')
+    expect(tla?.getAttribute('data-request-id')).toBe('apr-42')
+    expect(tla?.getAttribute('data-revision')).toBe('rev-7')
 
-    // Bumping sessionEpoch immediately locks the TargetLockedAction!
+    // Bumping sessionEpoch immediately locks the TargetLockedAction and reveals lock identity!
     await act(async () => {
       bumpSessionEpoch()
     })
     expect(strip?.querySelector('.tla')?.getAttribute('data-locked')).toBe('true')
+    expect(strip?.textContent).toContain('workspace_id:')
+    expect(strip?.textContent).toContain('apr-42')
+    expect(strip?.textContent).toContain('rev-7')
     const approveBtn = strip?.querySelector('.btn-primary') as HTMLButtonElement
     expect(approveBtn.disabled).toBe(true)
   })

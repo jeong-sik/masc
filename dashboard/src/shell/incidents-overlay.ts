@@ -41,10 +41,6 @@ export function IncidentsOverlayBody(): VNode {
 
   return html`
     <div class="ap-qpeek-stack" data-testid="incidents-overlay">
-      <div class="ap-qpeek-banner">
-        Channel 3 Historical Log — isolated from Channel 2 Live SSOT.
-      </div>
-
       <div class="ap-inc-toolbar">
         <input
           type="search"
@@ -70,7 +66,7 @@ export function IncidentsOverlayBody(): VNode {
       </div>
 
       ${filtered.length === 0
-        ? html`<p class="ap-muted">기록된 Channel 3 이력이 없습니다.</p>`
+        ? html`<p class="ap-muted">기록된 장애 이력이 없습니다.</p>`
         : html`
             <ul class="ap-qpeek-list">
               ${filtered.map((item) => html`

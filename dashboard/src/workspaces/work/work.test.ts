@@ -453,8 +453,8 @@ describe('workspaces/work', () => {
     const tla = container.querySelector('.tla')
     expect(tla).not.toBeNull()
     expect(tla!.getAttribute('data-locked')).toBe('false')
-    expect(tla!.textContent).toContain('conf-req-1')
-    expect(tla!.textContent).toContain('crev-7')
+    expect(tla!.getAttribute('data-request-id')).toBe('conf-req-1')
+    expect(tla!.getAttribute('data-revision')).toBe('crev-7')
 
     // Confirm sends real runtime_instance_id + real verification IDs (never synthetic fallbacks)
     const confirmBtn = [...container.querySelectorAll('button')].find((b) =>
@@ -1576,10 +1576,10 @@ describe('workspaces/work', () => {
     const tla = container.querySelector('.tla')
     expect(tla).not.toBeNull()
     expect(tla!.getAttribute('data-locked')).toBe('false')
-    expect(tla!.textContent).toContain('default')
-    expect(tla!.textContent).toContain('code-reviewer-sister')
-    expect(tla!.textContent).toContain('appr-77')
-    expect(tla!.textContent).toContain('rev-11')
+    expect(tla!.getAttribute('data-workspace-id')).toBe('default')
+    expect(tla!.getAttribute('data-keeper')).toBe('code-reviewer-sister')
+    expect(tla!.getAttribute('data-request-id')).toBe('appr-77')
+    expect(tla!.getAttribute('data-revision')).toBe('rev-11')
 
     const approveBtn = [...container.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('승인 (Approve)'),
@@ -1858,7 +1858,7 @@ describe('workspaces/work', () => {
 
     const confirmation = container.querySelector('[data-request-id="request-1"]')
     expect(confirmation?.textContent).toContain('goal-held-1')
-    expect(confirmation?.textContent).toContain('verification-2')
+    expect(confirmation?.getAttribute('data-revision')).toBe('verification-2')
 
     input.value = 'another-goal'
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2376,7 +2376,7 @@ describe('workspaces/work', () => {
     // Evidence stays mounted without collapsing and Confirm disables at once.
     expect(container.textContent).toContain('Persistent confirmation evidence body')
     expect(confirmBtn()?.disabled).toBe(true)
-    expect(container.textContent).toContain('마지막 조회 증거')
+    expect(container.textContent).toContain('증거 · 마지막 조회')
     expect(container.querySelectorAll('.wk-pane-col > .wk-notice--warn')).toHaveLength(0)
     // The list's own status waits until the re-read has stayed out, and then sits in the header slot.
     expect(container.querySelector('.wk-pane-head .wk-status-pill--warn')).toBeNull()
@@ -3385,7 +3385,7 @@ describe('workspaces/work', () => {
     expect(detail.querySelector('[data-testid="task-unlisted-notice"]')).not.toBeNull()
     expect(detail.querySelector('[data-testid="task-archived-notice"]')).toBeNull()
     expect(detailButtonNames()).toContain('Delete Task')
-    expect(detail.querySelector('[aria-label="Goal 연결"]')).not.toBeNull()
+    expect(detail.querySelector('[aria-label="Goal 연결"]')).toBeNull()
   })
 
   it('Tasks says a linked task was deleted', async () => {

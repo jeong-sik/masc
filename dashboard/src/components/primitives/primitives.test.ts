@@ -132,16 +132,23 @@ describe('components/primitives', () => {
     renderAction(4)
     const root = container.querySelector('.tla')!
     expect(root.getAttribute('data-locked')).toBe('false')
+    expect(root.getAttribute('data-workspace-id')).toBe('default')
+    expect(root.getAttribute('data-keeper')).toBe('code-reviewer-sister')
+    expect(root.getAttribute('data-request-id')).toBe('req-9001')
+    expect(root.getAttribute('data-revision')).toBe('4')
+    expect(root.getAttribute('title')).toContain('code-reviewer-sister')
+    expect(container.querySelector('.tla-meta')).toBeNull()
+    expect((container.querySelector('fieldset') as HTMLFieldSetElement).disabled).toBe(false)
+
+    // Revision drift locks immediately and reveals full target identity metadata
+    renderAction(5)
+    expect(container.querySelector('.tla')!.getAttribute('data-locked')).toBe('true')
+    expect(container.querySelector('.tla-lock-banner')).not.toBeNull()
+    expect(container.querySelector('.tla-meta')).not.toBeNull()
     expect(container.textContent).toContain('default')
     expect(container.textContent).toContain('code-reviewer-sister')
     expect(container.textContent).toContain('req-9001')
     expect(container.textContent).toContain('4')
-    expect((container.querySelector('fieldset') as HTMLFieldSetElement).disabled).toBe(false)
-
-    // Revision drift locks immediately
-    renderAction(5)
-    expect(container.querySelector('.tla')!.getAttribute('data-locked')).toBe('true')
-    expect(container.querySelector('.tla-lock-banner')).not.toBeNull()
     expect((container.querySelector('fieldset') as HTMLFieldSetElement).disabled).toBe(true)
 
     // Back to matching revision, then epoch changes via workspace switch -> auto-locks

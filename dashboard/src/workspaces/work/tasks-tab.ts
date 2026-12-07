@@ -944,7 +944,7 @@ export function TasksTab(props: TasksTabProps) {
 
       ${canWriteTasks && showCreateTask && chip !== 'schedules' && html`
         <form class="wk-form wk-inset" onSubmit=${handleCreateTask}>
-          <div class="wk-section-title">새 태스크 추가 (masc_add_task)</div>
+          <div class="wk-section-title">새 태스크 추가</div>
           <div class="wk-field">
             <label for="new-task-title">제목</label>
             <input id="new-task-title" class="wk-input" required value=${newTaskTitle} onInput=${(e: Event) => setNewTaskTitle((e.target as HTMLInputElement).value)} />
@@ -1149,6 +1149,7 @@ export function TasksTab(props: TasksTabProps) {
                   <button
                     type="button"
                     class="wk-row-btn"
+                    title=${t.id}
                     data-selected=${selectedTask?.id === t.id ? 'true' : 'false'}
                     onClick=${() => setSelectedTaskId(t.id)}
                   >
@@ -1159,10 +1160,11 @@ export function TasksTab(props: TasksTabProps) {
                       <${TaskStateAge} task=${t} />
                     </div>
                     <div class="wk-row-meta">
-                      <span class="mono">${t.id}</span>
                       <span class="mono">P${t.priority}</span>
                       ${t.assignee ? html`<${KeeperBadge} id=${t.assignee} size="sm" />` : html`<span>미배정</span>`}
-                      ${t.goalId ? html`<span class="mono">Goal: ${t.goalId}</span>` : html`<span class="wk-badge wk-badge--idle">Unlinked</span>`}
+                      ${t.goalId
+                        ? html`<span class="wk-badge wk-badge--info" title=${t.goalId}>Goal 연결됨</span>`
+                        : html`<span class="wk-badge wk-badge--idle">Unlinked</span>`}
                     </div>
                   </button>
                 `}
@@ -1276,10 +1278,12 @@ export function TasksTab(props: TasksTabProps) {
                   <span class="wk-kv-k">우선순위</span>
                   <span class="wk-kv-v tnum">P${selectedTask.priority}</span>
                 </div>
-                <div class="wk-kv">
-                  <span class="wk-kv-k">검증 ID</span>
-                  <span class="wk-kv-v mono">${selectedTask.verificationId ?? '없음'}</span>
-                </div>
+                ${!canReadTaskVerifications && selectedTask.verificationId && html`
+                  <div class="wk-kv">
+                    <span class="wk-kv-k">검증 ID</span>
+                    <span class="wk-kv-v mono">${selectedTask.verificationId}</span>
+                  </div>
+                `}
               </div>
 
               ${selectedTask.description && html`
@@ -1448,14 +1452,13 @@ export function TasksTab(props: TasksTabProps) {
                 </section>
               `}
 
-              ${!selectedTaskArchived && html`<section class="wk-section" aria-label="Goal 연결">
-                <h3 class="wk-section-title">Goal 연결 (set_task_goal — goalless 태스크 전용)</h3>
+              ${!selectedTaskArchived && linkCheck.ok && html`<section class="wk-section" aria-label="Goal 연결">
+                <h3 class="wk-section-title">목표(Goal) 연결</h3>
                 ${!canAdminTask
                   ? html`<div class="wk-notice" data-testid="task-link-goal-admin-locked">${sharedReadOnly
                     ? '이 서버에서는 Goal 연결을 지원하지 않습니다.'
                     : 'Goal 연결은 관리자 전용입니다.'}</div>`
-                  : linkCheck.ok
-                    ? html`
+                  : html`
                       <div class="wk-row-wrap">
                         <select
                           class="wk-select wk-flex-input"
@@ -1475,13 +1478,6 @@ export function TasksTab(props: TasksTabProps) {
                           Goal 연결
                         </button>
                       </div>
-                    `
-                  : html`
-                      <div class="wk-notice">
-                        ${linkCheck.error === 'Already_assigned'
-                          ? `이미 Goal(${selectedTask.goalId})에 연결되어 있습니다. constitution.xml 규약상 재할당/해제는 허용되지 않습니다 (Already_assigned).`
-                          : '종료된 태스크(Done/Cancelled)에는 Goal을 연결할 수 없습니다.'}
-                      </div>
                     `}
               </section>`}
 
@@ -1493,13 +1489,12 @@ export function TasksTab(props: TasksTabProps) {
               >
                 <summary class="ap-disclosure-trigger">
                   <span>
-                    이력 ${historyCurrent && !historyLoading ? `${historyEvents.length}건` : '…'} · Task History Timeline
+                    변경 이력 (${historyCurrent && !historyLoading ? `${historyEvents.length}건` : '…'})
                   </span>
                   <span aria-hidden="true">▸</span>
                 </summary>
                 <div class="ap-disclosure-body">
                   <div class="wk-section-head">
-                    <span class="wk-muted-sm">Cursor Paginated raw timeline</span>
                     <button
                       type="button"
                       class="btn-ghost"
@@ -1525,8 +1520,8 @@ export function TasksTab(props: TasksTabProps) {
                             ${historyEvents.map((ev, idx) => html`
                               <li key=${`${ev.source}-${ev.offset}-${idx}`} class="wk-timeline-item">
                                 <div class="wk-row-top">
-                                  <span class="mono wk-sub-id">
-                                    ${ev.source} · offset ${ev.offset}
+                                  <span class="mono wk-sub-id" title=${`offset ${ev.offset}`}>
+                                    ${ev.source}
                                   </span>
                                 </div>
                                 <${StructuredPayloadView}

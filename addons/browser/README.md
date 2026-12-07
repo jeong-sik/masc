@@ -34,7 +34,7 @@ table is written.
   (`<base-path>/.masc/config/lane-addons/`, or the one under
   `MASC_CONFIG_DIR`). An existing declaration is left as it is; setup reports
   it, and names the `manifest_path` line to use when it points at another copy.
-  Ego installations may name independent Spaces in `binding.space`; setup retains
+  Ego installations may declare independent Spaces in `binding.spaces`; setup retains
   the workspace-default declaration instead of replacing a Goal installation.
 
 Setup attaches nothing. The server attaches the declared Add-ons when it starts
@@ -45,7 +45,7 @@ that source detached. `browser-lane-setup --no-addon` makes a mode other than
 Distinct Ego installations are routed by their observed client and native
 Space identities.
 
-An Ego installation can select its own Space without changing the workspace's
+An Ego installation can declare its own Spaces without changing the workspace's
 `[browser.live.ego]` table:
 
 ```toml
@@ -55,7 +55,7 @@ manifest_path = "/absolute/path/to/workspace/.masc/packages/browser-ego/lane.tom
 
 [binding]
 sources = []
-space = "unique-own-goal-space"
+spaces = [{ name = "unique-own-goal-space", profile = "Default" }]
 ```
 
 `space` is a nonblank native name to create/resume, or a nonnegative

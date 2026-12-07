@@ -132,10 +132,13 @@ observation sampling은 해당 호스트 계약을 연결하기 전까지 거절
 
 ## Ego 설치별 Space
 
-Ego 설치는 `[binding]`의 `space`에 작업별 이름 또는 이미 관측한 숫자 Space ID를
-지정할 수 있다. 이름은 native create/resume, 정수는 정확한 기존 Space 재개이며,
-생략하면 기존 `[browser.live.ego]`의 기본 Space를 쓴다. 잘못된 값은 저장·Attach
-전에 거절하고 기본 Space로 바꾸지 않는다. 실행 파일은 기존 host 설정을 유지한다.
+Ego 설치는 `[binding]`의 `spaces`에 Space 선언 배열을 둘 수 있다. 선언은
+`[[browser.live.ego.spaces]]`와 같은 키를 쓴다. `name`과 `profile`은 그 Profile
+(`profiles()`의 `id`)에 Space를 만들거나 이어 연다. `agent_space_id`는 이미 있는
+agent Space를 번호로 재개한다. `operator_space_id`는 운영자가 만든 Space를 Keeper가
+요청할 때 claim하는 선언이다. `spaces`를 생략하면 `[browser.live.ego]`의 목록을 쓰고,
+쓰면 그 목록 전체를 바꾼다. 잘못된 값은 저장·Attach 전에 거절하고 기본 목록으로
+바꾸지 않는다. 실행 파일은 기존 host 설정을 유지한다.
 서로 다른 Space의 연결은 함께 표시되며 정확한 `clientId`로 해당 worker에만 보낸다.
 같은 client 또는 같은 native Space를 여러 controller가 광고하면 입력 전에 거절한다.
 live publisher 관측이 실패했거나 아직 준비되지 않았으면 다른 Ego controller가

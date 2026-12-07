@@ -1,18 +1,52 @@
 (** The [\[browser\]] table of [runtime.toml]. No process is started and no
     file is read while parsing.
 
-    [live_ego] ([\[browser.live.ego\]], RFC-browser-live-ego §7): the ego
-    lite task space the browser Add-on serves as a live connection.
-    [command] is the absolute path of [ego-browser]; [space] is a name to
-    create/resume, or an existing numeric Space ID to resume exactly.
-    Both are required. Neither grants takeover or claim authority. *)
+    [live_ego] ([\[browser.live.ego\]], RFC-browser-live-ego §7,
+    RFC-browser-ego-spaces §4.1): the ego lite task spaces the browser Add-on
+    serves as live connections. [command] is the absolute path of
+    [ego-browser]; each [\[\[browser.live.ego.spaces\]\]] table is one
+    {!admission}. A table without [spaces] declares none, and the worker
+    refuses to start until one is added. Nothing here grants takeover
+    authority beyond what a declaration says. *)
 
-type ego_space = Named_space of string | Existing_space of int
+type profiled = { name : string; profile_id : string }
 [@@deriving show, eq]
-val validate_ego_space : ego_space -> (unit, string) result
-(** Nonblank names and nonnegative JavaScript-safe IDs only. A numeric-looking
-    string remains a name; only a TOML integer selects an existing Space. *)
-type live_ego = { command : string; space : ego_space }
+
+(** How the worker comes to hold one Space. *)
+type admission =
+  | Agent_space of int
+      (** [agent_space_id = 9]: an existing agent Space, resumed by its
+          number. A Space the operator owns is refused, never claimed. *)
+  | Claim_operator_space of int
+      (** [operator_space_id = 0]: a Space the operator made. Declaring it is
+          the operator's approval for the Keeper to claim it when asked, which
+          changes its owner to the agent and keeps its open tabs. *)
+  | Profiled_space of profiled
+      (** [name = "..."], [profile = "..."]: the Space of that name in the
+          browser Profile of that id ([profiles()]'s [id], not its name). It is
+          created there when ego has none; one that lives in another Profile
+          is refused. *)
+[@@deriving show, eq]
+
+val validate_space_id : int -> (unit, string) result
+(** Nonnegative JavaScript-safe IDs only. *)
+
+val validate_admission : admission -> (unit, string) result
+(** Valid IDs, and a name and a Profile id that are not blank. *)
+
+val admission_of_json : Yojson.Safe.t -> (admission, string) result
+(** One declaration as a JSON object, in the same keys as the TOML table.
+    A key outside the three forms, a mix of forms, a repeated key and a
+    value of the wrong type fail. *)
+
+val admissions_of_json : Yojson.Safe.t -> (admission list, string) result
+(** A JSON array of declarations. The message names the position of the one
+    that fails. *)
+
+val admission_to_json : admission -> Yojson.Safe.t
+val admissions_to_json : admission list -> Yojson.Safe.t
+
+type live_ego = { command : string; spaces : admission list }
 [@@deriving show, eq]
 type t = {
   live_ego : live_ego option;

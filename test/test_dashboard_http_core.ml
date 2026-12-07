@@ -4585,7 +4585,7 @@ let test_tools_routes_serve_prepared_http_representations () =
    time the cache turns a value into those bytes, so two reads of an unchanged
    entry count one: a route that serialized the cached value on every request
    counts none, and one that prepared the bytes per request counts two.
-   Left out: [/harness-health] and [/board/hearths], whose stores sit under
+   Left out: [/board/hearths], whose store sits under
    [Env_config.base_path] outside this fixture's workspace; [/telemetry],
    whose one-second TTL could lapse between the two reads; the keeper
    [/trajectory] and [/file-changes] reads, which need a keeper record and an

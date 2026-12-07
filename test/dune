@@ -1432,8 +1432,8 @@
  (modules test_keeper_structured_output_schema)
  (libraries alcotest masc_test_deps masc.fusion_core))
 
-; Dashboard /runtime-defaults JSON builder — resolved defaults + model routing
-; projection, plus the no-fabrication (null/empty) contract.
+; GraphQL Query.runtimeDefaults — the no-fabrication (null/empty) contract and
+; the live runtime snapshot.
 
 (test
  (name test_runtime_defaults_json)

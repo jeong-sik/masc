@@ -190,6 +190,11 @@ let answers ~config client=
   match Browser_addon_host.issue host ~preference:(Browser_selection.Exact (live client)) B.Tabs_list with
   | Ok _ -> ()
   | Error result -> fail ("the first connection must still answer: " ^ Tool_result.message result)
+(* An installation ends some time after its worker's process does. *)
+let eventually name holds=
+  let rec wait left=if holds () then () else if left=0 then fail (name ^ ": not within five seconds")
+    else (Eio_unix.sleep 0.001;wait (left-1)) in
+  wait 5000
 (* What a case opened is detached before the fixture settles its own workers. *)
 let run_opening ~opened workers check=
   run_with ~opened workers (fun ~config ~host:_ ~issue:_ ~attached ->
@@ -215,7 +220,19 @@ let a_caller_opens_its_own_space () =
      | Error (Browser_addon_host.Space_refused _) -> ()
      | Ok _|Error (Browser_addon_host.Space_unavailable _|Space_failed _) -> fail "a Space is not opened in a second Profile");
     check int "neither call attached another" (List.length own+1) (List.length (installations ~config));
+    (* The connection it answered takes commands, on its own installation. *)
+    answers ~config mine;
     answers ~config ego)
+
+let a_caller_with_no_keeper_opens_nothing () =
+  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=opened_client 6 "Keeper space"}] [one Ego [ego]]
+    (fun ~config ~own ~attached:_ ->
+      (match Browser_addon_host.open_space ~config ~access:Lane_addon_sources.Unauthenticated
+          ~principal:host_actor ~reserved:[] ~name:"Keeper space" ~profile:"Default" with
+       | Error (Browser_addon_host.Space_refused _) -> ()
+       | Ok _|Error (Browser_addon_host.Space_unavailable _|Space_failed _) ->
+           fail "a host process is not started for a caller with no Keeper behind it");
+      check (list string) "nothing was attached" own (installations ~config))
 
 let a_space_that_does_not_open_leaves_nothing () =
   run_opening ~opened:[{F.name="Elsewhere";profile="Profile 1";client=opened_client 6 "Elsewhere"}] [one Ego [ego]]
@@ -241,6 +258,38 @@ let two_callers_at_once_share_one_installation () =
       (first.client.client_id=mine.client_id && second.client.client_id=mine.client_id);
     check bool "one of them attached it" true (first.already_open<>second.already_open);
     check int "one installation serves the Space" (List.length own+1) (List.length (installations ~config)))
+
+(* Each call reads the connections while the other's worker comes up. *)
+let two_spaces_open_at_once () =
+  let first=opened_client 6 "First space" and second=opened_client 7 "Second space" in
+  run_opening ~opened:[{F.name="First space";profile="Default";client=first};
+      {F.name="Second space";profile="Profile 1";client=second}] [one Ego [ego]] (fun ~config ~own ~attached:_ ->
+    let one,other=Eio.Fiber.pair
+      (fun () -> open_space ~config ~name:"First space" ~profile:"Default")
+      (fun () -> open_space ~config ~name:"Second space" ~profile:"Profile 1") in
+    let one=opened_or_fail one and other=opened_or_fail other in
+    check bool "each caller holds its own Space's connection" true
+      (one.client.client_id=first.client_id && other.client.client_id=second.client_id);
+    check bool "and attached it" true (not one.already_open && not other.already_open);
+    check int "two installations serve the two Spaces" (List.length own+2) (List.length (installations ~config));
+    List.iter (answers ~config) [first;second;ego])
+
+(* Nothing declares an installation a caller opened, so nothing else would
+   detach one whose worker died, and it would refuse every ego command. *)
+let a_space_whose_worker_ends_is_detached () =
+  let mine=opened_client 6 "Keeper space" in
+  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=mine}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      let source=match attached with [worker] -> worker | []|_::_::_ -> fail "one ego worker is the fixture" in
+      let opened ()=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Default") in
+      ignore (opened ());
+      source.F.end_space "Keeper space";
+      eventually "the installation whose worker ended is detached" (fun () -> installations ~config=own);
+      answers ~config ego;
+      let again=opened () in
+      check bool "the Space opens again, on a new installation" true
+        (again.client.client_id=mine.client_id && not again.already_open);
+      answers ~config mine)
 
 (* finish_space leaves the installation serving no connection. *)
 let a_finished_space_opens_again_on_a_new_installation () =
@@ -284,6 +333,9 @@ let () = run "browser backend routes" ["one worker per source",[
   "a caller opens its own ego Space",[
   test_case "a Space opens once, is answered again, and stays in its Profile" `Slow a_caller_opens_its_own_space;
   test_case "a Space that does not open leaves no installation" `Slow a_space_that_does_not_open_leaves_nothing;
+  test_case "a caller with no Keeper opens nothing" `Slow a_caller_with_no_keeper_opens_nothing;
   test_case "two callers at once share one installation" `Slow two_callers_at_once_share_one_installation;
+  test_case "two Spaces open at once" `Slow two_spaces_open_at_once;
+  test_case "a Space whose worker ends is detached" `Slow a_space_whose_worker_ends_is_detached;
   test_case "a finished Space opens again on a new installation" `Slow a_finished_space_opens_again_on_a_new_installation;
   test_case "a second controller of a Space is not kept" `Slow a_second_controller_of_a_space_is_not_kept]]

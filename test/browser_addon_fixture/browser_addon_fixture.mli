@@ -50,6 +50,10 @@ type attached = {
           ({!opened_space}), is gone from the scripted ego: the worker that
           serves it lists no connection. A worker started for the name
           afterwards makes it again and lists its connection. *)
+  end_space : string -> unit;
+      (** The worker that serves the Space of this name ends on its own, as
+          one whose process died does. A worker started for the name
+          afterwards serves it again. *)
 }
 
 (** A Space the scripted ego opens for a worker whose declaration names it:
@@ -73,4 +77,6 @@ val with_workers :
     is pending; an observed failed or stopping worker fails the fixture before
     invoking [run], retaining its native failure detail. [opened] is what an
     installation attached during [run] with a [space = { name, profile }]
-    binding serves; such an installation is the caller's to detach. *)
+    binding serves; such an installation is the caller's to detach. A command
+    to the connection of such a Space is answered by [respond] as one of the
+    worker whose package it was opened with. *)

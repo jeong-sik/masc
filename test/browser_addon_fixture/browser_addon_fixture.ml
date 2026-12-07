@@ -13,6 +13,7 @@ type attached = {
   commands : unit -> (B.route * B.verb) list;
   set_snapshot : snapshot_state -> unit;
   close_space : string -> unit;
+  end_space : string -> unit;
 }
 type opened_space = { name : string; profile : string; client : B.client_info }
 let detach t=t.stop ()
@@ -46,6 +47,14 @@ if "name" in space:
     # listed by this worker and by none that served it before.
     closed=os.path.join(a.root,"closed",space["name"])
     if os.path.exists(closed): os.unlink(closed)
+    # A worker a test ends leaves on its own, as an ego worker whose process
+    # died does. A worker started for the name afterwards serves it again.
+    ended=os.path.join(a.root,"ended",space["name"])
+    if os.path.exists(ended): os.unlink(ended)
+    def leave():
+        while not os.path.exists(ended): time.sleep(0.001)
+        os._exit(1)
+    threading.Thread(target=leave,daemon=True).start()
 s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.bind(a.socket);s.listen()
 def control(conn):
     with conn:
@@ -92,7 +101,9 @@ for line in sys.stdin:
     elif method=="tools/call":
         if req["params"]["name"]=="lane_call":
             if req["params"]["arguments"]["tool"]!="browser_command": raise RuntimeError("wrong exported tool")
-            name=str(req["id"])
+            # Installations of one package share this root, and each numbers
+            # its requests from its own first one.
+            name="".join(c if c.isalnum() else "_" for c in a.incarnation)+"-"+str(req["id"])
             path=os.path.join(a.root,"requests",name+".json")
             with open(path+".tmp","w") as out: json.dump(req["params"]["arguments"],out)
             os.replace(path+".tmp",path)
@@ -215,6 +226,7 @@ let start ~sw ~env ~config ~root ~name ~backend ~exports ~clients ~opened ~downl
   write (Filename.concat root "spaces.json") (Yojson.Safe.to_string (`Assoc (List.map (fun (space:opened_space) ->
     space.name,`Assoc ["profile",`String space.profile;"client",row space.client]) opened)));
   let closed=Filename.concat root "closed" in Unix.mkdir closed 0o700;
+  let ended=Filename.concat root "ended" in Unix.mkdir ended 0o700;
   let unavailable=Filename.concat root "snapshot-unavailable" in
   let ego_refused=Filename.concat root "unavailable.json" in
   let set_snapshot = function
@@ -264,6 +276,7 @@ max_reply_bytes = 2097152
     received ~route;
     let known=match route with B.Live_route (Some id) ->
         List.exists (fun (client:B.client_info) -> client.client_id=id) !current_clients
+        || List.exists (fun (space:opened_space) -> space.client.client_id=id) opened
       | Live_route None -> true in
     let result=if known then response ~route verb (respond ~route verb)
       else
@@ -290,6 +303,7 @@ max_reply_bytes = 2097152
   let polls=Filename.concat root "polls" in
   {serves=backend;instance_id=id;commands=(fun () -> List.rev !commands);set_snapshot;
     close_space=(fun name -> write (Filename.concat closed name) "closed");
+    end_space=(fun name -> write (Filename.concat ended name) "ended");
     polled=(fun () -> if Sys.file_exists polls
       then List.filter (fun line -> line<>"") (String.split_on_char '\n' (In_channel.with_open_bin polls In_channel.input_all))
       else [])},stop

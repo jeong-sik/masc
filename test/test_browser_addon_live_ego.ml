@@ -55,7 +55,11 @@ let test_the_table_declares_spaces () =
      {|[{"name":"masc","profile":"p0"},{"agent_space_id":9},{"operator_space_id":0}]|}]
     (Ego.arguments {command="/opt/ego-browser";spaces=declared});
   check bool "the worker reads back what the supervisor passes" true
-    (Browser_configuration.admissions_of_json (Browser_configuration.admissions_to_json declared)=Ok declared)
+    (Browser_configuration.admissions_of_json (Browser_configuration.admissions_to_json declared)=Ok declared);
+  List.iter (fun text -> check bool ("a repeated key is refused: " ^ text) true
+    (Result.is_error (Browser_configuration.admissions_of_json (Yojson.Safe.from_string text))))
+    [{|[{"name":"masc","name":"other"}]|};{|[{"agent_space_id":1,"agent_space_id":1}]|};
+     {|[{"operator_space_id":0,"operator_space_id":0}]|}]
 
 let test_installations_declare_their_own_spaces () =
   let module I=Masc.Browser_ego_installation in
@@ -307,7 +311,7 @@ def run(script,answer):
     if (root/'gone').exists() and step not in ['space.inspect','space.open','space.status','space.claim']:
         answer(error='task space not found: 51',unopened=True);return
     if step=='space.inspect':
-        if mode in ['inspect-fails-in-use','inspect-fails-by-number']:answer(error='listing unavailable')
+        if mode in ['inspect-fails-in-use','inspect-fails-by-number','inspect-fails-operator']:answer(error='listing unavailable')
         elif mode in ['user-owned','operator-claim']:answer([{'id':36,'createdBy':'user','ownership':'user'}])
         else:answer([])
     elif step=='space.claim':
@@ -422,6 +426,7 @@ let answered = function
 let declared_spaces = function
   | "operator-claim" -> [Browser_configuration.Claim_operator_space 36]
   | "inspect-fails-by-number" -> [Browser_configuration.Agent_space 36]
+  | "inspect-fails-operator" -> [Browser_configuration.Claim_operator_space 36]
   | _ -> [Browser_configuration.Profiled_space {name="masc"; profile_id="p0"}]
 
 let scenario mode =
@@ -721,14 +726,14 @@ let scenario mode =
       (match mode, failure with
        | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing"), None -> ()
        | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "missing"), Some detail -> failf "the connection failed: %s" detail
-       | ("no-version" | "in-use" | "inspect-fails-in-use" | "wrong-profile" | "user-owned" | "inspect-fails-by-number"), Some detail ->
+       | ("no-version" | "in-use" | "inspect-fails-in-use" | "wrong-profile" | "user-owned" | "inspect-fails-by-number" | "inspect-fails-operator"), Some detail ->
          check bool "says why" true
            (String_util.contains_substring detail
               (match mode with
                | "no-version" -> "not signed in"
                | "wrong-profile" -> "declared Profile"
                | "user-owned" -> "operator_space_id"
-               | "inspect-fails-by-number" -> "listing could not be read"
+               | "inspect-fails-by-number" | "inspect-fails-operator" -> "listing could not be read"
                | _ -> "EGO_TASK_SPACE_NAME_IN_USE"))
        | _, None -> failf "%s started" mode
        | _, Some detail -> failf "%s: %s" mode detail);
@@ -771,7 +776,7 @@ let scenario mode =
       check bool "caller work never ran" false !entered;
       check (list string) "no script ran" [] steps;
       check int "no session process started" 0 processes
-    | "user-owned" | "inspect-fails-by-number" ->
+    | "user-owned" | "inspect-fails-by-number" | "inspect-fails-operator" ->
       check bool "caller work never ran" false !entered;
       check (list string) "the listing is the only step: the Space is neither opened nor claimed" ["space.inspect"] steps
     | "operator-claim" ->
@@ -825,4 +830,5 @@ let () =
       test_case "a missing Space ends its connection until take_over reopens the name" `Quick (child "missing");
       test_case "a stale listing preserves the SDK refusal" `Quick (child "in-use");
       test_case "an unreadable listing preserves the SDK refusal" `Quick (child "inspect-fails-in-use");
-      test_case "a Space declared by number is not opened when the listing is unreadable" `Quick (child "inspect-fails-by-number") ] ]
+      test_case "a Space declared by number is not opened when the listing is unreadable" `Quick (child "inspect-fails-by-number");
+      test_case "an operator Space is not opened when the listing is unreadable" `Quick (child "inspect-fails-operator") ] ]

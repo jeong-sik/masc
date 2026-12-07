@@ -126,7 +126,9 @@ let test_space_inspection_is_read_only_and_requires_evidence () =
   check bool "a Space declared by its number follows the same evidence rules" true
     (observe ~by:(Peer.By_id 36) (answered (`List [row 36 "user" "user"])) = Peer.User_owned_matches [36]
      && observe ~by:(Peer.By_id 36) (answered (`List [row 36 "agent" "agent"])) = Peer.No_user_owned_match
-     && observe ~by:(Peer.By_id 36) (answered (`List [])) = Peer.No_user_owned_match)
+     && observe ~by:(Peer.By_id 36) (answered (`List [])) = Peer.No_user_owned_match);
+  check bool "Space 0, the first one ego made, is a user-owned id like any other" true
+    (observe ~by:(Peer.By_id 0) (answered (`List [row 0 "user" "user"])) = Peer.User_owned_matches [0])
 
 let test_a_claim_reclaims_only_the_space_that_was_asked_for () =
   let claim result = Peer.claim_space ~space_id:7 ~run:(fun ~window_s:_ script ->

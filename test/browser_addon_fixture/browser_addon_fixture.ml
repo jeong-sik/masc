@@ -343,8 +343,8 @@ max_reply_bytes = 2097152
     lose_reply=(fun name -> write (Filename.concat lost name) "lost");
     declare_space=(fun ~name:space ~profile ->
       dispatch ~config R.Attach ["manifest_path",`String manifest;"run_id",`String ("fixture-" ^ name);
-        "binding",`Assoc ["sources",`List [];"space",Browser_configuration.admission_to_json
-          (Browser_configuration.Profiled_space {name=space;profile_id=profile})]]
+        (* The binding as an operator writes it: space = { name, profile }. *)
+        "binding",`Assoc ["sources",`List [];"space",`Assoc ["name",`String space;"profile",`String profile]]]
       |> Yojson.Safe.Util.member "instance_id" |> Yojson.Safe.Util.to_string);
     polled=(fun () -> if Sys.file_exists polls
       then List.filter (fun line -> line<>"") (String.split_on_char '\n' (In_channel.with_open_bin polls In_channel.input_all))

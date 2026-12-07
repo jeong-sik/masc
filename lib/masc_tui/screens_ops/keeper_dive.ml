@@ -2966,6 +2966,7 @@ let is_secret_schema_field (f : Wire_config.schema_field) =
   | Wire_config.Field_int _
   | Wire_config.Field_float _
   | Wire_config.Field_string
+  | Wire_config.Field_text
   | Wire_config.Field_enum _
   | Wire_config.Field_string_list
   | Wire_config.Field_structured ->
@@ -3062,11 +3063,21 @@ let form_value_of_schema_field (f : Wire_config.schema_field) =
           | `Intlit s -> s
         in
         Form.Text_val summary
+    | Wire_config.Field_text, Wire_config.Val_string s -> Form.Multiline_val s
     | ( Wire_config.Field_string
       | Wire_config.Field_string_list
       | Wire_config.Field_structured ),
       Wire_config.Val_string s ->
         Form.Text_val s
+    | Wire_config.Field_text,
+      ( Wire_config.Val_bool _
+      | Wire_config.Val_int _
+      | Wire_config.Val_float _
+      | Wire_config.Val_string_list _
+      | Wire_config.Val_structured _
+      | Wire_config.Val_secret _
+      | Wire_config.Val_null ) ->
+        Form.Multiline_val ""
     | ( Wire_config.Field_string
       | Wire_config.Field_string_list
       | Wire_config.Field_structured ),
@@ -3108,6 +3119,7 @@ let form_value_of_patch_op (f : Wire_config.schema_field) op =
             Form.enum_val ~selected:sel
               (List.map (fun o -> (o, Say.literal o)) opts)
         | Wire_config.Field_secret -> Form.secret_val ~revealed:false value
+        | Wire_config.Field_text -> Form.Multiline_val value
         | Wire_config.Field_bool
         | Wire_config.Field_int _
         | Wire_config.Field_float _
@@ -3228,8 +3240,19 @@ let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
           in
           let current_val =
             match cfg.editing_field_key with
-            | Some ek when (not is_sec) && String.equal ek f.full_key ->
-                Form.Text_val (cfg.editing_buffer ^ "_")
+            | Some ek when (not is_sec) && String.equal ek f.full_key -> (
+                match f.kind with
+                | Wire_config.Field_text ->
+                    Form.Multiline_val (cfg.editing_buffer ^ "_")
+                | Wire_config.Field_bool
+                | Wire_config.Field_int _
+                | Wire_config.Field_float _
+                | Wire_config.Field_string
+                | Wire_config.Field_enum _
+                | Wire_config.Field_string_list
+                | Wire_config.Field_structured
+                | Wire_config.Field_secret ->
+                    Form.Text_val (cfg.editing_buffer ^ "_"))
             | Some _ | None -> staged_val
           in
           let help =

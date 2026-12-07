@@ -38,6 +38,7 @@ let toggle_expand ~now (m : Model.t) =
                   | Wire_config.Field_int _
                   | Wire_config.Field_float _
                   | Wire_config.Field_string
+                  | Wire_config.Field_text
                   | Wire_config.Field_enum _
                   | Wire_config.Field_string_list
                   | Wire_config.Field_structured

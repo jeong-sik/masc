@@ -79,7 +79,8 @@ type field_kind =
   | Field_bool
   | Field_int of { min : int option; max : int option }
   | Field_float of { min : float option; max : float option }
-  | Field_string
+  | Field_string  (** One line of text. A line break is not part of the value. *)
+  | Field_text  (** Text of any number of lines. Line breaks are part of the value. *)
   | Field_enum of string list
   | Field_string_list
   | Field_structured

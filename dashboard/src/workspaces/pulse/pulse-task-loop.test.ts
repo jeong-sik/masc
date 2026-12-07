@@ -73,9 +73,9 @@ describe('pulse/pulse-task-loop', () => {
   it('builds one row per measure, with the share of rejections among the verdicts', () => {
     expect(buildTaskLoopRows(reading)).toEqual([
       { id: 'verdicts', label: '판정', value: '승인 6 · 반려 4 (반려 40%)' },
-      { id: 'submit_to_verdict', label: '제출 → 판정', value: '중앙값 5분 · 90% 가 34분 안 (10건)' },
-      { id: 'rejection_to_next_move', label: '반려 → 다음 움직임', value: '중앙값 6분 · 90% 가 4시간 안 (3건)' },
-      { id: 'rejection_to_resubmission', label: '반려 → 재제출', value: '잰 것 없음' },
+      { id: 'submit_to_verdict', label: '제출 → 판정', value: 'p50 5분 · p90 34분 (10건)' },
+      { id: 'rejection_to_next_move', label: '반려 → 다음 움직임', value: 'p50 6분 · p90 4시간 (3건)' },
+      { id: 'rejection_to_resubmission', label: '반려 → 재제출', value: '—' },
       { id: 'after_rejection', label: '반려 뒤', value: '재제출 1 · 놓음 1 · 취소 1 · 완료 0 · 답 없음 1' },
     ])
   })

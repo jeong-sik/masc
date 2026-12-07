@@ -834,9 +834,9 @@ let test_post_create_typed_attachments () =
   in
   Alcotest.(check bool) "youtube artifact rejected" false
     (Tool_result.is_success youtube_artifact);
-  (* The same missing artifact as above, on a post that fails its own title
-     check: the title is reported, so no blob was looked up for it. Before the
-     reorder this said "artifact not found". *)
+  (* The same missing artifact as above, on a post whose title is blank. The
+     post is refused. Which of the two refusals is reported is not checked:
+     both are message strings and the result carries no typed reason. *)
   let blank_title =
     dispatch_result "masc_board_post"
       (make_args

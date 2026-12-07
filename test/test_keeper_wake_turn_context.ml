@@ -958,6 +958,18 @@ let test_workspace_memory_observation_distinguishes_briefing_states () =
   check bool "stale briefing body is not unsolicited context" false (contains ~needle:text stale);
   let pending = render (Ok Briefing.Missing) in
   let unavailable = render (Error "briefing storage read failed") in
+  (* Each briefing state has its own rendering, whatever its words are: a
+     stale summary shown as current would make two of these equal. *)
+  let states =
+    [ "current", current; "stale", stale; "missing", pending; "unreadable", unavailable ]
+  in
+  List.iteri (fun left_index (left_name, left) ->
+    List.iteri (fun right_index (right_name, right) ->
+      if left_index < right_index then
+        check bool
+          (Printf.sprintf "%s and %s briefings render differently" left_name right_name)
+          false
+          (String.equal left right)) states) states;
   List.iter (fun rendered ->
     check bool "missing or unreadable summaries do not invent text" false
       (contains ~needle:text rendered);

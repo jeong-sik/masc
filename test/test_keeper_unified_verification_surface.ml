@@ -266,7 +266,47 @@ let test_board_authors_share_one_neutral_observation_boundary () =
       matched_targets = [ "test-keeper" ];
     }
   in
-  let human_event = { sample_board_event with post_id = "human-1" } in
+  (* The human row differs from the automation row in its author and post
+     kind only, so a difference in the text around the rows comes from who
+     wrote the post. *)
+  let human_event =
+    { peer_event with
+      post_id = "human-1"
+    ; author = sample_board_event.WO.author
+    ; post_kind = sample_board_event.WO.post_kind
+    }
+  in
+  let obs_peer = { base_observation with pending_board_events = [ peer_event ] } in
+  let obs_human = { base_observation with pending_board_events = [ human_event ] } in
+  let { Masc.Keeper_unified_prompt.world_state = peer_msg; _ } =
+    build_prompt ~meta:minimal_meta obs_peer
+  in
+  let { Masc.Keeper_unified_prompt.world_state = human_msg; _ } =
+    build_prompt ~meta:minimal_meta obs_human
+  in
+  (* The Board section is one paragraph: its heading and boundary, then one
+     row per event, and a row is one line that carries its post id. With the
+     row taken out, what is left is the text that row sits under. *)
+  let board_section_around_row ~post_id message =
+    let rec paragraphs current finished = function
+      | [] -> List.rev (List.rev current :: finished)
+      | "" :: rest -> paragraphs [] (List.rev current :: finished) rest
+      | line :: rest -> paragraphs (line :: current) finished rest
+    in
+    paragraphs [] [] (String.split_on_char '\n' message)
+    |> List.find_opt (List.exists (contains_sub post_id))
+    |> Option.map (List.filter (fun line -> not (contains_sub post_id line)))
+  in
+  let peer_section = board_section_around_row ~post_id:"peer-post-1" peer_msg in
+  let human_section = board_section_around_row ~post_id:"human-1" human_msg in
+  check bool "the automation row sits under Board section text" true
+    (match peer_section with
+     | Some (_ :: _) -> true
+     | Some [] | None -> false);
+  check (option (list string))
+    "both authors' rows sit under the same Board section text"
+    peer_section
+    human_section;
   let peer_fields =
     Masc.Keeper_unified_prompt.For_testing.board_event_fields peer_event
   in

@@ -474,7 +474,7 @@ let an_operators_installation_is_left_to_the_operator () =
       eventually "the operator's second installation failed" (fun () -> has_failed ~config failed);
       refused_saying "the name the failed installation declares" "the operator attached"
         (open_space ~config ~name:"Unknown" ~profile:"Default");
-      refused_saying "another name" "while an ego installation is failed"
+      refused_saying "another name" "while an ego installation the operator attached is failed"
         (open_space ~config ~name:"Another" ~profile:"Default");
       check (list string) "no worker was started for either"
         (List.sort compare (serves :: failed :: own)) (installations ~config))

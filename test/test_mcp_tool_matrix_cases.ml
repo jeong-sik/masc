@@ -92,7 +92,6 @@ let strict_success_names =
 
     "masc_dashboard";
     "masc_heartbeat";
-    "masc_keeper_down";
     "masc_keeper_list";
     "masc_wiki_create";
     "masc_wiki_list";
@@ -114,6 +113,11 @@ let strict_message_cases =
        "requires Eio context" gate: the deliberately invalid target name
        ("bad keeper!") must be rejected by argument validation. *)
     ("masc_keeper_delegate", "keeper_name must match");
+    (* The case runner is not named test_*, so it publishes host-tool access
+       (Masc_test_host_access), and a host tool admits no Keeper. Since #57592
+       a tool that names a Keeper is judged against the caller before it runs,
+       so the call is refused before any container is touched. *)
+    ("masc_keeper_down", "caller is not authorized for this Keeper");
   ]
 
 let must_refuse_names =

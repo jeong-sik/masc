@@ -138,6 +138,7 @@ let test_runtime_toml_refuses_what_the_listener_cannot_use () =
         check bool label valid (Keeper_runtime_config.validation_report_is_valid report))
     [ "an address", ipv6_loopback, true
     ; "a name is not an address", "[transport]\nhost = \"localhost\"\n", false
+    ; "a removed connection ceiling is an unknown key", "[transport]\nmax_connections = 512\n", false
     ]
 ;;
 

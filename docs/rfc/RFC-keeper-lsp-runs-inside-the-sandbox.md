@@ -105,7 +105,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 | 토큰 | 브라우저 WebSocket 이 헤더를 못 붙여서 `?token=` 을 받는다. 그 브라우저 클라이언트는 #54560 이 지웠다 | `lib/server/server_auth.ml:139-170` |
 | 프로세스 | 서버 호스트에서 띄운다 | `server_ide_lsp_proxy.ml:1205-1214`, `:792-797` |
 | 트리 | `repo_id`(호스트 checkout), `keeper`(호스트 playground), project 중 하나 | `server_ide_lsp_proxy.ml:222-254` |
-| 서버 수 | 연결마다 언어 하나에 서버 하나다. 연결 수는 HTTP 서버 전체 상한(기본 512)밖에 없다 | `server_ide_lsp_proxy.ml:197`, `config/runtime.toml` 의 `[transport] max_connections` |
+| 서버 수 | 연결마다 언어 하나에 서버 하나다. HTTP 서버는 연결 수를 묶지 않는다 | `server_ide_lsp_proxy.ml:197`, `lib/http_server_eio.ml` 의 accept 루프 |
 | 요청 기한 | `initialize` 만 10초다. 나머지는 「language server/client contract」에 맡긴다 | `server_ide_lsp_proxy.ml:38-40` |
 | 중계 일꾼 | 연결마다 4개다. 중계한 요청의 답을 기다리는 동안 일꾼 하나가 묶인다 | `server_ide_lsp_proxy.ml:36`, `:879` (`Eio.Promise.await`) |
 | 취소 | 클라이언트의 `$/cancelRequest` 는 id 없는 알림이라 버린다. 언어 서버로 가는 id 는 router 가 새로 붙인다 | `server_ide_lsp_proxy.ml:1105-1107`, `lib/lsp_client/lsp_message_router.ml:73` |

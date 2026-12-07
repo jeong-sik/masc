@@ -1503,6 +1503,7 @@ let attempt_runtime_candidates
                waiting
            in
            Log.Keeper.info
+             ?keeper_name:(keeper_name_of_walk_owner walk_owner)
              "runtime lane %S ends on %s: the %d candidate(s) left wait for the \
               time their provider stated (earliest %.0f): %s"
              runtime_id

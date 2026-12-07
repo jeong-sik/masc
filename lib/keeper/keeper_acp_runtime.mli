@@ -122,7 +122,8 @@ module For_testing : sig
   val should_evict_persistent_child_on_error : Runtime_acp_client.error -> bool
 
   val native_cwd_of_posture
-    :  base_path:string
+    :  config_dir:string option
+    -> base_path:string
     -> keeper_name:string
     -> required_native_posture:Runtime_native_tools.posture option
     -> Runtime_native_tools.posture

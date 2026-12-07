@@ -1108,8 +1108,10 @@ for line in sys.stdin:
     check (list string) "author and committer" [ "keeper-a"; "keeper-a" ] names)
 ;;
 (* base_path is the operator's checkout, so an ACP host at read or full runs
-   in the Keeper's private folder, the rule Codex follows (#39444). At none
-   the host gets a new empty folder each time it spawns. *)
+   in the Keeper's private folder, the rule Codex follows (#39444). The folder
+   lies in the user's config directory, outside the base path, so walking up
+   from it never enters [<base_path>/.masc/auth] (#39314). At none the host
+   gets a new empty folder each time it spawns. *)
 let test_acp_read_and_full_run_in_the_keepers_private_folder () =
   let module Acp = Keeper_acp_runtime.For_testing in
   let host_cwd =
@@ -1120,21 +1122,27 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
       ( = )
   in
   let base_path = Filename.temp_dir "acp-native-cwd-" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+  let config_home = Filename.temp_dir "acp-native-cwd-config-" "" |> Unix.realpath in
+  let config_dir = Filename.concat config_home "masc" in
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.remove_tree base_path;
+      Fs_compat.remove_tree config_home)
+    (fun () ->
     let keeper_name = "keeper-a" in
     let cwd posture =
       match
-        Acp.native_cwd_of_posture ~base_path ~keeper_name
+        Acp.native_cwd_of_posture ~config_dir:(Some config_dir) ~base_path ~keeper_name
           ~required_native_posture:(Some posture) posture
       with
       | Ok cwd -> cwd
       | Error err -> fail (Agent_core.Error.to_string err)
     in
+    let sha256 text = Agent_core_sha256.(to_hex (digest_string text)) in
     let private_folder =
-      List.fold_left Filename.concat
-        (Common.masc_dir_from_base_path ~base_path:(Unix.realpath base_path))
-        [ "official-clients"; "acp-workspaces"
-        ; Agent_core_sha256.(to_hex (digest_string keeper_name)) ]
+      List.fold_left Filename.concat config_dir
+        [ "official-clients"; sha256 (Unix.realpath base_path); "acp-workspaces"
+        ; sha256 keeper_name ]
     in
     check host_cwd "read runs in the Keeper's private folder" (Keeper_acp_pool.Keeper_folder private_folder)
       (cwd Runtime_native_tools.Native_read);
@@ -1143,7 +1151,10 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
     check int "the folder is the current user's alone" 0o700
       ((Unix.lstat private_folder).Unix.st_perm land 0o777);
     check host_cwd "none spawns in a new empty folder each time" Keeper_acp_pool.Isolated_per_spawn
-      (cwd Runtime_native_tools.Native_none))
+      (cwd Runtime_native_tools.Native_none);
+    check bool "no folder was made under the base path" false
+      (Sys.file_exists
+         (List.fold_left Filename.concat base_path [ ".masc"; "official-clients" ])))
 ;;
 
 (* A read Keeper whose posture comes from its Keeper file reads the sandbox
@@ -1151,19 +1162,24 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
    before any session is claimed, and makes no folder. *)
 let test_acp_read_without_a_keeper_file_stops_at_the_sandbox_field () =
   let base_path = Filename.temp_dir "acp-native-cwd-no-keeper-" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+  let config_home = Filename.temp_dir "acp-native-cwd-no-keeper-config-" "" in
+  let config_dir = Filename.concat config_home "masc" in
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.remove_tree base_path;
+      Fs_compat.remove_tree config_home)
+    (fun () ->
     (match
-       Keeper_acp_runtime.For_testing.native_cwd_of_posture ~base_path ~keeper_name:"keeper-a"
-         ~required_native_posture:None Runtime_native_tools.Native_read
+       Keeper_acp_runtime.For_testing.native_cwd_of_posture ~config_dir:(Some config_dir)
+         ~base_path ~keeper_name:"keeper-a" ~required_native_posture:None
+         Runtime_native_tools.Native_read
      with
      | Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig { field; _ })) ->
        check string "the error names the Keeper sandbox field" "keeper.sandbox_profile" field
      | Error err -> fail ("another error: " ^ Agent_core.Error.to_string err)
      | Ok _ -> fail "a read Keeper with no Keeper file got a folder");
     check bool "no ACP workspace folder was made" false
-      (Sys.file_exists
-         (List.fold_left Filename.concat base_path
-            [ ".masc"; "official-clients"; "acp-workspaces" ])))
+      (Sys.file_exists (Filename.concat config_dir "official-clients")))
 ;;
 
 (* The name the bridge of the Keeper [keeper-a] has under [driver]. *)

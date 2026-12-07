@@ -171,6 +171,24 @@ let with_process_env key value f =
   Fun.protect ~finally:(fun () -> install inherited) f
 ;;
 
+(* Runs [f] with the user's MASC config directory in a new temporary folder,
+   named by [XDG_CONFIG_HOME], and removes the folder after. [f] receives the
+   config directory. A Codex Keeper with no sandbox host tree, and an ACP
+   Keeper at native read or full, makes its working folder there
+   ([Keeper_native_cwd.resolve]); under the operator's HOME the Fs_compat
+   guard would stop the write. The folder lies outside every temporary base
+   path. *)
+let with_user_config_dir f =
+  let folder = Filename.temp_dir "masc-test-xdg-config-" "" |> Unix.realpath in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree folder)
+    (fun () ->
+       with_process_env "XDG_CONFIG_HOME" (Some folder) (fun () ->
+         match Env_config_core.masc_config_dir_opt () with
+         | Some config_dir -> f config_dir
+         | None -> failwith "XDG_CONFIG_HOME was set but no user config directory resolved"))
+;;
+
 (* Runs [f] with [values] ((name, value) pairs) as the runtime file's values,
    the way the loader leaves them: every file-owned registry name declared and
    the given values in the boot store, so the shell's own values for any of

@@ -120,8 +120,14 @@ an isolated child process and loopback HTTP MCP bridge. At native posture
 `none` the host runs in an empty temporary folder. At `read` and `full` it
 runs where a Codex Keeper does, never in the base path: the Keeper's sandbox
 host tree when its sandbox mounts one, otherwise
-`<base-path>/.masc/official-clients/acp-workspaces/<SHA-256 of the Keeper
-name>`, a `0700` folder every ACP driver of that Keeper shares. At `read` and
+`<config-dir>/official-clients/<SHA-256 of the canonical base path>/acp-workspaces/<SHA-256
+of the Keeper name>`, a `0700` folder every ACP driver of that Keeper shares.
+`<config-dir>` is `$XDG_CONFIG_HOME/masc`, or `$HOME/.config/masc` when
+`XDG_CONFIG_HOME` is not an absolute path, so the base path, with its
+`.masc/auth`, is neither that folder nor a folder above it. A Codex Keeper with no host tree runs in the same
+place under `codex-workspaces`. When that config directory is inside the base
+path (a base path of `$HOME`), these Keepers do not start; set
+`XDG_CONFIG_HOME` to a folder outside the base path. At `read` and
 `full` the host also gets the `skills-dirs` folders, and no other: Kimi as
 `--skills-dir`, Vibe as session folders, Muse and Antigravity as session
 folders when they announce `additionalDirectories`. Vibe works in a session

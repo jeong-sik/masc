@@ -137,6 +137,8 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
     ?(remove_runtime = false) ?(turn_delay_s = 0.) ?(usage_frame = No_usage_frame)
     ?(accepted_efforts = ["none"; "minimal"; "low"; "medium"; "high"; "xhigh"; "max"; "ultra"])
     test =
+  (* The Keeper's Codex folder is made in the user config directory. *)
+  Masc_test_deps.with_user_config_dir @@ fun _ ->
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let previous_pool = Domain_pool_ref.get () in
   Eio.Switch.on_release sw (fun () ->
@@ -290,15 +292,22 @@ let test_captured_context_window_survives_catalog_reload () =
 
 (* #39444: Codex reads AGENTS.md and repo skills from its cwd, and the base
    path is the operator's checkout. A Keeper without a host-tree sandbox runs
-   its client in a private directory, as the process and as the thread. *)
+   its client in a private directory, as the process and as the thread. The
+   directory is in the user config directory, outside the base path, so
+   walking up from it never enters [<base_path>/.masc/auth] (#39314). *)
 let test_codex_runs_in_the_keepers_private_directory () =
   with_fixture @@ fun ~run ~capture ~reports:_ ->
   successful (run ~instructions:"Follow the current context." ~world:"First turn" ());
   let root = Unix.realpath (Filename.dirname capture) in
+  let config_dir = match Env_config_core.masc_config_dir_opt () with
+    | Some dir -> dir
+    | None -> fail "the fixture names no user config directory" in
+  let sha256 text = Agent_core_sha256.(to_hex (digest_string text)) in
   let expected =
-    List.fold_left Filename.concat (Common.masc_dir_from_base_path ~base_path:root)
-      [ "official-clients"; "codex-workspaces";
-        Agent_core_sha256.(to_hex (digest_string "context-fixture")) ] in
+    List.fold_left Filename.concat config_dir
+      [ "official-clients"; sha256 root; "codex-workspaces"; sha256 "context-fixture" ] in
+  check bool "the private directory lies outside the base path" false
+    (String.starts_with ~prefix:(root ^ "/") expected);
   let process_cwds = In_channel.with_open_bin (capture ^ ".cwd") In_channel.input_lines in
   check (list string) "the client process starts in the private directory" [expected] process_cwds;
   let start = List.find (fun row -> member "method" row = `String "thread/start")
@@ -1935,25 +1944,30 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
   let base_leaf = make_temp_dir "codex-symlink-leaf-" in
   let base_parent = make_temp_dir "codex-symlink-parent-" in
   let base_clean = make_temp_dir "codex-clean-owned-" in
+  let config_home = make_temp_dir "codex-symlink-config-" |> Unix.realpath in
+  let config_dir = Filename.concat config_home "masc" in
   Fun.protect
     ~finally:(fun () ->
       rm_rf outside;
       rm_rf base_leaf;
       rm_rf base_parent;
-      rm_rf base_clean)
+      rm_rf base_clean;
+      rm_rf config_home)
     (fun () ->
        let keeper_name = "codex-symlink-keeper" in
-       let identity = Agent_core_sha256.(to_hex (digest_string keeper_name)) in
-       (* 1. Leaf symlink at codex-workspaces/<identity> must be refused BEFORE chmod. *)
-       let workspaces_leaf =
-         List.fold_left Filename.concat (Common.masc_dir_from_base_path ~base_path:base_leaf)
-           [ "official-clients"; "codex-workspaces" ]
+       let sha256 text = Agent_core_sha256.(to_hex (digest_string text)) in
+       let identity = sha256 keeper_name in
+       let workspaces_of base_path =
+         List.fold_left Filename.concat config_dir
+           [ "official-clients"; sha256 (Unix.realpath base_path); "codex-workspaces" ]
        in
+       (* 1. Leaf symlink at codex-workspaces/<identity> must be refused BEFORE chmod. *)
+       let workspaces_leaf = workspaces_of base_leaf in
        Fs_compat.mkdir_p workspaces_leaf;
        Unix.symlink outside (Filename.concat workspaces_leaf identity);
        (match
           Keeper_native_cwd.resolve
-            ~base_path:base_leaf ~keeper_name ~sandbox_profile:None
+            ~config_dir:(Some config_dir) ~base_path:base_leaf ~keeper_name ~sandbox_profile:None
             Keeper_native_cwd.Codex_app_server
         with
         | Ok path -> fail ("leaf symlink was accepted as Codex cwd: " ^ path)
@@ -1961,13 +1975,12 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
        check int "leaf symlink refusal never chmods outside target" 0o755
          ((Unix.stat outside).Unix.st_perm land 0o777);
        (* 2. Intermediate symlink at codex-workspaces must be refused BEFORE mkdir_p/chmod. *)
-       let official_parent =
-         Filename.concat (Common.masc_dir_from_base_path ~base_path:base_parent) "official-clients"
-       in
-       Fs_compat.mkdir_p official_parent;
-       Unix.symlink outside (Filename.concat official_parent "codex-workspaces");
+       let workspaces_parent = workspaces_of base_parent in
+       Fs_compat.mkdir_p (Filename.dirname workspaces_parent);
+       Unix.symlink outside workspaces_parent;
        (match
           Keeper_native_cwd.resolve
+            ~config_dir:(Some config_dir)
             ~base_path:base_parent
             ~keeper_name
             ~sandbox_profile:(Some Keeper_types_profile_sandbox.Micro_vm)
@@ -1982,6 +1995,7 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
        (* 3. Clean Endpoint_owned directory succeeds with 0o700 permissions. *)
        match
          Keeper_native_cwd.resolve
+           ~config_dir:(Some config_dir)
            ~base_path:base_clean
            ~keeper_name
            ~sandbox_profile:(Some Keeper_types_profile_sandbox.Micro_vm)
@@ -1989,15 +2003,38 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
        with
        | Error detail -> fail ("clean Endpoint_owned workspace failed: " ^ detail)
        | Ok cwd ->
-         let expected =
-           List.fold_left
-             Filename.concat
-             (Common.masc_dir_from_base_path ~base_path:(Unix.realpath base_clean))
-             [ "official-clients"; "codex-workspaces"; identity ]
-         in
+         let expected = Filename.concat (workspaces_of base_clean) identity in
          check string "clean workspace returns canonical private dir" expected cwd;
          check int "clean workspace sets 0o700 permissions" 0o700
            ((Unix.lstat cwd).Unix.st_perm land 0o777))
+;;
+
+(* #39314: the private directory is outside the base path, so the base path
+   is not a folder above it and [<base_path>/.masc/auth] is not reached by
+   walking up. With no config directory to put it in, or one inside the base
+   path (a base path of $HOME holds $HOME/.config/masc), the Keeper gets no
+   directory and nothing is made. *)
+let test_private_workspace_needs_a_config_dir_outside_the_base_path () =
+  let base_path = Filename.temp_dir "codex-config-inside-base-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+    let resolve config_dir =
+      Keeper_native_cwd.resolve ~config_dir ~base_path ~keeper_name:"codex-outside-keeper"
+        ~sandbox_profile:None Keeper_native_cwd.Codex_app_server
+    in
+    let refused label config_dir =
+      match resolve config_dir with
+      | Ok cwd -> fail (label ^ " gave a Codex cwd: " ^ cwd)
+      | Error _ -> ()
+    in
+    refused "no user config directory" None;
+    refused "a relative user config directory" (Some ".config/masc");
+    let inside = List.fold_left Filename.concat base_path [ ".config"; "masc" ] in
+    refused "a user config directory inside the base path" (Some inside);
+    check bool "nothing was made under the base path" false
+      (Sys.file_exists (Filename.concat base_path ".config"));
+    check bool "no private directory was made under the runtime root" false
+      (Sys.file_exists
+         (Filename.concat (Common.masc_dir_from_base_path ~base_path) "official-clients")))
 ;;
 
 (* #47538: the response the completion hook receives carries the thread
@@ -2050,6 +2087,8 @@ let () =
   run "Keeper current Codex context" ["native requests",[
   test_case "P1-7 Endpoint_owned rejects symlinks before chmod and secures clean dir" `Quick
     test_p1_7_endpoint_owned_rejects_symlinks_without_chmod;
+  test_case "#39314 private Codex directory needs a config directory outside the base path" `Quick
+    test_private_workspace_needs_a_config_dir_outside_the_base_path;
   test_case "overflow compaction anchor commits strictly on actual eviction" `Quick
     test_codex_overflow_anchor_commits_only_on_actual_eviction;
   test_case "P0-7 post-claim exception settles session instead of bricking" `Quick

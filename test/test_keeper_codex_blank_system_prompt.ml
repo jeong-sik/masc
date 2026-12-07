@@ -131,6 +131,8 @@ let with_direct_attempt ~base_path ~cli_path body =
   Masc_test_deps.declare_fixture_keeper
     ~base_path ~sandbox_profile:None "codex-blank-prompt";
   let runtime_snapshot = Runtime.For_testing.snapshot () in
+  (* The Keeper's Codex folder is made in the user config directory. *)
+  Masc_test_deps.with_user_config_dir @@ fun _ ->
   Fun.protect
     ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
     (fun () ->

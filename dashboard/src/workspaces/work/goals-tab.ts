@@ -24,12 +24,16 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { WorkMaterials } from './work-materials'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { graphql, readInlineData } from 'relay-runtime'
-import { GoalSourceUnavailableError, goalSourceUnavailable } from '../../api/dashboard-goals'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
-import type { GoalsTabFallbackGoal_goal$key } from '../../__generated__/GoalsTabFallbackGoal_goal.graphql'
-import type { GoalsTabPlanningFallbackQuery } from '../../__generated__/GoalsTabPlanningFallbackQuery.graphql'
-import { mapRelayGoalToItem, relayGoalStoreUnavailableError } from './planning-relay'
+import type { GoalsTabCoreGoal_goal$key } from '../../__generated__/GoalsTabCoreGoal_goal.graphql'
+import type { GoalsTabWorkGoal_goal$key } from '../../__generated__/GoalsTabWorkGoal_goal.graphql'
+import type { GoalsTabGoalsQuery } from '../../__generated__/GoalsTabGoalsQuery.graphql'
+import {
+  mapRelayGoalToItem,
+  mapRelayWorkGoalToItem,
+  relayGoalStoreUnavailableError,
+} from './planning-relay'
 import {
   fetchGoalVerificationRuns,
   type GoalVerificationRunRecord,
@@ -62,7 +66,6 @@ import {
   availableGoalActions,
   callMcpToolViaCore,
   decodeGoalConfirmation,
-  decodeGoalItem,
   decodeVerificationRequestItem,
   goalActivitySourceLabel,
   goalPhaseIsOpen,
@@ -138,35 +141,8 @@ function goalActivityText(activity: GoalActivity) {
   }
 }
 
-function flattenGoalTree(nodes: unknown[], read: {
-  goals: GoalItem[]
-  rejectedCount: number
-  incompleteTaskLinks: Set<string>
-}): void {
-  for (const node of nodes) {
-    const decoded = decodeGoalItem(node)
-    if (decoded.ok) {
-      const goal = decoded.value
-      read.goals.push(goal)
-      const taskRows = isRecord(node) && Array.isArray(node.tasks) ? node.tasks : null
-      const linkedCount = goal.linkedTaskCount
-      if (taskRows !== null
-        ? taskRows.length !== goal.linkedTasks.length
-          || (linkedCount.kind === 'value' && linkedCount.data !== goal.linkedTasks.length)
-        : linkedCount.kind !== 'value' || linkedCount.data !== 0) {
-        read.incompleteTaskLinks.add(goal.id)
-      }
-    } else {
-      read.rejectedCount += 1
-    }
-    if (isRecord(node) && Array.isArray(node.children)) {
-      flattenGoalTree(node.children, read)
-    }
-  }
-}
-
-const goalsTabFallbackGoalFragment = graphql`
-  fragment GoalsTabFallbackGoal_goal on Goal @inline {
+const goalsTabCoreGoalFragment = graphql`
+  fragment GoalsTabCoreGoal_goal on Goal @inline {
     goalId
     criterionRevision
     title
@@ -391,13 +367,44 @@ const goalsTabFallbackGoalFragment = graphql`
   }
 `
 
-const goalsTabPlanningFallbackQuery = graphql`
-  query GoalsTabPlanningFallbackQuery {
-    planning {
+const goalsTabWorkGoalFragment = graphql`
+  fragment GoalsTabWorkGoal_goal on Goal @inline {
+    linkedTaskCount
+    linkedTasks {
+      taskId
+      title
+      status
+      assignee
+      priority
+    }
+    pendingApprovalCount
+    activity {
       __typename
-      ... on PlanningSnapshot {
+      ... on GoalActivityObserved {
+        source
+        lastActivityAt
+        stagnationSeconds
+      }
+      ... on GoalActivityUnavailable {
+        unavailable
+      }
+    }
+  }
+`
+
+const goalsTabGoalsQuery = graphql`
+  query GoalsTabGoalsQuery {
+    goals {
+      __typename
+      ... on GoalsSnapshot {
         goals {
-          ...GoalsTabFallbackGoal_goal
+          ...GoalsTabCoreGoal_goal
+          ...GoalsTabWorkGoal_goal
+        }
+      }
+      ... on GoalTaskLinksUnavailable {
+        goals {
+          ...GoalsTabCoreGoal_goal
         }
       }
       ... on GoalStoreUnavailable {
@@ -410,27 +417,21 @@ const goalsTabPlanningFallbackQuery = graphql`
         }
         resetStep
       }
+      ... on ApprovalQueueUnavailable {
+        title
+        operatorDetail
+      }
     }
   }
 `
 
-function decodeGoalList(raw: unknown): GoalListRead {
-  const unavailable = goalSourceUnavailable(raw)
-  if (unavailable) throw new GoalSourceUnavailableError(unavailable)
-  const nodes = isRecord(raw) ? raw.tree : null
-  if (!Array.isArray(nodes)) throw new Error('응답에서 목표 목록을 확인할 수 없습니다.')
-  const read = { goals: [], rejectedCount: 0, incompleteTaskLinks: new Set<string>() }
-  flattenGoalTree(nodes, read)
-  return read
-}
-
-async function fetchPlanningFallbackGoals(signal: AbortSignal): Promise<Result<GoalListRead, ApiError>> {
-  const res = await fetchRelayQuery<GoalsTabPlanningFallbackQuery>(goalsTabPlanningFallbackQuery, {}, { signal })
+async function fetchRelayGoalList(signal: AbortSignal): Promise<Result<GoalListRead, ApiError>> {
+  const res = await fetchRelayQuery<GoalsTabGoalsQuery>(goalsTabGoalsQuery, {}, { signal })
   if (!res.ok) return res
-  const planning = res.value.planning
+  const result = res.value.goals
   try {
-    if (planning.__typename === 'GoalStoreUnavailable') {
-      const cause = relayGoalStoreUnavailableError(planning)
+    if (result.__typename === 'GoalStoreUnavailable') {
+      const cause = relayGoalStoreUnavailableError(result)
       return err({
         kind: 'decode',
         status: 200,
@@ -440,22 +441,48 @@ async function fetchPlanningFallbackGoals(signal: AbortSignal): Promise<Result<G
         cause,
       })
     }
-    if (planning.__typename !== 'PlanningSnapshot') {
+    if (result.__typename === 'ApprovalQueueUnavailable') {
       return err({
         kind: 'decode',
         status: 200,
-        code: 'invalid_planning_union',
+        code: 'approval_queue_unavailable',
+        message: `${result.title}: ${result.operatorDetail}`,
+        retryable: false,
+      })
+    }
+    if (result.__typename === 'GoalTaskLinksUnavailable') {
+      const goals = result.goals.map((ref) =>
+        mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
+      )
+      return ok({
+        goals,
+        rejectedCount: 0,
+        incompleteTaskLinks: new Set(goals.map((goal) => goal.id)),
+      })
+    }
+    if (result.__typename !== 'GoalsSnapshot') {
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_goals_union',
         message: '응답에서 목표 목록을 확인할 수 없습니다.',
         retryable: false,
       })
     }
-    const goals = planning.goals.map((ref) =>
-      mapRelayGoalToItem(readInlineData<GoalsTabFallbackGoal_goal$key>(goalsTabFallbackGoalFragment, ref)),
+    const goals = result.goals.map((ref) => {
+      const coreRow = readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)
+      const workRow = readInlineData<GoalsTabWorkGoal_goal$key>(goalsTabWorkGoalFragment, ref)
+      return mapRelayWorkGoalToItem(coreRow, workRow)
+    })
+    const incompleteTaskLinks = new Set(
+      goals
+        .filter((g) => g.linkedTaskCount.kind !== 'value' || g.linkedTaskCount.data !== g.linkedTasks.length)
+        .map((g) => g.id),
     )
     return ok({
       goals,
       rejectedCount: 0,
-      incompleteTaskLinks: new Set(goals.map((goal) => goal.id)),
+      incompleteTaskLinks,
     })
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : '응답에서 목표 목록을 확인할 수 없습니다.'
@@ -490,11 +517,11 @@ function decodeVerificationList(raw: unknown): VerificationListRead {
 }
 
 function refreshGoalList(reason: FetchReason) {
-  return resourceCache.fetch<GoalListRead>(goalListKey, async (signal) => {
-    const tree = await apiGet('/api/v1/dashboard/goals?view=work', { signal, decode: decodeGoalList })
-    if (tree.ok || signal.aborted || tree.error.kind === 'epoch_stale') return tree
-    return fetchPlanningFallbackGoals(signal)
-  }, { ttlMs: 10_000, topics: goalTopics, reason })
+  return resourceCache.fetch<GoalListRead>(goalListKey, (signal) => fetchRelayGoalList(signal), {
+    ttlMs: 10_000,
+    topics: goalTopics,
+    reason,
+  })
 }
 
 function refreshVerificationList(reason: FetchReason) {

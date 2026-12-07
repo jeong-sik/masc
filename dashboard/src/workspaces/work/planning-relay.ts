@@ -20,7 +20,16 @@ import type {
   GoalStoreUnavailable,
   GoalStoreUnavailableReason,
 } from '../../types/goal-store-unavailable'
-import type { GoalCriterionVerdict, GoalItem, GoalPhase, GoalResumablePhase } from './types'
+import type {
+  GoalActivity,
+  GoalActivitySource,
+  GoalCriterionVerdict,
+  GoalItem,
+  GoalLinkedTaskRef,
+  GoalPhase,
+  GoalResumablePhase,
+  TaskStatus,
+} from './types'
 
 export interface RelayUnavailableShape {
   readonly reason: string
@@ -485,5 +494,129 @@ export function mapRelayGoalToItem(row: RelayGoalFullShape): GoalItem {
     activity: { kind: 'unknown' },
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+  }
+}
+
+export function mapRelayTaskStatusKind(kind: string): TaskStatus {
+  switch (kind) {
+    case 'TODO':
+      return 'Todo'
+    case 'CLAIMED':
+      return 'Claimed'
+    case 'IN_PROGRESS':
+      return 'InProgress'
+    case 'AWAITING_VERIFICATION':
+      return 'AwaitingVerification'
+    case 'DONE':
+      return 'Done'
+    case 'CANCELLED':
+      return 'Cancelled'
+    default:
+      throw new Error(`알 수 없는 TaskStatusKind 값: ${kind}`)
+  }
+}
+
+function mapRelayGoalActivitySource(raw: string): GoalActivitySource | null {
+  switch (raw) {
+    case 'TASK':
+      return 'task'
+    case 'APPROVAL':
+      return 'approval'
+    case 'RUNTIME':
+      return 'runtime'
+    case 'GOAL_METADATA':
+      return 'goal_metadata'
+    case 'MULTIPLE':
+      return 'multiple'
+    default:
+      return null
+  }
+}
+
+export type RelayGoalActivityShape =
+  | {
+      readonly __typename: 'GoalActivityObserved'
+      readonly source: string
+      readonly lastActivityAt: string
+      readonly stagnationSeconds: number
+    }
+  | { readonly __typename: 'GoalActivityUnavailable'; readonly unavailable: boolean }
+  | { readonly __typename: string }
+
+export function mapRelayGoalActivity(raw: RelayGoalActivityShape): GoalActivity {
+  if (raw.__typename === 'GoalActivityUnavailable') {
+    return { kind: 'unavailable' }
+  }
+  if (raw.__typename === 'GoalActivityObserved') {
+    const obs = raw as {
+      readonly source: string
+      readonly lastActivityAt: string
+      readonly stagnationSeconds: number
+    }
+    const source = mapRelayGoalActivitySource(obs.source)
+    if (
+      source === null
+      || !Number.isSafeInteger(obs.stagnationSeconds)
+      || obs.stagnationSeconds < 0
+    ) {
+      return { kind: 'unknown' }
+    }
+    const trimmedAt = obs.lastActivityAt.trim()
+    return {
+      kind: 'observed',
+      source,
+      lastActivityAt: trimmedAt.length > 0 ? trimmedAt : null,
+      stagnationSeconds: obs.stagnationSeconds,
+    }
+  }
+  return { kind: 'unknown' }
+}
+
+export interface RelayGoalLinkedTaskShape {
+  readonly taskId: string
+  readonly title: string
+  readonly status: string
+  readonly assignee: string | null | undefined
+  readonly priority: number
+}
+
+export interface RelayGoalWorkFieldsShape {
+  readonly linkedTaskCount: number
+  readonly linkedTasks: readonly RelayGoalLinkedTaskShape[]
+  readonly pendingApprovalCount: number
+  readonly activity: RelayGoalActivityShape
+}
+
+export function mapRelayWorkGoalToItem(
+  core: RelayGoalFullShape,
+  work: RelayGoalWorkFieldsShape,
+): GoalItem {
+  const base = mapRelayGoalToItem(core)
+  const linkedTasks: GoalLinkedTaskRef[] = work.linkedTasks.map((t) => ({
+    id: t.taskId,
+    title: t.title,
+    status: mapRelayTaskStatusKind(t.status),
+    assignee: t.assignee && t.assignee.trim().length > 0 ? t.assignee.trim() : null,
+    priority: t.priority,
+  }))
+  const pendingApprovalCount =
+    Number.isSafeInteger(work.pendingApprovalCount) && work.pendingApprovalCount >= 0
+      ? work.pendingApprovalCount
+      : null
+  const linkedTaskCount: GoalItem['linkedTaskCount'] =
+    Number.isSafeInteger(work.linkedTaskCount) && work.linkedTaskCount >= 0
+      ? {
+          kind: 'value',
+          data: work.linkedTaskCount,
+          stale: false,
+          updatedAt: Date.now(),
+        }
+      : { kind: 'absent' }
+  return {
+    ...base,
+    linkedTaskCount,
+    linkedTasks,
+    pendingApprovalCount,
+    activity: mapRelayGoalActivity(work.activity),
   }
 }

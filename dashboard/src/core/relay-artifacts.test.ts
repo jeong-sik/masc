@@ -309,7 +309,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
     expect((calls[0]?.body as { operationName?: string })?.operationName).toBe('OversizedPlanningQuery')
   })
 
-  it('falls back to Relay GraphQL planning when /api/v1/dashboard/goals?view=work fails in GoalsTab', async () => {
+  it('renders degraded core Goals in a single Relay Query.goals request on GoalTaskLinksUnavailable', async () => {
     const { render, waitFor } = await import('@testing-library/react')
     const { h } = await import('../lib/html')
     const { authSession } = await import('./auth')
@@ -325,22 +325,20 @@ describe('Relay schema, artifacts, and transport contract', () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         fetched.push({ url, method: init?.method ?? 'GET' })
-        if (url.startsWith('/api/v1/dashboard/goals?view=work')) {
-          return jsonResponse({ error: 'tree unavailable' }, 500)
-        }
         if (url.startsWith('/graphql')) {
           return jsonResponse({
             data: {
-              planning: {
-                __typename: 'PlanningSnapshot',
+              goals: {
+                __typename: 'GoalTaskLinksUnavailable',
+                detail: 'primary link registry unreadable',
                 goals: [
                   {
-                    id: 'R29hbDpnb2FsLWZhbGxiYWNrLTE=',
-                    goalId: 'goal-fallback-1',
-                    criterionRevision: 'rev-fb-1',
-                    title: 'Relay Fallback Goal',
-                    measure: { __typename: 'GoalDoneWhenMeasure', condition: 'Fallback rendered' },
-                    procedure: 'Simulate goals tree 500',
+                    id: 'R29hbDpnb2FsLWRlZ3JhZGVkLTE=',
+                    goalId: 'goal-degraded-1',
+                    criterionRevision: 'rev-deg-1',
+                    title: 'Relay Degraded Goal',
+                    measure: { __typename: 'GoalDoneWhenMeasure', condition: 'Rendered in 1 round-trip' },
+                    procedure: 'Simulate GoalTaskLinksUnavailable',
                     dueDate: null,
                     priority: 1,
                     phase: { kind: 'EXECUTING', resumePhase: null },
@@ -350,7 +348,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
                     criterionReview: { state: 'UNCHECKED', reason: null, detail: null },
                     verification: {
                       __typename: 'GoalVerificationRecord',
-                      goalId: 'goal-fallback-1',
+                      goalId: 'goal-degraded-1',
                       completion: { __typename: 'GoalCompletionIdle', idle: true },
                     },
                   },
@@ -368,13 +366,13 @@ describe('Relay schema, artifacts, and transport contract', () => {
 
     const view = render(h(GoalsTab, { subroute: 'goals', onNavigate: vi.fn(), onInspect: vi.fn() }))
     await waitFor(() => {
-      expect(view.container.textContent).toContain('Relay Fallback Goal')
+      expect(view.container.textContent).toContain('Relay Degraded Goal')
+      expect(view.container.textContent).toContain('연결된 태스크 목록을 모두 확인하지 못했습니다.')
     })
-    const gqlCall = fetched.find((call) => call.url.startsWith('/graphql?query='))
-    expect(gqlCall).toBeDefined()
-    expect(gqlCall?.method).toBe('GET')
+    const gqlCalls = fetched.filter((call) => call.url.startsWith('/graphql?query='))
+    expect(gqlCalls).toHaveLength(1)
+    expect(gqlCalls[0]?.method).toBe('GET')
     const allowedPrefixes = [
-      '/api/v1/dashboard/goals',
       '/api/v1/dashboard/goal-verification-runs',
       '/api/v1/goals/confirmation',
       '/api/v1/published-artifacts',

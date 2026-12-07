@@ -1019,8 +1019,25 @@ describe('PulseWorkspace DOM Integration', () => {
         return json({ pending: [{ approval_id: 'ap-1', keeper: 'code-reviewer-sister', tool_call_id: 'tc-1', tool: 'git_push', question: 'Allow push?', asked_at: Date.now() / 1000 - 15 }] })
       }
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
-      if (url.includes('/api/v1/dashboard/goals')) {
-        return json({ approval_queue_state: { state: 'ready' }, tree: [{ id: 'g-1', title: 'Ship Proposal A+', phase: 'Verifying', task_count: 5, task_done_count: 4, task_summary: { awaiting_verification: 1 } }], summary: { pending_approvals: 0 } })
+      if (url.startsWith('/graphql')) {
+        return json({
+          data: {
+            goals: {
+              __typename: 'GoalsSnapshot',
+              pendingApprovalsTotal: 0,
+              goals: [{
+                id: 'R29hbDpnLTE=',
+                goalId: 'g-1',
+                title: 'Ship Proposal A+',
+                phase: { kind: 'VERIFYING' },
+                updatedAt: '2026-12-07T00:00:00Z',
+                linkedTaskSummary: { total: 5, done: 4, awaitingVerification: 1 },
+                pendingApprovalCount: 0,
+                linkedKeeperNames: [],
+              }],
+            },
+          },
+        })
       }
       if (url.includes('/api/v1/dashboard/board')) {
         return json({ posts: [{ id: 'b1', title: 'Review handoff', body: 'Over to @e-masc-the-leader', author: 'code-reviewer-sister', comment_count: 2 }] })
@@ -1114,12 +1131,6 @@ describe('PulseWorkspace DOM Integration', () => {
           posts: [{ id: 'b1', title: `Handoff ${revision}`, body: 'Over to @code-reviewer-uncle', author: 'code-reviewer-sister', comment_count: 2 }],
         })
       }
-      if (path.includes('/api/v1/dashboard/goals')) {
-        return unavailable === 'all' ? fail() : json({
-          approval_queue_state: { state: 'ready' },
-          tree: [{ id: 'g1', title: `Goal ${revision}`, phase: 'Executing' }],
-        })
-      }
       if (path.includes('/api/v1/keepers/tool-approvals')) return json({ pending: [] })
       if (path.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (path.includes('/api/v1/runtime/resolved')) {
@@ -1144,7 +1155,29 @@ describe('PulseWorkspace DOM Integration', () => {
       }
       // The refresh button also asks the shell to read its three queues again.
       if (path.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
-      if (path.startsWith('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+      if (path.startsWith('/graphql')) {
+        if (path.includes('PulseGoalsQuery')) {
+          return unavailable === 'all' ? fail() : json({
+            data: {
+              goals: {
+                __typename: 'GoalsSnapshot',
+                pendingApprovalsTotal: 0,
+                goals: [{
+                  id: 'R29hbDpnMQ==',
+                  goalId: 'g1',
+                  title: `Goal ${revision}`,
+                  phase: { kind: 'EXECUTING' },
+                  updatedAt: '2026-12-07T00:00:00Z',
+                  linkedTaskSummary: { total: 0, done: 0, awaitingVerification: 0 },
+                  pendingApprovalCount: 0,
+                  linkedKeeperNames: [],
+                }],
+              },
+            },
+          })
+        }
+        return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+      }
       if (path.includes('/api/v1/verification/requests')) return json({ requests: [] })
       return json({})
     }))
@@ -1403,7 +1436,14 @@ describe('PulseWorkspace DOM Integration', () => {
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: own.asks ?? [] })
       if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
-      if (url.includes('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+      if (url.includes('/graphql')) {
+        return json({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] },
+          },
+        })
+      }
       if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
     })
@@ -1690,7 +1730,7 @@ describe('PulseWorkspace DOM Integration', () => {
     fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
     await waitFor(() => expect(hitlSourceStatus.value.gate).toEqual({ kind: 'ok' }))
     expect(asked('/api/v1/dashboard/gate')).toBe(1)
-    expect(asked('/graphql')).toBe(1)
+    expect(asked('ShellPlanningAwaitingGoalsQuery')).toBe(1)
     expect(asked('/api/v1/verification/requests')).toBe(1)
     await waitFor(() => expect(alerts()).not.toContain('Channel Gate 조회 실패'))
   })

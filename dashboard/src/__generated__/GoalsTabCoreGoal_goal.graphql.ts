@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<99ed73a132993162a3d51ff81e903ea0>>
+ * @generated SignedSource<<3d20c9a49117492e9677922043b09ae0>>
  * @lightSyntaxTransform
  */
 
@@ -14,7 +14,7 @@ export type GoalMeasureDirection = "AT_LEAST" | "AT_MOST" | "%future added value
 export type GoalPhaseKind = "AWAITING_CONFIRMATION" | "BLOCKED" | "COMPLETED" | "DROPPED" | "EXECUTING" | "PAUSED" | "VERIFYING" | "%future added value";
 export type GoalResumablePhase = "AWAITING_CONFIRMATION" | "EXECUTING" | "VERIFYING" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
-export type GoalsTabFallbackGoal_goal$data = {
+export type GoalsTabCoreGoal_goal$data = {
   readonly createdAt: string;
   readonly criterionReview: {
     readonly detail: string | null | undefined;
@@ -332,18 +332,18 @@ export type GoalsTabFallbackGoal_goal$data = {
     // value in case none of the concrete values match.
     readonly __typename: "%other";
   };
-  readonly " $fragmentType": "GoalsTabFallbackGoal_goal";
+  readonly " $fragmentType": "GoalsTabCoreGoal_goal";
 };
-export type GoalsTabFallbackGoal_goal$key = {
-  readonly " $data"?: GoalsTabFallbackGoal_goal$data;
-  readonly " $fragmentSpreads": FragmentRefs<"GoalsTabFallbackGoal_goal">;
+export type GoalsTabCoreGoal_goal$key = {
+  readonly " $data"?: GoalsTabCoreGoal_goal$data;
+  readonly " $fragmentSpreads": FragmentRefs<"GoalsTabCoreGoal_goal">;
 };
 
 const node: ReaderInlineDataFragment = {
   "kind": "InlineDataFragment",
-  "name": "GoalsTabFallbackGoal_goal"
+  "name": "GoalsTabCoreGoal_goal"
 };
 
-(node as any).hash = "3c0647b6bc3f91d15b09a80e83a0e725";
+(node as any).hash = "e8503e2b6891b1083ff1330ba133e9d6";
 
 export default node;

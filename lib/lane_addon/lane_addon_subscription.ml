@@ -1,6 +1,18 @@
 module Store = Lane_addon_store
 module Types = Lane_addon_types
-type subscription = {keeper_name:string;run_id:string;installation_id:string;output_id:string}
+type subscription = {
+  keeper_name : string;
+  run_id : string;
+  installation_id : string;
+  output_id : string;
+  wake : bool;
+}
+type wake_candidate = {
+  subscription : subscription;
+  instance_id : string;
+  after_sequence : int;
+  latest_sequence : int;
+}
 let compare_subscription (a : subscription) (b : subscription) =
   let c = String.compare a.keeper_name b.keeper_name in
   if c <> 0 then c
@@ -10,6 +22,8 @@ let compare_subscription (a : subscription) (b : subscription) =
     else
       let c = String.compare a.installation_id b.installation_id in
       if c <> 0 then c else String.compare a.output_id b.output_id
+let same_subscription_row (a : subscription) (b : subscription) =
+  compare_subscription a b = 0 && Bool.equal a.wake b.wake
 type operation = Inspect | Save | Read | Acknowledge
 (* What a reader sends: nothing, or the receipt of the observation it acknowledges. *)
 type reader_request = Reading | Acknowledging of Yojson.Safe.t
@@ -34,13 +48,38 @@ let rec array parse = function
   | `List [] -> Ok []
   | `List (value::rest) -> let* value = parse value in let* rest = array parse (`List rest) in Ok (value::rest)
   | _ -> Error "expected array"
-let json s = `Assoc ["keeper_name",`String s.keeper_name;"run_id",`String s.run_id;
+let save_observer : (config:Workspace.config -> unit) option Atomic.t = Atomic.make None
+let install_save_observer fn = Atomic.set save_observer (Some fn)
+let notify_save_observer ~config =
+  match Atomic.get save_observer with
+  | None -> ()
+  | Some fn ->
+    (try fn ~config with
+     | Eio.Cancel.Cancelled _ as exn ->
+       let bt = Printexc.get_raw_backtrace () in
+       Printexc.raise_with_backtrace exn bt
+     | exn ->
+       Log.Misc.warn "Lane subscription save observer failed: %s" (Printexc.to_string exn))
+let identity_json s = `Assoc ["keeper_name",`String s.keeper_name;"run_id",`String s.run_id;
   "installation_id",`String s.installation_id;"output_id",`String s.output_id]
-let decode value =
+let json s = `Assoc ["keeper_name",`String s.keeper_name;"run_id",`String s.run_id;
+  "installation_id",`String s.installation_id;"output_id",`String s.output_id;
+  "wake",`Bool s.wake]
+let decode_identity value =
   let* () = exact ["keeper_name";"run_id";"installation_id";"output_id"] value in
   let* keeper_name = get "keeper_name" text value in let* run_id = get "run_id" text value in
   let* installation_id = get "installation_id" text value in let* output_id = get "output_id" text value in
-  Ok {keeper_name;run_id;installation_id;output_id}
+  Ok {keeper_name;run_id;installation_id;output_id;wake=false}
+let decode value =
+  let* () = exact ["keeper_name";"run_id";"installation_id";"output_id";"wake"] value in
+  let* keeper_name = get "keeper_name" text value in let* run_id = get "run_id" text value in
+  let* installation_id = get "installation_id" text value in let* output_id = get "output_id" text value in
+  let* fields = object_ value in
+  let* wake = match List.assoc_opt "wake" fields with
+    | None -> Ok false
+    | Some (`Bool b) -> Ok b
+    | Some _ -> Error "expected boolean wake" in
+  Ok {keeper_name;run_id;installation_id;output_id;wake}
 let root config = Store.directory ~masc_dir:(Workspace.masc_dir config)
 let config_path config =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in
@@ -64,12 +103,13 @@ let load config =
       let parse = function
         | Otoml.TomlTable fields | Otoml.TomlInlineTable fields ->
             let rec pairs = function [] -> Ok []
+              | ("wake",Otoml.TomlBoolean value)::rest -> let* rest=pairs rest in Ok (("wake",`Bool value)::rest)
               | (key,Otoml.TomlString value)::rest -> let* rest=pairs rest in Ok ((key,`String value)::rest)
               | (_,(Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
                    | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
                    | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTable _
                    | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _))::_ ->
-                  Error "subscription fields must be strings" in
+                  Error "subscription fields must be strings (or boolean wake)" in
             let* fields = pairs fields in decode (`Assoc fields)
         | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
         | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
@@ -81,7 +121,7 @@ let load config =
 let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Fs_compat.save_file_atomic_strict path bytes
-let key s = Store.digest (Yojson.Safe.to_string (json s))
+let key s = Store.digest (Yojson.Safe.to_string (identity_json s))
 let cursor_path config s = Filename.concat (Filename.concat (root config) "subscriptions") (key s ^ ".json")
 type cursor_io = {
   replace_cursor_file : string -> string -> (unit, Fs_compat.atomic_replace_failure) result;
@@ -95,8 +135,8 @@ type cursor_verification = Visible | Durable
 let cursor_payload s bytes =
   let value=Yojson.Safe.from_string bytes in
   let* () = exact ["subscription";"instance_id";"sequence";"output_sha256"] value in
-  let* owner = get "subscription" decode value in
-  let* () = if owner=s then Ok () else Error "cursor belongs to another subscription" in
+  let* owner = get "subscription" decode_identity value in
+  let* () = if compare_subscription owner s = 0 then Ok () else Error "cursor belongs to another subscription" in
   let* instance_id = get "instance_id" text value in let* sequence = get "sequence" integer value in
   let* () = if sequence>0 then Ok () else Error "cursor requires an acknowledged positive sequence" in
   let* digest = get "output_sha256" text value in
@@ -236,6 +276,61 @@ let observe_with ~io ~config ~keeper_name =
   Ok (`List (List.filter (fun json -> match json with
     | `Assoc fields -> List.mem_assoc "unavailable" fields || List.assoc_opt "new_observations" fields=Some (`Bool true)
     | _ -> false) notices)))))
+let unread_wake_candidates_with ~io ~config =
+  Eio_guard.run_in_systhread ~label:"lane-subscription-wake-candidates" (fun () ->
+  protect (fun () -> Mutex.protect mutex (fun () ->
+  let* subscriptions,_ = load config in
+  let wake_subs = List.filter (fun s -> s.wake) subscriptions in
+  match wake_subs with
+  | [] -> Ok []
+  | _ ->
+    let* bindings = Store.bindings (Store.of_config config) in
+    Ok (List.filter_map (fun s ->
+      let keeper_caller = Keeper_access.caller_of_keeper_turn s.keeper_name in
+      match keeper_caller with
+      | Keeper_access.Unresolved_turn -> None
+      | Keeper_access.Caller (_ : Auth_gate.authenticated)
+      | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
+      | Keeper_access.Operator_keeper_turn ->
+        if not (sub_readable ~caller:keeper_caller s.keeper_name) then None
+        else (
+          match
+            producer ~keeper_caller ~access:(Lane_addon_sources.Keeper s.keeper_name) bindings s,
+            protect (fun () -> cursor ~io ~verification:Visible config s)
+          with
+          | Ok (instance_id, latest_sequence, _, _), Ok prior ->
+            let after_sequence = match prior with
+              | Some prior when prior.instance_id = instance_id -> prior.sequence
+              | Some _ | None -> 0 in
+            if latest_sequence > after_sequence then
+              Some { subscription = s; instance_id; after_sequence; latest_sequence }
+            else None
+          | Ok _, Error detail | Error _, Error detail ->
+            Log.Misc.warn
+              "Lane subscription wake cursor unreadable keeper=%s installation=%s output=%s: %s"
+              s.keeper_name s.installation_id s.output_id detail;
+            None
+          | Error _, Ok _ -> None)) wake_subs))))
+let unread_wake_candidates ~config = unread_wake_candidates_with ~io:real_cursor_io ~config
+let active_wake_subscription_keys ~config =
+  Eio_guard.run_in_systhread ~label:"lane-subscription-active-wake-keys" (fun () ->
+  protect (fun () -> Mutex.protect mutex (fun () ->
+  let* subscriptions, _ = load config in
+  Ok
+    (List.filter_map
+       (fun s ->
+          if not s.wake then None
+          else (
+            let keeper_caller = Keeper_access.caller_of_keeper_turn s.keeper_name in
+            match keeper_caller with
+            | Keeper_access.Unresolved_turn -> None
+            | Keeper_access.Caller (_ : Auth_gate.authenticated)
+            | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
+            | Keeper_access.Operator_keeper_turn ->
+              if sub_readable ~caller:keeper_caller s.keeper_name
+              then Some (key s)
+              else None))
+       subscriptions))))
 let render = function
   | Error _ -> Some "Lane subscriptions unavailable; inspect their configuration."
   | Ok (`List []) -> None
@@ -284,6 +379,7 @@ let configuration_snapshot ~io ?keeper_caller ~access ~caller config subscriptio
     "subscriptions",`List (List.map json subscriptions);"reader_states",`List reader_states]
 
 let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_caller ~config ~caller ~operation args =
+  let result =
   Eio_guard.run_in_systhread ~label:"lane-subscription-dispatch" (fun () ->
   protect (fun () -> Mutex.protect mutex (fun () ->
   let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
@@ -374,7 +470,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
     let* output=Store.read_observation ~instance_id:instance ~seq:sequence ~max_bytes store in
     let selected=List.filter (fun (row:Types.row) ->
       match lanes with None->true|Some lanes->List.mem row.lane_id lanes) output.rows in
-    let receipt=`Assoc ["subscription",json s;"instance_id",`String instance;"sequence",`Int sequence;
+    let receipt=`Assoc ["subscription",identity_json s;"instance_id",`String instance;"sequence",`Int sequence;
       "output_sha256",`String (Store.digest (Yojson.Safe.to_string (Types.output_to_json output)))] in
     let acknowledged ()=Ok (`Assoc ["acknowledged",`Bool true;"receipt",receipt]) in
     match request with
@@ -451,7 +547,8 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
             let rec check_added = function
               | [] -> Ok ()
               | s :: rest ->
-                if mem_sub s subscriptions && sub_readable ~caller:effective_caller s.keeper_name
+                if List.exists (same_subscription_row s) subscriptions
+                   && sub_readable ~caller:effective_caller s.keeper_name
                 then check_added rest
                 else
                   let* () =
@@ -509,7 +606,8 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
       let bytes=if rows=[] then "subscriptions = []\n" else String.concat "\n" (List.map (fun s ->
         String.concat "\n" ["[[subscriptions]]";"keeper_name = " ^ string s.keeper_name;
           "run_id = " ^ string s.run_id;"installation_id = " ^ string s.installation_id;
-          "output_id = " ^ string s.output_id;""]) rows) in
+          "output_id = " ^ string s.output_id;
+          "wake = " ^ (if s.wake then "true" else "false");""]) rows) in
       let* ()=write (config_path config) bytes in
       Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config rows (Some (Store.digest bytes)))
   | Read ->
@@ -519,6 +617,11 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
       reader ~scope:Keeper_access_scope.Private_mutate
         ~allowed:["run_id";"installation_id";"output_id";"receipt"]
         ~request:(fun () -> field "receipt" args |> Result.map (fun receipt -> Acknowledging receipt)))))
+  in
+  (match operation, result with
+   | Save, Ok _ -> notify_save_observer ~config
+   | Save, Error _ | (Inspect | Read | Acknowledge), _ -> ());
+  result
 let dispatch ?access ?keeper_caller ~config ~caller ~operation args =
   dispatch_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller ~operation args
 let observe = observe_with ~io:real_cursor_io

@@ -367,7 +367,12 @@ let refresh ~base_path kind =
     match kind with
     | Addon.Observation_commit -> refresh_live ~announce:true cache ~config
     | Addon.Configuration_changed | Addon.Retained_changed ->
-        refresh_full ~announce:true cache ~config)
+        refresh_full ~announce:true cache ~config);
+  match kind with
+  | Addon.Observation_commit
+  | Addon.Configuration_changed
+  | Addon.Retained_changed ->
+      ignore (Server_lane_subscription_wake.enqueue_due_wakes ~config : int)
 
 let snapshot ~config =
   with_workspace_cache config.Workspace.base_path (fun cache ->
@@ -377,7 +382,9 @@ let snapshot ~config =
     Option.get cache.previous)
 
 let install () =
-  Addon.install_inventory_change_observer (fun ~base_path kind -> refresh ~base_path kind)
+  Addon.install_inventory_change_observer (fun ~base_path kind -> refresh ~base_path kind);
+  Lane_addon_subscription.install_save_observer (fun ~config ->
+    ignore (Server_lane_subscription_wake.enqueue_due_wakes ~config : int))
 
 module For_testing = struct
   let runtime_snapshot ~config ~declarations ~inventory ~browser_observations =

@@ -558,7 +558,7 @@ type RuntimeConsoleSinkMetrics {
 }
 
 type RuntimeDefaultEntry {
-  id: String!
+  runtimeId: String!
   provider: String!
   model: String!
   maxContext: Int!

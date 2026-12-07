@@ -243,7 +243,7 @@ let test_codex_default_posture () =
 
 let claude_argv ~cwd native =
   match
-    Runtime_claude_code.command ~system_prompt_file:None
+    Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
       { (Runtime_claude_code.default_config ~cwd) with native }
       ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Runtime_claude_code.Start
       ~session_id:"11111111-1111-4111-8111-111111111111"

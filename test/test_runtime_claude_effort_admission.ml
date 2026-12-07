@@ -2,7 +2,7 @@ open Alcotest
 module Effort = Llm_provider.Reasoning_effort
 
 let command reasoning_effort =
-  Runtime_claude_code.command ~system_prompt_file:None
+  Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
     (Runtime_claude_code.default_config ~cwd:"/tmp") ~dynamic_tools:[]
     ~reasoning_effort ~session_mode:Runtime_claude_code.Start
     ~session_id:"11111111-1111-4111-8111-111111111111"

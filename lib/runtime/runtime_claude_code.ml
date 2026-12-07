@@ -157,6 +157,11 @@ type session_mode =
   | Start
   | Resume of { session_id : string }
 
+type prompt_notations =
+  | Mentions_and_commands
+  | Commands_only
+  | Plain_text
+
 type rate_limit_status =
   | Allowed
   | Allowed_warning
@@ -664,6 +669,49 @@ let login_environment ~account_home =
   selected_account (Runtime_official_account.Current (Some account_home))
   |> Result.map Runtime_official_account.environment
   |> Result.map_error (fun detail -> Invalid_config detail)
+;;
+
+(* The client reads two notations of a prompt by itself before it makes the
+   request, whatever [--tools] grants. An [@path] attaches the file, or the
+   listing of a directory, as the user of the server process can read it.
+   A leading [/name] runs a command or a skill of the client. Measured on
+   2026-12-07 with Claude Code 2.1.337, in the argv [command] builds for
+   [Native_none], against a local stand-in endpoint: an absolute path, a [../]
+   path and a directory outside the working directory all reached the
+   request, and 44 commands were open.
+
+   A mention is a read that no MASC tool makes, so a [Native_none] turn
+   ("reads go through MASC tools only") starts the client with mentions off,
+   and the model gets the path and a note instead. An account a native read
+   is refused to (a person's, or an operator's while runtime roots of persons
+   remain) gets the commands off too. Measured the same day: with
+   [CLAUDE_CODE_DISABLE_FILE_MENTIONS=1] none of the three paths reached the
+   request, and with [--disable-slash-commands] the init frame listed no
+   command and [/context] made no request. A client older than 2.1.299 does
+   not read the mention switch and still attaches
+   (https://code.claude.com/docs/en/common-workflows, "Reference files and
+   directories"). *)
+let prompt_notations account (native : Runtime_native_tools.posture) =
+  match
+    ( Runtime_account_access.authorize_native_for_account account Runtime_native_tools.Native_read
+    , native )
+  with
+  | ( Error (_ : Runtime_account_access.native_refusal)
+    , (Runtime_native_tools.Native_none | Native_read | Native_full) ) -> Plain_text
+  | Ok (), Runtime_native_tools.Native_none -> Commands_only
+  | Ok (), (Runtime_native_tools.Native_read | Native_full) -> Mentions_and_commands
+;;
+
+let file_mentions_switch = "CLAUDE_CODE_DISABLE_FILE_MENTIONS"
+
+let prompt_notation_environment = function
+  | Mentions_and_commands -> []
+  | Commands_only | Plain_text -> [ file_mentions_switch, "1" ]
+;;
+
+let prompt_notation_args = function
+  | Mentions_and_commands | Commands_only -> []
+  | Plain_text -> [ "--disable-slash-commands" ]
 ;;
 
 (* What signs the CLI in depends on where its account came from.
@@ -3170,7 +3218,7 @@ let reasoning_args = function
     Ok [ "--effort"; Llm_provider.Reasoning_effort.to_string effort ]
 ;;
 
-let command ~system_prompt_file config ~dynamic_tools ~reasoning_effort ~session_mode ~session_id =
+let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoning_effort ~session_mode ~session_id =
   let* reasoning_args = reasoning_args reasoning_effort in
   let* system_prompt_args = match config.system_prompt, system_prompt_file with
     | None, None -> Ok []
@@ -3221,6 +3269,7 @@ let command ~system_prompt_file config ~dynamic_tools ~reasoning_effort ~session
        | None -> []
        | Some value -> [ "--mcp-config"; value; "--strict-mcp-config" ])
     @ [ Runtime_native_tools.claude_setting_sources_arg ]
+    @ prompt_notation_args prompt_notations
     @ reasoning_args
     @ (match config.output_schema with
        | None -> []
@@ -3401,9 +3450,15 @@ let run_spawned ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
   let turn_admitted = ref false in
   try
     with_system_prompt_file config.system_prompt (fun system_prompt_file ->
-    let* argv = command ~system_prompt_file config ~dynamic_tools ~reasoning_effort ~session_mode ~session_id in
+    let prompt_notations = prompt_notations account config.native in
+    let* argv =
+      command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoning_effort
+        ~session_mode ~session_id
+    in
     let environment =
-      Runtime_child_environment.set config.git_author_environment (client_environment account)
+      Runtime_child_environment.set
+        (config.git_author_environment @ prompt_notation_environment prompt_notations)
+        (client_environment account)
     in
     Eio.Switch.run (fun sw ->
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in

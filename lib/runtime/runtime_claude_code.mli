@@ -121,6 +121,24 @@ type session_mode =
   | Start
   | Resume of { session_id : string }
 
+(** What the client does by itself with two notations of a prompt before the
+    request: an [@path] attaches the file or the listing of the directory it
+    names, as the user of the server process can read it, and a leading
+    [/name] runs a command or a skill of the client. {!run_turn} decides it
+    from the account and [config.native]. *)
+type prompt_notations =
+  | Mentions_and_commands
+      (** Both: a [Native_read] or [Native_full] turn on an account that may
+          read natively. *)
+  | Commands_only
+      (** [@path] stays text ([CLAUDE_CODE_DISABLE_FILE_MENTIONS=1]): a
+          [Native_none] turn, whose reads go through MASC tools only. *)
+  | Plain_text
+      (** Both stay text ([--disable-slash-commands] as well): an account
+          {!Runtime_account_access.authorize_native_for_account} refuses
+          [Native_read], a person's or an operator's while runtime roots of
+          persons remain. *)
+
 (** A rate-limit window a [rate_limit_event] spoke for: the event's
     [rateLimitType], or [Unnamed_window] when the event named none. Every
     event without a name speaks for the same unnamed window. *)
@@ -636,6 +654,7 @@ val cli_admitted_reasoning_effort :
 
 val command :
   system_prompt_file:string option ->
+  prompt_notations:prompt_notations ->
   config ->
   dynamic_tools:dynamic_tool list ->
   reasoning_effort:Llm_provider.Reasoning_effort.t option ->
@@ -646,7 +665,9 @@ val command :
     requires a file; an unset prompt requires None. Prompt bytes never occupy argv.
     Exposed because the flag set is a
     contract with the installed client — tests pin how [config.native]
-    selects [--tools] and what [--allowedTools] pre-approves. *)
+    selects [--tools] and what [--allowedTools] pre-approves.
+    [Plain_text] adds [--disable-slash-commands]; the mention switch of
+    [prompt_notations] is an environment variable, set at the spawn. *)
 
 val run_turn :
   ?dynamic_tools:dynamic_tool list ->
@@ -682,7 +703,14 @@ val run_turn :
 
     Supported API-key, token and routing environment variables are preserved.
     Preflight uses the same settings isolation as the turn; credential validity
-    and selected-model access are established by the actual turn. *)
+    and selected-model access are established by the actual turn.
+
+    The client reads the notations of [prompt] itself, whatever
+    [config.native] grants ({!prompt_notations}). A [Native_none] turn starts
+    the client with [@path] mentions off, so the model gets the path, not the
+    file or the listing. On an account where
+    {!Runtime_account_access.authorize_native_for_account} refuses
+    [Native_read], the commands of the client are off too. *)
 
 (** Whether a status a child of [account] reported says the provider refused
     the API key of the account (RFC

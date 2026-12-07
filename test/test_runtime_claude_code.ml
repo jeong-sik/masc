@@ -295,6 +295,55 @@ let test_selected_account_home_reaches_claude_child () =
       | Error error -> fail (Runtime_claude_code.error_to_string error)))
 ;;
 
+(* What the client reads of a prompt by itself follows the turn
+   ([Runtime_claude_code.prompt_notations]). A [Native_none] turn has
+   [@path] mentions off; an account a native read is refused to, here an
+   operator's while a runtime root of a person remains, has the commands of
+   the client off too; a [Native_read] turn keeps both. The checks skip
+   [auth status], which takes no prompt. *)
+let test_prompt_notations_follow_the_turn () =
+  let base_path = Filename.temp_dir "masc-claude-notations-" "" in
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  let accounts = Filename.concat masc_dir Runtime_account_home_layout.accounts_dir in
+  let mentions_off = "[ \"${CLAUDE_CODE_DISABLE_FILE_MENTIONS-}\" = 1 ] || exit 73\n" in
+  let mentions_on = "[ -z \"${CLAUDE_CODE_DISABLE_FILE_MENTIONS+x}\" ] || exit 74\n" in
+  let commands_off =
+    "case \" $* \" in *\" --disable-slash-commands \"*) ;; *) exit 75 ;; esac\n"
+  in
+  let commands_on = "case \" $* \" in *\" --disable-slash-commands \"*) exit 76 ;; esac\n" in
+  let turn_with ~native checks =
+    with_fixture [ Emit assistant; Emit result ] (fun fixture ->
+      let wrapper = Filename.temp_file "masc-claude-notations-" ".sh" in
+      Fun.protect ~finally:(fun () -> Sys.remove wrapper) (fun () ->
+        let output = open_out_bin wrapper in
+        output_string output "#!/bin/sh\nset -eu\n";
+        output_string
+          output
+          ("case \" $* \" in *\" auth \"*) exec " ^ shell_quote fixture ^ " \"$@\" ;; esac\n");
+        List.iter (output_string output) checks;
+        output_string output ("exec " ^ shell_quote fixture ^ " \"$@\"\n");
+        close_out output;
+        Unix.chmod wrapper 0o700;
+        Runtime_account_access.For_testing.with_published
+          (Runtime_account_access.Host_tool { base_path })
+          (fun () ->
+             match run_fixture ~native wrapper with
+             | Ok _ -> ()
+             | Error error -> fail (Runtime_claude_code.error_to_string error))))
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter
+        (fun dir -> if Sys.file_exists dir then Unix.rmdir dir)
+        [ accounts; masc_dir; base_path ])
+    (fun () ->
+       turn_with ~native:Runtime_native_tools.Native_read [ mentions_on; commands_on ];
+       turn_with ~native:Runtime_native_tools.Native_none [ mentions_off; commands_on ];
+       Unix.mkdir masc_dir 0o700;
+       Unix.mkdir accounts 0o700;
+       turn_with ~native:Runtime_native_tools.Native_none [ mentions_off; commands_off ])
+;;
+
 let test_relative_inherited_home_keeps_auth_environment () =
   Masc_test_deps.with_process_env "CLAUDE_CONFIG_DIR" (Some "relative-claude-account") (fun () ->
     Masc_test_deps.with_process_env "ANTHROPIC_API_KEY" (Some "fixture-inherited-key") (fun () ->
@@ -4976,7 +5025,7 @@ let native_argv ~native ~dynamic_tools =
     { (Runtime_claude_code.default_config ~cwd:"/tmp") with native }
   in
   match
-    Runtime_claude_code.command ~system_prompt_file:None
+    Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
       config
       ~dynamic_tools
       ~reasoning_effort:None
@@ -5008,7 +5057,7 @@ let stub_dynamic_tool =
    [--setting-sources=] token. *)
 let test_command_loads_no_settings_layer () =
   match
-    Runtime_claude_code.command ~system_prompt_file:None
+    Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
       (Runtime_claude_code.default_config ~cwd:"/tmp")
       ~dynamic_tools:[]
       ~reasoning_effort:None
@@ -5027,7 +5076,7 @@ let test_command_loads_no_settings_layer () =
 let test_system_prompt_snapshot_is_pinned_on () =
   let argv session_mode =
     match
-      Runtime_claude_code.command ~system_prompt_file:None
+      Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
         (Runtime_claude_code.default_config ~cwd:"/tmp")
         ~dynamic_tools:[]
         ~reasoning_effort:None
@@ -5068,7 +5117,7 @@ let test_declared_window_sets_autocompact_on_every_launch () =
       { (Runtime_claude_code.default_config ~cwd:"/tmp") with autocompact_window }
     in
     match
-      Runtime_claude_code.command ~system_prompt_file:None config
+      Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands config
         ~dynamic_tools:[] ~reasoning_effort:None ~session_mode
         ~session_id:"11111111-1111-4111-8111-111111111111"
     with
@@ -5158,7 +5207,7 @@ let test_system_prompt_flag_is_omitted_when_unset () =
   let argv system_prompt =
     let config = {(Runtime_claude_code.default_config ~cwd:"/tmp") with system_prompt} in
     match Runtime_claude_code.command
-      ~system_prompt_file:(Option.map (fun _ -> "/tmp/private-system.txt") system_prompt)
+      ~system_prompt_file:(Option.map (fun _ -> "/tmp/private-system.txt") system_prompt) ~prompt_notations:Runtime_claude_code.Mentions_and_commands
       config ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Runtime_claude_code.Start
       ~session_id:"11111111-1111-4111-8111-111111111111" with
     | Ok argv -> argv
@@ -5174,13 +5223,13 @@ let test_system_prompt_flag_is_omitted_when_unset () =
 let test_system_file_keeps_large_context_off_argv () =
   let prompt = String.make (256 * 1024) 'x' in
   let config = {(Runtime_claude_code.default_config ~cwd:"/tmp") with system_prompt=Some prompt} in
-  (match Runtime_claude_code.command ~system_prompt_file:None config
+  (match Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands config
       ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Start
       ~session_id:"11111111-1111-4111-8111-111111111111" with
    | Error (Invalid_config _) -> ()
    | Error error -> fail (Runtime_claude_code.error_to_string error)
    | Ok _ -> fail "configured context silently fell back to inline argv");
-  match Runtime_claude_code.command ~system_prompt_file:(Some "/tmp/private-system.txt")
+  match Runtime_claude_code.command ~system_prompt_file:(Some "/tmp/private-system.txt") ~prompt_notations:Runtime_claude_code.Mentions_and_commands
       config ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Start
       ~session_id:"11111111-1111-4111-8111-111111111111" with
   | Error error -> fail (Runtime_claude_code.error_to_string error)
@@ -5326,6 +5375,8 @@ let () =
             test_subscription_turn_and_env_scrub
         ; test_case "selected account home reaches CLI" `Quick
             test_selected_account_home_reaches_claude_child
+        ; test_case "prompt notations follow the turn" `Quick
+            test_prompt_notations_follow_the_turn
         ; test_case "relative inherited home keeps authentication environment" `Quick
             test_relative_inherited_home_keeps_auth_environment
         ; test_case "Keeper names the git author of the turn" `Quick

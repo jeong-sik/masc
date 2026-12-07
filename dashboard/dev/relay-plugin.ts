@@ -3,11 +3,19 @@ import ts from 'typescript'
 import type { Plugin } from 'vite'
 
 const RELAY_PACKAGES = new Set(['react-relay', 'relay-runtime'])
-const DEFINITION_RE = /\b(?:query|mutation|subscription|fragment)\s+([A-Za-z_][A-Za-z0-9_]*)\b/
+const DEFINITION_RE = /^\s*(?:query|mutation|subscription|fragment)\s+([A-Za-z_][A-Za-z0-9_]*)\b/
+
+function normalizePosix(filePath: string): string {
+  return filePath.split(sep).join('/').replace(/\\/g, '/')
+}
 
 function toRelativeImport(fromFile: string, toFile: string): string {
-  const rel = relative(dirname(fromFile), toFile).split(sep).join('/')
+  const rel = normalizePosix(relative(dirname(fromFile), toFile))
   return rel.startsWith('.') ? rel : `./${rel}`
+}
+
+function stripLeadingGraphqlComments(text: string): string {
+  return text.replace(/^(?:\s|#[^\r\n]*)*/, '')
 }
 
 /**
@@ -22,7 +30,9 @@ export function transformRelayGraphql(
   id: string,
   artifactDir: string,
 ): { code: string; map: null } | undefined {
-  if (!code.includes('graphql`')) return undefined
+  // Broad fast path: supports aliased imports (`import { graphql as gql }`)
+  // and whitespace/comments between tag identifier and backtick.
+  if (!code.includes('graphql')) return undefined
 
   const source = ts.createSourceFile(
     id,
@@ -33,57 +43,67 @@ export function transformRelayGraphql(
   )
 
   const graphqlTags = new Set<string>()
-  const localBindings = new Set<string>()
+  const allIdentifiers = new Set<string>()
 
   function collectImports(node: ts.Node) {
+    if (ts.isIdentifier(node)) {
+      allIdentifiers.add(node.text)
+    }
     if (
       ts.isImportDeclaration(node)
+      && !node.importClause?.isTypeOnly
       && ts.isStringLiteral(node.moduleSpecifier)
       && RELAY_PACKAGES.has(node.moduleSpecifier.text)
     ) {
       const named = node.importClause?.namedBindings
       if (named && ts.isNamedImports(named)) {
         for (const spec of named.elements) {
-          if ((spec.propertyName?.text ?? spec.name.text) === 'graphql') {
+          if (!spec.isTypeOnly && (spec.propertyName?.text ?? spec.name.text) === 'graphql') {
             graphqlTags.add(spec.name.text)
           }
         }
       }
     }
-    if (
-      (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)
-        || ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node))
-      && node.name
-      && ts.isIdentifier(node.name)
-    ) {
-      localBindings.add(node.name.text)
-    }
     ts.forEachChild(node, collectImports)
   }
   collectImports(source)
 
-  const activeTags = new Set([...graphqlTags].filter((name) => !localBindings.has(name)))
-  if (activeTags.size === 0) return undefined
+  if (graphqlTags.size === 0) return undefined
 
   const edits: { start: number; end: number; text: string }[] = []
   const imports: string[] = []
   let counter = 0
 
-  function visit(node: ts.Node) {
+  function addBindingNames(name: ts.BindingName, target: Set<string>) {
+    if (ts.isIdentifier(name)) {
+      target.add(name.text)
+      return
+    }
+    for (const el of name.elements) {
+      if (ts.isBindingElement(el)) addBindingNames(el.name, target)
+    }
+  }
+
+  function visit(node: ts.Node, shadowed: ReadonlySet<string>) {
     if (
       ts.isTaggedTemplateExpression(node)
       && ts.isIdentifier(node.tag)
-      && activeTags.has(node.tag.text)
+      && graphqlTags.has(node.tag.text)
+      && !shadowed.has(node.tag.text)
     ) {
       if (!ts.isNoSubstitutionTemplateLiteral(node.template)) {
         throw new Error(`Relay graphql template in ${id} must not contain interpolations.`)
       }
-      const match = DEFINITION_RE.exec(node.template.text)
+      const match = DEFINITION_RE.exec(stripLeadingGraphqlComments(node.template.text))
       if (!match || !match[1]) {
         throw new Error(`Could not determine GraphQL operation or fragment name in ${id}.`)
       }
       const defName = match[1]
-      const ident = `__mascRelay_${defName}_${counter++}`
+      let ident = `__mascRelay_${defName}_${counter++}`
+      while (allIdentifiers.has(ident)) {
+        ident = `__mascRelay_${defName}_${counter++}`
+      }
+      allIdentifiers.add(ident)
       const target = resolve(artifactDir, `${defName}.graphql.ts`)
       const specifier = toRelativeImport(id, target)
       imports.push(`import ${ident} from ${JSON.stringify(specifier)};`)
@@ -94,9 +114,39 @@ export function transformRelayGraphql(
       })
       return
     }
-    ts.forEachChild(node, visit)
+
+    let nextShadowed = shadowed
+    if (
+      ts.isFunctionLike(node)
+      || ts.isBlock(node)
+      || ts.isForStatement(node)
+      || ts.isForInStatement(node)
+      || ts.isForOfStatement(node)
+      || ts.isCatchClause(node)
+    ) {
+      const local = new Set<string>(shadowed)
+      if (ts.isFunctionLike(node)) {
+        if (node.name && ts.isIdentifier(node.name)) local.add(node.name.text)
+        for (const param of node.parameters) addBindingNames(param.name, local)
+      }
+      if (ts.isCatchClause(node) && node.variableDeclaration) {
+        addBindingNames(node.variableDeclaration.name, local)
+      }
+      if (ts.isBlock(node)) {
+        for (const stmt of node.statements) {
+          if (ts.isVariableStatement(stmt)) {
+            for (const decl of stmt.declarationList.declarations) addBindingNames(decl.name, local)
+          } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name) {
+            local.add(stmt.name.text)
+          }
+        }
+      }
+      if (local.size !== shadowed.size) nextShadowed = local
+    }
+
+    ts.forEachChild(node, (child) => visit(child, nextShadowed))
   }
-  visit(source)
+  visit(source, new Set<string>())
 
   if (edits.length === 0) return undefined
 
@@ -114,19 +164,23 @@ export function transformRelayGraphql(
 export function dashboardRelayPlugin(): Plugin {
   let srcDir = ''
   let artifactDir = ''
+  let artifactPrefix = ''
   return {
     name: 'masc-dashboard-relay',
     enforce: 'pre',
     configResolved(config) {
-      srcDir = resolve(config.root, 'src') + sep
+      srcDir = normalizePosix(resolve(config.root, 'src')) + '/'
       artifactDir = resolve(config.root, 'src/__generated__')
+      artifactPrefix = normalizePosix(artifactDir) + '/'
     },
     transform(code, id) {
       const cleanId = id.split('?')[0]
-      if (!cleanId || !cleanId.startsWith(srcDir)) return undefined
-      if (!cleanId.endsWith('.ts') && !cleanId.endsWith('.tsx')) return undefined
-      if (cleanId.startsWith(artifactDir + sep)) return undefined
-      return transformRelayGraphql(code, cleanId, artifactDir)
+      if (!cleanId) return undefined
+      const normalized = normalizePosix(resolve(cleanId))
+      if (!normalized.startsWith(srcDir)) return undefined
+      if (!normalized.endsWith('.ts') && !normalized.endsWith('.tsx')) return undefined
+      if (normalized.startsWith(artifactPrefix)) return undefined
+      return transformRelayGraphql(code, resolve(cleanId), artifactDir)
     },
   }
 }

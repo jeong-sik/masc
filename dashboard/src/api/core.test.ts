@@ -882,7 +882,7 @@ describe('get bootstrap warm-up mapping', () => {
     expect(data.agents).toEqual([])
   })
 
-  it('maps planning not-initialized 2xx to empty planning payload', async () => {
+  it('passes through planning not-initialized 2xx without fabricating an empty payload', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response('{"error":"not initialized"}', {
         status: 200,

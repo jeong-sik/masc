@@ -118,16 +118,38 @@ function mapResetStep(raw: string): GoalStoreResetStep {
 }
 
 export function mapRelayGoalStoreUnavailable(raw: RelayUnavailableShape): GoalStoreUnavailable {
+  const reason = mapUnavailableReason(raw.reason)
+  const mirrorStatus = mapMirrorStatus(raw.mirror.status)
+  const resetStep = mapResetStep(raw.resetStep)
+  const file = raw.file.trim()
+  if (!file) {
+    throw new GoalStoreEnvelopeError('file must be non-empty')
+  }
+  const field = raw.field ?? null
+  if (reason === 'schema_rejected' && field === null) {
+    throw new GoalStoreEnvelopeError('schema_rejected requires field')
+  }
+  if (reason !== 'schema_rejected' && field !== null) {
+    throw new GoalStoreEnvelopeError(`${reason} must not carry field`)
+  }
+  const goalCount = raw.mirror.goalCount ?? null
+  if (mirrorStatus === 'mirror_decodes') {
+    if (typeof goalCount !== 'number' || !Number.isSafeInteger(goalCount) || goalCount < 0) {
+      throw new GoalStoreEnvelopeError('mirror_decodes requires non-negative integer goalCount')
+    }
+  } else if (goalCount !== null) {
+    throw new GoalStoreEnvelopeError(`${mirrorStatus} must not carry goalCount`)
+  }
   return {
     kind: 'unavailable',
-    reason: mapUnavailableReason(raw.reason),
-    field: raw.field ?? null,
-    file: raw.file,
+    reason,
+    field,
+    file,
     mirror: {
-      status: mapMirrorStatus(raw.mirror.status),
-      goalCount: raw.mirror.goalCount ?? null,
+      status: mirrorStatus,
+      goalCount,
     },
-    resetStep: mapResetStep(raw.resetStep),
+    resetStep,
   }
 }
 
@@ -196,23 +218,34 @@ export interface RelayTimingShape {
   readonly provenAt: string | null | undefined
 }
 
-function mapRelayTiming(raw: RelayTimingShape | null | undefined): GoalConfirmationTiming | undefined {
+function checkedDuration(value: number | null | undefined, field: string): number | null {
+  if (value == null) return null
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`유효하지 않은 timing.${field} 값: ${String(value)}`)
+  }
+  return value
+}
+
+function mapRelayTiming(
+  raw: RelayTimingShape | null | undefined,
+  expectedStage: 'AWAITING_OPERATOR' | 'CONFIRMED',
+): GoalConfirmationTiming | undefined {
   if (!raw) return undefined
+  if (raw.stage !== expectedStage) {
+    throw new Error(`timing.stage(${raw.stage})가 완료 상태(${expectedStage})와 일치하지 않습니다.`)
+  }
   if (raw.stage === 'AWAITING_OPERATOR') {
     return {
       stage: 'awaiting_operator',
-      creationToProofSeconds: raw.creationToProofSeconds ?? null,
+      creationToProofSeconds: checkedDuration(raw.creationToProofSeconds, 'creationToProofSeconds'),
       provenAt: raw.provenAt ?? null,
     }
   }
-  if (raw.stage === 'CONFIRMED') {
-    return {
-      stage: 'confirmed',
-      creationToProofSeconds: raw.creationToProofSeconds ?? null,
-      proofToConfirmationSeconds: raw.proofToConfirmationSeconds ?? null,
-    }
+  return {
+    stage: 'confirmed',
+    creationToProofSeconds: checkedDuration(raw.creationToProofSeconds, 'creationToProofSeconds'),
+    proofToConfirmationSeconds: checkedDuration(raw.proofToConfirmationSeconds, 'proofToConfirmationSeconds'),
   }
-  return undefined
 }
 
 export interface RelayVerdictShape {
@@ -359,11 +392,12 @@ function mapRelayVerification(raw: RelayVerificationShape, expectedGoalId: strin
   if (!mapped) {
     return { state: 'unreadable', detail: `알 수 없는 검증 완료 상태: ${completion.__typename}` }
   }
-  const rawTiming =
-    completion.__typename === 'GoalProofProven' || completion.__typename === 'GoalHumanConfirmed'
-      ? (completion as { readonly timing?: RelayTimingShape | null }).timing
-      : undefined
-  const timing = mapRelayTiming(rawTiming)
+  const timing =
+    completion.__typename === 'GoalProofProven'
+      ? mapRelayTiming((completion as { readonly timing?: RelayTimingShape | null }).timing, 'AWAITING_OPERATOR')
+      : completion.__typename === 'GoalHumanConfirmed'
+        ? mapRelayTiming((completion as { readonly timing?: RelayTimingShape | null }).timing, 'CONFIRMED')
+        : undefined
   return timing ? { state: 'current', completion: mapped, timing } : { state: 'current', completion: mapped }
 }
 
@@ -373,7 +407,7 @@ export interface RelayCriterionReviewShape {
   readonly detail: string | null | undefined
 }
 
-function mapRelayCriterionVerdict(raw: RelayCriterionReviewShape): GoalCriterionVerdict {
+export function mapRelayCriterionVerdict(raw: RelayCriterionReviewShape): GoalCriterionVerdict {
   const detail = raw.detail?.trim() || null
   const reason = raw.reason?.trim() || detail
   switch (raw.state) {
@@ -386,8 +420,18 @@ function mapRelayCriterionVerdict(raw: RelayCriterionReviewShape): GoalCriterion
       return { kind: 'unavailable', detail: reason ?? '심사 상태 관측 불가' }
     case 'DISPATCHING':
       return { kind: 'pending', state: 'execution_pending', detail }
+    case 'UNCHECKED':
+      return { kind: 'pending', state: 'unchecked', detail }
+    case 'PENDING':
+      return { kind: 'pending', state: 'pending', detail }
+    case 'JUDGMENT_PENDING':
+      return { kind: 'pending', state: 'judgment_pending', detail }
+    case 'DEFERRED':
+      return { kind: 'pending', state: 'deferred', detail }
+    case 'SUPERSEDED':
+      return { kind: 'pending', state: 'superseded', detail }
     default:
-      return { kind: 'pending', state: raw.state.toLowerCase(), detail }
+      return { kind: 'unavailable', detail: `알 수 없는 기준 검토 상태: ${raw.state}` }
   }
 }
 
@@ -414,6 +458,13 @@ export function mapRelayGoalToItem(row: RelayGoalFullShape): GoalItem {
   const measure = mapRelayMeasure(row.measure)
   const phase = mapRelayPhaseKind(row.phase.kind)
   const resumePhase = mapRelayResumablePhase(row.phase.resumePhase)
+  if (phase === 'Paused' || phase === 'Blocked') {
+    if (resumePhase === null) {
+      throw new Error(`${phase} 상태의 Goal에는 유효한 resumePhase가 필요합니다.`)
+    }
+  } else if (resumePhase !== null) {
+    throw new Error(`${phase} 상태의 Goal에는 resumePhase가 없어야 합니다.`)
+  }
   return {
     id: row.goalId,
     title: row.title,

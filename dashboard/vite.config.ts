@@ -203,8 +203,8 @@ export default defineConfig(({ command }) => {
 
   return {
     plugins: [
-      dashboardRelayPlugin(),
       sourceContextPlugin(),
+      dashboardRelayPlugin(),
       tailwindcss(),
       ...reportPlugins,
       dashboardModulePreloadContractPlugin(),

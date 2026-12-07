@@ -10,11 +10,14 @@ import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
 import {
   GRAPHQL_GET_URL_LIMIT,
   buildGraphqlGetPath,
+  compactGraphqlQuery,
   fetchRelayQuery,
   getRelayEnvironment,
   resetRelayEnvironmentForTest,
 } from './relay-environment'
+import { transformRelayGraphql } from '../../dev/relay-plugin'
 import {
+  mapRelayCriterionVerdict,
   mapRelayGoalStoreUnavailable,
   relayGoalStoreUnavailableError,
 } from '../workspaces/work/planning-relay'
@@ -190,6 +193,120 @@ describe('Relay schema, artifacts, and transport contract', () => {
     const hugeQuery = `{ ${'a '.repeat(GRAPHQL_GET_URL_LIMIT)} }`
     const hugeUrl = buildGraphqlGetPath(hugeQuery, {})
     expect(hugeUrl.length).toBeGreaterThan(GRAPHQL_GET_URL_LIMIT)
+  })
+
+  it('compacts comments and whitespace while preserving quoted and triple-quoted block strings', () => {
+    const raw = `
+      # leading comment with "unmatched quote
+      query Sample {
+        note(
+          single: "keep : { spaces }",
+          block: """say "hi : there" and keep   spaces"""
+        ) # trailing comment
+        { __typename }
+      }
+    `
+    const compacted = compactGraphqlQuery(raw)
+    expect(compacted).not.toContain('#')
+    expect(compacted).toContain('"keep : { spaces }"')
+    expect(compacted).toContain('"""say "hi : there" and keep   spaces"""')
+    expect(compacted).toContain('query Sample{note(')
+  })
+
+  it('transforms aliased graphql imports, skips leading comments, and respects local shadowing', () => {
+    const src = `
+      import { graphql as gql } from 'relay-runtime'
+      const q = gql \`
+        # query NotThisName
+        query RealQuery { __typename }
+      \`
+      function shadowed(gql: (s: TemplateStringsArray) => string) {
+        return gql\`untouched\`
+      }
+      export { q, shadowed }
+    `
+    const result = transformRelayGraphql(
+      src,
+      resolve(dashboardRoot, 'src/shell/sample.ts'),
+      resolve(dashboardRoot, 'src/__generated__'),
+    )
+    expect(result?.code).toContain('from "../__generated__/RealQuery.graphql.ts"')
+    expect(result?.code).not.toContain('NotThisName')
+    expect(result?.code).toContain('return gql`untouched`')
+  })
+
+  it('maps DISPATCHING to execution_pending and fails closed on unknown criterion review states', () => {
+    expect(mapRelayCriterionVerdict({ state: 'DISPATCHING', reason: null, detail: null })).toEqual({
+      kind: 'pending',
+      state: 'execution_pending',
+      detail: null,
+    })
+    expect(mapRelayCriterionVerdict({ state: '%future added value', reason: null, detail: null })).toEqual({
+      kind: 'unavailable',
+      detail: '알 수 없는 기준 검토 상태: %future added value',
+    })
+  })
+
+  it('rejects malformed array data envelopes as decode errors and preserves HTTP 400 GraphQL messages', async () => {
+    const arrayDataFetch = vi.fn(async () => jsonResponse({ data: [] }))
+    const badRes = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+      testPlanningQuery,
+      {},
+      { fetchImpl: arrayDataFetch as typeof fetch },
+    )
+    expect(badRes.ok).toBe(false)
+    if (!badRes.ok) {
+      expect(badRes.error.kind).toBe('decode')
+      expect(badRes.error.code).toBe('invalid_graphql_envelope')
+    }
+
+    const badReqFetch = vi.fn(async () =>
+      jsonResponse({ errors: [{ message: 'Unknown field "bogus" on type Goal' }] }, 400),
+    )
+    const err400 = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+      testPlanningQuery,
+      {},
+      { fetchImpl: badReqFetch as typeof fetch },
+    )
+    expect(err400.ok).toBe(false)
+    if (!err400.ok) {
+      expect(err400.error.code).toBe('graphql_error')
+      expect(err400.error.message).toBe('Unknown field "bogus" on type Goal')
+    }
+  })
+
+  it('falls back to POST /graphql when the encoded GET path exceeds GRAPHQL_GET_URL_LIMIT', async () => {
+    const calls: Array<{ url: string; method: string; body: unknown }> = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      calls.push({
+        url,
+        method: init?.method ?? 'GET',
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+      })
+      return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+    })
+    const oversizedArtifact = {
+      ...testPlanningQuery,
+      params: {
+        cacheID: 'oversized-planning-query-test',
+        id: null,
+        metadata: testPlanningQuery.params.metadata,
+        name: 'OversizedPlanningQuery',
+        operationKind: 'query' as const,
+        text: `${testPlanningQuery.params.text ?? ''} ${'"x" '.repeat(2_000)}`,
+      },
+    }
+    const res = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+      oversizedArtifact,
+      {},
+      { fetchImpl: fetchMock as typeof fetch },
+    )
+    expect(res.ok).toBe(true)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.method).toBe('POST')
+    expect(calls[0]?.url).toBe('/graphql')
+    expect((calls[0]?.body as { operationName?: string })?.operationName).toBe('OversizedPlanningQuery')
   })
 
   it('falls back to Relay GraphQL planning when /api/v1/dashboard/goals?view=work fails in GoalsTab', async () => {

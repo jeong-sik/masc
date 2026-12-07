@@ -75,6 +75,15 @@ type config =
         A Keeper's turn gives the Keeper's names
         ([Keeper_official_client_host.git_author_environment]). [[]] leaves
         the app-server the git identity it inherits. *)
+  ; user_home : string option
+    (** The [HOME] the app-server starts with, set over the environment of
+        its account as [git_author_environment] is. Codex reads
+        [$HOME/.agents/skills] as a user skill root, and the commands it runs
+        read their settings through [HOME]. A Keeper's turn gives the
+        Keeper's own folder ([Keeper_native_cwd.codex_home]), so the session
+        lists no skill the operator installed in the server's HOME (#55195).
+        [CODEX_HOME], where the login is, does not change. [None] leaves the
+        app-server the HOME of the server. *)
   }
 
 val default_timeout_s : float

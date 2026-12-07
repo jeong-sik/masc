@@ -1173,10 +1173,15 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed
         in
         Ok defaults.sandbox_profile
     in
+    let config_dir = Env_config_core.masc_config_dir_opt () in
     let* native_cwd =
-      Keeper_native_cwd.resolve ~config_dir:(Env_config_core.masc_config_dir_opt ())
+      Keeper_native_cwd.resolve ~config_dir
         ~base_path ~keeper_name ~sandbox_profile Keeper_native_cwd.Codex_app_server
       |> Result.map_error (config_error ~field:"codex_app_server.native_workspace")
+    in
+    let* user_home =
+      Keeper_native_cwd.codex_home ~config_dir ~base_path ~keeper_name
+      |> Result.map_error (config_error ~field:"codex_app_server.native_home")
     in
     let process_cwd = Eio.Path.(Eio.Stdenv.fs env / native_cwd) in
     let* () = on_guidance_prepared () in
@@ -1411,6 +1416,7 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed
          downstream parses its text against a domain schema. *)
       ; output_schema = None
       ; git_author_environment
+      ; user_home = Some user_home
       }
     in
     let* (host_dynamic_tools, _) =

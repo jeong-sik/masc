@@ -133,6 +133,7 @@ let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
          no domain schema to hold the answer to. *)
       ; output_schema = None
       ; git_author_environment = []
+      ; user_home = None
     }
   in
   (* A dashboard probe is a call of the operator (plan

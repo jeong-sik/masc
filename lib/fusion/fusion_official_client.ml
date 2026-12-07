@@ -127,6 +127,7 @@ let codex_config ~runtime ~system_prompt ~override_s ~output_schema
         ~default_timeout_s:execution.timeout_s
   ; output_schema
   ; git_author_environment = []
+  ; user_home = None
   }
 ;;
 

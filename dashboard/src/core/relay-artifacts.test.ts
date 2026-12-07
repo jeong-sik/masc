@@ -370,7 +370,8 @@ describe('Relay schema, artifacts, and transport contract', () => {
     const { authSession } = await import('./auth')
     const { resourceCache } = await import('./resource-cache')
     const { makeSignedInSession } = await import('../test-support/auth-session')
-    const { GoalsTab } = await import('../workspaces/work/goals-tab')
+    // The entry starts the tab's reads and hands the tab its query reference.
+    const { GoalsTab } = await import('../workspaces/work')
 
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })

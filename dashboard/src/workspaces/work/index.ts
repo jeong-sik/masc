@@ -6,12 +6,15 @@
 
 import { html } from '../../lib/html'
 import { Suspense, useMemo } from 'react'
+import { RelayEnvironmentProvider } from 'react-relay'
 import './work.css'
 import { sessionEpoch } from '../../core/auth'
 import { observerConnected } from '../../core/observer'
 import { currentRoute } from '../../routes/router'
 import { routedTaskFilter } from '../../routes/work-tasks-view'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { WorkspaceLoading } from '../workspace-loading'
+import { startGoalsTabReads, useGoalsTabReads, type UnansweredRead } from './goals-tab-reads'
 import { useWorkTaskSources } from './task-sources'
 import { workTabs } from './subroutes'
 import {
@@ -26,12 +29,47 @@ export { preloadWorkSubroute } from './subroutes'
 export type { WorkspaceInspectPayload, WorkspaceViewProps, WorkSubroute }
 export * from './types'
 
-export function GoalsTab(props: WorkspaceViewProps) {
+function unansweredReadDetail(read: UnansweredRead): string | null {
+  switch (read.kind) {
+    case 'failed':
+      return read.error.message
+    case 'absent':
+    case 'unreported':
+      return read.reason === undefined ? null : read.reason
+  }
+}
+
+/** The first Goal list read did not answer, so there is no list to show. */
+function GoalsUnreadable(props: { readonly read: UnansweredRead }) {
+  const detail = unansweredReadDetail(props.read)
   return html`
-    <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
-      <${workTabs.goals.Component} ...${props} />
-    <//>
+    <div className="wk-detail-pad">
+      <div className="wk-notice wk-notice--err" role="alert">
+        목표 목록 조회 불가${detail === null ? '' : ` · ${detail}`}
+      </div>
+      <${RefreshButton} onRefresh=${() => startGoalsTabReads('manual')} />
+    </div>
   `
+}
+
+export function GoalsTab(props: WorkspaceViewProps) {
+  const opening = useGoalsTabReads()
+  switch (opening.kind) {
+    case 'reading':
+      return html`<${WorkspaceLoading} />`
+    case 'unreadable':
+      return html`<${GoalsUnreadable} read=${opening.read} />`
+    // The query reference reads the Relay store it was prepared on, so the
+    // tab is given that store.
+    case 'readable':
+      return html`
+        <${RelayEnvironmentProvider} environment=${opening.environment}>
+          <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
+            <${workTabs.goals.Component} ...${props} queryRef=${opening.queryRef} />
+          <//>
+        <//>
+      `
+  }
 }
 
 export function WorkWorkspace(props: WorkspaceViewProps) {

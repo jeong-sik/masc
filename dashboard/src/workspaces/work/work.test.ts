@@ -1,6 +1,7 @@
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
+import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('uplot', () => {
@@ -28,6 +29,7 @@ import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import {
   observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream, subscribeObserverFrames,
 } from '../../core/observer'
+import { getRelayEnvironment } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { shellToasts } from '../../shell/shell-state'
@@ -558,7 +560,88 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(container.querySelector('.tla')).toBeNull()
     expect(container.textContent).not.toContain('Finish Layer 6 Work & Knowledge')
-    expect(container.textContent).toContain('목표 목록 불러오는 중')
+    // One loading status stands for the tab until the new source answers.
+    expect(container.textContent).toContain('워크스페이스 불러오는 중')
+  })
+
+  describe('Goals reads', () => {
+    let reads: { goals: number; verification: number }
+    let goalsReply: () => Response
+
+    beforeEach(() => {
+      reads = { goals: 0, verification: 0 }
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
+      globalThis.fetch = vi.fn(async (input) => {
+        const url = String(input)
+        if (url.startsWith('/graphql')) {
+          reads.goals += 1
+          return goalsReply()
+        }
+        if (url.startsWith('/api/v1/verification/requests')) {
+          reads.verification += 1
+          return jsonResponse({ requests: [] })
+        }
+        return jsonResponse({})
+      })
+    })
+
+    function openTab() {
+      render(html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    }
+
+    it('starts both reads on the event that opens the tab, and mounting reads nothing more', async () => {
+      // What a pointer or focus on the tab's link, and the route, call.
+      await preloadWorkSubroute('goals')
+      await vi.waitFor(() => expect(reads).toEqual({ goals: 1, verification: 1 }))
+      await vi.waitFor(() => expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'value', stale: false }))
+
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      expect(reads).toEqual({ goals: 1, verification: 1 })
+    })
+
+    it('says why the first read did not answer, and reads again when asked', async () => {
+      goalsReply = () => jsonResponse({ errors: [{ message: 'Goal store offline' }] })
+      openTab()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain('목표 목록 조회 불가 · Goal store offline')
+      })
+      expect(container.querySelector('.wk-goal-row')).toBeNull()
+
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
+      const again = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('새로고침'))
+      expect(again).toBeDefined()
+      again!.click()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+    })
+
+    it('keeps the list a reread could not replace, and says the reread failed', async () => {
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+
+      goalsReply = () => jsonResponse({ errors: [{ message: 'Goal store offline' }] })
+      const again = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('새로고침'))
+      again!.click()
+      await vi.waitFor(() => {
+        expect(container.textContent).toContain('목표 목록 조회 불가 · 마지막 조회 표시 중 · Goal store offline')
+      })
+      expect(container.textContent).toContain('Read once')
+    })
+
+    it('shows a Goal as the Relay store holds it, without a read of its own', async () => {
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+
+      // Another query's answer for the same Goal id is written to the same record.
+      commitLocalUpdate(getRelayEnvironment(), (store) => {
+        const goal = store.get(btoa('Goal:g'))
+        if (goal === null || goal === undefined) throw new Error('the Goal is not in the Relay store')
+        goal.setValue('Renamed by another answer', 'title')
+      })
+      await vi.waitFor(() => expect(container.textContent).toContain('Renamed by another answer'))
+      expect(reads.goals).toBe(1)
+    })
   })
 
   describe('Goals observer changes', () => {

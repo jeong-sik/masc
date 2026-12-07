@@ -23,8 +23,8 @@ import {
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { WorkMaterials } from './work-materials'
 import { copyToClipboard } from '../../components/common/copyable-code'
+import { usePreloadedQuery } from 'react-relay'
 import { graphql, readInlineData } from 'relay-runtime'
-import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import type { GoalsTabCoreGoal_goal$key } from '../../__generated__/GoalsTabCoreGoal_goal.graphql'
 import type { GoalsTabWorkGoal_goal$key } from '../../__generated__/GoalsTabWorkGoal_goal.graphql'
@@ -42,11 +42,13 @@ import {
   activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
   canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
 } from '../../core/auth'
-import { extractObserverTopics, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { extractObserverTopics, markViewSynced, subscribeObserverFrames } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
-import { formatObserved, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
+import {
+  formatObserved, observedAbsent, observedFailed, observedLoading, observedUnreported, observedValue,
+  resourceCache, type FetchReason, type Observed,
+} from '../../core/resource-cache'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
-import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { TimeAgo } from '../../components/common/time-ago'
 import { VerificationSubmission } from './verification-submission'
@@ -62,11 +64,9 @@ import { pushShellToast } from '../../shell/shell-state'
 import {
   GOAL_PHASES,
   asNonEmptyString,
-  asSafeInt,
   availableGoalActions,
   callMcpToolViaCore,
   decodeGoalConfirmation,
-  decodeVerificationRequestItem,
   goalActivitySourceLabel,
   goalPhaseIsOpen,
   goalPhaseLabel,
@@ -81,21 +81,24 @@ import {
   type GoalItem,
   type GoalPhase,
   type VerificationRequestItem,
-  type WorkspaceViewProps,
 } from './types'
 import { ROUTE, entityPath } from '../../routes/paths'
+import {
+  goalListKey,
+  goalTopics,
+  refreshVerificationList,
+  startGoalsTabReads,
+  verificationListKey,
+  type GoalsQueryAnswer,
+  type GoalsTabProps,
+  type VerificationListRead,
+} from './goals-tab-reads'
 import { isImeComposing } from '../../lib/keyboard'
 
 interface GoalListRead {
   readonly goals: readonly GoalItem[]
   readonly rejectedCount: number
   readonly incompleteTaskLinks: ReadonlySet<string>
-}
-
-interface VerificationListRead {
-  readonly rows: readonly VerificationRequestItem[]
-  readonly incomplete: boolean
-  readonly recovery: string | null
 }
 
 type ConfirmationRead = {
@@ -109,10 +112,6 @@ type ConfirmationRead = {
   | { readonly kind: 'ready'; readonly evidence: GoalConfirmationEvidence }
 )
 
-const goalListKey = 'work:goals:list'
-const verificationListKey = 'work:goals:verification'
-const goalTopics: readonly string[] = ['goal', 'goals', 'goal_updated', 'planning']
-const verificationTopics: readonly string[] = ['verification', 'verification_requests', 'backlog', 'task', 'tasks']
 const emptyRows: readonly never[] = []
 
 /** The activity time as an instant, when the server sent a readable one.
@@ -425,148 +424,75 @@ const goalsTabGoalsQuery = graphql`
   }
 `
 
-async function fetchRelayGoalList(signal: AbortSignal): Promise<Result<GoalListRead, ApiError>> {
-  const res = await fetchRelayQuery<GoalsTabGoalsQuery>(goalsTabGoalsQuery, {}, { signal })
-  if (!res.ok) return res
-  const result = res.value.goals
+type GoalsAnswer = GoalsTabGoalsQuery['response']['goals']
+
+function unreadableAnswer(code: string, message: string, cause?: unknown): ApiError {
+  return cause === undefined
+    ? { kind: 'decode', status: 200, code, message, retryable: false }
+    : { kind: 'decode', status: 200, code, message, retryable: false, cause }
+}
+
+/** The answer in the Relay store, as the list this tab shows. */
+function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError> {
   try {
-    if (result.__typename === 'GoalStoreUnavailable') {
-      const cause = relayGoalStoreUnavailableError(result)
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'goal_store_unavailable',
-        message: cause.message,
-        retryable: false,
-        cause,
-      })
+    switch (answer.__typename) {
+      case 'GoalStoreUnavailable': {
+        const cause = relayGoalStoreUnavailableError(answer)
+        return err(unreadableAnswer('goal_store_unavailable', cause.message, cause))
+      }
+      case 'ApprovalQueueUnavailable':
+        return err(unreadableAnswer('approval_queue_unavailable', `${answer.title}: ${answer.operatorDetail}`))
+      case 'GoalTaskLinksUnavailable': {
+        const goals = answer.goals.map((ref) =>
+          mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
+        )
+        return ok({
+          goals,
+          rejectedCount: 0,
+          incompleteTaskLinks: new Set(goals.map((goal) => goal.id)),
+        })
+      }
+      case 'GoalsSnapshot': {
+        const goals = answer.goals.map((ref) => {
+          const coreRow = readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)
+          const workRow = readInlineData<GoalsTabWorkGoal_goal$key>(goalsTabWorkGoalFragment, ref)
+          return mapRelayWorkGoalToItem(coreRow, workRow)
+        })
+        const incompleteTaskLinks = new Set(
+          goals
+            .filter((g) => g.linkedTaskCount.kind !== 'value' || g.linkedTaskCount.data !== g.linkedTasks.length)
+            .map((g) => g.id),
+        )
+        return ok({ goals, rejectedCount: 0, incompleteTaskLinks })
+      }
+      // A member this build's query does not name.
+      case '%other':
+        return err(unreadableAnswer('invalid_goals_union', '응답에서 목표 목록을 확인할 수 없습니다.'))
     }
-    if (result.__typename === 'ApprovalQueueUnavailable') {
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'approval_queue_unavailable',
-        message: `${result.title}: ${result.operatorDetail}`,
-        retryable: false,
-      })
-    }
-    if (result.__typename === 'GoalTaskLinksUnavailable') {
-      const goals = result.goals.map((ref) =>
-        mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
-      )
-      return ok({
-        goals,
-        rejectedCount: 0,
-        incompleteTaskLinks: new Set(goals.map((goal) => goal.id)),
-      })
-    }
-    if (result.__typename !== 'GoalsSnapshot') {
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_goals_union',
-        message: '응답에서 목표 목록을 확인할 수 없습니다.',
-        retryable: false,
-      })
-    }
-    const goals = result.goals.map((ref) => {
-      const coreRow = readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)
-      const workRow = readInlineData<GoalsTabWorkGoal_goal$key>(goalsTabWorkGoalFragment, ref)
-      return mapRelayWorkGoalToItem(coreRow, workRow)
-    })
-    const incompleteTaskLinks = new Set(
-      goals
-        .filter((g) => g.linkedTaskCount.kind !== 'value' || g.linkedTaskCount.data !== g.linkedTasks.length)
-        .map((g) => g.id),
-    )
-    return ok({
-      goals,
-      rejectedCount: 0,
-      incompleteTaskLinks,
-    })
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : '응답에서 목표 목록을 확인할 수 없습니다.'
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message,
-      retryable: false,
-      cause,
-    })
+    return err(unreadableAnswer('decode_failed', message, cause))
   }
 }
 
-function decodeVerificationList(raw: unknown): VerificationListRead {
-  if (!isRecord(raw)) throw new Error('검증 목록 응답 형식이 잘못되었습니다.')
-  if (raw.backlog_error != null) throw new Error(asNonEmptyString(raw.backlog_error) ?? '태스크 대기열을 읽지 못했습니다.')
-  if (!Array.isArray(raw.requests)) throw new Error('응답에서 검증 목록을 확인할 수 없습니다.')
-  const items: VerificationRequestItem[] = []
-  for (const row of raw.requests) {
-    const item = decodeVerificationRequestItem(row)
-    if (item) items.push(item)
-  }
-  return {
-    rows: items,
-    incomplete: raw.truncated === true
-      || (asSafeInt(raw.awaiting_unresolved_total) ?? 0) > 0
-      || (asSafeInt(raw.unreadable_total) ?? 0) > 0
-      || items.length < raw.requests.length,
-    recovery: asNonEmptyString(raw.backlog_recovery),
-  }
-}
-
-function refreshGoalList(reason: FetchReason) {
-  return resourceCache.fetch<GoalListRead>(goalListKey, (signal) => fetchRelayGoalList(signal), {
-    ttlMs: 10_000,
-    topics: goalTopics,
-    reason,
-  })
-}
-
-function refreshVerificationList(reason: FetchReason) {
-  if (isSharedWorkspaceReadOnly(authSession.peek())) return Promise.resolve()
-  return resourceCache.fetch<VerificationListRead>(verificationListKey, (signal) =>
-    apiGet('/api/v1/verification/requests?view=awaiting&limit=50&offset=0', { signal, decode: decodeVerificationList }),
-  { ttlMs: 10_000, topics: verificationTopics, reason })
-}
-
-function goalObserverRead(key: string, epoch: number, refresh: (reason: FetchReason) => Promise<unknown>) {
-  let active = true
-  let queued = false
-  let lastNotice: number | undefined
-  let timer: ReturnType<typeof setTimeout> | undefined
-
-  function read() {
-    timer = undefined
-    if (active && isEpochCurrent(epoch)) void refresh('sse')
-  }
-
-  return {
-    schedule() {
-      if (!active || !isEpochCurrent(epoch)) return
-      const now = performance.now()
-      const idle = lastNotice === undefined || now - lastNotice >= WORK_READ_COALESCE_MS
-      lastNotice = now
-      if (queued || timer !== undefined) return
-      queued = true
-      // The Observer invalidates a whole burst before delivering its frames.
-      queueMicrotask(() => {
-        queued = false
-        if (!active || !isEpochCurrent(epoch)) return
-        if (idle && resourceCache.peek(key)?.kind === 'value' && !resourceCache.isFetching(key)) {
-          read()
-          return
-        }
-        // A burst keeps the window anchored to its first pending change, so a
-        // slow read can settle before the next one replaces it.
-        timer = setTimeout(read, WORK_READ_COALESCE_MS)
-      })
-    },
-    cancel() {
-      active = false
-      clearTimeout(timer)
-    },
+/**
+ * The Goal list as this tab shows it. `recorded` says whether the answer in
+ * the Relay store is current; `answer` is that answer.
+ */
+function observeGoalList(recorded: Observed<GoalsQueryAnswer>, answer: GoalsAnswer): Observed<GoalListRead> {
+  switch (recorded.kind) {
+    case 'loading':
+      return observedLoading()
+    case 'absent':
+      return observedAbsent(recorded.reason)
+    case 'unreported':
+      return observedUnreported(recorded.reason)
+    case 'failed':
+      return observedFailed(recorded.error)
+    case 'value': {
+      const read = goalListFromAnswer(answer)
+      return read.ok ? observedValue(read.value, recorded.updatedAt, recorded.stale) : observedFailed(read.error)
+    }
   }
 }
 
@@ -650,7 +576,7 @@ function actionLabel(action: GoalAction): string {
   }
 }
 
-export function GoalsTab(props: WorkspaceViewProps) {
+export function GoalsTab(props: GoalsTabProps) {
   const epoch = currentSessionEpoch()
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
@@ -658,7 +584,11 @@ export function GoalsTab(props: WorkspaceViewProps) {
   const canWriteGoals = canWriteWorkspaceContent(session)
   const canAdminGoal = canManageWorkspaceContent(session)
   const canReadVerificationList = canReadMember && !sharedReadOnly
-  const goalObservation = resourceCache.observe<GoalListRead>(goalListKey).value
+  // The answer is read from the Relay store and follows it. `resourceCache`
+  // holds only whether that answer is current.
+  const goalsAnswer = usePreloadedQuery<GoalsTabGoalsQuery>(goalsTabGoalsQuery, props.queryRef).goals
+  const goalsRecorded = resourceCache.observe<GoalsQueryAnswer>(goalListKey).value
+  const goalObservation = useMemo(() => observeGoalList(goalsRecorded, goalsAnswer), [goalsRecorded, goalsAnswer])
   const verificationObservation = resourceCache.observe<VerificationListRead>(verificationListKey).value
   const goalsLate = useLateRead(goalObservation)
   const verificationsLate = useLateRead(verificationObservation)
@@ -755,47 +685,13 @@ export function GoalsTab(props: WorkspaceViewProps) {
   // Both reads start together. The promise ends when both have ended: the
   // refresh button waits on it.
   const loadData = useCallback((reason: FetchReason): Promise<unknown> => {
-    if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return Promise.resolve()
-    return Promise.all([refreshGoalList(reason), refreshVerificationList(reason)])
+    if (!isEpochCurrent(epoch)) return Promise.resolve()
+    return startGoalsTabReads(reason)
   }, [epoch, canReadMember])
 
   useEffect(() => {
     if (goalsCurrent) markViewSynced()
   }, [goalsCurrent])
-
-  useLayoutEffect(() => {
-    if (!canReadMember) return undefined
-    const goalUpdates = goalObserverRead(goalListKey, epoch, refreshGoalList)
-    const verificationUpdates = goalObserverRead(verificationListKey, epoch, refreshVerificationList)
-    const refreshBoth = () => {
-      goalUpdates.schedule()
-      verificationUpdates.schedule()
-    }
-    const invalidateReads = () => {
-      if (!isEpochCurrent(epoch)) return
-      resourceCache.invalidateKey(goalListKey)
-      resourceCache.invalidateKey(verificationListKey)
-    }
-    const unsubscribe = subscribeObserverFrames((frame) => {
-      const topics = extractObserverTopics(frame)
-      if (topics.some((topic) => goalTopics.includes(topic))) goalUpdates.schedule()
-      if (topics.some((topic) => verificationTopics.includes(topic))) verificationUpdates.schedule()
-    })
-    const unsubscribeReconnect = subscribeObserverReconnect(refreshBoth)
-    const unsubscribeResync = subscribeObserverResync((reason) => {
-      invalidateReads()
-      if (reason === 'observer_resync_required') refreshBoth()
-    })
-    // Observe changes before starting the reads they can invalidate.
-    void loadData('mount')
-    return () => {
-      unsubscribe()
-      unsubscribeReconnect()
-      unsubscribeResync()
-      goalUpdates.cancel()
-      verificationUpdates.cancel()
-    }
-  }, [epoch, canReadMember, loadData])
 
   useLayoutEffect(() => {
     setSelectedGoalId(props.entityId ?? null)
@@ -1007,7 +903,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
     setActionFeedback(null)
     const wsRes = await readWorkspacePrecondition()
     if (!isEpochCurrent(epoch)) return
-    if (resourceCache.peek(goalListKey) !== goalObservation || selectedGoalRef.current !== goal.id) {
+    if (resourceCache.peek(goalListKey) !== goalsRecorded || selectedGoalRef.current !== goal.id) {
       setActionBusy(null)
       setActionFeedback({ kind: 'err', message: '목표 정보가 변경되었습니다. 최신 상태를 확인한 뒤 다시 실행하세요.' })
       return
@@ -1041,7 +937,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
     if (!canManageWorkspaceContent(authSession.peek())) return
     const confirmation = currentConfirmation
     if (!confirmation || !confirmationCurrent || !isEpochCurrent(epoch) || actionBusy !== null
-        || resourceCache.peek(goalListKey) !== goalObservation
+        || resourceCache.peek(goalListKey) !== goalsRecorded
         || selectedGoalRef.current !== confirmation.goalId
         || liveConfirmRev !== confirmation.criterionRevision) return
     setActionBusy('confirm')
@@ -1083,7 +979,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
   ) => {
     if (!canManageWorkspaceContent(authSession.peek())) return
     if (!isEpochCurrent(epoch) || !goalsCurrent || !verificationsCurrent || actionBusy !== null
-        || resourceCache.peek(goalListKey) !== goalObservation
+        || resourceCache.peek(goalListKey) !== goalsRecorded
         || resourceCache.peek(verificationListKey) !== verificationObservation
         || selectedGoalRef.current !== selectedGoal?.id) return
     const reason = (verdictReasonByReq[req.requestId] ?? '').trim()

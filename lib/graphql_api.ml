@@ -21,6 +21,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   [ ("Query", "node", Masc_domain.CanReadState)
   ; ("Query", "planning", Masc_domain.CanReadState)
   ; ("Query", "goals", Masc_domain.CanReadState)
+  ; ("Query", "keeperGroups", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ]
 
@@ -1940,6 +1941,88 @@ let goals_as_task_links_unavailable =
 let goals_as_snapshot =
   Schema.add_type goals_result_typ goals_snapshot_typ
 
+module Keeper_group_key = struct
+  type t = string option
+
+  let compare a b =
+    match a, b with
+    | None, None -> 0
+    | None, Some _ -> 1
+    | Some _, None -> -1
+    | Some a, Some b -> String.compare a b
+end
+
+module Keeper_group_map = Map.Make (Keeper_group_key)
+
+type keeper_group_row = {
+  group_name : string option;
+  keepers : string list;
+}
+
+type keeper_groups_snapshot = {
+  groups : keeper_group_row list;
+  configured_keeper_names : string list;
+}
+
+let load_keeper_groups_snapshot (config : Workspace_utils.config) :
+    keeper_groups_snapshot =
+  let snapshot =
+    Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
+  in
+  let configured_keeper_names =
+    Keeper_types_profile.snapshot_configured_keeper_names snapshot
+  in
+  let grouped =
+    List.fold_left
+      (fun acc name ->
+        match Keeper_types_profile.snapshot_keeper_declaration snapshot name with
+        | Ok (declaration : Keeper_types_profile.keeper_declaration) ->
+            let group =
+              Keeper_types_profile.normalize_keeper_group
+                declaration.declared_group
+            in
+            Keeper_group_map.update group
+              (function
+                | None -> Some [ name ]
+                | Some prev -> Some (name :: prev))
+              acc
+        | Error _ -> acc)
+      Keeper_group_map.empty configured_keeper_names
+  in
+  let groups =
+    Keeper_group_map.bindings grouped
+    |> List.map (fun (group_name, members) ->
+           { group_name; keepers = List.sort String.compare members })
+  in
+  { groups; configured_keeper_names }
+
+let keeper_group_typ =
+  Schema.obj "KeeperGroup"
+    ~fields:
+      [ Schema.field "name"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : keeper_group_row) -> g.group_name)
+      ; Schema.field "keepers"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : keeper_group_row) -> g.keepers)
+      ]
+
+let keeper_groups_snapshot_typ =
+  Schema.obj "KeeperGroupsSnapshot"
+    ~fields:
+      [ Schema.field "groups"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null keeper_group_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : keeper_groups_snapshot) -> s.groups)
+      ; Schema.field "configuredKeeperNames"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : keeper_groups_snapshot) ->
+            s.configured_keeper_names)
+      ]
+
 let authorize_entry (ctx : ctx) ~parent ~field =
   match
     List.find_opt
@@ -2021,6 +2104,19 @@ let schema : ctx Schema.schema =
                                  linked_tasks_total;
                                  linked_tasks_done;
                                })))))
+    ; Schema.io_field "keeperGroups"
+        ~typ:(Schema.non_null keeper_groups_snapshot_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperGroups"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     load_keeper_groups_snapshot live.workspace_config)))
     ]
 
 (* ------------------------------------------------------------------------- *)

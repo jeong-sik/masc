@@ -276,6 +276,16 @@ type GoalsSnapshot {
   linkedTasksDone: Int!
 }
 
+type KeeperGroup {
+  name: String
+  keepers: [String!]!
+}
+
+type KeeperGroupsSnapshot {
+  groups: [KeeperGroup!]!
+  configuredKeeperNames: [String!]!
+}
+
 interface Node {
   id: ID!
 }
@@ -293,6 +303,7 @@ type Query {
   node(id: ID!): Node
   planning: PlanningResult!
   goals: GoalsResult!
+  keeperGroups: KeeperGroupsSnapshot!
 }
 
 type TaskBacklogCounts {

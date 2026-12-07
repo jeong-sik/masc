@@ -10,6 +10,18 @@
 - The server writes one INFO line about its own memory every `[process_memory_log] interval_sec` seconds (60 in the shipped runtime.toml): resident size from the OS, OCaml major heap, live and peak heap, major collections, compactions, and the running Keeper turns with the age of the oldest. A value it cannot read is written `unknown`, never 0. `[process_memory_log] enabled = false` in the workspace runtime.toml turns it off; both keys are read when the server starts (#57653, #30673).
 - Dashboard UI controls for backend APIs: SSH pool `note` display in Infra > Sandboxes (gracefully omitted when absent; backend projection added in #57674), Admin workspace scan (`discoverRepositories`) and two-step repo removal (`removeRepository`) in Infra > Repos, Admin task verification evidence/verdicts and on-demand verification run history in Work > Tasks & Goals, and Auto-Judge retry plus gate mode and saved approval rule controls in Work > Inbox (#57692).
 - Wired four partially built OCaml TUI features using existing backend endpoints and `Cmd`/`Msg` plumbing: `Knowledge > Wiki` server search (`GET /api/v1/wiki/search`), `Infra > Logs` `@keeper` filter token parsing, `Skill_create_form` `Ctrl+P` validation preview (`POST /api/v1/skills/editor/preview-new`), and `/addon status <instance_id> <request_id>` (`GET /api/v1/lane-addons/actions`) (#57700).
+- The Lane add-on store keeps two blob formats. A JSON blob stays
+  `evidence/<sha256>.json`, named `lane-evidence:<sha256>`. A PNG blob is
+  `evidence/<sha256>.png`, named `lane-png:<sha256>`, and holds one complete
+  PNG file. A worker packet artifact declared `image/png` is retained as a
+  PNG blob; any other artifact stays a JSON blob. Frozen evidence bundles and
+  their Keeper publication include `lane-png:` references (#57688).
+- `GET /api/v1/lane-addons/live/screen.png?source_kind=dos_capture|msx_capture`
+  answers the machine's current screen as `image/png` with
+  `cache-control: no-store`. It reads the retained blob under the live
+  route's `CanPlayMachine` gate and makes no worker call. No loaded machine is
+  404; no worker, or a blob that is not the PNG its observation names, is 503
+  (#57688).
 
 ### Changed
 
@@ -43,6 +55,19 @@
 - OCaml TUI 공통 크롬·오버레이·`2 Work / Unified Inbox`의 중복 단축키 힌트와 내부 식별자(`Ch 3`, `Json_tree`, `started_at`, `backlog_fenced`, `candle-ledger.jsonl`)를 정리하고, `Settings` 중복 푸터 힌트 제거(전역 푸터 keycap·도움말 유지), `Account` 권한 표 1행 요약 고정, 빈 Inbox 정책 요약 카드 제거를 반영 (#57624).
 - OCaml TUI `1 Pulse`의 우하단 중복 `World Memory & Candle` 푸터 밴드·3중 미귀속 캔들 경고·Wiki lint/브리핑 헤드라인(`3 Knowledge`에 유지)·OCaml 힙 폴백·ENOSPC 누적 횟수·spend 출처 중복 표기를 정리하고, Hero Band #4(Compact·Micro 포함)로 주의 신호를 일원화하며 런타임 스트립을 1행으로 압축 (#57625).
 - OCaml TUI `4 Keepers`의 좌측 레일 과밀 열·유휴 Keeper 활성화 모드 표기(`Idle`/`대기`로 통합, `Config` 탭에 `activation_mode` 유지)·중복 2행 내부 탭 바·확대 화면 중복 수명주기 푸터 힌트·빈 채팅 예시 벽·`Context` 내부 바이트/ckpt/SHA 진단 노이즈를 정리하고 4개 파일 행 예산 SSOT 및 하위 탭 밀도를 개선 (#57626).
+- The dashboard's `lodash-es` and `ws` overrides move from the `pnpm` field of `dashboard/package.json`, which pnpm 11 and later ignore, to `dashboard/pnpm-workspace.yaml`. `tools/alphatex/pnpm-workspace.yaml` keeps esbuild's build script off, and `scripts/install-alphatex.sh` ships it, because pnpm 11 and later stop an install at an unlisted build script (#57666).
+- DOS and MSX workers retain each observed screen as its own PNG blob.
+  `machine_live.screen` in the observation JSON keeps the format, size and
+  blob reference
+  (`{"format": "png", "width", "height", "png": {"uri": "lane-png:<sha256>", "sha256"}}`).
+  Captures and the live screen route read only a `lane-png:` blob. #49804
+  encoded 295 sampled 640x480 DOS frames as PNG (filter None, zlib level 6)
+  and measured a median of 59,479 bytes; the same frame as base64 RGB was
+  1,228,802 bytes. The live answer and the `machine_frame` stream event carry
+  this reference instead of pixels, and the Play page, the Dashboard spectator
+  and the TUI machine view read the picture from the screen route (#57688).
+- Replace the legacy GraphQL API with the RFC `#57418` Stage 1 typed `planning` read trunk (`Query.planning`, Relay `Node`/`node(id:)`), canonical `schema.graphql`, `Auth_gate.holds` permission enforcement, and `GET /graphql?query=...` weak ETag/304 revalidation under `Ready_read_signed_in` (#57705).
+- Migrate the Dashboard SPA from Preact to React 19.3.1 using the repeatable codemod in `dashboard/scripts/react-move/` (RFC `#57418` Stage 2), preserving signal tracking via `src/lib/html.ts` and multi-root `Fragment` parity in `dev/source-context-runtime.ts` (#57719).
 
 ### Removed
 
@@ -59,6 +84,7 @@
 - Broken `dashboard/dev-fixtures/*.html` demo pages, dead `dashboard/e2e` `.mjs` scripts and `scripts/harness_dashboard_*_e2e.sh` wrappers (plus their `package.json` `test:e2e:*` scripts), legacy `localStorage` theme/contrast migration, legacy 404 `/api/v1/dashboard/workspace-memory-inventory` fallback, and dead Board post, Board comment (`score`, `body`), and Keeper Ask wire aliases while preserving canonical server fields (#57690).
 - Unused OCaml TUI symbols (`Slash.category`, 6 unused `Glyph.t` constructors, `Msg.Reply_fusion_runs`, `Wire_runtime.decode_fusion_runs`, and 11 zero-caller `.ml`/`.mli` values), narrowed 61 internal-only `.mli` exports across `lib/masc_tui/`, and re-pointed `update_action_reads.ml` directly to `Masc_tui_ui.Markdown.alphatex_code_blocks` (#57698).
 - Server-verified dead legacy wire aliases in `lib/masc_tui/protocol/` (`uptime_sec`, `workspace_changed`, 9 unused config category aliases, `pending_confirms_changed`, `probe_error`, `slices`/`row_id` addon slice fallbacks, and legacy `task_status`/`inprogress`/`awaitingverification` task shapes) (#57699).
+- Orphaned repository scripts (`review-diff.py`, `_gh_merge_base.py`, `bedrock-sdk.py`, `collect-admission-exports.py`, `analyze_lib_deps.py`, `tool-call-sequence-miner.py`, `analyze-keeper-execute-failures.sh`, `board-slo-extractor.sh`) with their dead tests and `test/dune` stanzas, unused benchmark/test fixtures, pruned `masc_init` test assertion, and 17 landed RFC/design documents; moved `retained-result-ownership.md` to `docs/guides/` (#57702).
 
 ### Fixed
 
@@ -130,16 +156,31 @@
   the compaction epoch where it was (#57708).
 - On macOS the server lowers its open-file soft limit to `OPEN_MAX` (10240) at start, so its poll(2) loop never waits on a descriptor number the kernel refuses; an open past the limit now fails with `EMFILE` in that operation instead of ending the server with `Unix_error(EINVAL, "poll", _)` (#57709).
 - A `masc_keeper_msg` or `masc_keeper_delegate` sent by an agent session that is not a Keeper's own turn (an MCP client or an HTTP tool route) is recorded under the new `agent_session` speaker with the name that session gave, instead of as the operator; the dashboard and TUI label it as an agent session and its turn keeps the tool approval gate (#57687).
+- `scripts/run-local.sh --build-dashboard` runs a pnpm found on PATH directly instead of through node. Node cannot read a standalone pnpm launcher (a shell script) or pnpm 12's native binary, so the dashboard build stopped at reading the pnpm version on such machines (#57666).
+- Replaced removed `stop_keeper_best_effort` stubs in `test/fixtures/coding_eval_operation_response.sh` and `test/fixtures/coding_eval_admission_failure.sh` with `request_keeper_shutdown`, guarded `mk/quality.mk` `fmt-check` on `ocamlformat` availability while propagating its exit status instead of masking errors with `|| true` (`.ocamlformat` remains disabled repo-wide), and safely forwarded `MASC_BASE_PATH` to `make run` in `mk/build.mk` (#57703).
 
 ### Upgrade notes
 
 - A workspace `runtime.toml` that still has `max_connections` under `[transport]` is refused at load as an unknown Keeper runtime setting, and the server does not start. A workspace seeded since #56964 carries the line from the shipped file. Delete it before starting the new build; the previous build loads the file without it and keeps its shipped value (#57615).
 - A credential file that holds a line break, a tab or another control character inside its value is refused since #57647: put the value on one line. For the `client_secret_file` of a login client in `config.json`, the account server does not start until the file is fixed; before, it started and the login failed at the provider. `masc restart` reports it and leaves the running server in place, but `masc start` or a restart by a supervisor stops at boot. For the credential file a provider declares in `runtime.toml`, the runtime has no credential until the file is fixed (#57650).
 - A `muse_code` runtime whose `args` sets `-c skills.activation.user` or `-c skills.activation.plugin` no longer starts: Muse refuses a `-c` key given twice ("one setting, one occurrence"). Remove those keys from `args` (#57686).
+- The dashboard, `tools/pele` and `tools/alphatex` install with pnpm 12.26.0 (was 10.31.0). A machine whose global pnpm is 10.x cannot switch to it: pnpm 10.34.9 fails with `ENOEXEC` when it runs the pnpm 12 executable, so `scripts/build-dashboard-if-needed.sh`, `scripts/install-alphatex.sh` and `scripts/install-pele.sh` stop. Install pnpm 11 or later globally, or use corepack 0.34.5 or later. Corepack 0.34.4 and earlier map pnpm to `bin/pnpm.cjs`, which pnpm 12 does not ship. Rebuild and promote the `ocaml` Keeper sandbox image to get pnpm 12.26.0 inside it (#57666).
+- The DOS machine package is now revision `0.2.5` (image
+  `masc-lane-dos-machine:0.2.5`) and the MSX machine package `0.2.1` (image
+  `masc-lane-msx-machine:0.2.1`). Build both images from the merged commit
+  with `lane-addon-images.yml` and load them before restarting the server.
+  This build refuses the screen an older worker publishes (#57688).
 
 ### Fresh state required
 
 - Keeper metadata no longer has an `agent_core_env` key, and this build refuses a metadata file that still carries it: boot and the deployment preflight report it as `class=not_current_schema` (`fields outside the current schema: agent_core_env`). Every earlier build wrote the key, as `{}` when the TOML had no table, so every existing `<base-path>/.masc/keepers/<keeper>.json` must lose it before this build starts. Stop the server, confirm it has exited, and run `for f in <base-path>/.masc/keepers/*.json; do cp -p "$f" "$f.bak" && jq 'del(.agent_core_env)' "$f.bak" > "$f.new" && mv "$f.new" "$f"; done`, which keeps a `.bak` copy of each file. Then run `validate-stores` before starting the server (#57634).
+- Machine screen evidence written by older DOS and MSX workers is a JSON
+  blob that carries raw pixels (`"format":"rgb8"` with `rgb_base64`).
+  Captures and the live route refuse that shape and nothing converts it.
+  After the new workers have published their first observation, delete the
+  blobs in the lane add-on evidence store whose JSON has `"format":"rgb8"`
+  and a `dos_capture` or `msx_capture` source kind. Observations that named
+  them keep the reference, and a read of that reference fails (#57688).
 
 ## [0.83.49] - 2026-12-06
 

@@ -175,10 +175,6 @@ type mention_delivery_unavailable =
   | Broadcast_error of Workspace_broadcast.broadcast_error
   | Lookup_failed of string
 
-let mention_delivery_unavailable_to_string = function
-  | Broadcast_error err -> Workspace_broadcast.broadcast_error_to_string err
-  | Lookup_failed detail -> detail
-
 type mention_delivery_status =
   | Delivered of Workspace_broadcast.mention_delivery
   | Delivery_not_recorded

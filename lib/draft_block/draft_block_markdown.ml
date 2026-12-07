@@ -525,8 +525,6 @@ let rec render_node node =
 
 and render nodes = List.map render_node nodes |> String.concat "\n\n"
 
-let render_flat bodies = List.map render_body bodies |> String.concat "\n\n"
-
 (* Parsing helpers *)
 
 let render_code_span cs =

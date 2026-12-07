@@ -1,5 +1,3 @@
-let ( let* ) = Result.bind
-
 type 'a generic_hunk =
   | G_same of 'a list
   | G_changed of { base : 'a list; ours : 'a list; theirs : 'a list }
@@ -176,17 +174,6 @@ let equal_hunk a b =
 
 let string_list_to_json xs = `List (List.map (fun s -> `String s) xs)
 
-let string_list_of_json = function
-  | `List items ->
-    let rec loop acc = function
-      | [] -> Ok (List.rev acc)
-      | `String s :: rest when String.is_valid_utf_8 s -> loop (s :: acc) rest
-      | _ :: _ -> Error "hunk line must be valid UTF-8 string"
-    in
-    loop [] items
-  | _ -> Error "expected array of strings"
-;;
-
 let hunk_to_json = function
   | Same lines ->
     `Assoc [ "kind", `String "same"; "lines", string_list_to_json lines ]
@@ -197,51 +184,6 @@ let hunk_to_json = function
       ; "ours", string_list_to_json ours
       ; "theirs", string_list_to_json theirs
       ]
-;;
-
-let expect_fields allowed = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if
-      List.length names <> List.length (List.sort_uniq String.compare names)
-      || List.exists (fun name -> not (List.mem name allowed)) names
-    then Error "duplicate or unknown hunk field"
-    else Ok fields
-  | _ -> Error "expected hunk object"
-;;
-
-let hunk_of_json json =
-  let* raw =
-    match json with
-    | `Assoc fields -> Ok fields
-    | _ -> Error "expected hunk object"
-  in
-  let* kind =
-    match List.assoc_opt "kind" raw with
-    | Some (`String k) -> Ok k
-    | Some _ | None -> Error "missing hunk kind"
-  in
-  match kind with
-  | "same" ->
-    let* fields = expect_fields [ "kind"; "lines" ] json in
-    let* lines =
-      match List.assoc_opt "lines" fields with
-      | Some j -> string_list_of_json j
-      | None -> Error "missing same hunk lines"
-    in
-    Ok (Same lines)
-  | "changed" ->
-    let* fields = expect_fields [ "kind"; "base"; "ours"; "theirs" ] json in
-    let get name =
-      match List.assoc_opt name fields with
-      | Some j -> string_list_of_json j
-      | None -> Error ("missing changed hunk " ^ name)
-    in
-    let* base = get "base" in
-    let* ours = get "ours" in
-    let* theirs = get "theirs" in
-    Ok (Changed { base; ours; theirs })
-  | _ -> Error ("unknown hunk kind: " ^ kind)
 ;;
 
 type block_merge_result =

@@ -31,7 +31,10 @@ val spawn_stream :
 (** Enqueue a long-lived stream fiber on the IO domain inside a fresh child
     switch. Returns immediately without blocking the caller. Non-cancellation
     exceptions thrown by the stream are isolated to that stream (invoking
-    [on_error] when provided) and never tear down sibling streams or requests. *)
+    [on_error] when provided) and never tear down sibling streams or requests.
+    When [on_error] is called, it has returned before the stream is reported
+    stopped: after {!await_stream_stopped} returns or {!is_stream_stopped}
+    gives [true], its effects are visible to the caller. *)
 
 val cancel_stream : stream_handle -> unit
 (** Request cancellation of the stream fiber on the IO domain. Non-blocking and

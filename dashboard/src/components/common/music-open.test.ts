@@ -3,7 +3,7 @@ import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { currentSessionEpoch } from '../../core/auth'
-import { observedAbsent, observedValue, type Observed } from '../../core/resource-cache'
+import { observedAbsent, observedLoading, observedValue, type Observed } from '../../core/resource-cache'
 import type { LaneAddonsPayload } from '../../workspaces/runtime/types'
 import { MusicOpenButton } from './music-open'
 
@@ -90,7 +90,9 @@ describe('MusicOpenButton', () => {
   const noHolder: LaneAddonsPayload = { configuration: null, instances: [], rows: [], coverage: [] }
 
   it.each([
-    ['the Add-on list is not read yet', () => addons.read.mockResolvedValue(observedAbsent()), '아직 읽지 못해'],
+    ['the Add-on list is not read yet', () => addons.read.mockResolvedValue(observedLoading()), '아직 읽지 못해'],
+    ['the server reports no Add-on list', () => addons.read.mockResolvedValue(observedAbsent()), '알려 주지 않아'],
+    ['the server says why it has no Add-on list', () => addons.read.mockResolvedValue(observedAbsent('lane add-ons are off')), 'lane add-ons are off'],
     ['the Add-on list read failed', () => addons.read.mockResolvedValue(failedRead), 'GET /api/v1/lane-addons timed out'],
     ['no installation holds the lane', () => addons.read.mockResolvedValue(observedValue(noHolder)), '설치를 찾지 못해'],
     ['no Music lane is active', () => { music.state.lane = undefined }, '실행 중인 Music Studio Lane 이 없어'],
@@ -101,6 +103,16 @@ describe('MusicOpenButton', () => {
     expect(bytes).not.toHaveBeenCalled()
     expect(music.command).not.toHaveBeenCalled()
     expect(router.navigate).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['loading, with nothing read before', () => observedLoading<LaneAddonsPayload>()],
+    ['the list from before the press, marked stale', () => observedValue<LaneAddonsPayload>({ ...declared, configuration: null }, 1, true)],
+  ])('joins the current read when its own answers %s, and opens the studio', async (_case, leftBehind) => {
+    addons.read.mockResolvedValueOnce(leftBehind()).mockResolvedValueOnce(observedValue(declared))
+    await press()
+    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith('/runtime/addons/studio-a/studio?project=p1'))
+    expect(addons.read.mock.calls).toEqual([['manual'], ['mount']])
   })
 
   it('imports nothing when its view closes while the Add-on list is read', async () => {

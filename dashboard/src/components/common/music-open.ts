@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { activeMusicCapability, bindMusicCommands, musicBytesToBase64, useMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { navigate } from '../../routes/router'
-import { musicStudioPath } from '../../routes/paths'
+import { musicStudioLink } from '../../routes/paths'
 import type { Observed } from '../../core/resource-cache'
 import { installationAddressOf, readLaneAddons } from '../../workspaces/runtime/addon-address'
 import type { LaneAddonsPayload } from '../../workspaces/runtime/types'
@@ -30,10 +30,28 @@ function studioAddressOf(addons: Observed<LaneAddonsPayload>, instanceId: string
     case 'failed':
       return { ok: false, reason: `Add-on 목록을 읽지 못해 가져오지 않았습니다: ${addons.error.message}` }
     case 'loading':
+      return { ok: false, reason: 'Add-on 목록을 아직 읽지 못해 가져오지 않았습니다. 다시 눌러 주세요.' }
     case 'absent':
     case 'unreported':
-      return { ok: false, reason: 'Add-on 목록을 아직 읽지 못해 가져오지 않았습니다. 다시 눌러 주세요.' }
+      return {
+        ok: false,
+        reason: `서버가 Add-on 목록을 알려 주지 않아 가져오지 않았습니다${addons.reason === undefined ? '.' : `: ${addons.reason}`}`,
+      }
   }
+}
+
+/**
+ * The Add-on list as it is when the button is pressed. Another manual read of
+ * the list, from a second opener or the Add-ons refresh, supersedes this one,
+ * which then answers with what it left behind: loading, or the list from
+ * before the press marked stale. An answer that lands after an invalidation is
+ * stale too. Either way the press joins the read that is current, or starts
+ * one.
+ */
+async function readLaneAddonsAtPress(): Promise<Observed<LaneAddonsPayload>> {
+  const read = await readLaneAddons('manual')
+  const unsettled = read.kind === 'loading' || (read.kind === 'value' && read.stale)
+  return unsettled ? readLaneAddons('mount') : read
 }
 
 export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label = 'Music에서 열기' }: Props) {
@@ -65,7 +83,7 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
       const lane = activeMusicCapability()?.lane
       const studio: StudioAddress = lane === undefined
         ? { ok: false, reason: '실행 중인 Music Studio Lane 이 없어 가져오지 않았습니다.' }
-        : studioAddressOf(await readLaneAddons('manual'), lane.instance_id)
+        : studioAddressOf(await readLaneAddonsAtPress(), lane.instance_id)
       if (owner.signal.aborted || currentSessionEpoch() !== epoch) return
       if (!studio.ok) {
         setError(studio.reason)
@@ -86,7 +104,7 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
         data: musicBytesToBase64(source),
       })
       if (owner.signal.aborted || currentSessionEpoch() !== epoch) return
-      navigate(`${musicStudioPath(address)}?project=` + encodeURIComponent(result.id))
+      navigate(musicStudioLink(address, result.id))
     } catch (e) {
       if (!owner.signal.aborted) setError(e instanceof Error ? e.message : String(e))
     } finally {

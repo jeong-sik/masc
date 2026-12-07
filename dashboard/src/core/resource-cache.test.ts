@@ -132,6 +132,38 @@ describe('core/resource-cache & Observed<T>', () => {
     expect(kept?.kind === 'value' && kept.data.total).toBe(2)
   })
 
+  it('answers a replaced manual read with what it left behind, and a mount read joins the read that replaced it', async () => {
+    const answers: Array<(total: number) => void> = []
+    const loader = vi.fn(() => new Promise<Result<{ total: number } | null, ApiError>>((resolve) => {
+      answers.push((total) => resolve(ok({ total })))
+    }))
+
+    // Nothing read yet: the replaced read answers loading.
+    const replaced = cache.fetch('keepers', loader, { reason: 'manual' })
+    const current = cache.fetch('keepers', loader, { reason: 'manual' })
+    answers[0]?.(1)
+    expect((await replaced).kind).toBe('loading')
+    const joined = cache.fetch('keepers', loader, { reason: 'mount' })
+    expect(loader).toHaveBeenCalledTimes(2)
+    answers[1]?.(2)
+    const first = await joined
+    expect(first.kind === 'value' && first.data.total).toBe(2)
+    expect(await current).toEqual(first)
+
+    // A list read before: the replaced read answers that list, marked stale.
+    const replacedAgain = cache.fetch('keepers', loader, { reason: 'manual' })
+    const currentAgain = cache.fetch('keepers', loader, { reason: 'manual' })
+    answers[2]?.(3)
+    const left = await replacedAgain
+    expect(left.kind === 'value' && left.stale && left.data.total).toBe(2)
+    const joinedAgain = cache.fetch('keepers', loader, { reason: 'mount' })
+    expect(loader).toHaveBeenCalledTimes(4)
+    answers[3]?.(4)
+    const second = await joinedAgain
+    expect(second.kind === 'value' && !second.stale && second.data.total).toBe(4)
+    expect(await currentAgain).toEqual(second)
+  })
+
   it('marks topic subscribers stale lazily on invalidateTopic and clears all entries on sessionEpoch bump', async () => {
     let calls = 0
     const loader = vi.fn(async () => {

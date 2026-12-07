@@ -512,11 +512,11 @@ let first_request ~keeper_name ~trace_id ~runtime_id reads =
       let front = Keeper_carried_front.of_ledger ledger in
       (* The next request carries the turn context. It is a turn's first
          unless the turn the ledger's last request ran in is still open, as
-         the driver reads it ({!Keeper_model_input_ledger.opens_turn}). At a
-         turn's first request the driver reads the size signal and the
-         window it holds from the same ledger and the same input-budget
-         declaration; in a turn still open it holds the window and reads no
-         signal. *)
+         the driver reads it ({!Keeper_model_input_ledger.opens_turn}). The
+         driver reads the size signal and the window it holds from the same
+         ledger and the same input-budget declaration: at a turn's first
+         request against what the next turn grows to, in a turn still open
+         against the provider's count of the last request. *)
       let opens_turn =
         Keeper_model_input_ledger.opens_turn
           (Some ledger)
@@ -540,7 +540,10 @@ let first_request ~keeper_name ~trace_id ~runtime_id reads =
            Keeper_turn_driver_try_provider.past_max_context ~input_limit ~finished_turn
              ~continuity:(Some reads.continuity) ~history_digest_at:reads.digest_at
              ~turn_boundary:reads.turn_start (Some ledger)
-         else None)
+         else
+           Keeper_turn_driver_try_provider.past_max_context_in_turn ~input_limit
+             ~continuity:(Some reads.continuity) ~history_digest_at:reads.digest_at
+             ~turn_boundary:reads.turn_start (Some ledger))
       , Keeper_turn_driver_try_provider.held_window ~opens_turn ~input_limit ~finished_turn
           ~history_digest_at:reads.digest_at (Some ledger) )
     | Some _ | None -> None, Lazy.force reads.seed, None, None, None

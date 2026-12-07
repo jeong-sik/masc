@@ -2378,13 +2378,13 @@ let seed_past_max_context
       ledger
   with
   | None -> carried_front_seed
-  | Some { Keeper_turn_driver_try_provider.moved_to; window_first_atom; next_turn_peak; _ } ->
+  | Some { Keeper_turn_driver_try_provider.moved_to; window_first_atom; peak_tokens; _ } ->
     Log.Keeper.info
       ~keeper_name
       "ACP start range passed max context runtime=%s peak_tokens=%d limit_tokens=%d \
        window_first_atom=%d moved_to_atom=%d"
       runtime_id
-      next_turn_peak
+      peak_tokens
       (Llm_provider.Input_budget.to_int input_limit)
       window_first_atom
       moved_to.Keeper_carried_front.first_atom;

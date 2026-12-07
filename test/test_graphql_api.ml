@@ -3473,7 +3473,21 @@ let test_patchbay_save_and_delete_patch_authority () =
   Alcotest.(check string)
     "saved patch id" "worker-wire"
     (gql_string (gql_member "id" (gql_member "patch" r_ok)));
-  let tool_addon_toml =
+  let tool_refresh_toml =
+    "[patch]\nname = \"Tool Refresh Wire\"\ndescription = \"read-only refresh\"\n\
+     enabled = true\noperator_authority = false\n\n\
+     [[cables]]\nid = \"c-refresh\"\n\
+     from = \"tool:masc_transition.out.succeeded\"\n\
+     to = \"addon:run1/wkbl.in.refresh\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+  in
+  let r_refresh =
+    run_save ~caller:worker ~id:"tool-refresh-wire" ~toml:tool_refresh_toml
+  in
+  Alcotest.(check string)
+    "worker saves tool -> addon in.refresh patch" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r_refresh));
+  let tool_addon_unauth_toml =
     "[patch]\nname = \"Tool Addon Wire\"\ndescription = \"6-module wiring\"\n\
      enabled = true\noperator_authority = false\n\n\
      [[cables]]\nid = \"c-refresh\"\n\
@@ -3489,12 +3503,58 @@ let test_patchbay_save_and_delete_patch_authority () =
      to = \"group:reviewers.in.dispatch_one\"\nwake = \"carry\"\n\
      when = \"any\"\nexclude_actor = false\n"
   in
-  let r_six =
-    run_save ~caller:worker ~id:"tool-addon-wire" ~toml:tool_addon_toml
+  let tool_addon_auth_toml =
+    "[patch]\nname = \"Tool Addon Wire\"\ndescription = \"6-module wiring\"\n\
+     enabled = true\noperator_authority = true\n\n\
+     [[cables]]\nid = \"c-refresh\"\n\
+     from = \"tool:masc_transition.out.succeeded\"\n\
+     to = \"addon:run1/wkbl.in.refresh\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-act\"\n\
+     from = \"group:reviewers.out.task_submitted\"\n\
+     to = \"addon:run1/wkbl.in.act:publish_card\"\nwake = \"at_tick\"\n\
+     when = \"any\"\nexclude_actor = true\n\n\
+     [[cables]]\nid = \"c-done\"\n\
+     from = \"addon:run1/wkbl.out.action_completed:publish_card\"\n\
+     to = \"group:reviewers.in.dispatch_one\"\nwake = \"carry\"\n\
+     when = \"any\"\nexclude_actor = false\n"
+  in
+  let r_worker_act_false =
+    run_save ~caller:worker ~id:"tool-addon-wire" ~toml:tool_addon_unauth_toml
   in
   Alcotest.(check string)
-    "worker saves 6-module tool/addon bidirectional patch" "SavePatchSuccess"
-    (gql_string (gql_member "__typename" r_six));
+    "worker blocked on in.act with operator_authority = false"
+    "PatchAuthorityDenied"
+    (gql_string (gql_member "__typename" r_worker_act_false));
+  let r_worker_act_true =
+    run_save ~caller:worker ~id:"tool-addon-wire" ~toml:tool_addon_auth_toml
+  in
+  Alcotest.(check string)
+    "worker blocked on in.act with operator_authority = true"
+    "PatchAuthorityDenied"
+    (gql_string (gql_member "__typename" r_worker_act_true));
+  let r_admin_act_false =
+    run_save ~caller:admin ~id:"tool-addon-wire" ~toml:tool_addon_unauth_toml
+  in
+  Alcotest.(check string)
+    "admin rejected on in.act without operator_authority = true"
+    "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r_admin_act_false));
+  let r_admin_act_true =
+    run_save ~caller:admin ~id:"tool-addon-wire" ~toml:tool_addon_auth_toml
+  in
+  Alcotest.(check string)
+    "admin saves 6-module tool/addon in.act patch with operator_authority = true"
+    "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r_admin_act_true));
+  let r_worker_del_act = run_delete ~caller:worker ~id:"tool-addon-wire" in
+  Alcotest.(check string)
+    "worker blocked deleting operator in.act patch" "PatchAuthorityDenied"
+    (gql_string (gql_member "__typename" r_worker_del_act));
+  let r_admin_del_act = run_delete ~caller:admin ~id:"tool-addon-wire" in
+  Alcotest.(check string)
+    "admin deletes operator in.act patch" "DeletePatchSuccess"
+    (gql_string (gql_member "__typename" r_admin_del_act));
   let tool_target_toml =
     "[patch]\nname = \"Illegal Tool Target\"\noperator_authority = false\n\n\
      [[cables]]\nid = \"c-bad\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
@@ -3578,6 +3638,148 @@ let test_patchbay_save_and_delete_patch_authority () =
   Alcotest.(check string)
     "admin deletes operator patch" "DeletePatchSuccess"
     (gql_string (gql_member "__typename" r_admin_del))
+
+let test_patchbay_available_addons_visibility_and_path_sanitization () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let addons_dir = Filename.concat config_root "lane-addons" in
+  Fs_compat.mkdir_p addons_dir;
+  let manifest_path = Filename.concat base_path "package.toml" in
+  write_raw manifest_path
+    {|id = "gql-scope-pkg"
+revision = "1"
+title = "GraphQL Scope Fixture"
+contributions = ["observe"]
+image = "fixture/image"
+command = ["fixture"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+|};
+  let register run_id keeper =
+    Fusion_run_registry.register_running (Fusion_run_registry.global ())
+      ~run_id ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
+      ~topology:Fusion_types.Simple ~started_at:1.0
+  in
+  register "gql-patchbay-scope-alice" "alice";
+  register "gql-patchbay-scope-bob" "bob";
+  write_raw (Filename.concat addons_dir "shared.toml")
+    (Printf.sprintf
+       {|id = "shared-addon"
+enabled = false
+run_id = "r1"
+manifest_path = %S
+[binding]
+sources = []
+|}
+       manifest_path);
+  write_raw (Filename.concat addons_dir "alice.toml")
+    (Printf.sprintf
+       {|id = "alice-addon"
+enabled = false
+run_id = "r1"
+manifest_path = %S
+[binding]
+[[binding.sources]]
+source_id = "fa"
+kind = "fusion_run"
+run_id = "gql-patchbay-scope-alice"
+|}
+       manifest_path);
+  write_raw (Filename.concat addons_dir "operator.toml")
+    (Printf.sprintf
+       {|id = "op-addon"
+enabled = false
+operator_authority = true
+run_id = "r1"
+manifest_path = %S
+[binding]
+[[binding.sources]]
+source_id = "fa"
+kind = "fusion_run"
+run_id = "gql-patchbay-scope-alice"
+[[binding.sources]]
+source_id = "fb"
+kind = "fusion_run"
+run_id = "gql-patchbay-scope-bob"
+|}
+       manifest_path);
+  (* Non-regular patchbay-state.json directory produces a path-bearing stateError. *)
+  Fs_compat.mkdir_p (Filename.concat config_root "patchbay-state.json");
+  let make_named_worker name =
+    let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string name) in
+    {
+      (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.principal = Authz_types.Principal.Human user_id;
+    }
+  in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let alice = make_named_worker "alice" in
+  let mallory = make_named_worker "mallory" in
+  let has_substr ~needle text =
+    let nlen = String.length needle in
+    let tlen = String.length text in
+    let rec loop i =
+      if i > tlen - nlen then false
+      else if String.equal (String.sub text i nlen) needle then true
+      else loop (i + 1)
+    in
+    nlen = 0 || (tlen >= nlen && loop 0)
+  in
+  let query_for caller =
+    let data =
+      exec_ok ~config ~caller
+        "{ patchbay { availableAddons { installationId } stateError } }"
+      |> gql_member "data" |> gql_member "patchbay"
+    in
+    let ids =
+      data |> gql_member "availableAddons" |> gql_list
+      |> List.map (fun row -> gql_string (gql_member "installationId" row))
+      |> List.sort String.compare
+    in
+    let state_err = gql_string_opt (gql_member "stateError" data) in
+    (ids, state_err)
+  in
+  let admin_ids, admin_err = query_for admin in
+  Alcotest.(check (list string))
+    "admin sees Shared, Keeper_only, and Operator_only declarations"
+    [ "alice-addon"; "op-addon"; "shared-addon" ]
+    admin_ids;
+  (match admin_err with
+  | Some msg ->
+      Alcotest.(check bool)
+        "admin stateError keeps host path" true
+        (has_substr ~needle:config_root msg)
+  | None -> Alcotest.fail "expected stateError for directory patchbay-state.json");
+  let alice_ids, alice_err = query_for alice in
+  Alcotest.(check (list string))
+    "keeper alice sees Shared and own Keeper_only declaration"
+    [ "alice-addon"; "shared-addon" ]
+    alice_ids;
+  (match alice_err with
+  | Some msg ->
+      Alcotest.(check bool)
+        "alice stateError replaces host config_root" true
+        (has_substr ~needle:"<config_root>/patchbay-state.json" msg);
+      Alcotest.(check bool)
+        "alice stateError omits host base_path" false
+        (has_substr ~needle:base_path msg)
+  | None -> Alcotest.fail "expected sanitized stateError for alice");
+  let mallory_ids, mallory_err = query_for mallory in
+  Alcotest.(check (list string))
+    "foreign keeper mallory sees only Shared declaration"
+    [ "shared-addon" ]
+    mallory_ids;
+  (match mallory_err with
+  | Some msg ->
+      Alcotest.(check bool)
+        "mallory stateError omits host base_path" false
+        (has_substr ~needle:base_path msg)
+  | None -> Alcotest.fail "expected sanitized stateError for mallory")
 
 (* 16. Mutation.saveKeeperGroup / deleteKeeperGroup require CanAdmin and
        enforce GroupHasMembers reference protection. *)
@@ -3855,6 +4057,8 @@ let () =
             `Quick test_patchbay_query_and_state_error
         ; test_case "savePatch and deletePatch validation and 2-tier authority"
             `Quick test_patchbay_save_and_delete_patch_authority
+        ; test_case "Query.patchbay availableAddons visibility and path sanitization"
+            `Quick test_patchbay_available_addons_visibility_and_path_sanitization
         ; test_case "saveKeeperGroup and deleteKeeperGroup CanAdmin and GroupHasMembers"
             `Quick test_patchbay_keeper_group_mutations
         ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"

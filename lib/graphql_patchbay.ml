@@ -790,11 +790,13 @@ let load_available_tools () : tool_port_view list =
 let is_reserved_addon_output_name s =
   String.equal s "all" || String.starts_with ~prefix:"action_completed:" s
 
-let load_available_addons ~base_path ~config_root : addon_port_view list =
+let load_available_addons ~base_path ~config_root
+    ~(access : Lane_addon_sources.access) : addon_port_view list =
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let directory = Lane_addon_config.directory ~config_root in
   let snap = Lane_addon_config.load ~packages ~workspace:base_path ~directory in
   snap.declarations
+  |> Lane_addon_runtime.filter_visible_declarations ~access
   |> List.map (fun (decl : Lane_addon_config.declaration) ->
          let outputs =
            (List.map fst decl.package.outputs
@@ -887,7 +889,61 @@ let add_group_addr ~valid_group_ids acc = function
   | Patchbay_signal.Mod_utility _ ->
       acc
 
-let load_snapshot ~(config : Workspace_utils.config) : snapshot_view =
+let is_operator_access = function
+  | Lane_addon_sources.Operator_configuration -> true
+  | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated -> false
+
+let replace_substring ~needle ~replacement text =
+  let nlen = String.length needle in
+  let tlen = String.length text in
+  if nlen = 0 || tlen < nlen then text
+  else
+    let buf = Buffer.create tlen in
+    let rec loop i =
+      if i > tlen - nlen then
+        Buffer.add_substring buf text i (tlen - i)
+      else if String.equal (String.sub text i nlen) needle then (
+        Buffer.add_string buf replacement;
+        loop (i + nlen))
+      else (
+        Buffer.add_char buf text.[i];
+        loop (i + 1))
+    in
+    loop 0;
+    Buffer.contents buf
+
+let sanitize_host_paths ~base_path ~config_root ~access text =
+  if is_operator_access access then text
+  else
+    let real_of p = try [ Unix.realpath p ] with Unix.Unix_error _ -> [] in
+    let roots =
+      List.map (fun p -> (p, "<config_root>")) (config_root :: real_of config_root)
+      @ List.map (fun p -> (p, "<workspace>")) (base_path :: real_of base_path)
+      |> List.filter (fun (p, _) -> String.length p > 0)
+      |> List.sort (fun (a, _) (b, _) ->
+             Int.compare (String.length b) (String.length a))
+    in
+    List.fold_left
+      (fun acc (needle, replacement) ->
+        replace_substring ~needle ~replacement acc)
+      text roots
+
+let sanitize_refused ~base_path ~config_root ~access ~dir_label
+    (item : refused_file_view) : refused_file_view =
+  if is_operator_access access then item
+  else
+    let id_or_file =
+      if String.equal item.reason "dir_error" then dir_label
+      else sanitize_host_paths ~base_path ~config_root ~access item.id_or_file
+    in
+    {
+      item with
+      id_or_file;
+      detail = sanitize_host_paths ~base_path ~config_root ~access item.detail;
+    }
+
+let load_snapshot ~(config : Workspace_utils.config)
+    ~(access : Lane_addon_sources.access) : snapshot_view =
   let base_path = config.base_path in
   let config_root = config_root_of config in
   let state, state_error = load_engine_state ~config_root in
@@ -1107,19 +1163,91 @@ let load_snapshot ~(config : Workspace_utils.config) : snapshot_view =
   in
   {
     groups;
-    refused_groups;
+    refused_groups =
+      List.map
+        (sanitize_refused ~base_path ~config_root ~access ~dir_label:"groups")
+        refused_groups;
     unresolved_keepers;
     patches;
-    refused_patches;
+    refused_patches =
+      List.map
+        (sanitize_refused ~base_path ~config_root ~access ~dir_label:"patches")
+        refused_patches;
     available_tools = load_available_tools ();
-    available_addons = load_available_addons ~base_path ~config_root;
+    available_addons = load_available_addons ~base_path ~config_root ~access;
     goal_throughput;
-    state_error;
+    state_error =
+      Option.map (sanitize_host_paths ~base_path ~config_root ~access) state_error;
   }
 
 (* ------------------------------------------------------------------------- *)
 (* Mutation handlers                                                         *)
 (* ------------------------------------------------------------------------- *)
+
+let toml_declares_addon_act toml =
+  match Otoml.Parser.from_string_result toml with
+  | Ok (Otoml.TomlTable pairs) -> (
+      match List.assoc_opt "cables" pairs with
+      | Some (Otoml.TomlArray items | Otoml.TomlTableArray items) ->
+          List.exists
+            (function
+              | Otoml.TomlTable fields | Otoml.TomlInlineTable fields -> (
+                  match List.assoc_opt "to" fields with
+                  | Some (Otoml.TomlString raw) -> (
+                      match Patchbay_toml.parse_in_jack raw with
+                      | Ok
+                          {
+                            Patchbay_signal.port =
+                              Patchbay_signal.In_addon_act _;
+                            _;
+                          } ->
+                          true
+                      | Ok
+                          {
+                            Patchbay_signal.port =
+                              ( Patchbay_signal.In_keeper_inbox
+                              | Patchbay_signal.In_group_dispatch_one
+                              | Patchbay_signal.In_group_route_owner
+                              | Patchbay_signal.In_group_broadcast
+                              | Patchbay_signal.In_group_quorum _
+                              | Patchbay_signal.In_addon_refresh
+                              | Patchbay_signal.In_utility_slot _
+                              | Patchbay_signal.In_utility_trigger );
+                            _;
+                          }
+                      | Error _ ->
+                          false)
+                  | Some
+                      ( Otoml.TomlInteger _ | Otoml.TomlFloat _
+                      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+                      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+                      | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+                      | Otoml.TomlTable _ | Otoml.TomlInlineTable _
+                      | Otoml.TomlTableArray _ )
+                  | None ->
+                      false)
+              | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+              | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+              | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+              | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+              | Otoml.TomlTableArray _ ->
+                  false)
+            items
+      | Some
+          ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+          | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+          | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+          | Otoml.TomlLocalTime _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _ )
+      | None ->
+          false)
+  | Ok
+      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
+      | Otoml.TomlTableArray _ )
+  | Error _ ->
+      false
 
 let save_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~id ~toml : save_patch_outcome =
@@ -1149,7 +1277,19 @@ let save_patch ~(config : Workspace_utils.config)
       | Error (`Authority reason) -> Save_patch_authority_denied reason
       | Ok existing -> (
           match Patchbay_toml.parse_toml ~id:valid_id toml with
-          | Error err ->
+          | Error (Patchbay_toml.Invalid_schema _ as err) -> (
+              match caller with
+              | Patchbay_toml.Keeper _ when toml_declares_addon_act toml ->
+                  Save_patch_authority_denied
+                    (Patchbay_toml.auth_error_to_string
+                       (Patchbay_toml.Operator_authority_required
+                          "wiring in.act:<action_id> cables requires Operator (CanAdmin)"))
+              | Patchbay_toml.Keeper _ | Patchbay_toml.Operator ->
+                  Save_patch_validation_failure
+                    (Patchbay_toml.parse_error_to_string err))
+          | Error
+              ((Patchbay_toml.Invalid_toml _ | Patchbay_toml.Invalid_graph _) as
+               err) ->
               Save_patch_validation_failure
                 (Patchbay_toml.parse_error_to_string err)
           | Ok candidate -> (
@@ -1317,7 +1457,8 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
 (* ------------------------------------------------------------------------- *)
 
 let make_fields (type ctx)
-    ~(authorize_read : ctx -> (Workspace_utils.config, string) result)
+    ~(authorize_read :
+       ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
     ~(authorize_patch_write :
        ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result)
     ~(authorize_patch_delete :
@@ -1948,10 +2089,10 @@ let make_fields (type ctx)
       ~resolve:(fun info () ->
         match authorize_read info.ctx with
         | Error msg -> Error msg
-        | Ok config ->
+        | Ok (config, access) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   load_snapshot ~config)))
+                   load_snapshot ~config ~access)))
   in
   let mutation_fields =
     [ Schema.io_field "savePatch"

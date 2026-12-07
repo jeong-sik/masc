@@ -20,7 +20,8 @@
     Blocking filesystem work runs inside {!Domain_pool_ref.submit_io_or_inline}. *)
 
 val make_fields :
-  authorize_read:('ctx -> (Workspace_utils.config, string) result) ->
+  authorize_read:
+    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
   authorize_patch_write:
     ('ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result) ->
   authorize_patch_delete:

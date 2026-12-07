@@ -213,6 +213,8 @@ let prepare_request ~upload_paths tool json =
         | None|Some _ -> Error (key ^ " must be text") in
       let* name=text "name" in
       let* profile=text "profile" in
+      let* ()=Browser_configuration.validate_admission (Profiled_space {name;profile_id=profile})
+        |> Result.map_error (fun detail -> "open_space " ^ detail) in
       Ok (Metadata (Open_space {name;profile}))
   | (C.Session|Tabs|Read|Interact|Act|Goto),_ ->
       prepare ~upload_paths tool json |> Result.map (fun value -> Browser value)
@@ -334,15 +336,12 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
                    "actor",`String (Lane_addon_call_context.actor_label principal);
                    "mirrorError",(match unbound.mirror_error with None -> `Null|Some e -> `String e)]) ())
           | Metadata (Open_space {name;profile}) ->
-              (match principal with
-               | Lane_addon_call_context.Anonymous -> refuse "browser calls require verified host authority"
-               | Keeper _|Authenticated_agent _|Host_actor _|Operator ->
-              match Host.open_space ~config ~access ~principal ~reserved ~name ~profile with
+              (match Host.open_space ~config ~access ~principal ~reserved ~name ~profile with
                | Error (Host.Space_refused detail) -> refuse detail
                | Error (Host.Space_unavailable detail) -> Tool_result.make_err ~tool_name ~start_time
                    ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_pre_effect detail
-               (* An installation was started, and ego may have made the
-                  Space before its worker failed. *)
+               (* An installation was started or stopped, and ego may hold
+                  the Space. *)
                | Error (Host.Space_failed detail) -> Tool_result.make_err ~tool_name ~start_time
                    ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Effect_outcome_unknown detail
                | Ok (opened:Host.opened_space) -> Tool_result.make_ok ~tool_name ~start_time ~data:(`Assoc [

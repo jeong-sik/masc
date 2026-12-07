@@ -206,49 +206,82 @@ let served_for gathered = function
 (* RFC-browser-ego-spaces 4.3. The runtime attaches the installation and
    waits for its worker; the connection it lists is read here, on a handle
    acquired after the attach so it holds the new service. A connection is
-   answered only when it is its Space's one controller: an installation that
-   names a Space by its number is not known by name to the runtime, so a
-   second controller of that Space is found here and the installation this
-   call attached is detached again. *)
+   answered only when it is its Space's one controller and every ego
+   installation was observed: an installation that names a Space by its
+   number is not known by name to the runtime, so a second controller of that
+   Space is found here.
+
+   Other installations come up and leave while this one is read: another
+   caller opening another Space, a declaration applied. The reading waits
+   for them to settle, and is taken again each time the installations are
+   found changed after a reading that could not be answered. *)
 type space_failure = Space_refused of string | Space_unavailable of string | Space_failed of string
 type opened_space = { client : Browser_lane.client_info; already_open : bool }
 let open_space ~config ~access ~principal ~reserved ~name ~profile =
+  match principal with
+  | Lane_addon_call_context.Anonymous -> Error (Space_refused "browser calls require verified host authority")
+  | Keeper _|Authenticated_agent _|Host_actor _|Operator ->
+  let installations ()=
+    let reading=R.browser_service_reading ~config ~access in
+    List.sort String.compare (List.map (fun (service:R.browser_service) -> service.instance_id) reading.services),
+    List.sort String.compare (List.map (fun (unready:Lane_addon_unready.t) -> unready.instance_id) reading.unready) in
   let rec attempt ~replacing =
   let* opened=R.open_ego_space ~replacing ~config ~access ~name ~profile |> Result.map_error (function
     | R.Ego_space_not_started (R.Request_rejected detail) -> Space_refused detail
     | R.Ego_space_not_started (R.Runtime_failed detail) -> Space_unavailable detail
     | R.Ego_space_start_failed detail -> Space_failed detail) in
-  let dropped detail=
-    let removal=match opened.attached,R.abandon_ego_space ~config opened with
-      | false,(Ok ()|Error _) -> ""
-      | true,Ok () -> ". The installation this call started was removed"
-      | true,Error (R.Request_rejected reason|R.Runtime_failed reason) ->
-          ". The installation this call started was not removed: " ^ reason in
+  (* What this call attached is removed when it cannot be answered. An
+     installation that was already there is removed only as a second
+     controller of its Space, and only when a caller opened it: the runtime
+     leaves one the operator attached alone. *)
+  let dropped ~second_controller detail=
+    let removal=if not (opened.attached || second_controller) then "" else
+      match R.abandon_ego_space ~config opened with
+      | Ok true -> ". The installation a caller opened for it was removed"
+      | Ok false -> ""
+      | Error (R.Request_rejected reason|R.Runtime_failed reason) ->
+          ". The installation a caller opened for it was not removed: " ^ reason in
     Error (Space_failed (Printf.sprintf "ego Space %s is not usable: %s%s" (quoted name) detail removal)) in
-  match connect ~config ~access ~principal ~reserved with
-  | Error (R.Unavailable _|Outcome_unknown _|Host_refusal _) ->
-      dropped "the browser services could not be read after it opened"
-  | Ok host ->
-    match gather host ~reach:(fun served -> Browser_addon_observation.serves_live served.service.backend) with
-    | Error (Snapshot_unavailable detail|Snapshot_unreadable detail) ->
-        dropped ("its connection could not be confirmed as the Space's only controller: " ^ detail)
-    | Ok gathered ->
-      let mine=List.filter_map (fun (id,(served:served)) ->
-        if String.equal served.service.instance_id opened.ego_service.instance_id then Some id else None) gathered.holders in
-      match List.filter (fun (client:Browser_lane.client_info) ->
-          List.mem (Browser_lane.client_id_to_string client.client_id) mine) gathered.listed with
-      | [client] ->
-          (match client_conflict gathered client.client_id with
-           | None -> Ok {client;already_open=not opened.attached}
-           | Some conflict -> dropped (Browser_addon_observation.conflict_message conflict))
-      (* A Space that was finished, or that is gone from ego, leaves its
-         installation serving no connection. The runtime replaces one that
-         has no declaration; asked once, so a new one that lists nothing
-         either is an answer and not another round. *)
-      | [] when not opened.attached && Option.is_none replacing ->
-          attempt ~replacing:(Some opened.ego_service.instance_id)
-      | [] -> dropped "its installation lists no connection now; BrowserTabs mode=connections says why"
-      | _::_::_ -> dropped "its installation lists more than one connection" in
+  let rec confirm () =
+    R.await_ego_installations_settled ~config;
+    let before=installations () in
+    (* A reading that could not be answered while the installations changed
+       under it says nothing about this Space. *)
+    let again failure=if installations ()<>before then confirm () else failure () in
+    match connect ~config ~access ~principal ~reserved with
+    | Error (R.Unavailable _|Outcome_unknown _|Host_refusal _) ->
+        again (fun () -> dropped ~second_controller:false "the browser services could not be read after it opened")
+    | Ok host ->
+      match gather host ~reach:(fun served -> Browser_addon_observation.serves_live served.service.backend) with
+      | Error (Snapshot_unavailable detail|Snapshot_unreadable detail) ->
+          again (fun () -> dropped ~second_controller:false ("its connection could not be read: " ^ detail))
+      | Ok gathered ->
+        let id (client:Browser_lane.client_info)=Browser_lane.client_id_to_string client.client_id in
+        let mine=List.filter_map (fun (held,(served:served)) ->
+          if String.equal served.service.instance_id opened.ego_service.instance_id then Some held else None) gathered.holders in
+        (* Another service that lists the same connection adds a second
+           record of it; that is a conflict of the one connection, found
+           below, not a second connection. *)
+        match List.sort_uniq (fun a b -> String.compare (id a) (id b))
+                (List.filter (fun client -> List.mem (id client) mine) gathered.listed) with
+        | [client] ->
+            (match client_conflict gathered client.client_id with
+             | Some conflict -> dropped ~second_controller:true
+                 (Browser_addon_observation.conflict_message conflict
+                  ^ "; BrowserTabs mode=connections lists the connection of the installation that keeps the Space")
+             | None ->
+               match Browser_addon_observation.check_ego_identity gathered.ego_identities client with
+               | Ok () -> Ok {client;already_open=not opened.attached}
+               | Error detail -> again (fun () -> dropped ~second_controller:false detail))
+        (* A Space that was finished, or that is gone from ego, leaves its
+           installation serving no connection. The runtime replaces one a
+           caller opened; asked once, so a new one that lists nothing either
+           is an answer and not another round. *)
+        | [] when not opened.attached && Option.is_none replacing && not gathered.incomplete ->
+            attempt ~replacing:(Some opened.ego_service.instance_id)
+        | [] -> again (fun () -> dropped ~second_controller:false "the installation that declares it lists no connection")
+        | _::_::_ -> dropped ~second_controller:false "the installation that declares it lists more than one connection" in
+  confirm () in
   attempt ~replacing:None
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
   raw_result:Mcp_protocol.Mcp_types.tool_result}

@@ -9,7 +9,6 @@
   keeper_group_config
   patchbay_signal)
  (libraries
-  yojson
   otoml
   masc.otoml_strings
   unix

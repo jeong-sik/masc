@@ -47,6 +47,7 @@ type module_addr =
   | Mod_keeper of string
   | Mod_group of Keeper_group_config.id
   | Mod_addon of { run_id : string; installation_id : string }
+  | Mod_tool of string
   | Mod_domain of domain_source
   | Mod_utility of string
 
@@ -56,6 +57,8 @@ val module_addr_to_string : module_addr -> string
 type trigger_fact =
   | Turn_opened
   | Tool_called of { tool_name : string }
+  | Tool_succeeded of { tool_name : string }
+  | Tool_failed of { tool_name : string }
   | Turn_closed
   | Task_submitted
   | Task_transitioned of { to_status : string }
@@ -63,6 +66,7 @@ type trigger_fact =
   | Verification_verdict of verdict
   | Artifact_published
   | Addon_output_committed of { output_id : string }
+  | Addon_action_completed of { action_id : string }
   | Group_all_idle
   | Patch_stalled
   | Barrier_released
@@ -113,7 +117,11 @@ type out_port =
   | Out_verdict_rejected
   | Out_artifact_published
   | Out_turn_closed
+  | Out_tool_called
+  | Out_tool_succeeded
+  | Out_tool_failed
   | Out_addon_output of string
+  | Out_addon_action_completed of string
   | Out_group_all_idle
   | Out_stalled
   | Out_utility_fire
@@ -133,6 +141,8 @@ type in_port =
   | In_group_route_owner
   | In_group_broadcast
   | In_group_quorum of int
+  | In_addon_refresh
+  | In_addon_act of string
   | In_utility_slot of string
   | In_utility_trigger
 
@@ -191,10 +201,14 @@ val produced_ref_kinds : out_port -> payload_ref_kind list
 val required_ref_kinds : in_port -> payload_ref_kind list
 
 val out_port_matches_fact : out_port -> trigger_fact -> bool
+(** Match an incoming [trigger_fact] against an [out_port]. [Out_utility_fire]
+    matches [Barrier_released]; [Gate] utilities are forwarded internally by
+    [Patchbay_engine] via {!equal_out_port} without rewriting [fact]. *)
 val filter_matches_envelope : cable_filter -> trigger_envelope -> bool
 val envelope_revision_digest : trigger_envelope -> string
-(** Deterministic digest representing the committed revisions referenced by an
-    envelope, used for Sample & Hold feedback loop progression. *)
+(** Deterministic, length-prefixed digest representing the committed revisions
+    referenced by an envelope (collision-free across [':'], ['@'], and ['|']),
+    used for Sample & Hold feedback loop progression. *)
 
 type validation_error =
   | Empty_cable_id
@@ -233,4 +247,5 @@ val validate_graph :
 (** Validate utility declarations, jack/module compatibility, quorum bounds,
     slot/branch references, guaranteed-disjoint payload ref requirements, and
     absence of 0-delay combinational [Utility -> ... -> Utility] cycles.
-    Feedback cycles passing through [Mod_keeper] or [Mod_group] are allowed. *)
+    Feedback cycles passing through [Mod_keeper], [Mod_group], or [Mod_addon]
+    are allowed. *)

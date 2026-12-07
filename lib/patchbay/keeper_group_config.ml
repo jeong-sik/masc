@@ -261,7 +261,7 @@ let parse_toml ~id content =
                 (Invalid_schema
                    (Printf.sprintf "[group] must be a table, got %s"
                       (toml_value_kind other))))
-      | _ ->
+      | _ :: _ ->
           let unexpected =
             List.filter_map
               (fun (k, _) -> if String.equal k "group" then None else Some k)
@@ -353,7 +353,16 @@ let load_one ~config_root ~id =
               Error
                 (Io_error
                    (Printf.sprintf "read %s: %s" path (Unix.error_message code)))
-        | exception Sys_error msg -> Error (Io_error msg)
+        | exception Sys_error msg -> (
+            match Unix.lstat path with
+            | exception Unix.Unix_error (code, _, _) when code = Unix.ENOENT ->
+                Ok None
+            | exception Unix.Unix_error (code, _, _) ->
+                Error
+                  (Io_error
+                     (Printf.sprintf "stat %s: %s" path
+                        (Unix.error_message code)))
+            | _ -> Error (Io_error msg))
         | content -> (
             match parse_toml ~id content with
             | Ok group -> Ok (Some group)

@@ -365,6 +365,361 @@ let test_signal_rejects_bad_slots_branches_quorum_and_refs () =
               true
           | _ -> false))
 
+let test_signal_tool_and_bidirectional_addon_jacks () =
+  let reviewers = must_id "reviewers" in
+  let tool = Patchbay_signal.Mod_tool "masc_transition" in
+  let wkbl =
+    Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "wkbl" }
+  in
+  let pub =
+    Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "pub" }
+  in
+  Alcotest.(check string)
+    "tool addr string" "tool:masc_transition"
+    (Patchbay_signal.module_addr_to_string tool);
+  Alcotest.(check bool)
+    "tool addr equality" true
+    (Patchbay_signal.equal_module_addr tool
+       (Patchbay_signal.Mod_tool "masc_transition"));
+  Alcotest.(check bool)
+    "tool addr inequality" false
+    (Patchbay_signal.equal_module_addr tool
+       (Patchbay_signal.Mod_keeper "masc_transition"));
+  Alcotest.(check string)
+    "out tool called" "called"
+    (Patchbay_signal.out_port_to_string Patchbay_signal.Out_tool_called);
+  Alcotest.(check string)
+    "out tool succeeded" "succeeded"
+    (Patchbay_signal.out_port_to_string Patchbay_signal.Out_tool_succeeded);
+  Alcotest.(check string)
+    "out tool failed" "failed"
+    (Patchbay_signal.out_port_to_string Patchbay_signal.Out_tool_failed);
+  Alcotest.(check string)
+    "out addon action_completed" "action_completed:publish_card"
+    (Patchbay_signal.out_port_to_string
+       (Patchbay_signal.Out_addon_action_completed "publish_card"));
+  Alcotest.(check bool)
+    "addon output 'all' distinct from Out_trigger_all" false
+    (Patchbay_signal.equal_out_port
+       (Patchbay_signal.Out_addon_output "all")
+       Patchbay_signal.Out_trigger_all);
+  Alcotest.(check bool)
+    "addon output distinct from action_completed" false
+    (Patchbay_signal.equal_out_port
+       (Patchbay_signal.Out_addon_output "action_completed:x")
+       (Patchbay_signal.Out_addon_action_completed "x"));
+  Alcotest.(check string)
+    "in addon refresh" "refresh"
+    (Patchbay_signal.in_port_to_string Patchbay_signal.In_addon_refresh);
+  Alcotest.(check string)
+    "in addon act" "act:publish_card"
+    (Patchbay_signal.in_port_to_string
+       (Patchbay_signal.In_addon_act "publish_card"));
+  Alcotest.(check bool)
+    "equal In_addon_act" true
+    (Patchbay_signal.equal_in_port
+       (Patchbay_signal.In_addon_act "publish_card")
+       (Patchbay_signal.In_addon_act "publish_card"));
+  let expected_ref_count = List.length Patchbay_signal.all_payload_ref_kinds in
+  List.iter
+    (fun port ->
+      Alcotest.(check int)
+        ("produced_ref_kinds for " ^ Patchbay_signal.out_port_to_string port)
+        expected_ref_count
+        (List.length (Patchbay_signal.produced_ref_kinds port)))
+    [
+      Patchbay_signal.Out_tool_called;
+      Patchbay_signal.Out_tool_succeeded;
+      Patchbay_signal.Out_tool_failed;
+      Patchbay_signal.Out_addon_action_completed "publish_card";
+    ];
+  Alcotest.(check int)
+    "required_ref_kinds In_addon_refresh" 0
+    (List.length
+       (Patchbay_signal.required_ref_kinds Patchbay_signal.In_addon_refresh));
+  Alcotest.(check int)
+    "required_ref_kinds In_addon_act" 0
+    (List.length
+       (Patchbay_signal.required_ref_kinds
+          (Patchbay_signal.In_addon_act "publish_card")));
+  let mk_env source fact : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ev";
+      source;
+      subject_key = "s1";
+      fact;
+      refs = [];
+      actor = None;
+    }
+  in
+  let f_called = Patchbay_signal.Tool_called { tool_name = "masc_transition" } in
+  let f_ok = Patchbay_signal.Tool_succeeded { tool_name = "masc_transition" } in
+  let f_fail = Patchbay_signal.Tool_failed { tool_name = "masc_transition" } in
+  let f_act =
+    Patchbay_signal.Addon_action_completed { action_id = "publish_card" }
+  in
+  Alcotest.(check bool)
+    "Out_tool_called matches Tool_called" true
+    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_tool_called
+       f_called);
+  Alcotest.(check bool)
+    "Out_tool_called rejects Tool_succeeded" false
+    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_tool_called f_ok);
+  Alcotest.(check bool)
+    "Out_tool_succeeded matches Tool_succeeded" true
+    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_tool_succeeded
+       f_ok);
+  Alcotest.(check bool)
+    "Out_tool_failed matches Tool_failed" true
+    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_tool_failed f_fail);
+  Alcotest.(check bool)
+    "Out_addon_action_completed matches same id" true
+    (Patchbay_signal.out_port_matches_fact
+       (Patchbay_signal.Out_addon_action_completed "publish_card")
+       f_act);
+  Alcotest.(check bool)
+    "Out_addon_action_completed rejects other id" false
+    (Patchbay_signal.out_port_matches_fact
+       (Patchbay_signal.Out_addon_action_completed "other")
+       f_act);
+  let tool_filter = Patchbay_signal.Filter_tool_name "masc_transition" in
+  Alcotest.(check bool)
+    "Filter_tool_name matches Tool_called" true
+    (Patchbay_signal.filter_matches_envelope tool_filter (mk_env tool f_called));
+  Alcotest.(check bool)
+    "Filter_tool_name matches Tool_succeeded" true
+    (Patchbay_signal.filter_matches_envelope tool_filter (mk_env tool f_ok));
+  Alcotest.(check bool)
+    "Filter_tool_name matches Tool_failed" true
+    (Patchbay_signal.filter_matches_envelope tool_filter (mk_env tool f_fail));
+  Alcotest.(check bool)
+    "Filter_tool_name rejects Addon_action_completed" false
+    (Patchbay_signal.filter_matches_envelope tool_filter (mk_env pub f_act));
+  Alcotest.(check bool)
+    "Filter_tool_name rejects different tool" false
+    (Patchbay_signal.filter_matches_envelope
+       (Patchbay_signal.Filter_tool_name "other_tool")
+       (mk_env tool f_ok));
+  (* Valid graph including feedback cycle passing through async Mod_addon boundary *)
+  let utilities : (string * Patchbay_signal.utility_spec) list =
+    [ ("g1", `Gate Patchbay_signal.Gate_approval_clear) ]
+  in
+  let valid_cables =
+    [
+      make_cable ~id:"tool-refresh" ~from_owner:tool
+        ~from_port:Patchbay_signal.Out_tool_succeeded ~to_target:wkbl
+        ~to_port:Patchbay_signal.In_addon_refresh ();
+      make_cable ~id:"tool-failed-all" ~from_owner:tool
+        ~from_port:Patchbay_signal.Out_tool_failed
+        ~to_target:(Patchbay_signal.Mod_group reviewers)
+        ~to_port:Patchbay_signal.In_group_dispatch_one ();
+      make_cable ~id:"addon-to-gate" ~from_owner:pub
+        ~from_port:(Patchbay_signal.Out_addon_action_completed "publish_card")
+        ~to_target:(Patchbay_signal.Mod_utility "g1")
+        ~to_port:Patchbay_signal.In_utility_trigger ();
+      make_cable ~id:"gate-back-to-addon"
+        ~from_owner:(Patchbay_signal.Mod_utility "g1")
+        ~from_port:Patchbay_signal.Out_utility_fire ~to_target:pub
+        ~to_port:(Patchbay_signal.In_addon_act "publish_card") ();
+    ]
+  in
+  (match Patchbay_signal.validate_graph ~utilities ~cables:valid_cables with
+  | Ok () -> ()
+  | Error errs ->
+      let msg =
+        errs |> List.map Patchbay_signal.validation_error_to_string
+        |> String.concat "; "
+      in
+      Alcotest.failf "expected tool + addon async cycle valid, got: %s" msg);
+  (* Invalid cases: blank tool, bad tool out port, tool as target, blank addon action_id, bad addon in port *)
+  let invalid_cables =
+    [
+      make_cable ~id:"blank-tool"
+        ~from_owner:(Patchbay_signal.Mod_tool "  ")
+        ~from_port:Patchbay_signal.Out_tool_called ~to_target:wkbl
+        ~to_port:Patchbay_signal.In_addon_refresh ();
+      make_cable ~id:"bad-tool-out" ~from_owner:tool
+        ~from_port:Patchbay_signal.Out_task_submitted ~to_target:wkbl
+        ~to_port:Patchbay_signal.In_addon_refresh ();
+      make_cable ~id:"tool-as-target"
+        ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+        ~from_port:Patchbay_signal.Out_task_submitted ~to_target:tool
+        ~to_port:Patchbay_signal.In_addon_refresh ();
+      make_cable ~id:"blank-addon-act-in" ~from_owner:tool
+        ~from_port:Patchbay_signal.Out_tool_succeeded ~to_target:pub
+        ~to_port:(Patchbay_signal.In_addon_act " ") ();
+      make_cable ~id:"blank-addon-act-out" ~from_owner:pub
+        ~from_port:(Patchbay_signal.Out_addon_action_completed "")
+        ~to_target:(Patchbay_signal.Mod_keeper "alice")
+        ~to_port:Patchbay_signal.In_keeper_inbox ();
+      make_cable ~id:"bad-addon-in" ~from_owner:tool
+        ~from_port:Patchbay_signal.Out_tool_succeeded ~to_target:pub
+        ~to_port:Patchbay_signal.In_keeper_inbox ();
+      make_cable ~id:"reserved-addon-all" ~from_owner:pub
+        ~from_port:(Patchbay_signal.Out_addon_output "all")
+        ~to_target:(Patchbay_signal.Mod_keeper "alice")
+        ~to_port:Patchbay_signal.In_keeper_inbox ();
+      make_cable ~id:"reserved-addon-act" ~from_owner:pub
+        ~from_port:(Patchbay_signal.Out_addon_output "action_completed:x")
+        ~to_target:(Patchbay_signal.Mod_keeper "alice")
+        ~to_port:Patchbay_signal.In_keeper_inbox ();
+      make_cable ~id:"bad-domain-port"
+        ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+        ~from_port:Patchbay_signal.Out_verdict_approved
+        ~to_target:(Patchbay_signal.Mod_keeper "alice")
+        ~to_port:Patchbay_signal.In_keeper_inbox ();
+    ]
+  in
+  (match Patchbay_signal.validate_graph ~utilities:[] ~cables:invalid_cables with
+  | Ok () -> Alcotest.fail "expected invalid tool/addon cables to fail"
+  | Error errs ->
+      let has pred = List.exists pred errs in
+      Alcotest.(check bool)
+        "blank tool rejected" true
+        (has (function
+          | Patchbay_signal.Empty_port_identifier
+              { cable_id = "blank-tool"; _ } ->
+              true
+          | _ -> false));
+      Alcotest.(check bool)
+        "bad tool out rejected" true
+        (has (function
+          | Patchbay_signal.Incompatible_module_port
+              { cable_id = "bad-tool-out"; _ } ->
+              true
+          | _ -> false));
+      Alcotest.(check bool)
+        "tool as target rejected" true
+        (has (function
+          | Patchbay_signal.Incompatible_module_port
+              { cable_id = "tool-as-target"; _ } ->
+              true
+          | _ -> false));
+      Alcotest.(check bool)
+        "blank addon act in rejected" true
+        (has (function
+          | Patchbay_signal.Empty_port_identifier
+              { cable_id = "blank-addon-act-in"; _ } ->
+              true
+          | _ -> false));
+      Alcotest.(check bool)
+        "blank addon act out rejected" true
+        (has (function
+          | Patchbay_signal.Empty_port_identifier
+              { cable_id = "blank-addon-act-out"; _ } ->
+              true
+          | _ -> false));
+      Alcotest.(check bool)
+        "bad addon in rejected" true
+        (has (function
+          | Patchbay_signal.Incompatible_module_port
+              { cable_id = "bad-addon-in"; _ } ->
+              true
+          | _ -> false));
+      Alcotest.(check bool)
+        "reserved addon output 'all' rejected" true
+        (has (function
+          | Patchbay_signal.Incompatible_module_port
+              { cable_id = "reserved-addon-all"; _ } ->
+              true
+          | _ -> false));
+      Alcotest.(check bool)
+        "reserved addon output 'action_completed:*' rejected" true
+        (has (function
+          | Patchbay_signal.Incompatible_module_port
+              { cable_id = "reserved-addon-act"; _ } ->
+              true
+          | _ -> false));
+      Alcotest.(check bool)
+        "domain:tasks rejects verdict_approved" true
+        (has (function
+          | Patchbay_signal.Incompatible_module_port
+              { cable_id = "bad-domain-port"; _ } ->
+              true
+          | _ -> false)));
+  (* Goal-scoped filter allowed on Out_task_submitted and Out_artifact_published *)
+  let goal_cables =
+    [
+      make_cable ~id:"task-goal"
+        ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+        ~from_port:Patchbay_signal.Out_task_submitted
+        ~to_target:(Patchbay_signal.Mod_keeper "alice")
+        ~to_port:Patchbay_signal.In_keeper_inbox
+        ~filter:(Patchbay_signal.Filter_goal_id "g-1") ();
+      make_cable ~id:"art-goal"
+        ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_artifacts)
+        ~from_port:Patchbay_signal.Out_artifact_published
+        ~to_target:(Patchbay_signal.Mod_keeper "alice")
+        ~to_port:Patchbay_signal.In_keeper_inbox
+        ~filter:(Patchbay_signal.Filter_goal_id "g-1") ();
+    ]
+  in
+  (match Patchbay_signal.validate_graph ~utilities:[] ~cables:goal_cables with
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "expected goal-scoped cables valid, got: %s"
+        (errs |> List.map Patchbay_signal.validation_error_to_string
+       |> String.concat "; "));
+  (* Length-prefixed revision digest avoids ':', '@', '|' delimiter collisions *)
+  let d_a =
+    Patchbay_signal.envelope_revision_digest
+      {
+        (mk_env tool f_ok) with
+        refs =
+          [
+            {
+              kind = Patchbay_signal.Task_ref;
+              id = "a@b";
+              revision_digest = "c";
+            };
+          ];
+      }
+  in
+  let d_b =
+    Patchbay_signal.envelope_revision_digest
+      {
+        (mk_env tool f_ok) with
+        refs =
+          [
+            {
+              kind = Patchbay_signal.Task_ref;
+              id = "a";
+              revision_digest = "b@c";
+            };
+          ];
+      }
+  in
+  Alcotest.(check bool)
+    "digest distinguishes '@' boundary" false (String.equal d_a d_b);
+  let d_single_pipe =
+    Patchbay_signal.envelope_revision_digest
+      {
+        (mk_env tool f_ok) with
+        refs =
+          [
+            {
+              kind = Patchbay_signal.Task_ref;
+              id = "x";
+              revision_digest = "1|task:1:y@1:2";
+            };
+          ];
+      }
+  in
+  let d_two_refs =
+    Patchbay_signal.envelope_revision_digest
+      {
+        (mk_env tool f_ok) with
+        refs =
+          [
+            { kind = Patchbay_signal.Task_ref; id = "x"; revision_digest = "1" };
+            { kind = Patchbay_signal.Task_ref; id = "y"; revision_digest = "2" };
+          ];
+      }
+  in
+  Alcotest.(check bool)
+    "digest distinguishes '|' boundary" false
+    (String.equal d_single_pipe d_two_refs)
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -387,5 +742,7 @@ let () =
             test_signal_rejects_utility_combinational_cycle;
           Alcotest.test_case "rejects bad slots, branches, quorum, refs" `Quick
             test_signal_rejects_bad_slots_branches_quorum_and_refs;
+          Alcotest.test_case "tool and bidirectional addon jacks" `Quick
+            test_signal_tool_and_bidirectional_addon_jacks;
         ] );
     ]

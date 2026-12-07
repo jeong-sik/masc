@@ -100,6 +100,7 @@ type module_addr =
   | Mod_keeper of string
   | Mod_group of Keeper_group_config.id
   | Mod_addon of { run_id : string; installation_id : string }
+  | Mod_tool of string
   | Mod_domain of domain_source
   | Mod_utility of string
 
@@ -110,18 +111,21 @@ let equal_module_addr a b =
   | ( Mod_addon { run_id = r1; installation_id = i1 },
       Mod_addon { run_id = r2; installation_id = i2 } ) ->
       String.equal r1 r2 && String.equal i1 i2
+  | Mod_tool x, Mod_tool y -> String.equal x y
   | Mod_domain x, Mod_domain y -> equal_domain_source x y
   | Mod_utility x, Mod_utility y -> String.equal x y
   | ( Mod_keeper _,
-      (Mod_group _ | Mod_addon _ | Mod_domain _ | Mod_utility _) )
+      (Mod_group _ | Mod_addon _ | Mod_tool _ | Mod_domain _ | Mod_utility _) )
   | ( Mod_group _,
-      (Mod_keeper _ | Mod_addon _ | Mod_domain _ | Mod_utility _) )
+      (Mod_keeper _ | Mod_addon _ | Mod_tool _ | Mod_domain _ | Mod_utility _) )
   | ( Mod_addon _,
-      (Mod_keeper _ | Mod_group _ | Mod_domain _ | Mod_utility _) )
+      (Mod_keeper _ | Mod_group _ | Mod_tool _ | Mod_domain _ | Mod_utility _) )
+  | ( Mod_tool _,
+      (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_domain _ | Mod_utility _) )
   | ( Mod_domain _,
-      (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_utility _) )
+      (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_tool _ | Mod_utility _) )
   | ( Mod_utility _,
-      (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_domain _) ) ->
+      (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_tool _ | Mod_domain _) ) ->
       false
 
 let module_addr_to_string = function
@@ -129,12 +133,15 @@ let module_addr_to_string = function
   | Mod_group id -> "group:" ^ Keeper_group_config.id_to_string id
   | Mod_addon { run_id; installation_id } ->
       Printf.sprintf "addon:%s/%s" run_id installation_id
+  | Mod_tool name -> "tool:" ^ name
   | Mod_domain src -> "domain:" ^ domain_source_to_string src
   | Mod_utility id -> "utility:" ^ id
 
 type trigger_fact =
   | Turn_opened
   | Tool_called of { tool_name : string }
+  | Tool_succeeded of { tool_name : string }
+  | Tool_failed of { tool_name : string }
   | Turn_closed
   | Task_submitted
   | Task_transitioned of { to_status : string }
@@ -142,6 +149,7 @@ type trigger_fact =
   | Verification_verdict of verdict
   | Artifact_published
   | Addon_output_committed of { output_id : string }
+  | Addon_action_completed of { action_id : string }
   | Group_all_idle
   | Patch_stalled
   | Barrier_released
@@ -209,7 +217,11 @@ type out_port =
   | Out_verdict_rejected
   | Out_artifact_published
   | Out_turn_closed
+  | Out_tool_called
+  | Out_tool_succeeded
+  | Out_tool_failed
   | Out_addon_output of string
+  | Out_addon_action_completed of string
   | Out_group_all_idle
   | Out_stalled
   | Out_utility_fire
@@ -222,7 +234,11 @@ let out_port_to_string = function
   | Out_verdict_rejected -> "verdict_rejected"
   | Out_artifact_published -> "artifact_published"
   | Out_turn_closed -> "turn_closed"
+  | Out_tool_called -> "called"
+  | Out_tool_succeeded -> "succeeded"
+  | Out_tool_failed -> "failed"
   | Out_addon_output output_id -> output_id
+  | Out_addon_action_completed action_id -> "action_completed:" ^ action_id
   | Out_group_all_idle -> "all_idle"
   | Out_stalled -> "stalled"
   | Out_utility_fire -> "fire"
@@ -236,66 +252,106 @@ let equal_out_port a b =
   | Out_verdict_rejected, Out_verdict_rejected -> true
   | Out_artifact_published, Out_artifact_published -> true
   | Out_turn_closed, Out_turn_closed -> true
+  | Out_tool_called, Out_tool_called -> true
+  | Out_tool_succeeded, Out_tool_succeeded -> true
+  | Out_tool_failed, Out_tool_failed -> true
   | Out_addon_output x, Out_addon_output y -> String.equal x y
+  | Out_addon_action_completed x, Out_addon_action_completed y ->
+      String.equal x y
   | Out_group_all_idle, Out_group_all_idle -> true
   | Out_stalled, Out_stalled -> true
   | Out_utility_fire, Out_utility_fire -> true
   | Out_switch_branch x, Out_switch_branch y -> String.equal x y
   | ( Out_trigger_all,
       ( Out_task_submitted | Out_verdict_approved | Out_verdict_rejected
-      | Out_artifact_published | Out_turn_closed | Out_addon_output _
-      | Out_group_all_idle | Out_stalled | Out_utility_fire
-      | Out_switch_branch _ ) )
+      | Out_artifact_published | Out_turn_closed | Out_tool_called
+      | Out_tool_succeeded | Out_tool_failed | Out_addon_output _
+      | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
   | ( Out_task_submitted,
       ( Out_trigger_all | Out_verdict_approved | Out_verdict_rejected
-      | Out_artifact_published | Out_turn_closed | Out_addon_output _
-      | Out_group_all_idle | Out_stalled | Out_utility_fire
-      | Out_switch_branch _ ) )
+      | Out_artifact_published | Out_turn_closed | Out_tool_called
+      | Out_tool_succeeded | Out_tool_failed | Out_addon_output _
+      | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
   | ( Out_verdict_approved,
       ( Out_trigger_all | Out_task_submitted | Out_verdict_rejected
-      | Out_artifact_published | Out_turn_closed | Out_addon_output _
-      | Out_group_all_idle | Out_stalled | Out_utility_fire
-      | Out_switch_branch _ ) )
+      | Out_artifact_published | Out_turn_closed | Out_tool_called
+      | Out_tool_succeeded | Out_tool_failed | Out_addon_output _
+      | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
   | ( Out_verdict_rejected,
       ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
-      | Out_artifact_published | Out_turn_closed | Out_addon_output _
-      | Out_group_all_idle | Out_stalled | Out_utility_fire
-      | Out_switch_branch _ ) )
+      | Out_artifact_published | Out_turn_closed | Out_tool_called
+      | Out_tool_succeeded | Out_tool_failed | Out_addon_output _
+      | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
   | ( Out_artifact_published,
       ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
-      | Out_verdict_rejected | Out_turn_closed | Out_addon_output _
-      | Out_group_all_idle | Out_stalled | Out_utility_fire
-      | Out_switch_branch _ ) )
+      | Out_verdict_rejected | Out_turn_closed | Out_tool_called
+      | Out_tool_succeeded | Out_tool_failed | Out_addon_output _
+      | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
   | ( Out_turn_closed,
       ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
-      | Out_verdict_rejected | Out_artifact_published | Out_addon_output _
-      | Out_group_all_idle | Out_stalled | Out_utility_fire
-      | Out_switch_branch _ ) )
+      | Out_verdict_rejected | Out_artifact_published | Out_tool_called
+      | Out_tool_succeeded | Out_tool_failed | Out_addon_output _
+      | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
+  | ( Out_tool_called,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+      | Out_tool_succeeded | Out_tool_failed | Out_addon_output _
+      | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
+  | ( Out_tool_succeeded,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+      | Out_tool_called | Out_tool_failed | Out_addon_output _
+      | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
+  | ( Out_tool_failed,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+      | Out_tool_called | Out_tool_succeeded | Out_addon_output _
+      | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
   | ( Out_addon_output _,
       ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
       | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
-      | Out_group_all_idle | Out_stalled | Out_utility_fire
-      | Out_switch_branch _ ) )
+      | Out_tool_called | Out_tool_succeeded | Out_tool_failed
+      | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
+  | ( Out_addon_action_completed _,
+      ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
+      | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
+      | Out_tool_called | Out_tool_succeeded | Out_tool_failed
+      | Out_addon_output _ | Out_group_all_idle | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
   | ( Out_group_all_idle,
       ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
       | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
-      | Out_addon_output _ | Out_stalled | Out_utility_fire
-      | Out_switch_branch _ ) )
+      | Out_tool_called | Out_tool_succeeded | Out_tool_failed
+      | Out_addon_output _ | Out_addon_action_completed _ | Out_stalled
+      | Out_utility_fire | Out_switch_branch _ ) )
   | ( Out_stalled,
       ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
       | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
-      | Out_addon_output _ | Out_group_all_idle | Out_utility_fire
-      | Out_switch_branch _ ) )
+      | Out_tool_called | Out_tool_succeeded | Out_tool_failed
+      | Out_addon_output _ | Out_addon_action_completed _ | Out_group_all_idle
+      | Out_utility_fire | Out_switch_branch _ ) )
   | ( Out_utility_fire,
       ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
       | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
-      | Out_addon_output _ | Out_group_all_idle | Out_stalled
-      | Out_switch_branch _ ) )
+      | Out_tool_called | Out_tool_succeeded | Out_tool_failed
+      | Out_addon_output _ | Out_addon_action_completed _ | Out_group_all_idle
+      | Out_stalled | Out_switch_branch _ ) )
   | ( Out_switch_branch _,
       ( Out_trigger_all | Out_task_submitted | Out_verdict_approved
       | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
-      | Out_addon_output _ | Out_group_all_idle | Out_stalled
-      | Out_utility_fire ) ) ->
+      | Out_tool_called | Out_tool_succeeded | Out_tool_failed
+      | Out_addon_output _ | Out_addon_action_completed _ | Out_group_all_idle
+      | Out_stalled | Out_utility_fire ) ) ->
       false
 
 type out_jack = {
@@ -309,6 +365,8 @@ type in_port =
   | In_group_route_owner
   | In_group_broadcast
   | In_group_quorum of int
+  | In_addon_refresh
+  | In_addon_act of string
   | In_utility_slot of string
   | In_utility_trigger
 
@@ -318,6 +376,8 @@ let in_port_to_string = function
   | In_group_route_owner -> "route_owner"
   | In_group_broadcast -> "broadcast"
   | In_group_quorum k -> Printf.sprintf "quorum:%d" k
+  | In_addon_refresh -> "refresh"
+  | In_addon_act action_id -> "act:" ^ action_id
   | In_utility_slot slot -> "slot:" ^ slot
   | In_utility_trigger -> "trigger"
 
@@ -328,29 +388,46 @@ let equal_in_port a b =
   | In_group_route_owner, In_group_route_owner -> true
   | In_group_broadcast, In_group_broadcast -> true
   | In_group_quorum x, In_group_quorum y -> Int.equal x y
+  | In_addon_refresh, In_addon_refresh -> true
+  | In_addon_act x, In_addon_act y -> String.equal x y
   | In_utility_slot x, In_utility_slot y -> String.equal x y
   | In_utility_trigger, In_utility_trigger -> true
   | ( In_keeper_inbox,
       ( In_group_dispatch_one | In_group_route_owner | In_group_broadcast
-      | In_group_quorum _ | In_utility_slot _ | In_utility_trigger ) )
+      | In_group_quorum _ | In_addon_refresh | In_addon_act _
+      | In_utility_slot _ | In_utility_trigger ) )
   | ( In_group_dispatch_one,
       ( In_keeper_inbox | In_group_route_owner | In_group_broadcast
-      | In_group_quorum _ | In_utility_slot _ | In_utility_trigger ) )
+      | In_group_quorum _ | In_addon_refresh | In_addon_act _
+      | In_utility_slot _ | In_utility_trigger ) )
   | ( In_group_route_owner,
       ( In_keeper_inbox | In_group_dispatch_one | In_group_broadcast
-      | In_group_quorum _ | In_utility_slot _ | In_utility_trigger ) )
+      | In_group_quorum _ | In_addon_refresh | In_addon_act _
+      | In_utility_slot _ | In_utility_trigger ) )
   | ( In_group_broadcast,
       ( In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
-      | In_group_quorum _ | In_utility_slot _ | In_utility_trigger ) )
+      | In_group_quorum _ | In_addon_refresh | In_addon_act _
+      | In_utility_slot _ | In_utility_trigger ) )
   | ( In_group_quorum _,
       ( In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
-      | In_group_broadcast | In_utility_slot _ | In_utility_trigger ) )
+      | In_group_broadcast | In_addon_refresh | In_addon_act _
+      | In_utility_slot _ | In_utility_trigger ) )
+  | ( In_addon_refresh,
+      ( In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
+      | In_group_broadcast | In_group_quorum _ | In_addon_act _
+      | In_utility_slot _ | In_utility_trigger ) )
+  | ( In_addon_act _,
+      ( In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
+      | In_group_broadcast | In_group_quorum _ | In_addon_refresh
+      | In_utility_slot _ | In_utility_trigger ) )
   | ( In_utility_slot _,
       ( In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
-      | In_group_broadcast | In_group_quorum _ | In_utility_trigger ) )
+      | In_group_broadcast | In_group_quorum _ | In_addon_refresh
+      | In_addon_act _ | In_utility_trigger ) )
   | ( In_utility_trigger,
       ( In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
-      | In_group_broadcast | In_group_quorum _ | In_utility_slot _ ) ) ->
+      | In_group_broadcast | In_group_quorum _ | In_addon_refresh
+      | In_addon_act _ | In_utility_slot _ ) ) ->
       false
 
 type in_jack = {
@@ -402,20 +479,21 @@ type utility_spec =
   ]
 
 let produced_ref_kinds = function
-  | Out_task_submitted -> [ Task_ref ]
+  | Out_task_submitted -> [ Task_ref; Goal_ref ]
   | Out_verdict_approved | Out_verdict_rejected ->
       [ Verification_ref; Task_ref; Goal_ref; Artifact_ref ]
-  | Out_artifact_published -> [ Artifact_ref ]
+  | Out_artifact_published -> [ Artifact_ref; Task_ref; Goal_ref ]
   | Out_addon_output _ -> [ Addon_output_ref ]
   | Out_group_all_idle -> []
-  | Out_turn_closed | Out_stalled | Out_trigger_all | Out_utility_fire
-  | Out_switch_branch _ ->
+  | Out_turn_closed | Out_tool_called | Out_tool_succeeded | Out_tool_failed
+  | Out_addon_action_completed _ | Out_stalled | Out_trigger_all
+  | Out_utility_fire | Out_switch_branch _ ->
       all_payload_ref_kinds
 
 let required_ref_kinds = function
   | In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
-  | In_group_broadcast | In_group_quorum _ | In_utility_slot _
-  | In_utility_trigger ->
+  | In_group_broadcast | In_group_quorum _ | In_addon_refresh | In_addon_act _
+  | In_utility_slot _ | In_utility_trigger ->
       []
 
 let out_port_matches_fact port fact =
@@ -425,75 +503,122 @@ let out_port_matches_fact port fact =
   | Out_task_submitted -> (
       match fact with
       | Task_submitted -> true
-      | Turn_opened | Tool_called _ | Turn_closed | Task_transitioned _
-      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
-      | Addon_output_committed _ | Group_all_idle | Patch_stalled
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_transitioned _ | Goal_phase_changed _
+      | Verification_verdict _ | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
       | Barrier_released | Quorum_settled ->
           false)
   | Out_verdict_approved -> (
       match fact with
       | Verification_verdict Verdict_approved -> true
-      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
-      | Task_transitioned _ | Goal_phase_changed _
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _
       | Verification_verdict Verdict_rejected
-      | Artifact_published | Addon_output_committed _ | Group_all_idle
-      | Patch_stalled | Barrier_released | Quorum_settled ->
+      | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
           false)
   | Out_verdict_rejected -> (
       match fact with
       | Verification_verdict Verdict_rejected -> true
-      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
-      | Task_transitioned _ | Goal_phase_changed _
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _
       | Verification_verdict Verdict_approved
-      | Artifact_published | Addon_output_committed _ | Group_all_idle
-      | Patch_stalled | Barrier_released | Quorum_settled ->
+      | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
           false)
   | Out_artifact_published -> (
       match fact with
       | Artifact_published -> true
-      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
-      | Task_transitioned _ | Goal_phase_changed _ | Verification_verdict _
-      | Addon_output_committed _ | Group_all_idle | Patch_stalled
-      | Barrier_released | Quorum_settled ->
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Verification_verdict _
+      | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
+      | Patch_stalled | Barrier_released | Quorum_settled ->
           false)
   | Out_turn_closed -> (
       match fact with
       | Turn_closed -> true
-      | Turn_opened | Tool_called _ | Task_submitted | Task_transitioned _
-      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
-      | Addon_output_committed _ | Group_all_idle | Patch_stalled
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Task_submitted | Task_transitioned _ | Goal_phase_changed _
+      | Verification_verdict _ | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Out_tool_called -> (
+      match fact with
+      | Tool_called _ -> true
+      | Turn_opened | Tool_succeeded _ | Tool_failed _ | Turn_closed
+      | Task_submitted | Task_transitioned _ | Goal_phase_changed _
+      | Verification_verdict _ | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Out_tool_succeeded -> (
+      match fact with
+      | Tool_succeeded _ -> true
+      | Turn_opened | Tool_called _ | Tool_failed _ | Turn_closed
+      | Task_submitted | Task_transitioned _ | Goal_phase_changed _
+      | Verification_verdict _ | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Out_tool_failed -> (
+      match fact with
+      | Tool_failed _ -> true
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Turn_closed
+      | Task_submitted | Task_transitioned _ | Goal_phase_changed _
+      | Verification_verdict _ | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
       | Barrier_released | Quorum_settled ->
           false)
   | Out_addon_output expected -> (
       match fact with
       | Addon_output_committed { output_id } -> String.equal expected output_id
-      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
-      | Task_transitioned _ | Goal_phase_changed _ | Verification_verdict _
-      | Artifact_published | Group_all_idle | Patch_stalled | Barrier_released
-      | Quorum_settled ->
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          false)
+  | Out_addon_action_completed expected -> (
+      match fact with
+      | Addon_action_completed { action_id } -> String.equal expected action_id
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
+      | Addon_output_committed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
           false)
   | Out_group_all_idle -> (
       match fact with
       | Group_all_idle -> true
-      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
-      | Task_transitioned _ | Goal_phase_changed _ | Verification_verdict _
-      | Artifact_published | Addon_output_committed _ | Patch_stalled
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
+      | Addon_output_committed _ | Addon_action_completed _ | Patch_stalled
       | Barrier_released | Quorum_settled ->
           false)
   | Out_stalled -> (
       match fact with
       | Patch_stalled -> true
-      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
-      | Task_transitioned _ | Goal_phase_changed _ | Verification_verdict _
-      | Artifact_published | Addon_output_committed _ | Group_all_idle
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
+      | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
       | Barrier_released | Quorum_settled ->
           false)
   | Out_utility_fire -> (
       match fact with
       | Barrier_released -> true
-      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
-      | Task_transitioned _ | Goal_phase_changed _ | Verification_verdict _
-      | Artifact_published | Addon_output_committed _ | Group_all_idle
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
+      | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
       | Patch_stalled | Quorum_settled ->
           false)
 
@@ -503,18 +628,22 @@ let filter_matches_envelope filter (env : trigger_envelope) =
   | Filter_verdict expected -> (
       match env.fact with
       | Verification_verdict actual -> equal_verdict expected actual
-      | Turn_opened | Tool_called _ | Turn_closed | Task_submitted
-      | Task_transitioned _ | Goal_phase_changed _ | Artifact_published
-      | Addon_output_committed _ | Group_all_idle | Patch_stalled
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
       | Barrier_released | Quorum_settled ->
           false)
   | Filter_tool_name expected -> (
       match env.fact with
-      | Tool_called { tool_name } -> String.equal expected tool_name
+      | Tool_called { tool_name }
+      | Tool_succeeded { tool_name }
+      | Tool_failed { tool_name } ->
+          String.equal expected tool_name
       | Turn_opened | Turn_closed | Task_submitted | Task_transitioned _
       | Goal_phase_changed _ | Verification_verdict _ | Artifact_published
-      | Addon_output_committed _ | Group_all_idle | Patch_stalled
-      | Barrier_released | Quorum_settled ->
+      | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
+      | Patch_stalled | Barrier_released | Quorum_settled ->
           false)
   | Filter_goal_id expected ->
       List.exists
@@ -530,13 +659,14 @@ let envelope_revision_digest (env : trigger_envelope) =
   let parts =
     env.refs
     |> List.map (fun (r : payload_ref) ->
-           Printf.sprintf "%s:%s@%s"
+           Printf.sprintf "%s:%d:%s@%d:%s"
              (payload_ref_kind_to_string r.kind)
-             r.id r.revision_digest)
+             (String.length r.id) r.id
+             (String.length r.revision_digest) r.revision_digest)
     |> List.sort_uniq String.compare
   in
   match parts with
-  | [] -> "event:" ^ env.event_id
+  | [] -> Printf.sprintf "event:%d:%s" (String.length env.event_id) env.event_id
   | [ single ] -> single
   | many -> String.concat "|" many
 
@@ -708,6 +838,11 @@ let validate_module_addr ~cable_id ~side addr =
           []
       in
       e1 @ e2
+  | Mod_tool name ->
+      if is_blank name then
+        [ Empty_port_identifier { cable_id; detail = side ^ " tool name" } ]
+      else
+        []
   | Mod_utility uid ->
       if is_blank uid then
         [ Empty_port_identifier { cable_id; detail = side ^ " utility id" } ]
@@ -722,7 +857,9 @@ let validate_out_jack ~cable_id ~util_tbl (jack : out_jack) =
                     | Out_verdict_rejected | Out_artifact_published
                     | Out_turn_closed | Out_stalled) ->
         []
-    | Mod_keeper _, (Out_addon_output _ | Out_group_all_idle | Out_utility_fire
+    | Mod_keeper _, (Out_tool_called | Out_tool_succeeded | Out_tool_failed
+                    | Out_addon_output _ | Out_addon_action_completed _
+                    | Out_group_all_idle | Out_utility_fire
                     | Out_switch_branch _) ->
         [
           Incompatible_module_port
@@ -737,7 +874,9 @@ let validate_out_jack ~cable_id ~util_tbl (jack : out_jack) =
                    | Out_verdict_rejected | Out_artifact_published
                    | Out_turn_closed | Out_group_all_idle | Out_stalled) ->
         []
-    | Mod_group _, (Out_addon_output _ | Out_utility_fire | Out_switch_branch _) ->
+    | Mod_group _, (Out_tool_called | Out_tool_succeeded | Out_tool_failed
+                   | Out_addon_output _ | Out_addon_action_completed _
+                   | Out_utility_fire | Out_switch_branch _) ->
         [
           Incompatible_module_port
             {
@@ -751,11 +890,36 @@ let validate_out_jack ~cable_id ~util_tbl (jack : out_jack) =
     | Mod_addon _, Out_addon_output output_id ->
         if is_blank output_id then
           [ Empty_port_identifier { cable_id; detail = "addon output_id" } ]
+        else if String.equal output_id "all" then
+          [
+            Incompatible_module_port
+              {
+                cable_id;
+                detail = "addon output_id 'all' is reserved; use out.all";
+              };
+          ]
+        else if String.starts_with ~prefix:"action_completed:" output_id then
+          [
+            Incompatible_module_port
+              {
+                cable_id;
+                detail =
+                  Printf.sprintf
+                    "addon output_id '%s' is reserved; use out.action_completed:<action_id>"
+                    output_id;
+              };
+          ]
+        else
+          []
+    | Mod_addon _, Out_addon_action_completed action_id ->
+        if is_blank action_id then
+          [ Empty_port_identifier { cable_id; detail = "addon action_id" } ]
         else
           []
     | Mod_addon _, (Out_task_submitted | Out_verdict_approved
                    | Out_verdict_rejected | Out_artifact_published
-                   | Out_turn_closed | Out_group_all_idle | Out_stalled
+                   | Out_turn_closed | Out_tool_called | Out_tool_succeeded
+                   | Out_tool_failed | Out_group_all_idle | Out_stalled
                    | Out_utility_fire | Out_switch_branch _) ->
         [
           Incompatible_module_port
@@ -766,20 +930,73 @@ let validate_out_jack ~cable_id ~util_tbl (jack : out_jack) =
                   (out_port_to_string jack.port);
             };
         ]
-    | Mod_domain _, (Out_trigger_all | Out_task_submitted | Out_verdict_approved
-                    | Out_verdict_rejected | Out_artifact_published) ->
+    | Mod_tool _, (Out_trigger_all | Out_tool_called | Out_tool_succeeded
+                  | Out_tool_failed) ->
         []
-    | Mod_domain _, (Out_turn_closed | Out_addon_output _ | Out_group_all_idle
-                    | Out_stalled | Out_utility_fire | Out_switch_branch _) ->
+    | Mod_tool _, (Out_task_submitted | Out_verdict_approved
+                  | Out_verdict_rejected | Out_artifact_published
+                  | Out_turn_closed | Out_addon_output _
+                  | Out_addon_action_completed _ | Out_group_all_idle
+                  | Out_stalled | Out_utility_fire | Out_switch_branch _) ->
         [
           Incompatible_module_port
             {
               cable_id;
               detail =
-                Printf.sprintf "domain does not expose out.%s"
+                Printf.sprintf "tool does not expose out.%s"
                   (out_port_to_string jack.port);
             };
         ]
+    | Mod_domain src, port ->
+        let allowed =
+          match (src, port) with
+          | ( ( Domain_tasks | Domain_goals | Domain_verifier | Domain_artifacts
+              | Domain_board ),
+              Out_trigger_all ) ->
+              true
+          | Domain_tasks, Out_task_submitted -> true
+          | Domain_verifier, (Out_verdict_approved | Out_verdict_rejected) ->
+              true
+          | Domain_artifacts, Out_artifact_published -> true
+          | ( Domain_tasks,
+              ( Out_verdict_approved | Out_verdict_rejected
+              | Out_artifact_published | Out_turn_closed | Out_tool_called
+              | Out_tool_succeeded | Out_tool_failed | Out_addon_output _
+              | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+              | Out_utility_fire | Out_switch_branch _ ) )
+          | ( Domain_verifier,
+              ( Out_task_submitted | Out_artifact_published | Out_turn_closed
+              | Out_tool_called | Out_tool_succeeded | Out_tool_failed
+              | Out_addon_output _ | Out_addon_action_completed _
+              | Out_group_all_idle | Out_stalled | Out_utility_fire
+              | Out_switch_branch _ ) )
+          | ( Domain_artifacts,
+              ( Out_task_submitted | Out_verdict_approved | Out_verdict_rejected
+              | Out_turn_closed | Out_tool_called | Out_tool_succeeded
+              | Out_tool_failed | Out_addon_output _
+              | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+              | Out_utility_fire | Out_switch_branch _ ) )
+          | ( (Domain_goals | Domain_board),
+              ( Out_task_submitted | Out_verdict_approved | Out_verdict_rejected
+              | Out_artifact_published | Out_turn_closed | Out_tool_called
+              | Out_tool_succeeded | Out_tool_failed | Out_addon_output _
+              | Out_addon_action_completed _ | Out_group_all_idle | Out_stalled
+              | Out_utility_fire | Out_switch_branch _ ) ) ->
+              false
+        in
+        if allowed then
+          []
+        else
+          [
+            Incompatible_module_port
+              {
+                cable_id;
+                detail =
+                  Printf.sprintf "domain:%s does not expose out.%s"
+                    (domain_source_to_string src)
+                    (out_port_to_string port);
+              };
+          ]
     | Mod_utility uid, port -> (
         if is_blank uid then
           []
@@ -791,8 +1008,9 @@ let validate_out_jack ~cable_id ~util_tbl (jack : out_jack) =
               | Out_utility_fire -> []
               | Out_trigger_all | Out_task_submitted | Out_verdict_approved
               | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
-              | Out_addon_output _ | Out_group_all_idle | Out_stalled
-              | Out_switch_branch _ ->
+              | Out_tool_called | Out_tool_succeeded | Out_tool_failed
+              | Out_addon_output _ | Out_addon_action_completed _
+              | Out_group_all_idle | Out_stalled | Out_switch_branch _ ->
                   [
                     Incompatible_module_port
                       {
@@ -822,8 +1040,9 @@ let validate_out_jack ~cable_id ~util_tbl (jack : out_jack) =
                     ]
               | Out_trigger_all | Out_task_submitted | Out_verdict_approved
               | Out_verdict_rejected | Out_artifact_published | Out_turn_closed
-              | Out_addon_output _ | Out_group_all_idle | Out_stalled
-              | Out_utility_fire ->
+              | Out_tool_called | Out_tool_succeeded | Out_tool_failed
+              | Out_addon_output _ | Out_addon_action_completed _
+              | Out_group_all_idle | Out_stalled | Out_utility_fire ->
                   [
                     Incompatible_module_port
                       {
@@ -845,7 +1064,8 @@ let validate_in_jack ~cable_id ~util_tbl (jack : in_jack) =
         match jack.port with
         | In_keeper_inbox -> []
         | In_group_dispatch_one | In_group_route_owner | In_group_broadcast
-        | In_group_quorum _ | In_utility_slot _ | In_utility_trigger ->
+        | In_group_quorum _ | In_addon_refresh | In_addon_act _
+        | In_utility_slot _ | In_utility_trigger ->
             [
               Incompatible_module_port
                 {
@@ -861,7 +1081,8 @@ let validate_in_jack ~cable_id ~util_tbl (jack : in_jack) =
             []
         | In_group_quorum k ->
             if k < 1 then [ Invalid_quorum { cable_id; required = k } ] else []
-        | In_keeper_inbox | In_utility_slot _ | In_utility_trigger ->
+        | In_keeper_inbox | In_addon_refresh | In_addon_act _
+        | In_utility_slot _ | In_utility_trigger ->
             [
               Incompatible_module_port
                 {
@@ -871,12 +1092,35 @@ let validate_in_jack ~cable_id ~util_tbl (jack : in_jack) =
                       (in_port_to_string jack.port);
                 };
             ])
-    | Mod_addon _ ->
+    | Mod_addon _ -> (
+        match jack.port with
+        | In_addon_refresh -> []
+        | In_addon_act action_id ->
+            if is_blank action_id then
+              [
+                Empty_port_identifier { cable_id; detail = "addon action_id" };
+              ]
+            else
+              []
+        | In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
+        | In_group_broadcast | In_group_quorum _ | In_utility_slot _
+        | In_utility_trigger ->
+            [
+              Incompatible_module_port
+                {
+                  cable_id;
+                  detail =
+                    Printf.sprintf
+                      "addon only exposes in.refresh and in.act:<action_id>, got in.%s"
+                      (in_port_to_string jack.port);
+                };
+            ])
+    | Mod_tool _ ->
         [
           Incompatible_module_port
             {
               cable_id;
-              detail = "addon modules do not accept trigger In jacks in stage 1";
+              detail = "tool modules are output-only and have no In jacks";
             };
         ]
     | Mod_domain _ ->
@@ -908,7 +1152,8 @@ let validate_in_jack ~cable_id ~util_tbl (jack : in_jack) =
                       Undeclared_join_slot { cable_id; utility_id = uid; slot };
                     ]
               | In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
-              | In_group_broadcast | In_group_quorum _ | In_utility_trigger ->
+              | In_group_broadcast | In_group_quorum _ | In_addon_refresh
+              | In_addon_act _ | In_utility_trigger ->
                   [
                     Incompatible_module_port
                       {
@@ -923,7 +1168,8 @@ let validate_in_jack ~cable_id ~util_tbl (jack : in_jack) =
               match jack.port with
               | In_utility_trigger -> []
               | In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
-              | In_group_broadcast | In_group_quorum _ | In_utility_slot _ ->
+              | In_group_broadcast | In_group_quorum _ | In_addon_refresh
+              | In_addon_act _ | In_utility_slot _ ->
                   [
                     Incompatible_module_port
                       {
@@ -1013,9 +1259,11 @@ let validate_graph ~utilities ~cables =
             in
             Hashtbl.replace util_edges src (dst :: prev)
       | ( Mod_utility _,
-          (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_domain _) )
-      | ( (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_domain _),
-          ( Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_domain _
+          (Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_tool _ | Mod_domain _)
+        )
+      | ( ( Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_tool _
+          | Mod_domain _ ),
+          ( Mod_keeper _ | Mod_group _ | Mod_addon _ | Mod_tool _ | Mod_domain _
           | Mod_utility _ ) ) ->
           ())
     cables;

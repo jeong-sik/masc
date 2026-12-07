@@ -13,8 +13,11 @@ val run :
     or that 127.0.0.1 cannot reach. Before the running server is asked to stop,
     this build reads the stores whose policy can refuse boot and judges the
     runtime.toml the replacement's boot loads, as that boot judges it
-    ({!Keeper_runtime_config.judge_file}); either refusal leaves the server
-    running.
+    ({!Keeper_runtime_config.judge_file}). It also builds the login clients
+    of the workspace's config.json from this command's environment, which the
+    replacement inherits, as that boot builds them
+    ({!Server_account_login.clients_of_config}). Any of these refusals leaves
+    the server running.
     The replacement is
     [masc start --wait-for-previous-owner] when a server was asked to stop and
     plain [masc start] when none ran, spawned in a session of its own (no

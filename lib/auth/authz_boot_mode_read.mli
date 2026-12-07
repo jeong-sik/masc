@@ -105,6 +105,13 @@ type login_clients =
     a server does not judge one config and log persons in with another. *)
 val multi_account_login_clients : multi_account -> login_clients
 
+(** The login clients of [config.json] under [base_path], for a command that
+    holds no lease. They come from the one read that {!check_config} judges,
+    so a file that does not decode gives its refusal and no clients. *)
+val read_login_clients
+  :  base_path:string
+  -> (login_clients, Authz_boot_mode.refusal) result
+
 (** What a boot discovers on a base path before serving. *)
 type boot_state =
   | Needs_auto_bootstrap of

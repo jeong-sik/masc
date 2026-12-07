@@ -54,6 +54,23 @@ type attached = {
       (** The worker that serves the Space of this name ends on its own, as
           one whose process died does. A worker started for the name
           afterwards serves it again. *)
+  hold_space : string -> unit;
+      (** A worker started for the Space of this name does not answer its
+          start until {!release_space}: its installation stays coming up. *)
+  release_space : string -> unit;
+  fail_observation : string -> unit;
+      (** The worker that serves the Space of this name fails each
+          observation it is asked for and keeps running. A worker started for
+          the name afterwards observes again. *)
+  lose_reply : string -> unit;
+      (** The reply to the next command the worker that serves the Space of
+          this name receives is lost: its transport fails, the command is not
+          recorded, and the worker keeps serving. *)
+  declare_space : name:string -> profile:string -> string;
+      (** The operator attaches one more installation of this worker's
+          package, told to serve the Space of this name ({!opened_space}),
+          and this answers its instance without waiting for its start. It is
+          the caller's to detach. *)
 }
 
 (** A Space the scripted ego opens for a worker whose declaration names it:

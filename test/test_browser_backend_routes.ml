@@ -183,13 +183,27 @@ let installations ~config=
     @ List.map (fun (unready:Lane_addon_unready.t) -> unready.instance_id) reading.unready)
 (* The handle a case holds from before an installation attached no longer
    matches the services, so a connection is asked on one acquired now. *)
-let answers ~config client=
+let issue_on ~config client=
   let host=match Browser_addon_host.connect ~config ~access:Lane_addon_sources.Operator_configuration
       ~principal:host_actor ~reserved:[] with
     | Ok host -> host | Error _ -> fail "the browser services must connect" in
-  match Browser_addon_host.issue host ~preference:(Browser_selection.Exact (live client)) B.Tabs_list with
+  Browser_addon_host.issue host ~preference:(Browser_selection.Exact (live client)) B.Tabs_list
+let answers ~config client=match issue_on ~config client with
   | Ok _ -> ()
   | Error result -> fail ("the first connection must still answer: " ^ Tool_result.message result)
+(* The installations that serve, and whether one failed. *)
+let serving ~config=List.map (fun (service:Lane_addon_runtime.browser_service) -> service.instance_id)
+  (Lane_addon_runtime.browser_services ~config ~access:Lane_addon_sources.Operator_configuration)
+let has_failed ~config id=
+  let reading=Lane_addon_runtime.browser_service_reading ~config ~access:Lane_addon_sources.Operator_configuration in
+  List.exists (fun (unready:Lane_addon_unready.t) -> unready.instance_id=id && match unready.reason with
+    | Lane_addon_unready.Failed _ -> true
+    | Lane_addon_unready.Starting|Stopping|Detaching -> false) reading.unready
+let only_worker=function [(worker:F.attached)] -> worker | []|_::_::_ -> fail "one ego worker is the fixture"
+let refused_saying name needle=function
+  | Error (Browser_addon_host.Space_refused detail) when String_util.string_contains_substring ~needle detail -> ()
+  | Error (Browser_addon_host.Space_refused detail|Space_unavailable detail|Space_failed detail) -> fail (name ^ ": " ^ detail)
+  | Ok (_:Browser_addon_host.opened_space) -> fail (name ^ ": the Space must not open")
 (* An installation ends some time after its worker's process does. *)
 let eventually name holds=
   let rec wait left=if holds () then () else if left=0 then fail (name ^ ": not within five seconds")
@@ -322,6 +336,170 @@ let a_second_controller_of_a_space_is_not_kept () =
     check (list string) "the installation started for it is gone" own (installations ~config);
     answers ~config held)
 
+(* The run loop's own observation that fails is followed by nothing: the
+   installation would stay failed and refuse every ego command. *)
+let a_space_whose_observation_fails_is_detached () =
+  let mine=opened_client 6 "Keeper space" in
+  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=mine}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      let source=only_worker attached in
+      let opened ()=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Default") in
+      ignore (opened ());
+      source.F.fail_observation "Keeper space";
+      (* A command that may have changed the page is followed by an
+         observation. Its own answer is not what this case reads. *)
+      ignore (issue_on ~config mine);
+      eventually "the installation whose observation failed is detached" (fun () -> installations ~config=own);
+      answers ~config ego;
+      let again=opened () in
+      check bool "the Space opens again, on a new installation" true
+        (again.client.client_id=mine.client_id && not again.already_open))
+
+(* A reply that is lost leaves the installation failed until its next
+   observation, which the runtime asks for at once. It is not detached. *)
+let a_lost_reply_does_not_end_the_installation () =
+  let mine=opened_client 6 "Keeper space" in
+  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=mine}] [one Ego [ego]]
+    (fun ~config ~own:_ ~attached ->
+      let source=only_worker attached in
+      let opened ()=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Default") in
+      ignore (opened ());
+      let before=installations ~config in
+      source.F.lose_reply "Keeper space";
+      (match issue_on ~config mine with
+       | Error _ -> ()
+       | Ok _ -> fail "a command whose reply the worker lost must not be answered");
+      eventually "the installation serves again" (fun () -> Result.is_ok (issue_on ~config mine));
+      check (list string) "it is the installation that was there" before (installations ~config);
+      check bool "and its Space is answered as already open" true (opened ()).already_open)
+
+(* A caller cancelled while its worker comes up would leave an installation
+   nobody waits for, and a worker that never answers its start would stand as
+   a controller nobody can observe. *)
+let a_caller_that_leaves_while_its_worker_starts_leaves_nothing () =
+  let mine=opened_client 6 "Slow space" in
+  run_opening ~opened:[{F.name="Slow space";profile="Default";client=mine}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      let source=only_worker attached in
+      source.F.hold_space "Slow space";
+      (match Eio.Fiber.first
+         (fun () -> Some (open_space ~config ~name:"Slow space" ~profile:"Default"))
+         (fun () -> eventually "its worker is coming up" (fun () ->
+            List.length (installations ~config)=List.length own+1);None) with
+       | None -> ()
+       | Some _ -> fail "a Space whose worker is held must not be answered");
+      eventually "the installation it attached is detached" (fun () -> installations ~config=own);
+      answers ~config ego;
+      source.F.release_space "Slow space";
+      let again=opened_or_fail (open_space ~config ~name:"Slow space" ~profile:"Default") in
+      check bool "the next caller opens the Space" true
+        (again.client.client_id=mine.client_id && not again.already_open))
+
+(* The host waits while another installation comes up before it reads the
+   connections. A caller cancelled in that wait leaves nothing it attached. *)
+let a_caller_that_leaves_while_the_host_reads_leaves_nothing () =
+  let slow=opened_client 6 "Slow space" and mine=opened_client 7 "Keeper space" in
+  run_opening ~opened:[{F.name="Slow space";profile="Default";client=slow};
+      {F.name="Keeper space";profile="Profile 1";client=mine}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      let source=only_worker attached in
+      source.F.hold_space "Slow space";
+      Eio.Switch.run (fun sw ->
+        let held_open=Eio.Fiber.fork_promise ~sw (fun () ->
+          open_space ~config ~name:"Slow space" ~profile:"Default") in
+        eventually "the held worker is coming up" (fun () ->
+          List.length (installations ~config)=List.length own+1);
+        let held=installations ~config in
+        (match Eio.Fiber.first
+           (fun () -> Some (open_space ~config ~name:"Keeper space" ~profile:"Profile 1"))
+           (fun () -> eventually "its own worker serves" (fun () ->
+              List.length (serving ~config)=List.length own+1);None) with
+         | None -> ()
+         | Some _ -> fail "a Space is not answered while another installation is coming up");
+        eventually "what the caller that left attached is detached" (fun () -> installations ~config=held);
+        source.F.release_space "Slow space";
+        let held_open=opened_or_fail (Eio.Promise.await_exn held_open) in
+        check bool "the held Space opens once it is released" true (held_open.client.client_id=slow.client_id);
+        let again=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Profile 1") in
+        check bool "and the Space the caller left opens for the next one" true
+          (again.client.client_id=mine.client_id && not again.already_open)))
+
+(* An installation the operator attached for a name is the operator's: its
+   Space is answered, and one that failed is not replaced. While it stays
+   failed no worker is started for any name, because no ego command would be
+   served. *)
+let an_operators_installation_is_left_to_the_operator () =
+  let declared=opened_client 6 "Declared space" in
+  run_opening ~opened:[{F.name="Declared space";profile="Default";client=declared}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      let source=only_worker attached in
+      let serves=source.F.declare_space ~name:"Declared space" ~profile:"Default" in
+      eventually "the operator's installation serves" (fun () -> List.mem serves (serving ~config));
+      let opened=opened_or_fail (open_space ~config ~name:"Declared space" ~profile:"Default") in
+      check bool "its Space is answered as already open" true
+        (opened.client.client_id=declared.client_id && opened.already_open);
+      (* The scripted ego does not open this name, so this worker's start fails. *)
+      let failed=source.F.declare_space ~name:"Unknown" ~profile:"Default" in
+      eventually "the operator's second installation failed" (fun () -> has_failed ~config failed);
+      refused_saying "the name the failed installation declares" "the operator attached"
+        (open_space ~config ~name:"Unknown" ~profile:"Default");
+      refused_saying "another name" "while an ego installation is failed"
+        (open_space ~config ~name:"Another" ~profile:"Default");
+      check (list string) "no worker was started for either"
+        (List.sort compare (serves :: failed :: own)) (installations ~config))
+
+(* An installation told to serve a Space by its number is not known by the
+   Space's name, and a caller that does not read it sees no second
+   connection. Its declaration says the Space is taken. *)
+let a_space_declared_by_number_gets_no_second_controller () =
+  (* The fixture's runtime.toml tells its ego worker to serve Space 0. *)
+  let numbered={(client 6 B.Ego_lite B.Ego_task_space) with space=Some {B.id=0;name="By number"}} in
+  run_opening ~opened:[{F.name="By number";profile="Default";client=numbered}] [one Ego [ego]]
+    (fun ~config ~own ~attached:_ ->
+      (match open_space ~config ~name:"By number" ~profile:"Default" with
+       | Error (Browser_addon_host.Space_failed detail)
+         when String_util.string_contains_substring ~needle:"declared by its number" detail -> ()
+       | Error (Browser_addon_host.Space_refused detail|Space_unavailable detail|Space_failed detail) -> fail detail
+       | Ok _ -> fail "a Space an installation declares by number must not get a second controller");
+      check (list string) "the installation started for it is gone" own (installations ~config);
+      answers ~config ego)
+
+(* An installation a caller opened that turns out to be a second controller
+   is removed even when an earlier call attached it. *)
+let a_space_that_gains_a_second_controller_is_given_up () =
+  let mine=opened_client 6 "Keeper space" in
+  let theirs={ego with space=mine.space} in
+  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=mine}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      let source=only_worker attached in
+      ignore (opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Default"));
+      source.F.set_snapshot (F.Snapshot_clients [theirs]);
+      (match open_space ~config ~name:"Keeper space" ~profile:"Default" with
+       | Error (Browser_addon_host.Space_failed _) -> ()
+       | Ok _ -> fail "a Space two installations control must not be answered"
+       | Error (Browser_addon_host.Space_refused detail|Space_unavailable detail) -> fail detail);
+      check (list string) "the installation a caller opened for it is gone" own (installations ~config);
+      answers ~config theirs)
+
+(* The Space is confirmed on a reading of every connection. One that cannot
+   be taken, with the installations as they were, says nothing for it. *)
+let a_space_that_cannot_be_confirmed_is_not_kept () =
+  let mine=opened_client 6 "Keeper space" in
+  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=mine}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      let source=only_worker attached in
+      source.F.set_snapshot F.Snapshot_unavailable;
+      (match open_space ~config ~name:"Keeper space" ~profile:"Default" with
+       | Error (Browser_addon_host.Space_failed _) -> ()
+       | Ok _ -> fail "a Space is not answered while another installation's connections are unknown"
+       | Error (Browser_addon_host.Space_refused detail|Space_unavailable detail) -> fail detail);
+      check (list string) "the installation started for it is gone" own (installations ~config);
+      source.F.set_snapshot (F.Snapshot_clients [ego]);
+      let opened=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Default") in
+      check bool "once they are known the Space opens" true
+        (opened.client.client_id=mine.client_id && not opened.already_open);
+      answers ~config mine)
+
 (* A service that advertises no browser command still serves its source:
    it is counted, so the source is not given to another, and a command to it
    is refused before any worker. *)
@@ -338,4 +516,15 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "two Spaces open at once" `Slow two_spaces_open_at_once;
   test_case "a Space whose worker ends is detached" `Slow a_space_whose_worker_ends_is_detached;
   test_case "a finished Space opens again on a new installation" `Slow a_finished_space_opens_again_on_a_new_installation;
-  test_case "a second controller of a Space is not kept" `Slow a_second_controller_of_a_space_is_not_kept]]
+  test_case "a second controller of a Space is not kept" `Slow a_second_controller_of_a_space_is_not_kept;
+  test_case "a Space whose observation fails is detached" `Slow a_space_whose_observation_fails_is_detached;
+  test_case "a lost reply does not end the installation" `Slow a_lost_reply_does_not_end_the_installation;
+  test_case "a caller that leaves while its worker starts leaves nothing" `Slow
+    a_caller_that_leaves_while_its_worker_starts_leaves_nothing;
+  test_case "a caller that leaves while the host reads leaves nothing" `Slow
+    a_caller_that_leaves_while_the_host_reads_leaves_nothing;
+  test_case "an operator's installation is left to the operator" `Slow an_operators_installation_is_left_to_the_operator;
+  test_case "a Space declared by number gets no second controller" `Slow
+    a_space_declared_by_number_gets_no_second_controller;
+  test_case "a Space that gains a second controller is given up" `Slow a_space_that_gains_a_second_controller_is_given_up;
+  test_case "a Space that cannot be confirmed is not kept" `Slow a_space_that_cannot_be_confirmed_is_not_kept]]

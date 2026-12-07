@@ -14,6 +14,11 @@ type attached = {
   set_snapshot : snapshot_state -> unit;
   close_space : string -> unit;
   end_space : string -> unit;
+  hold_space : string -> unit;
+  release_space : string -> unit;
+  fail_observation : string -> unit;
+  lose_reply : string -> unit;
+  declare_space : name:string -> profile:string -> string;
 }
 type opened_space = { name : string; profile : string; client : B.client_info }
 let detach t=t.stop ()
@@ -55,6 +60,16 @@ if "name" in space:
         while not os.path.exists(ended): time.sleep(0.001)
         os._exit(1)
     threading.Thread(target=leave,daemon=True).start()
+    # A worker a test holds does not answer its start until it is released.
+    held=os.path.join(a.root,"held",space["name"])
+    # A worker whose observation a test fails says so each time it is asked
+    # to observe. A worker started for the name afterwards observes again.
+    unobservable=os.path.join(a.root,"unobservable",space["name"])
+    if os.path.exists(unobservable): os.unlink(unobservable)
+    # The reply to the one next command is lost: the transport fails and the
+    # worker keeps serving.
+    lost=os.path.join(a.root,"lost",space["name"])
+    if os.path.exists(lost): os.unlink(lost)
 s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.bind(a.socket);s.listen()
 def control(conn):
     with conn:
@@ -94,13 +109,19 @@ for line in sys.stdin:
     req=json.loads(line)
     if "id" not in req: continue
     method=req["method"]
-    if method=="initialize": result={"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"scripted-browser-adapter","version":"1"}}
+    if method=="initialize":
+        while opened is not None and os.path.exists(held): time.sleep(0.001)
+        result={"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"scripted-browser-adapter","version":"1"}}
     elif method=="tools/list":
         with open(os.path.join(a.root,"tool.json")) as src: tool=json.load(src)
         result={"tools":[{"name":"lane_observe","inputSchema":{"type":"object"}},{"name":"lane_call","inputSchema":{"type":"object"}},tool]}
     elif method=="tools/call":
         if req["params"]["name"]=="lane_call":
             if req["params"]["arguments"]["tool"]!="browser_command": raise RuntimeError("wrong exported tool")
+            if opened is not None and os.path.exists(lost):
+                os.unlink(lost)
+                print(json.dumps({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32000,"message":"scripted lost reply"}}),flush=True)
+                continue
             # Installations of one package share this root, and each numbers
             # its requests from its own first one.
             name="".join(c if c.isalnum() else "_" for c in a.incarnation)+"-"+str(req["id"])
@@ -114,6 +135,8 @@ for line in sys.stdin:
             while not os.path.exists(answer): time.sleep(0.001)
             with open(answer) as src: result=json.load(src)
             os.unlink(answer)
+        elif req["params"]["name"]=="lane_observe" and opened is not None and os.path.exists(unobservable):
+            result={"content":[{"type":"text","text":"scripted observation failure"}],"isError":True}
         else: result={"content":[],"structuredContent":{"rows":[],"coverage":[]}}
     else: raise RuntimeError(method)
     print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":result}),flush=True)
@@ -230,6 +253,9 @@ let start ~sw ~env ~config ~root ~name ~backend ~exports ~clients ~opened ~downl
     space.name,`Assoc ["profile",`String space.profile;"client",row space.client]) opened)));
   let closed=Filename.concat root "closed" in Unix.mkdir closed 0o700;
   let ended=Filename.concat root "ended" in Unix.mkdir ended 0o700;
+  let held=Filename.concat root "held" in Unix.mkdir held 0o700;
+  let unobservable=Filename.concat root "unobservable" in Unix.mkdir unobservable 0o700;
+  let lost=Filename.concat root "lost" in Unix.mkdir lost 0o700;
   let unavailable=Filename.concat root "snapshot-unavailable" in
   let ego_refused=Filename.concat root "unavailable.json" in
   let set_snapshot = function
@@ -311,6 +337,15 @@ max_reply_bytes = 2097152
   {serves=backend;instance_id=id;commands=(fun () -> List.rev !commands);set_snapshot;
     close_space=(fun name -> write (Filename.concat closed name) "closed");
     end_space=(fun name -> write (Filename.concat ended name) "ended");
+    hold_space=(fun name -> write (Filename.concat held name) "held");
+    release_space=(fun name -> Sys.remove (Filename.concat held name));
+    fail_observation=(fun name -> write (Filename.concat unobservable name) "unobservable");
+    lose_reply=(fun name -> write (Filename.concat lost name) "lost");
+    declare_space=(fun ~name:space ~profile ->
+      dispatch ~config R.Attach ["manifest_path",`String manifest;"run_id",`String ("fixture-" ^ name);
+        "binding",`Assoc ["sources",`List [];"space",Browser_configuration.admission_to_json
+          (Browser_configuration.Profiled_space {name=space;profile_id=profile})]]
+      |> Yojson.Safe.Util.member "instance_id" |> Yojson.Safe.Util.to_string);
     polled=(fun () -> if Sys.file_exists polls
       then List.filter (fun line -> line<>"") (String.split_on_char '\n' (In_channel.with_open_bin polls In_channel.input_all))
       else [])},stop

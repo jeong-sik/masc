@@ -413,9 +413,20 @@ type unreadable_keeper = {
   reason : string;
 }
 
+type preparation_requirement =
+  | Runtime_check_required
+  | Sandbox_check_required
+  | Declaration_invalid
+
+type declared_keeper = {
+  name : string;
+  requirements : preparation_requirement list;
+}
+
 type keepers_roster = {
   keepers : keeper_summary list;
   unreadable : unreadable_keeper list;
+  declared : declared_keeper list;
 }
 
 type attention_bucket =
@@ -593,6 +604,7 @@ type keeper_row_extras = {
 type named_roster_row =
   | Listed of keeper_summary * keeper_row_extras
   | Unreadable of unreadable_keeper
+  | Declared_only of declared_keeper
   | Not_listed
 
 type execution_keeper_enrichment = {
@@ -1612,21 +1624,43 @@ let decode_keeper_summary ~observed_at json =
    with [name] and an [effective_meta_error] object but no health, runtime or
    activation fields (Keeper_tool_surface_ops.keeper_list_error_row_json).
    Such a row decodes apart from the summaries, so one broken keeper TOML
-   does not fail the whole roster. *)
+   does not fail the whole roster. A keeper declared in config that has never
+   started is a row with [declaration_only = true] and the checks it still
+   needs (Keeper_declared_roster.to_json); it has no runtime fields either. *)
 type roster_row =
   | Roster_keeper of keeper_summary
   | Roster_unreadable of unreadable_keeper
+  | Roster_declared of declared_keeper
+
+let decode_preparation_requirement = function
+  | `String "runtime_check_required" -> Ok Runtime_check_required
+  | `String "sandbox_check_required" -> Ok Sandbox_check_required
+  | `String "declaration_invalid" -> Ok Declaration_invalid
+  | `String other ->
+      Error (Printf.sprintf "unknown preparation_requirements value %S" other)
+  | bad -> field_type_error "preparation_requirements" "a string" bad
 
 let decode_roster_row ~observed_at json =
-  let* meta_error = optional_object_field json "effective_meta_error" in
-  match meta_error with
-  | Some err ->
+  let* declaration_only = optional_bool_field json "declaration_only" in
+  match declaration_only with
+  | Some true ->
       let* name = required_nonblank_string json "name" in
-      let* reason = required_string_field err "message" in
-      Ok (Roster_unreadable { name; reason })
-  | None ->
-      let* summary = decode_keeper_summary ~observed_at json in
-      Ok (Roster_keeper summary)
+      let* codes = required_list_field json "preparation_requirements" in
+      let* requirements =
+        decode_list "preparation_requirements" decode_preparation_requirement
+          codes
+      in
+      Ok (Roster_declared { name; requirements })
+  | None | Some false -> (
+      let* meta_error = optional_object_field json "effective_meta_error" in
+      match meta_error with
+      | Some err ->
+          let* name = required_nonblank_string json "name" in
+          let* reason = required_string_field err "message" in
+          Ok (Roster_unreadable { name; reason })
+      | None ->
+          let* summary = decode_keeper_summary ~observed_at json in
+          Ok (Roster_keeper summary))
 
 let decode_keepers_roster ~observed_at json =
   let* _, body = unwrap_v2_or_raw json in
@@ -1636,17 +1670,24 @@ let decode_keepers_roster ~observed_at json =
     List.filter_map
       (function
         | Roster_keeper k -> Some k
-        | Roster_unreadable _ -> None)
+        | Roster_unreadable _ | Roster_declared _ -> None)
       rows
   in
   let unreadable =
     List.filter_map
       (function
         | Roster_unreadable u -> Some u
-        | Roster_keeper _ -> None)
+        | Roster_keeper _ | Roster_declared _ -> None)
       rows
   in
-  Ok ({ keepers; unreadable } : keepers_roster)
+  let declared =
+    List.filter_map
+      (function
+        | Roster_declared d -> Some d
+        | Roster_keeper _ | Roster_unreadable _ -> None)
+      rows
+  in
+  Ok ({ keepers; unreadable; declared } : keepers_roster)
 
 let sandbox_profile_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
@@ -1939,7 +1980,9 @@ let decode_named_roster_row ~keeper ~observer_instance_id ~observed_at json =
                pulse; diagnostics = extract_keeper_diagnostics item;
              }))
          | Roster_unreadable u when String.equal u.name keeper -> Ok (Unreadable u)
-         | Roster_keeper _ | Roster_unreadable _ -> Error "Keeper row identity mismatch")
+         | Roster_declared d when String.equal d.name keeper -> Ok (Declared_only d)
+         | Roster_keeper _ | Roster_unreadable _ | Roster_declared _ ->
+             Error "Keeper row identity mismatch")
     | _, _ -> Error "Expected one Keeper row or confirmed absence" in
     Ok (row, candle)
 

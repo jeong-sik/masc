@@ -180,7 +180,8 @@ let sample_keeper name : Wire_fleet.keeper_summary =
     active_turn = None;
   }
 
-let roster_of keepers : Wire_fleet.keepers_roster = { keepers; unreadable = [] }
+let roster_of keepers : Wire_fleet.keepers_roster =
+  { keepers; unreadable = []; declared = [] }
 
 let workspace : Wire_common.workspace_identity =
   {

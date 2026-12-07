@@ -29,6 +29,8 @@ import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'
 import { otherCallsLabel } from './turn-open-work'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
 import type {
+  KeeperDeclaration,
+  KeeperPreparationRequirement,
   KeeperRosterItem,
   RosterMode,
 } from './types'
@@ -58,6 +60,18 @@ export interface KeeperRosterProps {
 const WAITING_UNREAD_LABEL = '대기 목록 읽기 실패'
 const WAITING_UNREAD_MARKER = '대기 ?'
 
+// A Keeper declared in config that has never started (#55725).
+const NOT_STARTED_LABEL = '시작 안 함'
+const PREPARATION_WORDS: Readonly<Record<KeeperPreparationRequirement, string>> = {
+  declaration_invalid: '선언 수정 필요',
+  runtime_check_required: '모델 연결 확인',
+  sandbox_check_required: '샌드박스 확인',
+}
+
+function preparationWords(declaration: KeeperDeclaration): string {
+  return declaration.requirements.map((requirement) => PREPARATION_WORDS[requirement]).join(' · ')
+}
+
 function waitingWords(k: KeeperRosterItem): string | null {
   if (isWaitingUnavailable(k.waiting_summary)) return WAITING_UNREAD_LABEL
   const summary = k.waiting_summary
@@ -86,6 +100,7 @@ function frontAndKeptEnd(name: string): readonly [front: string, keptEnd: string
 }
 
 function healthDotTone(k: KeeperRosterItem): 'ok' | 'warn' | 'bad' | 'brass' | 'idle' {
+  if (k.declaration) return k.declaration.requirements.includes('declaration_invalid') ? 'bad' : 'idle'
   if (needsRosterAttention(k)) return 'bad'
   if (isKeeperPathResting(k) || k.paused) return 'warn'
   if (k.active_turn) return 'brass'
@@ -211,6 +226,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 empty=${html`<div class="kp-empty">일치하는 Keeper 없음</div>`}
                 renderItem=${(listed: KeeperRosterItem) => {
                   const k = withObservedTurn(listed, props.turnPreviews?.get(listed.name))
+                  const declaration = k.declaration ?? null
                   const ctxObs = observeRosterContextPct(k)
                   const ctxDetail = formatContextDetail(k)
                   const ctxLabel = ctxObs.kind === 'value' ? ctxDetail.label : formatObserved(ctxObs, (v) => `${v}%`)
@@ -232,13 +248,16 @@ export function KeeperRoster(props: KeeperRosterProps) {
                   const turn = !failing && !resting ? k.active_turn : null
                   const turnPreview = turn?.preview ?? null
                   const doing = turn ? turnDoingBrief(turnPreview) : null
-                  const subLine = failing
-                    ? `⚠ ${k.runtime_blocker_summary ?? k.last_failure?.cause ?? k.directory_issue ?? k.health}`
-                    : resting
-                      ? `⏸ 휴식 · ${runtimeWithAccount(setupInventory, k.runtime_path_rest?.runtime_id ?? k.runtime_id)}`
-                      : turn
-                        ? `${turnPreview ? turnDoing(turnPreview).phrase : TURN_RUNNING_PHRASE} · ${settled}`
-                        : inactive === null ? settled : `${inactive} · ${settled}`
+                  // A Keeper that has never started says what it still needs.
+                  const subLine = declaration
+                    ? preparationWords(declaration)
+                    : failing
+                      ? `⚠ ${k.runtime_blocker_summary ?? k.last_failure?.cause ?? k.directory_issue ?? k.health}`
+                      : resting
+                        ? `⏸ 휴식 · ${runtimeWithAccount(setupInventory, k.runtime_path_rest?.runtime_id ?? k.runtime_id)}`
+                        : turn
+                          ? `${turnPreview ? turnDoing(turnPreview).phrase : TURN_RUNNING_PHRASE} · ${settled}`
+                          : inactive === null ? settled : `${inactive} · ${settled}`
                   // How long the turn has run comes first on the state line (#55073).
                   // It stands before the state, kept whole, and the state is laid
                   // out in the room that is left: inside the turn's line it would be
@@ -254,17 +273,19 @@ export function KeeperRoster(props: KeeperRosterProps) {
                     k.operator_disposition && k.operator_disposition !== 'pass'
                       ? k.operator_disposition
                       : null
-                  const rightSub = mode === 'wall24h'
-                    ? (k.turns_24h_breakdown && k.turns_24h_breakdown.failed > 0
-                        ? `${k.turns_24h_breakdown.ok}ok/${k.turns_24h_breakdown.failed}fail`
-                        : k.turns_24h !== null
-                          ? `${k.turns_24h}t/24h`
-                          : '없음')
-                    : mode === 'attention' && failing
-                      ? `⚠ ${actionableDisposition ?? k.health}`
-                      : mode === 'attention' && resting
-                        ? '⏸ 휴식'
-                        : keeperGroupLabel(k.group)
+                  const rightSub = declaration
+                    ? NOT_STARTED_LABEL
+                    : mode === 'wall24h'
+                      ? (k.turns_24h_breakdown && k.turns_24h_breakdown.failed > 0
+                          ? `${k.turns_24h_breakdown.ok}ok/${k.turns_24h_breakdown.failed}fail`
+                          : k.turns_24h !== null
+                            ? `${k.turns_24h}t/24h`
+                            : '없음')
+                      : mode === 'attention' && failing
+                        ? `⚠ ${actionableDisposition ?? k.health}`
+                        : mode === 'attention' && resting
+                          ? '⏸ 휴식'
+                          : keeperGroupLabel(k.group)
                   return html`
                     <button
                       type="button"
@@ -287,9 +308,11 @@ export function KeeperRoster(props: KeeperRosterProps) {
                       <span class="kp-roster-text">
                         <span class="kp-roster-line">
                           <span class="kp-roster-name" title=${k.name}>${k.name}</span>
-                          <span class="kp-pill" data-ctx="true" data-tone=${contextPillTone(ctxObs)} title=${ctxDetail.tooltip}>
-                            Ctx ${ctxLabel}
-                          </span>
+                          ${declaration === null && html`
+                            <span class="kp-pill" data-ctx="true" data-tone=${contextPillTone(ctxObs)} title=${ctxDetail.tooltip}>
+                              Ctx ${ctxLabel}
+                            </span>
+                          `}
                         </span>
                         <span class="kp-roster-line">
                           <span class="kp-roster-state" data-in-turn=${doing !== null ? 'true' : undefined}>

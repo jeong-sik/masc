@@ -145,6 +145,7 @@ import type {
   KeeperActiveTurnPreview,
   KeeperCandleLedgerData,
   KeeperCatalogItem,
+  KeeperDeclaration,
   KeeperItemsData,
   KeeperToolResultResponse,
   KeeperWaitingInventoryData,
@@ -158,6 +159,7 @@ import type {
   KeeperOperatorNoteData,
   KeeperOwnership,
   KeeperPathRest,
+  KeeperPreparationRequirement,
   KeeperRetainedProjection,
   KeeperRosterItem,
   KeeperSandboxData,
@@ -406,6 +408,30 @@ export function decodeKeeperOwnership(raw: Record<string, unknown>): KeeperOwner
   return UNKNOWN_OWNERSHIP
 }
 
+function decodePreparationRequirement(raw: unknown): KeeperPreparationRequirement {
+  switch (raw) {
+    case 'runtime_check_required':
+    case 'sandbox_check_required':
+    case 'declaration_invalid':
+      return raw
+    default:
+      throw new Error(`Unknown Keeper preparation requirement: ${JSON.stringify(raw)}`)
+  }
+}
+
+/** A row the server built for a Keeper declared in config that has never
+ *  started (`Keeper_declared_roster.to_json`). `false` says the same thing as
+ *  the key being absent. */
+function decodeKeeperDeclaration(raw: Record<string, unknown>): KeeperDeclaration | null {
+  const flag = raw.declaration_only
+  if (flag === undefined || flag === false) return null
+  if (flag !== true) throw new Error(`Keeper row declaration_only is not a boolean: ${JSON.stringify(flag)}`)
+  if (!Array.isArray(raw.preparation_requirements)) {
+    throw new Error('Keeper declaration row has no preparation_requirements list')
+  }
+  return { requirements: raw.preparation_requirements.map(decodePreparationRequirement) }
+}
+
 export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
   const list = isRecord(gateRaw) && Array.isArray(gateRaw.keepers) ? gateRaw.keepers : []
   const items: KeeperRosterItem[] = []
@@ -439,9 +465,11 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
     const pathRest = decodePathRest(raw.runtime_path_rest)
     const laneFailures = decodeLaneFailures(raw.runtime_lane_observation)
     const ownership = decodeKeeperOwnership(raw)
+    const declaration = decodeKeeperDeclaration(raw)
 
     items.push({
       name,
+      declaration,
       ownership,
       status: asStr(raw.status) ?? 'unknown',
       phase: asStr(raw.phase) ?? (issue ? 'error' : 'idle'),

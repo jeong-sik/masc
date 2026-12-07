@@ -134,6 +134,9 @@ type t = {
   roster_read_order : roster_read_order;
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
       (** Roster rows whose effective meta did not read, from the last roster. *)
+  declared_keepers : Wire_fleet.declared_keeper list;
+      (** Roster rows of Keepers declared in config that have never started,
+          from the last roster. *)
   turns : Wire_fleet.keeper_turn_row list Observed.t;
   turns_observer_instance_id : string option;
       (** The scoped turns reply can arrive before the first roster or handshake. *)
@@ -333,7 +336,8 @@ val apply_keepers :
   observed_at:Clock.Mono.t -> Wire_fleet.keeper_summary list -> t -> t
 val apply_roster :
   observed_at:Clock.Mono.t -> Wire_fleet.keepers_roster -> t -> t
-(** [apply_keepers] for the readable rows; replaces [unreadable_keepers]. *)
+(** [apply_keepers] for the readable rows; replaces [unreadable_keepers] and
+    [declared_keepers]. *)
 val apply_roster_extras : Wire_fleet.keeper_roster_extras -> t -> t
 
 val clear_roster_read_order : t -> t

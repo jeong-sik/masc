@@ -1224,38 +1224,77 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
              ?selected:selected_idx ~focused:(Model.pane_focused model 0)
              ~col_gap:(Layout.table_col_gap bp) ~columns:pulse_wall_columns rows)
 
-(* The roster lists a keeper whose meta did not read with only its name and
-   the read error, so it has no row in the fleet table; it gets a line under
-   the table instead, up to a third of the card. *)
-let unreadable_lines_max = 3
+(* The roster lists two keepers that have no row in the fleet table: one
+   whose meta did not read, sent with only its name and the read error, and
+   one declared in config that has never started, sent with only its name and
+   the checks it still needs. Each gets a line under the table instead, up to
+   a third of the card; unreadable ones come first. *)
+let rowless_lines_max = 3
 
-let split_unreadable_area ~(model : Model.t) (rect : Rect.t) =
-  let n = List.length model.fleet.unreadable_keepers in
-  let h = Int.min (Int.min n unreadable_lines_max) (rect.h / 3) in
+type rowless_keeper =
+  | Unreadable_line of Wire_fleet.unreadable_keeper
+  | Declared_line of Wire_fleet.declared_keeper
+
+let rowless_keepers (model : Model.t) =
+  List.map (fun u -> Unreadable_line u) model.fleet.unreadable_keepers
+  @ List.map (fun d -> Declared_line d) model.fleet.declared_keepers
+
+let split_rowless_area ~(model : Model.t) (rect : Rect.t) =
+  let n = List.length (rowless_keepers model) in
+  let h = Int.min (Int.min n rowless_lines_max) (rect.h / 3) in
   if h <= 0 then (rect, Rect.empty) else Rect.split_v rect ~top_h:(rect.h - h)
 
-let draw_unreadable_keepers grid ~(rect : Rect.t) ~(theme : Theme.t)
+let preparation_requirement_say = function
+  | Wire_fleet.Runtime_check_required ->
+      Say.make ~ko:"모델 연결 확인" ~en:"check model connection"
+  | Wire_fleet.Sandbox_check_required ->
+      Say.make ~ko:"샌드박스 확인" ~en:"check sandbox"
+  | Wire_fleet.Declaration_invalid ->
+      Say.make ~ko:"선언 수정 필요" ~en:"fix declaration"
+
+let rowless_line ~(theme : Theme.t) ~bg ~lang = function
+  | Unreadable_line (u : Wire_fleet.unreadable_keeper) ->
+      ( Typography.status ~bg theme Theme.Status_critical,
+        Printf.sprintf "%s %s: %s" (Glyph.to_utf8 Glyph.Live_failing) u.name
+          u.reason )
+  | Declared_line (d : Wire_fleet.declared_keeper) ->
+      let style =
+        if List.mem Wire_fleet.Declaration_invalid d.requirements then
+          Typography.status ~bg theme Theme.Status_attention
+        else Typography.whisper ~bg theme
+      in
+      let words =
+        Say.make ~ko:"시작 안 함" ~en:"not started"
+        :: List.map preparation_requirement_say d.requirements
+      in
+      ( style,
+        Printf.sprintf "%s %s: %s" (Glyph.to_utf8 Glyph.Live_idle) d.name
+          (String.concat " · " (List.map (Say.resolve lang) words)) )
+
+let draw_rowless_keepers grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_1 in
-    let style = Typography.status ~bg theme Theme.Status_critical in
-    let rows = model.fleet.unreadable_keepers in
+    let rows = rowless_keepers model in
     let total = List.length rows in
     List.iteri
-      (fun i (u : Wire_fleet.unreadable_keeper) ->
+      (fun i row ->
         if i < rect.h then
-          let line =
+          let style, line =
             if i = rect.h - 1 && total > rect.h then
-              Say.resolve model.lang
-                (Say.make
-                   ~ko:(Printf.sprintf "설정을 읽지 못한 키퍼 %d개 더" (total - i))
-                   ~en:(Printf.sprintf "%d more keepers with unreadable meta"
-                          (total - i)))
-            else
-              Printf.sprintf "%s %s: %s"
-                (Glyph.to_utf8 Glyph.Live_failing)
-                u.name u.reason
+              let unread_left =
+                List.exists
+                  (function Unreadable_line _ -> true | Declared_line _ -> false)
+                  (List.filteri (fun j _ -> j >= i) rows)
+              in
+              ( (if unread_left then Typography.status ~bg theme Theme.Status_critical
+                 else Typography.whisper ~bg theme),
+                Say.resolve model.lang
+                  (Say.make
+                     ~ko:(Printf.sprintf "키퍼 %d개 더" (total - i))
+                     ~en:(Printf.sprintf "%d more keepers" (total - i))) )
+            else rowless_line ~theme ~bg ~lang:model.lang row
           in
           let pad_x = Ops_common.pad_x_for ~model rect in
           let content = Card.pad_inner ~pad_x rect in
@@ -1452,15 +1491,15 @@ let render_with_history_rows
           let left_inner =
             Card.draw ~cache grid ~rect:left_rect ~theme roster_spec
           in
-          let rail_rect, unreadable_rect =
-            split_unreadable_area ~model left_inner
+          let rail_rect, rowless_rect =
+            split_rowless_area ~model left_inner
           in
           if not (Rect.is_empty rail_rect) then
             render_narrow_company_rail ~precomputed_groups:groups
               ~precomputed_ks:all_ks
               ~precomputed_selected_name:selected_keeper_name_opt grid
               ~rect:rail_rect ~theme ~model;
-          draw_unreadable_keepers grid ~rect:unreadable_rect ~theme ~model;
+          draw_rowless_keepers grid ~rect:rowless_rect ~theme ~model;
           (match selected_keeper_name_opt with
           | Some name ->
               Keeper_dive.render_tabs_body ?history_rows ~embedded:true ~name
@@ -1560,10 +1599,10 @@ let render_with_history_rows
         }
       in
       let inner = Card.draw ~cache grid ~rect ~theme roster_spec in
-      let roster_rect, unreadable_rect = split_unreadable_area ~model inner in
+      let roster_rect, rowless_rect = split_rowless_area ~model inner in
       if not (Rect.is_empty roster_rect) then
         render_full_width_roster grid ~rect:roster_rect ~theme ~model;
-      draw_unreadable_keepers grid ~rect:unreadable_rect ~theme ~model
+      draw_rowless_keepers grid ~rect:rowless_rect ~theme ~model
 
 (* The same screens without kept chat history rows: every call lays the
    history out again. *)

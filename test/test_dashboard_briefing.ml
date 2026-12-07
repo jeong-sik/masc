@@ -430,6 +430,7 @@ let test_enrich_leaves_a_declaration_row_without_runtime_fields () =
       let declared =
         Lib.Keeper_declared_roster.to_json
           { Lib.Keeper_declared_roster.name = "imp"
+          ; group = Lib.Keeper_declared_roster.Group_unread
           ; requirements = [ Lib.Keeper_declared_roster.Runtime_check_required ]
           }
       in

@@ -1,6 +1,8 @@
 type requirement = Runtime_check_required | Sandbox_check_required | Declaration_invalid
 
-type t = { name : string; requirements : requirement list }
+type group = Group_unread | Group_declared of string option
+
+type t = { name : string; group : group; requirements : requirement list }
 
 let requirement_code = function
   | Runtime_check_required -> "runtime_check_required"
@@ -12,12 +14,16 @@ let missing ~base_path ~persisted_names =
   Keeper_types_profile.snapshot_configured_keeper_names snapshot
   |> List.filter (fun name -> not (List.mem name persisted_names))
   |> List.map (fun name ->
-    let requirements =
-      match Keeper_types_profile.snapshot_profile_defaults snapshot name with
-      | Ok _ -> [ Runtime_check_required; Sandbox_check_required ]
-      | Error _ -> [ Declaration_invalid; Runtime_check_required; Sandbox_check_required ]
-    in
-    { name; requirements })
+    let invalid = [ Declaration_invalid; Runtime_check_required; Sandbox_check_required ] in
+    match Keeper_types_profile.snapshot_keeper_declaration snapshot name with
+    | Ok { Keeper_types_profile.declared_group; profile_defaults = Ok _ } ->
+      { name
+      ; group = Group_declared declared_group
+      ; requirements = [ Runtime_check_required; Sandbox_check_required ]
+      }
+    | Ok { Keeper_types_profile.declared_group; profile_defaults = Error _ } ->
+      { name; group = Group_declared declared_group; requirements = invalid }
+    | Error _ -> { name; group = Group_unread; requirements = invalid })
 
 let declaration_only_key = "declaration_only"
 
@@ -38,9 +44,15 @@ let row_kind_of_json json =
          declaration_only_key
          (Yojson.Safe.to_string other))
 
+(* A runtime row says [group] the same way: null for a declaration that names
+   no group, and no key when the group could not be read. *)
+let group_fields = function
+  | Group_unread -> []
+  | Group_declared group -> [ "group", Json_util.string_opt_to_json group ]
+
 let to_json row =
   `Assoc
-    [ "name", `String row.name
+    ([ "name", `String row.name
     ; "runtime_class", `String "keeper"
     ; "status", `String "unbooted"
     ; "phase", `String (Keeper_state_machine.phase_to_string Keeper_state_machine.Offline)
@@ -50,3 +62,4 @@ let to_json row =
     ; "preparation_requirements", `List (List.map (fun requirement ->
         `String (requirement_code requirement)) row.requirements)
     ]
+    @ group_fields row.group)

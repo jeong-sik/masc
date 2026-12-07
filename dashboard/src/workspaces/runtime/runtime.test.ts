@@ -1603,13 +1603,17 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
     goTo('/runtime/addons/studio-a/studio')
-    render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    const back = () => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === 'Add-on 설치 보기')
-    await vi.waitFor(() => expect(back()).toBeDefined(), { timeout: 5000 })
-    expect(container.querySelector('.wk-music')).not.toBeNull()
-    expect(container.querySelector('[data-testid="runtime-addons-tab"]')).toBeNull()
-    await act(() => back()!.click())
-    expect(currentRoute.value.path).toBe('/runtime/addons/studio-a')
+    try {
+      render(html`<${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      const back = () => Array.from(container.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === 'Add-on 설치 보기')
+      await vi.waitFor(() => expect(back()).toBeDefined(), { timeout: 5000 })
+      expect(container.querySelector('.wk-music')).not.toBeNull()
+      expect(container.querySelector('[data-testid="runtime-addons-tab"]')).toBeNull()
+      await act(() => back()!.click())
+      expect(currentRoute.value.path).toBe('/runtime/addons/studio-a')
+    } finally {
+      goTo('/runtime/quotas')
+    }
   })
 
   it('explains companion revision mismatch on a live Music Studio Lane when Studio is inactive', async () => {

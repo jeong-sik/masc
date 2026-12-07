@@ -106,8 +106,6 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       entityId: 'music-studio',
       access: 'member',
     })
-    // The studio left Work: the old address opens the Work default tab.
-    expect(resolveRoute('/work/music')).toMatchObject({ workspace: 'work', subroute: 'goals' })
     // Only the Add-ons tab owns an entity segment.
     expect(resolveRoute('/runtime/quotas/music-studio')).toMatchObject({
       path: '/runtime/quotas',

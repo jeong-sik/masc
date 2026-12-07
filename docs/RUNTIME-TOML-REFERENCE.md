@@ -642,8 +642,13 @@ name a lane instead of a single runtime.
 `slots = []` means `cli_slots` only; both empty is refused at load on an
 enabled lane (a disabled lane may keep empty lists).
 
+An ACP client (`protocol = "acp"`) has no output-schema channel. It stands in
+`cli_slots` like the other official clients: the runner puts the answer's JSON
+Schema in the prompt and parses the reply strictly, and a reply that is not
+the asked JSON fails that slot, so the lane moves to the next one.
+
 **Seats rule** (#53025): an enabled lane whose `cli_slots` entry resolves to an
-official client with an output-schema channel but whose binding declares no
+official client whose binding declares no
 `max-concurrent` is refused at load, built-in and add-on lanes alike
 (`exact_lane_cli_slot_gaps` and `validate_exact_lane_cli_slots` in
 `lib/runtime/runtime.ml`). The refusal is

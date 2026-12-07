@@ -24,9 +24,9 @@ type output_schema_channel =
 
 val api_format_output_schema_channel : api_format -> output_schema_channel
 (** Whether a runtime of this format can be handed a JSON Schema to hold its
-    answer to. Every exact-output call hands one over, so a format without
-    the channel stands in no exact-output list. The lane writers, the load
-    check of [cli_slots] and first-run setup all read this one answer. *)
+    answer to. An exact-output call hands the schema over this channel when
+    the format has one; a format without it gets the schema in the prompt and
+    its reply is parsed strictly, so both stand in exact-output lists. *)
 
 type transport =
   | Http of string

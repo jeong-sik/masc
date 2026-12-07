@@ -62,16 +62,15 @@ type thinking_request_refusal =
 
 (* One declared [cli_slots] entry that resolves to a configured runtime the
    CLI tail cannot call: a provider-dispatched (HTTP / [Agent_core]) one, or
-   an official client with no output-schema channel.
+   an official client whose binding declares no seats.
    [Keeper_lane_cli_oneshot.run] (the sole consumer of every lane's
-   [cli_slots]) requires an official client and hands it an output schema on
-   every call, so this is a load-time gap of the same shape as
+   [cli_slots]) requires an official client and starts one client process
+   per call, so this is a load-time gap of the same shape as
    [exact_slot_body_deadline_gap] but a different rule: that one is about a
    missing timeout key, this one is about the runtime kind. See
    [exact_lane_cli_slot_gaps]. *)
 type exact_lane_cli_slot_unservable_reason =
   | Not_an_official_client
-  | Client_without_output_schema
   | Seats_undeclared
 
 type exact_lane_cli_slot_unservable =
@@ -350,18 +349,6 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
        (Keeper_lane_cli_oneshot), so move this id to slots or replace it with \
        an official-client runtime (protocol = \"claude-code\" / \
        \"codex-app-server\" / \"acp\")"
-      config_path
-      (Runtime_schema.exact_lane_table_name owner)
-      slot_id
-      provider_id
-  | Exact_lane_cli_slot_unservable
-      { owner; slot_id; provider_id; reason = Client_without_output_schema } ->
-    Printf.sprintf
-      "%s: [%s] entry %S is provider %S, \
-       whose client has no output-schema channel; exact-output lanes require \
-       the selected client to accept a JSON Schema, so \
-       remove this id or replace it with protocol = \"claude-code\" / \
-       \"codex-app-server\""
       config_path
       (Runtime_schema.exact_lane_table_name owner)
       slot_id

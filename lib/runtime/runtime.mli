@@ -9,11 +9,9 @@ open Runtime_config_error
 open Runtime_schema
 open Runtime_instance
 
-val exact_slot_list_key_of_api_format : api_format -> string option
+val exact_slot_list_key_of_api_format : api_format -> string
 (** The declaration key used when an exact-output lane appends a binding with
-    this provider format: [Some slots] or [Some cli_slots]. [None] means the
-    protocol has no output-schema channel and cannot enter an exact lane.
-    The runtime writer and the
+    this provider format: [slots] or [cli_slots]. The runtime writer and the
     resolved picker projection use the same decision. *)
 
 type config_source_revision = private Config_source_revision of string

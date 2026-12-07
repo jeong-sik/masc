@@ -106,7 +106,7 @@ slots = [
 - target 목록은 로드 뒤 registry 를 publish 할 때 만들어진다.
 - 기한 설정이 빠진 슬롯은 target 에서 빠지지만 boot 에서 degraded 로 남는다.
 
-종류는 지금의 입장 판정(`Runtime_lane_edit.exact_slot_list_admitting`)이 api format 으로 정한다. 바뀌는 것은 결과가 목록 이름이 아니라 종류라는 점이다.
+종류는 지금의 입장 판정(`Runtime_lane_edit.exact_slot_list_for`)이 api format 으로 정한다. 바뀌는 것은 결과가 목록 이름이 아니라 종류라는 점이다.
 
 | id 가 가리키는 것 | 처리 |
 |---|---|

@@ -5,10 +5,12 @@
 type exact_slot_list = Catalog_slots | Cli_slots
 
 val exact_slot_list_key : exact_slot_list -> string
-val exact_slot_list_admitting : Runtime_schema.api_format -> exact_slot_list option
-(** The declared list that accepts this client's output-schema channel.
-    [None] means neither list can dispatch an exact-output call through it.
-    First-run setup and lane editing share this classification. *)
+val exact_slot_list_for : Runtime_schema.api_format -> exact_slot_list
+(** The declared list an exact-output lane writes a runtime of this format
+    into: official clients go to [cli_slots], HTTP bindings to [slots].
+    A client without an output-schema channel gets the answer's schema in the
+    prompt and the caller parses the text it returns, so every format has a
+    list. First-run setup and lane editing share this classification. *)
 
 type exact_slot_move = Move_slot_up | Move_slot_down | Move_slot_first
 

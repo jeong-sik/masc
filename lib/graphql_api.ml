@@ -429,7 +429,7 @@ let ordered_seconds start finish =
 let timing_for_proven ~(goal : Goal_store.goal)
     (verdict : Goal_verification.verdict) =
   match verdict.outcome with
-  | Goal_verification.Refuted -> None
+  | Goal_verification.Refuted _ -> None
   | Goal_verification.Proven ->
       (match goal.phase with
        | Goal_phase.Awaiting_confirmation ->
@@ -459,7 +459,7 @@ let timing_for_confirmed ~(goal : Goal_store.goal)
     (verdict : Goal_verification.verdict)
     (confirmation : Goal_verification.confirmation) =
   match verdict.outcome with
-  | Goal_verification.Refuted -> None
+  | Goal_verification.Refuted _ -> None
   | Goal_verification.Proven ->
       (match goal.phase with
        | Goal_phase.Completed ->

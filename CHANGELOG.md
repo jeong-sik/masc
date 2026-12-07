@@ -10,6 +10,21 @@
 - The server writes one INFO line about its own memory every `[process_memory_log] interval_sec` seconds (60 in the shipped runtime.toml): resident size from the OS, OCaml major heap, live and peak heap, major collections, compactions, and the running Keeper turns with the age of the oldest. A value it cannot read is written `unknown`, never 0. `[process_memory_log] enabled = false` in the workspace runtime.toml turns it off; both keys are read when the server starts (#57653, #30673).
 - Dashboard UI controls for backend APIs: SSH pool `note` display in Infra > Sandboxes (gracefully omitted when absent; backend projection added in #57674), Admin workspace scan (`discoverRepositories`) and two-step repo removal (`removeRepository`) in Infra > Repos, Admin task verification evidence/verdicts and on-demand verification run history in Work > Tasks & Goals, and Auto-Judge retry plus gate mode and saved approval rule controls in Work > Inbox (#57692).
 - Wired four partially built OCaml TUI features using existing backend endpoints and `Cmd`/`Msg` plumbing: `Knowledge > Wiki` server search (`GET /api/v1/wiki/search`), `Infra > Logs` `@keeper` filter token parsing, `Skill_create_form` `Ctrl+P` validation preview (`POST /api/v1/skills/editor/preview-new`), and `/addon status <instance_id> <request_id>` (`GET /api/v1/lane-addons/actions`) (#57700).
+- The Lane add-on store keeps two blob formats. A JSON blob stays
+  `evidence/<sha256>.json`, named `lane-evidence:<sha256>`. A PNG blob is
+  `evidence/<sha256>.png`, named `lane-png:<sha256>`, and holds one complete
+  PNG file. A worker packet artifact declared `image/png` is retained as a
+  PNG blob; any other artifact stays a JSON blob. Frozen evidence bundles and
+  their Keeper publication include `lane-png:` references (#57688).
+- `GET /api/v1/lane-addons/live/screen.png?source_kind=dos_capture|msx_capture`
+  answers the machine's current screen as `image/png` with
+  `cache-control: no-store`. It reads the retained blob under the live
+  route's `CanPlayMachine` gate and makes no worker call. No loaded machine is
+  404; no worker, or a blob that is not the PNG its observation names, is 503
+  (#57688).
+- Add-on Lane subscriptions accept an optional `wake = true` flag (`lane-subscriptions.toml` and `masc_lane_updates`) that coalesces unread observations into at most one pending one-shot `masc.keeper_wake` schedule per subscription and withdraws pending wakes when `wake` is disabled or the subscription is removed (#57715).
+- `1 Lanes → Workflows` projects Schedules, Add-on Lane modules, live Keeper turns, subscription `wake` toggles, and Task/Goal progress into loose workflow cards with a TOML-free `+ 새 작업 흐름 만들기` composer (#57717).
+- BrowserAct `open_space` opens an ego task space by name. It takes `name` and `profile` (the browser Profile id, not its display name) and no lane, `clientId` or `tabId`, attaches one more installation of the ego package that already runs, and answers that installation's `clientId` within 60 seconds. A name is shared between Keepers: a name that is already open answers the same connection with `alreadyOpen`, whichever Keeper opened it. A name in another Profile is refused, and a Space that does not open leaves no installation behind. A name whose Space `finish_space` closed opens again on a new installation; a Space finished with Pages kept, or with tabs the agent did not open left in it, stays as the operator's, and its name does not open again (#57714).
 
 ### Changed
 
@@ -43,6 +58,39 @@
 - OCaml TUI 공통 크롬·오버레이·`2 Work / Unified Inbox`의 중복 단축키 힌트와 내부 식별자(`Ch 3`, `Json_tree`, `started_at`, `backlog_fenced`, `candle-ledger.jsonl`)를 정리하고, `Settings` 중복 푸터 힌트 제거(전역 푸터 keycap·도움말 유지), `Account` 권한 표 1행 요약 고정, 빈 Inbox 정책 요약 카드 제거를 반영 (#57624).
 - OCaml TUI `1 Pulse`의 우하단 중복 `World Memory & Candle` 푸터 밴드·3중 미귀속 캔들 경고·Wiki lint/브리핑 헤드라인(`3 Knowledge`에 유지)·OCaml 힙 폴백·ENOSPC 누적 횟수·spend 출처 중복 표기를 정리하고, Hero Band #4(Compact·Micro 포함)로 주의 신호를 일원화하며 런타임 스트립을 1행으로 압축 (#57625).
 - OCaml TUI `4 Keepers`의 좌측 레일 과밀 열·유휴 Keeper 활성화 모드 표기(`Idle`/`대기`로 통합, `Config` 탭에 `activation_mode` 유지)·중복 2행 내부 탭 바·확대 화면 중복 수명주기 푸터 힌트·빈 채팅 예시 벽·`Context` 내부 바이트/ckpt/SHA 진단 노이즈를 정리하고 4개 파일 행 예산 SSOT 및 하위 탭 밀도를 개선 (#57626).
+- The dashboard's `lodash-es` and `ws` overrides move from the `pnpm` field of `dashboard/package.json`, which pnpm 11 and later ignore, to `dashboard/pnpm-workspace.yaml`. `tools/alphatex/pnpm-workspace.yaml` keeps esbuild's build script off, and `scripts/install-alphatex.sh` ships it, because pnpm 11 and later stop an install at an unlisted build script (#57666).
+- DOS and MSX workers retain each observed screen as its own PNG blob.
+  `machine_live.screen` in the observation JSON keeps the format, size and
+  blob reference
+  (`{"format": "png", "width", "height", "png": {"uri": "lane-png:<sha256>", "sha256"}}`).
+  Captures and the live screen route read only a `lane-png:` blob. #49804
+  encoded 295 sampled 640x480 DOS frames as PNG (filter None, zlib level 6)
+  and measured a median of 59,479 bytes; the same frame as base64 RGB was
+  1,228,802 bytes. The live answer and the `machine_frame` stream event carry
+  this reference instead of pixels, and the Play page, the Dashboard spectator
+  and the TUI machine view read the picture from the screen route (#57688).
+- Replace the legacy GraphQL API with the RFC `#57418` Stage 1 typed `planning` read trunk (`Query.planning`, Relay `Node`/`node(id:)`), canonical `schema.graphql`, `Auth_gate.holds` permission enforcement, and `GET /graphql?query=...` weak ETag/304 revalidation under `Ready_read_signed_in` (#57705).
+- Migrate the Dashboard SPA from Preact to React 19.3.1 using the repeatable codemod in `dashboard/scripts/react-move/` (RFC `#57418` Stage 2), preserving signal tracking via `src/lib/html.ts` and multi-root `Fragment` parity in `dev/source-context-runtime.ts` (#57719).
+- The dashboard now opens on `1 Lanes` (`#/lanes`, with `Workflows` and `Add-ons` tabs and Music Studio at `#/lanes/addons/:id/studio`) and groups `Pulse`, `Runtime`, and `Infra` under `5 Observability` (`#/observability/*`, shortcuts `1`–`5`, moving Keepers to `3` and Knowledge to `4`), while redirecting legacy `#/pulse*`, `#/runtime*`, and `#/infra*` bookmarks (#57716).
+- Migrate the Dashboard's four `/api/v1/dashboard/planning` reads (`shell-state`, `task-sources`, `inbox-tab`, `goals-tab` fallback) to Relay 21 queries and `@inline` fragments over `GET /graphql?query=...` (weak ETag 304, `POST` fallback > 7,500 chars), deleting their hand decoders and unused `bootstrapInitializingPayload` warm fallback (#57723).
+- The fixed sentences of the Memory OS Recall block (digest header, overflow pointer, ordinary and source-bound states, search guidance, lookup scope, disabled notice) are managed prompts (`keeper.context.memory_os_recall.*`) instead of OCaml literals. Nine keep their wording. A fragment that cannot be read or rendered logs a warning and leaves one line with its key, the reason and the values it was given; the digest still lists its fact rows (#57725).
+- The digest's reserve for its overflow pointer follows the rendered line instead of a fixed 96 bytes, so a longer wording cannot push the digest past its byte bound. With the default wording the listed facts are the same (#57725).
+- The digest hash shown in its header (`digest_sha256`) also covers the wording of the digest's own three lines. An edited header, overflow pointer or empty-state sentence gives a new hash; before, the wording lived in code and changed only with a build. The digest cache format is 3, and a cache file written by an older build is rebuilt on the next turn (#57725).
+- An override of the digest header has to keep `{{revision}}` and `{{sha256}}`, and an override of the overflow pointer `{{omitted}}`. Without them the line is the failure line, which carries those values (#57725).
+- The Librarian no longer turns the results of finished work (a finished task, PR, review or check, with its numbers, times, ids and SHAs) into Keeper memory; those stay in the turn log and task history, and only a reusable lesson with one short source is kept (#57733).
+- When a Keeper turn ends with lane candidates left uncalled because each is
+  inside a time its provider stated, the execution receipt's
+  `runtime.lane_evidence.terminal` now lists them under `held`, each with its
+  `runtime_id` and that time (`until`, Unix seconds), in walk order (#57738).
+- The consecutive turn-failure alert now ends with the candidates the newest
+  failed turn's walk called or left waiting, in walk order: each called
+  candidate with its failure, and each waiting one with the time its provider
+  stated (#57739).
+- The digest wording test sweeps the byte bound for an overflow pointer override that leaves out `{{omitted}}`, instead of compiling it at one bound, and covers a header override without `{{revision}}` and `{{sha256}}`. Two interface comments are narrowed: a fragment's identity leaves out its key and required variables, and a digest without ordinary facts is not held to the byte bound (#57744).
+- `masc browser-lane-setup --mode ego` writes only the `command` of `[browser.live.ego]` and prints the declared Space. The `masc-keepers` default name, the `--ego-space` flag and the setup-time check of ego lite's task space listing are removed (#57657).
+- A Space declared by `operator_space_id` is not opened while the operator owns it; the Keeper's take_over claims it. A Space declared by `name` and `profile` or by `agent_space_id` that the operator owns is refused instead of claimed, and a number-declared Space is not opened when ego's task space listing cannot be read. A Space declared by `name` and `profile` is refused when it already lives in another Profile (#57657).
+- A step refused because the operator holds the ego task space now also names `open_space` as the way to continue in another space (#57714).
+- The pull request reader no longer names a Keeper. `GET /api/v1/repositories/pulls` reports `reader.state` as `not_declared`, `declaration_invalid` (with `reason`), `token_unreadable` (with `error`, the credential file check that failed) or `ready`; `keeper_missing`, `token_unavailable` and the `keeper` field are gone. Dashboard Repos and the TUI Infra screen show the failed check (#57727).
 
 ### Removed
 
@@ -59,6 +107,18 @@
 - Broken `dashboard/dev-fixtures/*.html` demo pages, dead `dashboard/e2e` `.mjs` scripts and `scripts/harness_dashboard_*_e2e.sh` wrappers (plus their `package.json` `test:e2e:*` scripts), legacy `localStorage` theme/contrast migration, legacy 404 `/api/v1/dashboard/workspace-memory-inventory` fallback, and dead Board post, Board comment (`score`, `body`), and Keeper Ask wire aliases while preserving canonical server fields (#57690).
 - Unused OCaml TUI symbols (`Slash.category`, 6 unused `Glyph.t` constructors, `Msg.Reply_fusion_runs`, `Wire_runtime.decode_fusion_runs`, and 11 zero-caller `.ml`/`.mli` values), narrowed 61 internal-only `.mli` exports across `lib/masc_tui/`, and re-pointed `update_action_reads.ml` directly to `Masc_tui_ui.Markdown.alphatex_code_blocks` (#57698).
 - Server-verified dead legacy wire aliases in `lib/masc_tui/protocol/` (`uptime_sec`, `workspace_changed`, 9 unused config category aliases, `pending_confirms_changed`, `probe_error`, `slices`/`row_id` addon slice fallbacks, and legacy `task_status`/`inprogress`/`awaitingverification` task shapes) (#57699).
+- Orphaned repository scripts (`review-diff.py`, `_gh_merge_base.py`, `bedrock-sdk.py`, `collect-admission-exports.py`, `analyze_lib_deps.py`, `tool-call-sequence-miner.py`, `analyze-keeper-execute-failures.sh`, `board-slo-extractor.sh`) with their dead tests and `test/dune` stanzas, unused benchmark/test fixtures, pruned `masc_init` test assertion, and 17 landed RFC/design documents; moved `retained-result-ownership.md` to `docs/guides/` (#57702).
+- The Recall block on the memory search route no longer repeats the `keeper_memory_search` default scope, cursor rule and absorbed/dropped sources, nor the digest's freeze condition and the second pointer to memory search. The tool description and the digest header already state them; the block is 462 bytes shorter (#57725).
+- Unused zero-caller OCaml TUI exports, implementations, unconstructed `Media_player` variants (`Kind_video`, `Kind_youtube`), unused `Theme.typography_tier` and `Typography.surface` types, and legacy `Clipboard` shell-command builders across `lib/masc_tui/`, narrowing `Sse_hub.handshake_outcome` to internal implementation (#57735).
+- Zero-caller internal `.mli`/`.ml` exports and cascading dead helpers across 15 backend module pairs under `lib/keeper/`, `lib/keeper_runtime/`, `lib/operator/`, `lib/runtime/`, and `lib/toml_line_editor/` (`Keeper_capability_surface`, `Keeper_skill_inventory`, `Keeper_memory_os_types`, `Keeper_runtime_trust_snapshot`, `Operator_control_snapshot_trust`, `Keeper_exact_walk_failure`, `Keeper_turn_driver_try_provider`, `Keeper_event_queue_persistence`, `Runtime_config_text`, `Toml_line_editor`, `Runtime_account_access`, `Runtime_acp_client`, `Runtime_account_declaration`, `Runtime_provider_usage_window`, `Runtime_quota_window`) (#57737).
+- Remaining zero-caller OCaml TUI `.mli`/`.ml` exports, unused `equal_*` / `*_to_string` helpers, and 10 cascading private `*_rank` functions across 22 module pairs in `lib/masc_tui/`, narrowing `Mermaid.parsed_with_sources` to internal implementation (#57743).
+- Zero-caller internal `.mli`/`.ml` exports and cascading dead helpers across 11 backend module pairs in `lib/server/`, `lib/dashboard/`, `lib/notify`, `lib/published_artifact_store`, and `packages/agent_core/lib/` (`dashboard_gate_http_json`, `dashboard_goals_tree_http_json`, `dashboard_transport_health_http_json`, `server_state_error_json`, `serve_stored`/`stored_query`, `not_initialized_response`/`is_dashboard_bootstrap_path`, `keeper_tail_lines_or_empty`, `escape_applescript`, `register_agent_emoji`/constant `agent_emoji_table`, `latest_revisions`, `with_latest_locked`, `memo_encoded_bytes`, `is_non_overflow_http_refusal_status`, and unused `capability_vocab` `*_values` lists) (#57745).
+- Unused zero-caller TypeScript exports, constants, error classes, types, and cascading private helpers/imports across 31 files under `dashboard/src/`, narrowing `BearerTokenValidation` to file-private and updating two stale TUI crosswalk rows in `dashboard/design-system/SPEC.md` (#57747).
+- Zero-caller non-PPX internal `.mli`/`.ml` exports and cascading dead helpers/types across 16 backend module pairs under `lib/` (`Lane_addon_tool_request_owner` unused `verified_body`/`scope_observation` subsystem, `Lane_addon_exact`, `Lane_addon_sources`, `Typesafeai_client` unused `on_destination_recovered`/`recovery_listeners` fan-out, `Voice_wizard`, `Json_decode_fields`, `World_memory_store`, `Workspace_memory_briefing`, `Discord_rest_client`, `Repo_manager_types`, `Skill_catalog_snapshot`, `Tool_result`, `Authz_boot_mode_read`, `Json_util`, `Scheduler_lag`, `Durable_file_identity`) (#57749).
+- `[voice.gate] exempt_agents` and the `exempt_agents` field of the voice setup `gate` object. `[voice.gate] always_allow` exempts every agent; one Keeper is exempted by its own `voice_always_allow` (#57729).
+- `[board] moderators` and the moderator entry the shipped `runtime.toml` carried. A Board post is closed and reopened by its author alone; any other caller is refused as not its author. No setting names another agent for the job, and no operator close path exists. A `[board]` table left in a workspace `runtime.toml` is not read, and `board` is no longer a reserved provider id (#57732).
+- Final zero-caller non-PPX internal `.mli`/`.ml` exports and cascading private helpers across 6 backend module pairs (`Artifact_draft`, `Artifact_draft_store`, `Draft_block`, `Draft_block_diff3`, `Draft_block_markdown`, `Types_core.agent_status_of_string_r`) (#57751).
+- Unused core entity declarations in `dashboard/src/types/core.ts`, orphaned `keeper-turn-pulse` and `keeper-cost-coverage` helper modules (with tests), dead `formatCompactCount` in `workspaces/work/types.ts`, 14 unused dashboard schema/wire type aliases, and stale `not_initialized_response` comment citations (#57755)
 
 ### Fixed
 
@@ -130,16 +190,50 @@
   the compaction epoch where it was (#57708).
 - On macOS the server lowers its open-file soft limit to `OPEN_MAX` (10240) at start, so its poll(2) loop never waits on a descriptor number the kernel refuses; an open past the limit now fails with `EMFILE` in that operation instead of ending the server with `Unix_error(EINVAL, "poll", _)` (#57709).
 - A `masc_keeper_msg` or `masc_keeper_delegate` sent by an agent session that is not a Keeper's own turn (an MCP client or an HTTP tool route) is recorded under the new `agent_session` speaker with the name that session gave, instead of as the operator; the dashboard and TUI label it as an agent session and its turn keeps the tool approval gate (#57687).
+- `scripts/run-local.sh --build-dashboard` runs a pnpm found on PATH directly instead of through node. Node cannot read a standalone pnpm launcher (a shell script) or pnpm 12's native binary, so the dashboard build stopped at reading the pnpm version on such machines (#57666).
+- Replaced removed `stop_keeper_best_effort` stubs in `test/fixtures/coding_eval_operation_response.sh` and `test/fixtures/coding_eval_admission_failure.sh` with `request_keeper_shutdown`, guarded `mk/quality.mk` `fmt-check` on `ocamlformat` availability while propagating its exit status instead of masking errors with `|| true` (`.ocamlformat` remains disabled repo-wide), and safely forwarded `MASC_BASE_PATH` to `make run` in `mk/build.mk` (#57703).
+- An exact lane walk no longer calls a slot resting on a rest MASC chose (an undated hard quota, or a rate limit without a usable Retry-After) while a slot nothing rests is only busy. It waits for the busy slots' seats and calls a resting slot only when no slot nothing rests remains in that walk. A slot passed over for full seats now counts toward the lane resting, the rule #57726 gives Agent Core's flow judgment (#57728).
+- Lanes Workflows tab reads its goals through the Relay planning query, restoring the Dashboard build that broke when #57723 removed `WORK_PLANNING_PATH` after #57717 had started using it (#57741).
+- Pruned never-run, note-free `Cancelled` `lane-sub-wake:` schedules during cancellation and reconciliation so repeated Add-on Lane subscription `wake` toggles no longer leave permanent un-expirable rows in `.masc/schedules.json` (while preserving rows with wake history or notes and skipping noted schedule IDs during generation allocation) (#57746).
+- Blocked duplicate automatic same-sequence `lane-sub-wake:` generations after terminal `Failed` dispatches (`Schedule_rejected`, `Unsupported_payload`, non-finite timestamps, or `Occurrence_rejected` without a strictly newer `Meta_present` Keeper snapshot), while allowing one fresh generation once a deleted Keeper is re-created after `Occurrence_rejected` (#57746).
+- Expand `dashboard/tsconfig.json` to cover `design-system`, `dev`, `fixtures`, and root Vite/Vitest TypeScript files, fixing the missing `vi` import in `use-focus-scope.test.ts` and the `Storage | undefined` annotation in `vitest-setup.ts` (#57753).
+- A Keeper memory digest whose line did not render hashes the reason that line gives, where it hashed the unrendered wording, so the hash follows what the Keeper is sent. A digest of an epoch without facts leaves its empty-state sentence out when the sentence does not fit the byte bound beside the header. The digest cache format version is 4, so each Keeper's digest hash changes once. (#57752)
 
 ### Upgrade notes
 
 - A workspace `runtime.toml` that still has `max_connections` under `[transport]` is refused at load as an unknown Keeper runtime setting, and the server does not start. A workspace seeded since #56964 carries the line from the shipped file. Delete it before starting the new build; the previous build loads the file without it and keeps its shipped value (#57615).
 - A credential file that holds a line break, a tab or another control character inside its value is refused since #57647: put the value on one line. For the `client_secret_file` of a login client in `config.json`, the account server does not start until the file is fixed; before, it started and the login failed at the provider. `masc restart` reports it and leaves the running server in place, but `masc start` or a restart by a supervisor stops at boot. For the credential file a provider declares in `runtime.toml`, the runtime has no credential until the file is fixed (#57650).
 - A `muse_code` runtime whose `args` sets `-c skills.activation.user` or `-c skills.activation.plugin` no longer starts: Muse refuses a `-c` key given twice ("one setting, one occurrence"). Remove those keys from `args` (#57686).
+- The dashboard, `tools/pele` and `tools/alphatex` install with pnpm 12.26.0 (was 10.31.0). A machine whose global pnpm is 10.x cannot switch to it: pnpm 10.34.9 fails with `ENOEXEC` when it runs the pnpm 12 executable, so `scripts/build-dashboard-if-needed.sh`, `scripts/install-alphatex.sh` and `scripts/install-pele.sh` stop. Install pnpm 11 or later globally, or use corepack 0.34.5 or later. Corepack 0.34.4 and earlier map pnpm to `bin/pnpm.cjs`, which pnpm 12 does not ship. Rebuild and promote the `ocaml` Keeper sandbox image to get pnpm 12.26.0 inside it (#57666).
+- The DOS machine package is now revision `0.2.5` (image
+  `masc-lane-dos-machine:0.2.5`) and the MSX machine package `0.2.1` (image
+  `masc-lane-msx-machine:0.2.1`). Build both images from the merged commit
+  with `lane-addon-images.yml` and load them before restarting the server.
+  This build refuses the screen an older worker publishes (#57688).
+- Execution receipts written before this release have no `held` in their
+  candidate walk, and readers report that walk as unreadable
+  (`runtime.lane_evidence`); nothing converts them. Each Keeper's next turn
+  writes the new shape. Clearing a Keeper's execution receipt store after the
+  upgrade removes the old rows, together with the turn history they hold
+  (#57738).
+- For a Keeper whose newest execution receipt was written before this
+  release, the alert ends with `the receipt's candidate walk is unreadable
+  (runtime.lane_evidence)` until the Keeper's next turn writes a new receipt.
+  It names the receipt's older shape, not damaged data (#57739).
+- The server reads GitHub (the open pull request overview, `github_pulls` Lane Add-on reads and scheduled CI run reads) with its own token file, named by `[repositories] github_token_file = "<absolute path>"` in `runtime.toml`. `[repositories] pr_reader` is removed: a `runtime.toml` that still has it is refused as an unknown key and the server reads no pull requests until the line is deleted; the server itself still starts. Put the token on one line in a file the server's user owns with mode `0600`. A classic token needs the `repo` scope when any registered repository is private, `public_repo` otherwise. A fine-grained token has no Checks permission and GitHub does not support the Checks API with it, so check run states may not be read. Add `github_token_file` together with the new build: the previous build refuses it as an unknown key (#57727).
+- `[voice.gate] exempt_agents` is removed. A voice config that still has it is refused naming `gate.exempt_agents`, and voice speak, transcribe and the voice checks refuse until the line is deleted. The previous build reads a gate without the key as no exemptions, so it can be deleted before the upgrade. A Keeper that should keep skipping the Gate sets `voice_always_allow = true` in its own Keeper settings (#57729).
 
 ### Fresh state required
 
 - Keeper metadata no longer has an `agent_core_env` key, and this build refuses a metadata file that still carries it: boot and the deployment preflight report it as `class=not_current_schema` (`fields outside the current schema: agent_core_env`). Every earlier build wrote the key, as `{}` when the TOML had no table, so every existing `<base-path>/.masc/keepers/<keeper>.json` must lose it before this build starts. Stop the server, confirm it has exited, and run `for f in <base-path>/.masc/keepers/*.json; do cp -p "$f" "$f.bak" && jq 'del(.agent_core_env)' "$f.bak" > "$f.new" && mv "$f.new" "$f"; done`, which keeps a `.bak` copy of each file. Then run `validate-stores` before starting the server (#57634).
+- Machine screen evidence written by older DOS and MSX workers is a JSON
+  blob that carries raw pixels (`"format":"rgb8"` with `rgb_base64`).
+  Captures and the live route refuse that shape and nothing converts it.
+  After the new workers have published their first observation, delete the
+  blobs in the lane add-on evidence store whose JSON has `"format":"rgb8"`
+  and a `dos_capture` or `msx_capture` source kind. Observations that named
+  them keep the reference, and a read of that reference fails (#57688).
+- `runtime.toml` refuses a name or a number as the `space` of `[browser.live.ego]`. Declare the Space the browser Add-on serves as the `[browser.live.ego.space]` table: `name` with `profile` (the id `profiles()` lists, not its name), `agent_space_id`, or `operator_space_id` for a Space the operator made and a Keeper may claim. An installation binding takes the same table as `space`. One installation serves one Space; with no Space declared in either place it does not start, and the message says why (#57657).
 
 ## [0.83.49] - 2026-12-06
 

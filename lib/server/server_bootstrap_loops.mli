@@ -215,6 +215,19 @@ module For_testing : sig
     Workspace_broadcast.broadcast_delivery ->
     unit
 
+  val deliver_workspace_message :
+    config:Workspace.config ->
+    is_running:(string -> bool) ->
+    is_registered_keeper:(string -> bool) ->
+    wakeup:(string -> unit) ->
+    registered_keepers:(unit -> (string * string) list) ->
+    Workspace_broadcast.broadcast_delivery ->
+    Workspace_broadcast.mention_delivery
+  (** The handler the server installs for committed workspace messages: the
+      mention delivery, then the fleet projection once
+      {!mention_transcript_settled} says the mention path owes no transcript a
+      stamped row. *)
+
   val mention_transcript_settled : Workspace_broadcast.mention_delivery -> bool
 
   val install_workspace_message_mutation_invalidation :

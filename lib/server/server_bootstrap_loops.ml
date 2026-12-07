@@ -412,16 +412,22 @@ let deliver_broadcast_mention
    [append_user_message_once] keeps that first write, so the stamp survives
    and this pass reports the target as already present. *)
 (* [Accepted] and [Already_accepted] mean the mention row is committed and
-   stamped; [Passive] means no mention row will ever be written. Every other
-   outcome leaves the mention path still owing that transcript a stamped row,
-   and the projection must not claim the key first. *)
+   stamped; [Passive] means no mention row will ever be written. [Rejected]
+   means the mention path found no transcript to write one in: no Keeper
+   answers to the name, the name is no valid identity, or the request cannot
+   key a row. The row is stored as [Mention_rejected], which reconciliation
+   does not redeliver, so nothing is owed. Waiting on it kept a broadcast that
+   opened with a commit hash or a GitHub login out of every window (#53069).
+
+   [Pending] and [Deferred] leave the mention path still owing that transcript
+   a stamped row, and the projection must not claim the key first. *)
 let mention_transcript_settled = function
   | Workspace_broadcast.Passive
   | Workspace_broadcast.Accepted
-  | Workspace_broadcast.Already_accepted -> true
+  | Workspace_broadcast.Already_accepted
+  | Workspace_broadcast.Rejected _ -> true
   | Workspace_broadcast.Pending
-  | Workspace_broadcast.Deferred _
-  | Workspace_broadcast.Rejected _ -> false
+  | Workspace_broadcast.Deferred _ -> false
 
 let append_workspace_message_to_recipient ~base_path ~sender_authority
     (delivery : Workspace_broadcast.broadcast_delivery) ~keeper_name =
@@ -558,6 +564,59 @@ let project_workspace_message_to_fleet
       delivery.request_id delivery.from_agent !recipients !appended !failed
 ;;
 
+(* What the server does with each committed workspace message: an explicit
+   mention commits a queue entry and wakes the named Keeper, then every
+   registered Keeper gets the same transcript row for its conversation window,
+   with no mention stamp, no queue entry and no wake, so one broad announcement
+   cannot create a fleet-wide turn storm. *)
+let deliver_workspace_message
+      ~config
+      ~is_running
+      ~is_registered_keeper
+      ~wakeup
+      ~registered_keepers
+      (delivery : Workspace_broadcast.broadcast_delivery)
+  =
+  let base_path = config.Workspace.base_path in
+  let mention_outcome =
+    deliver_broadcast_mention
+      ~config
+      ~base_path
+      ~is_running
+      ~is_registered_keeper
+      ~wakeup
+      delivery
+  in
+  (* The projection writes under the same delivery key the mention path uses,
+     and the chat store is first-write-wins on that key. If the mention
+     delivery is still owed — the target's metadata was unavailable, or its
+     intake store failed — an unstamped projection row would claim the key,
+     and the retry that follows could never stamp it: the reloaded row carries
+     only content-derived mentions, so a keeper whose feed targets do not
+     match the text reads as already answered, the wake is skipped, and the
+     message is recorded as delivered. Project only once the mention path is
+     done with that transcript ({!mention_transcript_settled}). *)
+  (if not (mention_transcript_settled mention_outcome)
+   then
+     Log.Keeper.warn
+       "fleet projection deferred with the mention delivery request_id=%s outcome=%s"
+       delivery.request_id
+       (Workspace_broadcast.mention_delivery_kind mention_outcome)
+   else
+     (* The fanout must not be able to change what the mention delivery
+        reported. The dispatcher turns an escaping exception into
+        [Deferred Handler_failed], which would relabel an accepted mention
+        as an undelivered one. *)
+     (try project_workspace_message_to_fleet ~base_path ~registered_keepers delivery with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | exn ->
+        Log.Keeper.warn
+          "fleet projection failed request_id=%s: %s"
+          delivery.request_id
+          (Printexc.to_string exn)));
+  mention_outcome
+;;
+
 module Projection_for_testing = struct
   let autoboot_proactive_warmup_sec = autoboot_proactive_warmup_sec
   let board_sse_event_params = board_sse_event_params
@@ -565,6 +624,7 @@ module Projection_for_testing = struct
   let broadcast_mention_wakeup_action = broadcast_mention_wakeup_action
   let deliver_broadcast_mention = deliver_broadcast_mention
   let project_workspace_message_to_fleet = project_workspace_message_to_fleet
+  let deliver_workspace_message = deliver_workspace_message
   let goal_notification_backend = goal_notification_backend
   let append_workspace_message_to_recipient = append_workspace_message_to_recipient
   let mention_transcript_settled = mention_transcript_settled
@@ -1889,61 +1949,23 @@ let start_keeper_loops_owned
         "board: Activity_graph.emit kind=%s failed: %s"
         activity_kind
         (Printexc.to_string exn)));
-  (* Wire broadcast -> keeper delivery. An explicit mention commits a queue
-     entry and wakes the named keeper. Every registered keeper then gets the
-     same transcript row for its conversation window, with no mention stamp,
-     no queue entry and no wake, so one broad announcement cannot create a
-     fleet-wide turn storm. Board signals have their own capped wake path. *)
+  (* Wire broadcast -> keeper delivery ({!deliver_workspace_message}). Board
+     signals have their own capped wake path. *)
   let broadcast_mention_handler =
     fun (delivery : Workspace_broadcast.broadcast_delivery) ->
     let config = Mcp_server.workspace_config state in
     let base_path = config.base_path in
-    let mention_outcome =
-      deliver_broadcast_mention
-        ~config
-        ~base_path
-        ~is_running:(fun target ->
-          Option.is_some (Keeper_registry.get ~base_path target))
-        ~is_registered_keeper:(Keeper_registry.is_registered ~base_path)
-        ~wakeup:(Keeper_keepalive.wakeup_keeper ~base_path)
-        delivery
-    in
-    (* The projection writes under the same delivery key the mention path uses,
-       and the chat store is first-write-wins on that key. If the mention
-       delivery returned without writing its row — the target's metadata was
-       unavailable, or its identity was ambiguous — an unstamped projection row
-       would claim the key, and the retry that follows could never stamp it:
-       the reloaded row carries only content-derived mentions, so a keeper
-       whose feed targets do not match the text reads as already answered, the
-       wake is skipped, and the message is recorded as delivered. Project only
-       once the mention path is done with that transcript. *)
-    (if not (mention_transcript_settled mention_outcome)
-     then
-       Log.Keeper.warn
-         "fleet projection deferred with the mention delivery request_id=%s outcome=%s"
-         delivery.request_id
-         (Workspace_broadcast.mention_delivery_kind mention_outcome)
-     else
-       (* The fanout must not be able to change what the mention delivery
-          reported. The dispatcher turns an escaping exception into
-          [Deferred Handler_failed], which would relabel an accepted mention
-          as an undelivered one. *)
-       (try
-       project_workspace_message_to_fleet
-         ~base_path
-         ~registered_keepers:(fun () ->
-           Keeper_registry.all ~base_path ()
-           |> List.map (fun (entry : Keeper_registry.registry_entry) ->
-             entry.name, entry.name))
-         delivery
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn ->
-          Log.Keeper.warn
-            "fleet projection failed request_id=%s: %s"
-            delivery.request_id
-            (Printexc.to_string exn)));
-    mention_outcome
+    deliver_workspace_message
+      ~config
+      ~is_running:(fun target ->
+        Option.is_some (Keeper_registry.get ~base_path target))
+      ~is_registered_keeper:(Keeper_registry.is_registered ~base_path)
+      ~wakeup:(Keeper_keepalive.wakeup_keeper ~base_path)
+      ~registered_keepers:(fun () ->
+        Keeper_registry.all ~base_path ()
+        |> List.map (fun (entry : Keeper_registry.registry_entry) ->
+          entry.name, entry.name))
+      delivery
   in
   Goal_delivery.register_backend goal_notification_backend;
   register_lane_fleet_backend ();

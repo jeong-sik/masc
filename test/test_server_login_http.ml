@@ -877,13 +877,18 @@ let declare_providers ?(toml = declared_toml) t =
     (fun out -> output_string out toml)
 ;;
 
+(* [claude_code] withholds a binding that asks to suppress parallel tool calls
+   and a model that declares an Anthropic thinking control: an official client
+   carries neither. [claude_uninstalled] names a command this host does not
+   have and still offers its model: the declaration check does not look up the
+   client executable, and a claude-code provider needs only its command. *)
 let subscription_models_pass_execution_declarations () =
   with_installation (fun t ->
     declare_providers t ~toml:(declared_toml ^ {|
-[providers.claude_interactive]
-display-name = "Interactive Claude"
+[providers.claude_uninstalled]
+display-name = "Uninstalled Claude"
 protocol = "claude-code"
-command = "deliberately-uninstalled-claude-interactive"
+command = "deliberately-uninstalled-claude"
 
 [models.claude-tool-model]
 api-name = "claude-tool-model"
@@ -900,7 +905,7 @@ streaming = true
 [models.claude-thinking-policy.capabilities]
 anthropic-thinking-control = "always_adaptive"
 
-[claude_interactive.claude-tool-model]
+[claude_uninstalled.claude-tool-model]
 
 [claude_code.claude-tool-model]
 disable-parallel-tool-use = true
@@ -933,8 +938,8 @@ disable-parallel-tool-use = true
     in
     check_models "claude_code" [ "claude-sonnet-5" ];
     check_refusals "claude_code" [ "claude-tool-model"; "claude-thinking-policy" ];
-    check_models "claude_interactive" [];
-    check_refusals "claude_interactive" [ "claude-tool-model" ])
+    check_models "claude_uninstalled" [ "claude-tool-model" ];
+    check_refusals "claude_uninstalled" [])
 ;;
 
 (* An account [login_id] of the person whose login of [integration] left its

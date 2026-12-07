@@ -81,7 +81,7 @@ const pictureResponse = (base64, status = 200) => ({ ok: status >= 200 && status
 const pictureOf = url => pictureResponse(url.includes('msx_capture') ? GREEN : RED);
 const notPng = () => ({ ok: true, status: 200,
   blob: async () => ({ parts: [Buffer.from('not a png')], type: 'image/png' }) });
-const screenNamed = name => ({ format: 'png', width: 1, height: 1, png: { uri: 'lane-evidence:' + name, sha256: name } });
+const screenNamed = name => ({ format: 'png', width: 1, height: 1, png: { uri: 'lane-png:' + name, sha256: name } });
 
 const activity = [{ at: 1, who: 'operator', action: 'pass minsu' }];
 const seat = { name: 'minsu', connected:true, machine: true, controller: 'minsu', controller_recoverable: false, saves_name: 'game' };

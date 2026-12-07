@@ -96,7 +96,7 @@ function frame(source: MachineStreamSource, picture: string, count: number) {
   shownPictures.set(source.captureKind, picture)
   return {
     source_kind: source.captureKind, state: 'changed', change_count: count, incarnation: 'worker-1',
-    screen: { format: 'png', width: 1, height: 1, png: { uri: 'lane-evidence:' + picture, sha256: picture } },
+    screen: { format: 'png', width: 1, height: 1, png: { uri: 'lane-png:' + picture, sha256: picture } },
   }
 }
 

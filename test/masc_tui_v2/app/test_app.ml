@@ -3332,7 +3332,7 @@ let test_bus_key_hash_and_stream_frames () =
   let publish_frame count =
     let data =
       Printf.sprintf
-        {|{"source_kind":"dos_capture","state":"changed","incarnation":"worker","change_count":%d,"screen":{"format":"png","width":1,"height":1,"png":{"uri":"lane-evidence:%d","sha256":"%d"}}}|}
+        {|{"source_kind":"dos_capture","state":"changed","incarnation":"worker","change_count":%d,"screen":{"format":"png","width":1,"height":1,"png":{"uri":"lane-png:%d","sha256":"%d"}}}|}
         count count count
     in
     publish_frame_data data

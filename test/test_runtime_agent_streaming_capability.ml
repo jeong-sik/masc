@@ -368,12 +368,18 @@ let completed_media_and_tools ?(execution_actor = Some "actual-keeper")
     (Llm_provider.Types.text_of_content completed.response.content);
   (match !media with
    | [media_ref] ->
-     let token = Filename.basename media_ref in
-     let media_path = match Keeper_chat_media_store.file_path_of_token ~base_dir:path ~token with
-       | Some path -> path
-       | None -> fail "generated media reference does not name stored bytes" in
-     check string "base64 decodes to original stored payload" media_payload
-       (Eio.Path.load Eio.Path.(env#fs / media_path))
+     (* #55194 stores generated media in Attachment_store and publishes its
+        canonical [/api/v1/attachments/att_<sha256>] URL, so the reference is
+        resolved through that store rather than the legacy media directory. *)
+     let id = Filename.basename media_ref in
+     check string "generated media is published at its canonical attachment URL"
+       (Attachment_store.url_of_id id) media_ref;
+     let store = Attachment_store.create ~base_path:path in
+     (match Attachment_store.get_bytes store ~id with
+      | Ok (Some stored) ->
+        check string "base64 decodes to original stored payload" media_payload stored
+      | Ok None -> fail "generated media reference does not name stored bytes"
+      | Error err -> fail (Attachment_store.get_error_to_string err))
    | _ -> fail "one successful media block must publish one reference")
 
 let failed_completion_has_no_progress () =

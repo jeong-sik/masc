@@ -22,7 +22,9 @@ the Keeper settings of the `runtime.toml` the replacement would load, as that
 boot judges them, and a setting boot would refuse leaves the server running. The scan observes
 the state at that moment while writers are active. Boot checks again under the
 workspace lease. The full audit remains an explicit command and also covers
-`Preflight_only` stores. These checks leave stored data where it is.
+`Preflight_only` stores. A refusal that offers `--accept-store-quarantine`
+names the stores the flag moves and the `Preflight_only` stores it leaves in
+place. These checks leave stored data where it is.
 
 An incompatible `Preflight_only` queue or journal can block Memory writes or
 Librarian progress after the server is already running. The installer does not

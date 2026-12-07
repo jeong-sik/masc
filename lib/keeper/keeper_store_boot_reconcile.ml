@@ -315,15 +315,41 @@ let admit_after_recovery ~recovery_refusals ~accept_quarantine examination =
     Error (recovery_refusals @ List.filter (fun refusal -> not (duplicated refusal)) refusals)
 ;;
 
+(* What [--accept-store-quarantine] reaches and what it leaves, for the
+   refusal that offers it. Both lists come from [D.reader], so a store sent
+   to either policy is named here without editing this text. On 2026-12-06 a
+   refused restart offered the flag while tool outbox receipts and other
+   [Preflight_only] stores of an earlier format were still on disk, and
+   nothing said the flag would leave them (#57468). *)
+let quarantine_reach =
+  let refusing = List.map store_to_string D.Refusing.all in
+  let preflight_only =
+    List.filter_map
+      (fun id ->
+         match D.reader id with
+         | D.Preflight_only _ -> Some (D.name id)
+         | D.Refuse_boot _ | D.Degrade_typed _ -> None)
+      D.Id.all
+  in
+  [ "--accept-store-quarantine moves aside only files of the stores boot refuses on: "
+    ^ String.concat ", " refusing
+  ; "the flag leaves in place the stores boot does not read; run \
+     `deployment_preflight_helper validate-stores` against this base path to read them: "
+    ^ String.concat ", " preflight_only
+  ]
+;;
+
 let refusal_to_string undecodable =
   let guidance =
     if List.exists (function Unreadable _ -> true | Undecodable _ | Discovery_failed _ | Quarantine_failed _ -> false) undecodable
-    then "repair the reported store access, file kind, ownership or unavailable current state and run `deployment_preflight_helper validate-stores` against this base path before restarting; quarantine cannot bypass an unavailable store"
+    then [ "repair the reported store access, file kind, ownership or unavailable current state and run `deployment_preflight_helper validate-stores` against this base path before restarting; quarantine cannot bypass an unavailable store" ]
     else if List.exists (function Discovery_failed _ -> true | Undecodable _ | Unreadable _ | Quarantine_failed _ -> false) undecodable
-    then "repair directory access and run `deployment_preflight_helper validate-stores` against this base path before restarting; quarantine cannot bypass an unread inventory"
+    then [ "repair directory access and run `deployment_preflight_helper validate-stores` against this base path before restarting; quarantine cannot bypass an unread inventory" ]
     else if List.exists (function Quarantine_failed _ -> true | Undecodable _ | Unreadable _ | Discovery_failed _ -> false) undecodable
-    then "repair the reported quarantine failure and run `deployment_preflight_helper validate-stores` against this base path before restarting; accepting quarantine does not bypass a failed move"
-    else "strip or repair the files and run `deployment_preflight_helper validate-stores` against this base path, or start with --accept-store-quarantine to move them aside and start those keepers with empty stores"
+    then [ "repair the reported quarantine failure and run `deployment_preflight_helper validate-stores` against this base path before restarting; accepting quarantine does not bypass a failed move" ]
+    else
+      "strip or repair the files and run `deployment_preflight_helper validate-stores` against this base path, or start with --accept-store-quarantine to move them aside and start those keepers with empty stores"
+      :: quarantine_reach
   in
   String.concat
     "\n"
@@ -345,7 +371,7 @@ let refusal_to_string undecodable =
               Printf.sprintf "  %s keeper=%s path=%s: quarantine failed: %s"
                 (store_to_string failure.store) failure.keeper failure.path failure.error)
            undecodable)
-     @ [ guidance ])
+     @ guidance)
 ;;
 
 type quarantined =

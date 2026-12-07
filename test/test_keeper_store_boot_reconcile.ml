@@ -292,7 +292,7 @@ let test_admit_refuses_only_undecodable_without_the_flag () =
     [false;true]
 ;;
 
-let test_refusal_names_each_store_and_both_ways_forward () =
+let test_refusal_names_each_store_both_ways_forward_and_what_the_flag_leaves () =
   let text =
     R.refusal_to_string
       (List.map (fun row -> R.Undecodable row) [ { R.store = D.Refusing.Keeper_meta
@@ -315,7 +315,17 @@ let test_refusal_names_each_store_and_both_ways_forward () =
   has "memory_current keeper=sound path=/w/config/keepers/sound.memory-current.json: invalid JSON: Line 1";
   has "validate-stores";
   has "--accept-store-quarantine";
-  check int "one line per store plus the heading and the ways forward" 4
+  (* The flag moves only the stores boot refuses on; the refusal that offers
+     it names each store it leaves in place, by the name validate-stores
+     prints (#57468). *)
+  List.iter (fun store -> has (R.store_to_string store)) D.Refusing.all;
+  List.iter
+    (fun id ->
+       match D.reader id with
+       | D.Preflight_only _ -> has (D.name id)
+       | D.Refuse_boot _ | D.Degrade_typed _ -> ())
+    D.Id.all;
+  check int "one line per store plus the heading, the ways forward and what the flag reaches" 6
     (List.length (String.split_on_char '\n' text))
 ;;
 
@@ -2290,8 +2300,8 @@ let () =
             test_blocked_session_directory_refuses_even_with_quarantine
         ; test_case "refuses only undecodable stores without the flag" `Quick
             test_admit_refuses_only_undecodable_without_the_flag
-        ; test_case "the refusal names each store and both ways forward" `Quick
-            test_refusal_names_each_store_and_both_ways_forward
+        ; test_case "the refusal names each store, both ways forward and what the flag leaves"
+            `Quick test_refusal_names_each_store_both_ways_forward_and_what_the_flag_leaves
         ] )
     ; ( "quarantine"
       , [ test_case "queue operational causes refuse recovery" `Quick

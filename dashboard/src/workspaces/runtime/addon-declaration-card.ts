@@ -21,9 +21,6 @@ import {
   decodeDeclarationDocument,
   decodeDeclarationReceipt,
   enabledToGoBy,
-  runIdOf,
-  withEnabled,
-  withRunId,
   type DeclarationDocument,
   type DeclarationReceipt,
 } from './addon-declaration'
@@ -109,8 +106,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   /** What this card holds of the file. The tab is told the run it names: the module's other cards go by it too. */
   const see = (document: DeclarationDocument | null) => {
     setSeen(document === null ? null : { document, lateSaves: props.lateSaves })
-    const names = document === null ? null : runIdOf(document.sourceText)
-    props.run.onRead(names !== null && names.ok ? names.value : null)
+    props.run.onRead(document === null ? null : document.runId)
   }
   /** Whether this card is still drawn when a save it made is answered. */
   const drawn = useRef(true)
@@ -125,10 +121,9 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const dirty = open && read !== null && draft !== read.sourceText
   const [runTarget, setRunTarget] = useState('')
   const runListId = useId()
-  // The run the file names when this card has read it; the run of the worker record otherwise. The two differ
+  // The run the server loader read from the file; the run of the worker record otherwise. The two differ
   // while the server has yet to apply a file that names another run.
-  const fileRun = seen === null ? null : runIdOf(seen.document.sourceText)
-  const declaredRun = fileRun !== null && fileRun.ok ? fileRun.value : null
+  const declaredRun = seen === null ? null : seen.document.runId
   const runNow = declaredRun ?? props.run.applied
   const targetRun = runTarget.trim()
   const move = targetRun === '' || targetRun === runNow ? null : props.run.moveOf(targetRun, declaredRun)
@@ -163,6 +158,12 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     setRead(document)
     setDraft(document.sourceText)
     setOpen(true)
+  }
+
+  /** What this card holds of the file from now on; the open editor follows it while it holds no edit of its own. */
+  const follow = (document: DeclarationDocument) => {
+    if (open && !dirty) show(document)
+    else see(document)
   }
 
   /**
@@ -211,44 +212,47 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const switchPower = () => during(async () => {
     const document = await fetchDocument()
     if (document === null) return
-    see(document)
-    const next = withEnabled(document.sourceText, !enabledNow)
-    if (next.ok) {
-      await save(document, next.value)
+    follow(document)
+    const edited = await requestEditedText(document.sourceText, { kind: 'set_enabled', enabled: !enabledNow })
+    if (!edited.ok) {
+      if (edited.error.stale) return
+      if (edited.error.uneditableForm) {
+        show(document)
+        setNotice({ tone: 'err', text: `enabled 를 대신 바꾸지 못했어요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+        return
+      }
+      setNotice({ tone: 'err', text: `enabled 를 바꾸지 못했어요: ${edited.error.message}` })
       return
     }
-    show(document)
-    setNotice({ tone: 'err', text: `enabled 를 대신 바꾸지 못했어요(${next.error}). 아래 글에서 직접 고쳐 주세요.` })
+    await save(document, edited.value)
   })
 
   /** Like the switch, the move reads the file as it is now and changes one line of it. */
   const moveRun = () => during(async () => {
     const document = await fetchDocument()
     if (document === null) return
-    see(document)
-    const next = withRunId(document.sourceText, targetRun)
-    if (next.ok) {
-      // A move the server refused keeps the name, to be sent again.
-      if (await save(document, next.value)) setRunTarget('')
+    follow(document)
+    const edited = await requestEditedText(document.sourceText, { kind: 'set_run_id', runId: targetRun })
+    if (!edited.ok) {
+      if (edited.error.stale) return
+      if (edited.error.uneditableForm) {
+        show(document)
+        setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했어요(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+        return
+      }
+      setNotice({ tone: 'err', text: `run_id 를 바꾸지 못했어요: ${edited.error.message}` })
       return
     }
-    show(document)
-    setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했어요(${next.error}). 아래 글에서 직접 고쳐 주세요.` })
+    // A move the server refused keeps the name, to be sent again.
+    if (await save(document, edited.value)) setRunTarget('')
   })
 
   // What the file says of its inputs and record grants, once this card has read the file. The worker's come from the rack.
   const fileBinding = seen === null ? null : seen.document.binding
   const inputRows = seen === null ? null : fileBinding === null ? null : inputRowsOf(fileBinding, props.inputs.workerBinding)
   const recordRows = seen === null || fileBinding === null ? null : recordRowsOf(fileBinding, props.inputs.workerBinding)
-  const fileRunId = seen === null ? null : seen.document.runId
-  const inputCandidates = fileRunId === null ? [] : props.inputs.candidatesOf(fileRunId)
+  const inputCandidates = declaredRun === null ? [] : props.inputs.candidatesOf(declaredRun)
   const inputsLocked = busy ? '요청을 처리하는 중이에요.' : dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : null
-
-  /** What this card holds of the file from now on; the open editor follows it while it holds no edit of its own. */
-  const follow = (document: DeclarationDocument) => {
-    if (open && !dirty) show(document)
-    else see(document)
-  }
 
   /**
    * Like the switch, an input change reads the file as it is now. The server changes the one entry in that text
@@ -260,7 +264,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const changeInput = async (change: InputChange): Promise<boolean> => {
     let saved = false
     // The run the outputs on offer were read for.
-    const shownRun = fileRunId
+    const shownRun = declaredRun
     await during(async () => {
       const document = await fetchDocument()
       if (document === null) return

@@ -1269,7 +1269,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             <textarea
               rows=${8}
               className="mono"
-              aria-label="선언 TOML"
+              aria-label="새 선언 TOML"
               data-testid="addon-create-declaration-toml"
               value=${createDraft.sourceText}
               disabled=${createBusy}

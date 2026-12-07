@@ -949,10 +949,12 @@ let failed m e cause =
    it one observation: the worker lives, and what it lists next says what the
    command did. An entry is failed with a live worker and no end in sight
    only through here ([standing] reads it as [Recovering]), so every wait on
-   such an entry ends with the observation asked for here. *)
+   such an entry ends with the observation asked for here. [failed] writes
+   the binding, and a caller cancelled in that write owes the observation
+   all the same: [wake] neither yields nor raises. *)
 let outcome_unknown m e detail =
-  failed m e (Lifecycle.Effect_outcome_unknown detail);
-  wake e
+  Fun.protect ~finally:(fun () -> wake e)
+    (fun () -> failed m e (Lifecycle.Effect_outcome_unknown detail))
 (* A detached worker is settled once a cleanup attempt has ended, whichever
    way. Its fiber may still be winding down or waiting for a retry; what the
    declaration depends on is the verdict on the container. Detach waits for

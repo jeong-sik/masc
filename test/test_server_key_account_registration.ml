@@ -1153,7 +1153,7 @@ let test_replacement_given_up =
       Unix.chmod log_path 0o400;
       let answer = replace alice ~base_path account (replacement_body second_key) in
       Unix.chmod log_path 0o600;
-      answered "under a log that stopped" answer ~status:503 ~code:None;
+      answered "under a log that stopped" answer ~status:503 ~code:(Some "authorization_zone_uncertain");
       says_nothing_of "a replacement that was not recorded" ~key:second_key answer;
       (* The server starts again. *)
       let alice = { alice with Login.zone = opened ~root ~base_path } in
@@ -1252,7 +1252,7 @@ let test_left_keys_under_a_stopped_log =
       Unix.chmod log_path 0o400;
       let answer = replace alice ~base_path account (replacement_body third_key) in
       Unix.chmod log_path 0o600;
-      answered "under a log that stopped" answer ~status:503 ~code:None;
+      answered "under a log that stopped" answer ~status:503 ~code:(Some "authorization_zone_uncertain");
       Eio.Switch.run (fun sw -> Server_stopped_work.start ~sw ~env ~zone ~base_path);
       Alcotest.(check (list string))
         "a start over the zone whose log stopped leaves the file"
@@ -1312,7 +1312,7 @@ let test_under_a_log_that_stopped =
         Fun.protect ~finally:(fun () -> Unix.chmod log_path 0o600) f
       in
       let answer = under_a_log_that_takes_no_record (fun () -> register alice ~base_path (key_body second_key)) in
-      answered "a registration under a log that stopped" answer ~status:503 ~code:None;
+      answered "a registration under a log that stopped" answer ~status:503 ~code:(Some "authorization_zone_uncertain");
       says_nothing_of "a registration that was not recorded" ~key:second_key answer;
       Alcotest.(check (list string)) "no file of the server holds its key" [] (holding ~text:second_key root);
       (* The server starts again. *)
@@ -1324,7 +1324,7 @@ let test_under_a_log_that_stopped =
             ~base_path
             ~provider_account_id:(Provider_account_id.to_string account))
       in
-      answered "a removal under a log that stopped" answer ~status:503 ~code:None;
+      answered "a removal under a log that stopped" answer ~status:503 ~code:(Some "authorization_zone_uncertain");
       Alcotest.(check string)
         "the key of the account is in place"
         ("key:" ^ the_key)

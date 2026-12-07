@@ -360,15 +360,16 @@ let model_content_event bridge_state ~stream_scope ~index ~channel state =
     }
 ;;
 
+let is_committed state (tool : tool_ref) =
+  List.exists
+    (fun (occurrence : Keeper_chat_events.tool_stream_occurrence) ->
+       occurrence.stream_scope = tool.occurrence.stream_scope
+       && occurrence.block_index = tool.occurrence.block_index)
+    state.committed_tools
+;;
+
 let poison_scope ?(preserve_committed = false) ?(retire_content = true) state ~kind ~reason =
-  let retained (tool : tool_ref) =
-    preserve_committed
-    && List.exists
-         (fun (occurrence : Keeper_chat_events.tool_stream_occurrence) ->
-            occurrence.stream_scope = tool.occurrence.stream_scope
-            && occurrence.block_index = tool.occurrence.block_index)
-         state.committed_tools
-  in
+  let retained (tool : tool_ref) = preserve_committed && is_committed state tool in
   let tools = List.filter (fun tool -> not (retained tool)) (tools_in_current_scope state) in
   let chat_events =
     match tools with
@@ -476,16 +477,35 @@ let start_runtime_attempt ?runtime_id ?attempt_index ~previous_scope state =
   }
 ;;
 
+(* Whether a provider stream is open and still owes its end: an event of the
+   current scope arrived and its message has not stopped. A request the
+   provider refused before streaming leaves no scope when it was the first of
+   its attempt, and otherwise the scope of the response before it, whose
+   message stopped. *)
+let stream_is_unfinished state =
+  match state.current_stream_scope, state.stream_phase with
+  | None, Keeper_stream_phase.(Accepting_content | Stop_reason_seen _ | Message_stopped)
+  | Some _, Keeper_stream_phase.Message_stopped -> false
+  | Some _, Keeper_stream_phase.(Accepting_content | Stop_reason_seen _) -> true
+;;
+
 (* The Completion path calls this when the last attempt ended in error, and
    the cancellation path when the stream was cancelled. An attempt that
-   already reported its own failure, cut or poisoned, has been diagnosed once;
-   only a scope that ended without a provider failure event is reported
-   here. *)
+   already reported its own failure, cut or poisoned, has been diagnosed once.
+   Of the rest, an incomplete stream is reported only for a stream that was
+   open: a turn also fails with none open, and then no stream ended early.
+   A tool occurrence that will get no result is quarantined either way. *)
 let fail_stream state ~reason =
   match state.scope_disposition with
   | Scope_cut | Scope_poisoned -> { bridge_state = state; chat_events = [] }
   | Scope_live ->
-    poison_scope ~preserve_committed:true state ~kind:Keeper_chat_events.Sse_stream_incomplete ~reason
+    let owes_a_tool_result =
+      List.exists (fun tool -> not (is_committed state tool)) (tools_in_current_scope state)
+    in
+    if stream_is_unfinished state || owes_a_tool_result
+    then
+      poison_scope ~preserve_committed:true state ~kind:Keeper_chat_events.Sse_stream_incomplete ~reason
+    else { bridge_state = state; chat_events = [] }
 ;;
 
 let reject_non_input_tool_delta ~stream_scope ~index ~delta_kind bridge_state =

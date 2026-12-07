@@ -2159,7 +2159,100 @@ let test_keeper_stream_bridge_quarantines_transport_failed_scope () =
                  }
              ; ContentBlockStop { index = 0 }
              ] )
+         ; ( "finalized in a stopped message"
+           , [ MessageStart { id = "message"; model = "m"; usage = None }
+             ; ContentBlockStart
+                 { index = 0
+                 ; content_type = "tool_use"
+                 ; tool_id = Some "stopped"
+                 ; tool_name = Some "Read"
+                 }
+             ; ContentBlockStop { index = 0 }
+             ; MessageDelta { stop_reason = Some StopToolUse; usage = None }
+             ; MessageStop
+             ] )
          ])
+
+(* A turn also fails with no provider stream open: the provider refused the
+   request before streaming, or the failure came after the last response had
+   stopped. [fail_stream] then has no stream to call incomplete. A stream that
+   opened and never stopped is still reported once. *)
+let test_keeper_stream_bridge_reports_an_incomplete_stream_only_when_one_was_open () =
+  let open Agent_core.Types in
+  let base_dir = temp_base_path "gate-keeper-stream-none-open" in
+  Fun.protect
+    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    (fun () ->
+       let redact_text text = text in
+       let run events =
+         List.fold_left
+           (fun state event ->
+              (Keeper_chat_agent_core_stream_bridge.translate ~redact_text
+                 ~base_dir ~stream_scope:0 state event).bridge_state)
+           (Keeper_chat_agent_core_stream_bridge.empty_state ())
+           events
+       in
+       let stream_errors_of state =
+         (Keeper_chat_agent_core_stream_bridge.fail_stream state ~reason:"turn failed").chat_events
+         |> List.filter_map (function
+           | Keeper_chat_events.Agent_core_stream_protocol_error error ->
+             Some (Keeper_chat_events.stream_protocol_error_kind_to_string error.kind)
+           | _ -> None)
+       in
+       let stream_errors events = stream_errors_of (run events) in
+       let message_start = MessageStart { id = "message"; model = "m"; usage = None } in
+       check (list string) "refused before any stream" [] (stream_errors []);
+       check (list string) "failed after the last response stopped" []
+         (stream_errors
+            [ Connected
+            ; message_start
+            ; ContentBlockStart
+                { index = 0; content_type = "text"; tool_id = None; tool_name = None }
+            ; ContentBlockDelta { index = 0; delta = TextDelta "done" }
+            ; ContentBlockStop { index = 0 }
+            ; MessageDelta { stop_reason = Some EndTurn; usage = None }
+            ; MessageStop
+            ]);
+       check (list string) "connected and never started" [ "sse_stream_incomplete" ]
+         (stream_errors [ Connected ]);
+       check (list string) "started and never stopped" [ "sse_stream_incomplete" ]
+         (stream_errors [ Connected; message_start ]);
+       (* The provider named its stop reason and the message never stopped:
+          the bridge cannot tell this from a stream that was cut there. *)
+       check (list string) "stop reason seen and never stopped" [ "sse_stream_incomplete" ]
+         (stream_errors
+            [ Connected
+            ; message_start
+            ; MessageDelta { stop_reason = Some EndTurn; usage = None }
+            ]);
+       (* The usual shape of a refusal on a later request: the response before
+          it stopped and its tool has its result. *)
+       let stopped_with_a_tool =
+         run
+           [ Connected
+           ; message_start
+           ; ContentBlockStart
+               { index = 0
+               ; content_type = "tool_use"
+               ; tool_id = Some "committed"
+               ; tool_name = Some "Read"
+               }
+           ; ContentBlockStop { index = 0 }
+           ; MessageDelta { stop_reason = Some StopToolUse; usage = None }
+           ; MessageStop
+           ]
+       in
+       check (list string) "the response stopped and its tool has its result" []
+         (stream_errors_of
+            (Keeper_chat_agent_core_stream_bridge.record_tool_result
+               stopped_with_a_tool
+               { stream_scope = 0; provider_message_id = Some "message"; block_index = 0 }));
+       (* A new runtime attempt starts with no stream of its own. *)
+       check (list string) "a new attempt that was refused before any stream" []
+         (stream_errors_of
+            (Keeper_chat_agent_core_stream_bridge.start_runtime_attempt
+               ~previous_scope:Keeper_chat_events.Abandon_previous_scope
+               (run [ Connected; message_start ])).bridge_state))
 
 let test_keeper_stream_bridge_terminalizes_conflicting_message_tool () =
   let open Agent_core.Types in
@@ -4676,6 +4769,8 @@ let () =
             test_keeper_stream_bridge_terminal_quarantine_is_write_once;
           test_case "stream bridge quarantines transport-failed scope" `Quick
             test_keeper_stream_bridge_quarantines_transport_failed_scope;
+          test_case "stream bridge reports an incomplete stream only when one was open" `Quick
+            test_keeper_stream_bridge_reports_an_incomplete_stream_only_when_one_was_open;
           test_case "stream bridge terminalizes conflicting message tool" `Quick
             test_keeper_stream_bridge_terminalizes_conflicting_message_tool;
           test_case "stream bridge rejects replayed tool name drift" `Quick

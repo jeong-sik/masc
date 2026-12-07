@@ -545,7 +545,6 @@ const BROWSER_REVALIDATED_PATHS = new Set([
   '/api/v1/dashboard/tool-quality',
   '/api/v1/dashboard/board',
   '/api/v1/board',
-  '/api/v1/dashboard/harness-health',
   '/api/v1/agent-activity',
   '/api/v1/dashboard/gate',
   '/api/v1/dashboard/execution',

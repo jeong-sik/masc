@@ -1,14 +1,16 @@
 // MASC Dashboard — Runtime providers / model metrics / runtime.toml config.
 
+import { graphql } from 'relay-runtime'
 import { batch } from '@preact/signals-react'
 import { ApiRequestError, get, type AbortableRequestOptions } from './core'
 import { currentSessionEpoch, isEpochCurrent } from '../core/auth'
+import { fetchRelayQuery, RelayTransportError } from '../core/relay-environment'
 import { apiGet, apiMutate } from '../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../lib/runtime-toml-source-generation'
 import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString, asStringArray } from '../components/common/normalize'
 import { decodeCachedInput, type CachedInputMetric } from '../lib/cached-input'
-import type { RuntimeDefaultsResponse } from './schemas/runtime-defaults'
+import type { dashboardRuntimeDefaultsQuery } from '../__generated__/dashboardRuntimeDefaultsQuery.graphql'
 import type { KeeperRuntimeAssignmentRevision } from '../types'
 
 export interface DashboardRuntimeParameterPolicy {
@@ -2387,15 +2389,157 @@ export async function probeOfficialClientLogin(
   return decoded
 }
 
+const dashboardRuntimeDefaultsQueryNode = graphql`
+  query dashboardRuntimeDefaultsQuery {
+    runtimeDefaults {
+      generatedAt
+      configPath
+      defaultRuntimeId
+      defaultModel
+      defaultMaxContext
+      runtimes {
+        id
+        provider
+        model
+        maxContext
+        isDefault
+        supportsImageInput
+        supportsImageOutput
+      }
+      media {
+        visionReader
+        imageGenerator
+      }
+    }
+  }
+`
+
+export interface RuntimeDefaultsEntry {
+  readonly id: string
+  readonly provider: string
+  readonly model: string
+  readonly max_context: number
+  readonly is_default: boolean
+  readonly supports_image_input: boolean
+  readonly supports_image_output: boolean
+}
+
+export interface RuntimeDefaultsMediaOverrides {
+  readonly vision_reader: string | null
+  readonly image_generator: string | null
+}
+
+export interface RuntimeDefaultsResponse {
+  readonly generated_at_iso: string
+  readonly config_path: string | null
+  readonly default_runtime_id: string | null
+  readonly default_model: string | null
+  readonly default_max_context: number | null
+  readonly runtimes: readonly RuntimeDefaultsEntry[]
+  readonly media: RuntimeDefaultsMediaOverrides
+  readonly model_routing: {
+    readonly media: RuntimeDefaultsMediaOverrides
+  }
+}
+
+function requireRuntimeDefaultsString(value: unknown, field: string): string {
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid runtimeDefaults.${field}: expected string`)
+  }
+  return value
+}
+
+function requireRuntimeDefaultsNullableString(value: unknown, field: string): string | null {
+  if (value === null) return null
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid runtimeDefaults.${field}: expected string or null`)
+  }
+  return value
+}
+
+function requireRuntimeDefaultsNullableInt(value: unknown, field: string): number | null {
+  if (value === null) return null
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new Error(`Invalid runtimeDefaults.${field}: expected integer or null`)
+  }
+  return value
+}
+
+function requireRuntimeDefaultsInt(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new Error(`Invalid runtimeDefaults.${field}: expected integer`)
+  }
+  return value
+}
+
+function requireRuntimeDefaultsBool(value: unknown, field: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new Error(`Invalid runtimeDefaults.${field}: expected boolean`)
+  }
+  return value
+}
+
+function mapRelayRuntimeDefaults(raw: unknown): RuntimeDefaultsResponse {
+  if (!isRecord(raw) || !isRecord(raw.runtimeDefaults)) {
+    throw new Error('Invalid runtimeDefaults GraphQL response')
+  }
+  const snap = raw.runtimeDefaults
+  if (!Array.isArray(snap.runtimes)) {
+    throw new Error('Invalid runtimeDefaults.runtimes: expected array')
+  }
+  if (!isRecord(snap.media)) {
+    throw new Error('Invalid runtimeDefaults.media: expected object')
+  }
+  const runtimes: RuntimeDefaultsEntry[] = snap.runtimes.map((entry, idx) => {
+    if (!isRecord(entry)) {
+      throw new Error(`Invalid runtimeDefaults.runtimes[${idx}]: expected object`)
+    }
+    return {
+      id: requireRuntimeDefaultsString(entry.id, `runtimes[${idx}].id`),
+      provider: requireRuntimeDefaultsString(entry.provider, `runtimes[${idx}].provider`),
+      model: requireRuntimeDefaultsString(entry.model, `runtimes[${idx}].model`),
+      max_context: requireRuntimeDefaultsInt(entry.maxContext, `runtimes[${idx}].maxContext`),
+      is_default: requireRuntimeDefaultsBool(entry.isDefault, `runtimes[${idx}].isDefault`),
+      supports_image_input: requireRuntimeDefaultsBool(
+        entry.supportsImageInput,
+        `runtimes[${idx}].supportsImageInput`,
+      ),
+      supports_image_output: requireRuntimeDefaultsBool(
+        entry.supportsImageOutput,
+        `runtimes[${idx}].supportsImageOutput`,
+      ),
+    }
+  })
+  const media: RuntimeDefaultsMediaOverrides = {
+    vision_reader: requireRuntimeDefaultsNullableString(snap.media.visionReader, 'media.visionReader'),
+    image_generator: requireRuntimeDefaultsNullableString(snap.media.imageGenerator, 'media.imageGenerator'),
+  }
+  return {
+    generated_at_iso: requireRuntimeDefaultsString(snap.generatedAt, 'generatedAt'),
+    config_path: requireRuntimeDefaultsNullableString(snap.configPath, 'configPath'),
+    default_runtime_id: requireRuntimeDefaultsNullableString(snap.defaultRuntimeId, 'defaultRuntimeId'),
+    default_model: requireRuntimeDefaultsNullableString(snap.defaultModel, 'defaultModel'),
+    default_max_context: requireRuntimeDefaultsNullableInt(snap.defaultMaxContext, 'defaultMaxContext'),
+    runtimes,
+    media,
+    model_routing: { media },
+  }
+}
+
 // Structured, already-resolved runtime defaults / model routing (runtime.toml
-// SSOT). Public read — no credentials, no raw TOML; the Settings surface
-// consumes this instead of re-parsing TOML on the client.
+// SSOT). Read via GraphQL Query.runtimeDefaults — no credentials, no raw TOML.
 export async function fetchRuntimeDefaults(
   opts?: AbortableRequestOptions,
 ): Promise<RuntimeDefaultsResponse> {
-  const raw = await get<unknown>('/api/v1/dashboard/runtime-defaults', { signal: opts?.signal })
-  const { parseRuntimeDefaultsResponse } = await import('./schemas/runtime-defaults')
-  return parseRuntimeDefaultsResponse(raw)
+  const res = await fetchRelayQuery<dashboardRuntimeDefaultsQuery>(
+    dashboardRuntimeDefaultsQueryNode,
+    {},
+    opts?.signal ? { signal: opts.signal } : {},
+  )
+  if (!res.ok) {
+    throw new RelayTransportError(res.error)
+  }
+  return mapRelayRuntimeDefaults(res.value)
 }
 
 export interface RuntimeTomlCurrentSource {

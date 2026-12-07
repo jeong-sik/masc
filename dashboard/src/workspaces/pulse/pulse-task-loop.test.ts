@@ -1,44 +1,49 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import {
   buildTaskLoopRows,
-  decodeTaskLoop,
+  fetchPulseTaskLoop,
+  mapRelayTaskLoop,
   taskLoopIsEmpty,
   taskLoopNotes,
-  taskLoopPath,
+  taskLoopWindowOf,
   type TaskLoopReading,
 } from './pulse-task-loop'
 
 const MINUTE = 60
 const HOUR = 60 * MINUTE
 
-const wire = {
-  status: 'ok',
-  window_days: 7,
-  generated_at: '2026-12-06T00:00:00Z',
-  unreadable_rows: 0,
-  loop: {
-    window_start: '2026-11-29T00:00:00Z',
-    window_end: '2026-12-06T00:00:00Z',
-    approved: 6,
-    rejected: 4,
-    submit_to_verdict: { samples: 10, p50_s: 5 * MINUTE, p90_s: 34 * MINUTE },
-    verdicts_without_submission: 0,
-    rejection_to_next_move: { samples: 3, p50_s: 6 * MINUTE, p90_s: 4 * HOUR },
-    rejection_to_resubmission: null,
-    after_rejection: { resubmitted: 1, released: 1, cancelled: 1, completed: 0, unanswered: 1 },
-  },
+const snapshot = {
+  __typename: 'TaskLoopSnapshot',
+  windowDays: 7,
+  generatedAt: '2026-12-06T00:00:00Z',
+  windowStart: '2026-11-29T00:00:00Z',
+  windowEnd: '2026-12-06T00:00:00Z',
+  approved: 6,
+  rejected: 4,
+  submitToVerdict: { samples: 10, p50Seconds: 5 * MINUTE, p90Seconds: 34 * MINUTE },
+  verdictsWithoutSubmission: 0,
+  rejectionToNextMove: { samples: 3, p50Seconds: 6 * MINUTE, p90Seconds: 4 * HOUR },
+  rejectionToResubmission: null,
+  afterRejection: { resubmitted: 1, released: 1, cancelled: 1, completed: 0, unanswered: 1 },
+  unreadableRows: 0,
 }
 
-const reading: TaskLoopReading = decodeTaskLoop(wire)
+const reading: TaskLoopReading = mapRelayTaskLoop(snapshot)
 
 describe('pulse/pulse-task-loop', () => {
-  it('asks for the page window in whole days', () => {
-    expect(taskLoopPath('24h')).toBe('/api/v1/dashboard/task-loop?days=1')
-    expect(taskLoopPath('7d')).toBe('/api/v1/dashboard/task-loop?days=7')
-    expect(taskLoopPath('30d')).toBe('/api/v1/dashboard/task-loop?days=30')
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    resetRelayEnvironmentForTest()
   })
 
-  it('decodes the server answer', () => {
+  it('maps the page window to the closed TaskLoopWindow enum', () => {
+    expect(taskLoopWindowOf('24h')).toBe('DAY')
+    expect(taskLoopWindowOf('7d')).toBe('WEEK')
+    expect(taskLoopWindowOf('30d')).toBe('MONTH')
+  })
+
+  it('maps a TaskLoopSnapshot union payload', () => {
     expect(reading).toEqual({
       windowDays: 7,
       approved: 6,
@@ -52,22 +57,74 @@ describe('pulse/pulse-task-loop', () => {
     })
   })
 
-  it('reads an unread event log as a failure that carries the server reason', () => {
-    expect(() => decodeTaskLoop({ status: 'unreadable', window_days: 7, error: 'events/2026-12/05.jsonl: permission denied' }))
-      .toThrow('이벤트 기록을 읽지 못했습니다: events/2026-12/05.jsonl: permission denied')
+  it('reads TaskLoopUnreadable as a failure carrying the server reason', () => {
+    expect(() =>
+      mapRelayTaskLoop({
+        __typename: 'TaskLoopUnreadable',
+        windowDays: 7,
+        generatedAt: '2026-12-06T00:00:00Z',
+        error: 'events/2026-12/05.jsonl: permission denied',
+      }),
+    ).toThrow('이벤트 기록을 읽지 못했습니다: events/2026-12/05.jsonl: permission denied')
   })
 
   it('refuses an answer it cannot read instead of filling in zeros', () => {
-    expect(() => decodeTaskLoop(null)).toThrow()
-    expect(() => decodeTaskLoop({ ...wire, status: 'partial' })).toThrow()
-    expect(() => decodeTaskLoop({ ...wire, loop: undefined })).toThrow()
-    expect(() => decodeTaskLoop({ ...wire, loop: { ...wire.loop, rejected: undefined } })).toThrow()
-    expect(() => decodeTaskLoop({ ...wire, loop: { ...wire.loop, approved: -1 } })).toThrow()
-    expect(() => decodeTaskLoop({ ...wire, loop: { ...wire.loop, approved: 1.5 } })).toThrow()
-    expect(() => decodeTaskLoop({ ...wire, loop: { ...wire.loop, submit_to_verdict: { samples: 1, p50_s: 'fast', p90_s: 1 } } })).toThrow()
-    expect(() => decodeTaskLoop({ ...wire, loop: { ...wire.loop, submit_to_verdict: undefined } })).toThrow()
-    expect(() => decodeTaskLoop({ ...wire, loop: { ...wire.loop, after_rejection: { ...wire.loop.after_rejection, unanswered: undefined } } })).toThrow()
-    expect(() => decodeTaskLoop({ ...wire, unreadable_rows: undefined })).toThrow()
+    expect(() => mapRelayTaskLoop(null)).toThrow()
+    expect(() => mapRelayTaskLoop({ ...snapshot, __typename: '%other' })).toThrow()
+    expect(() => mapRelayTaskLoop({ ...snapshot, rejected: undefined })).toThrow()
+    expect(() => mapRelayTaskLoop({ ...snapshot, approved: -1 })).toThrow()
+    expect(() => mapRelayTaskLoop({ ...snapshot, approved: 1.5 })).toThrow()
+    expect(() => mapRelayTaskLoop({ ...snapshot, submitToVerdict: { samples: 1, p50Seconds: 'fast', p90Seconds: 1 } })).toThrow()
+    expect(() => mapRelayTaskLoop({ ...snapshot, submitToVerdict: undefined })).toThrow()
+    expect(() => mapRelayTaskLoop({ ...snapshot, afterRejection: undefined })).toThrow()
+    expect(() => mapRelayTaskLoop({ ...snapshot, afterRejection: { ...snapshot.afterRejection, unanswered: undefined } })).toThrow()
+    expect(() => mapRelayTaskLoop({ ...snapshot, unreadableRows: undefined })).toThrow()
+  })
+
+  it('fetches Query.taskLoop with the JSON enum variable over GET /graphql', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ data: { taskLoop: snapshot } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await fetchPulseTaskLoop('7d', new AbortController().signal)
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.value).toEqual(reading)
+
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '')
+    const parsed = new URL(calledUrl, 'http://localhost')
+    expect(parsed.pathname).toBe('/graphql')
+    expect(parsed.searchParams.get('operationName')).toBe('pulseTaskLoopQuery')
+    expect(JSON.parse(parsed.searchParams.get('variables') ?? '{}')).toEqual({ window: 'WEEK' })
+  })
+
+  it('returns an err Result with task_loop_unreadable when TaskLoopUnreadable is returned', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: {
+            taskLoop: {
+              __typename: 'TaskLoopUnreadable',
+              windowDays: 7,
+              generatedAt: '2026-12-06T00:00:00Z',
+              error: 'permission denied',
+            },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await fetchPulseTaskLoop('7d', new AbortController().signal)
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.error.code).toBe('task_loop_unreadable')
+      expect(res.error.message).toBe('이벤트 기록을 읽지 못했습니다: permission denied')
+    }
   })
 
   it('builds one row per measure, with the share of rejections among the verdicts', () => {

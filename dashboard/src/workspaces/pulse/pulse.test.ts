@@ -1395,20 +1395,21 @@ describe('PulseWorkspace DOM Integration', () => {
   // Pulse's own sources, and the three queues the shell reads.
   // A workspace with no unanswered rejection, as the shell scorecard says it.
   const NO_REJECTIONS = { unanswered_rejections: 0, oldest_unanswered_rejection_at: null }
-  // A window with no verdict: what the loop route answers for a quiet workspace.
+  // A window with no verdict: what Query.taskLoop answers for a quiet workspace.
   const QUIET_LOOP = {
-    status: 'ok',
-    window_days: 1,
-    unreadable_rows: 0,
-    loop: {
-      approved: 0,
-      rejected: 0,
-      submit_to_verdict: null,
-      verdicts_without_submission: 0,
-      rejection_to_next_move: null,
-      rejection_to_resubmission: null,
-      after_rejection: { resubmitted: 0, released: 0, cancelled: 0, completed: 0, unanswered: 0 },
-    },
+    __typename: 'TaskLoopSnapshot',
+    windowDays: 1,
+    generatedAt: '2026-12-06T00:00:00Z',
+    windowStart: '2026-12-05T00:00:00Z',
+    windowEnd: '2026-12-06T00:00:00Z',
+    approved: 0,
+    rejected: 0,
+    submitToVerdict: null,
+    verdictsWithoutSubmission: 0,
+    rejectionToNextMove: null,
+    rejectionToResubmission: null,
+    afterRejection: { resubmitted: 0, released: 0, cancelled: 0, completed: 0, unanswered: 0 },
+    unreadableRows: 0,
   }
 
   const queueFetch = (own: {
@@ -1431,12 +1432,14 @@ describe('PulseWorkspace DOM Integration', () => {
         }
         return json({ scorecard_24h: own.scorecard ?? NO_REJECTIONS })
       }
-      if (url.includes('/api/v1/dashboard/task-loop')) return json(own.taskLoop ?? QUIET_LOOP)
       if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: own.pending ?? [] })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: own.asks ?? [] })
       if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
       if (url.includes('/graphql')) {
+        if (url.includes('pulseTaskLoopQuery')) {
+          return json({ data: { taskLoop: own.taskLoop ?? QUIET_LOOP } })
+        }
         return json({
           data: {
             planning: { __typename: 'PlanningSnapshot', goals: [] },
@@ -1575,13 +1578,10 @@ describe('PulseWorkspace DOM Integration', () => {
     const mockFetch = queueFetch({
       taskLoop: {
         ...QUIET_LOOP,
-        loop: {
-          ...QUIET_LOOP.loop,
-          approved: 3,
-          rejected: 1,
-          submit_to_verdict: { samples: 4, p50_s: 300, p90_s: 1800 },
-          after_rejection: { ...QUIET_LOOP.loop.after_rejection, unanswered: 1 },
-        },
+        approved: 3,
+        rejected: 1,
+        submitToVerdict: { samples: 4, p50Seconds: 300, p90Seconds: 1800 },
+        afterRejection: { ...QUIET_LOOP.afterRejection, unanswered: 1 },
       },
     })
     vi.stubGlobal('fetch', mockFetch)
@@ -1594,9 +1594,13 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => expect(row('verdicts')).toBe('승인 3 · 반려 1 (반려 25%)'))
     expect(row('submit_to_verdict')).toBe('p50 5분 · p90 30분 (4건)')
     expect(row('after_rejection')).toBe('재제출 0 · 놓음 0 · 취소 0 · 완료 0 · 답 없음 1')
-    // The request names the page window in days; the server has no default.
-    expect(mockFetch.mock.calls.map(([input]) => String(input)).filter((url) => url.includes('/task-loop')))
-      .toEqual(['/api/v1/dashboard/task-loop?days=1'])
+    // The request passes the closed TaskLoopWindow enum variable; the server has no default.
+    const loopCalls = mockFetch.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => url.includes('pulseTaskLoopQuery'))
+    expect(loopCalls).toHaveLength(1)
+    expect(JSON.parse(new URL(loopCalls[0]!, 'http://localhost').searchParams.get('variables') ?? '{}'))
+      .toEqual({ window: 'DAY' })
     fireEvent.click(card()!.querySelector('button')!)
     expect(onNavigate).toHaveBeenCalledWith('/work/tasks?view=rejected')
   })
@@ -1615,7 +1619,7 @@ describe('PulseWorkspace DOM Integration', () => {
 
   it('keeps unreadable event-log warnings visible even when the window holds zero verdicts', async () => {
     vi.stubGlobal('fetch', queueFetch({
-      taskLoop: { ...QUIET_LOOP, unreadable_rows: 3 },
+      taskLoop: { ...QUIET_LOOP, unreadableRows: 3 },
     }))
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
@@ -1628,7 +1632,14 @@ describe('PulseWorkspace DOM Integration', () => {
   })
 
   it('reports an event log the server could not read as a failed loop read, not as an empty window', async () => {
-    vi.stubGlobal('fetch', queueFetch({ taskLoop: { status: 'unreadable', window_days: 1, error: 'permission denied' } }))
+    vi.stubGlobal('fetch', queueFetch({
+      taskLoop: {
+        __typename: 'TaskLoopUnreadable',
+        windowDays: 1,
+        generatedAt: '2026-12-06T00:00:00Z',
+        error: 'permission denied',
+      },
+    }))
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )

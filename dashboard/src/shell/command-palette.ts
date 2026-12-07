@@ -34,7 +34,7 @@ import {
 } from '../core/auth'
 import { startObserverStream } from '../core/observer'
 import { apiGet, apiMutate } from '../core/transport'
-import { parseRuntimeDefaultsResponse } from '../api/schemas/runtime-defaults'
+import { fetchRuntimeDefaults } from '../api/dashboard-runtime'
 import {
   createCommandSearcher,
   type CommandSearchItem,
@@ -544,25 +544,23 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
           category: 'Action',
           keywords: ['runtime', 'defaults', 'model', 'routing', '런타임'],
           group: 'Action' as const,
-          subtitle: 'GET /api/v1/dashboard/runtime-defaults (read-only)',
+          subtitle: 'GraphQL Query.runtimeDefaults (read-only)',
           run: async () => {
             if (!canAccessMemberWorkspace(authSession.peek())) {
               pushShellToast('로그인된 세션에서만 런타임 기본값을 조회할 수 있습니다.', 'info')
               return
             }
-            const res = await apiGet<unknown>('/api/v1/dashboard/runtime-defaults')
-            if (!res.ok) {
-              pushShellToast(`런타임 기본값 조회 실패: ${res.error.message}`, 'warning')
-              return
-            }
             try {
-              const parsed = parseRuntimeDefaultsResponse(res.value)
+              const parsed = await fetchRuntimeDefaults()
               pushShellToast(
                 `Default runtime: ${parsed.default_runtime_id ?? '없음'} (${parsed.runtimes.length} configured)`,
                 'success',
               )
             } catch (cause) {
-              pushShellToast(`런타임 스키마 확인 필요: ${cause instanceof Error ? cause.message : String(cause)}`, 'warning')
+              pushShellToast(
+                `런타임 기본값 조회 실패: ${cause instanceof Error ? cause.message : String(cause)}`,
+                'warning',
+              )
             }
           },
         }]

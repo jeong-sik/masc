@@ -24,7 +24,6 @@ const LEGACY_VALIBOT_FILES = [
   'src/api/schemas/drift-error.ts',
   'src/api/schemas/gate-connectors.ts',
   'src/api/schemas/operator-action.ts',
-  'src/api/schemas/runtime-defaults.ts',
   'src/api/schemas/runtime-resolved.ts',
 ]
 

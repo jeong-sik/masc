@@ -35,7 +35,8 @@ let read_file path =
         "API credential file must be owned by the current user and private"
       | Runtime_api_key_file.Empty -> "API credential file is empty"
       | Runtime_api_key_file.Control_character ->
-        "API credential file must hold one line: a control character is in it"
+        "API credential file must hold the key on one line: a line break or another \
+         control character is inside it"
       | Runtime_api_key_file.Json_document ->
         "API credential file must contain a raw API key, not a JSON credential document")
     (Runtime_api_key_file.read_file path)

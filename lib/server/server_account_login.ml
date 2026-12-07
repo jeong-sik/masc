@@ -62,7 +62,7 @@ let secret_file_error_sentence = function
     "must be owned by the user of the server, with no permission for its group or others"
   | Runtime_api_key_file.Empty -> "is empty"
   | Runtime_api_key_file.Control_character ->
-    "holds more than one line: a control character is in it"
+    "holds a line break or another control character inside the secret"
   | Runtime_api_key_file.Json_document -> "holds a JSON document, not the secret alone"
 ;;
 

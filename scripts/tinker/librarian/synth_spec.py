@@ -523,6 +523,20 @@ def parse_profile(text: str, key: str) -> KeeperProfile | None:
     return KeeperProfile(key, keeper_slug(key), role, world, categories, GoalDraft(title, metric, target))
 
 
+def parse_claims(text: str) -> tuple[str, ...] | None:
+    obj = _object(text)
+    raw = obj.get("facts") if obj is not None else None
+    if not isinstance(raw, list):
+        return None
+    claims: list[str] = []
+    for item in cast(list[object], raw):
+        if isinstance(item, dict):
+            claim = _string(cast(dict[str, object], item), "claim")
+            if claim is not None:
+                claims.append(claim)
+    return tuple(claims) if claims else None
+
+
 def parse_single_claim(text: str) -> str | None:
     obj = _object(text)
     return _string(obj, "claim") if obj is not None else None

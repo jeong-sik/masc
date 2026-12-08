@@ -26,7 +26,7 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
   - masc 기록이 고장 났으면 파티션이 `Blocked` 로 남는다. 운영자가 읽기 전용 보기로 본다.
 - 운영자가 다시 넣는 명령은 지운다. 서버는 실패한 후보를 다시 판단하지 않는다. 숫자 상한이나 cooldown 없이 상태로 멈춘다.
 - 이 RFC 는 #57726 과 main 에 병합된 #57728 위에 선다(§1.4). 두 변경이 자리가 찬 slot 을 lane 사정으로 다룬다.
-- Board 판단 lane 을 공용 walker(`Exact_lane_walk`)로 옮기는 일을 이 RFC 의 구현과 같은 stack 에서 한다. 두 저장 모양 변경은 hard cut 한 번으로 한다(D4, §5).
+- Board 판단 lane 을 공용 walker(`Exact_lane_walk`)로 옮기는 일을 이 RFC 의 구현과 같은 stack 에서 한다. 세 저장 모양 변경은 hard cut 한 번으로 한다(D4, §5).
 
 ## 1. 일어난 일
 
@@ -416,8 +416,14 @@ type state =
 
 **권하는 답: 옛 빌드에서 한 번 비우고 기준 목록과 대조한다. drain 을 확인한 뒤 새 빌드를 hard cut 한 번으로 시작한다.**
 
-- 이 stack 은 저장 모양을 둘 바꾼다. 이 RFC 의 후보·파티션 상태와, walker 층의 파티션 진행 기록(`RFC-exact-lane-walks-one-slot-list` 3.8)이다.
-- 두 변경은 같은 배포에서 hard cut 한 번으로 한다. 후보 원장 schema 8 → 9, 파티션 원장 schema 7 → 8 이다.
+- 이 stack 은 저장 모양을 셋 바꾼다.
+  - 이 RFC 의 후보·파티션 상태다(3층).
+  - walker 층의 파티션 진행 기록이다(`RFC-exact-lane-walks-one-slot-list` 3.8, 2층).
+  - 사건 큐의 세대다(4층 앞 절반). `Board_attention` 사건이 `admission` 을 가지므로, 사건 wire 를 품은 저장소가 모두 세대를 올린다. 이 결정을 처음 쓸 때는 빠져 있었다.
+- 세 변경은 같은 배포에서 hard cut 한 번으로 한다.
+  - 후보 원장 schema 8 → 9, 파티션 원장 schema 7 → 8 이다.
+  - 사건 큐 state `v23` → `v24`, WAL `v12` → `v13`(파일 이름 `event-queue-transitions-v13.jsonl`), paused-work disposition `v8` → `v9`, paused-work 운영자 요청 `v5` → `v6`, reaction ledger `v9` → `v10` 이다.
+  - 큐에 남은 사건은 hard cut 이 버린다. 큐 파일 이름 `event-queue-v19.json` 은 바뀌지 않으므로 지운 뒤 시작한다.
 - walker RFC Q6 의 두 절차도 여기에 묶는다.
   - 「진행 중인 partition 이 비기를 기다린다」는 아래 5 의 drain 확인이다.
   - 「남은 Running·Blocked 행은 운영자 복구로 처음부터 다시 판단한다」는 아래 3 이 옛 빌드에서 한다. 새 빌드에는 다시 넣는 명령이 없다(R6).
@@ -440,19 +446,19 @@ type state =
 
    - 다섯 줄의 합은 402 다.
    - 원장에서 지워진 id 는 관련 여부를 원장으로 알 수 없다. 판단됨으로만 센다.
-   - 「다시 실패」와 「아직」만 hard cut 이 버린다. 그 수를 changelog 에 적는다.
+   - 「다시 실패」와 「아직」만 hard cut 이 버린다. 세는 명령과 기준은 changelog 에 적고, 수는 배포 때 이슈 #54497 에 남긴다. 배포 전에는 수를 알 수 없다.
 5. 옛 빌드를 멈추고 drain 을 확인한다. walker RFC Q6 의 「진행 중인 partition 이 비기를 기다린다」도 이 단계다.
    - 멈추기 전에 `Running` 파티션이 0 이 되기를 기다린다. 걷는 중인 판단이 끝나야 그 결과가 원장에 남는다.
    - 멈춘 뒤 두 원장을 읽는다. 마지막 줄이 `Judged` 인 후보와 `Completed` 인 파티션이 0 이어야 한다. 둘은 판단이 끝났지만 아직 전달되지 않은 것이다.
    - 0 이 아니면 옛 빌드를 다시 띄워 drain 을 기다리고 다시 멈춘다.
-   - `Pending` 후보와 `Ready` 파티션은 판단 전이다. 멈춘 뒤에 남은 `Running` 도 판단 전에 끊긴 것이다. hard cut 이 버린다. 그 수를 changelog 에 적는다.
+   - `Pending` 후보와 `Ready` 파티션은 판단 전이다. 멈춘 뒤에 남은 `Running` 도 판단 전에 끊긴 것이다. hard cut 이 버린다. 큐에 남은 사건도 버린다. 그 수를 이슈 #54497 에 남긴다.
 6. 새 빌드 배포는 hard cut 한 번이다.
-   - 두 폴더를 보관하고, 지운 뒤 시작한다. #25671 과 같은 절차다.
-   - changelog 에 `### Fresh state required` 로 두 저장 모양 변경을 같이 적는다.
+   - 두 원장 폴더와 paused-work disposition 폴더를 보관하고, 큐 파일과 reaction ledger 를 지운 뒤 시작한다. #25671 과 같은 절차다.
+   - changelog 에 `### Fresh state required` 한 항목으로 세 저장 모양 변경, 위 절차, 버리는 것을 세는 명령을 같이 적는다.
 
 - reader·converter·migration 코드는 만들지 않는다. walker RFC Q6 이 남긴 「requeue 가 옛 진행 기록을 읽지 않고도 되는가」는 물을 일이 없어진다. 새 빌드는 옛 기록을 읽지도, 다시 넣지도 않는다.
 - `Durable_partition_invariant` 15건도 3 에서 다시 넣는다. 원인이 그대로면 다시 막힌다. 보관본에 증거가 남는다.
-- hard cut 을 둘로 나누면 운영자가 서버를 두 번 멈추고 drain 도 두 번 확인한다. 그 사이 배포에서는 다시 넣는 명령이 새 진행 기록을 읽어야 한다. 그래서 나누지 않는다.
+- hard cut 을 나누면 운영자가 서버를 여러 번 멈추고 drain 도 여러 번 확인한다. 그 사이 배포에서는 다시 넣는 명령이 새 진행 기록을 읽어야 한다. 그래서 나누지 않는다.
 
 대안:
 
@@ -558,7 +564,7 @@ type keeper_status =
    → 확인: `test_keeper_board_attention_status`, `test_dashboard_http_core`, `test_server_dashboard_operator_snapshot_flow`, `masc_tui_v2` 의 `test_store`·`test_protocol_net`.
 7. **6층. Keeper context 에 표지를 싣는다.** `pending_board_event` 에 `attention_mark` 를 더하고 Board Activity 행에 한 줄을 싣는다.
    → 확인: `test_keeper_board_discoverable_cursor`.
-8. **7층. changelog.** `### Fresh state required` 에 두 저장 모양 변경(2층 진행 기록, 3층 상태)과 D4 의 절차를 같이 적는다.
+8. **7층. changelog.** `### Fresh state required` 한 항목에 세 저장 모양 변경(2층 진행 기록, 3층 상태, 4층 사건 큐 세대), D4 의 절차, hard cut 이 버리는 것을 세는 명령과 기준을 같이 적는다. 층마다 적었던 `Fresh state required` 는 이 항목으로 옮긴다. 실제 수는 배포 때 이슈 #54497 에 남긴다.
 
 ## 6. 시험
 

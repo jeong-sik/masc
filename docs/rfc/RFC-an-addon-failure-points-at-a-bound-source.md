@@ -3,7 +3,7 @@ rfc: "an-addon-failure-points-at-a-bound-source"
 title: "Add-on 관측이 실패하면 입력 선마다 받은 것을 남기고, 원인은 binding 의 입력 하나로 가리킨다"
 status: Draft
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 author: claude
 supersedes: []
 superseded_by: null
@@ -144,12 +144,16 @@ val observation_failure :
 
 - `observation_failure` 는 `source_ids` 에 있는 이름을 `bound`, 없는 이름을 `unbound` 로 나눈다. 버리지 않는다. `source_ids` 는 `Lane_addon_sources.parse binding` 의 결과에서 얻는다. `source_id` 는 지금 `.mli` 에 없으니 내보낸다(`lane_addon_sources.ml:145-146`, 제안).
 - 이것은 binding 마다 정해진 짧은 목록에서 식별자를 찾는 일이다. `output_id` 를 패키지가 선언한 출력에서 찾는 것(`lane_addon_sources.ml:571`)과 같다. 글 안에서 낱말을 찾는 분기가 아니다.
-- 레코드가 `private` 라서 쓸 때는 이 함수만 값을 만든다. `failure_of_json` 은 같은 모듈 안에서 binding 없이 다시 만든다. 그래서 binding 파일을 읽는 런타임 쪽(`lifecycle_of_fields`, `lane_addon_runtime.ml:490-492`)이 같은 기록의 `binding` 으로 `bound` 를 다시 확인하고, 맞지 않으면 기록을 거절한다(제안).
+- 레코드가 `private` 라서 쓸 때는 이 함수만 값을 만든다. `failure_of_json` 은 같은 모듈 안에서 binding 없이 다시 만든다. 그래서 binding 파일을 읽는 런타임 쪽(`lifecycle_of_fields`, `lane_addon_runtime.ml:490-492`)이 같은 기록의 `binding` 으로 다시 확인한다(제안). `first` 와 `cause` 둘 다 본다.
+  - `inflow` 의 id 목록이 binding 의 source id 목록과 개수·순서까지 같아야 한다.
+  - `bound` 의 이름은 모두 그 목록에 있어야 하고, `unbound` 의 이름은 없어야 한다.
+- 맞지 않으면 실패 갈래만 버리지 않고 기록 전체를 거절한다. 지금 `lifecycle` 모양이 틀린 기록과 같이 `Record_invalid` 가 된다(`parse_retained_binding`). detach 되지 않은 기록이면 운영자가 고칠 때까지 그 선언이 막힌다(`blocking_faults`). instance 의 `binding` 은 바뀌지 않고 값은 위 함수만 만들므로, 어긋남은 파일을 손으로 고쳤거나 깨진 경우다.
 
 ### 4.4 랙 선에 비추기
 
 - `LaneAddonInstanceRow` 가 이미 오는 `lifecycle` 을 읽는다(제안). 실패 갈래의 `kind` 는 닫힌 합의 wire 이름이다. `decodeInput` 처럼 아는 이름만 받고(`addon-rack.ts:170-188`), 모르는 이름이면 표시하지 않는다.
 - `Failed` 이고 `cause` 가 `observation_failed` 일 때만 본다. `first` 는 보지 않는다. 다음 관측이 `Failed` 를 `Observing` 으로 바꾸므로(`lane_addon_runtime.ml:1656-1659`), `first` 에 남은 관측 실패는 다른 실패가 그 위에 얹혔을 때의 지난 사실이다. `Detaching` 도 표시하지 않는다.
+- 그래서 다시 관측하는 동안에는 표시가 없다. 마지막 실패를 따로 저장하지 않는다. 다시 실패하면 다시 붙는다. 몇 번 실패했는지는 화면이 아니라 §4.1 의 로그 줄로 센다.
 - 짝은 입력 선(`lane_output`·`source`)에서만 `toModuleId` 와 `sourceId` 로 맞춘다. `record` 선과는 맞추지 않는다. record 의 `source_id` 는 record 끼리만, source 의 `source_id` 는 source 끼리만 겹치지 않는다(`lib/lane_addon/lane_addon_records.ml:95-97`, `lane_addon_sources.ml:243-247`).
 - 선마다 `atFailure: null | { inflow; bound }`(제안)를 붙인다.
   - `Inflow_unavailable` 이면 「실패 때 받지 못한 선」으로 그린다.
@@ -164,8 +168,22 @@ val observation_failure :
 `RFC-a-patch-cable-connects-named-jacks-across-modules` 가 Add-on 을 `addon:<run_id>/<installation_id>` 모듈로, 입력을 이름 있는 `In` 잭으로 일반화하고, 대시보드 `Lanes` 패치베이를 Stage 5 에서 GraphQL `Query.patchbay` 로 그린다. 새 API 는 REST 가 아니라 GraphQL 로만 낸다(그 RFC §7.4).
 
 - 기록(1단계 OCaml)은 그 RFC 와 겹치지 않는다. 실패 기록은 소비자 모듈 자신의 `lifecycle` 에 남고, 패치 파일이나 케이블 정의를 바꾸지 않는다.
-- 투영(1단계 대시보드)은 그 RFC 의 Stage 5 보다 먼저 오면 지금의 instance 목록 응답(REST)에 기대게 된다. 그 RFC 가 REST 를 늘리지 않기로 정했으므로, 대시보드 단계는 `Query.patchbay` 가 생긴 뒤 그 케이블 상태에 `atFailure` 를 싣는 쪽으로 옮긴다(제안). 그 전에는 1단계 OCaml 의 로그 측정만 한다.
+- 투영(1단계 대시보드)은 그 RFC 의 Stage 5 보다 먼저 오면 지금의 instance 목록 응답(REST)에 기대게 된다. 그 RFC 가 REST 를 늘리지 않기로 정했으므로, 대시보드 단계는 `Query.patchbay` 가 생긴 뒤 그 케이블 상태에 `atFailure` 를 싣는 쪽으로 옮긴다(제안). 그 전에는 1단계 OCaml 의 로그 측정만 한다. 누가 보는지는 §4.6 이다.
 - 이름: binding 의 `source_id` 가 그 RFC 에서 Add-on `In` 잭 이름이 되면, `bound` 는 잭 이름 목록에서 찾는다. 찾는 규칙(§4.3, 정해진 목록에서 식별자 찾기)은 그대로다.
+
+### 4.6 누가 보는가
+
+- 새 값(`inflow`, `claim`)은 소비자 instance 의 `lifecycle` 에만 실린다. 이 값을 읽는 규칙은 그 instance 를 읽는 규칙이다.
+  - 목록 응답은 살아 있는 instance 를 `can_read access e.visibility` 로, 남은 기록을 `binding.read_visibility` 로 거른다(`snapshot`).
+  - Observe·Detach 응답과 증거 얼리기도 같은 visibility 를 확인한 뒤에 기록을 준다(`require_visibility_for_caller`).
+  - 선언 목록의 `reads_declaration` 은 쓰지 않는다. 선언의 `application` 은 운영자만 받고 실패 글만 싣는다(`configuration_application`).
+- 얼린 증거는 instance 기록을 통째로 담는다(`Lane_addon_store.freeze`). 새 값도 담긴다. 그 증거를 나누는 것은 지금의 증거 규칙을 따른다.
+- `Inflow_producer_failed` 는 생산자의 phase 를 말한다. 소비자를 읽는 사람은 모두 생산자도 읽을 수 있다.
+  - `resolve_lane_output` 은 소비자 visibility 가 생산자 visibility 를 덮을 때만(`visibility_covers`) 생산자의 값을 준다. 덮는 경우는 소비자가 운영자 전용, 생산자가 shared, 같은 Keeper 전용의 셋이고, 셋 다 소비자 독자가 생산자 독자 안에 든다(`can_read`).
+  - instance 의 visibility 는 바뀌지 않는다(`entry.visibility` 는 mutable 이 아니다).
+  - visibility 때문에 거절된 입력은 관측이 없다. `Inflow_unavailable` 이고 생산자 상태를 담지 않는다.
+- 로그 줄은 id 만 담고 실패 글은 담지 않는다. HTTP 로 서버 로그를 읽는 길은 `CanAdmin` 이다.
+- `Query.patchbay` 로 비출 때는 그 query 의 `CanReadState` 만으로 `atFailure` 를 싣지 않는다. 호출자가 소비자 instance 를 `can_read` 하는 선에만 싣고, 아니면 `null` 이다. 대시보드 단계는 `Query.patchbay` 와 그 호출자별 거름이 main 에 들어온 뒤에 연다.
 
 ## 5. 되면 안 되는 것
 
@@ -186,9 +204,9 @@ val observation_failure :
 | 패키지 실패 | `Protocol.observe`(`lane_addon_worker_protocol.ml:230-283`), `Lane_addon_worker.protocol_result`·`start_failure`(`lane_addon_worker.ml:45-55`, `:72-76`), native `Protocol`(`lane_addon_native_worker.mli:14`) | `Package_failed`(1단계), `claim` 읽기(2단계) |
 | connection | `observe` 오류가 글(`lane_addon_runtime.ml:66`, `:2074-2079`, `:2136`) | `Host_failed`·`Package_failed`(1단계) |
 | 기록 | `failed m e (Worker_failed message)`(`lane_addon_runtime.ml:1796-1798`), `failed`(`:942-947`) | `Observation_failed`, 로그 한 줄(1단계) |
-| 저장·다시 읽기 | `lifecycle` JSON(`lane_addon_runtime.ml:526-529`), `failure_to_json`·`failure_of_json`(`lane_addon_lifecycle.ml:171-234`), `lifecycle_of_fields`(`lane_addon_runtime.ml:490-492`, 읽는 곳 `:3049`, `:3358`) | 새 `kind`, 읽을 때 `bound` 확인(1단계) |
+| 저장·다시 읽기 | `lifecycle` JSON(`lane_addon_runtime.ml:526-529`), `failure_to_json`·`failure_of_json`(`lane_addon_lifecycle.ml:171-234`), `lifecycle_of_fields`(`lane_addon_runtime.ml:490-492`, 읽는 곳 `:3049`, `:3358`) | 새 `kind`, 읽을 때 `inflow`·`bound` 확인(1단계) |
 | 소비(서버) | `Lifecycle.project`(`lane_addon_lifecycle.ml:282-287`), `status_coverage`(`lane_addon_runtime.ml:777-789`) | 그대로. `detail` 글이 지금 글과 같다 |
-| 소비(대시보드) | `types.ts:636-665`, `moduleOf`·`cablesOf`(`addon-rack.ts:283-368`) | `lifecycle` 읽기, 입력 선마다 `atFailure`(1단계 둘째 PR, §4.5 에 따라 `Query.patchbay` 뒤) |
+| 소비(대시보드) | `types.ts:636-665`, `moduleOf`·`cablesOf`(`addon-rack.ts:283-368`) | `lifecycle` 읽기, 입력 선마다 `atFailure`(1단계 둘째 PR, §4.5 에 따라 `Query.patchbay` 뒤, 읽기 규칙 §4.6) |
 | 부르는 곳 | instance 목록 응답(`lane_addon_runtime.ml:623-640`) → `rackOf`(`addon-rack.ts:370-416`) | 진입점 그대로 |
 
 ## 7. 다른 길
@@ -205,20 +223,23 @@ val observation_failure :
 - 패키지 실패 자리 하나만 `Observation_failed` 로 바뀐다. 옛 기록의 `worker_failed` 는 그대로 읽힌다.
 - `failure_of_json` 은 정해진 키만 받으므로, 기록 모양은 1단계에서 끝까지 정한다. `claim` 과 `Unreadable_claim` 을 1단계부터 둔다. 2단계는 값만 채우므로 1단계 기록이 계속 읽힌다.
 - 호환 reader 를 만들지 않는다. Fresh state 는 필요 없다.
-- 패키지가 받는 `lane_output` 관측에 `producer_phase` 키가 하나 는다. 모르는 키를 거절하는 패키지가 있는지는 확인 필요다(§9).
+- 패키지가 받는 `lane_output` 관측에 `producer_phase` 키가 하나 는다. 저장소 안 패키지는 이 키를 거절하지 않는다(§9-2). 저장소 밖 패키지는 확인하지 못했다.
+- 같은 입력을 건너뛰는 지문(`refresh_fingerprint`)은 이 키 때문에 더 자주 바뀌지 않는다. `producer_status` 의 `complete`·`detail` 이 이미 phase 마다 다르다(`status_coverage`).
 
 ## 9. 정할 것
 
-1. 2단계를 할지. §10 의 측정 뒤에 정한다.
-2. 저장소 안 패키지 중 `lane_output` 관측의 모르는 키를 거절하는 것이 있는지. `producer_status` 를 읽는 패키지는 `addons/` 아래 다섯이다(output-statistics, value-difference, frame-progress, fusion-report, fusion-compute). `rg` 로는 관측의 키 집합을 거절하는 코드를 찾지 못했다. 다만 이 검색은 증명이 아니다. 1단계 PR 에서 `addons/tests/` 의 해당 시험으로 확인하고, 있으면 같은 변경에서 고친다.
-3. id 를 끝까지 private 타입(`bound_id`, 제안)으로 들지, 지금처럼 `string` 과 private 레코드로 지킬지. 이 RFC 는 뒤쪽을 제안한다.
-4. detach 뒤 실패가 사라지는 것(`lane_addon_lifecycle.mli:98-103`)을 같이 다룰지. 측정은 로그 줄로 하므로 이 RFC 에서는 다루지 않기를 제안한다.
-5. A → B → C 사슬에서 각 지목을 이어 「처음 원인」까지 그릴지. 잇는 것은 추론이 되므로 선마다만 그리기를 제안한다.
-6. 지목된 선의 생산자 모듈에도 표시할지. 선에만 두기를 제안한다.
+「미룸」과 「제안」은 아직 결정이 아니다. 제안은 이 RFC 의 권고다.
+
+1. (미룸) 2단계를 할지. §10 의 측정 뒤에 정한다.
+2. (확인함) `lane_output` 관측의 모르는 키를 거절하는 저장소 안 패키지는 없다. `producer_status` 를 읽는 패키지는 `addons/` 아래 다섯이다(output-statistics, value-difference, frame-progress, fusion-report, fusion-compute). 확인한 방법과 결과는 PR #57844 본문에 있다. 1단계 PR 은 host 가 실제로 만드는 JSON 으로 다시 확인한다.
+3. (제안) id 를 끝까지 private 타입(`bound_id`)으로 들지 않고, 지금처럼 `string` 과 private 레코드로 지킨다.
+4. (제안) detach 뒤 실패가 사라지는 것(`lane_addon_lifecycle.mli:98-103`)은 이 RFC 에서 다루지 않는다. 측정은 로그 줄로 한다.
+5. (제안) A → B → C 사슬의 지목을 이어 「처음 원인」을 그리지 않는다. 잇는 것은 추론이다. 선마다만 그린다.
+6. (제안) 지목된 선의 생산자 모듈에는 표시하지 않고 선에만 둔다.
 
 ## 10. 성공의 잣대
 
-- 1단계 동작: scratch 서버에서 P → C 를 잇는다. P 의 관측을 실패시키고, C 의 패키지가 그 입력에 `isError` 로 실패하게 한다. 그러면 랙의 P → C 선이 「실패 때 생산자도 실패 중이던 선」으로 보인다. P 가 평범하게 새 관측 중일 때는 표시가 없다. 증거는 브라우저 스크린샷과 시험 run 을 PR 본문에 둔다.
+- 1단계 동작: scratch 서버에서 P → C 를 잇는다. P 의 관측을 실패시키고, C 의 패키지가 그 입력에 `isError` 로 실패하게 한다. 그러면 랙의 P → C 선이 「실패 때 생산자도 실패 중이던 선」으로 보인다. P 가 평범하게 새 관측 중일 때는 표시가 없다. C 가 다시 관측을 시작하면 표시가 사라지고, 다시 실패하면 다시 붙는다. C 를 읽지 못하는 호출자의 응답에는 `atFailure` 가 없다. 증거는 브라우저 스크린샷과 시험 run 을 PR 본문에 둔다.
 - 1단계 측정: 설치 뒤 14일 동안 로그 줄을 `(instance, observation_seq)` 로 묶어 에피소드 수를 센다. 그중 `Inflow_producer_failed` 나 `Inflow_unavailable` 이 있는 에피소드 수를 따로 센다.
 - 2단계 판단: 둘째 수가 0 이면 2단계를 하지 않고, 이 RFC 를 1단계로 닫는다.
 - 2단계 동작: 패키지가 binding 에 있는 id 를 지목하면 지목 표시가 그 선에만 붙는다. 없는 id 나 틀린 모양이면 지목 표시가 어느 선에도 붙지 않고 모듈 글에 남는다. 모든 경우 `heal` 결과는 `Retry` 다.
@@ -230,10 +251,10 @@ Native Stack 으로 쌓는다.
 1. 1단계 OCaml
    - 바꾸는 것: `Package_failed`·`Host_failed`, `producer_phase`, `inflow`, `Observation_failed` 와 JSON·다시 읽기 확인, 로그 한 줄.
    - 시험 fixture 를 고친다. `test/test_lane_addon_composition.ml` 의 소비자 `observe` 는 지금 늘 `Ok` 다(`:79-81`). 패키지 실패를 돌려줄 수 있게 고친다.
-   - 시험: 그 fixture(`:42`, `:138`)에서 생산자 실패 → 소비자 패키지 실패 → `inflow` 에 `upstream` 이 `Inflow_producer_failed` 로 남는지 본다. 생산자가 새 관측 중일 때는 `Inflow_partial` 인지도 본다.
+   - 시험: 그 fixture(`:42`, `:138`)에서 생산자 실패 → 소비자 패키지 실패 → `inflow` 에 `upstream` 이 `Inflow_producer_failed` 로 남는지 본다. 생산자가 새 관측 중일 때는 `Inflow_partial` 인지도 본다. `inflow` 가 binding 과 어긋난 기록을 거절하는지도 본다.
 2. 1단계 대시보드
    - 바꾸는 것: `lifecycle` 읽기와 입력 선마다 `atFailure`.
-   - 시험: `addon-rack.test.ts` 에서 랙 모델이 맞는 입력 선에만 표시를 붙이고 `record` 선에는 붙이지 않는지 본다. 문구와 배치는 보지 않는다.
+   - 시험: `addon-rack.test.ts` 에서 랙 모델이 맞는 입력 선에만 표시를 붙이고 `record` 선에는 붙이지 않는지 본다. 서버 쪽에서는 소비자를 읽지 못하는 호출자에게 `atFailure` 가 `null` 인지 본다. 문구와 배치는 보지 않는다.
 3. (2단계) protocol 이 `structuredContent` 의 `cause` 를 읽는다. 시험은 같은 fixture 에서 있는 id, 없는 id, 틀린 모양을 지목한다.
 4. (2단계) 랙의 지목 표시와 패키지 작성자 안내.
 

@@ -174,7 +174,11 @@ let file_text path =
 ;;
 
 (* A file with the same text is kept; anything else is replaced in one
-   rename by a new [0600] file. *)
+   rename by a new [0600] file. The staged file is this process's own, and
+   whatever fails once it exists takes it away again: a write the disk
+   refuses as much as a rename that fails. Removing it is a best effort, so
+   a removal that fails never hides the failure being reported. A file the
+   open did not create is never removed. *)
 let write_settings ~path text =
   let replace () =
     let staged =
@@ -184,16 +188,20 @@ let write_settings ~path text =
         (Unix.getpid ())
         (Atomic.fetch_and_add staged_links 1)
     in
-    Out_channel.with_open_gen
-      [ Open_wronly; Open_creat; Open_excl; Open_binary ]
-      0o600
-      staged
-      (fun channel -> Out_channel.output_string channel text);
-    match Unix.rename staged path with
+    let created = ref false in
+    match
+      ( Out_channel.with_open_gen
+          [ Open_wronly; Open_creat; Open_excl; Open_binary ]
+          0o600
+          staged
+          (fun channel ->
+            created := true;
+            Out_channel.output_string channel text);
+        Unix.rename staged path )
+    with
     | () -> Ok ()
-    | exception (Unix.Unix_error _ as exn) ->
-      (try Unix.unlink staged with
-       | Unix.Unix_error _ -> ());
+    | exception exn ->
+      if !created then ( try Unix.unlink staged with Unix.Unix_error _ -> ());
       raise exn
   in
   match Unix.lstat path with

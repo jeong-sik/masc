@@ -28,14 +28,17 @@ let ok label = function
   | Error detail -> Alcotest.failf "%s: %s" label detail
 ;;
 
+(* [ensure_roots] reads a Pending candidate's Board post before it mints a
+   root and skips a candidate whose post it cannot read, so the signal names a
+   post the fixture published. *)
 let candidate ?(keeper_name = "alpha") ?(updated_at = 42.0) ?status id : A.candidate =
   let signal : Masc.Board_dispatch.board_signal =
     { kind = Masc.Board_dispatch.Board_post_created
-    ; post_id = "post-" ^ id
+    ; post_id = Masc_test_deps.Board_attention_parent_fixture.post_id ("post-" ^ id)
     ; author = "external-author"
     ; title = "Board update"
     ; content = "Persisted Board evidence"
-    ; hearth = None
+    ; hearth = Some "hearth-1"
     ; updated_at = Some updated_at
     }
   in

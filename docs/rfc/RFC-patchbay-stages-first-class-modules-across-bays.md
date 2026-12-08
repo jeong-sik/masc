@@ -24,6 +24,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
    - **다이아몬드 팬아웃 + 단 내부 수직 스파인 + 팬인** (`가 -> {a, b, c, d} -> 나` 와 `a - b - c - d` 수직 연결)은 단순 최장 경로 계단화가 아니라 **병렬 코호트 축약(Parallel Cohort Contraction)** 으로 `Bay 0 = [가]`, `Bay 1 = [a, b, c, d]`(수직 슬롯 `0..3`), `Bay 2 = [나]` 로 배치된다.
 4. **닫힌 3분기 케이블 기하**: 모든 케이블은 `Forward_span | Intra_bay_vertical | Feedback_return` 세 변형 중 하나로 결정적 분류된다.
 5. **무턴 순환 차단 일관성**: `Mod_fusion` 은 `Mod_addon` 과 마찬가지로 `evaluate_turn_feedback` 이 도는 LLM 턴 경계가 아니므로, `Mod_keeper` 나 `Mod_group` 을 거치지 않고 `Mod_utility` · `Mod_addon` · `Mod_fusion` 만으로 닫히는 단일/다중 패치 순환은 결정적 Tarjan SCC 가 정적으로 거절한다(`Combinational_utility_cycle` / `Turnless_async_cycle`). `fusion:*.in.deliberate` 역시 `addon:*.in.act:*` 와 동일하게 `[patch].operator_authority = true` 를 요구한다.
+6. **드래깅 · 마그네틱 스티키 도킹 · 스티키 시점 인테이크 질문 상태 머신 (`Patchbay_sticky_dock`)**: 모듈 레일/인라인 케이블 스플라이스 드래그와 케이블 플러그/카드 전체 드래그 모두 명시적 슈미트 트리거 히스테리시스(`acquire_radius <= release_radius`)와 사전 호환성·순환·권한 검증으로 자석 흡착하며, 식별자·포트·권한 승격·피드백 안전 옵션이 비어 있을 때만 흡착을 고정한 채(`Session_awaiting_intake`) 타입드 질문/추가 입력을 받는다(확정된 연결은 0-질문 즉시 커밋).
 
 ## 1. 문제 정의: 고정 섀시와 묶음 카드의 두 가지 한계
 
@@ -313,4 +314,48 @@ modules = ["keeper:na"]
 |---|---|---|
 | **L1 (본 RFC)** | 14종 1급 모듈 주소·포트 규격, Un-Bucketing 법칙, N-Bay 4단계 레이아웃 대수, `[[bays]]` TOML 문법 | `docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md` |
 | **L2 (`masc.patchbay_stage`)** | 순수 OCaml 라이브러리 `Patchbay_first_class` + `Patchbay_bay_layout` + `test/patchbay_stage/test_patchbay_stage.ml` | `#57829` 와 파일 중복 0건 |
-| **후속 통합 (`#57829` 착지 후)** | `lib/patchbay/` · `lib/graphql_patchbay.ml` (`Query.patchbay.bays`, `savePatch` `mounted`/`[[bays]]` 왕복 보존) · `lib/fusion_core/` (`fusion_delivery_target` 일반화 + `Fusion_evidence_store` 신규 추가 + 3단계 `Terminal_pending_emit` 영수증 + Sample & Hold) · 대시보드 N-Bay 가로 레일 + `+ 모듈 꽂기` 서랍 연결 | **단일 정본 교체 (`legacy_residue`)**: `#57829` 의 6-생성자 `Patchbay_signal.module_addr`(`Mod_domain`), 7-생성자 `payload_ref_kind`, `Turnless_addon_cycle`/`validate_patch_union`, 고정 3열/2선반 UI 배치를 `Patchbay_first_class` 의 14-생성자 `module_addr` · 11-생성자 `payload_ref_kind` · `Turnless_async_cycle`/`validate_turnless_cycles` · N-Bay 배치로 **직접 대체·삭제**하며 이중 대수나 호환 어댑터를 남기지 않는다. |
+| **L3 (`Patchbay_sticky_dock`)** | 드래깅 · 슈미트 트리거 마그네틱 스티키 스냅 · 스티키 시점 인테이크 질문 상태 머신 + `test/patchbay_stage/test_patchbay_sticky_dock.ml` | `#57829` 와 파일 중복 0건 |
+| **후속 통합 (`#57829` 착지 후)** | `lib/patchbay/` · `lib/graphql_patchbay.ml` (`Query.patchbay.bays`, `savePatch` `mounted`/`[[bays]]` 왕복 보존) · `lib/fusion_core/` (`fusion_delivery_target` 일반화 + `Fusion_evidence_store` 신규 추가 + 3단계 `Terminal_pending_emit` 영수증 + Sample & Hold) · 대시보드 N-Bay 가로 레일 + `+ 모듈 꽂기` 서랍 + 스티키 인테이크 팝오버 연결 | **단일 정본 교체 (`legacy_residue`)**: `#57829` 의 6-생성자 `Patchbay_signal.module_addr`(`Mod_domain`), 7-생성자 `payload_ref_kind`, `Turnless_addon_cycle`/`validate_patch_union`, 고정 3열/2선반 UI 배치를 `Patchbay_first_class` 의 14-생성자 `module_addr` · 11-생성자 `payload_ref_kind` · `Turnless_async_cycle`/`validate_turnless_cycles` · N-Bay 배치로 **직접 대체·삭제**하며 이중 대수나 호환 어댑터를 남기지 않는다. |
+
+## 6. 드래깅 · 마그네틱 스티키 스냅 · 스티키 인테이크 질문 계약 (`Patchbay_sticky_dock`)
+
+유로랙/모듈러 신스 감각을 대시보드에서 완성하려면 카드를 **드래그해 단(Bay)이나 케이블 위에 자석처럼 붙이고(sticky)**, 붙는 순간 추가로 결정이 필요한 항목이 있으면 **흡착된 상태 그대로 짧은 질문이나 입력을 받아** 즉시 유효한 패치로 커밋해야 한다.
+
+### 6.1 두 가지 드래그 표면
+
+1. **모듈 레일 · 인라인 케이블 스플라이스 드래그** (`Drag_module_bound of module_addr` | `Drag_module_template of module_template`)
+   - `Snap_bay_gap { insert_index }` (`0 .. K`): 기존 단의 앞·사이·뒤에 새 직렬 신호 단을 열어 직렬 체인(`-a-b-c-d-e-`)을 확장한다.
+   - `Snap_bay_slot { bay_index; slot_index }` (`0 .. M_b`): 기존 단의 수직 슬롯에 도킹해 병렬 심의단(`가 -- {a|b|c|d} -- 나`)을 쌓거나 수직 순서를 재정렬한다.
+   - `Snap_cable_splice { cable_id }`: 기존 케이블 `u.out.p -> w.in.q` 위에 양방향 모듈 `M` 을 얹어 `u -> M -> w` 로 인라인 분할한다(출력 전용 모듈은 `Refuse_output_only_target` 으로 거절).
+2. **케이블 플러그 · 카드 전체 드래그** (`Drag_cable_from_jack of out_jack` | `Drag_cable_from_card of module_addr`)
+   - `Snap_in_jack of in_jack`: 특정 수신 잭 소켓에 직접 흡착한다.
+   - `Snap_in_card of module_addr`: 모듈 카드 전체에 흡착한다(호환 `In` 포트가 1개뿐이면 즉시 연결, 2개 이상이면 스티키 인테이크에서 선택).
+
+### 6.2 슈미트 트리거 히스테리시스 스티키 스냅 (`resolve_pointer_snap`)
+
+- 흡착·해제 반경은 호출자가 명시적으로 주입하는 `snap_thresholds = { acquire_radius : float; release_radius : float }` (`0.0 < acquire_radius <= release_radius`, 유한 실수)로 검증한다.
+- 모든 후보는 흡착 전 `evaluate_target_compatibility` 로 사전 검사한다:
+  - 출력 전용 수신 거절(`Refuse_output_only_target`)
+  - 호환 포트 부재(`Refuse_no_compatible_ports`)
+  - 비호환 `Payload_ref` 거절(`Refuse_incompatible_payload_refs` — `Patchbay_first_class.validate_cable_payload_refs` / `Disjoint_payload_refs`, 예: `out.all_idle`/`out.stalled` → `fusion:*.in.deliberate`, `out.turn_closed` → `group:*.in.route_owner`)
+  - 비관리자 운영자 권한 부족(`Refuse_operator_authority_required`)
+  - 단일/다중 패치 Tarjan SCC 무턴 순환(`Refuse_turnless_cycle`)
+  - 범위 밖 도킹(`Refuse_out_of_bounds_dock`)
+  - 대상 케이블 미존재(`Refuse_cable_not_found`)
+  - 동일 `(from_jack, to_jack)` 중복 케이블(`Refuse_duplicate_cable`)
+  - 드래그 주체-타깃 불일치(`Refuse_invalid_subject_target_pair`)
+- **비호환 후보는 절대 자석 흡착하지 않으며**, `acquire_radius` 안에 들어온 가장 가까운 비호환 후보는 `Snap_near_refused` 로 사유만 보고한다.
+- 이미 흡착된 호환 타깃(`current_latch`)은 포인터가 `release_radius` 안에 있는 동안 유지되며, `acquire_radius` 안에 **더 가까운** 다른 호환 후보가 진입할 때만 부드럽게 전환된다(손떨림으로 인한 깜빡임 방지).
+
+### 6.3 스티키 시점 인테이크 질문 상태 머신 (`Session_awaiting_intake`)
+
+`docs/constitution.xml:428-433`(`<gates>`)과 `217-220`(`failure_keeps_evidence`)을 동시에 지킨다.
+
+- **무질문 즉시 커밋 Fast Path**: 식별자·포트·권한이 이미 확정된 드롭(`keeper:e` 를 5단 끝에 도킹, `keeper:d` 를 `Bay 1` 에 수직 추가, 비순환 `keeper:a.out.turn_closed -> keeper:b.in.inbox` 배선, 단일 입출력 `Util_gate` 케이블 스플라이스 등)은 질문 없이 `Drop_committed of dock_commit` 을 즉시 반환한다.
+- **질문 · 추가 입력이 열리는 5가지 조건 (`Drop_awaiting_intake`)**:
+  1. **미바인딩 템플릿 모듈 도킹** (`Tpl_keeper`, `Tpl_group`, `Tpl_goal`, `Tpl_fusion`, `Tpl_board`, `Tpl_schedule`, `Tpl_connector`, `Tpl_addon`, `Tpl_tool`, `Tpl_utility_join` [`slots >= 2`], `Tpl_utility_gate` [`gate_expr`], `Tpl_utility_switch` [`branches >= 1`]).
+  2. **다중 포트 카드 드롭** (`Group` 4종 폴리포닉 `In` 잭 + `quorum:<k>` 인원수 `k >= 1`, `Addon` `refresh` vs `act:<action>`, `Join` 슬롯 선택 — 미연결 첫 슬롯을 기본값으로 제안, `Drag_cable_from_card` 다중 `Out` 포트 선택).
+  3. **관리자 운영자 보호 승격 확인 (`Q_confirm_operator_authority`)**: `operator_authority = false` 패치에 `in.act:*` 또는 `fusion:*.in.deliberate` 를 연결할 때 `operator_authority = true` 승격 동의(비관리자는 스냅 단계에서 fail-closed 거절).
+  4. **피드백 루프 폐쇄 시 안전 질문**: 추가 간선이 `dst ->* src` 순환(자기 루프 포함)을 만들면 `exclude_actor` (기본 `true`)와 `wake_mode` (`now | at_tick | carry`, `broadcast` 시 기본 `at_tick`)를 확인한다.
+  5. **다중 분기 인라인 스플라이스**: `Util_switch` 등 복수 출력 포트를 가진 모듈을 기존 케이블에 스플라이스할 때 하류로 이어질 `out.branch:<name>` 등을 선택한다.
+- **스티키 고정 및 실패 증거 보존**: `Session_awaiting_intake` 상태에서는 포인터 이동(`move_drag`)이 흡착된 `latch` 를 풀지 않는다. `submit_intake` 가 잘못된 답변을 받으면 `Error (preserved_session, intake_error)` 를 반환하며 `latch` 와 누적 `draft_answers` 를 그대로 보존한다. 유효한 답변이면 `[[bays]]` 고정 핀 갱신(자동 단 승격 포함) · `validate_turnless_cycles` · `Patchbay_bay_layout.compute` 를 통과한 `dock_commit` 을 돌려주고 `Session_idle` 로 복귀한다. `cancel_session` 은 부분 변경 없이 `Session_idle` 로 취소한다.

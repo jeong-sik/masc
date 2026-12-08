@@ -787,7 +787,6 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
 let emit_trigger ~(config : Workspace.config) ?now
     (envelope : Patchbay_signal.trigger_envelope) :
     (Patchbay_engine.dispatched_effect list, string) result =
-  let now = match now with Some t -> t | None -> Time_compat.now () in
   let config_root = config_root_of config in
   let scan = Patchbay_toml.scan_dir ~config_root in
   let enabled_patches =
@@ -795,31 +794,28 @@ let emit_trigger ~(config : Workspace.config) ?now
       (fun (p : Patchbay_toml.patch_doc) -> p.enabled)
       scan.active_patches
   in
-  let state_path = state_file_path ~config_root in
-  let step_res =
-    match enabled_patches with
-    | [] ->
-        File_lock_eio.with_mutex (File_lock_eio.lock_file_path state_path)
-          (fun () ->
-            Result.map (fun _ -> ([], false)) (load_state_unlocked ~config_root))
-    | _ :: _ ->
-        (* Preload all external workspace reads strictly outside the durable
-           patchbay-state lock to avoid nested I/O or lock-order inversion. *)
-        let rosters = load_rosters ~base_path:config.base_path ~config_root in
-        let needs = preload_needs_of_patches enabled_patches in
-        let goals =
-          if needs.needs_goals then preload_goals ~config else StringMap.empty
-        in
-        let approvals_clear =
-          if needs.needs_approvals then preload_approvals_clear ~config
-          else false
-        in
-        let task_owners =
-          if needs.needs_tasks then preload_task_owners ~config
-          else StringMap.empty
-        in
-        let eval_gate = make_eval_gate ~rosters ~goals ~approvals_clear in
-        let owner_of_subject = make_owner_of_subject ~task_owners in
+  match enabled_patches with
+  | [] -> Ok []
+  | _ :: _ -> (
+      let now = match now with Some t -> t | None -> Time_compat.now () in
+      let state_path = state_file_path ~config_root in
+      (* Preload all external workspace reads strictly outside the durable
+         patchbay-state lock to avoid nested I/O or lock-order inversion. *)
+      let rosters = load_rosters ~base_path:config.base_path ~config_root in
+      let needs = preload_needs_of_patches enabled_patches in
+      let goals =
+        if needs.needs_goals then preload_goals ~config else StringMap.empty
+      in
+      let approvals_clear =
+        if needs.needs_approvals then preload_approvals_clear ~config else false
+      in
+      let task_owners =
+        if needs.needs_tasks then preload_task_owners ~config
+        else StringMap.empty
+      in
+      let eval_gate = make_eval_gate ~rosters ~goals ~approvals_clear in
+      let owner_of_subject = make_owner_of_subject ~task_owners in
+      let step_res =
         with_durable_path_lock ~dir:config_root ~path:state_path (fun () ->
             match load_state_unlocked ~config_root with
             | Error _ as err -> err
@@ -843,14 +839,14 @@ let emit_trigger ~(config : Workspace.config) ?now
                     (fun () -> (effects, true))
                     (save_state_unlocked ~config_root next_json)
                 else Ok (effects, false))
-  in
-  match step_res with
-  | Error _ as err -> err
-  | Ok (effects, changed) ->
-      List.iter (execute_effect ~config ~config_root ~now) effects;
-      if changed || effects <> [] then
-        broadcast_patchbay_updated ~effect_count:(List.length effects);
-      Ok effects
+      in
+      match step_res with
+      | Error _ as err -> err
+      | Ok (effects, changed) ->
+          List.iter (execute_effect ~config ~config_root ~now) effects;
+          if changed || effects <> [] then
+            broadcast_patchbay_updated ~effect_count:(List.length effects);
+          Ok effects)
 
 let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
   let now = match now with Some t -> t | None -> Time_compat.now () in
@@ -998,6 +994,120 @@ let observe_verification_verdict config ~task_id ~authority ~verification_id
 let current_keeper_safe () =
   try Dispatch_caller.current_keeper () with Effect.Unhandled _ -> None
 
+(* Pure in-memory bounded queue decoupling observe_tool_dispatch from file I/O
+   on the tool-dispatch caller fiber when a server Eio root switch is active.
+   [tool_queue_mutex] only guards non-yielding Queue/ref operations — never I/O,
+   logging, or Eio suspension. *)
+let max_tool_dispatch_queue = 256
+let tool_queue_mutex = Stdlib.Mutex.create ()
+
+let tool_queue : (Workspace.config * Patchbay_signal.trigger_envelope) Queue.t =
+  Queue.create ()
+
+let tool_drainer_sw : Eio.Switch.t option ref = ref None
+
+type tool_enqueue_outcome =
+  | Enqueued of { spawn : bool }
+  | Dropped_full of { spawn : bool }
+
+let clear_tool_drainer ~sw =
+  Stdlib.Mutex.protect tool_queue_mutex (fun () ->
+      match !tool_drainer_sw with
+      | Some active when active == sw -> tool_drainer_sw := None
+      | Some _ | None -> ())
+
+let enqueue_tool_item ~sw item : tool_enqueue_outcome =
+  Stdlib.Mutex.protect tool_queue_mutex (fun () ->
+      let spawn =
+        match !tool_drainer_sw with
+        | Some active when active == sw -> false
+        | Some _ | None ->
+            tool_drainer_sw := Some sw;
+            true
+      in
+      if Queue.length tool_queue >= max_tool_dispatch_queue then
+        Dropped_full { spawn }
+      else begin
+        Queue.push item tool_queue;
+        Enqueued { spawn }
+      end)
+
+let drain_tool_queue ~sw =
+  Fun.protect
+    ~finally:(fun () -> clear_tool_drainer ~sw)
+    (fun () ->
+      (* Yield first so observe_tool_dispatch returns before any I/O runs. *)
+      Eio.Fiber.yield ();
+      let rec loop () =
+        let next_opt =
+          Stdlib.Mutex.protect tool_queue_mutex (fun () ->
+              match Queue.take_opt tool_queue with
+              | Some item -> Some item
+              | None ->
+                  (match !tool_drainer_sw with
+                  | Some active when active == sw -> tool_drainer_sw := None
+                  | Some _ | None -> ());
+                  None)
+        in
+        match next_opt with
+        | None -> ()
+        | Some (config, envelope) ->
+            emit_best_effort ~label:"tool_dispatch" ~config envelope;
+            loop ()
+      in
+      loop ())
+
+let handle_tool_enqueue ~(envelope : Patchbay_signal.trigger_envelope) ~spawn_fn
+    = function
+  | Enqueued { spawn } -> if spawn then spawn_fn ()
+  | Dropped_full { spawn } ->
+      if spawn then spawn_fn ();
+      Log.Keeper.warn
+        "patchbay_runtime: tool_dispatch queue full (capacity=%d), dropping \
+         event=%s tool=%s"
+        max_tool_dispatch_queue envelope.event_id envelope.subject_key
+
+let fork_tool_drainer ~sw =
+  try Eio.Fiber.fork ~sw (fun () -> drain_tool_queue ~sw) with
+  | Eio.Cancel.Cancelled _ -> clear_tool_drainer ~sw
+  | exn ->
+      clear_tool_drainer ~sw;
+      Log.Keeper.warn "patchbay_runtime: tool_dispatch fork failed: %s"
+        (Printexc.to_string exn)
+
+let dispatch_tool_envelope ~config envelope =
+  match Eio_context.get_owner_root_switch_opt () with
+  | Some sw -> (
+      match Eio.Switch.check sw with
+      | exception Eio.Cancel.Cancelled _ -> ()
+      | exception Invalid_argument _ -> ()
+      | () ->
+          let outcome = enqueue_tool_item ~sw (config, envelope) in
+          handle_tool_enqueue ~envelope
+            ~spawn_fn:(fun () -> fork_tool_drainer ~sw)
+            outcome)
+  | None -> (
+      match (Eio_context.get_root_switch_opt (), Eio_context.owner_post ()) with
+      | Some sw, Some post ->
+          let outcome = enqueue_tool_item ~sw (config, envelope) in
+          handle_tool_enqueue ~envelope
+            ~spawn_fn:(fun () ->
+              try post (fun () -> drain_tool_queue ~sw) with
+              | Eio.Cancel.Cancelled _ -> clear_tool_drainer ~sw
+              | exn ->
+                  clear_tool_drainer ~sw;
+                  Log.Keeper.warn
+                    "patchbay_runtime: tool_dispatch owner_post failed: %s"
+                    (Printexc.to_string exn))
+            outcome
+      | Some _, None ->
+          (* Root switch exists on this domain but is no longer live; drop
+             without blocking the tool-dispatch caller during shutdown. *)
+          ()
+      | None, (Some _ | None) ->
+          (* Standalone / unit-test context with no active server root switch. *)
+          emit_best_effort ~label:"tool_dispatch" ~config envelope)
+
 let observe_tool_dispatch outcome result =
   match (outcome, result) with
   | Dispatch_outcome.No_handler, _ | Dispatch_outcome.Handled, None -> ()
@@ -1031,7 +1141,7 @@ let observe_tool_dispatch outcome result =
                   actor;
                 }
               in
-              emit_best_effort ~label:"tool_dispatch" ~config envelope))
+              dispatch_tool_envelope ~config envelope))
 
 let rec chain_atomic_hook cell wrap =
   let prev = Atomic.get cell in

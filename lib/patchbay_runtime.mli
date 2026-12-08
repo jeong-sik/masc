@@ -44,8 +44,11 @@ val emit_trigger :
     dispatched effects outside the durable state lock, and broadcast an SSE refresh
     event when state changed or effects were dispatched.
 
-    Returns [Error detail] if [<config_root>/patchbay-state.json] is corrupt /
-    unreadable or cannot be persisted atomically, without overwriting the file. *)
+    Returns [Ok []] immediately without locking or reading
+    [<config_root>/patchbay-state.json] when no active enabled patches exist.
+    Otherwise returns [Error detail] if [<config_root>/patchbay-state.json] is
+    corrupt / unreadable or cannot be persisted atomically, without overwriting
+    the file. *)
 
 val on_keeper_idle :
   config:Workspace.config -> ?now:float -> keeper_name:string -> unit -> unit

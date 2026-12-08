@@ -261,6 +261,24 @@ let test_corrupt_state_refused_without_overwrite () =
       actor = None;
     }
   in
+  (* Fast path: with 0 enabled patches, emit_trigger skips locking/reading
+     patchbay-state.json and returns Ok [] without touching the corrupt file. *)
+  (match Patchbay_runtime.emit_trigger ~config ~now:1_700_000_100.0 env with
+  | Ok [] -> ()
+  | Ok (_ :: _) -> Alcotest.fail "expected empty effects with 0 enabled patches"
+  | Error detail ->
+      Alcotest.failf "expected fast-path Ok [] with 0 enabled patches, got %s"
+        detail);
+  Alcotest.(check string)
+    "corrupt file untouched on fast path" corrupt (read_raw state_path);
+  (* Once at least one enabled patch exists, corrupt state is refused without
+     overwriting patchbay-state.json. *)
+  let patch_path =
+    Filename.concat (Filename.concat config_root "patches") "corrupt-check.toml"
+  in
+  write_raw patch_path
+    "[patch]\nname = \"Corrupt Check\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n";
   (match Patchbay_runtime.emit_trigger ~config ~now:1_700_000_100.0 env with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "expected Error on corrupt patchbay-state.json");
@@ -442,6 +460,65 @@ let test_install_chains_prior_task_transition_hook () =
         "Completed tool result triggers out.succeeded" 1
         (List.length (read_carry_items tool_carry_path)))
 
+let test_tool_dispatch_async_under_root_switch () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let patch_path =
+    Filename.concat (Filename.concat config_root "patches") "async-tool.toml"
+  in
+  write_raw patch_path
+    "[patch]\nname = \"Async Tool\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-async-tool\"\nfrom = \"tool:async_tool.out.succeeded\"\n\
+     to = \"keeper:asyncwatch.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let carry_path =
+    match
+      Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"asyncwatch"
+    with
+    | Ok p -> p
+    | Error e -> Alcotest.fail e
+  in
+  let eio_snap = Eio_context.snapshot_state () in
+  let saved_task = Atomic.get Workspace_hooks.observe_task_transition_fn in
+  let saved_verdict =
+    Atomic.get Workspace_hooks.verification_notify_verdict_fn
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Eio_context.restore_state eio_snap;
+      Atomic.set Workspace_hooks.observe_task_transition_fn saved_task;
+      Atomic.set Workspace_hooks.verification_notify_verdict_fn saved_verdict)
+    (fun () ->
+      Patchbay_runtime.register_active_config config;
+      Patchbay_runtime.install ();
+      Eio.Switch.run (fun sw ->
+          Eio_context.set_switch sw;
+          let ok_res =
+            Tool_result.make_ok ~tool_name:"async_tool"
+              ~start_time:(Tool_timing.start ()) ()
+          in
+          Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled
+            (Some ok_res);
+          (* Drainer yields before running file I/O, so caller returns first. *)
+          Alcotest.(check bool)
+            "observer returns before background carry write" false
+            (Sys.file_exists carry_path));
+      Alcotest.(check int)
+        "background drainer persisted first carry receipt" 1
+        (List.length (read_carry_items carry_path));
+      (* A subsequent root switch spawns a fresh drainer cleanly. *)
+      Eio.Switch.run (fun sw2 ->
+          Eio_context.set_switch sw2;
+          let ok_res2 =
+            Tool_result.make_ok ~tool_name:"async_tool"
+              ~start_time:(Tool_timing.start ()) ()
+          in
+          Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled
+            (Some ok_res2));
+      Alcotest.(check int)
+        "fresh switch drainer persisted second carry receipt" 2
+        (List.length (read_carry_items carry_path)))
+
 let () =
   Alcotest.run "Patchbay_runtime"
     [ ( "helpers"
@@ -460,5 +537,8 @@ let () =
         ; Alcotest.test_case
             "install chains hooks, deduplicates task digests, ignores Deferred"
             `Quick test_install_chains_prior_task_transition_hook
+        ; Alcotest.test_case
+            "observe_tool_dispatch drains asynchronously under Eio root switch"
+            `Quick test_tool_dispatch_async_under_root_switch
         ] )
     ]

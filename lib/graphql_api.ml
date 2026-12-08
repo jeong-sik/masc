@@ -725,6 +725,7 @@ type live_ctx = {
     Lazy.t;
   goal_links_lookup : (goal_links_table, string) result Lazy.t;
   goal_activity_lookup : (Goal_store.goal -> goal_activity_view, string) result Lazy.t;
+  measurement_lookup : (Goal_measurement.t list, string) result Lazy.t;
   goals_cache : (memoized_goals, Goal_store.unavailable) result option ref;
   tasks_cache : (memoized_tasks, string) result option ref;
   task_goal_map_cache :
@@ -1334,6 +1335,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ?caller ?read_cache_stats (
       pending_approvals_lookup;
       goal_links_lookup;
       goal_activity_lookup;
+      measurement_lookup = lazy (Goal_measurement.load config);
       goals_cache = ref None;
       tasks_cache;
       task_goal_map_cache = ref None;
@@ -2089,6 +2091,119 @@ let activity_as_observed =
 
 let activity_as_unavailable =
   Schema.add_type goal_activity_typ goal_activity_unavailable_typ
+
+(* ------------------------------------------------------------------------- *)
+(* Goal measurement and the evidence reference it names                      *)
+(* ------------------------------------------------------------------------- *)
+
+(* [evt_target] is the reference without its prefix: the artifact path, the
+   note text, or the board post, fusion run, or task id. *)
+type evidence_reference_target = {
+  evt_reference : string;
+  evt_target : string;
+}
+
+type evidence_reference_form =
+  | Evidence_artifact of evidence_reference_target
+  | Evidence_note of evidence_reference_target
+  | Evidence_board_post of evidence_reference_target
+  | Evidence_fusion_run of evidence_reference_target
+  | Evidence_task of evidence_reference_target
+  | Evidence_unresolvable of string
+
+(* The only place an evidence reference becomes a GraphQL union member, so no
+   client reads a prefix. The grammar belongs to the verification store, and
+   an artifact path its snapshotter refuses is unresolvable here too. *)
+let classify_evidence_reference reference =
+  let target evt_target = { evt_reference = reference; evt_target } in
+  match Workspace_verification_store.classify_evidence_reference reference with
+  | Workspace_verification_store.Artifact_reference path ->
+      if Workspace_verification_store.valid_producer_relative_path path then
+        Evidence_artifact (target path)
+      else Evidence_unresolvable reference
+  | Workspace_verification_store.Note_reference text ->
+      Evidence_note (target text)
+  | Workspace_verification_store.Collaboration_reference
+      (Workspace_verification_store.Board_source, post_id) ->
+      Evidence_board_post (target post_id)
+  | Workspace_verification_store.Collaboration_reference
+      (Workspace_verification_store.Fusion_source, run_id) ->
+      Evidence_fusion_run (target run_id)
+  | Workspace_verification_store.Collaboration_reference
+      (Workspace_verification_store.Task_source, task_id) ->
+      Evidence_task (target task_id)
+  | Workspace_verification_store.Unresolvable_reference ->
+      Evidence_unresolvable reference
+
+let evidence_reference_typ : (ctx, [ `EvidenceReference ]) Schema.abstract_typ =
+  Schema.union "EvidenceReference"
+
+let evidence_reference_target_typ name ~target_field =
+  Schema.obj name
+    ~fields:
+      [ Schema.field "reference"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : evidence_reference_target) -> e.evt_reference)
+      ; Schema.field target_field
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : evidence_reference_target) -> e.evt_target)
+      ]
+
+let evidence_as_artifact =
+  Schema.add_type evidence_reference_typ
+    (evidence_reference_target_typ "EvidenceArtifact" ~target_field:"path")
+
+let evidence_as_note =
+  Schema.add_type evidence_reference_typ
+    (evidence_reference_target_typ "EvidenceNote" ~target_field:"text")
+
+let evidence_as_board_post =
+  Schema.add_type evidence_reference_typ
+    (evidence_reference_target_typ "EvidenceBoardPost" ~target_field:"postId")
+
+let evidence_as_fusion_run =
+  Schema.add_type evidence_reference_typ
+    (evidence_reference_target_typ "EvidenceFusionRun" ~target_field:"runId")
+
+let evidence_as_unresolvable =
+  Schema.add_type evidence_reference_typ
+    (Schema.obj "EvidenceUnresolvable"
+       ~fields:
+         [ Schema.field "reference"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (reference : string) -> reference)
+         ])
+
+(* [EvidenceTask] reaches the [Task] node, so it and [GoalMeasurementReported],
+   whose evidence may be one, are registered inside the entity graph below. *)
+let goal_measurement_typ : (ctx, [ `GoalMeasurement ]) Schema.abstract_typ =
+  Schema.union "GoalMeasurement"
+
+(* No measurement is recorded against the Goal's current criterion revision.
+   A measurement of an earlier revision reads this way too. *)
+let measurement_as_not_recorded =
+  Schema.add_type goal_measurement_typ
+    (Schema.obj "GoalMeasurementNotRecorded"
+       ~fields:
+         [ Schema.field "criterionRevision"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (criterion_revision : string) ->
+               criterion_revision)
+         ])
+
+let measurement_as_unavailable =
+  Schema.add_type goal_measurement_typ
+    (Schema.obj "GoalMeasurementUnavailable"
+       ~fields:
+         [ Schema.field "reason"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (reason : string) -> reason)
+         ])
 
 (* ------------------------------------------------------------------------- *)
 (* Relay Cursor Connections (https://relay.dev/graphql/connections.htm)      *)
@@ -2913,6 +3028,79 @@ let entity_graph : entity_graph_types =
                   c.total_count)
             ])
       in
+      let evidence_as_task =
+        Schema.add_type evidence_reference_typ
+          (recurse.obj "EvidenceTask" ~fields:(fun self ->
+               [ Schema.field "reference"
+                   ~typ:(Schema.non_null Schema.string)
+                   ~args:Arg.[]
+                   ~resolve:(fun _ (e : evidence_reference_target) ->
+                     e.evt_reference)
+               ; Schema.field "taskId"
+                   ~typ:(Schema.non_null Schema.string)
+                   ~args:Arg.[]
+                   ~resolve:(fun _ (e : evidence_reference_target) ->
+                     e.evt_target)
+               ; Schema.io_field "task"
+                   ~typ:self.eg_task_typ
+                   ~args:Arg.[]
+                   ~resolve:(fun info (e : evidence_reference_target) ->
+                     match
+                       authorize_entry info.ctx ~parent:"Node"
+                         ~field:(node_type_name Task_node)
+                     with
+                     | Error msg -> Error msg
+                     | Ok live ->
+                         (match consume_entity_edge_budget live 1 with
+                          | Error msg -> Error msg
+                          | Ok () ->
+                              Result.map
+                                (fun mt ->
+                                  StringMap.find_opt e.evt_target mt.mt_by_id)
+                                (load_tasks_memoized live)))
+               ]))
+      in
+      let wrap_evidence_reference = function
+        | Evidence_artifact target -> evidence_as_artifact target
+        | Evidence_note target -> evidence_as_note target
+        | Evidence_board_post target -> evidence_as_board_post target
+        | Evidence_fusion_run target -> evidence_as_fusion_run target
+        | Evidence_task target -> evidence_as_task target
+        | Evidence_unresolvable reference -> evidence_as_unresolvable reference
+      in
+      let measurement_as_reported =
+        Schema.add_type goal_measurement_typ
+          (Schema.obj "GoalMeasurementReported"
+             ~fields:
+               [ Schema.field "measurementId"
+                   ~typ:(Schema.non_null Schema.string)
+                   ~args:Arg.[]
+                   ~resolve:(fun _ (m : Goal_measurement.t) -> m.id)
+               ; Schema.field "criterionRevision"
+                   ~typ:(Schema.non_null Schema.string)
+                   ~args:Arg.[]
+                   ~resolve:(fun _ (m : Goal_measurement.t) ->
+                     m.criterion_revision)
+               ; Schema.field "observedValue"
+                   ~typ:(Schema.non_null Schema.string)
+                   ~args:Arg.[]
+                   ~resolve:(fun _ (m : Goal_measurement.t) -> m.observed_value)
+               ; Schema.field "evidence"
+                   ~typ:(Schema.non_null evidence_reference_typ)
+                   ~args:Arg.[]
+                   ~resolve:(fun _ (m : Goal_measurement.t) ->
+                     wrap_evidence_reference
+                       (classify_evidence_reference m.evidence))
+               ; Schema.field "actor"
+                   ~typ:(Schema.non_null Schema.string)
+                   ~args:Arg.[]
+                   ~resolve:(fun _ (m : Goal_measurement.t) -> m.actor)
+               ; Schema.field "recordedAt"
+                   ~typ:(Schema.non_null Schema.string)
+                   ~args:Arg.[]
+                   ~resolve:(fun _ (m : Goal_measurement.t) -> m.recorded_at)
+               ])
+      in
       let eg_goal_typ =
         recurse.obj (node_type_name Goal_node) ~fields:(fun self ->
             [ Schema.field "id"
@@ -2983,6 +3171,18 @@ let entity_graph : entity_graph_types =
                   match (Lazy.force live.verification_lookup) g with
                   | Ok view -> verif_as_record view
                   | Error detail -> verif_as_error detail)
+            ; Schema.field "measurement"
+                ~typ:(Schema.non_null goal_measurement_typ)
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  let live = require_live info.ctx in
+                  match
+                    Goal_measurement.latest_for_goal
+                      (Lazy.force live.measurement_lookup) g
+                  with
+                  | Ok (Some measurement) -> measurement_as_reported measurement
+                  | Ok None -> measurement_as_not_recorded g.criterion_revision
+                  | Error reason -> measurement_as_unavailable reason)
             ; Schema.io_field "linkedTaskCount"
                 ~typ:(Schema.non_null Schema.int)
                 ~args:Arg.[]

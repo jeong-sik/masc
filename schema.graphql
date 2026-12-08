@@ -77,6 +77,38 @@ type DeletePatchSuccess {
   id: String!
 }
 
+type EvidenceArtifact {
+  reference: String!
+  path: String!
+}
+
+type EvidenceBoardPost {
+  reference: String!
+  postId: String!
+}
+
+type EvidenceFusionRun {
+  reference: String!
+  runId: String!
+}
+
+type EvidenceNote {
+  reference: String!
+  text: String!
+}
+
+union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask | EvidenceUnresolvable
+
+type EvidenceTask {
+  reference: String!
+  taskId: String!
+  task: Task
+}
+
+type EvidenceUnresolvable {
+  reference: String!
+}
+
 union GenerateLaneCoverResult = GenerateLaneCoverSuccess | LaneCoverGeneratorUnavailable | LaneCoverValidationFailure
 
 type GenerateLaneCoverSuccess {
@@ -100,6 +132,7 @@ type Goal implements Node {
   updatedAt: String!
   criterionReview: GoalCriterionReview!
   verification: GoalVerificationResult!
+  measurement: GoalMeasurement!
   linkedTaskCount: Int!
   linkedTaskSummary: GoalLinkedTaskSummary!
   linkedTasks: [GoalLinkedTask!]!
@@ -229,6 +262,25 @@ union GoalMeasure = GoalCountMeasure | GoalDoneWhenMeasure | GoalQuantityMeasure
 enum GoalMeasureDirection {
   AT_LEAST
   AT_MOST
+}
+
+union GoalMeasurement = GoalMeasurementNotRecorded | GoalMeasurementReported | GoalMeasurementUnavailable
+
+type GoalMeasurementNotRecorded {
+  criterionRevision: String!
+}
+
+type GoalMeasurementReported {
+  measurementId: String!
+  criterionRevision: String!
+  observedValue: String!
+  evidence: EvidenceReference!
+  actor: String!
+  recordedAt: String!
+}
+
+type GoalMeasurementUnavailable {
+  reason: String!
 }
 
 enum GoalMirrorStatusKind {

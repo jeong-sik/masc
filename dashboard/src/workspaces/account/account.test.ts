@@ -519,6 +519,46 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(row.textContent).toContain('해지')
   })
 
+  it('keeps the whole ID of who issued an invite and who used it reachable, not only its short form', async () => {
+    const issuer = '8bde65590d1f3ac2ea13b73cc9346265ae90d2711f3fe5206ffcd1ff13231de9'
+    const joined = 'e800c7177c88f00d2a8cf1b7e63e6d53aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResp({
+      invites: [{
+        invite_id: 'inv-used-1',
+        role: 'member',
+        issuer: { kind: 'admin', user_id: issuer },
+        expires_at_ms: 1_700_000_000_000,
+        status: 'consumed',
+        user_id: joined,
+      }],
+    }))
+    authSession.value = makeSignedInSession({
+      accountId: 'u-admin-1',
+      displayName: 'Admin One',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
+
+    await act(async () => {
+      render(h(AccountWorkspace, { subroute: 'invites', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-invite-id="inv-used-1"]')).not.toBeNull()
+    })
+    const row = container.querySelector('[data-invite-id="inv-used-1"]')!
+    const holders = [...row.querySelectorAll('.ap-short-id code')].map((code) => code.getAttribute('title'))
+    // The invite's own ID, the account that used it, and the one that issued it each carry the whole value.
+    expect(holders).toContain(issuer)
+    expect(holders).toContain(joined)
+    // The status is the word alone: the ID is not folded into its text.
+    expect(row.textContent).toContain('사용됨')
+    expect(row.textContent).not.toContain('사용됨 (')
+    expect([...row.querySelectorAll('.ap-copy')].map((b) => b.getAttribute('aria-label'))).toEqual(
+      expect.arrayContaining([`발급자 ID 복사: ${issuer}`, `사용한 계정 ID 복사: ${joined}`]),
+    )
+  })
+
   it('renders cross-tab account_changed banner cleanly', async () => {
     authSession.value = {
       kind: 'account_changed',

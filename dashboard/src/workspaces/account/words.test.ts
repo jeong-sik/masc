@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allowlistStatusWords, inviteRoleWords, inviteStatusWords, patStatusWords, ROLE_WORDS } from './words'
-
-const short = (id: string) => `<${id}>`
+import { allowlistStatusWords, consumedBy, inviteRoleWords, inviteStatusWords, patStatusWords, ROLE_WORDS } from './words'
 
 describe('Account words', () => {
   it('has Korean words for every role and invite role', () => {
@@ -18,20 +16,28 @@ describe('Account words', () => {
     expect(patStatusWords('unrecognised')).toBe('알 수 없는 상태')
   })
 
-  it('names every invite status, and shows who used a consumed invite in the caller\'s short form', () => {
-    expect(inviteStatusWords({ kind: 'open' }, short)).toBe('사용 가능')
-    expect(inviteStatusWords({ kind: 'expired' }, short)).toBe('만료됨')
-    expect(inviteStatusWords({ kind: 'revocation_pending' }, short)).toBe('해지 대기')
-    expect(inviteStatusWords({ kind: 'revoked' }, short)).toBe('해지됨')
-    expect(inviteStatusWords({ kind: 'consumed', joined: 'u-1' }, short)).toBe('사용됨 (<u-1>)')
-    expect(inviteStatusWords({ kind: 'unrecognised' }, short)).toBe('알 수 없는 상태')
+  it('names every invite status without the ID of who used it, which the screen draws beside the word', () => {
+    expect(inviteStatusWords({ kind: 'open' })).toBe('사용 가능')
+    expect(inviteStatusWords({ kind: 'expired' })).toBe('만료됨')
+    expect(inviteStatusWords({ kind: 'revocation_pending' })).toBe('해지 대기')
+    expect(inviteStatusWords({ kind: 'revoked' })).toBe('해지됨')
+    expect(inviteStatusWords({ kind: 'consumed', joined: 'u-1' })).toBe('사용됨')
+    expect(inviteStatusWords({ kind: 'unrecognised' })).toBe('알 수 없는 상태')
   })
 
   it('names every allowlist status', () => {
-    expect(allowlistStatusWords({ kind: 'open' }, short)).toBe('사용 가능')
-    expect(allowlistStatusWords({ kind: 'removal_pending' }, short)).toBe('제거 대기')
-    expect(allowlistStatusWords({ kind: 'removed' }, short)).toBe('제거됨')
-    expect(allowlistStatusWords({ kind: 'consumed', joined: 'u-2' }, short)).toBe('사용됨 (<u-2>)')
-    expect(allowlistStatusWords({ kind: 'unrecognised' }, short)).toBe('알 수 없는 상태')
+    expect(allowlistStatusWords({ kind: 'open' })).toBe('사용 가능')
+    expect(allowlistStatusWords({ kind: 'removal_pending' })).toBe('제거 대기')
+    expect(allowlistStatusWords({ kind: 'removed' })).toBe('제거됨')
+    expect(allowlistStatusWords({ kind: 'consumed', joined: 'u-2' })).toBe('사용됨')
+    expect(allowlistStatusWords({ kind: 'unrecognised' })).toBe('알 수 없는 상태')
+  })
+
+  it('hands the account that used an invite or an allowlist entry back whole, and nothing before it is used', () => {
+    const whole = '8bde65590d1f3ac2ea13b73cc9346265ae90d2711f3fe5206ffcd1ff13231de9'
+    expect(consumedBy({ kind: 'consumed', joined: whole })).toBe(whole)
+    expect(consumedBy({ kind: 'open' })).toBeNull()
+    expect(consumedBy({ kind: 'removed' })).toBeNull()
+    expect(consumedBy({ kind: 'unrecognised' })).toBeNull()
   })
 })

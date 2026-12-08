@@ -16,8 +16,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
-import { shortIdentifier } from '../../lib/short-id'
-import { inviteRoleWords, inviteStatusWords } from './words'
+import { consumedBy, inviteRoleWords, inviteStatusWords } from './words'
 import {
   issueInvite,
   listInvites,
@@ -193,6 +192,7 @@ export function InvitesTab(): ReactElement {
                       inv.status.kind === 'open'
                       || inv.status.kind === 'expired'
                       || inv.status.kind === 'revocation_pending'
+                    const joined = consumedBy(inv.status)
                     return html`
                       <li key=${inv.id} className="ap-acct-row" data-invite-id=${inv.id}>
                         <div>
@@ -202,11 +202,12 @@ export function InvitesTab(): ReactElement {
                               ${inviteRoleWords(inv.role)}
                             </span>
                             <span className=${`ap-badge ap-badge--${inv.status.kind === 'open' ? 'ok' : inv.status.kind === 'revocation_pending' ? 'warn' : 'muted'}`}>
-                              ${inviteStatusWords(inv.status, shortIdentifier)}
+                              ${inviteStatusWords(inv.status)}
                             </span>
+                            ${joined !== null && html`<${ShortId} value=${joined} what="사용한 계정 ID" />`}
                           </div>
                           <div className="ap-muted mono">
-                            발급: ${inv.issuer.kind === 'local_operator' ? '로컬 오퍼레이터' : shortIdentifier(inv.issuer.userId)} ·
+                            발급: ${inv.issuer.kind === 'local_operator' ? '로컬 오퍼레이터' : html`<${ShortId} value=${inv.issuer.userId} what="발급자 ID" />`} ·
                             만료 ${new Date(inv.expiresAtMs).toISOString().slice(0, 16).replace('T', ' ')}
                           </div>
                         </div>

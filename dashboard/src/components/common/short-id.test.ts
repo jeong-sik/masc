@@ -41,6 +41,23 @@ describe('ShortId', () => {
     await waitFor(() => expect(button.textContent?.trim()).toBe('복사됨'))
   })
 
+  it('says so when the browser refuses the copy, since the short form is all that is on screen', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const doc = document as unknown as { execCommand?: () => boolean }
+    const realExec = doc.execCommand
+    doc.execCommand = () => false
+    try {
+      await act(async () => { render(h(ShortId, { value: OPAQUE, what: '구성원 ID' }), { container }) })
+      const button = container.querySelector('button')!
+      await act(async () => { fireEvent.click(button) })
+      await waitFor(() => expect(button.textContent?.trim()).toBe('복사 안 됨'))
+    } finally {
+      if (realExec === undefined) delete doc.execCommand
+      else doc.execCommand = realExec
+    }
+  })
+
   it('shows a name that is not opaque as it is', async () => {
     await act(async () => { render(h(ShortId, { value: 'u-admin-2', what: '구성원 ID' }), { container }) })
     expect(container.querySelector('code')!.textContent).toBe('u-admin-2')

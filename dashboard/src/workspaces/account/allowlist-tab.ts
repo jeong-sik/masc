@@ -14,8 +14,8 @@ import {
 } from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
-import { shortIdentifier } from '../../lib/short-id'
-import { allowlistStatusWords } from './words'
+import { ShortId } from '../../components/common/short-id'
+import { allowlistStatusWords, consumedBy } from './words'
 import {
   GOOGLE_SUB_RE,
   formatIdentity,
@@ -192,14 +192,16 @@ export function AllowlistTab(): ReactElement {
                 <ul className="ap-acct-list">
                   ${entries.map((entry) => {
                     const canRemove = entry.status.kind === 'open' || entry.status.kind === 'removal_pending'
+                    const joined = consumedBy(entry.status)
                     return html`
                       <li key=${entry.id} className="ap-acct-row" data-allowlist-id=${entry.id}>
                         <div>
                           <div className="ap-acct-row-top">
                             <strong>${formatIdentity(entry.identity)}</strong>
                             <span className=${`ap-badge ap-badge--${entry.status.kind === 'open' ? 'ok' : entry.status.kind === 'removal_pending' ? 'warn' : 'muted'}`}>
-                              ${allowlistStatusWords(entry.status, shortIdentifier)}
+                              ${allowlistStatusWords(entry.status)}
                             </span>
+                            ${joined !== null && html`<${ShortId} value=${joined} what="사용한 계정 ID" />`}
                           </div>
                           <div className="ap-muted mono">
                             id=${entry.id} · 등록자=${entry.registrar}

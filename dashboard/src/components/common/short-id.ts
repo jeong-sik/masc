@@ -7,15 +7,16 @@ const COPIED_LABEL_MS = 1600
 
 /**
  * An identifier shortened for reading, with the whole value on hover and a button that copies it. The whole value is
- * also what a screen reader reads from the button's name, so nothing is lost by the short form.
+ * also what a screen reader reads from the button's name, so nothing is lost by the short form. When the browser
+ * refuses the copy the button says so, because the short form is all that is on screen.
  */
 export function ShortId(props: { readonly value: string; readonly what: string }) {
-  const [copied, setCopied] = useState(false)
+  const [result, setResult] = useState<'copied' | 'failed' | null>(null)
   useEffect(() => {
-    if (!copied) return undefined
-    const timer = setTimeout(() => setCopied(false), COPIED_LABEL_MS)
+    if (result === null) return undefined
+    const timer = setTimeout(() => setResult(null), COPIED_LABEL_MS)
     return () => clearTimeout(timer)
-  }, [copied])
+  }, [result])
   return html`
     <span className="ap-short-id">
       <code className="mono" title=${props.value}>${shortIdentifier(props.value)}</code>
@@ -23,9 +24,10 @@ export function ShortId(props: { readonly value: string; readonly what: string }
         type="button"
         className="ap-copy"
         aria-label=${`${props.what} 복사: ${props.value}`}
-        onClick=${() => { void copyToClipboard(props.value).then((ok) => { if (ok) setCopied(true) }) }}
+        aria-live="polite"
+        onClick=${() => { void copyToClipboard(props.value).then((ok) => { setResult(ok ? 'copied' : 'failed') }) }}
       >
-        ${copied ? '복사됨' : '복사'}
+        ${result === 'copied' ? '복사됨' : result === 'failed' ? '복사 안 됨' : '복사'}
       </button>
     </span>
   `

@@ -38,20 +38,21 @@ let lane ~(config : Workspace.config) : AD.lane =
   }
 
 (* The same request always publishes the same event id, so a signal sent again
-   after a restart is the one the engine already knows. *)
+   after a restart is the one the engine already knows. The add-on and the
+   action come from the receipt, where the driver's jack also comes from. *)
 let completed_envelope (receipt : AC.chain_receipt)
-    ~(out_jack : Patchbay_first_class.out_jack)
     ~(output_ref : Patchbay_first_class.payload_ref) =
   let* digest = AC.hex_digest_of_request_id receipt.request_id in
   Ok
-    { Patchbay_signal.event_id = "pb-addon-act-" ^ digest
-    ; source = out_jack.owner
-    ; subject_key = receipt.subject_key
-    ; fact =
-        Patchbay_signal.Addon_action_completed { action_id = receipt.action_id }
-    ; refs = [ output_ref ]
-    ; actor = None
-    }
+    (Patchbay_producer.envelope
+       (Patchbay_producer.Addon_action_completed
+          { event_id = "pb-addon-act-" ^ digest
+          ; run_id = receipt.run_id
+          ; installation_id = receipt.installation_id
+          ; action_id = receipt.action_id
+          ; subject_key = receipt.subject_key
+          ; output_ref
+          }))
 
 let log_closed (receipt : AC.chain_receipt) =
   match receipt.phase with
@@ -75,8 +76,8 @@ let conclude ~masc_dir ~(emit : emit) ~request_id
     | Some (AD.Closed receipt) ->
         log_closed receipt;
         Ok ()
-    | Some (AD.Owes_completed_signal { receipt; out_jack; output_ref }) ->
-        let* envelope = completed_envelope receipt ~out_jack ~output_ref in
+    | Some (AD.Owes_completed_signal { receipt; out_jack = _; output_ref }) ->
+        let* envelope = completed_envelope receipt ~output_ref in
         let* () = emit envelope in
         let* (_ : AC.chain_receipt) =
           with_ledger (fun () ->
@@ -166,15 +167,16 @@ let output_envelope ~run_id ~installation_id ~instance_id ~seq ~output_id =
       | Error _ -> None
       | Ok output_ref ->
           Some
-            { Patchbay_signal.event_id =
-                "pb-addon-out-"
-                ^ digest_of_parts [ instance_id; sequence; output_id ]
-            ; source = owner
-            ; subject_key = output_ref.id
-            ; fact = Patchbay_signal.Addon_output_committed { output_id }
-            ; refs = [ output_ref ]
-            ; actor = None
-            })
+            (Patchbay_producer.envelope
+               (Patchbay_producer.Addon_output_committed
+                  { event_id =
+                      "pb-addon-out-"
+                      ^ digest_of_parts [ instance_id; sequence; output_id ]
+                  ; run_id
+                  ; installation_id
+                  ; output_id
+                  ; output_ref
+                  })))
 
 let publish_outputs ~(emit : emit) ~run_id ~installation_id ~instance_id ~seq
     ~output_ids =

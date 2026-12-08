@@ -451,7 +451,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     }
   })
 
-  it('lets `Lanes로 이동` leave the error card: it clears the card when the address is Lanes already, and goes to Lanes from another view', async () => {
+  it('lets the error card be left by its buttons: `다시 시도` draws the address again, `Lanes로 이동` clears the card at Lanes and goes to Lanes from another view', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/health') {
@@ -478,8 +478,10 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     })
     vi.spyOn(console, 'error').mockImplementation(() => {})
     let failing = true
+    // One object for every failure: Relay throws again the error it keeps for a failed query.
+    const theFailure = new Error('the view failed')
     const LanesThatFails = () => {
-      if (failing || currentRoute.value.query.view === 'broken') throw new Error('the view failed')
+      if (failing || currentRoute.value.query.view === 'broken') throw theFailure
       return h('p', { 'data-testid': 'lanes-stub' }, 'lanes')
     }
     resetWorkspaceRegistryForTests()
@@ -495,6 +497,15 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         expect(card()?.textContent).toContain('the view failed')
       })
       expect(window.location.hash).toBe('#/lanes')
+
+      // `다시 시도` draws the same address again. While the workspace still fails, that is one more failure.
+      const workspaceFailures = () => historicalIncidents.value.filter((incident) => incident.source === 'workspace').length
+      const failuresAtFirstCard = workspaceFailures()
+      fireEvent.click(within(card() as HTMLElement).getByRole('button', { name: '다시 시도' }))
+      await waitFor(() => {
+        expect(workspaceFailures()).toBe(failuresAtFirstCard + 1)
+      })
+      expect(card()?.textContent).toContain('the view failed')
 
       // The address is Lanes already: the button has nowhere to go, and still draws the workspace again.
       failing = false
@@ -520,7 +531,6 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       await act(async () => {
         navigate('/lanes?view=broken')
       })
-      const workspaceFailures = () => historicalIncidents.value.filter((incident) => incident.source === 'workspace').length
       const failuresBefore = workspaceFailures()
       failing = true
       fireEvent.click(within(card() as HTMLElement).getByRole('button', { name: 'Lanes로 이동' }))
@@ -529,6 +539,14 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       })
       expect(card()?.textContent).toContain('the view failed')
       expect(workspaceFailures()).toBe(failuresBefore + 1)
+
+      // The failure is gone: `다시 시도` draws the workspace.
+      failing = false
+      fireEvent.click(within(card() as HTMLElement).getByRole('button', { name: '다시 시도' }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="lanes-stub"]')).not.toBeNull()
+      })
+      expect(card()).toBeNull()
     } finally {
       resetWorkspaceRegistryForTests()
     }

@@ -126,26 +126,27 @@ interface BoundaryProps {
 
 interface BoundaryState {
   readonly error: Error | null
+  /** The reset key of the render that first shows the card: for a failure while rendering, the failing screen's
+   *  own key. `null` without a card, and for a new card until that render stamps it. */
+  readonly raisedUnder: string | null
 }
 
+const NO_CARD: BoundaryState = { error: null, raisedUnder: null }
+
 class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
-  override state: BoundaryState = { error: null }
+  override state: BoundaryState = NO_CARD
 
   static getDerivedStateFromError(error: Error): BoundaryState {
-    return { error }
+    return { error, raisedUnder: null }
   }
 
-  override componentDidUpdate(prevProps: BoundaryProps, prevState: BoundaryState): void {
-    // A card that was already shown is cleared when the address changes under it. A card raised by this same
-    // update stays: the new address is the one that failed, and clearing it would draw that screen a second
-    // time and record its failure twice.
-    if (
-      prevProps.resetKey !== this.props.resetKey
-      && this.state.error !== null
-      && prevState.error === this.state.error
-    ) {
-      this.setState({ error: null })
-    }
+  // A card belongs to the address it was raised under. Under any other address there is no card, and the
+  // workspace of that address is drawn. A screen that fails to render where it is entered raises its card under
+  // its own address, so the boundary tries it once and records its failure once, whichever error it throws.
+  static getDerivedStateFromProps(props: BoundaryProps, state: BoundaryState): BoundaryState | null {
+    if (state.error === null) return null
+    if (state.raisedUnder === null) return { error: state.error, raisedUnder: props.resetKey }
+    return state.raisedUnder === props.resetKey ? null : NO_CARD
   }
 
   override componentDidCatch(error: Error): void {
@@ -177,14 +178,14 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
             <div className="ap-placeholder-actions">
               <button type="button" className="btn-primary" onClick=${() => {
                 if (loadFailed) window.location.reload()
-                else this.setState({ error: null })
+                else this.setState(NO_CARD)
               }}>
                 ${loadFailed ? '새로고침' : '다시 시도'}
               </button>
               <button type="button" className="btn-ghost" onClick=${() => {
                 navigate(ROUTE.lanes)
                 // When the address is Lanes already, nothing changes above: the card is cleared here.
-                this.setState({ error: null })
+                this.setState(NO_CARD)
               }}>
                 Lanes로 이동
               </button>

@@ -38,9 +38,6 @@ const goalEvidenceMeasurementFragment = graphql`
   }
 `
 
-// A Task is linked by its id and not read here. Reading `EvidenceTask.task`
-// fails the whole answer when the Task store cannot be read, and the Goal
-// list stays readable then (`GoalTaskLinksUnavailable`).
 const goalEvidenceReferenceFragment = graphql`
   fragment GoalEvidenceReference_evidence on EvidenceReference {
     __typename
@@ -63,9 +60,6 @@ const goalEvidenceReferenceFragment = graphql`
     ... on EvidenceTask {
       reference
       taskId
-    }
-    ... on EvidenceUnresolvable {
-      reference
     }
   }
 `
@@ -104,8 +98,6 @@ function GoalEvidenceReference(props: {
       return html`<span title=${evidence.reference}>Fusion 실행 <span className="mono">${evidence.runId}</span></span>`
     case 'EvidenceNote':
       return html`<span title=${evidence.reference}>메모 · ${evidence.text}</span>`
-    case 'EvidenceUnresolvable':
-      return html`<span>종류를 알 수 없는 증거 <span className="mono">${evidence.reference}</span></span>`
     default: {
       // A kind this build does not know arrives under its own name.
       const unnamed: '%other' = evidence.__typename

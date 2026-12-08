@@ -105,7 +105,6 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     ['EvidenceArtifact', { __typename: 'EvidenceArtifact', reference: 'artifact:reports/rows.txt', path: 'reports/rows.txt' }, '증거 산출물 파일 reports/rows.txt'],
     ['EvidenceNote', { __typename: 'EvidenceNote', reference: 'note:counted by hand', text: 'counted by hand' }, '증거 메모 · counted by hand'],
     ['EvidenceFusionRun', { __typename: 'EvidenceFusionRun', reference: 'fusion:run-9', runId: 'run-9' }, '증거 Fusion 실행 run-9'],
-    ['EvidenceUnresolvable', { __typename: 'EvidenceUnresolvable', reference: 'gone:thing' }, '증거 종류를 알 수 없는 증거 gone:thing'],
     ['a kind this build does not know', { __typename: 'EvidenceFuture', reference: 'future:1' }, '증거 이 화면이 모르는 증거 종류입니다 (EvidenceFuture)'],
   ])('draws %s evidence as text', async (_kind, evidence, expected) => {
     const { measurement } = await openGoal([goal('g', { measurement: reported(evidence) })], 'g')

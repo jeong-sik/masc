@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<604632e2722043e51b0c0f228c69f9da>>
+ * @generated SignedSource<<a86a9f40557aff02fea8b46e90c24d3f>>
  * @lightSyntaxTransform
  */
 
@@ -33,10 +33,6 @@ export type GoalEvidenceReference_evidence$data = {
   readonly __typename: "EvidenceTask";
   readonly reference: string;
   readonly taskId: string;
-  readonly " $fragmentType": "GoalEvidenceReference_evidence";
-} | {
-  readonly __typename: "EvidenceUnresolvable";
-  readonly reference: string;
   readonly " $fragmentType": "GoalEvidenceReference_evidence";
 } | {
   // This will never be '%other', but we need some
@@ -144,14 +140,6 @@ return {
       ],
       "type": "EvidenceTask",
       "abstractKey": null
-    },
-    {
-      "kind": "InlineFragment",
-      "selections": [
-        (v0/*:: as any*/)
-      ],
-      "type": "EvidenceUnresolvable",
-      "abstractKey": null
     }
   ],
   "type": "EvidenceReference",
@@ -159,6 +147,6 @@ return {
 };
 })();
 
-(node as any).hash = "6e697d01f7f3a6a800bb1fdcf1155b79";
+(node as any).hash = "9585a0ce21e923e6d3c5a6581e916c0d";
 
 export default node;

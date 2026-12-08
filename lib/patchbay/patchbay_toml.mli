@@ -111,7 +111,10 @@ val scan_dir : config_root:string -> scan_result
 (** Scan [<config_root>/patches] deterministically for [.toml] files, enforcing
     regular-file reads, strict slug filenames, {!parse_toml}, and cross-patch
     turnless cycle detection via {!Patchbay_signal.validate_patch_union} over
-    all parsed [enabled] patches. A missing directory yields empty lists. Any
+    all parsed [enabled] patches. Because each patch ID is derived from a unique
+    [<id>.toml] filename stem in [Sys.readdir], every entry passed to
+    {!Patchbay_signal.validate_patch_union} carries a distinct [patch_id]. A
+    missing directory yields empty lists. Any
     [enabled] patch participating in a cyclic turnless SCC is quarantined into
     [refused_patches] with [Refused_invalid_graph] naming conflicting peer patch
     IDs and witness path; unaffected and disabled patches stay in
@@ -126,7 +129,9 @@ val save_atomic :
 (** Validate patch id, 2-tier authority, static graph, canonical TOML round-trip
     via {!parse_toml}, and — when [doc.enabled = true] — absence of cross-patch
     turnless cycles against active enabled peer patches via {!scan_dir} and
-    {!Patchbay_signal.validate_patch_union} before creating directories or
+    {!Patchbay_signal.validate_patch_union} (excluding any existing peer with
+    the same [id] so every entry carries a distinct [patch_id]) before creating
+    directories or
     writing atomically via [Fs_compat.save_file_atomic]. When
     [doc.enabled = false], union-graph cycle validation is skipped so callers
     can disable a patch to break an offline cycle. *)

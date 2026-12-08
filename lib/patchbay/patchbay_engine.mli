@@ -108,8 +108,12 @@ val step_trigger :
   Patchbay_signal.trigger_envelope ->
   state * dispatched_effect list
 (** Deterministically route an incoming [trigger_envelope] across all enabled
-    patches that do not participate in a turnless cross-patch SCC (defense in
-    depth via {!Patchbay_signal.validate_patch_union}). Join barriers and Sample
+    patches that have a unique [patch.id] among enabled patches and do not
+    participate in a turnless cross-patch SCC (defense in depth via
+    {!Patchbay_signal.validate_patch_union}). Any enabled entries sharing a
+    duplicate [patch.id] are excluded fail-closed so separate in-memory patch
+    documents can never merge local utility namespaces, Join barriers, or Sample
+    & Hold digests. Join barriers and Sample
     & Hold digests are scoped by [patch.id]. [Trigger_addon_act] is emitted only
     for patches carrying [operator_authority = true] (witnessed by
     [Operator_declared]). For non-[Patch_stalled] deliveries to a [Keeper],

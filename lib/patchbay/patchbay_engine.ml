@@ -326,18 +326,34 @@ let addon_act_request_id ~patch_id ~cable_id ~subject_key ~revision_digest =
   "patchbay:" ^ Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
 
 let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject initial_state
-    initial_env =
+    (initial_env : Patchbay_signal.trigger_envelope) =
   let raw_enabled =
     List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patches
+  in
+  let unique_enabled =
+    let counts : (string, int) Hashtbl.t =
+      Hashtbl.create (List.length raw_enabled + 1)
+    in
+    List.iter
+      (fun (p : Patchbay_toml.patch_doc) ->
+        let prev = Option.value (Hashtbl.find_opt counts p.id) ~default:0 in
+        Hashtbl.replace counts p.id (prev + 1))
+      raw_enabled;
+    List.filter
+      (fun (p : Patchbay_toml.patch_doc) ->
+        match Hashtbl.find_opt counts p.id with
+        | Some 1 -> true
+        | Some _ | None -> false)
+      raw_enabled
   in
   let enabled_patches =
     let union_entries =
       List.map
         (fun (p : Patchbay_toml.patch_doc) -> (p.id, p.utilities, p.cables))
-        raw_enabled
+        unique_enabled
     in
     match Patchbay_signal.validate_patch_union union_entries with
-    | Ok () -> raw_enabled
+    | Ok () -> unique_enabled
     | Error cycles ->
         let cyclic_ids =
           List.concat_map
@@ -348,7 +364,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject initial_state
         List.filter
           (fun (p : Patchbay_toml.patch_doc) ->
             not (List.exists (String.equal p.id) cyclic_ids))
-          raw_enabled
+          unique_enabled
   in
   let rec route_envelope ~allow_stall_route ~stalled_only st
       (env : Patchbay_signal.trigger_envelope) =
@@ -816,7 +832,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject initial_state
             (st, []))
     | Patchbay_signal.Mod_tool _ | Patchbay_signal.Mod_domain _ -> (st, [])
   in
-  if is_patch_stalled_fact initial_env.fact then
+  if is_patch_stalled_fact initial_env.Patchbay_signal.fact then
     route_envelope ~allow_stall_route:false ~stalled_only:true initial_state
       initial_env
   else

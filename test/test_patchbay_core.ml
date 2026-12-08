@@ -2738,7 +2738,53 @@ let test_cross_patch_union_save_scan_and_engine () =
       }
   in
   Alcotest.(check int)
-    "unflagged in-memory in.act emits no effect" 0 (List.length fx_unflagged)
+    "unflagged in-memory in.act emits no effect" 0 (List.length fx_unflagged);
+  (* Duplicate patch.id among enabled in-memory patches fails closed *)
+  let dup_a : Patchbay_toml.patch_doc =
+    {
+      p3 with
+      id = "dup-patch";
+      cables =
+        [
+          make_cable ~id:"dup-a-wake"
+            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+            ~from_port:Patchbay_signal.Out_task_submitted
+            ~to_target:(Patchbay_signal.Mod_keeper "bob")
+            ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ];
+    }
+  in
+  let dup_b : Patchbay_toml.patch_doc =
+    {
+      p3 with
+      id = "dup-patch";
+      cables =
+        [
+          make_cable ~id:"dup-b-wake"
+            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+            ~from_port:Patchbay_signal.Out_task_submitted
+            ~to_target:(Patchbay_signal.Mod_keeper "carol")
+            ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ];
+    }
+  in
+  let dup_env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ev-dup";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "t3";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "t3" "r1" ];
+      actor = None;
+    }
+  in
+  let _, fx_dup =
+    Patchbay_engine.step_trigger ~patches:[ dup_a; dup_b; p3 ] ~eval_gate
+      ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state dup_env
+  in
+  Alcotest.(check (list string))
+    "duplicate patch.id excluded while distinct p3 still routes" [ "alice" ]
+    (woke_keepers fx_dup)
 
 let () =
   Alcotest.run "patchbay_core"

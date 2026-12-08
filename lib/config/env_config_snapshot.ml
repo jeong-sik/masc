@@ -131,14 +131,6 @@ let dashboard_entries =
       "Dashboard cache max entries (clamped 16-512)";
     entry ~default:"48" "MASC_DASHBOARD_EXECUTION_REFRESH_TIMEOUT_S"
       "Execution refresh timeout (floor 30, ceiling 300)";
-    entry ~default:"8" "MASC_DASHBOARD_SHELL_LIGHT_TIMEOUT_SEC"
-      "Shell render timeout — light path (floor 0.5)";
-    entry ~default:"30" "MASC_DASHBOARD_SHELL_PREWARM_TIMEOUT_SEC"
-      "Shell prewarm inner timeout (floor 1)";
-    entry ~default:"35" "MASC_DASHBOARD_SHELL_PREWARM_OUTER_TIMEOUT_SEC"
-      "Shell prewarm outer timeout (floor 5)";
-    entry ~default:"16" "MASC_DASHBOARD_SHELL_TIMEOUT_SEC"
-      "Shell render timeout — full path (floor 1)";
     entry ~default:"8" "MASC_DASHBOARD_TRANSPORT_HEALTH_TIMEOUT_S"
       "Transport health timeout";
   ]

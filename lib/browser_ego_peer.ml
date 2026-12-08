@@ -2451,6 +2451,80 @@ let manage_tab t ~tab_id operation =
     Ok (obj ["action",str action;"tabId",`Int tab_id;"spaceId",`Int t.space.id;
       "egoPage",Browser_surface.ego_page_to_json provenance])
 
+(* ego's Profiles and every task space it lists, read without a TaskSpace
+   handle: nothing is opened, made or claimed, and the bound Space is neither
+   read nor changed. The script picks the named fields of each row that is an
+   object; the readers below refuse a listing or a row of another shape, so
+   only those fields reach the caller. *)
+let list_spaces_script = frame ~step:"space.list" ~args:(obj []) [
+  "  const pick = (rows, keys) => Array.isArray(rows)";
+  "    ? rows.map(row => row !== null && typeof row === \"object\"";
+  "        ? Object.fromEntries(keys.map(key => [key, row[key] === undefined ? null : row[key]])) : row)";
+  "    : rows;";
+  "  const profileRows = await profiles();";
+  "  const spaceRows = await listTaskSpaces();";
+  "  emit({ok: true, value: {";
+  "    profiles: pick(profileRows, [\"id\", \"name\", \"isDefault\"]),";
+  "    spaces: pick(spaceRows, [\"id\", \"name\", \"ownership\", \"profileId\", \"profileName\"])}});" ]
+(* Each row is read field by field and written again, so a field ego adds to
+   a row, such as the tab titles it keeps, does not reach the caller. A row
+   is known by its id: one without it refuses the whole listing, because a
+   listing with the row left out would read as that Profile or Space not
+   existing. What ego does not say about a row stays null. A value of another
+   type refuses the listing, as a row this reader does not understand. A
+   refusal names the row by its place in ego's list. *)
+let listed_rows ~what row = function
+  | `List rows ->
+    let rec read place read_rows = function
+      | [] -> Ok (List.rev read_rows)
+      | value::rest ->
+        (match row value with
+         | Ok value -> read (place+1) (value::read_rows) rest
+         | Error detail -> Error (Printf.sprintf "ego's %s listing, row %d: %s" what place detail)) in
+    read 1 [] rows
+  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`Assoc _ -> Error ("ego's " ^ what ^ " listing is not an array")
+let listed_text fields key = match List.assoc_opt key fields with
+  | None|Some `Null -> Ok `Null
+  | Some (`String value) -> Ok (str value)
+  | Some (`Bool _|`Int _|`Intlit _|`Float _|`List _|`Assoc _) -> Error (key ^ " is not text")
+let listed_profile = function
+  | `Assoc fields ->
+    (match List.assoc_opt "id" fields with
+     | Some (`String id) when String.trim id<>"" ->
+       let* name=listed_text fields "name" in
+       let* is_default=match List.assoc_opt "isDefault" fields with
+         | None|Some `Null -> Ok `Null
+         | Some (`Bool value) -> Ok (`Bool value)
+         | Some (`Int _|`Intlit _|`Float _|`String _|`List _|`Assoc _) -> Error "isDefault is not a boolean" in
+       Ok (obj ["id",str id;"name",name;"isDefault",is_default])
+     | None|Some _ -> Error "the Profile has no text id")
+  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "the row is not an object"
+let listed_space = function
+  | `Assoc fields ->
+    (match List.assoc_opt "id" fields with
+     | Some (`Int id) ->
+       let* name=listed_text fields "name" in
+       let* ownership=listed_text fields "ownership" in
+       let* profile_id=listed_text fields "profileId" in
+       let* profile_name=listed_text fields "profileName" in
+       Ok (obj ["id",`Int id;"name",name;"ownership",ownership;
+         "profileId",profile_id;"profileName",profile_name])
+     | None|Some _ -> Error "the task space has no integer id")
+  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "the row is not an object"
+let list_spaces t =
+  match run_native_script t list_spaces_script with
+  | Error failure -> Error (Live.Before_effect (step_failure_message failure))
+  | Ok value ->
+    (let* profiles=Option.to_result ~none:"ego answered no Profile listing" (field "profiles" value) in
+     let* profiles=listed_rows ~what:"Profile" listed_profile profiles in
+     let* spaces=Option.to_result ~none:"ego answered no task space listing" (field "spaces" value) in
+     let* spaces=listed_rows ~what:"task space" listed_space spaces in
+     (* spaceId is the Space this connection is bound to, as in the other
+        control receipts; the rows are the browser's, not this connection's. *)
+     Ok (obj ["action",str "list_spaces";"spaceId",`Int t.space.id;
+       "profiles",`List profiles;"spaces",`List spaces]))
+    |> Result.map_error (fun detail -> Live.Before_effect detail)
+
 let act ?actor t args =
   match Browser_lane.Action.parse args with
   | Error detail -> Error (Live.Before_effect detail)
@@ -2459,6 +2533,7 @@ let act ?actor t args =
   | Ok (Browser_lane.Action.Control Browser_lane.Action.Take_over) -> take_over t
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Wait_for_control options)) -> wait_for_control t options
   | Ok (Browser_lane.Action.Control Browser_lane.Action.Space_status) -> space_status t
+  | Ok (Browser_lane.Action.Control Browser_lane.Action.List_spaces) -> list_spaces t
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Finish_space keep)) -> finish_space t keep
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Adopt_tab {tab_id;label})) -> manage_tab t ~tab_id (Adopt label)
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Release_tab tab_id)) -> manage_tab t ~tab_id Release
@@ -2629,7 +2704,7 @@ let admit_after_finish t ~verb args =
     | Browser_info -> Ok ()
     | Page_act -> (match Browser_lane.Action.parse args with
         | Ok (Control (Space_status|Finish_space _)) -> Ok ()
-        | Ok (Open_tab _|Control (Hand_off|Take_over|Wait_for_control _|Adopt_tab _|Release_tab _)|On_tab _)
+        | Ok (Open_tab _|Control (Hand_off|Take_over|List_spaces|Wait_for_control _|Adopt_tab _|Release_tab _)|On_tab _)
         | Error _ -> Error (Live.Before_effect "Space completion is terminal or uncertain; former Page/control work is refused; use space_status to reconcile"))
     | Tabs_list|Page_read|Page_elements|Page_scene|Page_capture|Page_goto|Page_context|Page_snapshot
     | Page_downloads|Page_cookies|Page_network|Page_console|Page_interact|Page_native_workflow ->

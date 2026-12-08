@@ -32,7 +32,7 @@ type keep_pages = Keep_all | Keep_labels of string list
 let keep_pages_to_json = function
   | Keep_all -> `String "all"
   | Keep_labels labels -> `List (List.map (fun label -> `String label) labels)
-type control = Hand_off | Take_over | Space_status | Finish_space of keep_pages | Wait_for_control of control_wait
+type control = Hand_off | Take_over | Space_status | List_spaces | Finish_space of keep_pages | Wait_for_control of control_wait
   | Adopt_tab of { tab_id : int; label : string option }
   | Release_tab of int
 type t = Open_tab of string | Control of control
@@ -42,7 +42,7 @@ type t = Open_tab of string | Control of control
    the configured Space ego no longer lists. *)
 let is_take_over = function
   | Control Take_over -> true
-  | Control (Hand_off|Space_status|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _)
+  | Control (Hand_off|Space_status|List_spaces|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _)
   | Open_tab _|On_tab _ -> false
 let reply_timeout_sec = function
   | Open_tab _ | Control _ | On_tab _ -> 60.
@@ -196,6 +196,7 @@ let parse = function
      | "hand_off" -> let* () = exact [] in Ok (Control Hand_off)
      | "take_over" -> let* () = exact [] in Ok (Control Take_over)
      | "space_status" -> let* () = exact [] in Ok (Control Space_status)
+     | "list_spaces" -> let* () = exact [] in Ok (Control List_spaces)
      | "finish_space" ->
        let* ()=exact ["keepPages"] in
        let* keep=match List.assoc_opt "keepPages" fields with
@@ -261,6 +262,7 @@ let to_json = function
   | Control Hand_off -> `Assoc ["action",`String "hand_off"]
   | Control Take_over -> `Assoc ["action",`String "take_over"]
   | Control Space_status -> `Assoc ["action",`String "space_status"]
+  | Control List_spaces -> `Assoc ["action",`String "list_spaces"]
   | Control (Finish_space keep) -> `Assoc ["action",`String "finish_space";"keepPages",keep_pages_to_json keep]
   | Control (Wait_for_control options) -> `Assoc ["action",`String "wait_for_control";
       "controlOptions",control_wait_to_json options]

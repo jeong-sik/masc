@@ -217,7 +217,7 @@ let prepare_request ~upload_paths tool json =
       let* profile=match List.assoc_opt "profile" fields with
         | None|Some `Null -> Ok None
         | Some (`String value) -> Ok (Some value)
-        | Some _ -> Error "profile must be text when given: the id of a browser Profile, such as Default. Leave it out to open the space in the Profile of the ego space the operator declared" in
+        | Some _ -> Error "profile must be text when given: the id of a browser Profile as list_spaces lists it, such as Default. Leave it out to open the space in the Profile of the ego space the operator declared" in
       let* ()=(match profile with
         | Some profile_id -> Browser_configuration.validate_admission (Profiled_space {name;profile_id})
         | None -> if String.trim name<>"" then Ok () else Error "must name a non-empty task space")

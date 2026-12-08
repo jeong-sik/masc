@@ -3,8 +3,9 @@ description = """
 Act on a browser task space: tabs, hand_off, emulation, cookies, upload, finish.
 Page input (click, fill, keys, scroll) is BrowserInteract/masc_browser_interact. Every action except open_space and open_tab needs the observed clientId; open_tab without it lets MASC pick the browser and report browserSelection. When the task space is reported user-owned or missing, take_over with lane=live and no clientId asks its worker to reclaim or reopen it.
 open_tab: if navigation fails after the tab is created, the error carries the new tabId; inspect that tab, never open another.
-hand_off gives the whole task space to the operator for a step only a person can take, such as a sign-in or a captcha; explain the step with masc_ask. Until take_over, every tab list, read and action except space_status is refused before any effect. Call take_over only after the operator says they are done, because nothing checks; it is refused while the agent holds the space. Its receipt may carry activeTabId and egoPage; label null means unmanaged: adopt_tab before reading it. space_status returns spaceId, spaceName, ownership (agent, agentDelegatedToUser, ...) and observedAt without touching a Page, also while the operator holds the space.
-open_space opens an ego task space by name and answers its clientId: name names the space, and it takes no lane, clientId or tabId. profile is the id of the browser Profile whose sign-ins the space uses; leave it out to use the Profile of the ego space the operator declared. For work of your own, open a space with your own name in its name and work there rather than in a space other Keepers use, where they close and move tabs. A name that is already open answers that connection (alreadyOpen), also when another Keeper opened it: names are shared, so do not finish a space you were answered as alreadyOpen unless it is yours. A name the operator's own space holds, or one that lives in another Profile, does not open. Use it instead of waiting when the operator holds the space you were using.
+hand_off gives the whole task space to the operator for a step only a person can take, such as a sign-in or a captcha; explain the step with masc_ask. Until take_over, every tab list, read and action except space_status and list_spaces is refused before any effect. Call take_over only after the operator says they are done, because nothing checks; it is refused while the agent holds the space. Its receipt may carry activeTabId and egoPage; label null means unmanaged: adopt_tab before reading it. space_status returns spaceId, spaceName, ownership (agent, agentDelegatedToUser, ...) and observedAt without touching a Page, also while the operator holds the space.
+list_spaces reads the browser through an ego clientId, also while the operator holds that space: profiles (id, name, isDefault) and spaces (id, name, ownership, profileId, profileName), connected or not; spaceId is this connection's own space. A Profile holds the sign-ins; a space is a set of tabs inside one Profile. A name the operator gives may be either, so look in both lists.
+open_space opens an ego task space by name and answers its clientId: name names the space, and it takes no lane, clientId or tabId. profile is the id of the browser Profile whose sign-ins the space uses, as list_spaces lists it; leave it out to use the Profile of the ego space the operator declared. For work of your own, open a space with your own name in its name and work there rather than in a space other Keepers use, where they close and move tabs. A name that is already open answers that connection (alreadyOpen), also when another Keeper opened it: names are shared, so do not finish a space you were answered as alreadyOpen unless it is yours. A name the operator's own space holds, or one that lives in another Profile, does not open. Use it instead of waiting when the operator holds the space you were using.
 adopt_tab makes an observed unmanaged tab readable and actionable; release_tab unmanages an adopted Page without closing it. close_tab closes only Pages the agent opened.
 set_emulation, its geolocation grant and block_requests last until the ego SDK process ends (sdkProcessStartedAt changes). Reload after set_emulation. A locale or time zone the page's Intl does not know is refused before any change. A location also grants the origin geolocation in every tab of it; clear_emulation leaves that grant. block_requests makes subresource requests (fetch, images) to the hosts fail, including from same-origin frames; navigations and frames of another site still load. Each call adds hosts; unblock_requests lifts all.
 set_cookie sets one host-only cookie for the tab's http(s) top document; delete_cookie deletes every cookie of that name the page sees and lists their domain and path. Both change the operator's ego profile for all its tabs and persist after the SDK process: a set can replace a sign-in cookie (replaced), a delete can sign the operator out. Values are never returned.
@@ -21,7 +22,7 @@ defer_loading = true
 [[params]]
 name = "action"
 type = "string"
-enum = ["open_space", "open_tab", "hand_off", "take_over", "space_status", "finish_space", "wait_for_control", "adopt_tab", "release_tab", "close_tab", "back", "forward", "reload", "stop_loading", "upload", "accept_dialog", "dismiss_dialog", "set_emulation", "clear_emulation", "block_requests", "unblock_requests", "set_cookie", "delete_cookie"]
+enum = ["open_space", "open_tab", "hand_off", "take_over", "space_status", "list_spaces", "finish_space", "wait_for_control", "adopt_tab", "release_tab", "close_tab", "back", "forward", "reload", "stop_loading", "upload", "accept_dialog", "dismiss_dialog", "set_emulation", "clear_emulation", "block_requests", "unblock_requests", "set_cookie", "delete_cookie"]
 required = true
 
 [[params]]
@@ -34,7 +35,7 @@ description = "Leave it out; clientId alone selects the browser. Only take_over 
 name = "tabId"
 type = "integer"
 minimum = 0
-description = "Required by on-tab actions; refused by open_space, open_tab, hand_off, take_over, space_status, finish_space and wait_for_control."
+description = "Required by on-tab actions; refused by open_space, open_tab, hand_off, take_over, space_status, list_spaces, finish_space and wait_for_control."
 
 [[params]]
 name = "selector"
@@ -165,7 +166,7 @@ description = "open_space: the ego task space to open or make."
 [[params]]
 name = "profile"
 type = "string"
-description = "open_space, optional: the id of the browser Profile the space lives in, as ego lists it (for example Default), not the Profile's display name. Left out, the space opens in the Profile of the ego space the operator declared."
+description = "open_space, optional: the id of the browser Profile the space lives in, as list_spaces lists it (for example Default), not the Profile's display name. Left out, the space opens in the Profile of the ego space the operator declared."
 
 [[params]]
 name = "pageLabel"

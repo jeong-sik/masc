@@ -97,6 +97,18 @@ Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다
    완료 답변 자체를 로그인 성공으로 기록하지 않는다. 원래 페이지가 없거나 연결이
    끊겼다면 관측한 상태를 알리고, 다른 공간으로 재개 권한을 옮겨 해석하지 않는다.
 
+## Profile과 Space 구분하기
+
+Profile은 로그인 묶음이고, Space는 한 Profile 안에 있는 탭 묶음이다. 운영자가 부르는 이름은
+둘 중 어느 것일 수 있다.
+
+`BrowserTabs mode=connections`는 지금 연결된 Space만 보여 준다. 브라우저 전체는 BrowserAct
+`{"action":"list_spaces","clientId":"<ego 연결>"}`로 읽는다. Profile 목록(`profiles`)과, 연결되지 않은
+것까지 든 Space 목록(`spaces`)이 온다. Space 행의 `profileId`가 그 Space가 든 Profile이다.
+같은 브라우저의 ego 연결이면 어느 것으로 물어도 되고, 운영자가 그 Space를 쥐고 있어도 읽힌다.
+
+이름이 Profile이면 그 Profile의 `id`로 내 Space를 연다(아래 절).
+
 ## 이름으로 Space 열기
 
 내 작업에는 내 Space를 이름으로 열어 거기서 한다. 여러 Keeper가 같이 쓰는 Space에서는
@@ -107,6 +119,7 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
 - `profile`은 생략할 수 있다. 생략하면 운영자가 선언한 ego Space의 Profile에 열리고,
   지금 쓰던 로그인을 그대로 쓴다. 응답의 `profile`이 그 Profile이다.
 - 다른 Profile의 로그인이 필요하면 `profile`에 그 Profile의 id를 준다(예: `Default`). 표시 이름이 아니다.
+  id는 `list_spaces`의 `profiles`에서 읽는다.
   같은 Profile의 Space는 로그인을 같이 쓴다.
 - Profile을 대신 골라 줄 수 없으면 거절하면서 운영자가 선언한 Profile을 알려 준다. 그중에서 골라 다시 부른다.
 - 이름 하나가 Space 하나다. 이미 열린 이름이면 그 연결을 `alreadyOpen: true`로 답한다.

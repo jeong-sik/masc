@@ -34,7 +34,7 @@ let sent_of ~window_s script =
   let space,profile = match step with
     | "space.status" | "space.profile" | "space.claim" -> Yojson.Safe.Util.member "spaceId" args, None
     | "space.named" -> Yojson.Safe.Util.member "name" args, None
-    | "space.inspect" -> `Null, None
+    | "space.inspect" | "space.list" -> `Null, None
     | _ -> split_profile (trailing (find "task = await taskSpace(") ");") in
   { step;args;space;profile;window_s }
 
@@ -4466,6 +4466,90 @@ const listTaskSpaces=async()=>{seen.push('listTaskSpaces');const row={id:%d,name
   ignore (dispatch peer Live.Page_act (obj ["action",str "hand_off"]));
   check bool "control changes invalidate cached owner metadata" true (Option.is_none (Peer.space_observation peer))
 
+(* list_spaces asks ego for its Profiles and task spaces and for nothing
+   else: no TaskSpace handle, claim or take-over. The production script runs
+   under node with a stand-in SDK whose rows carry more than is passed on. *)
+let test_list_spaces_reads_profiles_and_spaces () =
+  let profile_rows=ref "[{id:'Default',name:'Work',isDefault:true,avatar:'kept by ego'},{id:'Profile 2',name:'Personal',isDefault:false}]"
+  and space_rows=ref (String.concat "," [
+    "[{id:51,name:'SDK Space',ownership:'agent',createdBy:'agent',profileId:'Default',profileName:'Work',pinned:false,recentTabTitles:['a private title']}";
+    "{id:7,name:'',ownership:'user',profileId:'Profile 2',profileName:'Personal'}";
+    "{id:9,name:'No profile',ownership:'agent'}";
+    "{id:12}]"])
+  and unavailable=ref false and output=ref "" in
+  let run ~window_s script =
+    let sent=sent_of ~window_s script in
+    match sent.step with
+    | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"])
+    | "tabs.list" -> answered tabs
+    | "space.hand_off" -> answered (obj ["spaceId",`Int 51;"spaceName",str "SDK Space"])
+    | "space.list" ->
+      check (float 0.) "the listing uses the SDK clock" 0. sent.window_s;
+      if !unavailable then Error (Peer.Unobserved "listing connection lost") else
+      let shim=Printf.sprintf {js|
+const seen=[];
+process.on('exit',()=>console.log('seen '+JSON.stringify(seen)));
+const forbidden=name=>{seen.push(name);throw new Error('unexpected '+name);};
+const takeOverTaskSpace=async()=>forbidden('takeOver');
+const claimTaskSpace=async()=>forbidden('claim');
+const taskSpace=async()=>forbidden('taskSpace');
+const profiles=async()=>{seen.push('profiles');return %s;};
+const listTaskSpaces=async()=>{seen.push('listTaskSpaces');return %s;};
+|js} !profile_rows !space_rows in
+      output:=in_node (shim ^ script);Ok !output
+    | other -> failf "unexpected listing fixture step %s" other in
+  let peer=match Peer.open_space ~run ~run_native:(run ~window_s:0.) ~now
+    ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture"
+    ~capture_directory:(capture_directory ()) ~downloads:no_downloads with
+    | Ok peer -> peer | Error detail -> fail detail in
+  let listing ()=dispatch peer Live.Page_act (obj ["action",str "list_spaces"]) in
+  let value=match listing () with Ok value -> value | Error _ -> fail "the listing failed" in
+  check string "the receipt names its action" "list_spaces" (text (field "action" value));
+  check int "spaceId is the Space this connection is bound to" 51 (Yojson.Safe.Util.to_int (field "spaceId" value));
+  check string "every Profile is listed with its id, name and default mark, and nothing else"
+    (Yojson.Safe.to_string (`List [
+      obj ["id",str "Default";"name",str "Work";"isDefault",`Bool true];
+      obj ["id",str "Profile 2";"name",str "Personal";"isDefault",`Bool false]]))
+    (Yojson.Safe.to_string (field "profiles" value));
+  check string "every task space is listed with its Profile; tab titles are not passed on, an unnamed space keeps its empty name, and what ego does not say about a space is null"
+    (Yojson.Safe.to_string (`List [
+      obj ["id",`Int 51;"name",str "SDK Space";"ownership",str "agent";"profileId",str "Default";"profileName",str "Work"];
+      obj ["id",`Int 7;"name",str "";"ownership",str "user";"profileId",str "Profile 2";"profileName",str "Personal"];
+      obj ["id",`Int 9;"name",str "No profile";"ownership",str "agent";"profileId",`Null;"profileName",`Null];
+      obj ["id",`Int 12;"name",`Null;"ownership",`Null;"profileId",`Null;"profileName",`Null]]))
+    (Yojson.Safe.to_string (field "spaces" value));
+  check bool "only the two listings are asked of ego" true
+    (contains !output "seen [\"profiles\",\"listTaskSpaces\"]");
+  check string "the bound Space is not rebound by a listing" "SDK Space" (Peer.space peer).name;
+  let kept = !space_rows in
+  space_rows:="[{id:1,name:'listed',ownership:'agent'},{name:'no id',ownership:'agent'}]";
+  check bool "a task space row without its id refuses the whole listing and is named by its place" true
+    (contains (before_effect "a task space row without its id" (listing ())) "task space listing, row 2");
+  space_rows:="[{id:5,name:'odd Profile',ownership:'agent',profileId:3}]";
+  ignore (before_effect "a Profile id that is not text refuses the listing" (listing ()));
+  space_rows:="{}";
+  ignore (before_effect "a task space listing that is not an array is refused" (listing ()));
+  space_rows:=kept;
+  profile_rows:="[{name:'no id',isDefault:true}]";
+  ignore (before_effect "a Profile row without its id refuses the whole listing" (listing ()));
+  profile_rows:="[{id:'Default',isDefault:'yes'}]";
+  ignore (before_effect "a default mark that is not a boolean refuses the listing" (listing ()));
+  profile_rows:="[{id:'Default'}]";
+  (match listing () with
+   | Ok value -> check string "what ego does not say about a Profile is null"
+       (Yojson.Safe.to_string (`List [obj ["id",str "Default";"name",`Null;"isDefault",`Null]]))
+       (Yojson.Safe.to_string (field "profiles" value))
+   | Error _ -> fail "a Profile known only by its id was refused");
+  profile_rows:="[]";
+  (match listing () with
+   | Ok value -> check string "a browser that lists no Profile answers an empty list" "[]" (Yojson.Safe.to_string (field "profiles" value))
+   | Error _ -> fail "an empty Profile listing was refused");
+  unavailable:=true;
+  ignore (before_effect "a listing ego did not answer has no effect" (listing ()));
+  unavailable:=false;
+  ignore (dispatch peer Live.Page_act (obj ["action",str "hand_off"]));
+  check bool "the listing is still read while the operator holds the Space" true (Result.is_ok (listing ()))
+
 (* ego lite 0.6.2.5 throws from taskSpace itself for a number it does not
    list (probed 2026-11-04), with no error code. The production script runs
    under node with that taskSpace; the body never runs, and one read of
@@ -4539,6 +4623,7 @@ let test_explicit_completion_is_terminal_and_never_replayed () =
     check int "finish dispatched exactly once" 1 !calls;
     ignore (before_effect "former Page work" (dispatch peer Live.Tabs_list (obj [])));
     ignore (before_effect "takeover after completion" (dispatch peer Live.Page_act (obj ["action",str "take_over"])));
+    ignore (before_effect "the browser listing after completion" (dispatch peer Live.Page_act (obj ["action",str "list_spaces"])));
     peer,first,second in
   let receipt ?(closed=true) ?(kept=[]) ?(removed=[]) ()=obj ["spaceId",`Int 51;"closedSpace",`Bool closed;
     "keptManagedLabels",`List (List.map str kept);"closedManagedLabels",`List (List.map str removed);"preservedUnmanagedCount",`Int 0] in
@@ -4646,6 +4731,7 @@ let () =
       test_case "popup workflow preserves Page routing and Space input uncertainty" `Quick test_popup_workflow_identity_and_scope;
       test_case "popup workflow binds the full pre-effect source and fails closed on changed identity" `Quick test_popup_workflow_source_binding;
       test_case "Space status reads native metadata without Page or control effects" `Quick test_native_space_status;
+      test_case "list_spaces reads every Profile and task space and asks ego for nothing else" `Quick test_list_spaces_reads_profiles_and_spaces;
       test_case "a bound Space that did not open is looked up once, and nothing ran" `Quick test_a_space_that_did_not_open_is_looked_up_once;
       test_case "production workflow envelope preserves special JSON header keys" `Quick test_native_workflow_json_headers;
       test_case "first evaluation timeout preserves unknown native receipt" `Quick test_first_evaluation_timeout_preserves_unknown_native_receipt;

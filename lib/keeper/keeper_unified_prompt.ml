@@ -326,6 +326,13 @@ type held_task_link =
   | Not_served_by_held_task
   | Held_task_link_unreadable
 
+(* The latest proof verdict the verification ledger holds for a Goal, read
+   against the Goal's current criterion. *)
+type proof_verdict =
+  | No_verdict_for_current_criterion
+  | Verdict_for_current_criterion of Goal_verification.verdict
+  | Proof_cannot_be_judged of Goal_verification.verifying_issue
+
 (* What the prompt knows about one active goal. [phase] and [criterion] are
    options for a caller that states a summary directly;
    [active_goal_summaries] always fills both from the store. The summary
@@ -342,6 +349,7 @@ type goal_summary =
   ; summary_criterion : Goal_store.criterion option
   ; summary_review_note : string option
   ; summary_measurement : (Goal_measurement.t option, string) result
+  ; summary_verdict : (proof_verdict, string) result
   ; summary_held_task_link : held_task_link
   }
 
@@ -425,10 +433,10 @@ let format_goals_awaiting_proof (summaries : goal_summary list) : string option 
        ^ "\n\n")
 ;;
 
-(** Each Active Goal's latest review and measurement and this keeper's
-    held-Task link, one row per Goal named by its id. A measurement is recorded,
-    a review lands or a Task is claimed without any Goal event, so these rows
-    ride the turn's trailing context instead of the System prompt. *)
+(** Each Active Goal's latest review, proof verdict and measurement and this
+    keeper's held-Task link, one row per Goal named by its id. A measurement is
+    recorded, a review lands or a Task is claimed without any Goal event, so
+    these rows ride the turn's trailing context instead of the System prompt. *)
 let format_goal_observations (summaries : goal_summary list) : string =
   String.concat "\n"
     (List.map
@@ -454,6 +462,34 @@ let format_goal_observations (summaries : goal_summary list) : string =
               [ render_fragment Prompt_names.keeper_world_active_goals_review
                   [ "note", note ] ]
           in
+          (* The reason is free text from the verifier. Quoted as a JSON
+             string, it stays on one line and its end is visible. *)
+          let verdict =
+            match summary.summary_verdict with
+            | Ok No_verdict_for_current_criterion -> []
+            | Ok
+                (Verdict_for_current_criterion
+                   { Goal_verification.outcome = Goal_verification.Proven; recorded_at; _ })
+              ->
+              [ render_fragment Prompt_names.keeper_world_active_goals_verdict_passed
+                  [ "recorded_at", recorded_at ] ]
+            | Ok
+                (Verdict_for_current_criterion
+                   { Goal_verification.outcome = Goal_verification.Refuted { reason }
+                   ; recorded_at
+                   ; _
+                   }) ->
+              [ render_fragment Prompt_names.keeper_world_active_goals_verdict_refuted
+                  [ "recorded_at", recorded_at
+                  ; "reason", Yojson.Safe.to_string (`String reason)
+                  ] ]
+            | Ok (Proof_cannot_be_judged issue) ->
+              [ render_fragment Prompt_names.keeper_world_active_goals_verdict_cannot_be_judged
+                  [ "issue", Goal_verification.verifying_issue_to_string issue ] ]
+            | Error reason ->
+              [ render_fragment Prompt_names.keeper_world_active_goals_verdict_unavailable
+                  [ "reason", reason ] ]
+          in
           let measurement =
             match summary.summary_measurement with
             | Ok None ->
@@ -469,7 +505,7 @@ let format_goal_observations (summaries : goal_summary list) : string =
                 Prompt_names.keeper_world_active_goals_measurement_unavailable
                 [ "reason", reason ]
           in
-          String.concat "\n" (base :: review @ [ measurement ]))
+          String.concat "\n" (base :: review @ verdict @ [ measurement ]))
        summaries)
 
 (** Render the keeper's own claimed task as standing context.
@@ -1241,6 +1277,36 @@ let effective_instructions
   | Some d -> Option.value d.instructions ~default:meta.instructions
   | None -> meta.instructions
 ;;
+
+(* A verdict counts only when it judged the Goal's current criterion
+   ([Goal_verification.relation_for_goal]); one on an earlier revision is not
+   this criterion's verdict. A [Verifying] Goal reads its row through
+   [Goal_verification.classify_verifying_record], the same reading the
+   verifier binds against, which also names a row no verifier can judge. *)
+let proof_verdict_of_record ~(goal : Goal_store.goal) record =
+  match goal.phase with
+  | Goal_phase.Verifying ->
+    (match Goal_verification.classify_verifying_record ~goal record with
+     | Goal_verification.Current_pending _ -> No_verdict_for_current_criterion
+     | Goal_verification.Current_verdict (_, verdict) -> Verdict_for_current_criterion verdict
+     | Goal_verification.Unavailable_request issue -> Proof_cannot_be_judged issue)
+  | Goal_phase.Executing | Goal_phase.Awaiting_confirmation | Goal_phase.Completed
+  | Goal_phase.Dropped | Goal_phase.Paused _ | Goal_phase.Blocked _ ->
+    (match record with
+     | None -> No_verdict_for_current_criterion
+     | Some (record : Goal_verification.record) ->
+       (match Goal_verification.relation_for_goal ~goal record with
+        | Goal_verification.Stale_criterion -> No_verdict_for_current_criterion
+        | Goal_verification.Current ->
+          (match record.completion with
+           | Goal_verification.Completion_idle | Goal_verification.Proof_pending _ ->
+             No_verdict_for_current_criterion
+           | Goal_verification.Proof_proven verdict
+           | Goal_verification.Proof_refuted verdict
+           | Goal_verification.Human_confirmed (verdict, _) ->
+             Verdict_for_current_criterion verdict)))
+;;
+
 (* Titles, phases and stored criteria of every Goal still open to progress,
    read from the store under the same phase predicate the world observation
    uses. The phase rides along so the Goals_awaiting_proof layer can name a
@@ -1307,6 +1373,11 @@ let active_goal_summaries ~(config : Workspace.config) ~(keeper_name : string) =
          | [] -> Ok []
          | _ :: _ -> Goal_measurement.load config
        in
+       let verdict_records =
+         match open_goals with
+         | [] -> Ok Goal_store.Goal_id_map.empty
+         | _ :: _ -> Goal_verification.load_records_by_goal_id_authoritative config
+       in
        List.map
          (fun (goal : Goal_store.goal) ->
             { summary_goal_id = goal.id
@@ -1317,6 +1388,12 @@ let active_goal_summaries ~(config : Workspace.config) ~(keeper_name : string) =
             ; summary_criterion = Some (Goal_store.criterion_of_goal goal)
             ; summary_review_note = goal.last_review_note
             ; summary_measurement = Goal_measurement.latest_for_goal measurements goal
+            ; summary_verdict =
+                Result.map
+                  (fun records ->
+                     proof_verdict_of_record ~goal
+                       (Goal_store.Goal_id_map.find_opt goal.id records))
+                  verdict_records
             ; summary_held_task_link = held_task_link goal.id
             })
          open_goals)

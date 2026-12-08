@@ -81,9 +81,28 @@ type held_task_link =
   | Not_served_by_held_task
   | Held_task_link_unreadable
 
-(** Stored criterion, review note and current-revision measurement travel with
-    the goal. A missing measurement is [Ok None]; an unreadable measurement
-    source is [Error] and does not hide the Goal or stop independent work.
+(** The latest proof verdict the verification ledger holds for a Goal, read
+    against the Goal's current criterion. The ledger keeps one completion per
+    Goal, so a new completion request replaces the previous verdict. *)
+type proof_verdict =
+  | No_verdict_for_current_criterion
+      (** No ledger row, an idle or pending request, or a verdict that judged
+          an earlier criterion revision. *)
+  | Verdict_for_current_criterion of Goal_verification.verdict
+      (** [outcome] is [Proven] (passed) or [Refuted] with the verifier's
+          reason. A confirmed proof carries its proven verdict. *)
+  | Proof_cannot_be_judged of Goal_verification.verifying_issue
+      (** The Goal is [Verifying], but its proof row holds no request or
+          verdict for the current criterion
+          ([Goal_verification.classify_verifying_record]), so no verifier
+          can judge it. *)
+
+(** Stored criterion, review note, current-revision measurement and proof
+    verdict travel with the goal. A missing measurement is [Ok None]; an
+    unreadable measurement source is [Error] and does not hide the Goal or
+    stop independent work. [summary_verdict] is [Error] when the verification
+    ledger cannot be read; the Goal stays listed and its row says the verdict
+    is unknown.
     This is an observation, never verified completion or mutation authority.
     The model can
     pursue its success conditions without a second read. [summary_criterion]
@@ -102,6 +121,7 @@ type goal_summary = {
   summary_criterion : Goal_store.criterion option;
   summary_review_note : string option;
   summary_measurement : (Goal_measurement.t option, string) result;
+  summary_verdict : (proof_verdict, string) result;
   summary_held_task_link : held_task_link;
 }
 
@@ -120,7 +140,8 @@ val active_goal_summaries :
     Goal. {!Goal_phase.admits_self_directed_progress} decides which
     Goals stay -- [Verifying] stays in (the gate holds the phase, not the work)
     and terminal phases drop out. An unreadable primary returns [Error]
-    without using or repairing the recovery copy. *)
+    without using or repairing the recovery copy. The verification ledger is
+    read once, primary only, when a Goal is open. *)
 
 val format_active_goal_summaries :
   (goal_summary list, Goal_store.unavailable) result -> string option
@@ -134,9 +155,10 @@ val format_active_goal_summaries :
 val format_goal_observation_summaries :
   (goal_summary list, Goal_store.unavailable) result -> string option
 (** The Goal Observations prompt layer: each Active Goal's latest review,
-    measurement provenance and this keeper's held-Task link, one row per Goal
-    id. [None] when there is no Goal or the store is unreadable; the Active
-    Goals layer states both. *)
+    proof verdict for the current criterion, measurement provenance and this
+    keeper's held-Task link, one row per Goal id. A Goal with no verdict for
+    its current criterion has no verdict line. [None] when there is no Goal or
+    the store is unreadable; the Active Goals layer states both. *)
 
 val format_goals_awaiting_proof_summaries :
   (goal_summary list, Goal_store.unavailable) result -> string option

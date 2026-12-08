@@ -360,13 +360,22 @@ let test_hysteresis_and_refusals () =
         "expected Refuse_incompatible_payload_refs on all_idle -> fusion card");
   (match
      SD.evaluate_target_compatibility ~ctx
-       ~subject:(SD.Drag_cable_from_jack (out_exn "keeper:a.out.turn_closed"))
+       ~subject:(SD.Drag_cable_from_jack (out_exn "schedule:hourly.out.tick"))
        (SD.Snap_in_jack (in_exn "group:builders.in.route_owner"))
    with
   | Error (SD.Refuse_incompatible_payload_refs _) -> ()
-  | Ok () -> Alcotest.fail "turn_closed -> group.in.route_owner must be refused"
+  | Ok () -> Alcotest.fail "schedule.out.tick -> group.in.route_owner must be refused"
   | Error r ->
       Alcotest.failf "expected Refuse_incompatible_payload_refs, got %s"
+        (SD.refusal_reason_to_string r));
+  (match
+     SD.evaluate_target_compatibility ~ctx
+       ~subject:(SD.Drag_cable_from_jack (out_exn "group:builders.out.stalled"))
+       (SD.Snap_in_jack (in_exn "group:reviewers.in.route_owner"))
+   with
+  | Ok () -> ()
+  | Error r ->
+      Alcotest.failf "stalled -> group.in.route_owner should pass (#57826 parity): %s"
         (SD.refusal_reason_to_string r))
 
 (* ------------------------------------------------------------------------- *)
@@ -1085,7 +1094,7 @@ let test_splice_feedback_defaults_and_templates () =
              };
            ]
   in
-  match SD.drop_drag ~ctx:base_ctx tpl_grp_drag with
+  (match SD.drop_drag ~ctx:base_ctx tpl_grp_drag with
   | Ok (st, SD.Drop_awaiting_intake { questions; _ }) -> (
       Alcotest.(check (list string))
         "Tpl_group splice asks group_id, in_port, quorum_k, out_port"
@@ -1111,7 +1120,62 @@ let test_splice_feedback_defaults_and_templates () =
       | Error (_, err) ->
           Alcotest.failf "Tpl_group splice commit failed: %s"
             (SD.intake_error_to_string err))
-  | Ok _ | Error _ -> Alcotest.fail "expected intake for Tpl_group splice"
+  | Ok _ | Error _ -> Alcotest.fail "expected intake for Tpl_group splice");
+  (* P2-4 (CR 6233448260): splice payload-ref compatibility refusals *)
+  let ref_ctx =
+    empty_ctx
+      ~cables:
+        [
+          cable "idle-c" "group:builders.out.all_idle" "keeper:b.in.inbox";
+          cable "tick-c" "schedule:hourly.out.tick" "keeper:b.in.inbox";
+        ]
+      ()
+  in
+  (match
+     SD.evaluate_target_compatibility ~ctx:ref_ctx
+       ~subject:(SD.Drag_module_bound (FC.Mod_fusion (slug_exn "joj")))
+       (SD.Snap_cable_splice { cable_id = "idle-c" })
+   with
+  | Error (SD.Refuse_incompatible_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "fusion splice onto all_idle cable must be refused"
+  | Error r ->
+      Alcotest.failf "expected Refuse_incompatible_payload_refs, got %s"
+        (SD.refusal_reason_to_string r));
+  let bad_grp_drag =
+    SD.start_drag (SD.Drag_module_template SD.Tpl_group)
+    |> SD.move_drag ~ctx:ref_ctx ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:
+           [
+             {
+               SD.target = SD.Snap_cable_splice { cable_id = "tick-c" };
+               anchor = { x = 0.0; y = 0.0 };
+             };
+           ]
+  in
+  match SD.drop_drag ~ctx:ref_ctx bad_grp_drag with
+  | Ok (st, SD.Drop_awaiting_intake _) -> (
+      match
+        SD.submit_intake ~ctx:ref_ctx
+          ~answers:
+            [
+              ("group_id", SD.Ans_string "triage");
+              ("in_port", SD.Ans_string "route_owner");
+              ("out_port", SD.Ans_string "task_submitted");
+            ]
+          st
+      with
+      | Error (_, SD.Commit_refused (SD.Refuse_incompatible_payload_refs _)) ->
+          ()
+      | Ok _ ->
+          Alcotest.fail
+            "Tpl_group splice with route_owner onto schedule.tick must be refused"
+      | Error (_, err) ->
+          Alcotest.failf
+            "expected Commit_refused Refuse_incompatible_payload_refs, got %s"
+            (SD.intake_error_to_string err))
+  | Ok _ | Error _ ->
+      Alcotest.fail "expected intake for Tpl_group splice onto tick-c"
 
 let () =
   Alcotest.run "patchbay_sticky_dock"

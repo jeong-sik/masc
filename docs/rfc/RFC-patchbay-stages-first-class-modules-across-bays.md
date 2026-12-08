@@ -338,7 +338,7 @@ modules = ["keeper:na"]
   - `operator_authority = true` 패치의 모든 변경(모듈 이동·스플라이스·배선) 및 `in.act:*`·`fusion:*.in.deliberate` 배선은 `is_admin = true`(`CanAdmin`)일 때만 허용하며, 비관리자는 이미 승격된 패치에서도 `Refuse_operator_authority_required` 로 fail-closed 거절한다(`RFC-a-patch-cable-connects-named-jacks-across-modules.md` §0.6).
   - 출력 전용 수신 거절(`Refuse_output_only_target`)
   - 호환 포트 부재(`Refuse_no_compatible_ports`)
-  - 비호환 `Payload_ref` 거절(`Refuse_incompatible_payload_refs` — `Patchbay_first_class.validate_cable_payload_refs` / `Disjoint_payload_refs`, 예: `out.all_idle`/`out.stalled` → `fusion:*.in.deliberate`, `out.turn_closed` → `group:*.in.route_owner`)
+  - 비호환 `Payload_ref` 거절(`Refuse_incompatible_payload_refs` — `Patchbay_first_class.validate_cable_payload_refs` / `Disjoint_payload_refs`, 예: `out.all_idle` → `fusion:*.in.deliberate`, `schedule:*.out.tick` · `board:*.out.post_published` → `group:*.in.route_owner`)
   - 단일/다중 패치 Tarjan SCC 무턴 순환(`Refuse_turnless_cycle`)
   - 기준 패치 레이아웃 오류(`Refuse_invalid_patch_layout of Patchbay_bay_layout.layout_error` — 중복 `bay.id`·`cable.id` 등)
   - 범위 밖 도킹(`Refuse_out_of_bounds_dock`)

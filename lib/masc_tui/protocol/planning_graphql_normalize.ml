@@ -26,6 +26,33 @@ let rec normalize_unions : Yojson.Safe.t -> Yojson.Safe.t = function
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _) as scalar ->
       scalar
 
+let rec denormalize_unions : Yojson.Safe.t -> Yojson.Safe.t = function
+  | `List items -> (
+      match items with
+      | [ `String tag; `Assoc fields ] ->
+          let rest =
+            List.filter_map
+              (fun (key, value) ->
+                if String.equal key "__typename" then None
+                else Some (key, denormalize_unions value))
+              fields
+          in
+          `Assoc (("__typename", `String tag) :: rest)
+      | []
+      | [ _ ]
+      | _ :: _ :: _ :: _
+      | [ (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _); _ ]
+      | [ `String _; (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) ] ->
+          `List (List.map denormalize_unions items))
+  | `Assoc fields ->
+      `Assoc
+        (List.map (fun (key, value) -> (key, denormalize_unions value)) fields)
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _) as scalar ->
+      scalar
+
+let wrap_graphql_data (data : Yojson.Safe.t) : Yojson.Safe.t =
+  `Assoc [ ("data", denormalize_unions data) ]
+
 let first_error_message = function
   | `Assoc fields -> (
       match List.assoc_opt "message" fields with

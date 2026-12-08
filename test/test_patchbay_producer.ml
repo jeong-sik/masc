@@ -38,6 +38,7 @@ let producers : P.t list =
         task_id = "task-1";
         verification_id = "ver-1";
         verdict;
+        producer = Some "k";
         actor = Some "run-1";
       }
   in
@@ -155,7 +156,10 @@ let cable (id, from_jack) : S.cable =
   {
     id;
     from_jack;
-    to_jack = { target = FC.Mod_keeper "listener"; port = FC.In_keeper_inbox };
+    (* Distinct recipient per cable so single-step (keeper, event_id) wake
+       merging does not hide parallel heard_at cables from the same event. *)
+    to_jack =
+      { target = FC.Mod_keeper ("listener-" ^ id); port = FC.In_keeper_inbox };
     wake = FC.Wake_now;
     filter = S.Filter_any;
     exclude_actor = false;
@@ -178,13 +182,16 @@ let patch : Patchbay_toml.patch_doc =
     inserts = [];
   }
 
+let rosters : Patchbay_engine.group_roster list =
+  [ { group_id = slug "g"; members = [ ("k", Patchbay_engine.Member_idle) ] } ]
+
 (* The cables that woke the listener for [producer]'s envelope, each with the
    jack it starts from. *)
 let rung_by producer =
   let _state, effects =
     Patchbay_engine.step_trigger ~patches:[ patch ]
       ~eval_gate:(fun (_ : S.gate_condition) -> true)
-      ~rosters:[]
+      ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       Patchbay_engine.empty_state (P.envelope producer)
   in

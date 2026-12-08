@@ -1607,7 +1607,9 @@ exclude_actor = true
       event_id = "r1";
       source = Patchbay_first_class.Mod_group reviewers;
       subject_key = "task-9";
-      fact = Patchbay_signal.Verification_verdict Patchbay_signal.Verdict_rejected;
+      fact =
+        Patchbay_signal.Verification_verdict
+          { verdict = Patchbay_signal.Verdict_rejected; producer = None };
       refs = [ verification_ref "v1" "vr1" ];
       actor = Some "rev-a";
     }
@@ -1957,7 +1959,8 @@ wake = "now"
         source = Patchbay_first_class.Mod_group reviewers;
         subject_key = "rel-1";
         fact =
-          Patchbay_signal.Verification_verdict Patchbay_signal.Verdict_rejected;
+          Patchbay_signal.Verification_verdict
+            { verdict = Patchbay_signal.Verdict_rejected; producer = None };
         refs = [ verification_ref "v1" "vr1" ];
         actor = Some "rev-a";
       }
@@ -2608,9 +2611,11 @@ wake = "now"
     Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:[]
       ~owner_of_subject Patchbay_engine.empty_state env
   in
-  (* Both enabled patches wake bob independently; disabled patch skipped *)
+  (* Both enabled patches record join/activity independently while merging
+     Wake_keeper per (keeper_name, event_id); disabled patch skipped *)
   Alcotest.(check (list string))
-    "two enabled patches wake bob" [ "bob"; "bob" ] (woke_keepers fx1);
+    "two enabled patches merge duplicate wake for (bob, e1)" [ "bob" ]
+    (woke_keepers fx1);
   Alcotest.(check (pair int int))
     "patch-one join 1/2" (1, 2)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-one"
@@ -3752,6 +3757,233 @@ let test_first_class_modules_parse_route_and_persist () =
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "an older state version must be refused"
 
+let test_heard_at_address_sets_and_wake_deduplication () =
+  let module FC = Patchbay_first_class in
+  let builders = must_id "builders" in
+  let rfc_board = must_id "rfc" in
+  let rosters : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = builders;
+        members =
+          [
+            ("alice", Patchbay_engine.Member_idle);
+            ("bob", Patchbay_engine.Member_idle);
+          ];
+      };
+    ]
+  in
+  let heard_strings env =
+    Patchbay_engine.heard_at ~rosters env
+    |> List.map FC.module_addr_to_string
+  in
+  (* 1. goal:<id> -> [goal:<id>; domain:goals] *)
+  Alcotest.(check (list string))
+    "goal:<id> heard at goal:<id> and domain:goals"
+    [ "goal:g-42"; "domain:goals" ]
+    (heard_strings
+       {
+         Patchbay_signal.event_id = "e-goal";
+         source = FC.Mod_goal (FC.Specific_goal "g-42");
+         subject_key = "g-42";
+         fact = Patchbay_signal.Goal_phase_changed Patchbay_signal.Goal_verifying;
+         refs = [ goal_ref "g-42" "rev-1" ];
+         actor = None;
+       });
+  (* 2. board:<slug> -> [board:<slug>; domain:board] *)
+  Alcotest.(check (list string))
+    "board:<slug> heard at board:<slug> and domain:board"
+    [ "board:rfc"; "domain:board" ]
+    (heard_strings
+       {
+         Patchbay_signal.event_id = "e-board";
+         source = FC.Mod_board (FC.Sub_board rfc_board);
+         subject_key = "post-1";
+         fact = Patchbay_signal.Turn_opened;
+         refs = [];
+         actor = Some "alice";
+       });
+  (* 3. domain:tasks Task_submitted (grouped vs ungrouped) vs other transitions *)
+  let submit_alice =
+    Patchbay_producer.envelope
+      (Patchbay_producer.Task_moved
+         {
+           event_id = "e-sub-a";
+           task_id = "t-1";
+           move = Patchbay_producer.Submitted;
+           revision_digest = "rev-1";
+           actor = Some "alice";
+         })
+  in
+  Alcotest.(check (list string))
+    "Task_submitted by grouped alice"
+    [ "domain:tasks"; "keeper:alice"; "group:builders" ]
+    (heard_strings submit_alice);
+  let submit_solo =
+    Patchbay_producer.envelope
+      (Patchbay_producer.Task_moved
+         {
+           event_id = "e-sub-s";
+           task_id = "t-2";
+           move = Patchbay_producer.Submitted;
+           revision_digest = "rev-1";
+           actor = Some "solo";
+         })
+  in
+  Alcotest.(check (list string))
+    "Task_submitted by ungrouped solo"
+    [ "domain:tasks"; "keeper:solo" ]
+    (heard_strings submit_solo);
+  let done_alice =
+    Patchbay_producer.envelope
+      (Patchbay_producer.Task_moved
+         {
+           event_id = "e-done";
+           task_id = "t-1";
+           move =
+             Patchbay_producer.Transitioned Patchbay_signal.Task_done;
+           revision_digest = "rev-2";
+           actor = Some "alice";
+         })
+  in
+  Alcotest.(check (list string))
+    "Task_done stays at domain:tasks only" [ "domain:tasks" ]
+    (heard_strings done_alice);
+  (* 4. domain:verifier verdict with producer P keeps judge actor *)
+  let verdict_env =
+    Patchbay_producer.envelope
+      (Patchbay_producer.Verdict_given
+         {
+           event_id = "e-ver";
+           task_id = "t-1";
+           verification_id = "ver-1";
+           verdict = Patchbay_signal.Verdict_approved;
+           producer = Some "alice";
+           actor = Some "judge-rt";
+         })
+  in
+  Alcotest.(check (option string))
+    "verdict actor remains judge-rt" (Some "judge-rt") verdict_env.actor;
+  Alcotest.(check (list string))
+    "verdict heard at domain:verifier, keeper:alice, group:builders"
+    [ "domain:verifier"; "keeper:alice"; "group:builders" ]
+    (heard_strings verdict_env);
+  (* 5. keeper:K Turn_closed & Patch_stalled -> [keeper:K; group:G(K)] *)
+  let turn_env =
+    Patchbay_producer.envelope
+      (Patchbay_producer.Keeper_turn_closed
+         { event_id = "e-turn"; keeper_name = "alice" })
+  in
+  Alcotest.(check (list string))
+    "keeper turn_closed heard at keeper and group"
+    [ "keeper:alice"; "group:builders" ]
+    (heard_strings turn_env);
+  let stalled_alice : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "e-stall";
+      source = FC.Mod_keeper "alice";
+      subject_key = "t-1";
+      fact = Patchbay_signal.Patch_stalled;
+      refs = [];
+      actor = Some "alice";
+    }
+  in
+  Alcotest.(check (list string))
+    "keeper stalled heard at keeper and group"
+    [ "keeper:alice"; "group:builders" ]
+    (heard_strings stalled_alice);
+  (* 6. Single-routing wake merge upgrades Wake_carry + Wake_now -> single Wake_now
+        and cable-owner stall_source escalates keeper:alice.out.stalled -> group:builders.out.stalled *)
+  let patch =
+    must_parse_patch ~id:"heard-merge"
+      {|
+[patch]
+name = "Heard-at and wake merge"
+
+[[cables]]
+id = "c-keeper-carry"
+from = "keeper:alice.out.task_submitted"
+to = "keeper:watcher.in.inbox"
+wake = "carry"
+
+[[cables]]
+id = "c-group-now"
+from = "group:builders.out.all"
+to = "keeper:watcher.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "c-group-verdict"
+from = "group:builders.out.verdict_approved"
+to = "keeper:lead.in.inbox"
+wake = "at_tick"
+
+[[cables]]
+id = "c-stall-esc"
+from = "group:builders.out.stalled"
+to = "keeper:arch.in.inbox"
+wake = "now"
+|}
+  in
+  let st1, fx1 =
+    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
+      ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None)
+      Patchbay_engine.empty_state submit_alice
+  in
+  let watcher_wakes =
+    List.filter_map
+      (function
+        | Patchbay_engine.Wake_keeper { keeper_name; wake; cable_id; _ }
+          when String.equal keeper_name "watcher" ->
+            Some (FC.wake_mode_to_string wake, cable_id)
+        | _ -> None)
+      fx1
+  in
+  Alcotest.(check (list (pair string string)))
+    "merged single Wake_now for (watcher, e-sub-a)"
+    [ ("now", "c-group-now") ]
+    watcher_wakes;
+  (* Duplicate submit_alice stalls c-keeper-carry (owner keeper:alice), whose
+     Patch_stalled is heard at group:builders.out.stalled -> wakes arch once! *)
+  let st2, fx2 =
+    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
+      ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) st1
+      { submit_alice with event_id = "e-sub-a-dup" }
+  in
+  Alcotest.(check (list string))
+    "stalled keeper cable escalates via group:builders.out.stalled to arch"
+    [ "arch" ] (woke_keepers fx2);
+  (* Verdict with producer=alice fires group:builders.out.verdict_approved -> lead *)
+  let _, fx3 =
+    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
+      ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) st2 verdict_env
+  in
+  Alcotest.(check (list string))
+    "verdict producer fires group:builders.out.verdict_approved" [ "lead" ]
+    (woke_keepers fx3);
+  (* JSON round-trip with producer on queued verdict envelope *)
+  let busy_rosters : Patchbay_engine.group_roster list =
+    [ { group_id = builders; members = [ ("bob", Patchbay_engine.Member_busy) ] } ]
+  in
+  let q_patch =
+    must_parse_patch ~id:"q-verdict"
+      "[patch]\nname = \"Q\"\n[[cables]]\nid = \"qv\"\nfrom = \"domain:verifier.out.verdict_approved\"\nto = \"group:builders.in.dispatch_one\"\nexclude_actor = false\n"
+  in
+  let st_q, _ =
+    Patchbay_engine.step_trigger ~patches:[ q_patch ]
+      ~eval_gate:(fun _ -> true) ~rosters:busy_rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      Patchbay_engine.empty_state verdict_env
+  in
+  let wire = Patchbay_engine.state_to_yojson st_q in
+  match Patchbay_engine.state_of_yojson wire with
+  | Error msg -> Alcotest.failf "verdict producer JSON round-trip failed: %s" msg
+  | Ok restored ->
+      Alcotest.(check string)
+        "verdict producer JSON canonical round-trip"
+        (Yojson.Safe.to_string wire)
+        (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored))
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -3820,5 +4052,8 @@ let () =
           Alcotest.test_case
             "first-class modules: TOML, fusion deliberate, goal port, state"
             `Quick test_first_class_modules_parse_route_and_persist;
+          Alcotest.test_case
+            "heard_at address sets, verdict producer, and (keeper, event_id) wake merge"
+            `Quick test_heard_at_address_sets_and_wake_deduplication;
         ] );
     ]

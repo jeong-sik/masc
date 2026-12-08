@@ -41,6 +41,9 @@ type t =
       task_id : string;
       verification_id : string;
       verdict : Patchbay_signal.verdict;
+      producer : string option;
+          (** The Keeper whose work was judged, when known. Blank strings are
+              normalized to [None]. *)
       actor : string option;  (** The verification run or the operator. *)
     }
       (** From [domain:verifier], with a [task] pointer at the verification
@@ -83,8 +86,8 @@ type t =
 val envelope : t -> Patchbay_signal.trigger_envelope
 
 val produces : Patchbay_first_class.out_jack -> bool
-(** Whether some constructor rings [jack]: an event comes from the jack's
-    module with a fact the jack's port matches. That is the match
+(** Whether some constructor rings [jack] through {!Patchbay_signal.heard_at}
+    and {!Patchbay_signal.out_port_matches_fact}. That is the match
     {!Patchbay_engine.step_trigger} makes before a cable's filter and gate.
     The answer is the same for every name, except that an add-on's output or
     action port rings only for its own id. A jack the grammar refuses is not

@@ -553,6 +553,63 @@ let test_tool_dispatch_async_under_root_switch () =
         "fresh switch drainer persisted second carry receipt" 2
         (List.length (read_carry_items carry_path)))
 
+let test_runtime_heard_at_keeper_and_group_jacks () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let groups_dir = Filename.concat config_root "groups" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw (Filename.concat groups_dir "builders.toml")
+    "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  write_raw (Filename.concat keepers_dir "builder-a.toml")
+    "[keeper]\nname = \"builder-a\"\ngroup = \"builders\"\ninstructions = \"build\"\n";
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "heard-live.toml")
+    "[patch]\nname = \"Live Heard-At\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-k-sub\"\nfrom = \"keeper:builder-a.out.task_submitted\"\n\
+     to = \"keeper:reviewer.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-g-sub\"\nfrom = \"group:builders.out.task_submitted\"\n\
+     to = \"keeper:reviewer.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-g-verdict\"\n\
+     from = \"group:builders.out.verdict_approved\"\n\
+     to = \"keeper:lead.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let saved_task = Atomic.get Workspace_hooks.observe_task_transition_fn in
+  let saved_verdict =
+    Atomic.get Workspace_hooks.verification_notify_verdict_fn
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Atomic.set Workspace_hooks.observe_task_transition_fn saved_task;
+      Atomic.set Workspace_hooks.verification_notify_verdict_fn saved_verdict)
+    (fun () ->
+      Patchbay_runtime.register_active_config config;
+      Patchbay_runtime.install ();
+      (Atomic.get Workspace_hooks.observe_task_transition_fn) config
+        ~agent_name:"builder-a" ~task_id:"task-h1"
+        ~transition:Masc_domain.Submit_for_verification
+        ~details:(`Assoc [ ("notes", `String "ship") ]);
+      (* Both keeper:builder-a and group:builders cables match, but reviewer is
+         woken at most once for that event_id. *)
+      Alcotest.(check int)
+        "reviewer woken once across keeper+group cables" 1
+        (List.length (read_schedules config));
+      (Atomic.get Workspace_hooks.verification_notify_verdict_fn) config
+        ~task_id:"task-h1" ~producer:"builder-a"
+        ~authority:(Masc_domain.System_llm_agent { agent_run_id = "judge-9" })
+        ~verification_id:"ver-h1" ~decision:(`Approve "shipped");
+      let lead_carry =
+        match
+          Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"lead"
+        with
+        | Ok p -> p
+        | Error e -> Alcotest.fail e
+      in
+      Alcotest.(check int)
+        "verdict producer fires group:builders.out.verdict_approved" 1
+        (List.length (read_carry_items lead_carry)))
+
 let () =
   Alcotest.run "Patchbay_runtime"
     [ ( "helpers"
@@ -574,5 +631,8 @@ let () =
         ; Alcotest.test_case
             "observe_tool_dispatch drains asynchronously under Eio root switch"
             `Quick test_tool_dispatch_async_under_root_switch
+        ; Alcotest.test_case
+            "live task_submitted and verdict producer heard at keeper and group"
+            `Quick test_runtime_heard_at_keeper_and_group_jacks
         ] )
     ]

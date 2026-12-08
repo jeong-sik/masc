@@ -88,7 +88,10 @@ type trigger_fact =
   | Task_submitted
   | Task_transitioned of task_transition
   | Goal_phase_changed of goal_phase
-  | Verification_verdict of verdict
+  | Verification_verdict of {
+      verdict : verdict;
+      producer : string option;
+    }
   | Artifact_published
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
@@ -108,7 +111,7 @@ let trigger_fact_to_string = function
       "task_transitioned:" ^ task_transition_to_string transition
   | Goal_phase_changed phase ->
       "goal_phase_changed:" ^ goal_phase_to_string phase
-  | Verification_verdict verdict ->
+  | Verification_verdict { verdict; producer = _ } ->
       "verification_verdict:" ^ verdict_to_string verdict
   | Artifact_published -> "artifact_published"
   | Addon_output_committed { output_id } ->
@@ -222,8 +225,10 @@ let out_ports_of_fact = function
       match out_port_of_goal_phase phase with
       | None -> [ FC.Out_goal_phase_changed ]
       | Some port -> [ FC.Out_goal_phase_changed; port ])
-  | Verification_verdict Verdict_approved -> [ FC.Out_verdict_approved ]
-  | Verification_verdict Verdict_rejected -> [ FC.Out_verdict_rejected ]
+  | Verification_verdict { verdict = Verdict_approved; producer = _ } ->
+      [ FC.Out_verdict_approved ]
+  | Verification_verdict { verdict = Verdict_rejected; producer = _ } ->
+      [ FC.Out_verdict_rejected ]
   | Artifact_published -> [ FC.Out_artifact_published ]
   | Addon_output_committed { output_id } -> [ FC.Out_addon_output output_id ]
   | Addon_action_completed { action_id } ->
@@ -247,12 +252,69 @@ let out_port_matches_fact port fact =
   else
     List.exists (FC.equal_out_port port) (out_ports_of_fact fact)
 
+let dedup_addrs addrs =
+  let rec loop acc = function
+    | [] -> List.rev acc
+    | addr :: rest ->
+        if List.exists (FC.equal_module_addr addr) acc then
+          loop acc rest
+        else
+          loop (addr :: acc) rest
+  in
+  loop [] addrs
+
+let keeper_and_group_addrs ~groups_of_keeper raw_keeper =
+  match FC.parse_module_addr ("keeper:" ^ String.trim raw_keeper) with
+  | Ok (FC.Mod_keeper keeper_name as keeper_addr) ->
+      keeper_addr
+      :: List.map (fun gid -> FC.Mod_group gid) (groups_of_keeper keeper_name)
+  | Ok
+      ( FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+      | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
+      | FC.Mod_candle | FC.Mod_utility _ )
+  | Error _ ->
+      []
+
+let heard_at ~groups_of_keeper (env : trigger_envelope) =
+  match (env.source, env.fact) with
+  | FC.Mod_goal (FC.Specific_goal _), _ ->
+      dedup_addrs [ env.source; FC.Mod_goal FC.All_goals ]
+  | FC.Mod_board (FC.Sub_board _), _ ->
+      dedup_addrs [ env.source; FC.Mod_board FC.All_boards ]
+  | FC.Mod_tasks, Task_submitted ->
+      let extra =
+        match env.actor with
+        | Some k -> keeper_and_group_addrs ~groups_of_keeper k
+        | None -> []
+      in
+      dedup_addrs (FC.Mod_tasks :: extra)
+  | FC.Mod_verifier, Verification_verdict { verdict = _; producer } ->
+      let extra =
+        match producer with
+        | Some p -> keeper_and_group_addrs ~groups_of_keeper p
+        | None -> []
+      in
+      dedup_addrs (FC.Mod_verifier :: extra)
+  | FC.Mod_keeper keeper_name, (Turn_closed | Patch_stalled) ->
+      dedup_addrs
+        (env.source
+        :: List.map (fun gid -> FC.Mod_group gid) (groups_of_keeper keeper_name))
+  | ( ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal FC.All_goals
+      | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _
+      | FC.Mod_board FC.All_boards | FC.Mod_schedule _ | FC.Mod_connector _
+      | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
+      | FC.Mod_utility _ ),
+      _ ) ->
+      [ env.source ]
+
 let filter_matches_envelope filter (env : trigger_envelope) =
   match filter with
   | Filter_any -> true
   | Filter_verdict expected -> (
       match env.fact with
-      | Verification_verdict actual -> equal_verdict expected actual
+      | Verification_verdict { verdict = actual; producer = _ } ->
+          equal_verdict expected actual
       | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Task_submitted | Task_transitioned _
       | Goal_phase_changed _ | Artifact_published | Addon_output_committed _

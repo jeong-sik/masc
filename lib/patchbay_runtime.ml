@@ -919,12 +919,15 @@ let observe_task_transition config ~agent_name ~task_id ~transition ~details =
   |> Patchbay_producer.envelope
   |> emit_best_effort ~label:"task_transition" ~config
 
-let observe_verification_verdict config ~task_id ~authority ~verification_id
-    ~decision =
+let observe_verification_verdict config ~task_id ~producer ~authority
+    ~verification_id ~decision =
   let verdict =
     match decision with
     | `Approve _ -> Patchbay_signal.Verdict_approved
     | `Reject _ -> Patchbay_signal.Verdict_rejected
+  in
+  let producer =
+    if String.equal (String.trim producer) "" then None else Some producer
   in
   let actor =
     match authority with
@@ -937,6 +940,7 @@ let observe_verification_verdict config ~task_id ~authority ~verification_id
       task_id;
       verification_id;
       verdict;
+      producer;
       actor;
     }
   |> Patchbay_producer.envelope
@@ -1176,8 +1180,8 @@ let install () =
         ~decision
       ->
         prev config ~task_id ~producer ~authority ~verification_id ~decision;
-        observe_verification_verdict config ~task_id ~authority ~verification_id
-          ~decision);
+        observe_verification_verdict config ~task_id ~producer ~authority
+          ~verification_id ~decision);
     Tool_dispatch.register_dispatch_observer observe_tool_dispatch;
     Lane_addon_runtime.install_action_settled_observer on_addon_action_settled;
     Lane_addon_runtime.install_observation_committed_observer

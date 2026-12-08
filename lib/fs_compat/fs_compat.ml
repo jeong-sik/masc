@@ -15,6 +15,7 @@
 
 include Fs_compat_base_io
 module Input = Fs_compat_input
+module Private_jsonl_content = Fs_compat_private_jsonl_content
 include Fs_compat_capability_write
 include Fs_compat_owned_file
 include Fs_compat_owned_inventory

@@ -81,6 +81,7 @@
   fs_compat_path_ops
   fs_compat_private_file_update
   fs_compat_private_jsonl_read
+  fs_compat_private_jsonl_content
   fs_compat_private_jsonl_transaction
   fs_compat_private_jsonl_guard
   fs_compat_private_jsonl_write
@@ -98,6 +99,7 @@
   fs_compat_path_ops
   fs_compat_private_file_update
   fs_compat_private_jsonl_read
+  fs_compat_private_jsonl_content
   fs_compat_private_jsonl_transaction
   fs_compat_private_jsonl_guard
   fs_compat_private_jsonl_write

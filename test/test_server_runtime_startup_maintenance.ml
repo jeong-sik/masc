@@ -551,7 +551,7 @@ let test_sweep_stale_durable_locks_respects_held_and_targets () =
   Fs_compat.save_file dead_draft_lock "1";
   let missing_draft_snapshot =
     match Fs_compat.read_private_jsonl_durable_locked_result held_draft_data ~after:None with
-    | Ok snap -> snap
+    | Ok snap -> Fs_compat.snapshot_of_read snap
     | Error err -> Alcotest.fail (Fs_compat.private_jsonl_transaction_error_to_string err)
   in
   (* 3. Trace checkpoint locks (File_lock_eio-owned): one dead, one held *)

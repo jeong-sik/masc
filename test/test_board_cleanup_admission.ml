@@ -36,7 +36,7 @@ let conditions ?(no_comments = true) ?(no_votes = true) () =
 let delete store ?(reader = Access.Operator) conditions post =
   Board.delete_post store ~authorization:(Board.Cleanup_deletion { reader; conditions }) ~post_id:(id post)
 
-let snapshot path = match Fs_compat.private_jsonl_snapshot_success_receipt
+let snapshot path = match Fs_compat.private_jsonl_read_success_receipt
     (Fs_compat.read_private_jsonl_durable_locked_result path ~after:None) with
   | Ok receipt -> receipt.value
   | Error error -> Alcotest.fail (Fs_compat.private_jsonl_transaction_error_to_string error)
@@ -44,7 +44,7 @@ let snapshot path = match Fs_compat.private_jsonl_snapshot_success_receipt
 let source_paths store = List.map (Paths.store_file_path store)
   [Paths.Posts; Comments; Votes; Reactions; Deletion]
 let capture store = List.map (fun path -> path, snapshot path) (source_paths store)
-let unchanged rows = List.iter (fun (path, (before : Fs_compat.private_jsonl_snapshot)) ->
+let unchanged rows = List.iter (fun (path, (before : Fs_compat.private_jsonl_read)) ->
   let after = snapshot path in
   Alcotest.(check string) "source bytes retained" before.bytes after.bytes;
   Alcotest.(check bool) "source cursor/absence retained" true
@@ -166,9 +166,9 @@ let test_vote_readset required base =
       Unix.close fd;
       if !armed && same_inode stat (Unix.stat posts_path) then (
         armed := false;
-        match Fs_compat.private_jsonl_cursor_success_receipt
+        match Fs_compat.private_jsonl_snapshot_success_receipt
             (Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
-              votes_path ~expected:before_vote suffix) with
+              votes_path ~expected:(Fs_compat.snapshot_of_read before_vote) suffix) with
         | Ok _ -> appended := true
         | Error error -> failwith (Fs_compat.private_jsonl_transaction_error_to_string error))) } in
   let owner = loaded (Board.create_store_with_source_io_for_testing ~base_path:base ~io:{posts=Some io} ()) in
@@ -247,9 +247,11 @@ let test_unknown_marker base =
   armed := true;
   expect_timeout (fun () -> delete owner (conditions ()) post);
   (match owner.Board.deletion_state with
-   | Board.Deletion_unsettled { before; intended_bytes; _ } ->
-     Alcotest.(check string) "original before bytes retained" "" before.decision_snapshot.bytes;
-     Alcotest.(check bool) "intended original decision retained" true (String.length intended_bytes > 0)
+   | Board.Deletion_unsettled { before; intended_content; _ } ->
+     Alcotest.(check int) "original before bytes retained" 0
+       (Fs_compat.Private_jsonl_content.length before.decision_snapshot.content);
+     Alcotest.(check bool) "intended original decision retained" true
+       (Fs_compat.Private_jsonl_content.length intended_content > 0)
    | Deletion_unobserved | Deletion_readable _ | Deletion_pending _
    | Deletion_refused _ | Deletion_projection_failed _ -> Alcotest.fail "actual unknown marker was not retained");
   Alcotest.(check bool) "unknown marker leaves model unchanged" true (present owner post);

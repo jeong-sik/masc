@@ -541,10 +541,17 @@ let check_source_io_error = function
   | Error error -> Alcotest.fail ("expected Io_error, got " ^ Board.show_board_error error)
   | Ok _ -> Alcotest.fail "expected source persistence Io_error"
 
+(* The bytes a snapshot holds, copied out for comparison with the file. *)
+let content_string content =
+  let length = Fs_compat.Private_jsonl_content.length content in
+  let bytes = Bytes.create length in
+  Fs_compat.Private_jsonl_content.blit content ~src_offset:0 bytes ~dst_offset:0 ~len:length;
+  Bytes.unsafe_to_string bytes
+
 let posts_observation store =
   match store.Board.posts_source with
   | Board.Posts_readable { observation; _ } ->
-    observation.source_path, observation.snapshot.bytes, observation.snapshot.cursor
+    observation.source_path, content_string observation.snapshot.content, observation.snapshot.cursor
   | Board.Posts_unobserved | Board.Posts_refused _ | Board.Posts_unsettled _ ->
     Alcotest.fail "fixture must retain a readable posts source"
 

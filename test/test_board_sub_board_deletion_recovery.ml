@@ -105,7 +105,7 @@ let test_shadowed_board_does_not_unlink_winner base =
   let content = String.concat "" (List.map (fun board ->
     Yojson.Safe.to_string (Board.sub_board_to_yojson board) ^ "\n") [shadowed; winner]) in
   ignore (Result.get_ok (Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
-    path ~expected:observed content));
+    path ~expected:(Fs_compat.snapshot_of_read observed) content));
   let store = fresh base in
   let parent = post store winner.slug "belongs to the canonical slug winner" in
   let before = bytes path in
@@ -145,7 +145,7 @@ let test_deleted_winner_restores_restricted_shadow base =
   let content = String.concat "" (List.map (fun board ->
     Yojson.Safe.to_string (Board.sub_board_to_yojson board) ^ "\n") [shadowed; winner]) in
   ignore (Result.get_ok (Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
-    path ~expected:observed content));
+    path ~expected:(Fs_compat.snapshot_of_read observed) content));
   let store = fresh base in
   let parent = post store winner.slug "old active board post" in
   durable (require (delete store winner));

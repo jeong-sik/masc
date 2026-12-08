@@ -6,6 +6,13 @@ let require = function
   | Ok value -> value
   | Error error -> Alcotest.fail (Board.show_board_error error)
 
+(* The bytes a snapshot holds, copied out for comparison with the file. *)
+let content_string content =
+  let length = Fs_compat.Private_jsonl_content.length content in
+  let bytes = Bytes.create length in
+  Fs_compat.Private_jsonl_content.blit content ~src_offset:0 bytes ~dst_offset:0 ~len:length;
+  Bytes.unsafe_to_string bytes
+
 let require_io_error = function
   | Error (Board.Io_error _) -> ()
   | Error error -> Alcotest.fail (Board.show_board_error error)
@@ -353,9 +360,9 @@ let test_unknown_rewrite_retains_exact_bytes_without_replay base_path =
   let check_retained () = match store.Board.reactions_source with
     | Board.Reactions_unsettled { reaction_pending; _ } ->
       Alcotest.(check string) "the complete before observation stays owned" accepted
-        reaction_pending.reaction_before.reaction_snapshot.bytes;
+        (content_string reaction_pending.reaction_before.reaction_snapshot.content);
       Alcotest.(check string) "the exact intended removal stays owned" ""
-        reaction_pending.reaction_intended_bytes
+        (content_string reaction_pending.reaction_intended_content)
     | Reactions_unobserved | Reactions_readable _ | Reactions_publishing _ | Reactions_refused _ ->
       Alcotest.fail "the uncertain rewrite lost its pending evidence" in
   check_retained ();

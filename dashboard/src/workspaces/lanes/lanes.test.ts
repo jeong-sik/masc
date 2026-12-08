@@ -1157,6 +1157,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     // Connected external agent stays on main board and Spotlight.
     const liveLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'codex-live'))!
     expect(liveLane.keepers[0]!.externalConnection).toBe('connected')
+    expect(liveLane.keepers[0]!.whereSummary).toEqual(['외부 세션'])
     expect(liveLane.flowPulse).toBe('attention')
     expect(snap.spotlight.find((s) => s.name === 'codex-live')?.statusKind).toBe('working')
 
@@ -1173,6 +1174,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     const goalLane = snap.lanes.find((l) => l.id === 'lane:goal:g-ext')!
     expect(goalLane.taskCounts.inProgress).toBe(1)
     expect(goalLane.keepers[0]!.externalConnection).toBe('disconnected')
+    expect(goalLane.keepers[0]!.whereSummary).toEqual(['외부 세션 · 옛 Keeper'])
     expect(classifyNonUrgentKeeperActivity(goalLane.keepers[0]!)).toBeNull()
     expect(goalLane.flowPulse).toBe('standby')
     expect(snap.spotlight.some((s) => s.name === 'claude-dead-goal')).toBe(false)
@@ -3205,8 +3207,11 @@ describe('WorkflowsTab DOM integration', () => {
         assignee: `claude-dead-${i}`,
         goal_id: null,
       })),
-      { id: 'td-5-extra', title: 'second matched task', status: 'Claimed', priority: 3, assignee: 'claude-dead-5', goal_id: null },
+      { id: 'td-5-a', title: 'active task a', status: 'InProgress', priority: 2, assignee: 'claude-dead-5', goal_id: null },
+      { id: 'td-5-b', title: 'active task b', status: 'InProgress', priority: 2, assignee: 'claude-dead-5', goal_id: null },
+      { id: 'td-5-c', title: 'active task c', status: 'Claimed', priority: 2, assignee: 'claude-dead-5', goal_id: null },
       { id: 'td-5-other', title: 'unrelated item', status: 'Todo', priority: 3, assignee: 'claude-dead-5', goal_id: null },
+      { id: 'td-5-extra', title: 'second matched task', status: 'Todo', priority: 4, assignee: 'claude-dead-5', goal_id: null },
     ]
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -3394,10 +3399,40 @@ describe('WorkflowsTab DOM integration', () => {
     expect(refusedLink.textContent).toContain('읽히지 않은 선언 1건')
 
     // Connected external agent stays visible; 6 disconnected sessions (incl. inactive `claude-dead-0`) move to dock.
-    // `claude-dead-5` has 2 active tasks + 1 todo (3 total), so it sorts first; `claude-dead-4` is 6th (hidden until expand).
+    // `claude-dead-5` has 4 active tasks + 2 todo (6 total), so it sorts first; `claude-dead-4` is 6th (hidden until expand).
     expect(container.querySelector('[data-testid="lane-keeper-codex-live"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="lane-keeper-claude-dead-0"]')).toBeNull()
     expect(container.querySelector('[data-testid="lanes-disconnected-session-claude-dead-4"]')).toBeNull()
+
+    // Per-session task folding inside dock collapses `claude-dead-5` (6 tasks) to 4 + focus-retaining toggle button.
+    const dead5Row = container.querySelector('[data-testid="lanes-disconnected-session-claude-dead-5"]')!
+    expect(dead5Row.textContent).toContain('6건')
+    expect(container.querySelector('[data-testid="lanes-disconnected-task-td-5"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lanes-disconnected-task-td-5-extra"]')).toBeNull()
+    const dead5TasksToggle = container.querySelector('[data-testid="lanes-disconnected-tasks-more-claude-dead-5"]') as HTMLButtonElement
+    expect(dead5TasksToggle).not.toBeNull()
+    expect(dead5TasksToggle.textContent).toBe('+2건 더 보기')
+    expect(dead5TasksToggle.className).toContain('tnum')
+    expect(dead5TasksToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(dead5TasksToggle.getAttribute('aria-label')).toBe('claude-dead-5 보유 Task +2건 더 보기')
+    dead5TasksToggle.focus()
+    await act(async () => {
+      fireEvent.click(dead5TasksToggle)
+    })
+    const dead5LessBtn = container.querySelector('[data-testid="lanes-disconnected-tasks-less-claude-dead-5"]') as HTMLButtonElement
+    expect(dead5LessBtn).toBe(dead5TasksToggle)
+    expect(document.activeElement).toBe(dead5TasksToggle)
+    expect(dead5LessBtn.getAttribute('aria-expanded')).toBe('true')
+    expect(dead5LessBtn.className).not.toContain('tnum')
+    expect(dead5LessBtn.textContent).toBe('접기')
+    expect(container.querySelector('[data-testid="lanes-disconnected-task-td-5-extra"]')).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(dead5LessBtn)
+    })
+    expect(container.querySelector('[data-testid="lanes-disconnected-tasks-more-claude-dead-5"]')).toBe(dead5TasksToggle)
+    expect(document.activeElement).toBe(dead5TasksToggle)
+    expect(dead5TasksToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('[data-testid="lanes-disconnected-task-td-5-extra"]')).toBeNull()
 
     // Disconnected sessions dock toggle preserves exact DOM button node & focus.
     const discToggle = container.querySelector('[data-testid="lanes-disconnected-toggle"]') as HTMLButtonElement
@@ -3413,13 +3448,14 @@ describe('WorkflowsTab DOM integration', () => {
     expect(discToggle.className).not.toContain('tnum')
     expect(container.querySelector('[data-testid="lanes-disconnected-session-claude-dead-4"]')).not.toBeNull()
 
-    // Searching a query matching 1 of 3 tasks on `claude-dead-5` reports exact matched count (1건) and renders direct link.
+    // Searching a query matching 1 collapsed task on `claude-dead-5` surfaces it directly without manual expand.
     const search = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
     await act(async () => {
       fireEvent.change(search, { target: { value: 'td-5-extra' } })
     })
-    expect(container.querySelector('[data-testid="lanes-filter-empty"]')?.textContent).toContain('미접속 외부 세션 보유 Task 1세션(1건)')
+    expect(container.querySelector('[data-testid="lanes-filter-empty"]')?.textContent).toContain('미접속 세션 · 옛 Keeper 보유 Task 1세션(1건)')
     expect(container.querySelector('[data-testid="lanes-disconnected-task-td-5-other"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lanes-disconnected-tasks-more-claude-dead-5"]')).toBeNull()
     fireEvent.click(container.querySelector('[data-testid="lanes-disconnected-task-td-5-extra"]') as HTMLButtonElement)
     expect(onNavigate).toHaveBeenCalledWith('/work/tasks/td-5-extra')
     expect(container.querySelectorAll('button button')).toHaveLength(0)
@@ -3523,14 +3559,14 @@ describe('WorkflowsTab DOM integration', () => {
       expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).not.toBeNull()
     })
     expect(container.querySelector('[data-testid="lanes-filter-bar"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('미접속 외부 세션 보유 Task 2세션(2건)')
+    expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('미접속 세션 · 옛 Keeper 보유 Task 2세션(2건)')
 
     // Partial search match reports filtered disconnected counts rather than unfiltered totals.
     const emptySearch = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
     await act(async () => {
       fireEvent.change(emptySearch, { target: { value: 't-only-dead' } })
     })
-    expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('일치하는 미접속 외부 세션 보유 Task 1세션(1건)')
+    expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('일치하는 미접속 세션 · 옛 Keeper 보유 Task 1세션(1건)')
     expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).not.toBeNull()
 
     // Non-matching search unmounts the dock and switches copy to zero-match without dangling "아래" guidance.
@@ -3539,7 +3575,7 @@ describe('WorkflowsTab DOM integration', () => {
     })
     expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).toBeNull()
     const zeroMatchText = container.querySelector('[data-testid="lanes-empty-state"]')?.textContent ?? ''
-    expect(zeroMatchText).toContain('현재 검색 조건에 맞는 작업 흐름이나 미접속 외부 세션 보유 Task가 없습니다.')
+    expect(zeroMatchText).toContain('현재 검색 조건에 맞는 작업 흐름이나 미접속 세션 · 옛 Keeper 보유 Task가 없습니다.')
     expect(zeroMatchText).not.toContain('아래')
     const resetBtn = container.querySelector('[data-testid="lanes-empty-reset-search"]') as HTMLButtonElement
     expect(resetBtn).not.toBeNull()
@@ -3547,6 +3583,124 @@ describe('WorkflowsTab DOM integration', () => {
       fireEvent.click(resetBtn)
     })
     expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('미접속 외부 세션 보유 Task 2세션(2건)')
+    expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('미접속 세션 · 옛 Keeper 보유 Task 2세션(2건)')
+  })
+
+  it('renders KPIs and workflow cards without waiting for /api/v1/agents, then separates disconnected sessions and retired Keepers once resolved', async () => {
+    let resolveAgents!: (res: Response) => void
+    const pendingAgents = new Promise<Response>((resolve) => {
+      resolveAgents = resolve
+    })
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return pendingAgents
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) {
+        return planningResponse({
+          __typename: 'PlanningSnapshot',
+          goals: [jsonGoal('g-open', '열린 목표', 'EXECUTING')],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [
+            { id: 't-fast', title: 'active keeper task', status: 'InProgress', priority: 1, assignee: 'k-fast', goal_id: 'g-open' },
+            { id: 't-old-goal', title: 'goal retired task', status: 'InProgress', priority: 2, assignee: 'old-keeper-goal', goal_id: 'g-open' },
+            { id: 't-old-orphan', title: 'orphan retired task', status: 'InProgress', priority: 2, assignee: 'old-keeper-orphan', goal_id: null },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [
+            { name: 'k-fast', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
+          ],
+        })
+      }
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    // While /api/v1/agents is still pending, KPIs and cards render immediately (fail-closed on main board).
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-keeper-k-fast"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lane-keeper-old-keeper-orphan"]')).not.toBeNull()
+    })
+    const kpiTexts = [...container.querySelectorAll('.ln-kpi dd')].map((el) => el.textContent?.trim())
+    expect(kpiTexts).not.toContain('…')
+    expect(container.querySelector('[data-testid="lanes-empty-state"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).toBeNull()
+
+    // Once /api/v1/agents resolves, goalless retired/external assignee moves to the dock with former-Keeper copy,
+    // while open-Goal retired/external assignee stays on the Goal card labeled `미접속 · 미등록` / `외부 세션 · 옛 Keeper`.
+    await act(async () => {
+      resolveAgents(jsonResponse({ ok: true, data: { agents: [] } }))
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lane-keeper-old-keeper-orphan"]')).toBeNull()
+    })
+    const dock = container.querySelector('[data-testid="lanes-disconnected-sessions"]')!
+    expect(dock.textContent).toContain('미접속 세션 · 옛 Keeper 보유 Task (1세션 · 1건)')
+    expect(dock.textContent).toContain('목록에서 빠진 옛 Keeper')
+    const oldGoalActor = container.querySelector('[data-testid="lane-keeper-old-keeper-goal"]')!
+    expect(oldGoalActor.textContent).toContain('미접속 · 미등록')
+    expect(oldGoalActor.textContent).toContain('외부 세션 · 옛 Keeper')
+
+    // Truly empty workspace also finishes initial loading immediately while /api/v1/agents stays pending.
+    await act(async () => {
+      render(null, { container })
+    })
+    resourceCache.clearAll()
+    sessionEpoch.value += 1
+    vi.restoreAllMocks()
+    let resolveEmptyAgents!: (res: Response) => void
+    const pendingEmptyAgents = new Promise<Response>((resolve) => {
+      resolveEmptyAgents = resolve
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/agents') return pendingEmptyAgents
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('아직 연결된 작업 흐름이 없습니다.')
+    })
+    const emptyKpiTexts = [...container.querySelectorAll('.ln-kpi dd')].map((el) => el.textContent?.trim())
+    expect(emptyKpiTexts[0]).toBe('0 / 0')
+    expect(emptyKpiTexts).not.toContain('…')
+    // Settle pending mock cleanly before unmount/afterEach.
+    await act(async () => {
+      resolveEmptyAgents(jsonResponse({ ok: true, data: { agents: [] } }))
+    })
   })
 })

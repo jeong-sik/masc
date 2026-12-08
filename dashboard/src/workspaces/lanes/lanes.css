@@ -1322,6 +1322,7 @@
 
 .ln-dock-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -1359,6 +1360,7 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 4px;
+  margin-left: auto;
   min-width: 0;
   max-width: 100%;
 }

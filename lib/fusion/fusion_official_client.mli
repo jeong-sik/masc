@@ -61,6 +61,14 @@ module For_testing : sig
       An absent model declaration keeps [default_timeout_s]; a non-positive
       declaration removes the model-idle bound. Admission remains separate. *)
 
+  val acp_run_deadline_s
+    :  turn_timeout_s:float option
+    -> override_s:float option
+    -> float option
+  (** The deadline of a whole ACP run. [override_s] wins when present;
+      otherwise a positive model declaration. ACP has no adapter default, so
+      an absent or non-positive declaration gives [None], an unbounded run. *)
+
   val bounded_claude_probe_config
     :  fallback_timeout_s:float
     -> Runtime_claude_code.config
@@ -118,9 +126,11 @@ val run_panelist
     cancellation. On Codex the window is suspended while a tool
     item runs, since the app-server may write nothing until it completes. The
     same preset key on an Agent_core runtime is a whole-call deadline
-    ([body_timeout_s]). ACP requests have no silence window: without
-    [timeout_s] an ACP panelist runs until the agent answers or exits, and
-    with it the preset value bounds the whole run, from spawn to answer.
+    ([body_timeout_s]). ACP requests have no silence window, so their
+    deadline bounds the whole run, from spawn to answer: [timeout_s] when
+    present, otherwise the selected model's declared turn timeout. ACP has
+    no adapter default: a model that declares none, or a non-positive value,
+    runs until the agent answers or exits.
 
     [output_schema] is a JSON Schema the client holds its own answer to. The
     Claude and Codex clients each have a channel for one and the two are not

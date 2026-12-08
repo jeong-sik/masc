@@ -85,6 +85,18 @@ let resolved_timeout_s ~turn_timeout_s ~override_s ~default_timeout_s =
     Runtime_inference.turn_timeout_s_of_declared ~default:default_timeout_s turn_timeout_s
 ;;
 
+(* An ACP request has no silence window, so its deadline bounds the whole
+   run. The preset's declared deadline wins, and the selected model's
+   declaration applies when there is none, as it does for Claude Code and
+   Codex. ACP has no adapter default (Runtime_timeout_budget): a model that
+   declares nothing, or a non-positive value, leaves the run unbounded. *)
+let acp_run_deadline_s ~turn_timeout_s ~override_s =
+  match override_s, turn_timeout_s with
+  | (Some _ as declared), _ -> declared
+  | None, Some seconds when seconds > 0.0 -> Some seconds
+  | None, (Some _ | None) -> None
+;;
+
 let bounded_claude_probe_config ~fallback_timeout_s
   (config : Runtime_claude_code.config)
   =
@@ -599,11 +611,13 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
         ?provider_effort:execution.effort
         ()
     in
-    (* No ACP request has a silence window of its own, so the preset's
-       declared deadline bounds the whole run, from spawn to answer.
-       Cancelling it sends session/cancel and closes the client. *)
-    let within_preset_deadline run =
-      match timeout_s with
+    (* The deadline bounds the whole run, from spawn to answer
+       ([acp_run_deadline_s]). Cancelling it sends session/cancel and closes
+       the client. *)
+    let within_run_deadline run =
+      match
+        acp_run_deadline_s ~turn_timeout_s:runtime.model.turn_timeout_s ~override_s:timeout_s
+      with
       | None -> run ()
       | Some secs ->
         (match Eio.Time.with_timeout clock secs (fun () -> Ok (run ())) with
@@ -613,7 +627,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
              (Runtime_acp_client.Timeout
                 (Runtime_timeout_payload.of_acp ~stage:"fusion panelist" ~timeout_s:secs)))
     in
-    within_preset_deadline
+    within_run_deadline
     @@ fun () ->
     Eio.Switch.run
     @@ fun sw ->
@@ -754,6 +768,7 @@ module For_testing = struct
   (* TEL-OK: alias of a pure function; no behaviour of its own. *)
   let missing_handle_detail = missing_handle_detail
   let resolved_timeout_s = resolved_timeout_s
+  let acp_run_deadline_s = acp_run_deadline_s
   let bounded_claude_probe_config = bounded_claude_probe_config
   let claude_usage = claude_usage
   let codex_usage = codex_usage

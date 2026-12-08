@@ -1100,6 +1100,124 @@ let test_official_client_usage_preserves_vendor_cache_conventions () =
       (Usage.codex_usage Runtime_codex_app_server.Thread_count_replaced))
 ;;
 
+(* An ACP run has no silence window, so one deadline bounds all of it. The
+   preset's deadline wins, then a positive model declaration; ACP has no
+   adapter default. *)
+let test_acp_run_deadline_follows_the_model () =
+  let deadline = Masc.Fusion_official_client.For_testing.acp_run_deadline_s in
+  check (option (float 0.)) "a positive model declaration bounds the run" (Some 120.)
+    (deadline ~turn_timeout_s:(Some 120.) ~override_s:None);
+  check (option (float 0.)) "the preset deadline wins over the model" (Some 30.)
+    (deadline ~turn_timeout_s:(Some 120.) ~override_s:(Some 30.));
+  check (option (float 0.)) "no declaration leaves the run unbounded" None
+    (deadline ~turn_timeout_s:None ~override_s:None);
+  check (option (float 0.)) "a non-positive declaration leaves the run unbounded" None
+    (deadline ~turn_timeout_s:(Some 0.) ~override_s:None)
+;;
+
+(* A stand-in ACP host that opens a session and never answers its prompt. It
+   exits when the client closes its input. *)
+let silent_agy_script = {|#!/usr/bin/env python3
+import json
+import sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method is None or req_id is None:
+        continue
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": req_id, "result": {
+            "protocolVersion": 1, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": req_id, "result": {
+            "sessionId": "silent-agy", "configOptions": []}})
+    elif method == "session/prompt":
+        continue
+    else:
+        send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+|}
+
+let bounded_agy_runtime = "agy.gemini-bounded"
+
+(* The one-shot of an exact-output lane passes no preset deadline. Its ACP
+   slot is then bounded by the selected model's turn timeout, so a host that
+   never answers ends in a timeout instead of holding its seat. *)
+let test_silent_acp_host_times_out_on_the_model_deadline () =
+  let snapshot = Runtime.For_testing.snapshot () in
+  let base_dir = Filename.temp_dir "fusion-agy-deadline" "" |> Unix.realpath in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore snapshot;
+      remove_tree base_dir)
+  @@ fun () ->
+  let agy_cli = Filename.concat base_dir "agy" in
+  let oauth_source = Filename.concat base_dir "oauth.json" in
+  let config_path = Filename.concat base_dir "runtime.toml" in
+  write_file ~path:oauth_source ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "fixture");
+  write_file ~path:agy_cli ~perm:0o700 silent_agy_script;
+  write_file ~path:config_path ~perm:0o600
+    (agy_fixture ~agy_cli ~oauth_source
+     ^ {|
+[models.gemini-bounded]
+api-name = "gemini-fixture"
+max-context = 128000
+turn-timeout-s = 0.2
+
+[agy.gemini-bounded]
+|});
+  (match Runtime.init_default ~config_path with
+   | Ok () -> ()
+   | Error detail -> failf "bounded ACP fixture must initialize: %s" detail);
+  let runtime =
+    match Runtime.get_runtime_by_id bounded_agy_runtime with
+    | Some runtime -> runtime
+    | None -> fail "the bounded ACP runtime must resolve"
+  in
+  check (option (float 0.)) "the fixture model declares its turn timeout" (Some 0.2)
+    runtime.model.turn_timeout_s;
+  let started = Unix.gettimeofday () in
+  let result =
+    Eio_main.run (fun env ->
+      Eio_context.set_env env;
+      Eio.Switch.run (fun sw ->
+        Eio_context.with_test_env
+          ~net:(Eio.Stdenv.net env)
+          ~clock:(Eio.Stdenv.clock env)
+          ~mono_clock:(Eio.Stdenv.mono_clock env)
+          ~sw
+          (fun () ->
+             Masc.Fusion_official_client.run_with_images
+               ~caller:Masc.Fusion_official_client.Unnamed
+               ~images:[]
+               ~base_dir
+               ~runtime
+               ~system_prompt:""
+               ~prompt:"Answer the fixture."
+               ())))
+  in
+  let elapsed = Unix.gettimeofday () -. started in
+  (match result with
+   | Error failure ->
+     (match
+        Masc.Fusion_official_client.panel_failure ~runtime_id:bounded_agy_runtime failure
+      with
+      | Fusion_types.Timeout -> ()
+      | _ ->
+        failf "a silent ACP host must time out, got %s"
+          (Masc.Fusion_official_client.failure_detail ~runtime_id:bounded_agy_runtime failure))
+   | Ok _ -> fail "a silent ACP host cannot answer");
+  check bool "the model deadline ended the run" true (elapsed < 30.0)
+;;
+
 (* Fusion takes an ACP host's tool list and its permission policy from one
    function. The image test in test_runtime_acp_client starts its host with
    [Image_generation] given directly, so only this pins what Fusion picks. It
@@ -1263,6 +1381,14 @@ let () =
             "tool list and policy by grant and driver"
             `Quick
             test_acp_host_by_grant_and_driver
+        ; test_case
+            "ACP run deadline follows the model"
+            `Quick
+            test_acp_run_deadline_follows_the_model
+        ; test_case
+            "silent ACP host times out on the model deadline"
+            `Quick
+            test_silent_acp_host_times_out_on_the_model_deadline
         ] )
     ]
 ;;

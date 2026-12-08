@@ -148,22 +148,11 @@ let opt_assoc_field fields key =
 
 (* --- 1. Pointer-only payload references --- *)
 
-type payload_ref =
-  { kind : FC.payload_ref_kind
-  ; id : string
-  ; revision_digest : string
-  }
-
-let equal_payload_ref (a : payload_ref) (b : payload_ref) =
-  FC.equal_payload_ref_kind a.kind b.kind
-  && String.equal a.id b.id
-  && String.equal a.revision_digest b.revision_digest
-
-let validate_payload_ref (r : payload_ref) =
+let validate_payload_ref (r : FC.payload_ref) =
   let* () = require_non_blank ~field:"payload_ref.id" r.id in
   require_non_blank ~field:"payload_ref.revision_digest" r.revision_digest
 
-let payload_ref_to_yojson (r : payload_ref) =
+let payload_ref_to_yojson (r : FC.payload_ref) =
   `Assoc
     [ ("kind", `String (FC.payload_ref_kind_to_string r.kind))
     ; ("id", `String r.id)
@@ -188,7 +177,7 @@ let payload_ref_of_yojson json =
   let* revision_digest =
     req_non_blank_string ~context fields "revision_digest"
   in
-  Ok ({ kind; id; revision_digest } : payload_ref)
+  Ok ({ kind; id; revision_digest } : FC.payload_ref)
 
 let make_action_completed_ref ~run_id ~installation_id ~action_id ~revision_digest =
   let* () = require_addon_segment ~field:"run_id" run_id in
@@ -200,7 +189,7 @@ let make_action_completed_ref ~run_id ~installation_id ~action_id ~revision_dige
      ; id = Printf.sprintf "%s/%s:act:%s" run_id installation_id action_id
      ; revision_digest
      }
-     : payload_ref)
+     : FC.payload_ref)
 
 let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_digest =
   let* () = require_addon_segment ~field:"run_id" run_id in
@@ -221,7 +210,7 @@ let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_di
      ; id = Printf.sprintf "%s/%s:%s" run_id installation_id output_id
      ; revision_digest
      }
-     : payload_ref)
+     : FC.payload_ref)
 
 (* --- 2. Colon-free receipt paths --- *)
 
@@ -675,7 +664,7 @@ let build_act_request ~(receipt : chain_receipt) ~source_event_id ~refs =
   let* () = require_non_blank ~field:"source_event_id" source_event_id in
   let rec encode_refs acc = function
     | [] -> Ok (List.rev acc)
-    | (r : payload_ref) :: rest ->
+    | (r : FC.payload_ref) :: rest ->
       let* () = validate_payload_ref r in
       encode_refs (payload_ref_to_yojson r :: acc) rest
   in
@@ -950,7 +939,7 @@ type recovery_action =
   | Reemit_action_completed of
       { receipt : chain_receipt
       ; out_jack : FC.out_jack
-      ; output_ref : payload_ref
+      ; output_ref : FC.payload_ref
       }
   | Finalize_aborted of chain_receipt
   | Unreadable_receipt of
@@ -963,7 +952,7 @@ let is_receipt_json_file name =
   && Filename.check_suffix name ".json"
   && not (Filename.check_suffix name ".tmp.json")
 
-let recovery_of_receipt (receipt : chain_receipt) =
+let owed_step (receipt : chain_receipt) =
   match receipt.phase with
   | Emitted _ -> Ok None
   | Preparing_dispatch -> Ok (Some (Reconcile_preparing receipt))
@@ -994,7 +983,7 @@ let recover_file ~masc_dir file =
   let stem = Filename.chop_suffix file ".json" in
   let request_id = request_id_prefix ^ stem in
   let* receipt = require_existing_receipt ~masc_dir ~request_id in
-  recovery_of_receipt receipt
+  owed_step receipt
 
 let recover_all ~masc_dir =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in

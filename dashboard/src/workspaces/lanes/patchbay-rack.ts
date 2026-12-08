@@ -22,7 +22,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type SyntheticEvent,
 } from 'react'
-import { pushShellToast } from '../../shell/shell-state'
+import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { GoalItem } from '../work/types'
 import {
   AI_COVER_EXHAUSTED_NOTE,
@@ -578,6 +578,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [dirty, setDirty] = useState(restored !== undefined)
   const [saving, setSaving] = useState(false)
   const [opError, setOpError] = useState<string | null>(null)
+  const blockedToastRef = useRef<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null)
   const [aiGenerating, setAiGenerating] = useState(false)
@@ -1593,14 +1594,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
     clearBar2Modes()
   }
 
-  const startNewPatch = (slug: string) => {
+  /** Opens `patch` as a patch no one has saved yet. */
+  const startNewPatch = (patch: PatchbayPatch) => {
     savedBeforePresetRef.current = null
     savedBeforeWalkthroughRef.current = null
     setActivePresetId(null)
     setActiveWalkthroughId(null)
     setWalkthroughPulsed(false)
-    setSelectedPatchId(slug)
-    setDraft(createEmptyPatch(slug, slug))
+    setSelectedPatchId(patch.id)
+    setDraft({ ...patch, toml: renderPatchToml(patch) })
     setIsNewPatch(true)
     setDirty(true)
     setConfirmDelete(false)
@@ -1620,7 +1622,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       setOpError(`이미 존재하는 패치: ${slug}`)
       return
     }
-    startNewPatch(slug)
+    startNewPatch(createEmptyPatch(slug, slug))
   }
 
   const handleSavePatch = async () => {
@@ -1929,17 +1931,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setPointer(null)
   }
 
-  /** Picks up a cable at a 내보냄 jack. False when the rack cannot be edited;
-   *  the reason is then shown. */
+  /** Picks up a cable at a 내보냄 jack. Holding a cable changes no patch.
+   *  False when the rack cannot be edited; the reason is then shown. */
   const beginCable = (jack: string): boolean => {
     if (editBlockedReason !== null) {
-      setOpError(editBlockedReason)
+      // A toast, and one at a time: the error line above the rack would push
+      // the jacks down under the pointer between two clicks.
+      if (blockedToastRef.current !== null) dismissShellToast(blockedToastRef.current)
+      blockedToastRef.current = pushShellToast(editBlockedReason, 'info')
       return false
-    }
-    if (canStartDraft) {
-      const slug = nextUniqueSlug('patch', patches.map((p) => p.id))
-      startNewPatch(slug)
-      pushShellToast(`패치가 없어 새 초안 ${slug} 을 만들었습니다. 저장 버튼으로 반영할 수 있습니다.`, 'info')
     }
     setOpenPopover(null)
     setConfirmDelete(false)
@@ -1966,9 +1966,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     beginCable(jack)
   }
 
-  /** Plugs a cable in. False when the pair is refused; the reason is then shown. */
+  /** Plugs a cable in. With no patch yet, the cable starts an unsaved one.
+   *  False when the pair is refused; the reason is then shown. */
   const connectJacks = (fromJack: string, toJack: string): boolean => {
-    if (isReadOnly || draft === null) return false
+    if (!canBeginCable) return false
     const check = canConnectJacks(fromJack, toJack, utilities, cables, 'any', {
       isAdmin: props.isAdmin,
       peerEnabledPatches,
@@ -1993,7 +1994,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
       lastFiredAt: null,
     }
     const nextCables = [...cables, newCable]
-    mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, newCable] }))
+    if (draft === null) {
+      const slug = nextUniqueSlug('patch', patches.map((p) => p.id))
+      startNewPatch({ ...createEmptyPatch(slug, slug), cables: [newCable] })
+      pushShellToast(`패치가 없어 새 초안 ${slug} 을 만들었습니다. 저장 버튼으로 반영할 수 있습니다.`, 'info')
+    } else {
+      mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, newCable] }))
+    }
     setArmedOutJack(null)
     setHoveredInJack(null)
     setPointer(null)
@@ -2037,7 +2044,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (armedOutJack !== null) trackPointer(event.clientX, event.clientY)
   }
 
-  const jackDrag = useJackDrag({
+  const jackDrag = useJackDrag(armedOutJack, {
     onStart: (fromJack, clientX, clientY) => {
       if (!beginCable(fromJack)) return false
       trackPointer(clientX, clientY)
@@ -2045,14 +2052,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     },
     onMove: trackPointer,
     onDrop: (fromJack, toJack) => {
-      // Escape, or anything else that put the cable down, already ended this drag.
-      if (armedOutJack !== fromJack) return
       // A cable released over nothing, or over a jack that refuses it, is put down.
       if (toJack === null || !connectJacks(fromJack, toJack)) dropCableInHand()
     },
-    onCancel: (fromJack) => {
-      if (armedOutJack === fromJack) dropCableInHand()
-    },
+    onCancel: dropCableInHand,
   })
 
   const selectedCable = selectedCableId !== null
@@ -2363,7 +2366,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         data-flashing=${isFlashing ? 'true' : 'false'}
         data-focused=${isSocketFocused ? 'true' : 'false'}
         data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
-        disabled=${isReadOnly || armedOutJack === null}
+        disabled=${!canBeginCable || armedOutJack === null}
         aria-label=${`받음 ${port.label} (${port.jack})${reasonText}`}
         title=${`받음 · ${port.label} (${port.jack})${reasonText}`}
         onPointerEnter=${() => {

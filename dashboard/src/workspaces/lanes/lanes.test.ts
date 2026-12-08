@@ -5036,7 +5036,7 @@ describe('WorkflowsTab DOM integration', () => {
                   linkedGoalIds: [],
                 },
                 stateError: null,
-                configuredKeeperNames: [],
+                configuredKeeperNames: ['sangsu'],
                 aiCoverAvailable: false,
               },
             },
@@ -5083,6 +5083,11 @@ describe('WorkflowsTab DOM integration', () => {
     await act(async () => {
       fireEvent.click(
         container.querySelector('[data-testid="pb-jack-domain:tasks.out.task_submitted"]') as HTMLButtonElement,
+      )
+    })
+    await act(async () => {
+      fireEvent.click(
+        container.querySelector('[data-testid="pb-jack-keeper:sangsu.in.inbox"]') as HTMLButtonElement,
       )
     })
     expect(openPatch()).toBe('patch-1')

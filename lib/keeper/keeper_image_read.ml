@@ -12,6 +12,64 @@ let source_of_args = function
       Ok (Artifact (Store.of_string (String.trim handle)))
   | _ -> Error "Provide exactly one non-empty string: path or artifact (att_<sha256> or 64-hex hash)."
 
+let load_error (kind, code) detail =
+  Keeper_blob_lookup_failure.failure_class kind, code, detail
+
+(* An artifact handle names an attachment of this Keeper first. A handle the
+   attachment store does not hold for this Keeper is then looked up in the
+   Agent Core media store, where the history keeps its images: an image handle
+   of an ended turn names one by the SHA-256 of its raw bytes. *)
+let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
+  let raw = Store.to_string handle in
+  match Attachment_store.parse_id_or_sha256 raw with
+  | Error _ ->
+    Error
+      (load_error
+         (Keeper_blob_lookup_failure.Malformed_sha256, "invalid_artifact")
+         (Store.load_error_to_string (Store.Malformed_handle raw)))
+  | Ok sha256 ->
+    let base_path = config.Workspace.base_path in
+    (match
+       Keeper_vision_tool.load_artifact
+         ~dir:(Keeper_vision_tool.vision_store_dir ~base_path ~keeper_name:meta.name ())
+         (Store.of_string sha256)
+     with
+     | Ok bytes -> Ok bytes
+     | Error (Store.Malformed_handle _ as error) ->
+       Error
+         (load_error (Keeper_blob_lookup_failure.Malformed_sha256, "invalid_artifact")
+            (Store.load_error_to_string error))
+     | Error ((Store.Hash_mismatch _ | Store.Read_failed _) as error) ->
+       Error
+         (load_error (Keeper_blob_lookup_failure.Unreadable, "artifact_load_failed")
+            (Store.load_error_to_string error))
+     | Error (Store.Missing_artifact _ as missing) ->
+       (match
+          Keeper_vision_tool.load_history_media ~base_path
+            ~max_bytes:(Keeper_vision_tool.max_image_bytes ()) sha256
+        with
+        | Ok (Some bytes) -> Ok bytes
+        | Ok None ->
+          Error
+            (load_error (Keeper_blob_lookup_failure.Absent, "artifact_not_found")
+               (Printf.sprintf "%s; the history media store holds no blob %s"
+                  (Store.load_error_to_string missing) sha256))
+        | Error (Tool_blob_store.Too_large _ as error) ->
+          Error
+            ( Tool_result.Policy_rejection
+            , "image_too_large"
+            , Tool_blob_store.fetch_error_to_string error )
+        | Error (Tool_blob_store.Invalid_sha256 _ as error) ->
+          Error
+            (load_error (Keeper_blob_lookup_failure.Malformed_sha256, "invalid_artifact")
+               (Tool_blob_store.fetch_error_to_string error))
+        | Error
+            ((Tool_blob_store.Owned_read_failed _ | Tool_blob_store.Invalid_max_bytes _
+             | Tool_blob_store.Integrity_mismatch _) as error) ->
+          Error
+            (load_error (Keeper_blob_lookup_failure.Unreadable, "artifact_load_failed")
+               (Tool_blob_store.fetch_error_to_string error))))
+
 let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_meta)
     ~args () =
   let start_time = Tool_timing.start () in
@@ -36,17 +94,7 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
                    Tool_result.Workflow_rejection, "path_read_refused", detail
                  | Keeper_sandbox_read_backend.Read_failed detail ->
                    Tool_result.Runtime_failure, "sandbox_image_read_failed", detail)
-        | Artifact handle ->
-            Keeper_vision_tool.load_artifact
-              ~dir:(Keeper_vision_tool.vision_store_dir ~base_path:config.Workspace.base_path ~keeper_name:meta.name ()) handle
-            |> Result.map_error (fun error ->
-                 let kind, code = match error with
-                   | Store.Malformed_handle _ -> Keeper_blob_lookup_failure.Malformed_sha256, "invalid_artifact"
-                   | Store.Missing_artifact _ -> Keeper_blob_lookup_failure.Absent, "artifact_not_found"
-                   | Store.Hash_mismatch _ | Store.Read_failed _ ->
-                       Keeper_blob_lookup_failure.Unreadable, "artifact_load_failed"
-                 in
-                 Keeper_blob_lookup_failure.failure_class kind, code, Store.load_error_to_string error)
+        | Artifact handle -> load_artifact ~config ~meta handle
       in
       let prepared =
         let* bytes = bytes in

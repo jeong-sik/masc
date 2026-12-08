@@ -103,6 +103,15 @@ val load_artifact :
 (** Load hash-verified bytes, including a rotated-frame lookup, with filesystem
     I/O offloaded from the Eio domain. Callers choose their Keeper's store. *)
 
+val load_history_media :
+  base_path:string -> max_bytes:int -> string ->
+  (string option, Tool_blob_store.fetch_error) result
+(** Read the raw bytes the Agent Core media store of [base_path]
+    ({!Tool_blob_media_store.of_base_path}) holds under this SHA-256, with the
+    digest checked and at most [max_bytes] read ({!Tool_blob_store.fetch_bounded}).
+    [Ok None] when the store holds no such blob. The filesystem I/O is
+    offloaded from the Eio domain like {!load_artifact}. *)
+
 val frames_dir : ?base_path:string -> keeper_name:string -> unit -> string
 (** Per-keeper subdirectory for ephemeral screen captures (MSX, DOS, browser)
     subject to bounded retention/rotation. *)

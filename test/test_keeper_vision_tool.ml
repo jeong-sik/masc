@@ -3011,6 +3011,56 @@ let test_native_image_read_artifact_and_authority () =
     write_file blob_path "tampered pixels";
     expect_error meta args "artifact_load_failed")
 
+(* An image handle of an ended turn names the SHA-256 of an image the Keeper
+   history holds in the Agent Core media store, which no attachment holds.
+   A successful read also keeps the bytes as an attachment, so every failure
+   is read first, while the media store alone holds them. *)
+let test_native_image_read_history_media () =
+  with_temp_base (fun base_path ->
+    let config = Masc.Workspace.default_config base_path in
+    let meta = make_meta "history-image-owner" in
+    let encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
+    let bytes = Base64.decode_exn encoded in
+    let put raw =
+      match (Tool_blob_media_store.of_base_path ~base_path).put ~media_type:"image/png" ~raw with
+      | Ok stored -> stored.Agent_core.History.sha256
+      | Error error -> failwith (Agent_core.Error.to_string (Agent_core.Error.Media error))
+    in
+    let sha256 = put bytes in
+    let tampered = put (bytes ^ "tampered later") in
+    let attachments = Attachment_store.create ~base_path in
+    assert (Attachment_store.get_bytes_by_sha256 attachments ~sha256 = Ok None);
+    let invoke artifact =
+      Masc.Keeper_image_read.handle ~config ~meta ~args:(`Assoc ["artifact", `String artifact]) ()
+    in
+    let expect_error artifact code =
+      let rejected = invoke artifact in
+      assert (rejected.disposition <> Tool_result.Completed ());
+      assert (rejected.content_blocks = None);
+      match rejected.data with
+      | Some data -> assert (assoc_string "error" data = code)
+      | None -> failwith "history image read failure did not retain its typed data"
+    in
+    with_env "MASC_KEEPER_VISION_MAX_IMAGE_BYTES" "32" (fun () ->
+      expect_error sha256 "image_too_large");
+    expect_error (String.make 64 'a') "artifact_not_found";
+    let tampered_path =
+      List.fold_left Filename.concat
+        (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path))
+        [ String.sub tampered 0 2; tampered ]
+    in
+    Unix.chmod tampered_path 0o600;
+    write_file tampered_path "tampered pixels";
+    expect_error tampered "artifact_load_failed";
+    assert (Attachment_store.get_bytes_by_sha256 attachments ~sha256 = Ok None);
+    let result = invoke sha256 in
+    assert (result.disposition = Tool_result.Completed ());
+    (match result.content_blocks with
+     | Some [Llm_provider.Types.Text _;
+         Llm_provider.Types.Image {media_type="image/png"; source = Base64 data}] ->
+       assert (Base64.decode_exn data = bytes)
+     | _ -> failwith "a history image must reach the model as its original bytes"))
+
 let test_native_image_admission () =
   let invocation = Agent_core.Tool_contract.Invocation.create
       ~tool_use_id:"native-image-test" ~turn:1
@@ -3176,6 +3226,7 @@ let run_all () =
   test_acp_failure_advances_timeout_standing_and_exception_handling ();
   test_native_image_admission_continues_turn ();
   test_native_image_read_artifact_and_authority ();
+  test_native_image_read_history_media ();
   test_native_image_admission ();
   test_structured_response_states_never_accept_valid_vision_json ();
   test_missing_vision_guidance_never_calls_provider ();

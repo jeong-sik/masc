@@ -1160,12 +1160,13 @@ start with `keeper_image_read`; a handle alone does not mean the pixels have
 been read.
 
 `keeper_image_read` supplies original image pixels to the current model, without
-invoking a second model. Provide exactly one `artifact` handle returned by a
-Keeper image/screenshot tool, or a `path` in the Keeper's own sandbox. These
-image handles are 64-character lowercase SHA-256 content hashes. Reuse the exact
-returned `artifact` value; an attachment ID, tool-blob reference or unrelated
-digest alone does not establish that the image is present in this Keeper's image
-store. The tool uses
+invoking a second model. Provide exactly one `artifact` handle or a `path` in
+the Keeper's own sandbox. An `artifact` handle is the 64-character lowercase
+SHA-256 of the image bytes (or `att_<sha256>`): the value a Keeper
+image/screenshot tool returned, or the SHA-256 that an image handle in the
+conversation names. The tool looks for the bytes in this Keeper's image store
+first, then in the history media store, where the conversation keeps its
+images. A digest neither store holds reads nothing. The tool uses
 the same path boundary as `Read`, verifies stored hashes and applies the existing
 image size and media-type limits. A successful read retains a rotating browser
 frame so its handle remains readable.

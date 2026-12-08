@@ -233,6 +233,13 @@ let load_artifact ~dir handle =
          (* Read-only fallback for legacy pre-cutover [<keeper>.vision/] files. *)
          Store.load ~dir (Store.of_string sha256)))
 
+(* The Agent Core media store of a BasePath is this blob store
+   ([Tool_blob_media_store.of_base_path]); every image a Keeper history holds
+   as [Stored] lives there under the SHA-256 of its raw bytes. *)
+let load_history_media ~base_path ~max_bytes sha256 =
+  run_artifact_job ~label:"vision-history-media-load" (fun () ->
+    Tool_blob_store.fetch_bounded (Tool_blob_store.create ~base_path) ~sha256 ~max_bytes)
+
 let record_vision_analyze_result ~result ~reason =
   Otel_metric_store.inc_counter
     Keeper_metrics.(to_string VisionAnalyze)

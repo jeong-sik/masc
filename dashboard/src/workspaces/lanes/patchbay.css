@@ -453,8 +453,31 @@
 }
 
 .pb-popover.pb-popover--presets {
-  min-width: 324px;
-  gap: 4px;
+  min-width: 396px;
+  max-width: min(92vw, 460px);
+  max-height: min(72vh, 540px);
+  overflow-y: auto;
+  gap: 8px;
+  padding: 8px;
+}
+
+.pb-preset-cat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pb-preset-cat-head {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--pb-muted);
+  padding: 2px 6px 1px;
+  letter-spacing: 0.01em;
+}
+
+.pb-pop-badge--count {
+  color: var(--pb-ink-soft);
+  background: var(--pb-surface-subtle);
 }
 
 .pb-pop-item.pb-pop-item--preset {

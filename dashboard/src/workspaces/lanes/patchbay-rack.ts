@@ -101,6 +101,7 @@ import {
 import {
   buildPresetPreviewGroups,
   findPatchbayPreset,
+  PATCHBAY_PRESET_CATEGORIES,
   PATCHBAY_PRESETS,
   type PatchbayPreset,
 } from './patchbay-presets'
@@ -567,11 +568,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const [creatingHook, setCreatingHook] = useState(false)
   const [hookDraft, setHookDraft] = useState<HookDraft>({
-    scope: 'workspace',
+    scope: 'all',
     pointKind: 'before_tool',
-    pointTool: '',
+    pointTool: '*',
     addon: '',
-    gate: null,
+    gate: 'approval_clear',
   })
   const [selectedInsertId, setSelectedInsertId] = useState<string | null>(null)
 
@@ -973,18 +974,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const seen = new Set<string>()
     for (const addon of allAddons) {
       const base = `${addon.runId}/${addon.installationId}`
-      if (addon.actions.length === 0) {
-        if (!seen.has(base)) {
-          seen.add(base)
-          opts.push({ value: base, label: addon.installationId })
-        }
-      } else {
-        for (const act of addon.actions) {
-          const val = `${base}:${act}`
-          if (!seen.has(val)) {
-            seen.add(val)
-            opts.push({ value: val, label: `${addon.installationId} · ${act}` })
-          }
+      for (const act of addon.actions) {
+        const val = `${base}:${act}`
+        if (!seen.has(val)) {
+          seen.add(val)
+          opts.push({ value: val, label: `${addon.installationId} · ${act}` })
         }
       }
     }
@@ -1589,11 +1583,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
     clearBar2Modes()
     setHookDraft({
-      scope: groups[0] ? `group:${groups[0].id}` : 'workspace',
+      scope: groups[0] ? `group:${groups[0].id}` : 'all',
       pointKind: 'before_tool',
-      pointTool: allTools[0]?.toolName ?? '*',
-      addon: addonHandlerOptions[0]?.value ?? '',
-      gate: null,
+      pointTool: '*',
+      addon: '',
+      gate: 'approval_clear',
     })
     setCreatingHook(true)
   }
@@ -1601,6 +1595,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const handleAddHook = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!props.isAdmin || draft === null) return
+    const addonVal = hookDraft.addon.trim() ? hookDraft.addon.trim() : null
+    const gateVal = hookDraft.gate && hookDraft.gate.trim() ? hookDraft.gate.trim() : null
+    if (addonVal === null && gateVal === null) {
+      setOpError('중간 훅은 플러그인 도구 또는 통과 조건 중 하나 이상을 지정해야 합니다')
+      return
+    }
     const id = nextUniqueSlug('hook', draft.inserts.map((i) => i.id))
     const point = encodeHookPoint({
       kind: hookDraft.pointKind,
@@ -1609,10 +1609,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     })
     const created: PatchbayInsert = {
       id,
-      scope: hookDraft.scope || 'workspace',
+      scope: hookDraft.scope || 'all',
       point,
-      addon: hookDraft.addon.trim() ? hookDraft.addon.trim() : null,
-      gate: hookDraft.gate && hookDraft.gate.trim() ? hookDraft.gate.trim() : null,
+      addon: addonVal,
+      gate: gateVal,
     }
     mutateDraft((prev) => ({
       ...prev,
@@ -2264,8 +2264,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
             `}
           </div>
           <h3 className="pb-strip-title">도구 실행</h3>
-          <p className="pb-strip-sub">
-            ${wiredToolCount > 0 ? `연결 ${wiredToolCount} / ${allTools.length}개` : `등록 ${allTools.length}개`}
+          <p className="pb-strip-sub" title="출력 전용 탭아웃: 키퍼에게 특정 도구 사용을 강제하지 않고 실행 결과 신호만 선택 감지합니다">
+            ${wiredToolCount > 0
+              ? `이벤트 감지 ${wiredToolCount} / ${allTools.length}개 · 도구 선택은 키퍼 자율`
+              : `선택적 이벤트 감지 (${allTools.length}개) · 도구 선택은 키퍼 자율`}
           </p>
           ${(expandedStrips.has(stripKey) || isFiltering) && html`
             <input
@@ -2752,7 +2754,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const hookScopeOptions = useMemo(() => {
     const list: { readonly value: string; readonly label: string }[] = [
-      { value: 'workspace', label: '전체 워크스페이스' },
+      { value: 'all', label: '전체 워크스페이스' },
     ]
     for (const g of groups) {
       list.push({ value: `group:${g.id}`, label: `팀 · ${g.name || g.id}` })
@@ -3428,37 +3430,47 @@ export function PatchbayRack(props: PatchbayRackProps) {
             </button>
             ${openPopover === 'preset' && html`
               <div className="pb-popover pb-popover--presets" data-testid="pb-preset-deck" role="menu" aria-label="예시 워크플로우">
-                ${PATCHBAY_PRESETS.map((preset) => {
-                  const pTier = classifyPatchScaleTier(preset.patch, [], preset.archetype)
-                  const pTopic = detectPatchTopic(preset.patch, [])
+                ${PATCHBAY_PRESET_CATEGORIES.map((cat) => {
+                  const items = PATCHBAY_PRESETS.filter((preset) => preset.category === cat.id)
+                  if (items.length === 0) return null
                   return html`
-                    <button
-                      key=${preset.id}
-                      type="button"
-                      role="menuitem"
-                      className="pb-pop-item pb-pop-item--preset"
-                      data-testid=${`pb-preset-${preset.id}`}
-                      data-selected=${activePresetId === preset.id ? 'true' : 'false'}
-                      onClick=${() => handleTogglePreset(preset)}
-                    >
-                      <${LaneHeadTile}
-                        archetype=${preset.archetype}
-                        topic=${pTopic}
-                        seed=${preset.id}
-                        cover=${preset.cover}
-                        size="thumb"
-                        alt=""
-                      />
-                      <span className="pb-pop-preset-copy">
-                        <span className="pb-pop-title-row">
-                          <span className="pb-pop-title">${preset.shortLabel}</span>
-                          <span className="pb-pop-badge" data-archetype=${preset.archetype}>
-                            ${LANE_ARCHETYPE_META[preset.archetype].label} · ${LANE_TIER_LABELS[pTier]}
-                          </span>
-                        </span>
-                        <span className="pb-pop-desc">${preset.groups.map((g) => g.name).join(' · ')}</span>
-                      </span>
-                    </button>
+                    <div key=${cat.id} className="pb-preset-cat" data-testid=${`pb-preset-cat-${cat.id}`}>
+                      <div className="pb-preset-cat-head">${cat.label}</div>
+                      ${items.map((preset) => {
+                        const pTier = classifyPatchScaleTier(preset.patch, [], preset.archetype)
+                        const pTopic = detectPatchTopic(preset.patch, [])
+                        return html`
+                          <button
+                            key=${preset.id}
+                            type="button"
+                            role="menuitem"
+                            className="pb-pop-item pb-pop-item--preset"
+                            data-testid=${`pb-preset-${preset.id}`}
+                            data-selected=${activePresetId === preset.id ? 'true' : 'false'}
+                            onClick=${() => handleTogglePreset(preset)}
+                          >
+                            <${LaneHeadTile}
+                              archetype=${preset.archetype}
+                              topic=${pTopic}
+                              seed=${preset.id}
+                              cover=${preset.cover}
+                              size="thumb"
+                              alt=""
+                            />
+                            <span className="pb-pop-preset-copy">
+                              <span className="pb-pop-title-row">
+                                <span className="pb-pop-title">${preset.shortLabel}</span>
+                                <span className="pb-pop-badge pb-pop-badge--count">${preset.patch.cables.length}선</span>
+                                <span className="pb-pop-badge" data-archetype=${preset.archetype}>
+                                  ${LANE_ARCHETYPE_META[preset.archetype].label} · ${LANE_TIER_LABELS[pTier]}
+                                </span>
+                              </span>
+                              <span className="pb-pop-desc">${preset.summary}</span>
+                            </span>
+                          </button>
+                        `
+                      })}
+                    </div>
                   `
                 })}
               </div>

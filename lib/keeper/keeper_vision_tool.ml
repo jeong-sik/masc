@@ -669,7 +669,6 @@ let official_failure_can_advance : Fusion_official_client.failure -> bool = func
   | Acp_failure
       ( Runtime_acp_client.Spawn_refused _
       | Runtime_acp_client.Invalid_config _
-      | Runtime_acp_client.Preparation_failed _
       | Runtime_acp_client.Protocol_error _
       | Runtime_acp_client.Timeout _
       | Runtime_acp_client.Process_exited _
@@ -762,7 +761,6 @@ let official_failure_effect : Fusion_official_client.failure -> Tool_result.fail
   | Acp_failure
       ( Runtime_acp_client.Invalid_config _
       | Runtime_acp_client.Spawn_refused _
-      | Runtime_acp_client.Preparation_failed _
       | Runtime_acp_client.Message_over_client_limit _ ) -> Proven_pre_effect
   | Missing_reply
   | Acp_failure
@@ -1204,7 +1202,6 @@ let execution_of_vision_outcome ?handle = function
       | Missing_reply | Setup_failure _
       | Acp_failure
           ( Runtime_acp_client.Invalid_config _ | Runtime_acp_client.Spawn_refused _
-          | Runtime_acp_client.Preparation_failed _
           | Runtime_acp_client.Protocol_error _ | Runtime_acp_client.Rpc_error _
           | Runtime_acp_client.Host_turn_failed _ | Runtime_acp_client.Process_exited _
           | Runtime_acp_client.Client_closed

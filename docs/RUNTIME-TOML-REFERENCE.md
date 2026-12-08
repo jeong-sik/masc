@@ -167,12 +167,12 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   operator's muse settings folder, and `Library/Keychains/login.keychain-db`
   (macOS finds the login keychain only there) when the operator has one.
   Every host therefore refreshes the token under the operator's one lock.
+  MASC also writes `.config/muse/settings.json` there with one setting,
+  `permissions.default_profile`, from `[official_clients]
+  muse_permission_profile` in `runtime.toml`.
   MASC adds these after `args`: `--trust-workspace` (the host
   connects the session's MCP server only with it), one
-  `-c runtime_capabilities.<id>.enabled=false` per bundled reminder observer
-  and per runtime capability of an installed plugin, one
-  `-c skills.activation.user={...}` and one `-c skills.activation.plugin={...}`
-  that switch the operator's skills off (see the sessions bullet below),
+  `-c runtime_capabilities.<id>.enabled=false` per bundled reminder observer,
   and a `-c run.toolset=[...]` that follows the Keeper's native tool posture
   (next bullet), and `--contributor-mode` with the runtime's `contributor-mode`
   (below). It also sets `MUSE_NO_AUTO_UPDATE=1`. The host refuses to start when
@@ -268,20 +268,11 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   effort variants at load. Per-turn effort overrides are also refused. Put
   `-c reasoning_effort="<level>"` in `args`, for example
   `args = ["acp", "-c", "reasoning_effort=\"low\""]`.
-- Sessions live under `$XDG_DATA_HOME/muse` (default `~/.local/share/muse`), the
-  same store as the operator's own `muse` sessions. The host would put the
-  operator's personal skills (`~/.agents/skills`, `~/.claude/skills`,
-  `$CODEX_HOME/skills` and Muse's own user skill folder) and the installed
-  plugins' skills in every run's skill catalog. Before each start MASC lists
-  them with `muse skills list --source user --json` and
-  `muse plugins inspect <id> --json`, and switches each one off by path or
-  stable id in those two `-c` maps. Muse's bundled skills and its bundled
-  plugins' skills stay on. A listing that fails or prints output MASC cannot
-  read stops the start, as the plugin listing does. The operator's
-  `permissions.default_profile` still applies: `muse acp` 1.4.25 refuses it as
-  a start argument ("permission-profile selection is wire surface"). No start
-  argument was found that leaves out hooks written in the operator's
-  `settings.json`. The host reports no per-turn token counts over ACP, only the
+- Sessions live under `.local/share/muse` in the host's own `HOME` (first
+  bullet), not in the operator's store. Every run's skill catalog holds Muse's
+  bundled skills and its bundled plugins' skills; the operator's personal
+  skills and installed plugins are not in that `HOME`. The host reports no
+  per-turn token counts over ACP, only the
   context window use. It writes the counts of every model request and every
   approval review to
   `<data root>/muse/sessions/YYYY/MM/DD/<session id>/session.jsonl`, and MASC

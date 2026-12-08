@@ -211,6 +211,14 @@ ssh_preflight_read_ttl_sec = 300
 # is 1 GiB.
 ssh_preflight_disk_free_min_kib = 1048576
 
+[official_clients]
+# The permission profile a Muse Code host that MASC starts runs under. The
+# host has a HOME of its own and does not read the operator's muse settings
+# (#54680); MASC writes this value there as permissions.default_profile, and
+# no other setting. muse 1.4.25 has four built-in profiles: ":read-only",
+# ":ask-me", ":auto-review" and ":unrestricted". Read each time a host starts.
+muse_permission_profile = ":unrestricted"
+
 [maintenance]
 # Days of dated JSONL day files kept under .masc, 1 or more. The startup
 # prune, the periodic prune, the orphan hygiene sweep and the tool metrics

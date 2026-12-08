@@ -765,13 +765,6 @@ val activity_trace_to_string : activity_trace -> string
 type error =
   | Invalid_config of string
   | Spawn_refused of Process_eio.spawn_refusal
-  | Preparation_failed of
-      { argv : string list  (** The command masc ran before the spawn. *)
-      ; detail : string
-      }
-      (** A command masc runs to prepare the host ran and failed, or printed
-          output masc cannot read. The host was not started and nothing
-          reached the vendor. *)
   | Protocol_error of
       { stage : string
       ; detail : string
@@ -911,17 +904,10 @@ val start
     tools of that server; the host runs some native tools without a
     permission request, so refusing requests could not keep them off.
 
-    Before the spawn, a Muse host's installed plugins and the operator's
-    personal skills are listed ({!Runtime_muse_operator_extensions.read}).
-    Each runtime capability of those plugins is switched off with a [-c]
-    setting, and their skills and the personal skills with one [-c] map per
-    kind. A listing command that could not start returns [Spawn_refused]; one
-    that failed or printed unreadable output returns [Preparation_failed]
-    with the command.
     A Kimi host at [Native_none] first gets
     {!Runtime_kimi_agent_profile.masc_only} written into [config.cwd], which
-    must be an empty folder; a failed write returns [Invalid_config]. No
-    host is spawned after any of these errors.
+    must be an empty folder; a failed write returns [Invalid_config] and no
+    host is spawned.
 
     A Grok Build host gets its own [HOME] holding the files of
     {!Runtime_grok_home.prepare}, whose agent profile lists the tools the host
@@ -1099,7 +1085,6 @@ module For_testing : sig
     -> ?mcp_server:mcp_http_server
     -> config
     -> temp_gemini_dir:string option
-    -> muse_extensions:Runtime_muse_operator_extensions.t
     -> string list
   val utf8_safe_suffix : max_bytes:int -> string -> string
   val redact_stderr_text : ?extra_secrets:string list -> string -> string

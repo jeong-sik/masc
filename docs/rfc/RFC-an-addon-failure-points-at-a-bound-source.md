@@ -183,7 +183,7 @@ val observation_failure :
   - instance 의 visibility 는 바뀌지 않는다(`entry.visibility` 는 mutable 이 아니다).
   - visibility 때문에 거절된 입력은 관측이 없다. `Inflow_unavailable` 이고 생산자 상태를 담지 않는다.
 - 로그 줄은 id 만 담고 실패 글은 담지 않는다. HTTP 로 서버 로그를 읽는 길은 `CanAdmin` 이다.
-- `Query.patchbay` 로 비출 때는 그 query 의 `CanReadState` 만으로 `atFailure` 를 싣지 않는다. 호출자가 소비자 instance 를 `can_read` 하는 선에만 싣고, 아니면 `null` 이다. 대시보드 단계는 `Query.patchbay` 와 그 호출자별 거름이 main 에 들어온 뒤에 연다.
+- `Query.patchbay` 로 비출 때는 그 query 의 `CanReadState` 만으로 `atFailure` 나 실패 글(`detail`, `claim`)을 싣지 않는다. 실패 글에는 패키지가 받은 입력의 내용이 들 수 있다. 호출자가 소비자 instance 를 `can_read` 할 때만 싣고, 아니면 `null` 이다. 대시보드 단계는 `Query.patchbay` 와 그 호출자별 거름이 main 에 들어온 뒤에 연다.
 
 ## 5. 되면 안 되는 것
 

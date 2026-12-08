@@ -3,6 +3,9 @@
 The test-only counterpart is compiled from bin/deployment_preflight_helper.ml.
 Its sole mutation omits Keeper_event_queue from validate_stores enumeration.
 No command response is stubbed, and no production bypass is introduced.
+
+The production binary also reports the blob sweep scope: an entry the scope
+does not classify is named without refusing, and a scope it cannot read fails.
 """
 
 import argparse
@@ -64,6 +67,27 @@ def require_queue_refusal(result, case_name):
     assert result.returncode > 0, f"{case_name}: expected queue refusal, got {result.returncode}"
     assert "keeper event queue rows=1 refused=1" in result.stdout, (
         f"{case_name}: failure did not come from the queue decoder")
+
+
+def require_tool_blob_scope_report(normal, root):
+    # An earlier build left this lock; no scope entry names it any more.
+    leftover = root / "leftover_scope_entry"
+    (leftover / ".masc").mkdir(parents=True)
+    (leftover / ".masc" / "goal-notification-delivery.lock").write_bytes(b"")
+    result = invoke(normal, "validate-stores", "--base-path", str(leftover))
+    assert result.returncode == 0, "an unclassified scope entry refused the deploy"
+    assert "tool blob scope unclassified=1\n" in result.stdout
+    assert "unclassified: " in result.stdout
+    assert "goal-notification-delivery.lock" in result.stdout
+    # A nested scope place the walk cannot open fails the scan.
+    unreadable = root / "unreadable_scope_place"
+    (unreadable / ".masc").mkdir(parents=True)
+    (unreadable / ".masc" / "lane-addons").symlink_to("missing-place")
+    result = invoke(normal, "validate-stores", "--base-path", str(unreadable))
+    assert result.returncode > 0, "an unreadable scope place passed validate-stores"
+    assert "tool blob scope scan_failed=" in result.stdout
+    assert "store scan failed: tool blob scope" in " ".join(result.stderr.split())
+    print("tool blob scope report: PASS", flush=True)
 
 
 def run(normal, mutant, evidence_path, source_path, mutant_source_path):
@@ -135,6 +159,7 @@ def run(normal, mutant, evidence_path, source_path, mutant_source_path):
                         print(f"MUTATION DETECTED: {failure}", flush=True)
                     else:
                         raise AssertionError(f"{case_name}: omission survived the refusal assertion")
+        require_tool_blob_scope_report(normal, root)
     print("queue preflight mutation control: PASS", flush=True)
 
 

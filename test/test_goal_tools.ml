@@ -40,12 +40,9 @@ let with_workspace ?now f =
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let dir = temp_dir () in
-  let previous_delivery = Goal_delivery.For_testing.replace_backend
-    (Some Server_bootstrap_loops.For_testing.goal_notification_backend) in
   Fun.protect
     ~finally:(fun () ->
       Option.iter (fun _ -> Time_compat.clear_clock ()) now;
-      ignore (Goal_delivery.For_testing.replace_backend previous_delivery);
       rm_rf dir)
     (fun () ->
        Option.iter (fun now ->
@@ -1256,40 +1253,23 @@ let test_callers_share_a_goal_without_private_delivery () =
         get_string_field payload "phase", get_string_field payload "actor") in
   check (list (pair string string)) "phase events retain each acting identity"
     [ "verifying", "reviewer"; "executing", "verifier_exact" ] phases;
-  let announcements = Workspace.get_all_messages_raw config ~since_seq:0
-    |> List.filter (fun (message : Masc_domain.message) ->
-        has_substring ~needle:"[goal_verdict]" message.content
-        && has_substring ~needle:goal_id message.content) in
-  (match announcements with
-   | [ message ] ->
-     check string "the verifier announces to the workspace" "verifier_exact" message.from_agent;
-     check bool "the shared announcement carries the evidence" true
-       (has_substring ~needle:evidence message.content);
-     check bool "refutation announces its committed phase" true
-       (has_substring ~needle:("phase: " ^ get_string_field (member "goal" refuted) "phase")
-          message.content);
-     check bool "refutation does not ask for completion confirmation" false
-       (has_substring ~needle:"human confirmation required" message.content)
-   | _ -> fail "the workspace must receive one proof verdict announcement");
+  (* A proof verdict reaches no workspace message and no Keeper transcript:
+     who hears about a proof is decided by the patch. *)
+  check int "the verdict posts no workspace message about the Goal" 0
+    (Workspace.get_all_messages_raw config ~since_seq:0
+     |> List.filter (fun (message : Masc_domain.message) ->
+          has_substring ~needle:goal_id message.content)
+     |> List.length);
   let primary, mirror = goal_files config in
   List.iter (fun (label, bytes) ->
     match Yojson.Safe.from_string bytes |> member "goals" |> to_list with
     | [ row ] -> ignore (shared_row label row)
     | _ -> fail (label ^ " must retain the one shared Goal"))
     [ "primary", primary; "mirror", mirror ];
-  (* The goal proof outbox delivers the announcement to every persisted
-     Keeper; [Workspace.init ~agent_name] persists the caller as one. The
-     shared workspace announcement above remains the public reading, and the
-     caller's own transcript additionally receives the same verdict. *)
-  (* The goal proof outbox delivers to every persisted Keeper, and
-     [Workspace.init ~agent_name] persists the caller as one: the creator's
-     own transcript receives the same verdict that the shared workspace
-     announcement above carries. A collaborator name that was never
-     initialized stays a plain caller and receives no private transcript. *)
   let has_transcript (ctx : Tool_workspace.context) =
     Sys.file_exists (Keeper_chat_store.chat_path
       ~base_dir:config.base_path ~keeper_name:ctx.agent_name) in
-  check bool "the persisted creator receives the verdict transcript" true
+  check bool "the persisted creator receives no verdict transcript" false
     (has_transcript creator);
   check bool "an uninitialized collaborator name stays transcript-free" false
     (has_transcript collaborator)

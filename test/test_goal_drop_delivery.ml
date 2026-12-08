@@ -253,7 +253,7 @@ let test_completion_request_keeps_its_audit_event () = with_workspace @@ fun con
   check int "verification is woken although the ledger refused the event" 1 !wakes;
   restore_audit config;
   (* The maintenance pass drains the outbox with this same call. *)
-  (match Goal_delivery.flush config with Ok () -> () | Error detail -> fail detail);
+  (match Goal_store.flush_pending_events config with Ok () -> () | Error detail -> fail detail);
   check_phase_delivered_once config goal ~phase:"verifying" event_id
 
 let test_reopen_keeps_its_audit_event () = with_workspace @@ fun config abandoned _ ->
@@ -359,7 +359,7 @@ let () =
   if Array.length Sys.argv = 3 && Sys.argv.(1) = "--flush-goal-delivery" then (
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
-    match Goal_delivery.flush (config_at Sys.argv.(2)) with
+    match Goal_store.flush_pending_events (config_at Sys.argv.(2)) with
     | Ok () -> () | Error detail -> prerr_endline detail; exit 1)
   else
     run "Goal cancellation delivery"

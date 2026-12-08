@@ -641,9 +641,13 @@ let issue ?goal_space ?upload_paths ?(required_actions=[]) t ~preference verb =
       ~effect_disposition:Tool_result.Effect_outcome_unknown detail)
 
 (* The browser's Profiles and task spaces are the same whichever ego
-   connection reads them, so the first one of the snapshot is asked, once.
+   connection reads them, so one is asked, once. A connection answers its
+   commands one at a time, so the one asked is the first the snapshot shows
+   with none in flight; when every connection is working, the first. The
+   choice is made before the command is sent and is not a retry: a
+   connection that refuses or times out is not followed by another.
    The rows are the worker's; this adds to each Space the connection that
-   serves it here, which only the host's snapshot knows. *)
+   serves it for this caller, which only the host's snapshot knows. *)
 let no_ego_connection =
   "no ego browser connection is observed, so the browser's Profiles and task spaces cannot be listed; \
    BrowserTabs mode=connections says what is connected and what could not be read"
@@ -660,7 +664,15 @@ let list_spaces t =
         ~effect_disposition:Tool_result.Proven_pre_effect detail in
   let ego=List.filter (fun (client:Browser_lane.client_info) -> match client.transport with
     | Browser_lane.Ego_task_space -> true) published.clients in
-  match ego with
+  let idle (client:Browser_lane.client_info)=
+    let id=Browser_lane.client_id_to_string client.client_id in
+    List.exists (function
+      | `Assoc fields ->
+        (match List.assoc_opt "clientId" fields,List.assoc_opt "interactions" fields with
+         | Some (`String row_id),Some (`List []) -> String.equal row_id id
+         | (None|Some _),(None|Some _) -> false)
+      | _ -> false) published.client_rows in
+  match List.filter idle ego @ ego with
   | [] -> fail ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect no_ego_connection
   | (asked:Browser_lane.client_info)::_ ->
     let* receipt=issue t ~preference:(Browser_selection.Exact (Browser_lane.Live_route (Some asked.client_id)))

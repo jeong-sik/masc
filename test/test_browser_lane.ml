@@ -577,8 +577,8 @@ let test_native_control_wait_contract () =
   check bool "the listing refuses a name, a Profile or a tab" true
     (List.for_all (fun extra -> Result.is_error (Lane.Action.parse (`Assoc (("action",`String "list_spaces")::extra))))
       [["name",`String "mine"];["profile",`String "Default"];["tabId",`Int 1]]);
-  check bool "the listing uses the SDK reply clock" true
-    (Lane.ego_reply_policy (Lane.Page_act listing)=Lane.Executor_owned);
+  check bool "the listing is answered within a reply window, as it may wait behind a command that has no end" true
+    (Lane.ego_reply_policy (Lane.Page_act listing)=Lane.Reply_window);
   check string "the listing's activity names it" "list_spaces" (Lane.activity_name (Lane.Page_act listing));
   check bool "the listing is not the control a live lane answers without a client" false
     (Lane.Action.is_take_over listing);

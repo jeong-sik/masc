@@ -146,11 +146,22 @@ val command : t -> arguments:Yojson.Safe.t -> (Mcp_protocol.Mcp_types.tool_resul
 val list_spaces : t -> (Yojson.Safe.t, Tool_result.result) result
 (** Every browser Profile ([id], [name], [isDefault]) and every task Space
     ([id], [name], [profileId], [ownership]) the ego browser lists, read once
-    through the first ego connection of the snapshot: each ego connection of
-    one browser lists the same. A Space this server serves carries its
-    [clientId]; any other carries null, and so does one the operator owns.
-    [readThrough] names the connection that was asked. Nothing is opened,
-    claimed or selected, and the read is answered while the operator holds
-    that connection's Space. The listing is not stored: it is ego's, read
-    again on each call. With no ego connection observed the call is refused
-    before any command. *)
+    through one ego connection of the snapshot: each ego connection of one
+    browser lists the same. The connection asked is the first that shows no
+    command in flight, or the first of all when each is working; the read
+    waits its turn there and is answered as timed out when the reply window
+    of a control passes first. [readThrough] names that connection.
+
+    A Space carries the [clientId] of the connection this caller's snapshot
+    shows serving it, and null otherwise. Null does not prove that nothing
+    serves the Space: an installation the caller cannot read, a Space two
+    connections claim, and a worker that did not answer its snapshot all
+    leave it null.
+
+    Nothing is opened, claimed or selected. The worker answers while the
+    operator holds its Space and after the Space was finished. The read is
+    a command of that connection all the same: it is refused while an ego
+    installation cannot be observed, as every ego command is, and it shows
+    in that connection's activity under the caller's name. The listing is
+    not stored: it is ego's, read again on each call. With no ego
+    connection observed the call is refused before any command. *)

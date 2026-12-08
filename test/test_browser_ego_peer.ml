@@ -4470,8 +4470,8 @@ const listTaskSpaces=async()=>{seen.push('listTaskSpaces');const row={id:%d,name
    Profile and every Space of the browser, the operator's included. It runs
    the production script against ego's two list calls and nothing else. *)
 let test_native_list_spaces () =
-  let profiles=ref {js|[{id:'Default',name:'Work',isDefault:true},{id:'Profile 2',name:'Personal',isDefault:false}]|js} in
-  let spaces=ref {js|[{id:3,name:'operator own',profileId:'Profile 2',ownership:'user',createdBy:'user'},{id:51,name:'SDK Space',profileId:'Default',ownership:'agent'}]|js} in
+  let profiles=ref {js|[{id:'Default',name:'Work',isDefault:true},{id:'Profile 9',name:'Personal',isDefault:false}]|js} in
+  let spaces=ref {js|[{id:41,name:'operator own',profileId:'Profile 9',ownership:'user',createdBy:'user'},{id:51,name:'SDK Space',profileId:'Default',ownership:'agent'}]|js} in
   let unavailable=ref false and output=ref "" in
   let run ~window_s script =
     let sent=sent_of ~window_s script in
@@ -4493,35 +4493,41 @@ const profiles=async()=>{seen.push('profiles');return %s;};
 |js} !spaces !profiles in
       output:=in_node (shim ^ script);Ok !output
     | "space.hand_off" -> answered (obj ["spaceId",`Int 51;"spaceName",str "SDK Space"])
+    | "space.finish" -> answered (obj ["spaceId",`Int 51;"closedSpace",`Bool true;
+        "keptManagedLabels",`List [];"closedManagedLabels",`List [];"preservedUnmanagedCount",`Int 0])
     | other -> failf "unexpected listing fixture step %s" other in
   let peer=match Peer.open_space ~run ~run_native:(run ~window_s:0.) ~now
     ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture"
     ~capture_directory:(capture_directory ()) ~downloads:no_downloads with
     | Ok peer -> peer | Error detail -> fail detail in
   let listing ()=dispatch peer Live.Page_act (obj ["action",str "list_spaces"]) in
+  let presence_before=Peer.space_presence peer in
   let value=match listing () with Ok value -> value | Error _ -> fail "the listing failed" in
+  check bool "the bound Space's presence is left as it was" true (Peer.space_presence peer=presence_before);
   check string "both Profiles are listed with id, name and default"
-    {|[{"id":"Default","name":"Work","isDefault":true},{"id":"Profile 2","name":"Personal","isDefault":false}]|}
+    {|[{"id":"Default","name":"Work","isDefault":true},{"id":"Profile 9","name":"Personal","isDefault":false}]|}
     (Yojson.Safe.to_string (field "profiles" value));
   check string "every Space is listed with its Profile and owner, the operator's too, and nothing else of the row"
-    {|[{"id":3,"name":"operator own","profileId":"Profile 2","ownership":"user"},{"id":51,"name":"SDK Space","profileId":"Default","ownership":"agent"}]|}
+    {|[{"id":41,"name":"operator own","profileId":"Profile 9","ownership":"user"},{"id":51,"name":"SDK Space","profileId":"Default","ownership":"agent"}]|}
     (Yojson.Safe.to_string (field "spaces" value));
   check bool "only ego's two list calls ran" true
     (contains !output "seen [\"listTaskSpaces\",\"profiles\"]");
   check bool "the bound Space's own observation is left as it was" true (Option.is_some (Peer.space_observation peer));
   (* An owner word this build does not know is shown, not judged. *)
-  spaces:={js|[{id:9,name:'later',profileId:'Default',ownership:'future-native-owner'}]|js};
+  spaces:={js|[{id:61,name:'later',profileId:'Default',ownership:'future-native-owner'}]|js};
   let value=match listing () with Ok value -> value | Error _ -> fail "an unfamiliar owner word refused the listing" in
   check string "an unfamiliar owner word is data"
-    {|[{"id":9,"name":"later","profileId":"Default","ownership":"future-native-owner"}]|}
+    {|[{"id":61,"name":"later","profileId":"Default","ownership":"future-native-owner"}]|}
     (Yojson.Safe.to_string (field "spaces" value));
   (* A row that cannot be read whole refuses the listing: it is not dropped. *)
   List.iter (fun (name,rows) ->
     spaces:=rows;
     ignore (before_effect name (listing ())))
-    [ "a Space without its Profile is refused", {js|[{id:9,name:'later',ownership:'agent'}]|js};
-      "a Space without an owner is refused", {js|[{id:9,name:'later',profileId:'Default'}]|js};
-      "a Space whose number is not a number is refused", {js|[{id:'9',name:'later',profileId:'Default',ownership:'agent'}]|js};
+    [ "a Space without its Profile is refused", {js|[{id:61,name:'later',ownership:'agent'}]|js};
+      "a Space without an owner is refused", {js|[{id:61,name:'later',profileId:'Default'}]|js};
+      "a Space without a name is refused", {js|[{id:61,profileId:'Default',ownership:'agent'}]|js};
+      "a Space whose number is not a number is refused", {js|[{id:'61',name:'later',profileId:'Default',ownership:'agent'}]|js};
+      "a Space with a negative number is refused", {js|[{id:-1,name:'later',profileId:'Default',ownership:'agent'}]|js};
       "a row that is not an object is refused", {js|[null]|js};
       "a list that is not an array is refused", {js|({})|js} ];
   spaces:={js|[]|js};
@@ -4536,7 +4542,18 @@ const profiles=async()=>{seen.push('profiles');return %s;};
   unavailable:=false;
   (* The operator holding this connection's Space does not stop the listing. *)
   ignore (dispatch peer Live.Page_act (obj ["action",str "hand_off"]));
-  check bool "the listing answers while the operator holds the Space" true (Result.is_ok (listing ()))
+  check bool "the listing answers while the operator holds the Space" true (Result.is_ok (listing ()));
+  (* A finished Space refuses its former Page work, and the listing is none of it. *)
+  let finished=match Peer.open_space ~run ~run_native:(run ~window_s:0.) ~now
+    ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture"
+    ~capture_directory:(capture_directory ()) ~downloads:no_downloads with
+    | Ok peer -> peer | Error detail -> fail detail in
+  (match dispatch finished Live.Page_act (obj ["action",str "finish_space"]) with
+   | Ok _ -> () | Error _ -> fail "the Space did not finish");
+  ignore (before_effect "a finished Space refuses a new tab" (dispatch finished Live.Page_act
+    (obj ["action",str "open_tab";"url",str "https://fixture.invalid/"])));
+  check bool "the listing answers after the Space was finished" true
+    (Result.is_ok (dispatch finished Live.Page_act (obj ["action",str "list_spaces"])))
 
 (* ego lite 0.6.2.5 throws from taskSpace itself for a number it does not
    list (probed 2026-11-04), with no error code. The production script runs

@@ -4,7 +4,7 @@ module B = Browser_lane
 module W = Browser_addon_wire
 type t = {stop:unit -> unit}
 type worker = { serves : B.Backend.t; clients : B.client_info list; exports : bool }
-type snapshot_state = Snapshot_clients of B.client_info list | Snapshot_unavailable
+type snapshot_state = Snapshot_clients of B.client_info list | Snapshot_working of B.client_info list | Snapshot_unavailable
   | Snapshot_ego_refused of { space : string; ids : int list }
 type attached = {
   serves : B.Backend.t;
@@ -244,13 +244,15 @@ let start ~sw ~env ~config ~root ~name ~backend ~exports ~clients ~opened ~downl
   Unix.mkdir requests 0o700;Unix.mkdir answers 0o700;
   let tool=Browser_addon_tool.definition in
   let current_clients=ref clients and commands=ref [] in
-  let row client=match W.client_to_json client with
-    | `Assoc fields -> `Assoc (("interactions",`List [])::("lastActivities",`List [])::("spaceObservation",`Null)::("spacePresence",(match client.Browser_lane.space with
+  let in_flight=B.interaction_activity_json {B.request_id="fixture-in-flight";actor=Some "keeper/fixture";
+    action="wait_for_control";tab_id=None;phase=B.Interaction_running} in
+  let row ?(working=false) client=match W.client_to_json client with
+    | `Assoc fields -> `Assoc (("interactions",`List (if working then [in_flight] else []))::("lastActivities",`List [])::("spaceObservation",`Null)::("spacePresence",(match client.Browser_lane.space with
         | None -> `Null | Some space -> Browser_ego_space_observation.presence_to_json
           {space_id=space.id;observed_at=1.;state=Present}))::fields)
     | value -> value in
-  let write_clients clients=write (Filename.concat root "clients.json")
-    (Yojson.Safe.to_string (`List (List.map row clients))) in
+  let write_clients ?working clients=write (Filename.concat root "clients.json")
+    (Yojson.Safe.to_string (`List (List.map (fun client -> row ?working client) clients))) in
   write_clients clients;
   write (Filename.concat root "spaces.json") (Yojson.Safe.to_string (`Assoc (List.map (fun (space:opened_space) ->
     space.name,`Assoc ["profile",`String space.profile;"client",row space.client]) opened)));
@@ -265,6 +267,10 @@ let start ~sw ~env ~config ~root ~name ~backend ~exports ~clients ~opened ~downl
     | Snapshot_unavailable -> write unavailable "unavailable"
     | Snapshot_clients clients ->
         write_clients clients;current_clients:=clients;
+        if Sys.file_exists unavailable then Sys.remove unavailable;
+        if Sys.file_exists ego_refused then Sys.remove ego_refused
+    | Snapshot_working clients ->
+        write_clients ~working:true clients;current_clients:=clients;
         if Sys.file_exists unavailable then Sys.remove unavailable;
         if Sys.file_exists ego_refused then Sys.remove ego_refused
     | Snapshot_ego_refused {space;ids} ->

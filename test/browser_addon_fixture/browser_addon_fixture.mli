@@ -31,10 +31,14 @@ val with_worker :
     when [exports]. *)
 type worker = { serves : Browser_lane.Backend.t; clients : Browser_lane.client_info list; exports : bool }
 
-type snapshot_state = Snapshot_clients of Browser_lane.client_info list | Snapshot_unavailable
+type snapshot_state = Snapshot_clients of Browser_lane.client_info list
+  | Snapshot_working of Browser_lane.client_info list
+  | Snapshot_unavailable
   | Snapshot_ego_refused of { space : string; ids : int list }
-(** [Snapshot_unavailable] returns an incorrect reply type without stopping
-    the serving worker, so its controller identity is unknown to the host. *)
+(** [Snapshot_working] lists its clients as [Snapshot_clients] does, each
+    with one command in flight. [Snapshot_unavailable] returns an incorrect
+    reply type without stopping the serving worker, so its controller
+    identity is unknown to the host. *)
 
 (** A worker as attached: its exact instance, answered polls, and every typed
     command received before client admission. Snapshot controls do not issue

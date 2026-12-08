@@ -104,8 +104,9 @@ Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다
 Space를 연결 여부와 상관없이 모두 보여 준다. 읽기만 하고 아무것도 열지 않는다.
 
 - Profile은 `id`, `name`, `isDefault`다. `open_space`의 `profile`에는 `id`를 준다.
-- Space는 `id`, `name`, `profileId`, `ownership`, `clientId`다. `clientId`가 null이면 여기에 연결되지 않은 Space다.
-- `ownership`이 `user`인 Space는 운영자 것이다. 연결되지 않고, 그 이름으로 열리지도 않는다.
+- Space는 `id`, `name`, `profileId`, `ownership`, `clientId`다. `clientId`는 내가 쓸 수 있는 연결 가운데
+  그 Space를 맡은 것으로 보인 연결이고, 없으면 null이다.
+- `ownership`이 `user`이고 `clientId`가 null인 Space는 운영자 것이다. 그 이름으로 열리지 않는다.
   그 Profile의 로그인으로 일하려면 그 Space의 `profileId`를 `profile`에 주고 내 이름으로 Space를 새로 연다.
 - "그 Space가 없다"고 말하기 전에 이 목록을 읽는다.
 

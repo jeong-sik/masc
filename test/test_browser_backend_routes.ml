@@ -176,10 +176,10 @@ let the_listing_is_read_once_and_names_the_serving_connections () =
   let space id name profile ownership=
     `Assoc ["id",`Int id;"name",`String name;"profileId",`String profile;"ownership",`String ownership] in
   let profiles=`List [`Assoc ["id",`String "Default";"name",`String "Work";"isDefault",`Bool true];
-    `Assoc ["id",`String "Profile 2";"name",`String "Personal";"isDefault",`Bool false]] in
+    `Assoc ["id",`String "Profile 9";"name",`String "Personal";"isDefault",`Bool false]] in
   let listing=B.Answered (`Assoc ["ok",`Bool true;"data",`Assoc ["action",`String "list_spaces";
     "profiles",profiles;
-    "spaces",`List [space 7 "operator own" "Profile 2" "user";space 51 "First" "Default" "agent";
+    "spaces",`List [space 31 "operator own" "Profile 9" "user";space 51 "First" "Default" "agent";
       space 52 "Second" "Default" "agent"]]]) in
   let respond ~serves:_ ~route:_ = function
     | B.Page_act (B.Action.Control B.Action.List_spaces) -> listing
@@ -187,15 +187,17 @@ let the_listing_is_read_once_and_names_the_serving_connections () =
   run_with ~respond [one Ego [first];one Ego [second]]
     (fun ~config:_ ~host ~issue:_ ~attached ->
       let before=ledger attached in
-      let listed=match Browser_addon_host.list_spaces host with
+      let read ()=match Browser_addon_host.list_spaces host with
         | Ok listed -> listed | Error result -> fail (Tool_result.message result) in
-      let asked=List.concat_map (fun (worker:F.attached) ->
-        let earlier=List.length (List.assoc worker.instance_id before) in
-        List.filteri (fun index _ -> index >= earlier) (worker.commands ())) attached in
-      let read_through=match Yojson.Safe.Util.member "readThrough" listed with
+      let through listed=match Yojson.Safe.Util.member "readThrough" listed with
         | `Assoc fields -> (match List.assoc_opt "clientId" fields with
             | Some (`String id) -> id | Some _|None -> fail "the listing does not name the connection it was read through")
         | _ -> fail "the listing does not name the connection it was read through" in
+      let listed=read () in
+      let asked=List.concat_map (fun (worker:F.attached) ->
+        let earlier=List.length (List.assoc worker.instance_id before) in
+        List.filteri (fun index _ -> index >= earlier) (worker.commands ())) attached in
+      let read_through=through listed in
       check bool "it was read through one of the ego connections" true
         (List.mem read_through (ids [first;second]));
       check bool "one worker was asked, once, on that exact connection" true (match asked with
@@ -208,10 +210,22 @@ let the_listing_is_read_once_and_names_the_serving_connections () =
       let with_client row client=match row with
         | `Assoc fields -> `Assoc (fields @ ["clientId",client]) | value -> value in
       check string "each Space carries the connection that serves it here; the operator's own carries none"
-        (Yojson.Safe.to_string (`List [with_client (space 7 "operator own" "Profile 2" "user") `Null;
+        (Yojson.Safe.to_string (`List [with_client (space 31 "operator own" "Profile 9" "user") `Null;
           with_client (space 51 "First" "Default" "agent") (served first);
           with_client (space 52 "Second" "Default" "agent") (served second)]))
-        (Yojson.Safe.to_string (Yojson.Safe.Util.member "spaces" listed)))
+        (Yojson.Safe.to_string (Yojson.Safe.Util.member "spaces" listed));
+      (* A connection answers one command at a time, so the listing goes to
+         one that has none in flight. *)
+      let first_worker=List.nth attached 0 and second_worker=List.nth attached 1 in
+      let id (client:B.client_info)=B.client_id_to_string client.client_id in
+      first_worker.set_snapshot (F.Snapshot_working [first]);
+      check string "a connection with a command in flight is passed over" (id second) (through (read ()));
+      first_worker.set_snapshot (F.Snapshot_clients [first]);
+      second_worker.set_snapshot (F.Snapshot_working [second]);
+      check string "whichever connection that is" (id first) (through (read ()));
+      first_worker.set_snapshot (F.Snapshot_working [first]);
+      check bool "when every connection is working, one is asked all the same" true
+        (List.mem (through (read ())) (ids [first;second])))
 let the_listing_needs_an_ego_connection () =
   run_with [one Ego []]
     (fun ~config:_ ~host ~issue:_ ~attached ->

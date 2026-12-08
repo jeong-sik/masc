@@ -143,8 +143,10 @@ let reply_policy = function
   | Page_native_workflow _ -> Executor_owned
   | Page_act action ->
     (match action with
-     | Action.Control (Action.Space_status|Action.List_spaces|Action.Finish_space _|Action.Wait_for_control _|Action.Adopt_tab _|Action.Release_tab _) -> Executor_owned
-     | Action.Open_tab _ | Action.Control (Action.Hand_off|Action.Take_over) -> Reply_window
+     | Action.Control (Action.Space_status|Action.Finish_space _|Action.Wait_for_control _|Action.Adopt_tab _|Action.Release_tab _) -> Executor_owned
+     (* The listing waits its turn behind the connection's other commands,
+        and one of them, wait_for_control, has no end of its own. *)
+     | Action.Open_tab _ | Action.Control (Action.Hand_off|Action.Take_over|Action.List_spaces) -> Reply_window
      | Action.On_tab {interaction;_} ->
        (match interaction with
         | Action.Upload _ -> Executor_owned

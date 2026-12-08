@@ -985,7 +985,7 @@ let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
           let pending = upsert_event_intents ~actor ~revision goal action in
           Ok {
             next_state =
-              { state with version = revision; updated_at = now; goals;
+              { version = revision; updated_at = now; goals;
                 pending_events = state.pending_events @ pending };
             value = goal, action, pending;
           })

@@ -155,6 +155,9 @@ type exact_transition =
 
 val to_yojson : t -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result
+
+val blocked_reason_to_yojson : blocked_reason -> Yojson.Safe.t
+(** The reason as the ledger row writes it. *)
 val load : base_path:string -> keeper_name:string -> (t list, string) result
 
 val directory : base_path:string -> string

@@ -30,6 +30,7 @@ type ready_confirmation =
   }
 
 let state_to_string = Keeper_board_attention_partition_wire.state_to_string
+let blocked_reason_to_yojson = Keeper_board_attention_partition_wire.blocked_reason_to_yojson
 let to_yojson = Keeper_board_attention_partition_wire.to_yojson
 let of_yojson = Keeper_board_attention_partition_wire.of_yojson
 let confirmed_ready_to_yojson = Keeper_board_attention_partition_wire.confirmed_ready_to_yojson

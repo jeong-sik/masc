@@ -601,6 +601,15 @@ let blocked_step ~now ~worker_epoch ~base_path partition reason =
       reason
   in
   let* blocked = confirm_blocked_transition ~base_path transition in
+  (* The ledger row is the fact; this line says when it was written. An
+     operator counts blocked roots by reason from the ledger (RFC D6). *)
+  Log.Keeper.error
+    ~keeper_name:blocked.keeper_name
+    "board_attention_partition_blocked keeper=%s candidate=%s partition=%s reason=%s"
+    blocked.keeper_name
+    blocked.candidate_id
+    blocked.partition_id
+    (Yojson.Safe.to_string (Partition.blocked_reason_to_yojson reason));
   Ok (Partition_blocked { candidate_id = blocked.candidate_id; reason })
 ;;
 

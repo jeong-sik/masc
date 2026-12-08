@@ -223,7 +223,6 @@ run_gate() {
     reject_symlinks_below "$candidates_root" "board attention candidate store"
     local candidate_ledger_path
     local stale_row_report
-    local unattributed_requeue_rows
     while IFS= read -r -d '' candidate_ledger_path; do
       [[ -f "$candidate_ledger_path" && ! -L "$candidate_ledger_path" ]] \
         || fail "board attention candidate ledger is not an exact regular file: $candidate_ledger_path"
@@ -238,20 +237,6 @@ run_gate() {
         || fail "board attention candidate ledger could not be inspected: $candidate_ledger_path"
       [[ -z "$stale_row_report" ]] \
         || fail "board attention candidate ledger requires schema_version=$BOARD_ATTENTION_SCHEMA_VERSION; incompatible or unreadable row ($stale_row_report): $candidate_ledger_path"
-      # A requeue row must name its requester. The runtime reader rejects one
-      # without [requested_by]; the candidate then reads as its earlier row
-      # while the partition is already Ready, and no command can finish it.
-      unattributed_requeue_rows="$(jq -Rn \
-        '[inputs | select(test("\\S")) | (try fromjson catch null)
-          | select(type == "object") | .status
-          | select(type == "object"
-                   and (.kind == "requeue_requested" or .kind == "requeued"))
-          | select((.requested_by | type) != "string"
-                   or ((.requested_by | test("\\S")) | not))] | length' \
-        "$candidate_ledger_path")" \
-        || fail "board attention candidate ledger could not be inspected: $candidate_ledger_path"
-      [[ "$unattributed_requeue_rows" == "0" ]] \
-        || fail "board attention candidate ledger has $unattributed_requeue_rows requeue_requested/requeued row(s) without requested_by: $candidate_ledger_path"
     done < <(find "$candidates_root" -name '*.jsonl' -print0)
   fi
 

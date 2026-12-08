@@ -2,12 +2,23 @@
     for server-owned patch files under [<config_root>/patches/<id>.toml]
     ([RFC-a-patch-cable-connects-named-jacks-across-modules] §7). *)
 
+type lane_archetype =
+  | Archetype_goal
+  | Archetype_pipeline
+  | Archetype_watch
+  | Archetype_solo
+
+val parse_lane_archetype : string -> (lane_archetype, string) result
+val lane_archetype_to_string : lane_archetype -> string
+
 type patch_doc = {
   id : string;
   name : string;
   description : string;
   enabled : bool;
   operator_authority : bool;
+  archetype : lane_archetype option;
+  cover : string option;
   utilities : (string * Patchbay_signal.utility_spec) list;
   cables : Patchbay_signal.cable list;
   inserts : Patchbay_signal.insert_binding list;

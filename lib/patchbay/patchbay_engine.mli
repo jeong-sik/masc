@@ -20,6 +20,7 @@ type group_roster = {
 
 type group_inbox_item = {
   item_id : string;
+  patch_id : string;
   group_id : Keeper_group_config.id;
   envelope : Patchbay_signal.trigger_envelope;
   wake : Patchbay_signal.wake_mode;
@@ -145,10 +146,9 @@ val drain_group_on_member_idle :
   state * dispatched_effect option
 (** When [keeper_name] in [group_id] transitions to [Member_idle], pop the
     oldest [group_inbox_item] whose [exclude_actor <> Some keeper_name] and
-    return [Some (Wake_keeper _)]. When [?now_unix] is [Some ts] and the owning
-    patch for the drained cable is uniquely identified in [state], updates its
-    {!cable_last_activity} timestamp to [Some ts]; otherwise preserves existing
-    activity unchanged. *)
+    return [Some (Wake_keeper _)]. When [?now_unix] is [Some ts], updates
+    {!cable_last_activity} for [(item.patch_id, item.cable_id)] to [Some ts];
+    otherwise preserves existing activity unchanged. *)
 
 type feedback_outcome =
   | Feedback_advance of { next_digest : string }

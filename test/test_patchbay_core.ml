@@ -988,6 +988,8 @@ let test_patchbay_toml_round_trip () =
       description = "Full round-trip with \"quotes\"\nand newline";
       enabled = true;
       operator_authority = true;
+      archetype = None;
+      cover = None;
       utilities =
         [
           ("release-join", `Join [ "build"; "qa"; "docs" ]);
@@ -1115,6 +1117,8 @@ let test_patchbay_two_tier_authority () =
       description = "";
       enabled = true;
       operator_authority = false;
+      archetype = None;
+      cover = None;
       utilities = [];
       cables =
         [
@@ -1383,6 +1387,7 @@ exclude_actor = true
   in
   (match fx3 with
   | [ Patchbay_engine.Enqueued_group_inbox item ] ->
+      Alcotest.(check string) "queued patch_id" "review-dispatch" item.patch_id;
       Alcotest.(check string) "queued task-3" "task-3" item.envelope.subject_key;
       Alcotest.(check (option string))
         "exclude_actor preserved" (Some "r1") item.exclude_actor
@@ -2369,6 +2374,8 @@ wake = "now"
       description = "";
       enabled = true;
       operator_authority = false;
+      archetype = None;
+      cover = None;
       utilities = [];
       cables =
         [
@@ -2482,6 +2489,7 @@ wake = "now"
                 ];
             ] );
         ("turn_feedback_digests", `List []);
+        ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
       ]
@@ -2507,6 +2515,7 @@ wake = "now"
                   ("digest", `String "d1");
                 ];
             ] );
+        ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
       ]
@@ -2523,6 +2532,8 @@ wake = "now"
           description = "";
           enabled = true;
           operator_authority = true;
+          archetype = None;
+          cover = None;
           utilities = [];
           cables = [];
           inserts =
@@ -2566,6 +2577,8 @@ let test_cross_patch_union_save_scan_and_engine () =
       description = "";
       enabled = true;
       operator_authority = false;
+      archetype = None;
+      cover = None;
       utilities = [];
       cables =
         [
@@ -2583,6 +2596,8 @@ let test_cross_patch_union_save_scan_and_engine () =
       description = "";
       enabled = true;
       operator_authority = false;
+      archetype = None;
+      cover = None;
       utilities = [];
       cables =
         [
@@ -2600,6 +2615,8 @@ let test_cross_patch_union_save_scan_and_engine () =
       description = "";
       enabled = true;
       operator_authority = false;
+      archetype = None;
+      cover = None;
       utilities = [];
       cables =
         [
@@ -2997,8 +3014,8 @@ wake = "now"
     (Some ("task-1", d1, None))
     (Patchbay_engine.cable_last_activity restored ~patch_id:"act-beta"
        ~cable_id:"c-direct");
-  (* 6. Legacy v1 fixture omitting "cable_activity" loads cleanly with empty activity *)
-  let v1_no_activity : Yojson.Safe.t =
+  (* 6. Missing required "cable_activity" field is strictly rejected *)
+  let missing_activity_json : Yojson.Safe.t =
     `Assoc
       [
         ("version", `Int 1);
@@ -3010,13 +3027,9 @@ wake = "now"
         ("group_inboxes", `List []);
       ]
   in
-  (match Patchbay_engine.state_of_yojson v1_no_activity with
-  | Ok s ->
-      Alcotest.check activity_testable
-        "omitted cable_activity defaults to empty" None
-        (Patchbay_engine.cable_last_activity s ~patch_id:"act-alpha"
-           ~cable_id:"c-direct")
-  | Error msg -> Alcotest.failf "v1 fixture without cable_activity failed: %s" msg);
+  (match Patchbay_engine.state_of_yojson missing_activity_json with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected missing required cable_activity rejected");
   (* 7. Strictly reject duplicate (patch_id, cable_id) and unknown key inside cable_activity *)
   let mk_state_with_activity rows : Yojson.Safe.t =
     `Assoc
@@ -3072,6 +3085,273 @@ wake = "now"
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "expected unknown key in cable_activity row rejected"
 
+let test_engine_cross_patch_shared_cable_id_drain () =
+  let reviewers = must_id "reviewers" in
+  let activity_testable =
+    Alcotest.(option (triple string string (option (float 0.0))))
+  in
+  let patch_a =
+    must_parse_patch ~id:"patch-a"
+      {|
+[patch]
+name = "Patch A"
+
+[[cables]]
+id = "c"
+from = "domain:tasks.out.task_submitted"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let patch_b =
+    must_parse_patch ~id:"patch-b"
+      {|
+[patch]
+name = "Patch B"
+
+[[cables]]
+id = "c"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:dave.in.inbox"
+wake = "now"
+|}
+  in
+  let eval_gate _ = true in
+  let owner_of_subject ~subject_key:_ = None in
+  let rosters_busy : Patchbay_engine.group_roster list =
+    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
+  in
+  let env_r1 : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ev-r1";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "task-1";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "task-1" "r1" ];
+      actor = None;
+    }
+  in
+  let d1 = Patchbay_signal.envelope_revision_digest env_r1 in
+  (* Step 1: Both patch-a and patch-b receive r1 (task-1): A queues, B dispatches to dave *)
+  let st1, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a; patch_b ] ~eval_gate
+      ~rosters:rosters_busy ~owner_of_subject ~now_unix:1700001000.0
+      Patchbay_engine.empty_state env_r1
+  in
+  (* Step 2: Only patch-a receives r2 (task-1): hold(patch-a,c,task-1)=d2; inbox holds r1, r2 *)
+  let env_r2 =
+    { env_r1 with event_id = "ev-r2"; refs = [ task_ref "task-1" "r2" ] }
+  in
+  let st2, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a ] ~eval_gate
+      ~rosters:rosters_busy ~owner_of_subject ~now_unix:1700001100.0 st1 env_r2
+  in
+  Alcotest.(check int)
+    "patch-a inbox holds r1 and r2" 2
+    (List.length (Patchbay_engine.group_inbox st2 ~group_id:reviewers));
+  (* Step 3: drain pops r1 with t_drain -> updates patch-a/c, leaves patch-b/c untouched! *)
+  let st2_json = Patchbay_engine.state_to_yojson st2 in
+  let st2_restored =
+    match Patchbay_engine.state_of_yojson st2_json with
+    | Ok s -> s
+    | Error msg -> Alcotest.failf "shared-cable state round-trip failed: %s" msg
+  in
+  let t_drain = 1700001500.5 in
+  let st3, drained =
+    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+      ~keeper_name:"rev-1" ~now_unix:t_drain st2_restored
+  in
+  (match drained with
+  | Some (Patchbay_engine.Wake_keeper { envelope; cable_id = "c"; _ }) ->
+      Alcotest.(check string) "popped r1 first" "ev-r1" envelope.event_id
+  | _ -> Alcotest.fail "expected Wake_keeper for r1");
+  Alcotest.check activity_testable
+    "patch-a/c updated to t_drain with d1"
+    (Some ("task-1", d1, Some t_drain))
+    (Patchbay_engine.cable_last_activity st3 ~patch_id:"patch-a" ~cable_id:"c");
+  Alcotest.check activity_testable
+    "patch-b/c untouched at 1700001000.0"
+    (Some ("task-1", d1, Some 1700001000.0))
+    (Patchbay_engine.cable_last_activity st3 ~patch_id:"patch-b" ~cable_id:"c");
+  (* Reject blank or missing patch_id in group_inboxes JSON *)
+  let bad_inbox_item ~with_patch_id : Yojson.Safe.t =
+    let base_fields =
+      [
+        ("item_id", `String "ginbox-1");
+        ("group_id", `String "reviewers");
+        ( "envelope",
+          `Assoc
+            [
+              ("event_id", `String "ev-r1");
+              ( "source",
+                `Assoc [ ("kind", `String "domain"); ("source", `String "tasks") ]
+              );
+              ("subject_key", `String "task-1");
+              ("fact", `Assoc [ ("kind", `String "task_submitted") ]);
+              ("refs", `List []);
+              ("actor", `Null);
+            ] );
+        ("wake", `String "now");
+        ("exclude_actor", `Null);
+        ("cable_id", `String "c");
+      ]
+    in
+    let item_fields =
+      match with_patch_id with
+      | None -> base_fields
+      | Some pid -> ("patch_id", `String pid) :: base_fields
+    in
+    `Assoc
+      [
+        ("version", `Int 1);
+        ("next_seq", `Int 2);
+        ("join_arrivals", `List []);
+        ("sample_hold_digests", `List []);
+        ("turn_feedback_digests", `List []);
+        ("cable_activity", `List []);
+        ("group_rr_cursor", `List []);
+        ( "group_inboxes",
+          `List
+            [
+              `Assoc
+                [
+                  ("group_id", `String "reviewers");
+                  ("items", `List [ `Assoc item_fields ]);
+                ];
+            ] );
+      ]
+  in
+  (match Patchbay_engine.state_of_yojson (bad_inbox_item ~with_patch_id:None) with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected missing inbox item patch_id rejected");
+  match
+    Patchbay_engine.state_of_yojson (bad_inbox_item ~with_patch_id:(Some "  "))
+  with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected blank inbox item patch_id rejected"
+
+let test_patchbay_toml_archetype_and_cover () =
+  (* All 4 closed-sum lane_archetype constructors round-trip *)
+  List.iter
+    (fun (wire, expected) ->
+      match Patchbay_toml.parse_lane_archetype wire with
+      | Ok parsed ->
+          Alcotest.(check string)
+            ("archetype wire " ^ wire) wire
+            (Patchbay_toml.lane_archetype_to_string parsed);
+          Alcotest.(check bool)
+            ("archetype matches " ^ wire) true (parsed = expected)
+      | Error msg -> Alcotest.failf "expected archetype '%s': %s" wire msg)
+    [
+      ("goal", Patchbay_toml.Archetype_goal);
+      ("pipeline", Patchbay_toml.Archetype_pipeline);
+      ("watch", Patchbay_toml.Archetype_watch);
+      ("solo", Patchbay_toml.Archetype_solo);
+    ];
+  (* Omission round-trip: neither archetype nor cover emitted when None *)
+  let minimal = must_parse_patch ~id:"plain" "[patch]\nname = \"Plain\"\n" in
+  Alcotest.(check bool) "archetype absent" true (Option.is_none minimal.archetype);
+  Alcotest.(check (option string)) "cover absent" None minimal.cover;
+  let rendered_min = Patchbay_toml.to_toml_string minimal in
+  let has_substr needle hay =
+    let nlen = String.length needle in
+    let hlen = String.length hay in
+    let rec loop i =
+      if i + nlen > hlen then
+        false
+      else if String.equal (String.sub hay i nlen) needle then
+        true
+      else
+        loop (i + 1)
+    in
+    loop 0
+  in
+  Alcotest.(check bool)
+    "omits archetype when None" false (has_substr "archetype =" rendered_min);
+  Alcotest.(check bool)
+    "omits cover when None" false (has_substr "cover =" rendered_min);
+  (* Valid slugs & root-relative paths round-trip without operator_authority *)
+  let valid_covers =
+    [
+      ("goal", "it-studio");
+      ("pipeline", "publishing-house");
+      ("watch", "music-studio");
+      ("solo", "goal-campaign");
+      ("goal", "/assets/covers/it-studio.svg");
+      ("pipeline", "/img/foo..bar_1.0-x.png");
+      ("solo", "/" ^ String.make 255 'a');
+    ]
+  in
+  List.iter
+    (fun (arch_s, cov_s) ->
+      let raw =
+        Printf.sprintf
+          "[patch]\nname = \"Decorated\"\narchetype = \"%s\"\ncover = \"%s\"\n"
+          arch_s cov_s
+      in
+      let doc = must_parse_patch ~id:"decorated" raw in
+      Alcotest.(check bool)
+        "operator_authority stays false" false doc.operator_authority;
+      Alcotest.(check (option string))
+        "archetype string" (Some arch_s)
+        (Option.map Patchbay_toml.lane_archetype_to_string doc.archetype);
+      Alcotest.(check (option string)) "cover preserved" (Some cov_s) doc.cover;
+      let rendered = Patchbay_toml.to_toml_string doc in
+      let reparsed = must_parse_patch ~id:"decorated" rendered in
+      Alcotest.(check string)
+        "canonical toml round-trip" rendered
+        (Patchbay_toml.to_toml_string reparsed);
+      match
+        Patchbay_toml.authorize_write ~caller:(Patchbay_toml.Keeper "alice")
+          ~existing:None ~candidate:doc
+      with
+      | Ok () -> ()
+      | Error e ->
+          Alcotest.failf "keeper should set archetype/cover: %s"
+            (Patchbay_toml.auth_error_to_string e))
+    valid_covers;
+  (* Invalid covers and archetypes rejected with Invalid_schema *)
+  let expect_schema label toml =
+    match Patchbay_toml.parse_toml ~id:"bad-meta" toml with
+    | Error (Patchbay_toml.Invalid_schema _) -> ()
+    | Error other ->
+        Alcotest.failf "%s: expected Invalid_schema, got %s" label
+          (Patchbay_toml.parse_error_to_string other)
+    | Ok _ -> Alcotest.failf "%s: expected Invalid_schema, got Ok" label
+  in
+  expect_schema "unknown archetype"
+    "[patch]\nname = \"x\"\narchetype = \"daemon\"\n";
+  expect_schema "blank archetype" "[patch]\nname = \"x\"\narchetype = \"\"\n";
+  expect_schema "non-string archetype"
+    "[patch]\nname = \"x\"\narchetype = 1\n";
+  expect_schema "non-string cover" "[patch]\nname = \"x\"\ncover = true\n";
+  List.iter
+    (fun (label, bad_cov) ->
+      let raw =
+        Printf.sprintf "[patch]\nname = \"x\"\ncover = \"%s\"\n" bad_cov
+      in
+      expect_schema ("bad cover: " ^ label) raw)
+    [
+      ("relative parent", "../x");
+      ("root parent", "/../x");
+      ("mid parent segment", "/a/../b.png");
+      ("trailing parent segment", "/a/..");
+      ("protocol-relative", "//evil/a.png");
+      ("mid double slash", "/a//b.png");
+      ("bare root slash", "/");
+      ("https scheme", "https://evil.example/x.png");
+      ("http scheme", "http://evil.example/x.png");
+      ("javascript scheme", "javascript:alert(1)");
+      ("data scheme", "data:image/png;base64,AA");
+      ("empty", "");
+      ("blank whitespace", "   ");
+      ("space in path", "/a b.png");
+      ("query string", "/a.png?x=1");
+      ("uppercase slug", "ItStudio");
+      ("slug over 64", String.make 65 'a');
+      ("path over 256", "/" ^ String.make 256 'a');
+    ]
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -3109,6 +3389,8 @@ let () =
             test_patchbay_two_tier_authority;
           Alcotest.test_case "tool and bidirectional addon TOML" `Quick
             test_patchbay_toml_tool_and_addon_jacks;
+          Alcotest.test_case "optional archetype and CSP-safe cover" `Quick
+            test_patchbay_toml_archetype_and_cover;
         ] );
       ( "patchbay_engine",
         [
@@ -3130,7 +3412,10 @@ let () =
             "cross-patch union save_atomic, scan_dir quarantine, engine defense"
             `Quick test_cross_patch_union_save_scan_and_engine;
           Alcotest.test_case
-            "per-cable last activity, ?now_unix, JSON v1 compat" `Quick
+            "per-cable last activity, ?now_unix, strict cable_activity" `Quick
             test_engine_cable_last_activity_and_json_compat;
+          Alcotest.test_case
+            "cross-patch shared cable_id inbox drain activity" `Quick
+            test_engine_cross_patch_shared_cable_id_drain;
         ] );
     ]

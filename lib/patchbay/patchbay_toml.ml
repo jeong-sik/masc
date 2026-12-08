@@ -1,15 +1,99 @@
+type lane_archetype =
+  | Archetype_goal
+  | Archetype_pipeline
+  | Archetype_watch
+  | Archetype_solo
+
+let parse_lane_archetype = function
+  | "goal" -> Ok Archetype_goal
+  | "pipeline" -> Ok Archetype_pipeline
+  | "watch" -> Ok Archetype_watch
+  | "solo" -> Ok Archetype_solo
+  | unknown ->
+      Error
+        (Printf.sprintf
+           "unknown lane archetype '%s' (expected goal|pipeline|watch|solo)"
+           unknown)
+
+let lane_archetype_to_string = function
+  | Archetype_goal -> "goal"
+  | Archetype_pipeline -> "pipeline"
+  | Archetype_watch -> "watch"
+  | Archetype_solo -> "solo"
+
 type patch_doc = {
   id : string;
   name : string;
   description : string;
   enabled : bool;
   operator_authority : bool;
+  archetype : lane_archetype option;
+  cover : string option;
   utilities : (string * Patchbay_signal.utility_spec) list;
   cables : Patchbay_signal.cable list;
   inserts : Patchbay_signal.insert_binding list;
 }
 
 let is_blank s = String.equal (String.trim s) ""
+
+let is_cover_path_char = function
+  | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | '/' | '-' -> true
+  | _ -> false
+
+let contains_double_slash s =
+  let len = String.length s in
+  let rec loop i =
+    if i + 1 >= len then
+      false
+    else if s.[i] = '/' && s.[i + 1] = '/' then
+      true
+    else
+      loop (i + 1)
+  in
+  loop 0
+
+let validate_cover raw =
+  let len = String.length raw in
+  if len = 0 then
+    Error "cover must not be empty"
+  else if raw.[0] = '/' then
+    if len < 2 || len > 256 then
+      Error
+        (Printf.sprintf
+           "cover root-relative path '%s' must have length 2..256" raw)
+    else if contains_double_slash raw then
+      Error
+        (Printf.sprintf "cover path '%s' must not contain '//'" raw)
+    else
+      let rec all_ok i =
+        if i = len then
+          true
+        else if is_cover_path_char raw.[i] then
+          all_ok (i + 1)
+        else
+          false
+      in
+      if not (all_ok 0) then
+        Error
+          (Printf.sprintf
+             "cover path '%s' contains disallowed characters; allowed: [A-Za-z0-9._/-]"
+             raw)
+      else
+        let segments = String.split_on_char '/' raw in
+        if List.exists (String.equal "..") segments then
+          Error
+            (Printf.sprintf
+               "cover path '%s' must not contain '..' path segments" raw)
+        else
+          Ok raw
+  else
+    match Keeper_group_config.validate_id raw with
+    | Ok _ -> Ok raw
+    | Error _ ->
+        Error
+          (Printf.sprintf
+             "invalid cover '%s'; expected lowercase slug [a-z0-9]+(-[a-z0-9]+)* (1..64) or same-origin root-relative path ^/[A-Za-z0-9._/-]+$ (2..256)"
+             raw)
 
 let validate_patch_id raw =
   match Keeper_group_config.validate_id raw with
@@ -511,7 +595,7 @@ let map_schema_err ~ctx = function
   | Error msg -> Error (Invalid_schema (Printf.sprintf "%s: %s" ctx msg))
 
 let parse_header entries =
-  let rec walk name desc enabled op_auth = function
+  let rec walk name desc enabled op_auth archetype cover = function
     | [] -> (
         match name with
         | None -> Error (Invalid_schema "missing required key [patch].name")
@@ -524,7 +608,9 @@ let parse_header entries =
                 ( trimmed,
                   Option.value desc ~default:"",
                   Option.value enabled ~default:true,
-                  Option.value op_auth ~default:false ))
+                  Option.value op_auth ~default:false,
+                  archetype,
+                  cover ))
     | (key, value) :: rest -> (
         match key with
         | "id" ->
@@ -536,31 +622,53 @@ let parse_header entries =
               Error (Invalid_schema "duplicate key [patch].name")
             else
               Result.bind (expect_string ~ctx:"[patch].name" value) (fun v ->
-                  walk (Some v) desc enabled op_auth rest)
+                  walk (Some v) desc enabled op_auth archetype cover rest)
         | "description" ->
             if Option.is_some desc then
               Error (Invalid_schema "duplicate key [patch].description")
             else
               Result.bind (expect_string ~ctx:"[patch].description" value)
-                (fun v -> walk name (Some v) enabled op_auth rest)
+                (fun v ->
+                  walk name (Some v) enabled op_auth archetype cover rest)
         | "enabled" ->
             if Option.is_some enabled then
               Error (Invalid_schema "duplicate key [patch].enabled")
             else
               Result.bind (expect_bool ~ctx:"[patch].enabled" value) (fun v ->
-                  walk name desc (Some v) op_auth rest)
+                  walk name desc (Some v) op_auth archetype cover rest)
         | "operator_authority" ->
             if Option.is_some op_auth then
               Error (Invalid_schema "duplicate key [patch].operator_authority")
             else
               Result.bind (expect_bool ~ctx:"[patch].operator_authority" value)
-                (fun v -> walk name desc enabled (Some v) rest)
+                (fun v ->
+                  walk name desc enabled (Some v) archetype cover rest)
+        | "archetype" ->
+            if Option.is_some archetype then
+              Error (Invalid_schema "duplicate key [patch].archetype")
+            else
+              Result.bind (expect_string ~ctx:"[patch].archetype" value)
+                (fun raw ->
+                  Result.bind
+                    (map_schema_err ~ctx:"[patch].archetype"
+                       (parse_lane_archetype raw))
+                    (fun arch ->
+                      walk name desc enabled op_auth (Some arch) cover rest))
+        | "cover" ->
+            if Option.is_some cover then
+              Error (Invalid_schema "duplicate key [patch].cover")
+            else
+              Result.bind (expect_string ~ctx:"[patch].cover" value) (fun raw ->
+                  Result.bind
+                    (map_schema_err ~ctx:"[patch].cover" (validate_cover raw))
+                    (fun cov ->
+                      walk name desc enabled op_auth archetype (Some cov) rest))
         | unknown ->
             Error
               (Invalid_schema
                  (Printf.sprintf "unknown key '%s' in [patch]" unknown)))
   in
-  walk None None None None entries
+  walk None None None None None None entries
 
 let parse_switch_branch ~ctx raw =
   match split_once '=' raw with
@@ -1024,7 +1132,13 @@ let parse_toml ~id content =
                 match header with
                 | None ->
                     Error (Invalid_schema "missing required [patch] table")
-                | Some (name, description, enabled, operator_authority) -> (
+                | Some
+                    ( name,
+                      description,
+                      enabled,
+                      operator_authority,
+                      archetype,
+                      cover ) -> (
                     let utilities = Option.value utilities ~default:[] in
                     let cables = Option.value cables ~default:[] in
                     let inserts = Option.value inserts ~default:[] in
@@ -1052,6 +1166,8 @@ let parse_toml ~id content =
                                   description;
                                   enabled;
                                   operator_authority;
+                                  archetype;
+                                  cover;
                                   utilities;
                                   cables;
                                   inserts;
@@ -1169,6 +1285,17 @@ let to_toml_string (doc : patch_doc) =
        (quote_toml_string doc.name)
        (quote_toml_string doc.description)
        doc.enabled doc.operator_authority);
+  (match doc.archetype with
+  | None -> ()
+  | Some arch ->
+      Buffer.add_string buf
+        (Printf.sprintf "archetype = %s\n"
+           (quote_toml_string (lane_archetype_to_string arch))));
+  (match doc.cover with
+  | None -> ()
+  | Some cov ->
+      Buffer.add_string buf
+        (Printf.sprintf "cover = %s\n" (quote_toml_string cov)));
   List.iter
     (fun (uid, spec) ->
       Buffer.add_string buf

@@ -493,9 +493,14 @@ end
 (** {1 Dashboard thresholds + render budgets} *)
 
 module Dashboard = struct
-  (** Keeper action-age threshold (seconds). Default: 3600 (1 hour). *)
-  let keeper_action_stale_sec =
-    get_float ~default:3600.0 "MASC_DASHBOARD_KEEPER_ACTION_STALE_SEC"
+  let keeper_action_stale_env = "MASC_DASHBOARD_KEEPER_ACTION_STALE_SEC"
+  let keeper_action_stale_toml_key = "dashboard.keeper_action_stale_sec"
+
+  (** Keeper action-age threshold (seconds). *)
+  let keeper_action_stale_sec () =
+    get_float
+      ~default:(Shipped_runtime_toml.float keeper_action_stale_toml_key)
+      keeper_action_stale_env
 
   (** Dashboard shell-cache pre-warm timeouts.
 
@@ -529,26 +534,35 @@ module Dashboard = struct
 
       Wraps two [Dashboard_cache.get_or_compute_with_timeout] sites at
       [server_dashboard_http_execution_surfaces.ml:437,449] (execution
-      light/parameterized). Default 120s preserves the inline literals.
+      light/parameterized). The shipped 120s preserves the inline literals.
       Floor 5s ensures the budget can complete a typical projection
       hydration even under aggressive operator override. *)
-  let execution_timeout_sec =
+  let execution_timeout_env = "MASC_DASHBOARD_EXECUTION_TIMEOUT_SEC"
+  let execution_timeout_toml_key = "dashboard.execution_timeout_sec"
+
+  let execution_timeout_sec () =
     Float.max 5.0
-      (get_float ~default:120.0 "MASC_DASHBOARD_EXECUTION_TIMEOUT_SEC")
+      (get_float
+         ~default:(Shipped_runtime_toml.float execution_timeout_toml_key)
+         execution_timeout_env)
 
   (** Execution-trust surface compute timeout.
 
       Wraps [Dashboard_cache.get_or_compute_with_timeout] at
       [server_dashboard_http_execution_surfaces.ml:463] (execution-trust
-      score). Default 30s preserves the inline literal. Smaller than
+      score). The shipped 30s preserves the inline literal. Smaller than
       [execution_timeout_sec] because the trust projection is
       intentionally lighter — keeping the split visible lets operators
       diagnose when trust scoring is the bottleneck vs. the full
       execution surface. *)
-  let execution_trust_timeout_sec =
+  let execution_trust_timeout_env = "MASC_DASHBOARD_EXECUTION_TRUST_TIMEOUT_SEC"
+  let execution_trust_timeout_toml_key = "dashboard.execution_trust_timeout_sec"
+
+  let execution_trust_timeout_sec () =
     Float.max 1.0
-      (get_float ~default:30.0
-         "MASC_DASHBOARD_EXECUTION_TRUST_TIMEOUT_SEC")
+      (get_float
+         ~default:(Shipped_runtime_toml.float execution_trust_timeout_toml_key)
+         execution_trust_timeout_env)
 
   (** Shell render compute timeout (full path).
 

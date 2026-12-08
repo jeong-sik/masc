@@ -44,14 +44,10 @@ val build_continuity_briefs :
   continuity_context list
 (** [build_continuity_briefs ~now_ts keepers]
     returns one {!continuity_context} per runtime keeper row, classifying its
-    lifecycle / exec-state against the env-cached action-age threshold
-    ([keeper_action_stale_sec], [MASC_DASHBOARD_KEEPER_ACTION_STALE_SEC]).
-
-    The threshold value is env-cached at module init — runtime env
-    mutation does not affect the classification.  Pinned at the
-    contract seam so operators understand why "I changed
-    MASC_DASHBOARD_KEEPER_ACTION_STALE_SEC and nothing happened" — restart
-    required.
+    lifecycle / exec-state against the action-age threshold
+    ([dashboard.keeper_action_stale_sec] in runtime.toml), read for each row.
+    The server applies the workspace runtime.toml at start, so a changed
+    value takes a restart.
 
     A declaration row ({!Keeper_declared_roster.row_kind_of_json}) is a Keeper
     that has never booted and has no continuity, so it gets no brief. A

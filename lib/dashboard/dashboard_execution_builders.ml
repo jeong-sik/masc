@@ -33,7 +33,7 @@ let keeper_execution_state_to_string = function
   | Exec_warning -> "warning"
   | Exec_healthy -> "healthy"
 
-(** Keeper action-age threshold (seconds).
+(** Keeper action-age threshold (seconds), read on each call.
     SSOT: [Env_config.Dashboard] module. *)
 let keeper_action_stale_sec = Env_config.Dashboard.keeper_action_stale_sec
 
@@ -140,7 +140,7 @@ let continuity_row_of_keeper ~(now_ts : float) keeper
     | Cl_paused -> (Exec_warning, Tone_warn, "운영자 일시정지")
     | Cl_failing -> (Exec_critical, Tone_bad, "오류 발생")
     | Cl_live ->
-      if effective_activity_age_s >= keeper_action_stale_sec then
+      if effective_activity_age_s >= keeper_action_stale_sec () then
         (Exec_warning, Tone_warn,
          Printf.sprintf "마지막 활동 %.0f시간 전" (effective_activity_age_s /. Masc_time_constants.hour))
       else
@@ -325,6 +325,7 @@ let earlier_deadline left right =
 ;;
 
 let next_policy_change_unix ~now_ts ~keepers =
+  let stale_threshold = keeper_action_stale_sec () in
   let age_deadline ~since ~threshold =
     if since <= 0.0 || not (Float.is_finite since && Float.is_finite threshold)
     then None
@@ -347,7 +348,7 @@ let next_policy_change_unix ~now_ts ~keepers =
           |> Dashboard_utils.parse_iso_opt |> Option.value ~default:0.0 in
     let next = match continuity_liveness_of_keeper keeper with
       | Ok Cl_live -> earlier_deadline next
-          (age_deadline ~since ~threshold:keeper_action_stale_sec)
+          (age_deadline ~since ~threshold:stale_threshold)
       | Ok (Cl_offline | Cl_paused | Cl_failing) | Error _ -> next in
     match Keeper_status_runtime.keeper_quiet_reason_of_string_opt
         (string_field "quiet_reason" (member_assoc "diagnostic" keeper)) with

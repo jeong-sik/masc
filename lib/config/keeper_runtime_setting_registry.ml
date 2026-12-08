@@ -53,6 +53,7 @@ type category =
   | Lane_addons
   | Session
   | Voice
+  | Dashboard
 
 type default =
   | Shown of string
@@ -1371,6 +1372,48 @@ let all =
         ]
       ~category:Lane_addons
       "Seconds one command against a Lane Add-on container engine may take"
+  ; shipped_file_setting
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_runtime.Dashboard.keeper_action_stale_sec ())))
+      ~env_name:Env_config_runtime.Dashboard.keeper_action_stale_env
+      ~toml_key:Env_config_runtime.Dashboard.keeper_action_stale_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Dashboard_execution_builders.build_continuity_briefs"
+        ; "Dashboard_execution_builders.next_policy_change_unix"
+        ]
+      ~category:Dashboard
+      "Seconds after a live Keeper's last action at which the execution surface warns"
+  ; shipped_file_setting
+      ~range:(float_range ~min:5.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_runtime.Dashboard.execution_timeout_sec ())))
+      ~env_name:Env_config_runtime.Dashboard.execution_timeout_env
+      ~toml_key:Env_config_runtime.Dashboard.execution_timeout_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Server_dashboard_http_execution_surfaces"; "Dashboard_cache.max_wait_sec" ]
+      ~category:Dashboard
+      "Seconds one execution surface compute may take"
+  ; shipped_file_setting
+      ~range:(float_range ~min:1.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime.Dashboard.execution_trust_timeout_sec ())))
+      ~env_name:Env_config_runtime.Dashboard.execution_trust_timeout_env
+      ~toml_key:Env_config_runtime.Dashboard.execution_trust_timeout_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Server_dashboard_http_execution_surfaces"; "Dashboard_cache.max_wait_sec" ]
+      ~category:Dashboard
+      "Seconds one execution-trust compute may take"
   ]
 ;;
 
@@ -1461,6 +1504,7 @@ let category_label = function
   | Lane_addons -> "lane_addons"
   | Session -> "session"
   | Voice -> "voice"
+  | Dashboard -> "dashboard"
 ;;
 
 let json_of_int_opt = function

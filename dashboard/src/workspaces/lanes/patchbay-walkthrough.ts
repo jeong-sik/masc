@@ -170,7 +170,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
       name: '운영 기록팀',
       role: '성공 이력 적재',
       description: '성공 이력 적재',
-      instructions: '다음 턴에 carry된 상태 전이 결과를 모아 회고 기록을 남깁니다',
+      instructions: '상태 전이 성공 결과를 모아 회고 기록을 남깁니다',
       templateKeepers: ['log-yuna'],
     },
   ],
@@ -202,8 +202,8 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
     {
       id: 'wire-tool-carry',
       title: '성공 신호 → 기록팀 (CARRY)',
-      instruction: 'transition 성공(↑) → 「운영 기록팀」팀 전체(↓)를 연결한 뒤 전달 시점을「다음 턴에」로 바꾸세요.',
-      rationale: 'CARRY(carry) 모드는 별도 턴을 깨우지 않고 다음 턴 컨텍스트에 결과를 조용히 실어 비용을 아낍니다.',
+      instruction: 'transition 성공(↑) → 「운영 기록팀」팀 전체(↓)를 연결한 뒤 전달 시점을「다음 턴에 동봉」으로 바꾸세요.',
+      rationale: 'CARRY(carry) 모드는 별도 턴을 깨우지 않고 신호를 기록으로만 남겨 턴 비용을 아낍니다.',
     },
     {
       id: 'pulse-tools',

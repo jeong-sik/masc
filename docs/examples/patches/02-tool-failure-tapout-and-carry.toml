@@ -1,7 +1,7 @@
 [patch]
 name = "도구 실패 구조 · 성공 CARRY 기록"
 description = "Optional output-only tool tap-out without constraining Keeper tool choice"
-enabled = true
+enabled = false
 operator_authority = false
 archetype = "watch"
 cover = "incident-rescue"

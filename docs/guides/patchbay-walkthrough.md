@@ -10,7 +10,7 @@
 
 패치베이의 **「도구 실행」(`tool:*`) 스트립은 출력 전용(`↑`) 이벤트 탭아웃(tap-out)**입니다.
 
-- **키퍼가 어떤 도구를 고를지는 전적으로 키퍼 자율**입니다. 패치 케이블은 `tool:*`을 **대상(`to`)으로 꽂을 수 없습니다**. 화면은 연결할 때 `output_only_target` 으로 막고, 서버는 저장할 때 `tool:<이름> is output-only and has no In jacks` 로 거절합니다.
+- **키퍼가 어떤 도구를 고를지는 전적으로 키퍼 자율**입니다. 패치 케이블은 `tool:*`을 **대상(`to`)으로 꽂을 수 없습니다**. 화면은 연결할 때 「출력 전용 모듈」이라며 막고, 서버는 저장할 때 `tool:<이름> is output-only and has no In jacks` 로 거절합니다.
 - 즉, `tool:masc_lane_act.out.failed → group:incident-team.in.dispatch_one`은 “키퍼에게 `masc_lane_act`를 쓰라”는 지시가 아니라, **“키퍼가 자율적으로 실행하다 실패했을 때만 장애 구조팀을 깨운다”**는 선택적 감지선입니다.
 - 도구 이벤트를 감지할 필요가 없다면 **「도구 실행」카드는 한 줄도 연결하지 않고 비워 두면 됩니다.**
 
@@ -19,16 +19,18 @@
 | 구분 | `operator_authority` | 허용되는 구성 | 저장 권한 |
 | :--- | :--- | :--- | :--- |
 | **일반 패치** | `false` | `domain:*`, `tool:*`, `addon:*.out.*`, `addon:*.in.refresh`, `utility:*`, `group:*`, `keeper:*` 케이블 | 쓰기 권한(`canWrite`) |
-| **운영자 전용 패치** | `true` | `[[inserts]]` 중간 훅(`before_turn`, `before_transition`, `before_tool`, `after_tool`) 또는 `addon:*.in.act:<action>` 실행 케이블 | 운영자(`CanAdmin`) |
+| **운영자 전용 패치** | `true` | `[[inserts]]` 중간 훅(`before_turn`, `before_transition`, `before_tool`, `after_tool`), `addon:*.in.act:<action>` 실행 케이블 또는 `fusion:*.in.deliberate` 케이블 | 운영자(`CanAdmin`) |
 
-- `[[inserts]]`를 1개 이상 선언하거나 `in.act:<action>` 케이블을 두면 `[patch].operator_authority = true`가 필수입니다.
-- 중간 훅 빌더는 기본값으로 **모든 도구(`point = "before_tool"`, `:*` 없음)**, **플러그인 미지정**, **`gate = "approval_clear"`**를 사용하므로 특정 도구/플러그인을 강제 선택하지 않습니다. (단, 서버 계약상 `addon`과 `gate` 중 최소 하나는 반드시 지정해야 합니다.)
+- `[[inserts]]`를 1개 이상 선언하거나 `in.act:<action>` 또는 `in.deliberate` 케이블을 두면 `[patch].operator_authority = true`가 필수입니다.
+- 서버는 `[[inserts]]`를 문법대로 검사해 저장하고 패치베이 화면에 보여 줍니다. 지금은 도구 실행이나 턴 앞뒤에서 이 훅을 실행하지 않습니다.
+- 중간 훅 빌더는 기본값으로 **모든 도구(`point = "before_tool"`, `:*` 없음)**, **플러그인 미지정**, **`gate = "approval_clear"`**를 사용하므로 특정 도구/플러그인을 강제 선택하지 않습니다. (단, 서버 계약상 `addon`과 `gate` 중 최소 하나는 반드시 지정해야 합니다.) 팀이 있으면 대상은 첫 번째 팀이 골라져 있으니, 모든 키퍼에 걸려면 「전체 워크스페이스」로 바꾸세요.
 
 ### 전달 시점(`wake`) 3가지
 
 - **`now` (즉시)**: 신호가 도착하자마자 대상 팀/키퍼 턴을 즉시 깨웁니다. (장애 대응, 긴급 리뷰 바통 터치)
-- **`at_tick` (정기 틱)**: 다음 정기 관측 주기에 묶어 전달합니다. (게시판 순찰, 플러그인 `in.refresh`)
-- **`carry` (다음 턴에)**: 별도 턴을 깨우지 않고 대상의 다음 턴 컨텍스트에 조용히 실어 보냅니다. (성공 이력 기록, 회고 컨텍스트 적재 — 비용 절감)
+- **`at_tick` (정기 틱)**: 신호를 받은 시각을 다음 5분 눈금으로 올려(예: 10:03 → 10:05) 그때 대상 팀/키퍼 턴을 예약합니다. (게시판 순찰)
+- **`carry` (다음 턴에 동봉)**: 대상 키퍼를 깨우지 않고 키퍼별 기록 파일(`patchbay-carry/<키퍼>.json`)에 신호를 남깁니다. 턴이 늘지 않습니다. 이 기록을 키퍼의 다음 턴에 넣는 동작은 아직 서버에 없습니다.
+- 플러그인 `in.refresh` 로 가는 케이블은 `wake` 값을 읽지 않습니다. 신호가 오면 바로 갱신하므로 `now` 로 두세요.
 
 ### Sample & Hold 및 `stalled` 루프 보호
 
@@ -56,8 +58,8 @@
 
 1. **도구 포트 펼치기**: 상단 **「도구 실행」** 카드의 `+포트` 펼치기 버튼을 클릭합니다. (`tool:*`은 출력 전용 탭아웃이므로 도구 선택을 강제하지 않습니다.)
 2. **실패 신호 → 장애 구조팀**: `masc_lane_act`의 `실패`(`tool:masc_lane_act.out.failed`) → `장애 구조팀`의 `빈 담당 1명`(`group:incident-team.in.dispatch_one`)을 `now`로 연결합니다.
-3. **성공 신호 → 운영 기록팀 (`CARRY`)**: `masc_transition`의 `성공`(`tool:masc_transition.out.succeeded`) → `운영 기록팀`의 `팀 전체`(`group:ops-chronicle.in.broadcast`)를 연결하고, 전달 시점을 **`다음 턴에`(`carry`)**로 전환합니다.
-4. **신호 흘려보기**: **`신호 흘려보기`**로 실패(즉시 대응) / 성공(조용한 적재) 분기를 확인합니다.
+3. **성공 신호 → 운영 기록팀 (`CARRY`)**: `masc_transition`의 `성공`(`tool:masc_transition.out.succeeded`) → `운영 기록팀`의 `팀 전체`(`group:ops-chronicle.in.broadcast`)를 연결하고, 전달 시점을 **`다음 턴에 동봉`(`carry`)**으로 전환합니다.
+4. **신호 흘려보기**: **`신호 흘려보기`**로 실패(즉시 대응) / 성공(기록만 남김) 분기를 확인합니다.
 
 - 대응 예제 TOML: [`02-tool-failure-tapout-and-carry.toml`](../examples/patches/02-tool-failure-tapout-and-carry.toml)
 
@@ -75,11 +77,13 @@
 
 아래 6개 파일은 모두 서버 `Patchbay_toml.parse_toml`과 클라이언트 `renderPatchToml`의 정규(canonical) 형식과 정확히 일치합니다. `[patch]` 테이블 안에는 `id` 키를 넣지 않으며, 패치 ID는 파일명(`<id>.toml`) 또는 GraphQL `savePatch` 인자로 결정됩니다.
 
+예제는 모두 `enabled = false` 로 시작합니다. 예제가 부르는 팀(`group:*`)을 먼저 만든 뒤 `enabled = true` 로 바꾸세요. 팀이 없으면 신호를 받을 사람이 없습니다.
+
 | # | 파일 | 아키타입 | 권한 | 핵심 패턴 |
 | :--- | :--- | :--- | :--- | :--- |
 | 01 | [`01-starter-team-handoff.toml`](../examples/patches/01-starter-team-handoff.toml) | `pipeline` | 일반 (`false`) | 도구 지정 없는 2선 기본 바통 터치 + `exclude_actor = true` |
 | 02 | [`02-tool-failure-tapout-and-carry.toml`](../examples/patches/02-tool-failure-tapout-and-carry.toml) | `watch` | 일반 (`false`) | `tool:*` 실패 → `GATE(group_has_idle)` 즉시 구조 + 성공 `carry` 기록 |
-| 03 | [`03-operator-before-tool-safety-hook.toml`](../examples/patches/03-operator-before-tool-safety-hook.toml) | `watch` | 운영자 (`true`) | `[[inserts]]` 전역 `scope = "all"` · `point = "before_tool"` 및 팀별 `before_tool:<tool>` 안전 게이트 |
+| 03 | [`03-operator-before-tool-hook.toml`](../examples/patches/03-operator-before-tool-hook.toml) | `watch` | 운영자 (`true`) | `[[inserts]]` 전역 `scope = "all"` · `point = "before_tool"` 및 팀별 `before_tool:<tool>` 훅 선언 (저장하고 보여 주기만 함) |
 | 04 | [`04-addon-bidirectional-loop.toml`](../examples/patches/04-addon-bidirectional-loop.toml) | `pipeline` | 일반 (`false`) | 플러그인 이상 감지 → 분석팀 → `SWITCH` 판정 분기 → `in.refresh` / `route_owner` |
 | 05 | [`05-goal-campaign-join-and-gate.toml`](../examples/patches/05-goal-campaign-join-and-gate.toml) | `goal` | 일반 (`false`) | `JOIN(["impl", "verify"])` + `GATE("approval_clear")` 목표 캠페인 배포 관문 |
 | 06 | [`06-watch-radar-idle-and-stall.toml`](../examples/patches/06-watch-radar-idle-and-stall.toml) | `watch` | 일반 (`false`) | `domain:board.out.all` `at_tick` 관측 + `all_idle` 갱신 + `stalled` 즉시 에스컬레이션 |

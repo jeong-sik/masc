@@ -36,7 +36,8 @@ import type { EfficiencyTabCacheStatsQuery } from '../../__generated__/Efficienc
 import type { EfficiencyTabCacheStats_stats$key } from '../../__generated__/EfficiencyTabCacheStats_stats.graphql'
 import type { EfficiencyTabCacheEntryRow_entry$key } from '../../__generated__/EfficiencyTabCacheEntryRow_entry.graphql'
 import type uPlot from 'uplot'
-import { StoreReadBoundary, useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
+import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
+import { StoreReadBoundary } from '../../core/store-read-boundary'
 import {
   acquireViewStream,
   apiGet,

@@ -33,7 +33,8 @@ import type { ToolsTabMcpClients_snapshot$key } from '../../__generated__/ToolsT
 import type { ToolsTabMcpClientRow_client$key } from '../../__generated__/ToolsTabMcpClientRow_client.graphql'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { StoreReadBoundary, useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
+import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
+import { StoreReadBoundary } from '../../core/store-read-boundary'
 import type uPlot from 'uplot'
 import {
   acquireViewStream,

@@ -184,11 +184,14 @@ let entry_json (entry : V.entry) =
         ])
 ;;
 
+(* The error names the [seq] of the change that could not be shown, so the
+   Admin who reads a 500 can tell which one it was. *)
 let rec entries_json acc = function
   | [] -> Ok (List.rev acc)
-  | entry :: rest ->
-    let* json = entry_json entry in
-    entries_json (json :: acc) rest
+  | (entry : V.entry) :: rest ->
+    (match entry_json entry with
+     | Error error -> Error (entry.V.seq, error)
+     | Ok json -> entries_json (json :: acc) rest)
 ;;
 
 (* [next_seq] is the position of the next record, so the last one is below it
@@ -213,8 +216,13 @@ let list (t : R.t) request ~query =
         | Some ring ->
           let page = V.page ring ~before ~limit in
           (match entries_json [] page.V.entries with
-           | Error error ->
-             refused R.Internal_error_500 ("an identity is not shown: " ^ Authz_body.error_to_string error)
+           | Error (seq, error) ->
+             refused
+               R.Internal_error_500
+               (Printf.sprintf
+                  "the identity of the change at seq %d is not shown: %s"
+                  seq
+                  (Authz_body.error_to_string error))
            | Ok changes ->
              R.json
                R.Ok_200

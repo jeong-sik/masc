@@ -2703,6 +2703,7 @@ let the_route_table () =
       [ "/api/v1/auth/allowlist"
       ; "/api/v1/auth/allowlist"
       ; "/api/v1/auth/allowlist/"
+      ; "/api/v1/auth/changes"
       ; "/api/v1/auth/invites"
       ; "/api/v1/auth/invites"
       ; "/api/v1/auth/invites/"

@@ -579,8 +579,8 @@ let an_admin_deletes_a_member_and_protects_last_admin () =
 
 (* The installation with a ring of the access changes, as the account server
    opens it. *)
-let with_ring f =
-  match Authz_change_view.create ~capacity:50 with
+let with_ring ?(capacity = 50) f =
+  match Authz_change_view.create ~capacity with
   | Error `Capacity_not_positive -> Alcotest.fail "the ring was refused"
   | Ok ring -> with_installation ~changes:(Some ring) f
 ;;
@@ -724,6 +724,18 @@ let a_change_names_its_author_and_what_it_changed () =
     | [] -> Alcotest.fail "no changes")
 ;;
 
+(* [more] and [older] are two facts. A ring that holds two changes lets the
+   oldest of the three go: its page shows the two it holds and nothing older is
+   in the ring, so [more] is false, while the log file does hold an older one,
+   so [older] is true. The dashboard asks again only on [more]. *)
+let a_ring_that_let_a_change_go_says_older_and_not_more () =
+  with_ring ~capacity:2 (fun t ->
+    let answer = read_changes t t.admin in
+    Alcotest.(check int) "the ring holds two" 2 (List.length (changes_of answer));
+    Alcotest.(check (option json)) "nothing older in the ring" (Some (`Bool false)) (member "more" answer);
+    Alcotest.(check (option json)) "an older one is in the log file" (Some (`Bool true)) (member "older" answer))
+;;
+
 (* A process that opened its zone without a ring has nothing to show, and says
    so instead of answering an empty list. *)
 let a_zone_without_a_ring_answers_503 () =
@@ -764,6 +776,10 @@ let () =
             "a change names its author and what it changed"
             `Quick
             a_change_names_its_author_and_what_it_changed
+        ; Alcotest.test_case
+            "a ring that let a change go says older and not more"
+            `Quick
+            a_ring_that_let_a_change_go_says_older_and_not_more
         ; Alcotest.test_case "a zone without a ring answers 503" `Quick a_zone_without_a_ring_answers_503
         ] )
     ]

@@ -230,9 +230,21 @@ describe('rackOf', () => {
     ), []), 'm')
     expect(lit({ kind: 'observing' }).lamp).toBe('on')
     expect(lit({ kind: 'detaching' }).lamp).toBe('busy')
-    expect(lit({ kind: 'detached' }).lamp).toBe('busy')
     expect(lit({ kind: 'failed', message: 'worker exited' }).lamp).toBe('trouble')
     expect(lit({ kind: 'failed', message: 'worker exited' }).reasons).toEqual(['worker exited'])
+  })
+
+  // `Detached` is where a cleanup ends: the worker is gone. A lamp that blinks for it says something is still changing.
+  // The module then reads as its declaration does, so a restart that attaches the declaration again still blinks.
+  it('does not blink for a worker whose detach has settled', () => {
+    const detached = (over: Partial<LaneAddonDeclaration>) => find(rackOf(payload(
+      [declaration('m', { instance_id: 'i-m', ...over })],
+      [worker({ instanceId: 'i-m', declarationId: 'm', run: 'm', phase: { kind: 'detached' } })],
+    ), []), 'm')
+    expect(detached({}).lamp).toBe('off')
+    expect(detached({ application: { kind: 'starting' } }).lamp).toBe('busy')
+    expect(detached({ application: { kind: 'cleaning' } }).lamp).toBe('busy')
+    expect(detached({ application: { kind: 'failed', messages: ['refused'] } }).lamp).toBe('trouble')
   })
 
   it('keeps the reason of a declaration that did not attach and counts its open questions', () => {

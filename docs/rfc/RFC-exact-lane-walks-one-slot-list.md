@@ -361,7 +361,11 @@ verifier 는 agent_core flow 가 아니라 도구 호출(`report_review_verdict`
 
 ## 7. 다루지 않는 것
 
-- HTTP·CLI 한 번 호출에 걸리는 시간 한도는 그대로다. HTTP 는 `exact_body_timeout_s`, CLI 는 모델의 `turn_timeout_s` 또는 300초다. lane 전체의 시간 한도는 지금도 없고, 이 RFC 도 만들지 않는다.
+- HTTP·CLI 한 번 호출에 걸리는 시간 한도는 그대로다.
+  - HTTP 는 `exact_body_timeout_s` 다.
+  - Claude Code·Codex 는 모델의 `turn_timeout_s` 또는 300초다.
+  - ACP 는 모델의 `turn_timeout_s` 가 실행 전체를 묶는다. 선언이 없으면 한도가 없다(`lib/fusion/fusion_official_client.ml` 의 `acp_run_deadline_s`).
+  - lane 전체의 시간 한도는 지금도 없고, 이 RFC 도 만들지 않는다.
 - Antigravity 실패는 quota window 에 아무것도 쓰지 않는다. 그래서 Antigravity slot 은 쉬는 slot 으로 잡히지 않는다. 이 RFC 는 고치지 않는다(#39696).
 - verifier 의 자리. verifier 의 HTTP 호출은 Keeper 턴처럼 자기 endpoint 의 자리를 기다린다. 꽉 찬 slot 을 지나가게 하려면 도구 호출 경로에 자리 고르기를 넣어야 한다. 따로 다룬다.
 - Add-on host 가 세는 수(`max_exact_in_flight`)를 지우는 일은 `RFC-exact-request-waits-only-for-a-seat` §3.3 이 맡는다.

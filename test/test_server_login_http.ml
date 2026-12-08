@@ -620,6 +620,7 @@ let a_browser_signs_in_acts_and_signs_out () =
       [ "/api/v1/auth/allowlist"
       ; "/api/v1/auth/invites"
       ; "/api/v1/auth/members"
+      ; "/api/v1/auth/changes"
       ; "/api/v1/auth/permission-sets"
       ];
     (* Permission-set CRUD and member attach/detach over HTTP. *)

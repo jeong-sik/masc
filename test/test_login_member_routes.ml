@@ -9,6 +9,7 @@ open Authz_records
 module A = Login_allowlist_routes
 module B = Authz_bootstrap
 module Bs = Authz_browser_session
+module C = Login_change_routes
 module E = Authz_invite_event
 module M = Login_member_routes
 module Q = Authz_browser_request
@@ -93,7 +94,7 @@ let admin_invitation zone ~invite_id ~token =
   | Error error -> Alcotest.failf "invitation refused: %s" (Z.error_detail error)
 ;;
 
-let with_installation f =
+let with_installation ?(changes = None) f =
   Eio_main.run (fun _env ->
     let root = Filename.temp_dir "login-member-routes-" "" in
     Fun.protect
@@ -115,7 +116,7 @@ let with_installation f =
          | Ok (_ : B.completed) -> ()
          | Error error -> Alcotest.failf "bootstrap refused: %s" (B.error_to_string error));
         let log_path = Authz_log.path_of_base_path ~base_path:base in
-        match Z.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store with
+        match Z.open_at_start ~changes ~now_ms ~log_path ~store_path:store with
         | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
         | Ok zone ->
           admin_invitation zone ~invite_id:"invite-admin" ~token:admin_token;
@@ -574,6 +575,162 @@ let an_admin_deletes_a_member_and_protects_last_admin () =
       (code (M.delete t.routes (request (Some t.admin)) ~user_id:member_str)))
 ;;
 
+(* ---- the access changes ---- *)
+
+(* The installation with a ring of the access changes, as the account server
+   opens it. *)
+let with_ring f =
+  match Authz_change_view.create ~capacity:50 with
+  | Error `Capacity_not_positive -> Alcotest.fail "the ring was refused"
+  | Ok ring -> with_installation ~changes:(Some ring) f
+;;
+
+let read_changes ?(query = []) t cookie = C.list t.routes (read (Some cookie)) ~query
+
+(* The changes of a 200 answer, newest first, each as its fields. *)
+let changes_of (answer : R.answer) =
+  Alcotest.(check int) ("changes: " ^ answer.body) 200 (code answer);
+  match member "changes" answer with
+  | Some (`List changes) ->
+    List.map
+      (function
+        | `Assoc fields -> fields
+        | _ -> Alcotest.failf "a change that is not an object in %S" answer.body)
+      changes
+  | _ -> Alcotest.failf "no changes in %S" answer.body
+;;
+
+let seq_of change_fields =
+  match field "seq" change_fields with
+  | Some (`Int seq) -> seq
+  | _ -> Alcotest.fail "a change with no seq"
+;;
+
+let object_field name fields =
+  match field name fields with
+  | Some (`Assoc inner) -> inner
+  | _ -> Alcotest.failf "no object %s" name
+;;
+
+let kind_of change_fields =
+  match field "kind" (object_field "change" change_fields) with
+  | Some (`String kind) -> kind
+  | _ -> Alcotest.fail "a change with no kind"
+;;
+
+let only_an_admin_reads_the_changes () =
+  with_ring (fun t ->
+    let a_member = session_for t.zone (a_member_joins t 7) in
+    Alcotest.(check int) "a Member" 403 (code (read_changes t a_member));
+    Alcotest.(check int) "no session" 401 (code (C.list t.routes (read None) ~query:[]));
+    Alcotest.(check int)
+      "another origin"
+      403
+      (code (C.list t.routes (read ~origin:Q.Other_origin (Some t.admin)) ~query:[]));
+    Alcotest.(check int) "the Admin" 200 (code (read_changes t t.admin)))
+;;
+
+(* The first Admin joined by an invitation that the local operator issued, on
+   an installation that was bootstrapped: those are the changes of the log. *)
+let an_admin_reads_the_changes_newest_first () =
+  with_ring (fun t ->
+    let answer = read_changes t t.admin in
+    let changes = changes_of answer in
+    let seqs = List.map seq_of changes in
+    let kinds = List.map kind_of changes in
+    Alcotest.(check (list string))
+      "not cached"
+      [ "no-store" ]
+      (List.assoc_opt "cache-control" answer.headers |> Option.to_list);
+    Alcotest.(check (list int))
+      "newest first, each once"
+      (List.sort_uniq (fun a b -> Int.compare b a) seqs)
+      seqs;
+    let position kind =
+      match List.find_index (String.equal kind) kinds with
+      | Some index -> index
+      | None -> Alcotest.failf "no %s in %s" kind (String.concat ", " kinds)
+    in
+    Alcotest.(check bool)
+      "the admission is newer than the invitation, and that than the bootstrap"
+      true
+      (position "person_joined" < position "invite_issued" && position "invite_issued" < position "mode_changed");
+    Alcotest.(check string) "the oldest is the bootstrap" "mode_changed" (List.nth kinds (List.length kinds - 1));
+    let head = object_field "head" (match Yojson.Safe.from_string answer.body with `Assoc fields -> fields | _ -> []) in
+    (match field "seq" head, field "hash" head with
+     | Some (`Int head_seq), Some (`String hash) ->
+       Alcotest.(check bool) "the head is at or after the newest change" true (head_seq >= List.hd seqs);
+       Alcotest.(check int) "the head hash is shown short" C.head_hash_chars (String.length hash)
+     | _ -> Alcotest.failf "no head in %S" answer.body);
+    Alcotest.(check (option json)) "nothing more in the ring" (Some (`Bool false)) (member "more" answer);
+    Alcotest.(check (option json)) "nothing older in the file" (Some (`Bool false)) (member "older" answer))
+;;
+
+let the_changes_are_paged_by_seq () =
+  with_ring (fun t ->
+    let seqs = List.map seq_of (changes_of (read_changes t t.admin)) in
+    Alcotest.(check bool) "the log has several changes" true (List.length seqs >= 3);
+    let newest = List.nth seqs 0 and next = List.nth seqs 1 in
+    let one = read_changes ~query:[ "limit", "1" ] t t.admin in
+    Alcotest.(check (list int)) "a page of one" [ newest ] (List.map seq_of (changes_of one));
+    Alcotest.(check (option json)) "the ring has older ones" (Some (`Bool true)) (member "more" one);
+    let after = read_changes ~query:[ "limit", "1"; "before", string_of_int newest ] t t.admin in
+    Alcotest.(check (list int)) "the one below it" [ next ] (List.map seq_of (changes_of after));
+    let oldest = List.nth seqs (List.length seqs - 1) in
+    let past = read_changes ~query:[ "before", string_of_int oldest ] t t.admin in
+    Alcotest.(check (list int)) "nothing below the oldest" [] (List.map seq_of (changes_of past));
+    Alcotest.(check (option json)) "and nothing more" (Some (`Bool false)) (member "more" past))
+;;
+
+(* A value is read as what it says or refused: it never becomes another one. *)
+let a_query_that_is_not_understood_is_refused () =
+  with_ring (fun t ->
+    let answer query = read_changes ~query t t.admin in
+    let refused label query = Alcotest.(check int) label 400 (code (answer query)) in
+    refused "a limit of zero" [ "limit", "0" ];
+    refused "a limit above the largest" [ "limit", string_of_int (C.max_limit + 1) ];
+    refused "a limit with a sign" [ "limit", "+5" ];
+    refused "a before below zero" [ "before", "-1" ];
+    refused "a hex number" [ "before", "0x10" ];
+    refused "a number with an underscore" [ "limit", "1_0" ];
+    refused "a number too large to fit" [ "before", "99999999999999999999999" ];
+    refused "an empty value" [ "limit", "" ];
+    refused "a key that is not known" [ "after", "1" ];
+    refused "a limit given twice" [ "limit", "1"; "limit", "2" ];
+    refused "a before given twice" [ "before", "1"; "before", "2" ];
+    Alcotest.(check int)
+      "the largest limit"
+      200
+      (code (answer [ "limit", string_of_int C.max_limit ]));
+    Alcotest.(check int) "a before of zero" 200 (code (answer [ "before", "0" ])))
+;;
+
+let a_change_names_its_author_and_what_it_changed () =
+  with_ring (fun t ->
+    let member_id = a_member_joins t 7 in
+    (match disable t.zone ~admin:t.admin_id member_id with
+     | Ok (_ : Z.committed) -> ()
+     | Error error -> Alcotest.failf "disable refused: %s" (Z.error_detail error));
+    match changes_of (read_changes t t.admin) with
+    | newest :: _ ->
+      Alcotest.(check string) "the newest change" "person_disabled" (kind_of newest);
+      Alcotest.(check (option json))
+        "whom"
+        (text (User_id.to_string member_id))
+        (field "user_id" (object_field "change" newest));
+      let author = object_field "author" newest in
+      Alcotest.(check (option json)) "by a person" (text "human") (field "kind" author);
+      Alcotest.(check (option json)) "which one" (text (User_id.to_string t.admin_id)) (field "user_id" author)
+    | [] -> Alcotest.fail "no changes")
+;;
+
+(* A process that opened its zone without a ring has nothing to show, and says
+   so instead of answering an empty list. *)
+let a_zone_without_a_ring_answers_503 () =
+  with_installation (fun t ->
+    Alcotest.(check int) "no ring" 503 (code (read_changes t t.admin)))
+;;
+
 let () =
   Alcotest.run
     "login_member_routes"
@@ -594,6 +751,20 @@ let () =
             "an Admin deletes a member and protects last Admin"
             `Quick
             an_admin_deletes_a_member_and_protects_last_admin
+        ] )
+    ; ( "changes"
+      , [ Alcotest.test_case "only an Admin reads them" `Quick only_an_admin_reads_the_changes
+        ; Alcotest.test_case "newest first, with the head" `Quick an_admin_reads_the_changes_newest_first
+        ; Alcotest.test_case "paged by seq" `Quick the_changes_are_paged_by_seq
+        ; Alcotest.test_case
+            "a query that is not understood is refused"
+            `Quick
+            a_query_that_is_not_understood_is_refused
+        ; Alcotest.test_case
+            "a change names its author and what it changed"
+            `Quick
+            a_change_names_its_author_and_what_it_changed
+        ; Alcotest.test_case "a zone without a ring answers 503" `Quick a_zone_without_a_ring_answers_503
         ] )
     ]
 ;;

@@ -570,13 +570,20 @@ let not_an_admin = "only an Admin reads this"
    session, as the gate reads it in the snapshot that authenticated a
    credential. A wrong role here shows an installation to someone who is not
    an Admin. *)
-let admin_reading t request =
-  match acting_reading t request with
+let admin_reading_snapshot t request =
+  match acting_in t request with
   | Error answer -> Error answer
-  | Ok ({ Bs.user_id; session_id = _; expires_at_ms = _ }, state) ->
-    if Authz_principal_state.is_admin state.Authz_state.principals user_id
-    then Ok state
+  | Ok (trusted, (_ : Bs.Cookie.t), { Bs.user_id; session_id = _; expires_at_ms = _ }) ->
+    let snapshot = (trusted :> Authz_zone.snapshot) in
+    if Authz_principal_state.is_admin snapshot.Authz_zone.state.Authz_state.principals user_id
+    then Ok snapshot
     else Error (json_refused Forbidden not_an_admin)
+;;
+
+let admin_reading t request =
+  Result.map
+    (fun (snapshot : Authz_zone.snapshot) -> snapshot.Authz_zone.state)
+    (admin_reading_snapshot t request)
 ;;
 
 let session t request =

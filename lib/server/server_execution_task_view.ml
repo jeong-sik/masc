@@ -1,9 +1,8 @@
-type t = Tasks | Assigned of string | Planning
+type t = Tasks | Assigned of string
 
 let of_query ~view ~assignee =
   match view with
   | Some "tasks" -> Some (match assignee with None -> Tasks | Some name -> Assigned name)
-  | Some "planning" -> Some Planning
   | _ -> None
 
 module Key = Shared_types.Task_row_key
@@ -48,13 +47,11 @@ let linked_field : Key.t -> bool = function
   | Description_revision
   | Unanswered_rejection -> false
 
-let task_field view : Key.t -> bool = function
+let task_field : Key.t -> bool = function
   | Id | Title | Status | Assignee | Priority | Goal_id | Updated_at -> true
   | Description | Created_at | Verification_id | Cancelled_by | Reason
-  | Unanswered_rejection -> true
-  | Handoff_context -> view = Tasks
-  | Claimed_at | Started_at | Submitted_at | Completed_at | Notes | Cancelled_at ->
-    view = Planning
+  | Unanswered_rejection | Handoff_context -> true
+  | Claimed_at | Started_at | Submitted_at | Completed_at | Notes | Cancelled_at
   | Files
   | Created_by
   | Predecessor_task_id
@@ -88,14 +85,6 @@ let assigned_to name row =
      | _ -> false)
   | _ -> false
 
-let keeper_row = function
-  | `Assoc fields ->
-    `Assoc (List.filter_map (function
-      | ("name" | "sandbox_profile" | "total_turns" | "turn_count"), _ as field -> Some field
-      | "meta", value -> Some ("meta", keep_fields (String.equal "sandbox_profile") value)
-      | _ -> None) fields)
-  | other -> other
-
 let project view = function
   | `Assoc fields as source ->
     (match List.assoc_opt "tasks" fields with
@@ -103,13 +92,9 @@ let project view = function
        let tasks = match view with
          | Assigned keeper -> List.filter_map (fun row ->
              if assigned_to keeper row then Some (keep_task_fields linked_field row) else None) rows
-         | Tasks | Planning -> List.map (keep_task_fields (task_field view)) rows in
+         | Tasks -> List.map (keep_task_fields task_field) rows in
        `Assoc (List.filter_map (function
          | "tasks", _ -> Some ("tasks", `List tasks)
-         | "keepers", `List rows when view = Planning ->
-             Some ("keepers", `List (List.map keeper_row rows))
-         | ("keepers" | "candle" | "candle_observation_sequence"), _ as field
-             when view = Planning -> Some field
          | ("task_counts" | "projection_diagnostics" | "observer_instance_id"
            | "execution_publication_epoch" | "execution_publication_generation"
            | "dashboard_surface" | "source" | "generated_at_iso" | "query"

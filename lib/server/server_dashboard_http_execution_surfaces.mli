@@ -293,9 +293,8 @@ val dashboard_execution_task_source :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   Server_execution_task_view.t -> execution_http_request -> execution_task_source
 (** Select the same actor, workspace, generation and failure state as execution.
-    Task-only reads do not refresh Keeper overlays. Planning reads refresh them
-    for the TUI's Candle and Keeper observations. Only a successful, non-forced
-    parameterized Tasks or Planning read whose immutable source is still
+    Task-only reads do not refresh Keeper overlays. Only a successful,
+    non-forced parameterized Tasks read whose immutable source is still
     retained can reuse the prepared response for that view. *)
 
 val dashboard_execution_wire_response :

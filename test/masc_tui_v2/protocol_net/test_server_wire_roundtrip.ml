@@ -1572,11 +1572,11 @@ let test_task_cancel_roundtrip () =
             "the cancel commits instead of a no-op" false outcome.Workspace.noop
       | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error))
 
-(* GET /api/v1/dashboard/execution?view=planning. The server writes a Task
-   row's unanswered rejection with [Dashboard_execution.task_list_rows],
-   [Server_execution_task_view] keeps that key for the view the TUI reads,
-   and [Wire_work.decode_task] reads it back. A key or a delivery word that
-   one side renames fails here. *)
+(* The server writes a Task row's unanswered rejection with
+   [Dashboard_execution.task_list_rows], [Server_execution_task_view.Tasks]
+   preserves that key for Work views, and [Wire_work.decode_task] reads the full
+   task row back. (TUI planning reads now use GraphQL [Query.tasks], covered by
+   [test_tui_graphql_tasks].) *)
 let test_task_row_unanswered_rejection_roundtrip () =
   let task id : Masc_domain.task =
     { id
@@ -1615,17 +1615,31 @@ let test_task_row_unanswered_rejection_roundtrip () =
         ]
       [ task "task-plain"; task "task-delivered"; task "task-waiting" ]
   in
-  let planning_rows =
+  let projected_rows =
     match
-      Server_execution_task_view.project Server_execution_task_view.Planning
+      Server_execution_task_view.project Server_execution_task_view.Tasks
         (`Assoc [ ("tasks", `List rows) ])
     with
     | `Assoc fields -> (
         match List.assoc_opt "tasks" fields with
-        | Some (`List rows) -> rows
-        | Some _ | None -> Alcotest.fail "the planning view lost its task rows")
-    | _ -> Alcotest.fail "the planning view is not an object"
+        | Some (`List projected) -> projected
+        | Some _ | None -> Alcotest.fail "the tasks view lost its task rows")
+    | _ -> Alcotest.fail "the tasks view is not an object"
   in
+  let rejection_key =
+    Shared_types.Task_row_key.to_string
+      Shared_types.Task_row_key.Unanswered_rejection
+  in
+  List.iter2
+    (fun raw projected ->
+      let pick = function
+        | `Assoc fields -> List.assoc_opt rejection_key fields
+        | _ -> None
+      in
+      Alcotest.(check bool)
+        "Tasks view preserves unanswered_rejection" true
+        (pick raw = pick projected))
+    rows projected_rows;
   let read_back row =
     match Wire_work.decode_task row with
     | Error message -> Alcotest.fail message
@@ -1650,7 +1664,7 @@ let test_task_row_unanswered_rejection_roundtrip () =
     ; ("task-delivered", "delivered at " ^ committed_at)
     ; ("task-waiting", "awaiting delivery at " ^ committed_at)
     ]
-    (List.map read_back planning_rows)
+    (List.map read_back rows)
 
 (* POST /api/v1/tools/masc_schedule_create validates the body against the
    tool schema, then the tool reads a Keeper wake, a recurrence and exactly

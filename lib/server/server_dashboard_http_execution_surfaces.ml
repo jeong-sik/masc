@@ -224,7 +224,6 @@ type execution_owner = {
   generation : int ref;
   default_light_http : execution_http_state ref;
   tasks_http : Server_cached_read_http.prepared_view;
-  planning_http : Server_cached_read_http.prepared_view;
   next_ticket : int ref;
   last_publication : last_publication ref;
   completion_listeners : completion_listener list Atomic.t;
@@ -254,7 +253,6 @@ let create_execution_owner binding =
     publication_mu = Stdlib.Mutex.create (); generation = ref (next_execution_generation ());
     default_light_http = ref Empty; next_ticket = ref 0;
     tasks_http = Server_cached_read_http.create_view (Server_execution_task_view.project Tasks);
-    planning_http = Server_cached_read_http.create_view (Server_execution_task_view.project Planning);
     last_publication = ref No_publication; completion_listeners = Atomic.make [];
     next_deadline_unix = ref None; retained_read = ref None;
     shell = ref None; shell_light = ref None; namespace_revision = ref 0;
@@ -2099,7 +2097,6 @@ let cached_dashboard_execution_http_response (type result)
        else
          let shared = match view with
            | Tasks -> Some owner.tasks_http
-           | Planning -> Some owner.planning_http
            | Assigned _ -> None in
          (match shared with
          | Some view when not force ->
@@ -2120,10 +2117,7 @@ let cached_dashboard_execution_http_response (type result)
 let dashboard_execution_task_source ~sw ~clock view context =
   let selected = cached_dashboard_execution_http_response ~delivery:(Task_projection view) ~sw ~clock context in
   let json = match selected with One_read json | Retained_view { json; _ } -> json in
-  let scoped = with_execution_observer_instance ~owner:context.owner json in
-  let observed = match view with
-    | Server_execution_task_view.Tasks | Assigned _ -> scoped
-    | Planning -> Dashboard_projection_cache.with_current_keeper_observations ~config:context.config scoped in
+  let observed = with_execution_observer_instance ~owner:context.owner json in
   match selected with
   | Retained_view { json; key; revision; view }
     when observed == json

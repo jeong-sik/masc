@@ -2726,6 +2726,413 @@ let test_node_resolves_task_verification_run_keeper_group_and_auth () =
   Alcotest.(check bool) "narrowed caller denied Task node" true
     (List.length (denied_task_node |> member "errors" |> to_list) >= 1)
 
+let test_cross_entity_edges_and_per_request_memoization () =
+  with_workspace @@ fun ~base_path ~config ->
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Entity graph OK"))
+  in
+  ignore
+    (match
+       Goal_store.upsert_goal_with_events config ~actor:"tester"
+         ~id:"eg-goal-1" ~title:"Entity Graph Goal" ~measure
+         ~procedure:"Traverse edges" ~priority:1 ()
+     with
+     | Ok v -> v
+     | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
+  let t1 =
+    make_test_task ~id:"eg-task-1" ~title:"Awaiting task 1"
+      ~created_at:"2026-01-01T00:00:01Z"
+      (Masc_domain.AwaitingVerification
+         {
+           assignee = "eg-keeper";
+           started_at = "2026-01-01T00:01:00Z";
+           submitted_at = "2026-01-01T00:02:00Z";
+           verification_id = "eg-vr-1";
+         })
+  in
+  let t2 =
+    make_test_task ~id:"eg-task-2" ~title:"Awaiting task 2"
+      ~created_at:"2026-01-01T00:00:02Z"
+      (Masc_domain.AwaitingVerification
+         {
+           assignee = "eg-keeper";
+           started_at = "2026-01-01T00:03:00Z";
+           submitted_at = "2026-01-01T00:04:00Z";
+           verification_id = "eg-vr-2";
+         })
+  in
+  write_test_tasks config [ t1; t2 ];
+  ok_or_fail "link eg-task-1"
+    (Workspace_goal_index.link_task_to_goal_result config ~goal_id:"eg-goal-1"
+       ~task_id:"eg-task-1");
+  ok_or_fail "link eg-task-2"
+    (Workspace_goal_index.link_task_to_goal_result config ~goal_id:"eg-goal-1"
+       ~task_id:"eg-task-2");
+  let module Vrr = Masc.Verification_run_registry in
+  let vreg = Vrr.global () in
+  Vrr.register_running vreg ~verification_id:"eg-vr-1" ~task_id:"eg-task-1"
+    ~producer:"eg-keeper" ~authority_kind:"system_llm_agent"
+    ~authority_actor:"verifier-1" ~started_at:1700001001.0;
+  Vrr.register_running vreg ~verification_id:"eg-vr-2" ~task_id:"eg-task-2"
+    ~producer:"eg-keeper" ~authority_kind:"system_llm_agent"
+    ~authority_actor:"verifier-2" ~started_at:1700001002.0;
+  let module Gvrr = Masc.Goal_verification_run_registry in
+  let gvreg = Gvrr.global () in
+  let criterion =
+    Goal_store.Criterion
+      {
+        revision = "rev-eg";
+        title = "Entity Graph Goal";
+        measure;
+        procedure = "Traverse edges";
+      }
+  in
+  Gvrr.register_running gvreg ~run_id:"eg-gvr-1" ~goal_id:"eg-goal-1"
+    ~request_id:"eg-req-1" ~criterion ~review_kind:Gvrr.Proof
+    ~authority_actor:"goal-verifier" ~started_at:1700001003.0;
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p keepers_dir;
+  write_raw (Filename.concat keepers_dir "eg-keeper.toml")
+    "[keeper]\nname = \"eg-keeper\"\ngroup = \"ops\"\n";
+  let agents_dir = Workspace.agents_dir config in
+  if not (Sys.file_exists agents_dir) then Unix.mkdir agents_dir 0o755;
+  let eg_meta : Masc_domain.agent_meta =
+    {
+      session_id = "sess-eg";
+      agent_type = "mcp";
+      pid = None;
+      hostname = None;
+      tty = None;
+      parent_task = None;
+      keeper_name = Some "eg-keeper";
+      keeper_id = Some "eg-kid-1";
+    }
+  in
+  let eg_agent : Masc_domain.agent =
+    {
+      id = None;
+      name = "eg-client";
+      agent_type = "mcp";
+      status = Masc_domain.Active;
+      capabilities = [ "code" ];
+      current_task = Some "eg-task-1";
+      session_bound_at = "2026-01-01T00:00:00Z";
+      last_seen = "2026-01-01T00:05:00Z";
+      meta = Some eg_meta;
+    }
+  in
+  write_raw
+    (Filename.concat agents_dir "eg-client.json")
+    (Yojson.Safe.to_string (Masc_domain.agent_to_yojson eg_agent));
+  let ws_state = Workspace.read_state config in
+  Workspace.write_state config
+    { ws_state with Masc_domain.active_agents = [ "eg-plain-client" ] };
+  let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "eg-goal-1" in
+  let vr1_id =
+    Graphql_api.encode_global_id Graphql_api.Verification_run_node "eg-vr-1"
+  in
+  let vr2_id =
+    Graphql_api.encode_global_id Graphql_api.Verification_run_node "eg-vr-2"
+  in
+  let query =
+    Printf.sprintf
+      {|{
+          goalNode: node(id: %S) {
+            ... on Goal {
+              id
+              goalId
+              tasks {
+                id
+                taskId
+                goal { id goalId }
+                lifecycle {
+                  __typename
+                  ... on TaskAwaitingVerification {
+                    verificationId
+                    verificationRun { id verificationId }
+                  }
+                }
+              }
+              tasksConnection(first: 1) {
+                totalCount
+                pageInfo { hasNextPage }
+                edges { node { id taskId } }
+              }
+            }
+          }
+          vr1: node(id: %S) {
+            ... on VerificationRun {
+              id
+              verificationId
+              task {
+                id
+                taskId
+                lifecycle {
+                  __typename
+                  ... on TaskAwaitingVerification {
+                    verificationRun { id verificationId }
+                  }
+                }
+              }
+            }
+          }
+          vr2: node(id: %S) {
+            ... on VerificationRun {
+              id
+              verificationId
+              task { id taskId }
+            }
+          }
+          goalVerificationRuns {
+            rows {
+              ... on GoalVerificationReviewRun {
+                runId
+                goal { id goalId }
+              }
+            }
+          }
+          mcpClients {
+            clients {
+              name
+              keeperGroup { id name keepers }
+            }
+          }
+        }|}
+      gid vr1_id vr2_id
+  in
+  let load_counts : (string, int) Hashtbl.t = Hashtbl.create 8 in
+  let resp =
+    Graphql_api.For_testing.with_memo_load_observer
+      (fun label ->
+        let prev =
+          match Hashtbl.find_opt load_counts label with
+          | Some n -> n
+          | None -> 0
+        in
+        Hashtbl.replace load_counts label (prev + 1))
+      (fun () -> exec_ok ~config query)
+  in
+  let open Yojson.Safe.Util in
+  let data = resp |> member "data" in
+  (* Goal -> tasks -> goal + lifecycle.verificationRun *)
+  let goal_node = data |> member "goalNode" in
+  let goal_tasks = goal_node |> member "tasks" |> to_list in
+  Alcotest.(check int) "goal has 2 canonical tasks" 2 (List.length goal_tasks);
+  let gt1 =
+    List.find (fun r -> r |> member "taskId" |> to_string = "eg-task-1")
+      goal_tasks
+  in
+  Alcotest.(check string) "Goal.tasks[0].id matches Task global id"
+    (Graphql_api.encode_global_id Graphql_api.Task_node "eg-task-1")
+    (gt1 |> member "id" |> to_string);
+  Alcotest.(check string) "Goal.tasks[0].goal.id round-trips to Goal global id"
+    gid
+    (gt1 |> member "goal" |> member "id" |> to_string);
+  Alcotest.(check string) "TaskAwaitingVerification.verificationRun.id matches"
+    vr1_id
+    (gt1 |> member "lifecycle" |> member "verificationRun" |> member "id"
+     |> to_string);
+  (* Goal -> tasksConnection *)
+  let conn = goal_node |> member "tasksConnection" in
+  Alcotest.(check int) "Goal.tasksConnection totalCount" 2
+    (conn |> member "totalCount" |> to_int);
+  Alcotest.(check bool) "Goal.tasksConnection hasNextPage" true
+    (conn |> member "pageInfo" |> member "hasNextPage" |> to_bool);
+  let conn_first_id =
+    conn |> member "edges" |> to_list |> List.hd |> member "node"
+    |> member "taskId" |> to_string
+  in
+  Alcotest.(check string) "Goal.tasksConnection newest-first" "eg-task-2"
+    conn_first_id;
+  (* VerificationRun -> task -> lifecycle -> verificationRun *)
+  let vr1 = data |> member "vr1" in
+  Alcotest.(check string) "VerificationRun.task.taskId" "eg-task-1"
+    (vr1 |> member "task" |> member "taskId" |> to_string);
+  Alcotest.(check string) "VerificationRun -> task -> verificationRun round-trip"
+    vr1_id
+    (vr1 |> member "task" |> member "lifecycle" |> member "verificationRun"
+     |> member "id" |> to_string);
+  (* GoalVerificationReviewRun -> goal *)
+  let gvr_rows =
+    data |> member "goalVerificationRuns" |> member "rows" |> to_list
+  in
+  let eg_gvr =
+    List.find
+      (fun r ->
+        match r |> member "runId" |> to_string_option with
+        | Some "eg-gvr-1" -> true
+        | Some _ | None -> false)
+      gvr_rows
+  in
+  Alcotest.(check string) "GoalVerificationReviewRun.goal.id" gid
+    (eg_gvr |> member "goal" |> member "id" |> to_string);
+  (* McpClient -> keeperGroup *)
+  let clients = data |> member "mcpClients" |> member "clients" |> to_list in
+  let eg_c =
+    List.find (fun r -> r |> member "name" |> to_string = "eg-client") clients
+  in
+  Alcotest.(check string) "McpClient.keeperGroup.id"
+    (Graphql_api.keeper_group_node_id (Some "ops"))
+    (eg_c |> member "keeperGroup" |> member "id" |> to_string);
+  Alcotest.(check (option string)) "McpClient.keeperGroup.name" (Some "ops")
+    (eg_c |> member "keeperGroup" |> member "name" |> to_string_option);
+  let plain_c =
+    List.find (fun r -> r |> member "name" |> to_string = "eg-plain-client")
+      clients
+  in
+  Alcotest.(check bool) "non-keeper McpClient.keeperGroup is null" true
+    (plain_c |> member "keeperGroup" = `Null);
+  (* Per-request memoization: every entity store loaded AT MOST ONCE! *)
+  List.iter
+    (fun label ->
+      let count =
+        match Hashtbl.find_opt load_counts label with
+        | Some n -> n
+        | None -> 0
+      in
+      Alcotest.(check int)
+        (Printf.sprintf "per-request memoized load count for %s" label)
+        1 count)
+    [ "goals"
+    ; "tasks"
+    ; "task_goal_map"
+    ; "verification_runs"
+    ; "goal_verification_runs"
+    ; "keeper_groups"
+    ]
+
+let test_entity_edge_resolution_budget_caps_cyclic_expansion () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Cyclic cap OK"))
+  in
+  ignore
+    (match
+       Goal_store.upsert_goal_with_events config ~actor:"tester"
+         ~id:"budget-goal-1" ~title:"Cyclic Cap Goal" ~measure
+         ~procedure:"Bound cyclic entity edges" ~priority:1 ()
+     with
+     | Ok v -> v
+     | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
+  let tasks =
+    List.init 15 (fun i ->
+      let idx = i + 1 in
+      make_test_task
+        ~id:(Printf.sprintf "budget-task-%02d" idx)
+        ~title:(Printf.sprintf "Budget task %d" idx)
+        ~created_at:(Printf.sprintf "2026-01-01T00:00:%02dZ" idx)
+        Masc_domain.Todo)
+  in
+  write_test_tasks config tasks;
+  List.iter
+    (fun (t : Masc_domain.task) ->
+      ok_or_fail ("link " ^ t.id)
+        (Workspace_goal_index.link_task_to_goal_result config
+           ~goal_id:"budget-goal-1" ~task_id:t.id))
+    tasks;
+  let contains_substr ~needle haystack =
+    let nlen = String.length needle in
+    let hlen = String.length haystack in
+    let rec loop i =
+      if i + nlen > hlen then false
+      else if String.sub haystack i nlen = needle then true
+      else loop (i + 1)
+    in
+    nlen = 0 || loop 0
+  in
+  let has_budget_error resp =
+    match resp |> member "errors" with
+    | `List errs ->
+        List.exists
+          (fun e ->
+            match e |> member "message" with
+            | `String msg ->
+                contains_substr ~needle:"entity edge resolution limit exceeded"
+                  msg
+            | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _
+            | `List _ ->
+                false)
+          errs
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
+        false
+  in
+  let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "budget-goal-1" in
+  (* Shallow round-trip (15 tasks + 15 goal hops = 30 <= 2000) succeeds. *)
+  let shallow_query =
+    Printf.sprintf
+      {|{ node(id: %S) { ... on Goal { id tasks { id goal { id } } } } }|}
+      gid
+  in
+  let shallow_resp = exec_ok ~config shallow_query in
+  Alcotest.(check bool) "shallow round-trip has no errors" true
+    (shallow_resp |> member "errors" = `Null);
+  Alcotest.(check int) "shallow round-trip returns 15 tasks" 15
+    (shallow_resp |> member "data" |> member "node" |> member "tasks"
+    |> to_list |> List.length);
+  (* Deep cyclic Goal.tasks <-> Task.goal (15 + 225 + 3375 > 2000, depth 7 <= 16)
+     must fail closed with the per-request entity edge budget error. *)
+  let cyclic_tasks_query =
+    Printf.sprintf
+      {|{
+          node(id: %S) {
+            ... on Goal {
+              tasks {
+                goal {
+                  tasks {
+                    goal {
+                      tasks { id }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }|}
+      gid
+  in
+  let cyclic_tasks_resp = exec_ok ~config cyclic_tasks_query in
+  Alcotest.(check bool) "cyclic Goal.tasks trips entity edge budget" true
+    (has_budget_error cyclic_tasks_resp);
+  (* Deep cyclic Goal.tasksConnection <-> Task.goal (depth 13 <= 16) must also
+     fail closed with the same per-request entity edge budget error. *)
+  let cyclic_conn_query =
+    Printf.sprintf
+      {|{
+          node(id: %S) {
+            ... on Goal {
+              tasksConnection {
+                edges {
+                  node {
+                    goal {
+                      tasksConnection {
+                        edges {
+                          node {
+                            goal {
+                              tasksConnection {
+                                edges {
+                                  node { id }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }|}
+      gid
+  in
+  let cyclic_conn_resp = exec_ok ~config cyclic_conn_query in
+  Alcotest.(check bool) "cyclic Goal.tasksConnection trips entity edge budget"
+    true (has_budget_error cyclic_conn_resp)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -2804,6 +3211,12 @@ let () =
             `Quick test_tasks_connection_keyset_prepend_eviction_and_bad_cursor
         ; test_case "Query.node resolves Task, VerificationRun, KeeperGroup (incl. ungrouped) and enforces auth"
             `Quick test_node_resolves_task_verification_run_keeper_group_and_auth
+        ] )
+    ; ( "entityGraph"
+      , [ test_case "cross-entity edges (Goal<->Task<->VerificationRun, GoalVerificationReviewRun->Goal, McpClient->KeeperGroup) and per-request memoization"
+            `Quick test_cross_entity_edges_and_per_request_memoization
+        ; test_case "per-request entity edge budget caps cyclic Goal.tasks and Goal.tasksConnection expansion"
+            `Quick test_entity_edge_resolution_budget_caps_cyclic_expansion
         ] )
     ; ( "validation"
       , [ test_case "unknown fields, depth ceiling, mutation gate, bad variables"

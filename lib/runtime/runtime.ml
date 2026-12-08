@@ -589,6 +589,11 @@ let materialize_config
   let* lanes =
     lanes_of_decls ~dropped_bindings runtimes cfg.lane_decls
   in
+  List.iter
+    (fun (lane_id, turned_off) ->
+       Log.Server.info "runtime lane %S walks without %s: turned off in runtime.toml"
+         lane_id (String.concat ", " turned_off))
+    (turned_off_lane_candidates ~dropped_bindings cfg.lane_decls);
   (* The default is two facts, not one. [default_route] is what the file says,
      and it is what a keeper with no assignment is routed by -- the same string
      an assignment holds, resolved the same way. [rt] is the runtime that route

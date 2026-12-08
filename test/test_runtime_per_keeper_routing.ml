@@ -1637,6 +1637,65 @@ let test_a_created_lane_is_assigned_then_removed () =
     | Error _ -> ())
 ;;
 
+(* A provider the operator turned off ([enabled = false]) is left out of the
+   lanes that name it, and each lane walks the candidates that still run. A lane
+   left with none is refused, naming the provider, as a typo would be. *)
+let turned_off_provider_config ~lanes =
+  String.trim runtime_config
+  ^ {|
+
+[providers.spare]
+enabled = false
+display-name = "Spare"
+protocol = "openai-compatible-http"
+endpoint = "https://spare.example/v1"
+exact-body-timeout-s = 120.0
+
+[spare.small]
+max-concurrent = 1
+|}
+  ^ lanes
+;;
+
+let load_turned_off_provider_config ~lanes f =
+  with_model_catalog_content runtime_route_model_catalog @@ fun () ->
+  with_temp_dir "runtime-turned-off-candidate" @@ fun dir ->
+  let path = Filename.concat dir "runtime.toml" in
+  write_file path (turned_off_provider_config ~lanes);
+  f path (Runtime.load_list ~config_path:path)
+;;
+
+let test_a_lane_walks_without_a_turned_off_candidate () =
+  load_turned_off_provider_config
+    ~lanes:"\n[runtime.lanes.coding]\ncandidates = [\"spare.small\", \"openai.gpt\"]\n"
+  @@ fun path -> function
+  | Ok (_, _, _, _, lanes) ->
+    (match
+       List.find_opt (fun (lane : Runtime_lane.t) -> String.equal lane.id "coding") lanes
+     with
+     | Some lane ->
+       Alcotest.(check (list string)) "the lane walks what still runs" [ "openai.gpt" ]
+         (Runtime_lane.ordered_candidates lane)
+     | None -> Alcotest.fail "the lane did not load")
+  | Error failure ->
+    Alcotest.failf "a lane naming a turned-off provider was refused: %s"
+      (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+;;
+
+let test_a_lane_of_turned_off_candidates_only_is_refused () =
+  load_turned_off_provider_config
+    ~lanes:"\n[runtime.lanes.solo]\ncandidates = [\"spare.small\"]\n"
+  @@ fun path -> function
+  | Error (Runtime_config_error.Lane_candidate_unresolved { lane_id; resolution }) ->
+    Alcotest.(check string) "the refused lane" "solo" lane_id;
+    Alcotest.(check bool) "the refusal names the turned-off provider" true
+      (resolution.Runtime_config_error.declared_drop = Some (Runtime_config_error.Provider_disabled "spare"))
+  | Error failure ->
+    Alcotest.failf "refused for another reason: %s"
+      (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+  | Ok _ -> Alcotest.fail "a lane with no candidate that runs loaded"
+;;
+
 let lane_write_ok label = function
   | Ok _ -> ()
   | Error msg -> Alcotest.failf "%s: %s" label msg
@@ -4994,6 +5053,14 @@ let () =
             "a created lane is assigned, then removed once no keeper names it"
             `Quick
             test_a_created_lane_is_assigned_then_removed
+        ; Alcotest.test_case
+            "a lane walks without a candidate the operator turned off"
+            `Quick
+            test_a_lane_walks_without_a_turned_off_candidate
+        ; Alcotest.test_case
+            "a lane of turned-off candidates only is refused"
+            `Quick
+            test_a_lane_of_turned_off_candidates_only_is_refused
         ; Alcotest.test_case
             "a lane the default walks is not removed"
             `Quick

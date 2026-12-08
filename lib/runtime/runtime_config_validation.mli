@@ -29,6 +29,15 @@ val lanes_of_decls :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
   Runtime_instance.t list -> Runtime_schema.lane_decl list ->
   (Runtime_lane.t list, Runtime_config_error.load_failure) result
+(** Each lane keeps the candidates that run, in their order. A candidate whose
+    binding or provider the operator turned off ([Binding_disabled],
+    [Provider_disabled]) is left out. Any other unresolved candidate, or a lane
+    left with none, is [Lane_candidate_unresolved]. *)
+
+val turned_off_lane_candidates :
+  dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
+  Runtime_schema.lane_decl list -> (string * string list) list
+(** For each lane that names one, the candidates the operator turned off. *)
 val validate_runtime_max_context : Runtime_instance.t list -> (unit, Runtime_config_error.load_failure) result
 (** Refuse a runtime with no resolvable window, then a Claude Code runtime
     whose resolved window is below

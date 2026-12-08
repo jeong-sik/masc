@@ -166,6 +166,16 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
       run: () => navigate(ROUTE.accountAllowlist),
     },
     {
+      id: 'account:changes',
+      label: 'Account: Access Changes (활동 기록)',
+      category: 'Account',
+      keywords: ['account', 'changes', 'activity', 'audit', 'log', '활동 기록', '변경'],
+      group: 'Account',
+      subtitle: adminLocked ? `${ROUTE.accountChanges} · Admin only` : ROUTE.accountChanges,
+      locked: adminLocked,
+      run: () => navigate(ROUTE.accountChanges),
+    },
+    {
       id: 'account:reload-session',
       label: 'Account: Refresh Auth Session',
       category: 'Account',

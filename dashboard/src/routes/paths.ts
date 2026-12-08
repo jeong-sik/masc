@@ -35,6 +35,7 @@ export const ROUTE = {
   accountPermissionSets: '/account/permission-sets',
   accountInvites: '/account/invites',
   accountAllowlist: '/account/allowlist',
+  accountChanges: '/account/changes',
 } as const
 
 /** The tabs of one Keeper's page, in the order the page shows them. */

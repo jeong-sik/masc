@@ -208,6 +208,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
       { id: 'permission-sets', label: 'Permission Sets', path: ROUTE.accountPermissionSets, access: 'admin', defaultProvenance: 'SYNCED' },
       { id: 'invites', label: 'Invites', path: ROUTE.accountInvites, access: 'admin', defaultProvenance: 'SYNCED' },
       { id: 'allowlist', label: 'Allowlist', path: ROUTE.accountAllowlist, access: 'admin', defaultProvenance: 'SYNCED' },
+      { id: 'changes', label: '활동 기록', path: ROUTE.accountChanges, access: 'admin', defaultProvenance: 'SYNCED' },
     ],
   },
 ])
@@ -256,6 +257,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'account-permission-sets', workspace: 'account', subroute: 'permission-sets', path: ROUTE.accountPermissionSets, label: 'Account: Permission Sets', keywords: ['account', 'permission', 'permission set', 'boundary', 'rbac', '권한 묶음'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-invites', workspace: 'account', subroute: 'invites', path: ROUTE.accountInvites, label: 'Account: Invitations', keywords: ['account', 'invite', '초대'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-allowlist', workspace: 'account', subroute: 'allowlist', path: ROUTE.accountAllowlist, label: 'Account: Sign-In Allowlist', keywords: ['account', 'allowlist', 'google', 'github', '허용 목록'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'account-changes', workspace: 'account', subroute: 'changes', path: ROUTE.accountChanges, label: 'Account: Access Changes (활동 기록)', keywords: ['account', 'changes', 'activity', 'audit', 'log', '활동 기록', '변경'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
 ])
 
 /**

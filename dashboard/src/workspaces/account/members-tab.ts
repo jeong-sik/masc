@@ -24,7 +24,7 @@ import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/au
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
 import { MemberAccessPanel } from './member-access'
-import { ROLE_WORDS } from './words'
+import { CAUSE_WORDS, ROLE_WORDS } from './words'
 import {
   REVOKE_ADMIN_CAUSES,
   attachMemberPermissionSet,
@@ -42,11 +42,6 @@ import {
   type PermissionSetRecord,
   type RevokeAdminCause,
 } from './wire'
-
-const CAUSE_LABELS: Readonly<Record<RevokeAdminCause, string>> = Object.freeze({
-  security_incident: '보안 사고 대응',
-  operational: '운영 권한 조정',
-})
 
 const STATUS_WORDS: Readonly<Record<MemberStatus, string>> = Object.freeze({
   active: '활성',
@@ -391,7 +386,7 @@ export function MembersTab(): ReactElement {
                           onSubmit=${(e: SyntheticEvent) => {
                             e.preventDefault()
                             if (revokeCause !== 'security_incident' && revokeCause !== 'operational') return
-                            void runAction(member.userId, `관리자 내리기 (${CAUSE_LABELS[revokeCause]})`, () => revokeAdminMember(member.userId, revokeCause))
+                            void runAction(member.userId, `관리자 내리기 (${CAUSE_WORDS[revokeCause]})`, () => revokeAdminMember(member.userId, revokeCause))
                           }}
                         >
                           <label className="ap-field">
@@ -405,7 +400,7 @@ export function MembersTab(): ReactElement {
                             >
                               <option value="">이유를 고르세요…</option>
                               ${REVOKE_ADMIN_CAUSES.map((c) => html`
-                                <option key=${c} value=${c}>${CAUSE_LABELS[c]}</option>
+                                <option key=${c} value=${c}>${CAUSE_WORDS[c]}</option>
                               `)}
                             </select>
                           </label>

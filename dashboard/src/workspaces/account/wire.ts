@@ -8,6 +8,7 @@
  *   one person's access is in `member-access.ts`
  * - `GET/POST/DELETE /api/v1/auth/invites`
  * - `GET/POST/DELETE /api/v1/auth/allowlist`
+ * - `GET /api/v1/auth/changes` (the access changes of the authorization log, for an Admin)
  */
 
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
@@ -835,4 +836,271 @@ export function detachMemberPermissionSet(
     undefined,
     { fetchImpl },
   )
+}
+
+// ── Access changes (Admin-only, lib/auth/login_change_routes.mli) ───────
+
+/** Who made a change. A person who just joined is the author of their own admission, so a human author is not an Admin. */
+export type ChangeAuthor =
+  | { readonly kind: 'human'; readonly userId: string }
+  | { readonly kind: 'service'; readonly serviceId: string }
+  | { readonly kind: 'local_operator' }
+  | { readonly kind: 'system_cron' }
+  | { readonly kind: 'system_maintenance' }
+  | { readonly kind: 'unrecognised' }
+
+/** The subjects that are named by one id (`Authz_records.Subject.t`). */
+export const PLAIN_SUBJECT_KINDS = [
+  'grant',
+  'credential',
+  'human',
+  'service',
+  'runtime',
+  'session',
+  'pat',
+  'service_credential',
+  'player_credential',
+  'invite',
+  'registration',
+  'policy',
+] as const
+
+export type PlainSubjectKind = (typeof PLAIN_SUBJECT_KINDS)[number]
+
+export type ChangeSubject =
+  | { readonly kind: PlainSubjectKind; readonly id: string }
+  | { readonly kind: 'keeper_conversation'; readonly owner: string; readonly id: string }
+  | { readonly kind: 'unrecognised' }
+
+export type ChangeMode = 'fresh_bootstrap' | 'off' | 'reactivate' | 'unrecognised'
+
+/** The cause of taking an Admin down, as `revoke-admin` sends it, or a cause this dashboard does not know. */
+export type ChangeCause = RevokeAdminCause | 'unrecognised'
+
+/** How a person joined: through an invite, through an allowlist registration, or a way this dashboard does not know. */
+export type ChangeThrough =
+  | { readonly kind: 'invite'; readonly id: string }
+  | { readonly kind: 'registration'; readonly id: string }
+  | { readonly kind: 'unrecognised' }
+
+export type AccessChange =
+  | { readonly kind: 'mode_changed'; readonly mode: ChangeMode }
+  | { readonly kind: 'invite_issued'; readonly inviteId: string; readonly role: MemberRole; readonly expiresAtMs: number }
+  | { readonly kind: 'invite_revoked'; readonly inviteId: string }
+  | { readonly kind: 'person_joined'; readonly userId: string; readonly identity: ExternalIdentity; readonly through: ChangeThrough }
+  | { readonly kind: 'admin_granted'; readonly userId: string }
+  | { readonly kind: 'admin_revoked'; readonly userId: string; readonly cause: ChangeCause }
+  | { readonly kind: 'person_disabled'; readonly userId: string }
+  | { readonly kind: 'person_enabled'; readonly userId: string }
+  | { readonly kind: 'person_deleted'; readonly userId: string; readonly identity: ExternalIdentity }
+  | { readonly kind: 'allowlist_registered'; readonly registrationId: string; readonly identity: ExternalIdentity }
+  | { readonly kind: 'allowlist_removed'; readonly registrationId: string }
+  | { readonly kind: 'permission_set_created'; readonly permissionSetId: string }
+  | { readonly kind: 'permission_set_revised'; readonly permissionSetId: string }
+  | { readonly kind: 'permission_set_deleted'; readonly permissionSetId: string }
+  | { readonly kind: 'permission_set_attached'; readonly userId: string; readonly permissionSetId: string }
+  | { readonly kind: 'permission_set_detached'; readonly userId: string }
+  | { readonly kind: 'permission_revoked'; readonly subject: ChangeSubject }
+  | { readonly kind: 'block_cancelled'; readonly subject: ChangeSubject }
+  | { readonly kind: 'recovery_recorded' }
+  | { readonly kind: 'unrecognised' }
+
+export interface ChangeEntry {
+  readonly seq: number
+  readonly atMs: number
+  readonly author: ChangeAuthor
+  readonly change: AccessChange
+}
+
+/** The head of the chain the page was read at: its last `seq` and the first characters of its hash. */
+export interface ChangesHead {
+  readonly seq: number
+  readonly hash: string
+}
+
+export interface ChangesPage {
+  /** Newest first. */
+  readonly changes: readonly ChangeEntry[]
+  readonly head: ChangesHead
+  /** The server's ring holds changes older than the last one of this page. */
+  readonly more: boolean
+  /** The ring let older changes go: they exist only in the server's authz.jsonl file. */
+  readonly older: boolean
+}
+
+function safeSeq(v: unknown): number | null {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null
+}
+
+function changeString(row: Record<string, unknown>, field: string, kind: string): string {
+  const value = nonEmptyString(row[field])
+  if (value === null) throw new Error(`Invalid change ${kind}: missing ${field}`)
+  return value
+}
+
+function decodeChangeAuthor(raw: unknown): ChangeAuthor {
+  if (!isRecord(raw)) throw new Error('Invalid change author')
+  const kind = nonEmptyString(raw.kind)
+  if (kind === null) throw new Error('Change author missing kind')
+  switch (kind) {
+    case 'human': return { kind: 'human', userId: changeString(raw, 'user_id', 'author human') }
+    case 'service': return { kind: 'service', serviceId: changeString(raw, 'service_id', 'author service') }
+    case 'local_operator': return { kind: 'local_operator' }
+    case 'system_cron': return { kind: 'system_cron' }
+    case 'system_maintenance': return { kind: 'system_maintenance' }
+    default: return { kind: 'unrecognised' }
+  }
+}
+
+const PLAIN_SUBJECT_KIND_SET: ReadonlySet<string> = new Set(PLAIN_SUBJECT_KINDS)
+
+function isPlainSubjectKind(kind: string): kind is PlainSubjectKind {
+  return PLAIN_SUBJECT_KIND_SET.has(kind)
+}
+
+function decodeChangeSubject(raw: unknown): ChangeSubject {
+  if (!isRecord(raw)) throw new Error('Invalid change subject')
+  const kind = nonEmptyString(raw.kind)
+  if (kind === null) throw new Error('Change subject missing kind')
+  if (kind === 'keeper_conversation') {
+    return {
+      kind: 'keeper_conversation',
+      owner: changeString(raw, 'owner', 'subject keeper_conversation'),
+      id: changeString(raw, 'id', 'subject keeper_conversation'),
+    }
+  }
+  if (isPlainSubjectKind(kind)) return { kind, id: changeString(raw, 'id', `subject ${kind}`) }
+  return { kind: 'unrecognised' }
+}
+
+function decodeChangeMode(raw: unknown): ChangeMode {
+  return raw === 'fresh_bootstrap' || raw === 'off' || raw === 'reactivate' ? raw : 'unrecognised'
+}
+
+function decodeChangeCause(raw: unknown): ChangeCause {
+  return raw === 'security_incident' || raw === 'operational' ? raw : 'unrecognised'
+}
+
+function decodeChangeThrough(raw: unknown): ChangeThrough {
+  if (!isRecord(raw)) throw new Error('Invalid change through')
+  const kind = nonEmptyString(raw.kind)
+  if (kind === null) throw new Error('Change through missing kind')
+  switch (kind) {
+    case 'invite': return { kind: 'invite', id: changeString(raw, 'id', 'through invite') }
+    case 'registration': return { kind: 'registration', id: changeString(raw, 'id', 'through registration') }
+    default: return { kind: 'unrecognised' }
+  }
+}
+
+function decodeAccessChange(raw: unknown): AccessChange {
+  if (!isRecord(raw)) throw new Error('Invalid change object')
+  const kind = nonEmptyString(raw.kind)
+  if (kind === null) throw new Error('Change missing kind')
+  switch (kind) {
+    case 'mode_changed':
+      return { kind: 'mode_changed', mode: decodeChangeMode(raw.mode) }
+    case 'invite_issued': {
+      const expiresAtMs = safeTimestampMs(raw.expires_at_ms)
+      if (expiresAtMs === null) throw new Error('Invalid change invite_issued: expires_at_ms')
+      return {
+        kind: 'invite_issued',
+        inviteId: changeString(raw, 'invite_id', kind),
+        role: decodeMemberRole(raw.role),
+        expiresAtMs,
+      }
+    }
+    case 'invite_revoked':
+      return { kind: 'invite_revoked', inviteId: changeString(raw, 'invite_id', kind) }
+    case 'person_joined':
+      return {
+        kind: 'person_joined',
+        userId: changeString(raw, 'user_id', kind),
+        identity: decodeExternalIdentity(raw.identity),
+        through: decodeChangeThrough(raw.through),
+      }
+    case 'admin_granted':
+      return { kind: 'admin_granted', userId: changeString(raw, 'user_id', kind) }
+    case 'admin_revoked':
+      return { kind: 'admin_revoked', userId: changeString(raw, 'user_id', kind), cause: decodeChangeCause(raw.cause) }
+    case 'person_disabled':
+      return { kind: 'person_disabled', userId: changeString(raw, 'user_id', kind) }
+    case 'person_enabled':
+      return { kind: 'person_enabled', userId: changeString(raw, 'user_id', kind) }
+    case 'person_deleted':
+      return {
+        kind: 'person_deleted',
+        userId: changeString(raw, 'user_id', kind),
+        identity: decodeExternalIdentity(raw.identity),
+      }
+    case 'allowlist_registered':
+      return {
+        kind: 'allowlist_registered',
+        registrationId: changeString(raw, 'registration_id', kind),
+        identity: decodeExternalIdentity(raw.identity),
+      }
+    case 'allowlist_removed':
+      return { kind: 'allowlist_removed', registrationId: changeString(raw, 'registration_id', kind) }
+    case 'permission_set_created':
+      return { kind: 'permission_set_created', permissionSetId: changeString(raw, 'permission_set_id', kind) }
+    case 'permission_set_revised':
+      return { kind: 'permission_set_revised', permissionSetId: changeString(raw, 'permission_set_id', kind) }
+    case 'permission_set_deleted':
+      return { kind: 'permission_set_deleted', permissionSetId: changeString(raw, 'permission_set_id', kind) }
+    case 'permission_set_attached':
+      return {
+        kind: 'permission_set_attached',
+        userId: changeString(raw, 'user_id', kind),
+        permissionSetId: changeString(raw, 'permission_set_id', kind),
+      }
+    case 'permission_set_detached':
+      return { kind: 'permission_set_detached', userId: changeString(raw, 'user_id', kind) }
+    case 'permission_revoked':
+      return { kind: 'permission_revoked', subject: decodeChangeSubject(raw.subject) }
+    case 'block_cancelled':
+      return { kind: 'block_cancelled', subject: decodeChangeSubject(raw.subject) }
+    case 'recovery_recorded':
+      return { kind: 'recovery_recorded' }
+    default:
+      return { kind: 'unrecognised' }
+  }
+}
+
+export function decodeChangesPage(raw: unknown): ChangesPage {
+  if (!isRecord(raw) || !Array.isArray(raw.changes) || !isRecord(raw.head)) {
+    throw new Error('Invalid changes payload')
+  }
+  if (typeof raw.more !== 'boolean' || typeof raw.older !== 'boolean') {
+    throw new Error('Invalid changes payload: more and older must be booleans')
+  }
+  const headSeq = safeSeq(raw.head.seq)
+  const headHash = nonEmptyString(raw.head.hash)
+  if (headSeq === null || headHash === null) throw new Error('Invalid changes head')
+  const seen = new Set<number>()
+  const changes: ChangeEntry[] = []
+  for (const row of raw.changes) {
+    if (!isRecord(row)) throw new Error('Invalid change row')
+    const seq = safeSeq(row.seq)
+    const atMs = safeTimestampMs(row.at_ms)
+    if (seq === null || atMs === null) throw new Error('Invalid change metadata')
+    if (seen.has(seq)) throw new Error(`Duplicate change seq: ${seq}`)
+    seen.add(seq)
+    changes.push({ seq, atMs, author: decodeChangeAuthor(row.author), change: decodeAccessChange(row.change) })
+  }
+  return { changes, head: { seq: headSeq, hash: headHash }, more: raw.more, older: raw.older }
+}
+
+const CHANGES_PATH = '/api/v1/auth/changes'
+
+/** The address of one page: the newest changes, or those below the `seq` in `before`. The limit is the server's default. */
+export function changesPath(before?: number): string {
+  if (before === undefined) return CHANGES_PATH
+  return `${CHANGES_PATH}?${new URLSearchParams({ before: String(before) }).toString()}`
+}
+
+export function listChanges(
+  before?: number,
+  fetchImpl?: typeof fetch,
+  signal?: AbortSignal,
+): Promise<Result<ChangesPage, ApiError>> {
+  return apiGet<ChangesPage>(changesPath(before), { fetchImpl, signal, decode: decodeChangesPage })
 }

@@ -888,18 +888,18 @@ let emit_best_effort ~label ~config envelope =
       Log.Keeper.warn "patchbay_runtime: %s raised: %s" label
         (Printexc.to_string exn)
 
-let fact_of_task_action = function
-  | Masc_domain.Submit_for_verification -> Patchbay_signal.Task_submitted
+let task_move_of_action = function
+  | Masc_domain.Submit_for_verification -> Patchbay_producer.Submitted
   | Masc_domain.Claim ->
-      Patchbay_signal.Task_transitioned Patchbay_signal.Task_claimed
+      Patchbay_producer.Transitioned Patchbay_signal.Task_claimed
   | Masc_domain.Start ->
-      Patchbay_signal.Task_transitioned Patchbay_signal.Task_started
+      Patchbay_producer.Transitioned Patchbay_signal.Task_started
   | Masc_domain.Done_action ->
-      Patchbay_signal.Task_transitioned Patchbay_signal.Task_done
+      Patchbay_producer.Transitioned Patchbay_signal.Task_done
   | Masc_domain.Cancel ->
-      Patchbay_signal.Task_transitioned Patchbay_signal.Task_cancelled
+      Patchbay_producer.Transitioned Patchbay_signal.Task_cancelled
   | Masc_domain.Release ->
-      Patchbay_signal.Task_transitioned Patchbay_signal.Task_released
+      Patchbay_producer.Transitioned Patchbay_signal.Task_released
 
 let observe_task_transition config ~agent_name ~task_id ~transition ~details =
   let action_tag = Masc_domain.task_action_to_string transition in
@@ -910,60 +910,39 @@ let observe_task_transition config ~agent_name ~task_id ~transition ~details =
   let actor =
     if String.equal (String.trim agent_name) "" then None else Some agent_name
   in
-  let envelope : Patchbay_signal.trigger_envelope =
+  Patchbay_producer.Task_moved
     {
       event_id;
-      source = Patchbay_first_class.Mod_tasks;
-      subject_key = task_id;
-      fact = fact_of_task_action transition;
-      refs =
-        [
-          {
-            Patchbay_first_class.kind = Patchbay_first_class.Task_ref;
-            id = task_id;
-            revision_digest;
-          };
-        ];
+      task_id;
+      move = task_move_of_action transition;
+      revision_digest;
       actor;
     }
-  in
-  emit_best_effort ~label:"task_transition" ~config envelope
+  |> Patchbay_producer.envelope
+  |> emit_best_effort ~label:"task_transition" ~config
 
 let observe_verification_verdict config ~task_id ~authority ~verification_id
     ~decision =
-  let verdict, decision_tag =
+  let verdict =
     match decision with
-    | `Approve _ -> (Patchbay_signal.Verdict_approved, "approved")
-    | `Reject _ -> (Patchbay_signal.Verdict_rejected, "rejected")
+    | `Approve _ -> Patchbay_signal.Verdict_approved
+    | `Reject _ -> Patchbay_signal.Verdict_rejected
   in
   let actor =
     match authority with
     | Masc_domain.System_llm_agent { agent_run_id } -> Some agent_run_id
     | Masc_domain.Human_operator { operator_id } -> Some operator_id
   in
-  let envelope : Patchbay_signal.trigger_envelope =
+  Patchbay_producer.Verdict_given
     {
       event_id = next_event_id ~prefix:"verdict";
-      source = Patchbay_first_class.Mod_verifier;
-      subject_key = task_id;
-      fact = Patchbay_signal.Verification_verdict verdict;
-      refs =
-        [
-          {
-            Patchbay_first_class.kind = Patchbay_first_class.Task_ref;
-            id = task_id;
-            revision_digest = verification_id;
-          };
-          {
-            Patchbay_first_class.kind = Patchbay_first_class.Verification_ref;
-            id = verification_id;
-            revision_digest = decision_tag;
-          };
-        ];
+      task_id;
+      verification_id;
+      verdict;
       actor;
     }
-  in
-  emit_best_effort ~label:"verification_verdict" ~config envelope
+  |> Patchbay_producer.envelope
+  |> emit_best_effort ~label:"verification_verdict" ~config
 
 let current_keeper_safe () =
   try Dispatch_caller.current_keeper () with Effect.Unhandled _ -> None
@@ -1092,30 +1071,21 @@ let observe_tool_dispatch outcome result =
           let tool_name = Tool_result.tool_name r in
           (* Do not collapse Tool_result.Deferred into Tool_succeeded
              (lib/tool_types/tool_result.mli: deferred calls have not settled). *)
-          let fact_opt =
+          let outcome_opt =
             match r with
-            | Tool_result.Completed _ ->
-                Some (Patchbay_signal.Tool_succeeded { tool_name })
+            | Tool_result.Completed _ -> Some Patchbay_producer.Succeeded
             | Tool_result.Deferred _ -> None
-            | Tool_result.Failed _ ->
-                Some (Patchbay_signal.Tool_failed { tool_name })
+            | Tool_result.Failed _ -> Some Patchbay_producer.Failed
           in
-          match fact_opt with
+          match outcome_opt with
           | None -> ()
-          | Some fact ->
+          | Some outcome ->
               let actor = current_keeper_safe () in
               let event_id = next_event_id ~prefix:"tool" in
-              let envelope : Patchbay_signal.trigger_envelope =
-                {
-                  event_id;
-                  source = Patchbay_first_class.Mod_tool tool_name;
-                  subject_key = tool_name;
-                  fact;
-                  refs = [];
-                  actor;
-                }
-              in
-              dispatch_tool_envelope ~config envelope))
+              Patchbay_producer.Tool_settled
+                { event_id; tool_name; outcome; actor }
+              |> Patchbay_producer.envelope
+              |> dispatch_tool_envelope ~config))
 
 let rec chain_atomic_hook cell wrap =
   let prev = Atomic.get cell in
@@ -1224,17 +1194,10 @@ let on_keeper_turn_finished ~base_path ~keeper_name =
           Eio.Switch.check sw;
           Eio.Fiber.fork ~sw (fun () ->
               Eio.Fiber.yield ();
-              let envelope : Patchbay_signal.trigger_envelope =
-                {
-                  event_id = next_event_id ~prefix:"turn";
-                  source = Patchbay_first_class.Mod_keeper keeper_name;
-                  subject_key = keeper_name;
-                  fact = Patchbay_signal.Turn_closed;
-                  refs = [];
-                  actor = Some keeper_name;
-                }
-              in
-              emit_best_effort ~label:"turn_closed" ~config envelope;
+              Patchbay_producer.Keeper_turn_closed
+                { event_id = next_event_id ~prefix:"turn"; keeper_name }
+              |> Patchbay_producer.envelope
+              |> emit_best_effort ~label:"turn_closed" ~config;
               try on_keeper_idle ~config ~keeper_name () with
               | Eio.Cancel.Cancelled _ as exn -> raise exn
               | exn ->

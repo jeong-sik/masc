@@ -1,0 +1,210 @@
+module FC = Patchbay_first_class
+module S = Patchbay_signal
+
+type task_move =
+  | Submitted
+  | Transitioned of S.task_transition
+
+type tool_outcome =
+  | Succeeded
+  | Failed
+
+type t =
+  | Task_moved of {
+      event_id : string;
+      task_id : string;
+      move : task_move;
+      revision_digest : string;
+      actor : string option;
+    }
+  | Verdict_given of {
+      event_id : string;
+      task_id : string;
+      verification_id : string;
+      verdict : S.verdict;
+      actor : string option;
+    }
+  | Tool_settled of {
+      event_id : string;
+      tool_name : string;
+      outcome : tool_outcome;
+      actor : string option;
+    }
+  | Keeper_turn_closed of {
+      event_id : string;
+      keeper_name : string;
+    }
+  | Addon_output_committed of {
+      event_id : string;
+      run_id : string;
+      installation_id : string;
+      output_id : string;
+      output_ref : FC.payload_ref;
+    }
+  | Addon_action_completed of {
+      event_id : string;
+      run_id : string;
+      installation_id : string;
+      action_id : string;
+      subject_key : string;
+      output_ref : FC.payload_ref;
+    }
+
+(* The facts each constructor emits: the module an event comes from and the
+   fact it carries. [envelope] and [produces] both read these, and a cable's
+   out jack hears an event by these two alone. *)
+
+let task_voice move =
+  let fact =
+    match move with
+    | Submitted -> S.Task_submitted
+    | Transitioned transition -> S.Task_transitioned transition
+  in
+  (FC.Mod_tasks, fact)
+
+let verdict_voice verdict = (FC.Mod_verifier, S.Verification_verdict verdict)
+
+let tool_voice ~tool_name outcome =
+  let fact =
+    match outcome with
+    | Succeeded -> S.Tool_succeeded { tool_name }
+    | Failed -> S.Tool_failed { tool_name }
+  in
+  (FC.Mod_tool tool_name, fact)
+
+let turn_voice ~keeper_name = (FC.Mod_keeper keeper_name, S.Turn_closed)
+
+let addon_output_voice ~run_id ~installation_id ~output_id =
+  ( FC.Mod_addon { run_id; installation_id },
+    S.Addon_output_committed { output_id } )
+
+let addon_action_voice ~run_id ~installation_id ~action_id =
+  ( FC.Mod_addon { run_id; installation_id },
+    S.Addon_action_completed { action_id } )
+
+let pointer kind ~id ~revision_digest : FC.payload_ref =
+  { kind; id; revision_digest }
+
+let envelope : t -> S.trigger_envelope = function
+  | Task_moved { event_id; task_id; move; revision_digest; actor } ->
+      let source, fact = task_voice move in
+      {
+        event_id;
+        source;
+        subject_key = task_id;
+        fact;
+        refs = [ pointer FC.Task_ref ~id:task_id ~revision_digest ];
+        actor;
+      }
+  | Verdict_given { event_id; task_id; verification_id; verdict; actor } ->
+      let source, fact = verdict_voice verdict in
+      {
+        event_id;
+        source;
+        subject_key = task_id;
+        fact;
+        refs =
+          [
+            pointer FC.Task_ref ~id:task_id ~revision_digest:verification_id;
+            pointer FC.Verification_ref ~id:verification_id
+              ~revision_digest:(S.verdict_to_string verdict);
+          ];
+        actor;
+      }
+  | Tool_settled { event_id; tool_name; outcome; actor } ->
+      let source, fact = tool_voice ~tool_name outcome in
+      { event_id; source; subject_key = tool_name; fact; refs = []; actor }
+  | Keeper_turn_closed { event_id; keeper_name } ->
+      let source, fact = turn_voice ~keeper_name in
+      {
+        event_id;
+        source;
+        subject_key = keeper_name;
+        fact;
+        refs = [];
+        actor = Some keeper_name;
+      }
+  | Addon_output_committed
+      { event_id; run_id; installation_id; output_id; output_ref } ->
+      let source, fact =
+        addon_output_voice ~run_id ~installation_id ~output_id
+      in
+      {
+        event_id;
+        source;
+        subject_key = output_ref.id;
+        fact;
+        refs = [ output_ref ];
+        actor = None;
+      }
+  | Addon_action_completed
+      { event_id; run_id; installation_id; action_id; subject_key; output_ref }
+    ->
+      let source, fact =
+        addon_action_voice ~run_id ~installation_id ~action_id
+      in
+      { event_id; source; subject_key; fact; refs = [ output_ref ]; actor = None }
+
+let task_moves =
+  Submitted
+  :: List.map
+       (fun transition -> Transitioned transition)
+       [
+         S.Task_claimed;
+         S.Task_started;
+         S.Task_done;
+         S.Task_cancelled;
+         S.Task_released;
+       ]
+
+let verdicts = [ S.Verdict_approved; S.Verdict_rejected ]
+let tool_outcomes = [ Succeeded; Failed ]
+
+let addon_port_id : FC.out_port -> string option = function
+  | FC.Out_addon_output id | FC.Out_addon_action_completed id -> Some id
+  | FC.Out_all | FC.Out_turn_closed | FC.Out_task_submitted
+  | FC.Out_task_claimed | FC.Out_task_started | FC.Out_task_done
+  | FC.Out_task_cancelled | FC.Out_verdict_approved | FC.Out_verdict_rejected
+  | FC.Out_artifact_published | FC.Out_group_all_idle | FC.Out_stalled
+  | FC.Out_goal_phase_changed | FC.Out_goal_verifying
+  | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
+  | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
+  | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled
+  | FC.Out_fusion_degraded | FC.Out_board_post_published
+  | FC.Out_board_comment_published | FC.Out_board_upvoted
+  | FC.Out_schedule_tick | FC.Out_schedule_completed | FC.Out_schedule_failed
+  | FC.Out_connector_message_received | FC.Out_connector_mention_received
+  | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed
+  | FC.Out_candle_payout_recorded | FC.Out_utility_fire
+  | FC.Out_switch_branch _ ->
+      None
+
+(* Every voice a constructor has from [jack]'s module, named with the jack's
+   names. Another name would give the same answer, except an add-on's output
+   or action id: an add-on port names the one it rings for. [out.all] rings
+   for any id, so the installation's own name stands in. *)
+let voices_from ({ owner; port } : FC.out_jack) =
+  match owner with
+  | FC.Mod_tasks -> List.map task_voice task_moves
+  | FC.Mod_verifier -> List.map verdict_voice verdicts
+  | FC.Mod_tool tool_name -> List.map (tool_voice ~tool_name) tool_outcomes
+  | FC.Mod_keeper keeper_name -> [ turn_voice ~keeper_name ]
+  | FC.Mod_addon { run_id; installation_id } ->
+      let id = Option.value (addon_port_id port) ~default:installation_id in
+      [
+        addon_output_voice ~run_id ~installation_id ~output_id:id;
+        addon_action_voice ~run_id ~installation_id ~action_id:id;
+      ]
+  | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_fusion _ | FC.Mod_board _
+  | FC.Mod_schedule _ | FC.Mod_connector _ | FC.Mod_artifacts | FC.Mod_candle
+  | FC.Mod_utility _ ->
+      []
+
+(* The engine's match before a cable's filter and gate. *)
+let rings (jack : FC.out_jack) (source, fact) =
+  FC.equal_module_addr jack.owner source
+  && S.out_port_matches_fact jack.port fact
+
+let produces jack =
+  Result.is_ok (FC.validate_out_jack jack)
+  && List.exists (rings jack) (voices_from jack)

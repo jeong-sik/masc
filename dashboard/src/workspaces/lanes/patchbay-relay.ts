@@ -68,6 +68,8 @@ export type SavePatchOutcome =
   | { readonly kind: 'saved'; readonly patch: PatchbayPatch }
   | { readonly kind: 'validation_failure'; readonly reason: string }
   | { readonly kind: 'authority_denied'; readonly reason: string }
+  /** `createOnly` found a patch file that already holds the id. Nothing was written. */
+  | { readonly kind: 'already_exists'; readonly id: string }
 
 export type DeletePatchOutcome =
   | { readonly kind: 'deleted'; readonly id: string }
@@ -114,7 +116,9 @@ export interface SaveGroupInput {
 
 export interface PatchbayTransport {
   readonly loadSnapshot: (signal: AbortSignal) => Promise<Result<PatchbaySnapshot, ApiError>>
-  readonly savePatch: (id: string, toml: string) => Promise<Result<SavePatchOutcome, ApiError>>
+  /** `createOnly` is true for a patch that was never saved: the server then
+   *  refuses the save when the id is already used, and replaces nothing. */
+  readonly savePatch: (id: string, toml: string, createOnly: boolean) => Promise<Result<SavePatchOutcome, ApiError>>
   readonly deletePatch: (id: string) => Promise<Result<DeletePatchOutcome, ApiError>>
   readonly saveGroup: (input: SaveGroupInput) => Promise<Result<SaveGroupOutcome, ApiError>>
   readonly deleteGroup: (id: string) => Promise<Result<DeleteGroupOutcome, ApiError>>
@@ -260,13 +264,16 @@ const patchbayRelayQuery = graphql`
 `
 
 const patchbaySavePatchMutation = graphql`
-  mutation PatchbayRelaySavePatchMutation($id: String!, $toml: String!) {
-    savePatch(id: $id, toml: $toml) {
+  mutation PatchbayRelaySavePatchMutation($id: String!, $toml: String!, $createOnly: Boolean!) {
+    savePatch(id: $id, toml: $toml, createOnly: $createOnly) {
       __typename
       ... on SavePatchSuccess {
         patch {
           ...PatchbayRelayPatch_patch
         }
+      }
+      ... on PatchAlreadyExists {
+        id
       }
       ... on PatchValidationFailure {
         reason
@@ -706,8 +713,11 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     }
   },
 
-  async savePatch(id, toml) {
-    const res = await commitRelayMutation<PatchbayRelaySavePatchMutation>(patchbaySavePatchMutation, { id, toml })
+  async savePatch(id, toml, createOnly) {
+    const res = await commitRelayMutation<PatchbayRelaySavePatchMutation>(
+      patchbaySavePatchMutation,
+      { id, toml, createOnly },
+    )
     if (!res.ok) return res
     const payload = res.value.savePatch
     try {
@@ -721,6 +731,8 @@ export const defaultPatchbayTransport: PatchbayTransport = {
           return ok({ kind: 'validation_failure', reason: payload.reason })
         case 'PatchAuthorityDenied':
           return ok({ kind: 'authority_denied', reason: payload.reason })
+        case 'PatchAlreadyExists':
+          return ok({ kind: 'already_exists', id: payload.id })
         default:
           return err(failClosedDecode(`Unknown SavePatchResult: ${payload.__typename}`))
       }

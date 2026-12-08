@@ -1242,6 +1242,18 @@ export function nextUniqueSlug(prefix: string, existing: Iterable<string>): stri
   return `${cleanPrefix}-${n}`
 }
 
+/** The id for a new patch whose own id `takenId` turned out to be used: the
+ *  next free number under the same name. An id that ends in a number keeps
+ *  its name and takes the next number (`patch-1` becomes `patch-2`); any other
+ *  id gets a number (`release` becomes `release-1`). */
+export function nextFreePatchId(takenId: string, existing: Iterable<string>): string {
+  const cut = takenId.lastIndexOf('-')
+  const tail = cut > 0 ? takenId.slice(cut + 1) : ''
+  const numbered = tail !== '' && [...tail].every((ch) => ch >= '0' && ch <= '9')
+  const name = numbered ? takenId.slice(0, cut) : takenId
+  return nextUniqueSlug(name, [...existing, takenId])
+}
+
 function humanTokenLabel(token: string): string {
   switch (token) {
     case 'build':

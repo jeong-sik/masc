@@ -87,6 +87,11 @@ or takeover. The receipt carries current SDK name/ownership and `observedAt`;
 these observations do not establish permission or login success.
 Control-changing calls and failed refreshes invalidate the cached observation.
 
+A site's browser permission prompt (a notification request, for example) makes
+ego hand the Space to the user by itself and answer the step with a notice to
+wait for the user. The prompt needs no answer: `take_over` on that client
+returns the Space at once, and later steps run with the prompt still open.
+
 After the operator explicitly completes a handed-off step, `take_over` on the
 same client returns the native user-boundary Page as `activeTabId`/`egoPage`.
 It can be unmanaged (`label:null`); explicitly `adopt_tab` the observed ID

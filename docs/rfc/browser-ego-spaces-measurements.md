@@ -149,4 +149,21 @@ ego 가 스스로 넘기면서 그 단계에 준 답이다(0.6.4.31, 원문).
 - Space 가 사용자에게 넘어갔다고 사람이 그 Space 를 쓰고 있는 것은 아니다. 12-07 에 운영자는 그 Space 를 쓰지 않았다.
 - 12-07 에 권한 창을 만난 Keeper 는 운영자에게 묻고 기다린 뒤, clientId 를 준 `take_over` 로 되찾았다. 그동안 같은 Space 를 쓰던 Keeper 셋이 거절을 받았다.
 - 그 셋 가운데 하나는 `take_over` 를 `lane=live` 로 clientId 없이 불렀고 거절됐다. 그 길은 worker 가 user 소유나 사라짐으로 알린 Space 만 되찾는다.
-- 권한 창이 뜬 채로 되찾으면 창이 어떻게 되는지는 `미실측`이다. 권한을 미리 거절로 정해 두면 창과 넘김이 생기지 않는지도 `미실측`이다.
+- 권한 창이 뜬 채로 되찾는 일과 권한을 미리 정해 두는 일은 아래 E12 ~ E14 에서 쟀다.
+
+## 권한 창 실측 (2026-12-08, ego-browser 0.6.4.31)
+
+`Profile 3` 에 `probe-x-e12` 를 만들어 쟀고, 끝난 뒤 `finish({keep: []})` 로 닫았다(`closedSpace: true`). 다른 Space 는 건드리지 않았다.
+
+| 항목 | 호출 | 관찰 |
+|---|---|---|
+| E12 | 페이지에 넣은 버튼을 `mouse.click` 으로 눌러 `Notification.requestPermission()` 을 부름 | 권한 창이 뜨자 SDK 가 U3 의 안내문을 출력하고 `nodejs` 프로세스를 끝냈다. 종료 코드는 0 이고, 그 전에 `console.log` 로 찍은 줄도 출력에 없었다. 새 프로세스의 `listTaskSpaces()` 에서 `ownership` 은 `agentDelegatedToUser` 였다 |
+| E13 | 권한 창을 아무도 누르지 않은 채 새 프로세스에서 `takeOverTaskSpace(id)` | 30ms 만에 돌아왔고 `ownership` 은 `agent` 였다. 이어서 `evaluate`, `mouse.click`, `snapshot` 이 됐다. 페이지의 `requestPermission()` 약속은 끝나지 않은 채였고 `Notification.permission` 은 `default` 였다. 그동안 `ownership` 은 `agent` 로 남았다 |
+| E14 | `page.cdp("Browser.setPermission", {permission: {name: "notifications"}, setting, origin})` 를 `denied`, `granted`, `prompt` 로, `origin` 을 주고도 빼고도 부른 뒤 새로 고침 | 호출은 모두 `{}` 로 돌아왔다. 페이지의 `Notification.permission` 은 `default`, `permissions.query` 는 `prompt` 그대로였다. `denied` 로 정한 origin 에서 `requestPermission()` 을 부르자 권한 창이 떴고 E12 처럼 넘어갔다. `task.cdp` 로 부르면 `'Browser.setPermission' wasn't found` 였다 |
+
+읽은 것:
+
+- 넘어가는 때는 권한 창이 뜨는 순간이다. 되찾은 뒤에는 창이 떠 있어도 다시 넘어가지 않았다(E13).
+- 되찾는 데 사람이 필요하지 않다. 창에 답하지 않아도 그 Space 에서 일이 이어진다(E13).
+- 알림 권한을 CDP 로 미리 정해 창을 막는 길은 없다(E14). 위치 권한을 `Browser.setPermission` 으로 주는 기존 코드가 페이지에 닿는지는 재지 않았다.
+- SDK 가 프로세스를 끝내면 그 프로세스가 앞서 찍은 출력도 사라진다. 실측 스크립트는 단계마다 파일에 적는다(E12).

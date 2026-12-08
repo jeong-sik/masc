@@ -135,8 +135,15 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
     return { error }
   }
 
-  override componentDidUpdate(prevProps: BoundaryProps): void {
-    if (prevProps.resetKey !== this.props.resetKey && this.state.error !== null) {
+  override componentDidUpdate(prevProps: BoundaryProps, prevState: BoundaryState): void {
+    // A card that was already shown is cleared when the address changes under it. A card raised by this same
+    // update stays: the new address is the one that failed, and clearing it would draw that screen a second
+    // time and record its failure twice.
+    if (
+      prevProps.resetKey !== this.props.resetKey
+      && this.state.error !== null
+      && prevState.error === this.state.error
+    ) {
       this.setState({ error: null })
     }
   }

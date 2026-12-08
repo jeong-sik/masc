@@ -436,12 +436,22 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         navigate('/account?view=other')
       })
       expect(container.querySelector('[data-testid="account-stub"]')).toBe(drawn)
+
+      // Going from a view that is drawn to the one that fails raises the card in the update that changed
+      // the address. The failing view is tried once and its failure recorded once.
+      const workspaceFailures = () => historicalIncidents.value.filter((incident) => incident.source === 'workspace').length
+      const failuresBefore = workspaceFailures()
+      await act(async () => {
+        navigate('/account?view=broken')
+      })
+      expect(within(container).queryByRole('alert')).not.toBeNull()
+      expect(workspaceFailures()).toBe(failuresBefore + 1)
     } finally {
       resetWorkspaceRegistryForTests()
     }
   })
 
-  it('lets `Lanes로 이동` leave the error card when the address is Lanes already', async () => {
+  it('lets `Lanes로 이동` leave the error card: it clears the card when the address is Lanes already, and goes to Lanes from another view', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/health') {
@@ -469,7 +479,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     let failing = true
     const LanesThatFails = () => {
-      if (failing) throw new Error('the list failed')
+      if (failing || currentRoute.value.query.view === 'broken') throw new Error('the view failed')
       return h('p', { 'data-testid': 'lanes-stub' }, 'lanes')
     }
     resetWorkspaceRegistryForTests()
@@ -482,16 +492,43 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         render(h(App, {}), { container })
       })
       await waitFor(() => {
-        expect(card()?.textContent).toContain('the list failed')
+        expect(card()?.textContent).toContain('the view failed')
       })
       expect(window.location.hash).toBe('#/lanes')
 
+      // The address is Lanes already: the button has nowhere to go, and still draws the workspace again.
       failing = false
       fireEvent.click(within(card() as HTMLElement).getByRole('button', { name: 'Lanes로 이동' }))
       await waitFor(() => {
         expect(container.querySelector('[data-testid="lanes-stub"]')).not.toBeNull()
       })
       expect(card()).toBeNull()
+
+      // Another view of Lanes fails: the button goes to Lanes, where the workspace is drawn.
+      await act(async () => {
+        navigate('/lanes?view=broken')
+      })
+      expect(card()?.textContent).toContain('the view failed')
+      fireEvent.click(within(card() as HTMLElement).getByRole('button', { name: 'Lanes로 이동' }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="lanes-stub"]')).not.toBeNull()
+      })
+      expect(window.location.hash).toBe('#/lanes')
+      expect(card()).toBeNull()
+
+      // The button leads to a view that fails as well: that view is tried once and its failure recorded once.
+      await act(async () => {
+        navigate('/lanes?view=broken')
+      })
+      const workspaceFailures = () => historicalIncidents.value.filter((incident) => incident.source === 'workspace').length
+      const failuresBefore = workspaceFailures()
+      failing = true
+      fireEvent.click(within(card() as HTMLElement).getByRole('button', { name: 'Lanes로 이동' }))
+      await waitFor(() => {
+        expect(window.location.hash).toBe('#/lanes')
+      })
+      expect(card()?.textContent).toContain('the view failed')
+      expect(workspaceFailures()).toBe(failuresBefore + 1)
     } finally {
       resetWorkspaceRegistryForTests()
     }

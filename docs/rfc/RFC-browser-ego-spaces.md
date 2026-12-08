@@ -203,12 +203,16 @@ type live_ego = { command : string; space : admission option }
 
 ### 4.4 Keeper 가 판단할 재료
 
-- Keeper 가 ego 의 Profile 목록과 Space 목록을 읽는 요청을 하나 더한다.
+- Keeper 가 ego 의 Profile 목록과 Space 목록을 읽는 요청을 하나 더한다. BrowserAct `list_spaces` 다.
+  ego 연결의 `clientId` 로 묻고, 그 연결의 worker 가 읽는다. `space_status` 와 같은 길이라서 host 와 worker 사이에 새 명령을 두지 않는다.
   Profile 은 `id` 와 이름, Space 는 `id`, 이름, `profileId`, `ownership` 이다. 연결되지 않은 Space 도 보인다.
   Keeper 는 운영자가 붙인 Space 이름과 그 Profile 을 보고 어느 Profile 에 열지 판단한다.
 - 이 목록을 연결 목록(`BrowserTabs` 의 `mode=connections`)에 싣지 않는다. 연결 목록은 worker 가 기억한 상태를 읽고 ego 를 부르지 않는다.
   Profile 과 Space 목록은 ego SDK 를 불러야 나오고, worker 마다 같은 답을 낸다. 그래서 물을 때 worker 하나가 한 번 읽는다.
+  어느 worker 인지는 Keeper 가 `clientId` 로 고른다. ego 연결이 하나도 없으면 읽지 못한다.
   운영자가 Space 를 쥐고 있어도 읽힌다. 읽기만 하고 Space 를 건드리지 않는다(`space_status` 와 같다).
+- Profile 은 `id`, 이름, `isDefault` 를 싣는다. Space 행에는 `profileName` 도 싣는다. 운영자가 부르는 이름이 Profile 인지 Space 인지 Keeper 가 두 목록에서 가려야 하기 때문이다.
+  ego 가 Space 행에 같이 주는 탭 제목은 싣지 않는다.
 - 운영자가 Space 를 쥐고 있을 때의 거절 문구가 나갈 길 둘을 말한다. 운영자를 기다리거나, 다른 Space 를 열어 계속한다.
 - `skills/browser-lanes` 와 `addons/browser/ego/skills/browser-ego` 에 같은 내용을 적는다.
 - 코드는 문자열을 비교해 Space 를 고르지 않는다. 고르는 것은 Keeper 다.
@@ -244,7 +248,7 @@ native stack 으로 올린다. PR 하나는 출력 20k token 이하다.
 | 0 | 이 RFC 와 실측 기록(E1~E11, U1~U2) |
 | 1 | 선언 타입, 설정, CLI, peer 의 열기 규칙. `default_space` 삭제 |
 | 2 | `open_space`, 운영자가 쥔 Space 의 거절 문구, 스킬 문서 |
-| 3 | Profile 과 Space 목록 읽기 |
+| 3 | Profile 과 Space 목록 읽기(`list_spaces`) |
 | 4 | 못 연 운영자 Space 가 여럿일 때 `take_over` 가 되찾을 Space 를 번호로 받는다. `operator_space_id` 선언이 둘 이상일 때만 생기는 일이라, 그런 구성이 생기면 한다 |
 
 운영 `runtime.toml` 의 `space = "..."` 는 새 빌드가 거절한다. PR 1 이 병합되면 운영자가 백업한 뒤 `[browser.live.ego.space]` 표로 바꾼다.

@@ -391,10 +391,10 @@ let act_route preference (action : Browser_lane.Action.t) =
   match preference,action with
   | Browser_selection.Exact (Browser_lane.Live_route None),Browser_lane.Action.Control Browser_lane.Action.Take_over -> Ok ()
   | Browser_selection.Exact (Browser_lane.Live_route None),
-    (Browser_lane.Action.Open_tab _|Control (Hand_off|Space_status|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _))
-  | Automatic,Control (Hand_off|Take_over|Space_status|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _) ->
+    (Browser_lane.Action.Open_tab _|Control (Hand_off|Space_status|List_spaces|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _))
+  | Automatic,Control (Hand_off|Take_over|Space_status|List_spaces|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _) ->
       Error explicit_client_required
-  | Exact (Live_route (Some _)),Control (Hand_off|Take_over|Space_status|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _)
+  | Exact (Live_route (Some _)),Control (Hand_off|Take_over|Space_status|List_spaces|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _)
   | (Automatic|Exact (Live_route _)),(Open_tab _|On_tab _) -> Ok ()
 (* Choose from the worker's snapshot, then run the command once on the chosen
    route. A refusal after the snapshot is returned as the worker gave it; the

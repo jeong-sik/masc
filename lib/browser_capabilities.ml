@@ -9,7 +9,7 @@ type operation =
   | Click | Double_click | Right_click | Middle_click | Pointer_down | Pointer_up | Hover | Pointer_drag | Html5_drop
   | Scroll_page | Scroll_at | Fill | Type_text | Press_key | Key_chord | Select_option
   | Read_frames | Frame_interaction | Read_dialog | Accept_dialog | Dismiss_dialog
-  | Hand_off | Take_over | Space_status | Finish_space | Wait_for_control | Adopt_tab | Release_tab
+  | Hand_off | Take_over | Space_status | List_spaces | Finish_space | Wait_for_control | Adopt_tab | Release_tab
   | Upload_file | List_downloads | Page_zoom | Resize_viewport | Touch
   | Read_clipboard | Write_clipboard | Emulate_environment | Intercept_network | Read_storage | Read_network | Read_console
   | Write_storage
@@ -225,6 +225,12 @@ let support backend operation = match backend with
            "The dated ownership value is metadata, not visible UI or login proof."]
       | Safari_unavailable ->
           Unsupported "Only an ego connection has native Space metadata.")
+    | List_spaces -> (match backend with
+      | Connected Browser_lane.Ego_task_space -> conditional ~action:"list_spaces" Act
+          ["Requires the exact observed clientId of any ego connection; every ego connection answers the same listing. Reads every browser Profile (id, name, isDefault) and every task space ego lists (id, name, ownership, profileId, profileName), connected or not, without opening a Space, Page calls or control changes.";
+           "A Profile holds the sign-ins; a task space is a set of tabs inside one Profile. A listed space is not a connection: open_space opens one by name, and takes a Profile by its id, never by its name."]
+      | Safari_unavailable ->
+          Unsupported "Only an ego connection lists the browser's Profiles and task spaces.")
     | Finish_space -> (match backend with
       | Connected Browser_lane.Ego_task_space -> conditional ~action:"finish_space" Act
           ["Requires the exact observed clientId and agent-controlled Space. Complete a successful task exactly once, with optional keepPages: native all or permanent label array (default empty). All retains the Space even with no managed Pages.";
@@ -331,7 +337,7 @@ let operation_name = function
   | Scroll_at -> "scroll_at" | Fill -> "fill" | Type_text -> "type_text" | Press_key -> "press_key"
   | Key_chord -> "key_chord" | Select_option -> "select_option" | Read_frames -> "read_frames"
   | Frame_interaction -> "frame_interaction" | Read_dialog -> "read_dialog"
-  | Accept_dialog -> "accept_dialog" | Dismiss_dialog -> "dismiss_dialog" | Hand_off -> "hand_off" | Take_over -> "take_over" | Space_status -> "space_status" | Finish_space -> "finish_space" | Wait_for_control -> "wait_for_control"
+  | Accept_dialog -> "accept_dialog" | Dismiss_dialog -> "dismiss_dialog" | Hand_off -> "hand_off" | Take_over -> "take_over" | Space_status -> "space_status" | List_spaces -> "list_spaces" | Finish_space -> "finish_space" | Wait_for_control -> "wait_for_control"
   | Adopt_tab -> "adopt_tab" | Release_tab -> "release_tab"
   | Upload_file -> "upload_file"
   | List_downloads -> "list_downloads" | Page_zoom -> "page_zoom" | Resize_viewport -> "resize_viewport"

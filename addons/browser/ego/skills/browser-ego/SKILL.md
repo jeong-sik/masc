@@ -97,11 +97,25 @@ another Space or automatic takeover replay. Confirm login with a fresh read
 of the intended managed Page. Explicit input/navigation/activation can
 then use an adopted native Page without changing its origin.
 
+A Profile holds the sign-ins; a Space is a set of tabs inside one Profile, and
+Spaces of one Profile share its sign-ins. A name the operator gives may be
+either. The connection list shows only the Spaces that have a connection, so
+a name missing there is not missing from the browser. To read the whole
+browser, send `page.act` with `{"action":"list_spaces"}` on any ego client;
+every ego client answers the same listing, also while the operator holds its
+Space. `profiles` lists each Profile's `id`, `name` and `isDefault`; `spaces`
+lists every Space ego has, connected or not, with `id`, `name`, `ownership`,
+`profileId` and `profileName`; `spaceId` is the Space of the client that was
+asked. The listing opens, makes and claims nothing, and it is an observation,
+not permission to use a listed Space. When the name you were given is a
+Profile, open a Space of your own with that Profile's `id` instead of looking
+for a connection to the operator's Space in it.
+
 For work of your own, open a Space of your own by name and work there:
 BrowserAct `{"action":"open_space","name":"<name>"}` with no lane, `clientId`
 or `tabId`. In a Space other Keepers use, they close and move tabs under you.
 Do the same to go on while the operator holds a Space. `profile`, the id of a
-browser Profile (not its display name), is optional: left out, the Space opens
+browser Profile as `list_spaces` lists it (not its display name), is optional: left out, the Space opens
 in the Profile of the ego Space the operator declared, with the sign-ins you
 already use, and the answer names that Profile. Give it to work with another
 Profile's sign-ins. Where no single Profile can be chosen for you, the refusal

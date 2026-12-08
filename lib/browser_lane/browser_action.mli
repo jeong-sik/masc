@@ -71,11 +71,14 @@ type keep_pages = Keep_all | Keep_labels of string list
     including Pages discovered by the SDK at completion, without closing the
     Space. [Keep_labels []] is the default completion policy. *)
 val keep_pages_to_json : keep_pages -> Yojson.Safe.t
-type control = Hand_off | Take_over | Space_status | Finish_space of keep_pages | Wait_for_control of control_wait
+type control = Hand_off | Take_over | Space_status | List_spaces | Finish_space of keep_pages | Wait_for_control of control_wait
   | Adopt_tab of { tab_id : int; label : string option }
   | Release_tab of int
 (** [Space_status] reads metadata on the exact bound numeric Space, even when
     delegated, without Page calls or changing control. It is not admission.
+    [List_spaces] reads the browser's Profiles and every task space ego
+    lists, connected or not, through one connection. It opens, makes and
+    claims nothing, and says nothing about who may use a listed Space.
     [Finish_space keep] explicitly completes a successful task through the SDK,
     closing only agent-created Pages whose labels are absent from [Keep_labels].
     Unknown-origin managed Pages and unmanaged tabs remain open, even with an

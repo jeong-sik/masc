@@ -2451,6 +2451,67 @@ let manage_tab t ~tab_id operation =
     Ok (obj ["action",str action;"tabId",`Int tab_id;"spaceId",`Int t.space.id;
       "egoPage",Browser_surface.ego_page_to_json provenance])
 
+(* ego's Profiles and every task space it lists, read without a TaskSpace
+   handle: nothing is opened, made or claimed, and the bound Space is neither
+   read nor changed. The script passes on the named fields only. *)
+let list_spaces_script = frame ~step:"space.list" ~args:(obj []) [
+  "  const pick = (rows, keys) => Array.isArray(rows)";
+  "    ? rows.map(row => row !== null && typeof row === \"object\"";
+  "        ? Object.fromEntries(keys.map(key => [key, row[key] === undefined ? null : row[key]])) : row)";
+  "    : rows;";
+  "  const profileRows = await profiles();";
+  "  const spaceRows = await listTaskSpaces();";
+  "  emit({ok: true, value: {";
+  "    profiles: pick(profileRows, [\"id\", \"name\", \"isDefault\"]),";
+  "    spaces: pick(spaceRows, [\"id\", \"name\", \"ownership\", \"profileId\", \"profileName\"])}});" ]
+(* Each row is read field by field and written again, so a field ego adds to
+   a row, such as the tab titles it keeps, does not reach the caller. A row
+   that lacks what identifies it refuses the whole listing: a listing with a
+   row left out would read as that Profile or Space not existing. A Space
+   whose Profile ego does not name keeps null there. *)
+let listed_rows ~what row = function
+  | `List rows ->
+    List.fold_left (fun read value -> let* read=read in let* value=row value in Ok (value::read)) (Ok []) rows
+    |> Result.map List.rev
+  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`Assoc _ -> Error ("ego's " ^ what ^ " listing is not an array")
+let listed_profile = function
+  | `Assoc fields ->
+    (match List.assoc_opt "id" fields,List.assoc_opt "name" fields,List.assoc_opt "isDefault" fields with
+     | Some (`String id),Some (`String name),Some (`Bool is_default) when String.trim id<>"" ->
+       Ok (obj ["id",str id;"name",str name;"isDefault",`Bool is_default])
+     | (None|Some _),(None|Some _),(None|Some _) ->
+       Error "ego listed a Profile without a text id, a text name and isDefault")
+  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "ego listed a Profile that is not an object"
+let listed_space = function
+  | `Assoc fields ->
+    let profile_text key=match List.assoc_opt key fields with
+      | None|Some `Null -> Ok `Null
+      | Some (`String value) -> Ok (str value)
+      | Some (`Bool _|`Int _|`Intlit _|`Float _|`List _|`Assoc _) ->
+        Error (Printf.sprintf "ego listed a task space whose %s is not text" key) in
+    (match List.assoc_opt "id" fields,List.assoc_opt "name" fields,List.assoc_opt "ownership" fields with
+     | Some (`Int id),Some (`String name),Some (`String ownership) ->
+       let* profile_id=profile_text "profileId" in
+       let* profile_name=profile_text "profileName" in
+       Ok (obj ["id",`Int id;"name",str name;"ownership",str ownership;
+         "profileId",profile_id;"profileName",profile_name])
+     | (None|Some _),(None|Some _),(None|Some _) ->
+       Error "ego listed a task space without an integer id, a text name and a text ownership")
+  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "ego listed a task space that is not an object"
+let list_spaces t =
+  match run_native_script t list_spaces_script with
+  | Error failure -> Error (Live.Before_effect (step_failure_message failure))
+  | Ok value ->
+    (let* profiles=Option.to_result ~none:"ego answered no Profile listing" (field "profiles" value) in
+     let* profiles=listed_rows ~what:"Profile" listed_profile profiles in
+     let* spaces=Option.to_result ~none:"ego answered no task space listing" (field "spaces" value) in
+     let* spaces=listed_rows ~what:"task space" listed_space spaces in
+     (* spaceId is the Space this connection is bound to, as in the other
+        control receipts; the rows are the browser's, not this connection's. *)
+     Ok (obj ["action",str "list_spaces";"spaceId",`Int t.space.id;
+       "profiles",`List profiles;"spaces",`List spaces]))
+    |> Result.map_error (fun detail -> Live.Before_effect detail)
+
 let act ?actor t args =
   match Browser_lane.Action.parse args with
   | Error detail -> Error (Live.Before_effect detail)
@@ -2459,6 +2520,7 @@ let act ?actor t args =
   | Ok (Browser_lane.Action.Control Browser_lane.Action.Take_over) -> take_over t
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Wait_for_control options)) -> wait_for_control t options
   | Ok (Browser_lane.Action.Control Browser_lane.Action.Space_status) -> space_status t
+  | Ok (Browser_lane.Action.Control Browser_lane.Action.List_spaces) -> list_spaces t
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Finish_space keep)) -> finish_space t keep
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Adopt_tab {tab_id;label})) -> manage_tab t ~tab_id (Adopt label)
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Release_tab tab_id)) -> manage_tab t ~tab_id Release
@@ -2628,7 +2690,7 @@ let admit_after_finish t ~verb args =
     match (verb : Live.verb) with
     | Browser_info -> Ok ()
     | Page_act -> (match Browser_lane.Action.parse args with
-        | Ok (Control (Space_status|Finish_space _)) -> Ok ()
+        | Ok (Control (Space_status|List_spaces|Finish_space _)) -> Ok ()
         | Ok (Open_tab _|Control (Hand_off|Take_over|Wait_for_control _|Adopt_tab _|Release_tab _)|On_tab _)
         | Error _ -> Error (Live.Before_effect "Space completion is terminal or uncertain; former Page/control work is refused; use space_status to reconcile"))
     | Tabs_list|Page_read|Page_elements|Page_scene|Page_capture|Page_goto|Page_context|Page_snapshot

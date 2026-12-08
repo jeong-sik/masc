@@ -211,7 +211,7 @@ type t = {
     (string * Wire_runtime.keeper_waiting_inventory) Observed.t;
   keeper_waiting_inventory_absent_keepers : String_set.t;
   keeper_board_attention_status :
-    (string * Wire_runtime.board_attention_status) Observed.t;
+    Wire_runtime.board_attention_status Observed.t String_map.t;
   mcp_tools_list : Wire_runtime.mcp_tool_schema_entry list Observed.t;
   mcp_call_result : Wire_runtime.mcp_tool_call_result Observed.t;
   mcp_call_form : (int * Nav.inline_action_kind) option;
@@ -426,7 +426,7 @@ let empty =
     gate_tool_events_absent = false;
     keeper_waiting_inventory = Observed.absent;
     keeper_waiting_inventory_absent_keepers = String_set.empty;
-    keeper_board_attention_status = Observed.absent;
+    keeper_board_attention_status = String_map.empty;
     mcp_tools_list = Observed.unreported;
     mcp_call_result = Observed.absent;
     mcp_call_form = None;
@@ -3633,7 +3633,7 @@ let mark_stale_all t =
     keeper_waiting_inventory = Observed.invalidate t.keeper_waiting_inventory;
     keeper_waiting_inventory_absent_keepers = String_set.empty;
     keeper_board_attention_status =
-      Observed.invalidate t.keeper_board_attention_status;
+      String_map.map Observed.invalidate t.keeper_board_attention_status;
     mcp_tools_list = Observed.invalidate t.mcp_tools_list;
     skills = Observed.invalidate t.skills;
     skill_editor_sources = Observed.invalidate t.skill_editor_sources;
@@ -3828,14 +3828,27 @@ let apply_keeper_waiting_inventory ~observed_at ~keeper inv t =
       String_set.remove keeper t.keeper_waiting_inventory_absent_keepers;
   }
 
-let apply_keeper_board_attention_status ~observed_at ~keeper status t =
+let keeper_board_attention_status_for ~keeper t =
+  match String_map.find_opt keeper t.keeper_board_attention_status with
+  | Some obs -> obs
+  | None -> Observed.absent
+
+let update_keeper_board_attention_status ~keeper f t =
+  let held =
+    match String_map.find_opt keeper t.keeper_board_attention_status with
+    | Some obs -> obs
+    | None -> Observed.unreported
+  in
   {
     t with
     keeper_board_attention_status =
-      Observed.settle
-        (Observed.answer ~observed_at (keeper, status))
-        t.keeper_board_attention_status;
+      String_map.add keeper (f held) t.keeper_board_attention_status;
   }
+
+let apply_keeper_board_attention_status ~observed_at ~keeper status t =
+  update_keeper_board_attention_status ~keeper
+    (Observed.settle (Observed.answer ~observed_at status))
+    t
 
 let is_keeper_waiting_inventory_absent ~keeper t =
   String_set.mem keeper t.keeper_waiting_inventory_absent_keepers

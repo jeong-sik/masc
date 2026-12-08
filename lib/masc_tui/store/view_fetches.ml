@@ -807,18 +807,12 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       let sandbox_needed =
         Infra_store.keeper_sandbox_needed ~force ~keeper:name m.infra
       in
-      (* The status is held for one Keeper at a time: a read for another
-         Keeper is not this one's. *)
+      (* Each Keeper keeps its own Board-attention status slot, so one Keeper's
+         fresh value or non-retryable failure never suppresses another's read. *)
       let board_attention_needed =
-        match m.runtime.keeper_board_attention_status with
-        | Observed.Value { data = read_for, _; freshness = Observed.Fresh; _ } ->
-            force || not (String.equal read_for name)
-        | Observed.Absent -> true
-        | Observed.Loading _
-        | Observed.Value { freshness = Observed.Stale; _ }
-        | Observed.Unreported
-        | Observed.Failed _ ->
-            needs_fetch ~force m.runtime.keeper_board_attention_status
+        needs_fetch ~force
+          (Runtime_store.keeper_board_attention_status_for ~keeper:name
+             m.runtime)
       in
       []
       |> add_if board_attention_needed

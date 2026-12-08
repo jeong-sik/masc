@@ -5884,12 +5884,9 @@ let apply_http_reply ~now (m : Model.t) reply =
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               {
-                 x with
-                 keeper_board_attention_status =
-                   settle_failed_read x.keeper_board_attention_status;
-               })))
+            on_runtime
+              (Runtime_store.update_keeper_board_attention_status ~keeper
+                 (fun obs -> settle_failed_read obs)))
         ~source:(Health.Source_keeper keeper) ~ko:"Board 판단 상태 조회"
         ~en:"Board judging status fetch" err
   | Msg.Reply_keeper_waiting_inventory { keeper; result = Ok inv } ->

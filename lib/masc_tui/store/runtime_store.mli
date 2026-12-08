@@ -220,8 +220,9 @@ type t = {
     (string * Wire_runtime.keeper_waiting_inventory) Observed.t;
   keeper_waiting_inventory_absent_keepers : String_set.t;
   keeper_board_attention_status :
-    (string * Wire_runtime.board_attention_status) Observed.t;
-      (** The Keeper the status was read for, and the read. *)
+    Wire_runtime.board_attention_status Observed.t String_map.t;
+      (** Per-Keeper Board-attention status read, keyed by Keeper name so one
+          Keeper's value or failure never hides or impersonates another's. *)
   mcp_tools_list : Wire_runtime.mcp_tool_schema_entry list Observed.t;
   mcp_call_result : Wire_runtime.mcp_tool_call_result Observed.t;
   mcp_call_form : (int * Nav.inline_action_kind) option;
@@ -725,12 +726,26 @@ val clear_keeper_waiting_inventory_absent : keeper:string -> t -> t
 val keeper_waiting_inventory_for :
   keeper:string -> t -> Wire_runtime.keeper_waiting_inventory option
 
+val keeper_board_attention_status_for :
+  keeper:string -> t -> Wire_runtime.board_attention_status Observed.t
+(** Returns the Board-attention status slot for [keeper], or [Observed.absent]
+    when no read has landed for that Keeper yet. *)
+
 val apply_keeper_board_attention_status :
   observed_at:Clock.Mono.t ->
   keeper:string ->
   Wire_runtime.board_attention_status ->
   t ->
   t
+
+val update_keeper_board_attention_status :
+  keeper:string ->
+  (Wire_runtime.board_attention_status Observed.t ->
+   Wire_runtime.board_attention_status Observed.t) ->
+  t ->
+  t
+(** Updates the Board-attention status slot for [keeper], passing
+    [Observed.unreported] when [keeper] has no entry yet. *)
 
 val apply_runtime_standings :
   (string * Wire_runtime.runtime_standing) list -> t -> t

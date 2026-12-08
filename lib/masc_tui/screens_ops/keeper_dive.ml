@@ -2486,12 +2486,15 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     let say = Ops_common.say model in
     (* RFC board-attention-failure-reaches-the-keeper D6: the three ways as
        counts, read only. The section always shows, so a read that failed
-       or has not come back is a line here, never an empty screen. The read
-       is held for one Keeper at a time, so a read for another Keeper is
-       still reading for this one. *)
+       or has not come back is a line here, never an empty screen. Each Keeper
+       keeps its own slot, so another Keeper's value or failure never appears
+       here. *)
     push_hairline (say ~ko:"Board 판단" ~en:"Board judging");
-    (match model.runtime.keeper_board_attention_status with
-     | Observed.Value { data = read_for, status; _ } when String.equal read_for name ->
+    (match
+       Runtime_store.keeper_board_attention_status_for ~keeper:name
+         model.runtime
+     with
+     | Observed.Value { data = status; _ } ->
          let attention = Theme.status_color theme Theme.Status_attention in
          let age at = Ops_common.format_age ~now_unix at ~lang:model.lang in
          List.iter
@@ -2561,7 +2564,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                    ~en:("Board judging read failed: " ^ failure.reason) )
          in
          push_line ~fg:(Theme.status_color theme tone) ~attrs:Attr.none label
-     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
+     | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
          push_line ~fg:theme.text_muted ~attrs:Attr.italic
            (say ~ko:"읽는 중" ~en:"Reading"));
     push_hairline (say ~ko:"주기" ~en:"Cadence");

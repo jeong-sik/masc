@@ -3060,11 +3060,16 @@ let test_round2_store_regressions () =
                { keeper = "beta"; result = Ok beta_status };
          })
   in
-  (match m_status.runtime.keeper_board_attention_status with
-   | Observed.Value { data = "beta", read; _ } when read = beta_status -> ()
-   | _ -> Alcotest.fail "beta's Board-attention status did not reach the store");
-  (* A failed read stays a failure in the store, so the work tab draws it
-     as a failed read instead of dropping the section. *)
+  (match
+     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+       m_status.runtime
+   with
+   | Observed.Value { data = read; _ } when read = beta_status -> ()
+   | Observed.Value _ | Observed.Failed _ | Observed.Loading _
+   | Observed.Absent | Observed.Unreported ->
+       Alcotest.fail "beta's Board-attention status did not reach the store");
+  (* A failed read stays a failure in the store for that Keeper, so the work
+     tab draws it as a failed read instead of dropping the section. *)
   let m_status_failed, _ =
     Update.step ~now:t2 m_ksb_beta
       (Msg.Http_reply
@@ -3075,10 +3080,113 @@ let test_round2_store_regressions () =
                { keeper = "beta"; result = Error (Msg.Transport Health.Timeout) };
          })
   in
-  (match m_status_failed.runtime.keeper_board_attention_status with
+  (match
+     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+       m_status_failed.runtime
+   with
    | Observed.Failed _ -> ()
    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
        Alcotest.fail "a failed Board-attention read did not stay a failure in the store");
+  (* Switching after alpha succeeded: beta's failed read records Failed for beta
+     rather than turning alpha's cached Value stale and leaving beta "reading". *)
+  let alpha_status : Wire_runtime.board_attention_status =
+    {
+      keepers =
+        [
+          {
+            keeper_name = "alpha";
+            waiting = None;
+            failed = None;
+            held = [];
+          };
+        ];
+      errors = [];
+    }
+  in
+  let m_alpha_loaded, _ =
+    Update.step ~now:t1 m_ksb_alpha
+      (Msg.Http_reply
+         {
+           epoch = m_ksb_alpha.epoch;
+           reply =
+             Msg.Reply_keeper_board_attention_status
+               { keeper = "alpha"; result = Ok alpha_status };
+         })
+  in
+  let m_beta_after_alpha, cmds_beta_after_alpha =
+    Update.step ~now:t2 m_alpha_loaded (Msg.Key_event (char_key "j"))
+  in
+  Alcotest.(check bool)
+    "moving alpha(loaded)->beta still reads beta's Board-attention status" true
+    (has_get (is_board_attention_status_for "beta") cmds_beta_after_alpha);
+  let m_beta_failed_after_alpha, _ =
+    Update.step ~now:t2 m_beta_after_alpha
+      (Msg.Http_reply
+         {
+           epoch = m_beta_after_alpha.epoch;
+           reply =
+             Msg.Reply_keeper_board_attention_status
+               { keeper = "beta"; result = Error (Msg.Transport Health.Timeout) };
+         })
+  in
+  (match
+     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+       m_beta_failed_after_alpha.runtime
+   with
+   | Observed.Failed _ -> ()
+   | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
+       Alcotest.fail "beta's failed read after alpha's success was masked");
+  (match
+     Runtime_store.keeper_board_attention_status_for ~keeper:"alpha"
+       m_beta_failed_after_alpha.runtime
+   with
+   | Observed.Value { data = read; _ } when read = alpha_status -> ()
+   | Observed.Value _ | Observed.Failed _ | Observed.Loading _
+   | Observed.Absent | Observed.Unreported ->
+       Alcotest.fail "alpha's Board-attention status should stay intact when beta fails");
+  (* Non-retryable failure on alpha stays scoped to alpha: staying on alpha does
+     not re-fetch without ~force, while moving to beta sees Absent and fetches beta. *)
+  let m_alpha_forbidden, _ =
+    Update.step ~now:t1 m_ksb_alpha
+      (Msg.Http_reply
+         {
+           epoch = m_ksb_alpha.epoch;
+           reply =
+             Msg.Reply_keeper_board_attention_status
+               {
+                 keeper = "alpha";
+                 result =
+                   Error
+                     (Msg.Http_error
+                        { status = 403; body = ""; api_error = None });
+               };
+         })
+  in
+  (match
+     Runtime_store.keeper_board_attention_status_for ~keeper:"alpha"
+       m_alpha_forbidden.runtime
+   with
+   | Observed.Failed { Observed.retryable = false; _ } -> ()
+   | Observed.Failed { Observed.retryable = true; _ }
+   | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
+       Alcotest.fail "alpha's 403 read should record a non-retryable failure");
+  Alcotest.(check bool)
+    "staying on alpha does not retry a non-retryable Board-attention failure" false
+    (has_get (is_board_attention_status_for "alpha")
+       (View_fetches.fetches_for_current_view ~force:false m_alpha_forbidden));
+  let m_beta_after_alpha_err, cmds_beta_after_alpha_err =
+    Update.step ~now:t2 m_alpha_forbidden (Msg.Key_event (char_key "j"))
+  in
+  (match
+     Runtime_store.keeper_board_attention_status_for ~keeper:"beta"
+       m_beta_after_alpha_err.runtime
+   with
+   | Observed.Absent -> ()
+   | Observed.Failed _ | Observed.Value _ | Observed.Loading _ | Observed.Unreported ->
+       Alcotest.fail "alpha's non-retryable failure leaked onto beta");
+  Alcotest.(check bool)
+    "moving alpha(non-retryable failed)->beta fetches beta's Board-attention status" true
+    (has_get (is_board_attention_status_for "beta") cmds_beta_after_alpha_err);
   let beta_read = Infra_store.keeper_sandbox_read_for ~keeper:"beta" m_ksb_beta.infra in
   Alcotest.(check bool) "beta detail dispatch has an outstanding read" true
     (Option.equal Clock.Mono.equal beta_read.requested_at (Some t2));

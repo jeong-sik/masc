@@ -130,55 +130,19 @@ let test_addon_output_refs () =
              ; ("extra", `Bool true)
              ])))
 
-(* --- 2. Request ID & colon-free receipt path --- *)
+(* --- 2. Request ID shape & colon-free receipt path --- *)
+
+(* The engine makes the request id (RFC rule 2); these stand in for one. *)
+let request_id_of_char c = AC.request_id_prefix ^ String.make 64 c
 
 let test_request_id_and_receipt_path () =
   with_temp_masc_dir (fun masc_dir ->
-    let id1 =
-      expect_ok
-        "id1"
-        (AC.make_request_id
-           ~patch_id:"ab"
-           ~cable_id:"c"
-           ~run_id:"run-1"
-           ~installation_id:"inst-1"
-           ~action_id:"verify"
-           ~subject_key:"task:1"
-           ~input_revision_digest:"rev-1")
-    in
-    let id1_again =
-      expect_ok
-        "id1 again"
-        (AC.make_request_id
-           ~patch_id:"ab"
-           ~cable_id:"c"
-           ~run_id:"run-1"
-           ~installation_id:"inst-1"
-           ~action_id:"verify"
-           ~subject_key:"task:1"
-           ~input_revision_digest:"rev-1")
-    in
-    let id2 =
-      expect_ok
-        "id2"
-        (AC.make_request_id
-           ~patch_id:"a"
-           ~cable_id:"bc"
-           ~run_id:"run-1"
-           ~installation_id:"inst-1"
-           ~action_id:"verify"
-           ~subject_key:"task:1"
-           ~input_revision_digest:"rev-1")
-    in
-    Alcotest.(check string) "deterministic" id1 id1_again;
-    Alcotest.(check bool)
-      "injective (ab,c) <> (a,bc)"
-      true
-      (not (String.equal id1 id2));
-    Alcotest.(check bool)
-      "prefix patchbay-addon:"
-      true
-      (String.starts_with ~prefix:AC.request_id_prefix id1);
+    Alcotest.(check string) "prefix of RFC rule 2" "patchbay:" AC.request_id_prefix;
+    let id1 = request_id_of_char 'a' in
+    Alcotest.(check string)
+      "hex stem"
+      (String.make 64 'a')
+      (expect_ok "hex stem" (AC.hex_digest_of_request_id id1));
     let path = expect_ok "receipt_path" (AC.receipt_path ~masc_dir ~request_id:id1) in
     let base = Filename.basename path in
     Alcotest.(check int) "basename is <64-hex>.json" 69 (String.length base);
@@ -186,9 +150,55 @@ let test_request_id_and_receipt_path () =
     ignore
       (expect_error
          "uppercase hex rejected"
-         (AC.hex_digest_of_request_id (AC.request_id_prefix ^ String.make 64 'A'))))
+         (AC.hex_digest_of_request_id (AC.request_id_prefix ^ String.make 64 'A')));
+    ignore
+      (expect_error
+         "another prefix rejected"
+         (AC.hex_digest_of_request_id ("patchbay-addon:" ^ String.make 64 'a')));
+    ignore
+      (expect_error
+         "short digest rejected"
+         (AC.hex_digest_of_request_id (AC.request_id_prefix ^ String.make 63 'a'))))
 
 (* --- 3. Exact Lane_addon_runtime wire protocol --- *)
+
+let acquire_receipt
+    ~masc_dir
+    ~request_id
+    ?(cable_id = "c-verify")
+    ?(instance_id = "inst-a")
+    ?(subject_key = "task-7")
+    ()
+  =
+  AC.acquire_dispatch
+    ~masc_dir
+    ~request_id
+    ~patch_id:"p-chain"
+    ~cable_id
+    ~run_id:"run-1"
+    ~installation_id:"judge"
+    ~instance_id
+    ~action_id:"verify"
+    ~subject_key
+    ~input_revision_digest:"rev-1"
+
+let admit label admission =
+  match expect_ok label admission with
+  | AC.Admit_prepare r -> r
+  | AC.Already_in_flight _
+  | AC.Pending_terminal_settlement _
+  | AC.Skip_already_emitted _ -> Alcotest.failf "%s: expected Admit_prepare" label
+
+let assoc_fields label (json : Yojson.Safe.t) =
+  match json with
+  | `Assoc fields -> fields
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+    Alcotest.failf "%s: expected object" label
+
+let string_member label fields key =
+  match List.assoc_opt key fields with
+  | Some (`String value) -> value
+  | Some _ | None -> Alcotest.failf "%s: expected string member %s" label key
 
 let test_lane_addon_wire_protocol () =
   let inspect_json : Yojson.Safe.t =
@@ -228,40 +238,86 @@ let test_lane_addon_wire_protocol () =
       (AC.resolve_live_instances ~run_id:"run-1" ~installation_id:"judge" inspect_json)
   in
   Alcotest.(check (list string)) "sorted live ids" [ "inst-a"; "inst-b" ] live;
-  let req_id = AC.request_id_prefix ^ String.make 64 'c' in
+  let req_id = request_id_of_char 'c' in
   let task_ref : AC.payload_ref =
     AC.{ kind = FC.Task_ref; id = "task-7"; revision_digest = "rev-7" }
   in
-  let act_json =
-    expect_ok
-      "build_act_request"
-      (AC.build_act_request
-         ~instance_id:"inst-a"
-         ~request_id:req_id
-         ~action_id:"verify"
-         ~subject_key:"task-7"
-         ~refs:[ task_ref ])
-  in
-  (match act_json with
-   | `Assoc fields ->
-     Alcotest.(check int) "4 closed Act keys" 4 (List.length fields);
-     Alcotest.(check bool)
-       "expected_incarnation equals instance_id"
-       true
-       (match List.assoc_opt "expected_incarnation" fields with
-        | Some (`String "inst-a") -> true
-        | Some _ | None -> false)
-   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-     Alcotest.fail "expected object");
-  let status_json =
-    expect_ok
-      "build_action_status_request"
-      (AC.build_action_status_request ~instance_id:"inst-a" ~request_id:req_id)
-  in
-  (match status_json with
-   | `Assoc fields -> Alcotest.(check int) "2 status keys" 2 (List.length fields)
-   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-     Alcotest.fail "expected object");
+  with_temp_masc_dir (fun masc_dir ->
+    let (receipt : AC.chain_receipt) =
+      admit "acquire for wire" (acquire_receipt ~masc_dir ~request_id:req_id ())
+    in
+    let act_fields =
+      assoc_fields
+        "Act"
+        (expect_ok
+           "build_act_request"
+           (AC.build_act_request ~receipt ~source_event_id:"evt-42" ~refs:[ task_ref ]))
+    in
+    Alcotest.(check (list string))
+      "4 closed Act keys"
+      [ "instance_id"; "expected_incarnation"; "request_id"; "action" ]
+      (List.map fst act_fields);
+    Alcotest.(check string)
+      "Act goes to the receipt's instance"
+      "inst-a"
+      (string_member "Act" act_fields "instance_id");
+    Alcotest.(check string)
+      "expected_incarnation equals instance_id"
+      "inst-a"
+      (string_member "Act" act_fields "expected_incarnation");
+    Alcotest.(check string)
+      "request_id forwarded verbatim"
+      req_id
+      (string_member "Act" act_fields "request_id");
+    let action_fields =
+      match List.assoc_opt "action" act_fields with
+      | Some action -> assoc_fields "Act.action" action
+      | None -> Alcotest.fail "Act has no action"
+    in
+    Alcotest.(check (list string))
+      "standard action body members"
+      [ "action_id"; "refs"; "subject_key"; "source_event_id"; "patch_id"; "cable_id" ]
+      (List.map fst action_fields);
+    Alcotest.(check string)
+      "action_id"
+      "verify"
+      (string_member "action" action_fields "action_id");
+    Alcotest.(check string)
+      "subject_key"
+      "task-7"
+      (string_member "action" action_fields "subject_key");
+    Alcotest.(check string)
+      "source_event_id"
+      "evt-42"
+      (string_member "action" action_fields "source_event_id");
+    Alcotest.(check string)
+      "patch_id"
+      "p-chain"
+      (string_member "action" action_fields "patch_id");
+    Alcotest.(check string)
+      "cable_id"
+      "c-verify"
+      (string_member "action" action_fields "cable_id");
+    (match List.assoc_opt "refs" action_fields with
+     | Some (`List [ ref_json ]) ->
+       let decoded = expect_ok "ref decode" (AC.payload_ref_of_yojson ref_json) in
+       Alcotest.(check bool) "ref is the pointer" true (AC.equal_payload_ref task_ref decoded)
+     | Some _ | None -> Alcotest.fail "expected one ref");
+    ignore
+      (expect_error
+         "blank source_event_id rejected"
+         (AC.build_act_request ~receipt ~source_event_id:" " ~refs:[ task_ref ]));
+    let status_fields =
+      assoc_fields "Action_status" (AC.build_action_status_request ~receipt)
+    in
+    Alcotest.(check (list string))
+      "2 closed Action_status keys"
+      [ "instance_id"; "request_id" ]
+      (List.map fst status_fields);
+    Alcotest.(check string)
+      "status asks the receipt's instance"
+      "inst-a"
+      (string_member "Action_status" status_fields "instance_id"));
   let q =
     expect_ok
       "queued"
@@ -360,7 +416,14 @@ let test_lane_addon_wire_protocol () =
              ~incarnation:"inst-old"
              ~request_id:req_id
              ~state:"queued"
-             ())))
+             ())));
+  ignore
+    (expect_error
+       "another instance's receipt rejected"
+       (AC.decode_lane_action_receipt
+          ~expected_instance_id:"inst-a"
+          ~expected_request_id:req_id
+          (make_lane_receipt_json ~instance_id:"inst-b" ~request_id:req_id ~state:"queued" ())))
 
 (* --- 4. 4-phase lifecycle & crash recovery --- *)
 
@@ -370,33 +433,23 @@ let test_chain_receipt_lifecycle_and_recovery () =
       "empty dir recovers 0"
       0
       (List.length (expect_ok "recover missing" (AC.recover_all ~masc_dir)));
-    let acquire ~cable_id ~subject_key =
-      match
-        expect_ok
-          ("acquire " ^ cable_id)
-          (AC.acquire_dispatch
-             ~masc_dir
-             ~patch_id:"p-chain"
-             ~cable_id
-             ~run_id:"run-1"
-             ~installation_id:"judge"
-             ~action_id:"verify"
-             ~subject_key
-             ~input_revision_digest:"rev-1")
-      with
-      | AC.Admit_prepare r -> r
-      | AC.Already_in_flight _
-      | AC.Pending_terminal_settlement _
-      | AC.Skip_already_emitted _ -> Alcotest.fail "expected Admit_prepare"
+    let acquire ~request_id ~cable_id ~subject_key =
+      admit
+        ("acquire " ^ cable_id)
+        (acquire_receipt ~masc_dir ~request_id ~cable_id ~instance_id:"inst-1" ~subject_key ())
     in
     (* Case A: Preparing_dispatch -> Reconcile_preparing *)
-    let (r_prep : AC.chain_receipt) = acquire ~cable_id:"c-prep" ~subject_key:"t1" in
+    let (r_prep : AC.chain_receipt) =
+      acquire ~request_id:(request_id_of_char 'a') ~cable_id:"c-prep" ~subject_key:"t1"
+    in
     ignore
       (expect_error
          "cannot mark Preparing emitted"
          (AC.mark_emitted ~masc_dir ~request_id:r_prep.AC.request_id));
     (* Case B: Dispatched_to_worker -> Poll_worker_status *)
-    let (r_poll : AC.chain_receipt) = acquire ~cable_id:"c-poll" ~subject_key:"t2" in
+    let (r_poll : AC.chain_receipt) =
+      acquire ~request_id:(request_id_of_char 'b') ~cable_id:"c-poll" ~subject_key:"t2"
+    in
     let (r_poll : AC.chain_receipt) =
       expect_ok
         "mark_dispatched"
@@ -410,7 +463,9 @@ let test_chain_receipt_lifecycle_and_recovery () =
          "cannot mark Dispatched emitted"
          (AC.mark_emitted ~masc_dir ~request_id:r_poll.AC.request_id));
     (* Case C: Settled_pending_emit(Confirmed) -> Reemit_action_completed *)
-    let (r_conf : AC.chain_receipt) = acquire ~cable_id:"c-conf" ~subject_key:"t3" in
+    let (r_conf : AC.chain_receipt) =
+      acquire ~request_id:(request_id_of_char 'c') ~cable_id:"c-conf" ~subject_key:"t3"
+    in
     let _ =
       expect_ok
         "dispatch conf"
@@ -445,15 +500,17 @@ let test_chain_receipt_lifecycle_and_recovery () =
      with
      | AC.Settled_ready _ -> ()
      | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready");
-    (* Case D: Aborted before worker -> Finalize_aborted *)
-    let (r_abort : AC.chain_receipt) = acquire ~cable_id:"c-abort" ~subject_key:"t4" in
+    (* Case D: the instance refused Act -> Finalize_aborted *)
+    let (r_abort : AC.chain_receipt) =
+      acquire ~request_id:(request_id_of_char 'd') ~cable_id:"c-abort" ~subject_key:"t4"
+    in
     ignore
       (expect_ok
          "abort_before_worker"
          (AC.abort_before_worker
             ~masc_dir
             ~request_id:r_abort.AC.request_id
-            ~reason:"target_not_live"));
+            ~reason:"act_refused:schema"));
     (* Drop temp orphan files that recover_all must skip. *)
     write_raw_file
       (Filename.concat (AC.receipts_dir ~masc_dir) ".atomic_orphan.tmp")
@@ -472,9 +529,15 @@ let test_chain_receipt_lifecycle_and_recovery () =
     let saw_abort = ref false in
     List.iter
       (function
-        | AC.Reconcile_preparing _ -> saw_prep := true
-        | AC.Poll_worker_status { instance_id = "inst-1"; _ } -> saw_poll := true
-        | AC.Poll_worker_status _ -> Alcotest.fail "wrong instance_id"
+        | AC.Reconcile_preparing (receipt : AC.chain_receipt) ->
+          Alcotest.(check string)
+            "preparing receipt keeps its instance"
+            "inst-1"
+            receipt.AC.instance_id;
+          saw_prep := true
+        | AC.Poll_worker_status (receipt : AC.chain_receipt) ->
+          Alcotest.(check string) "poll instance" "inst-1" receipt.AC.instance_id;
+          saw_poll := true
         | AC.Reemit_action_completed { output_ref; out_jack; _ } ->
           Alcotest.(check string)
             "output_ref id"
@@ -491,7 +554,9 @@ let test_chain_receipt_lifecycle_and_recovery () =
                out_jack.FC.port
                (FC.Out_addon_action_completed "verify"));
           saw_reemit := true
-        | AC.Finalize_aborted _ -> saw_abort := true)
+        | AC.Finalize_aborted _ -> saw_abort := true
+        | AC.Unreadable_receipt { file; reason } ->
+          Alcotest.failf "unexpected unreadable receipt %s: %s" file reason)
       actions;
     Alcotest.(check bool) "saw Reconcile_preparing" true !saw_prep;
     Alcotest.(check bool) "saw Poll_worker_status" true !saw_poll;
@@ -503,15 +568,13 @@ let test_chain_receipt_lifecycle_and_recovery () =
     (match
        expect_ok
          "reacquire conf"
-         (AC.acquire_dispatch
+         (acquire_receipt
             ~masc_dir
-            ~patch_id:"p-chain"
+            ~request_id:r_conf.AC.request_id
             ~cable_id:"c-conf"
-            ~run_id:"run-1"
-            ~installation_id:"judge"
-            ~action_id:"verify"
+            ~instance_id:"inst-1"
             ~subject_key:"t3"
-            ~input_revision_digest:"rev-1")
+            ())
      with
      | AC.Skip_already_emitted _ -> ()
      | AC.Admit_prepare _
@@ -535,10 +598,218 @@ let test_chain_receipt_lifecycle_and_recovery () =
          (AC.equal_chain_phase
             r_done.AC.phase
             (AC.Settled_pending_emit
-               { instance_id = Some "inst-1"
-               ; outcome = AC.Action_aborted { reason = "outcome_unknown:reply lost" }
-               }))
+               (AC.Action_aborted { reason = "outcome_unknown:reply lost" })))
      | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready"))
+
+(* The server stops after [Act] left for the worker and before the ledger
+   recorded the answer. The receipt must still name the instance it was sent
+   to, and no later call may move it to another one. *)
+let test_interrupted_dispatch_keeps_its_instance () =
+  with_temp_masc_dir (fun masc_dir ->
+    let stored request_id =
+      match expect_ok "read_receipt" (AC.read_receipt ~masc_dir ~request_id) with
+      | Some (r : AC.chain_receipt) -> r
+      | None -> Alcotest.fail "receipt missing"
+    in
+    let req_held = request_id_of_char '1' in
+    let req_lost = request_id_of_char '2' in
+    ignore
+      (admit
+         "acquire held"
+         (acquire_receipt ~masc_dir ~request_id:req_held ~instance_id:"inst-old" ()));
+    ignore
+      (admit
+         "acquire lost"
+         (acquire_receipt
+            ~masc_dir
+            ~request_id:req_lost
+            ~cable_id:"c-lost"
+            ~instance_id:"inst-old"
+            ()));
+    (* Restart: both receipts are still Preparing_dispatch and still name the
+       old instance. *)
+    let actions = expect_ok "recover_all" (AC.recover_all ~masc_dir) in
+    Alcotest.(check (list string))
+      "both reconcile against the recorded instance"
+      [ "inst-old"; "inst-old" ]
+      (List.map
+         (function
+           | AC.Reconcile_preparing (receipt : AC.chain_receipt) ->
+             string_member
+               "status request"
+               (assoc_fields "status request" (AC.build_action_status_request ~receipt))
+               "instance_id"
+           | AC.Poll_worker_status _
+           | AC.Reemit_action_completed _
+           | AC.Finalize_aborted _
+           | AC.Unreadable_receipt _ -> Alcotest.fail "expected Reconcile_preparing")
+         actions);
+    (* The same firing arrives again after the worker came back as a new
+       incarnation. The stored instance stays. *)
+    (match
+       expect_ok
+         "reacquire with a newer instance"
+         (acquire_receipt ~masc_dir ~request_id:req_held ~instance_id:"inst-new" ())
+     with
+     | AC.Already_in_flight (existing : AC.chain_receipt) ->
+       Alcotest.(check string) "instance not replaced" "inst-old" existing.AC.instance_id
+     | AC.Admit_prepare _
+     | AC.Pending_terminal_settlement _
+     | AC.Skip_already_emitted _ -> Alcotest.fail "expected Already_in_flight");
+    let confirmed =
+      AC.Worker_confirmed
+        { result_json = `Assoc [ ("ok", `Bool true) ]
+        ; result_revision_digest = "dig-held"
+        }
+    in
+    ignore
+      (expect_error
+         "another instance's state is refused while preparing"
+         (AC.settle_from_worker_state
+            ~masc_dir
+            ~request_id:req_held
+            ~instance_id:"inst-new"
+            ~worker_state:confirmed));
+    ignore
+      (expect_error
+         "another instance cannot be marked dispatched"
+         (AC.mark_dispatched_to_worker
+            ~masc_dir
+            ~request_id:req_held
+            ~instance_id:"inst-new"));
+    Alcotest.(check bool)
+      "refusals left the receipt as it was"
+      true
+      (AC.equal_chain_phase (stored req_held).AC.phase AC.Preparing_dispatch);
+    (* The old instance holds the request: its answer settles the receipt. *)
+    (match
+       expect_ok
+         "old instance confirms"
+         (AC.settle_from_worker_state
+            ~masc_dir
+            ~request_id:req_held
+            ~instance_id:"inst-old"
+            ~worker_state:confirmed)
+     with
+     | AC.Settled_ready (r : AC.chain_receipt) ->
+       Alcotest.(check bool)
+         "confirmed"
+         true
+         (AC.equal_chain_phase
+            r.AC.phase
+            (AC.Settled_pending_emit
+               (AC.Action_confirmed { result_revision_digest = "dig-held" })))
+     | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready");
+    (* The old instance does not know the other request: it never queued it,
+       so the receipt closes as aborted and is not sent anywhere else. *)
+    let (aborted : AC.chain_receipt) =
+      expect_ok
+        "abort unknown request"
+        (AC.abort_before_worker
+           ~masc_dir
+           ~request_id:req_lost
+           ~reason:"request_unknown_to_worker")
+    in
+    Alcotest.(check string) "aborted receipt keeps its instance" "inst-old" aborted.AC.instance_id;
+    Alcotest.(check bool)
+      "aborted"
+      true
+      (AC.equal_chain_phase
+         aborted.AC.phase
+         (AC.Settled_pending_emit
+            (AC.Action_aborted { reason = "request_unknown_to_worker" })));
+    ignore
+      (expect_error
+         "a settled receipt is not aborted afterwards"
+         (AC.abort_before_worker ~masc_dir ~request_id:req_held ~reason:"late"));
+    ignore
+      (expect_error
+         "the same request_id cannot name another cable"
+         (acquire_receipt
+            ~masc_dir
+            ~request_id:req_held
+            ~cable_id:"c-other"
+            ~instance_id:"inst-old"
+            ())))
+
+(* One receipt that cannot be read must not stop the others from being
+   recovered. *)
+let test_unreadable_receipts_do_not_stop_recovery () =
+  with_temp_masc_dir (fun masc_dir ->
+    let req_good = request_id_of_char '1' in
+    let req_done = request_id_of_char '9' in
+    ignore (admit "acquire good" (acquire_receipt ~masc_dir ~request_id:req_good ()));
+    ignore
+      (admit
+         "acquire done"
+         (acquire_receipt ~masc_dir ~request_id:req_done ~cable_id:"c-done" ()));
+    ignore
+      (expect_ok
+         "settle done"
+         (AC.settle_from_worker_state
+            ~masc_dir
+            ~request_id:req_done
+            ~instance_id:"inst-a"
+            ~worker_state:
+              (AC.Worker_confirmed
+                 { result_json = `Assoc [ ("ok", `Bool true) ]
+                 ; result_revision_digest = "dig-done"
+                 })));
+    let dir = AC.receipts_dir ~masc_dir in
+    let file_of c = String.make 64 c ^ ".json" in
+    let (good : AC.chain_receipt) =
+      match expect_ok "read good" (AC.read_receipt ~masc_dir ~request_id:req_good) with
+      | Some r -> r
+      | None -> Alcotest.fail "good receipt missing"
+    in
+    let good_json = Yojson.Safe.to_string (AC.chain_receipt_to_yojson good) in
+    (* Broken JSON. *)
+    write_raw_file (Filename.concat dir (file_of '3')) "{bad";
+    (* Another schema version. *)
+    write_raw_file
+      (Filename.concat dir (file_of '4'))
+      {|{"schema_version":2,"request_id":"x"}|};
+    (* A body that names another request than its filename. *)
+    write_raw_file (Filename.concat dir (file_of '5')) good_json;
+    (* A directory where a receipt file should be: opening it for reading fails. *)
+    Fs_compat.mkdir_p (Filename.concat dir (file_of '6'));
+    (* A name that is not 64 hex characters. *)
+    write_raw_file (Filename.concat dir "notes.json") "{}";
+    let actions = expect_ok "recover_all" (AC.recover_all ~masc_dir) in
+    let unreadable =
+      List.filter_map
+        (function
+          | AC.Unreadable_receipt { file; reason } ->
+            Alcotest.(check bool) ("reason given for " ^ file) true (String.length reason > 0);
+            Some file
+          | AC.Reconcile_preparing _
+          | AC.Poll_worker_status _
+          | AC.Reemit_action_completed _
+          | AC.Finalize_aborted _ -> None)
+        actions
+    in
+    Alcotest.(check (list string))
+      "each unreadable entry is reported by filename"
+      [ file_of '3'; file_of '4'; file_of '5'; file_of '6'; "notes.json" ]
+      unreadable;
+    let recovered =
+      List.filter_map
+        (function
+          | AC.Reconcile_preparing (receipt : AC.chain_receipt) ->
+            Some ("reconcile:" ^ receipt.AC.request_id)
+          | AC.Reemit_action_completed { receipt; _ } ->
+            Some ("reemit:" ^ receipt.AC.request_id)
+          | AC.Poll_worker_status _ | AC.Finalize_aborted _ | AC.Unreadable_receipt _ -> None)
+        actions
+    in
+    Alcotest.(check (list string))
+      "the readable receipts are still recovered"
+      [ "reconcile:" ^ req_good; "reemit:" ^ req_done ]
+      recovered;
+    ignore
+      (expect_error
+         "reading the directory entry is an error, not an exception"
+         (AC.read_receipt ~masc_dir ~request_id:(request_id_of_char '6'))))
 
 (* --- 5. Plain-Korean workflow chain templates --- *)
 
@@ -631,7 +902,7 @@ let () =
         ] )
     ; ( "request_id"
       , [ Alcotest.test_case
-            "deterministic injective request_id and colon-free <64-hex>.json"
+            "patchbay:<64-hex> shape and colon-free <64-hex>.json"
             `Quick
             test_request_id_and_receipt_path
         ] )
@@ -646,6 +917,14 @@ let () =
             "4-phase FSM, illegal transitions, orphan skip, and crash recovery"
             `Quick
             test_chain_receipt_lifecycle_and_recovery
+        ; Alcotest.test_case
+            "a dispatch interrupted before its record keeps the instance it was sent to"
+            `Quick
+            test_interrupted_dispatch_keeps_its_instance
+        ; Alcotest.test_case
+            "an unreadable receipt is reported and the others are still recovered"
+            `Quick
+            test_unreadable_receipts_do_not_stop_recovery
         ] )
     ; ( "workflow_chain_templates"
       , [ Alcotest.test_case

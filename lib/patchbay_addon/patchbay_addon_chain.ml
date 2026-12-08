@@ -4,7 +4,7 @@ module BL = Patchbay_bay_layout
 let ( let* ) = Result.bind
 
 let schema_version = 1
-let request_id_prefix = "patchbay-addon:"
+let request_id_prefix = "patchbay:"
 let request_id_hex_len = 64
 
 let is_blank s = String.length (String.trim s) = 0
@@ -24,13 +24,6 @@ let require_addon_segment ~field s =
 
 let sha256_hex data =
   data |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
-
-let len_prefixed parts =
-  let buf = Buffer.create 64 in
-  List.iter
-    (fun part -> Printf.bprintf buf "%d:%s" (String.length part) part)
-    parts;
-  Buffer.contents buf
 
 let is_lower_hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
@@ -153,10 +146,6 @@ let opt_assoc_field fields key =
   | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _)
   | None -> None
 
-let json_of_string_opt = function
-  | None -> `Null
-  | Some s -> `String s
-
 (* --- 1. Pointer-only payload references --- *)
 
 type payload_ref =
@@ -234,38 +223,7 @@ let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_di
      }
      : payload_ref)
 
-(* --- 2. Deterministic request_id & colon-free receipt paths --- *)
-
-let make_request_id
-    ~patch_id
-    ~cable_id
-    ~run_id
-    ~installation_id
-    ~action_id
-    ~subject_key
-    ~input_revision_digest
-  =
-  let* () = require_non_blank ~field:"patch_id" patch_id in
-  let* () = require_non_blank ~field:"cable_id" cable_id in
-  let* () = require_addon_segment ~field:"run_id" run_id in
-  let* () = require_addon_segment ~field:"installation_id" installation_id in
-  let* () = require_non_blank ~field:"action_id" action_id in
-  let* () = require_non_blank ~field:"subject_key" subject_key in
-  let* () =
-    require_non_blank ~field:"input_revision_digest" input_revision_digest
-  in
-  let framed =
-    len_prefixed
-      [ patch_id
-      ; cable_id
-      ; run_id
-      ; installation_id
-      ; action_id
-      ; subject_key
-      ; input_revision_digest
-      ]
-  in
-  Ok (request_id_prefix ^ sha256_hex framed)
+(* --- 2. Colon-free receipt paths --- *)
 
 let receipts_dir ~masc_dir =
   Filename.concat (Filename.concat masc_dir "patchbay") "addon-receipts"
@@ -319,42 +277,6 @@ let resolve_live_instances ~run_id ~installation_id inspect_json =
          Error (Printf.sprintf "%s.instances: expected object entry" context))
   in
   collect [] instances
-
-let build_act_request ~instance_id ~request_id ~action_id ~subject_key ~refs =
-  let* () = require_non_blank ~field:"instance_id" instance_id in
-  let* _hex = hex_digest_of_request_id request_id in
-  let* () = require_non_blank ~field:"action_id" action_id in
-  let* () = require_non_blank ~field:"subject_key" subject_key in
-  let rec encode_refs acc = function
-    | [] -> Ok (List.rev acc)
-    | (r : payload_ref) :: rest ->
-      let* () = validate_payload_ref r in
-      encode_refs (payload_ref_to_yojson r :: acc) rest
-  in
-  let* encoded_refs = encode_refs [] refs in
-  let action_obj =
-    `Assoc
-      [ ("action_id", `String action_id)
-      ; ("subject_key", `String subject_key)
-      ; ("refs", `List encoded_refs)
-      ]
-  in
-  Ok
-    (`Assoc
-       [ ("instance_id", `String instance_id)
-       ; ("expected_incarnation", `String instance_id)
-       ; ("request_id", `String request_id)
-       ; ("action", action_obj)
-       ])
-
-let build_action_status_request ~instance_id ~request_id =
-  let* () = require_non_blank ~field:"instance_id" instance_id in
-  let* _hex = hex_digest_of_request_id request_id in
-  Ok
-    (`Assoc
-       [ ("instance_id", `String instance_id)
-       ; ("request_id", `String request_id)
-       ])
 
 type lane_worker_state =
   | Worker_queued
@@ -552,54 +474,38 @@ let terminal_outcome_of_yojson json =
 
 type chain_phase =
   | Preparing_dispatch
-  | Dispatched_to_worker of { instance_id : string }
-  | Settled_pending_emit of
-      { instance_id : string option
-      ; outcome : terminal_outcome
-      }
-  | Emitted of
-      { instance_id : string option
-      ; outcome : terminal_outcome
-      }
+  | Dispatched_to_worker
+  | Settled_pending_emit of terminal_outcome
+  | Emitted of terminal_outcome
 
 let equal_chain_phase a b =
   match a, b with
   | Preparing_dispatch, Preparing_dispatch -> true
-  | ( Dispatched_to_worker { instance_id = i1 }
-    , Dispatched_to_worker { instance_id = i2 } ) -> String.equal i1 i2
-  | ( Settled_pending_emit { instance_id = i1; outcome = o1 }
-    , Settled_pending_emit { instance_id = i2; outcome = o2 } ) ->
-    Option.equal String.equal i1 i2 && equal_terminal_outcome o1 o2
-  | ( Emitted { instance_id = i1; outcome = o1 }
-    , Emitted { instance_id = i2; outcome = o2 } ) ->
-    Option.equal String.equal i1 i2 && equal_terminal_outcome o1 o2
+  | Dispatched_to_worker, Dispatched_to_worker -> true
+  | Settled_pending_emit o1, Settled_pending_emit o2 ->
+    equal_terminal_outcome o1 o2
+  | Emitted o1, Emitted o2 -> equal_terminal_outcome o1 o2
   | ( Preparing_dispatch
-    , (Dispatched_to_worker _ | Settled_pending_emit _ | Emitted _) )
-  | ( Dispatched_to_worker _
+    , (Dispatched_to_worker | Settled_pending_emit _ | Emitted _) )
+  | ( Dispatched_to_worker
     , (Preparing_dispatch | Settled_pending_emit _ | Emitted _) )
   | ( Settled_pending_emit _
-    , (Preparing_dispatch | Dispatched_to_worker _ | Emitted _) )
+    , (Preparing_dispatch | Dispatched_to_worker | Emitted _) )
   | ( Emitted _
-    , (Preparing_dispatch | Dispatched_to_worker _ | Settled_pending_emit _) )
+    , (Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _) )
     -> false
 
 let chain_phase_to_yojson = function
   | Preparing_dispatch -> `Assoc [ ("state", `String "preparing_dispatch") ]
-  | Dispatched_to_worker { instance_id } ->
-    `Assoc
-      [ ("state", `String "dispatched_to_worker")
-      ; ("instance_id", `String instance_id)
-      ]
-  | Settled_pending_emit { instance_id; outcome } ->
+  | Dispatched_to_worker -> `Assoc [ ("state", `String "dispatched_to_worker") ]
+  | Settled_pending_emit outcome ->
     `Assoc
       [ ("state", `String "settled_pending_emit")
-      ; ("instance_id", json_of_string_opt instance_id)
       ; ("outcome", terminal_outcome_to_yojson outcome)
       ]
-  | Emitted { instance_id; outcome } ->
+  | Emitted outcome ->
     `Assoc
       [ ("state", `String "emitted")
-      ; ("instance_id", json_of_string_opt instance_id)
       ; ("outcome", terminal_outcome_to_yojson outcome)
       ]
 
@@ -607,45 +513,24 @@ let chain_phase_of_yojson json =
   let context = "chain_receipt.phase" in
   let* fields = as_assoc ~context json in
   let* state = req_string ~context fields "state" in
-  match state with
-  | "preparing_dispatch" ->
+  let bare phase =
     let* () = check_allowed_keys ~context ~allowed_keys:[ "state" ] fields in
-    Ok Preparing_dispatch
-  | "dispatched_to_worker" ->
+    Ok phase
+  in
+  let with_outcome make =
     let* () =
-      check_allowed_keys
-        ~context
-        ~allowed_keys:[ "state"; "instance_id" ]
-        fields
+      check_allowed_keys ~context ~allowed_keys:[ "state"; "outcome" ] fields
     in
-    let* instance_id = req_non_blank_string ~context fields "instance_id" in
-    Ok (Dispatched_to_worker { instance_id })
+    let* outcome_json = req_field ~context fields "outcome" in
+    let* outcome = terminal_outcome_of_yojson outcome_json in
+    Ok (make outcome)
+  in
+  match state with
+  | "preparing_dispatch" -> bare Preparing_dispatch
+  | "dispatched_to_worker" -> bare Dispatched_to_worker
   | "settled_pending_emit" ->
-    let* () =
-      check_allowed_keys
-        ~context
-        ~allowed_keys:[ "state"; "instance_id"; "outcome" ]
-        fields
-    in
-    let* instance_id =
-      req_nullable_non_blank_string ~context fields "instance_id"
-    in
-    let* outcome_json = req_field ~context fields "outcome" in
-    let* outcome = terminal_outcome_of_yojson outcome_json in
-    Ok (Settled_pending_emit { instance_id; outcome })
-  | "emitted" ->
-    let* () =
-      check_allowed_keys
-        ~context
-        ~allowed_keys:[ "state"; "instance_id"; "outcome" ]
-        fields
-    in
-    let* instance_id =
-      req_nullable_non_blank_string ~context fields "instance_id"
-    in
-    let* outcome_json = req_field ~context fields "outcome" in
-    let* outcome = terminal_outcome_of_yojson outcome_json in
-    Ok (Emitted { instance_id; outcome })
+    with_outcome (fun outcome -> Settled_pending_emit outcome)
+  | "emitted" -> with_outcome (fun outcome -> Emitted outcome)
   | other -> Error (Printf.sprintf "%s: unknown state %S" context other)
 
 type chain_receipt =
@@ -654,11 +539,51 @@ type chain_receipt =
   ; cable_id : string
   ; run_id : string
   ; installation_id : string
+  ; instance_id : string
   ; action_id : string
   ; subject_key : string
   ; input_revision_digest : string
   ; phase : chain_phase
   }
+
+(* The one place a receipt value is built from outside text: a dispatch
+   request and a file read both pass through it. *)
+let make_receipt
+    ~request_id
+    ~patch_id
+    ~cable_id
+    ~run_id
+    ~installation_id
+    ~instance_id
+    ~action_id
+    ~subject_key
+    ~input_revision_digest
+    ~phase
+  =
+  let* _hex = hex_digest_of_request_id request_id in
+  let* () = require_non_blank ~field:"patch_id" patch_id in
+  let* () = require_non_blank ~field:"cable_id" cable_id in
+  let* () = require_addon_segment ~field:"run_id" run_id in
+  let* () = require_addon_segment ~field:"installation_id" installation_id in
+  let* () = require_non_blank ~field:"instance_id" instance_id in
+  let* () = require_non_blank ~field:"action_id" action_id in
+  let* () = require_non_blank ~field:"subject_key" subject_key in
+  let* () =
+    require_non_blank ~field:"input_revision_digest" input_revision_digest
+  in
+  Ok
+    ({ request_id
+     ; patch_id
+     ; cable_id
+     ; run_id
+     ; installation_id
+     ; instance_id
+     ; action_id
+     ; subject_key
+     ; input_revision_digest
+     ; phase
+     }
+     : chain_receipt)
 
 let equal_chain_receipt (a : chain_receipt) (b : chain_receipt) =
   String.equal a.request_id b.request_id
@@ -666,6 +591,7 @@ let equal_chain_receipt (a : chain_receipt) (b : chain_receipt) =
   && String.equal a.cable_id b.cable_id
   && String.equal a.run_id b.run_id
   && String.equal a.installation_id b.installation_id
+  && String.equal a.instance_id b.instance_id
   && String.equal a.action_id b.action_id
   && String.equal a.subject_key b.subject_key
   && String.equal a.input_revision_digest b.input_revision_digest
@@ -679,6 +605,7 @@ let chain_receipt_to_yojson (r : chain_receipt) =
     ; ("cable_id", `String r.cable_id)
     ; ("run_id", `String r.run_id)
     ; ("installation_id", `String r.installation_id)
+    ; ("instance_id", `String r.instance_id)
     ; ("action_id", `String r.action_id)
     ; ("subject_key", `String r.subject_key)
     ; ("input_revision_digest", `String r.input_revision_digest)
@@ -697,6 +624,7 @@ let chain_receipt_of_yojson json =
         ; "cable_id"
         ; "run_id"
         ; "installation_id"
+        ; "instance_id"
         ; "action_id"
         ; "subject_key"
         ; "input_revision_digest"
@@ -717,51 +645,64 @@ let chain_receipt_of_yojson json =
            schema_version)
   in
   let* request_id = req_string ~context fields "request_id" in
-  let* _hex = hex_digest_of_request_id request_id in
-  let* patch_id = req_non_blank_string ~context fields "patch_id" in
-  let* cable_id = req_non_blank_string ~context fields "cable_id" in
-  let* run_id = req_non_blank_string ~context fields "run_id" in
-  let* installation_id = req_non_blank_string ~context fields "installation_id" in
-  let* action_id = req_non_blank_string ~context fields "action_id" in
-  let* subject_key = req_non_blank_string ~context fields "subject_key" in
+  let* patch_id = req_string ~context fields "patch_id" in
+  let* cable_id = req_string ~context fields "cable_id" in
+  let* run_id = req_string ~context fields "run_id" in
+  let* installation_id = req_string ~context fields "installation_id" in
+  let* instance_id = req_string ~context fields "instance_id" in
+  let* action_id = req_string ~context fields "action_id" in
+  let* subject_key = req_string ~context fields "subject_key" in
   let* input_revision_digest =
-    req_non_blank_string ~context fields "input_revision_digest"
-  in
-  let* expected_request_id =
-    make_request_id
-      ~patch_id
-      ~cable_id
-      ~run_id
-      ~installation_id
-      ~action_id
-      ~subject_key
-      ~input_revision_digest
-  in
-  let* () =
-    if String.equal request_id expected_request_id
-    then Ok ()
-    else
-      Error
-        (Printf.sprintf
-           "%s: request_id %S does not match identity tuple (expected %S)"
-           context
-           request_id
-           expected_request_id)
+    req_string ~context fields "input_revision_digest"
   in
   let* phase_json = req_field ~context fields "phase" in
   let* phase = chain_phase_of_yojson phase_json in
+  Result.map_error
+    (Printf.sprintf "%s: %s" context)
+    (make_receipt
+       ~request_id
+       ~patch_id
+       ~cable_id
+       ~run_id
+       ~installation_id
+       ~instance_id
+       ~action_id
+       ~subject_key
+       ~input_revision_digest
+       ~phase)
+
+let build_act_request ~(receipt : chain_receipt) ~source_event_id ~refs =
+  let* () = require_non_blank ~field:"source_event_id" source_event_id in
+  let rec encode_refs acc = function
+    | [] -> Ok (List.rev acc)
+    | (r : payload_ref) :: rest ->
+      let* () = validate_payload_ref r in
+      encode_refs (payload_ref_to_yojson r :: acc) rest
+  in
+  let* encoded_refs = encode_refs [] refs in
+  let action_obj =
+    `Assoc
+      [ ("action_id", `String receipt.action_id)
+      ; ("refs", `List encoded_refs)
+      ; ("subject_key", `String receipt.subject_key)
+      ; ("source_event_id", `String source_event_id)
+      ; ("patch_id", `String receipt.patch_id)
+      ; ("cable_id", `String receipt.cable_id)
+      ]
+  in
   Ok
-    ({ request_id
-     ; patch_id
-     ; cable_id
-     ; run_id
-     ; installation_id
-     ; action_id
-     ; subject_key
-     ; input_revision_digest
-     ; phase
-     }
-     : chain_receipt)
+    (`Assoc
+       [ ("instance_id", `String receipt.instance_id)
+       ; ("expected_incarnation", `String receipt.instance_id)
+       ; ("request_id", `String receipt.request_id)
+       ; ("action", action_obj)
+       ])
+
+let build_action_status_request ~(receipt : chain_receipt) : Yojson.Safe.t =
+  `Assoc
+    [ ("instance_id", `String receipt.instance_id)
+    ; ("request_id", `String receipt.request_id)
+    ]
 
 let write_receipt_atomic ~masc_dir (r : chain_receipt) =
   let* path = receipt_path ~masc_dir ~request_id:r.request_id in
@@ -773,7 +714,18 @@ let write_receipt_atomic ~masc_dir (r : chain_receipt) =
 
 let read_receipt ~masc_dir ~request_id =
   let* path = receipt_path ~masc_dir ~request_id in
-  match Fs_compat.load_file_opt path with
+  (* [load_file_opt] answers [None] for a missing file and raises [Sys_error]
+     for every other open failure, such as a permission refusal. *)
+  let* raw_opt =
+    try Ok (Fs_compat.load_file_opt path) with
+    | Sys_error msg ->
+      Error
+        (Printf.sprintf
+           "failed to read addon chain receipt %s: %s"
+           request_id
+           msg)
+  in
+  match raw_opt with
   | None -> Ok None
   | Some raw ->
     let* json =
@@ -801,63 +753,59 @@ type dispatch_admission =
   | Pending_terminal_settlement of chain_receipt
   | Skip_already_emitted of chain_receipt
 
+(* What one request_id names, apart from the worker it was first sent to. *)
+let same_dispatch (a : chain_receipt) (b : chain_receipt) =
+  String.equal a.patch_id b.patch_id
+  && String.equal a.cable_id b.cable_id
+  && String.equal a.run_id b.run_id
+  && String.equal a.installation_id b.installation_id
+  && String.equal a.action_id b.action_id
+  && String.equal a.subject_key b.subject_key
+  && String.equal a.input_revision_digest b.input_revision_digest
+
 let acquire_dispatch
     ~masc_dir
+    ~request_id
     ~patch_id
     ~cable_id
     ~run_id
     ~installation_id
+    ~instance_id
     ~action_id
     ~subject_key
     ~input_revision_digest
   =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in
-  let* request_id =
-    make_request_id
+  let* (proposed : chain_receipt) =
+    make_receipt
+      ~request_id
       ~patch_id
       ~cable_id
       ~run_id
       ~installation_id
+      ~instance_id
       ~action_id
       ~subject_key
       ~input_revision_digest
+      ~phase:Preparing_dispatch
   in
   let* existing_opt = read_receipt ~masc_dir ~request_id in
   match existing_opt with
   | None ->
-    let (r : chain_receipt) =
-      { request_id
-      ; patch_id
-      ; cable_id
-      ; run_id
-      ; installation_id
-      ; action_id
-      ; subject_key
-      ; input_revision_digest
-      ; phase = Preparing_dispatch
-      }
-    in
-    let* () = write_receipt_atomic ~masc_dir r in
-    Ok (Admit_prepare r)
+    let* () = write_receipt_atomic ~masc_dir proposed in
+    Ok (Admit_prepare proposed)
   | Some (existing : chain_receipt) ->
-    let same_identity =
-      String.equal existing.patch_id patch_id
-      && String.equal existing.cable_id cable_id
-      && String.equal existing.run_id run_id
-      && String.equal existing.installation_id installation_id
-      && String.equal existing.action_id action_id
-      && String.equal existing.subject_key subject_key
-      && String.equal existing.input_revision_digest input_revision_digest
-    in
-    if not same_identity
+    if not (same_dispatch existing proposed)
     then
       Error
         (Printf.sprintf
            "addon chain receipt identity mismatch for %s"
            request_id)
     else
+      (* The stored receipt keeps the instance it was first fixed to, whatever
+         instance this call names. *)
       (match existing.phase with
-       | Preparing_dispatch | Dispatched_to_worker _ ->
+       | Preparing_dispatch | Dispatched_to_worker ->
          Ok (Already_in_flight existing)
        | Settled_pending_emit _ -> Ok (Pending_terminal_settlement existing)
        | Emitted _ -> Ok (Skip_already_emitted existing))
@@ -869,29 +817,30 @@ let require_existing_receipt ~masc_dir ~request_id =
   | None ->
     Error (Printf.sprintf "addon chain receipt %s not found" request_id)
 
+let require_recorded_instance (r : chain_receipt) ~instance_id =
+  if String.equal r.instance_id instance_id
+  then Ok ()
+  else
+    Error
+      (Printf.sprintf
+         "addon chain receipt %s is fixed to instance %S (got %S)"
+         r.request_id
+         r.instance_id
+         instance_id)
+
 let mark_dispatched_to_worker ~masc_dir ~request_id ~instance_id =
-  let* () = require_non_blank ~field:"instance_id" instance_id in
   let* (existing : chain_receipt) =
     require_existing_receipt ~masc_dir ~request_id
   in
+  let* () = require_recorded_instance existing ~instance_id in
   match existing.phase with
   | Preparing_dispatch ->
     let (updated : chain_receipt) =
-      { existing with phase = Dispatched_to_worker { instance_id } }
+      { existing with phase = Dispatched_to_worker }
     in
     let* () = write_receipt_atomic ~masc_dir updated in
     Ok updated
-  | Dispatched_to_worker { instance_id = prev } ->
-    if String.equal prev instance_id
-    then Ok existing
-    else
-      Error
-        (Printf.sprintf
-           "addon chain receipt %s already dispatched to %S (cannot change to \
-            %S)"
-           request_id
-           prev
-           instance_id)
+  | Dispatched_to_worker -> Ok existing
   | Settled_pending_emit _ | Emitted _ ->
     Error
       (Printf.sprintf
@@ -904,22 +853,22 @@ let abort_before_worker ~masc_dir ~request_id ~reason =
     require_existing_receipt ~masc_dir ~request_id
   in
   let outcome = Action_aborted { reason } in
-  match existing.phase with
-  | Preparing_dispatch ->
-    let (updated : chain_receipt) =
-      { existing with
-        phase = Settled_pending_emit { instance_id = None; outcome }
-      }
-    in
-    let* () = write_receipt_atomic ~masc_dir updated in
-    Ok updated
-  | Settled_pending_emit { instance_id = None; outcome = prev_out }
-    when equal_terminal_outcome prev_out outcome -> Ok existing
-  | Settled_pending_emit _ | Dispatched_to_worker _ | Emitted _ ->
+  let refused () =
     Error
       (Printf.sprintf
          "cannot abort_before_worker for addon chain receipt %s in current phase"
          request_id)
+  in
+  match existing.phase with
+  | Preparing_dispatch ->
+    let (updated : chain_receipt) =
+      { existing with phase = Settled_pending_emit outcome }
+    in
+    let* () = write_receipt_atomic ~masc_dir updated in
+    Ok updated
+  | Settled_pending_emit previous ->
+    if equal_terminal_outcome previous outcome then Ok existing else refused ()
+  | Dispatched_to_worker | Emitted _ -> refused ()
 
 type settlement_result =
   | Still_in_progress of chain_receipt
@@ -929,82 +878,51 @@ let format_abort_reason ~tag = function
   | None -> tag
   | Some detail -> tag ^ ":" ^ detail
 
+let terminal_outcome_of_worker_state = function
+  | Worker_queued | Worker_running -> None
+  | Worker_confirmed { result_json = _; result_revision_digest } ->
+    Some (Action_confirmed { result_revision_digest })
+  | Worker_failed_before_effect detail ->
+    Some
+      (Action_aborted
+         { reason = format_abort_reason ~tag:"failed_before_effect" detail })
+  | Worker_outcome_unknown detail ->
+    Some
+      (Action_aborted
+         { reason = format_abort_reason ~tag:"outcome_unknown" detail })
+
 let settle_from_worker_state ~masc_dir ~request_id ~instance_id ~worker_state =
-  let* () = require_non_blank ~field:"instance_id" instance_id in
   let* (existing : chain_receipt) =
     require_existing_receipt ~masc_dir ~request_id
   in
-  let commit_terminal outcome =
-    let (updated : chain_receipt) =
-      { existing with
-        phase =
-          Settled_pending_emit { instance_id = Some instance_id; outcome }
-      }
-    in
+  let* () = require_recorded_instance existing ~instance_id in
+  let write phase =
+    let (updated : chain_receipt) = { existing with phase } in
     let* () = write_receipt_atomic ~masc_dir updated in
+    Ok updated
+  in
+  match existing.phase, terminal_outcome_of_worker_state worker_state with
+  | Preparing_dispatch, None ->
+    let* updated = write Dispatched_to_worker in
+    Ok (Still_in_progress updated)
+  | Dispatched_to_worker, None -> Ok (Still_in_progress existing)
+  | (Preparing_dispatch | Dispatched_to_worker), Some outcome ->
+    let* updated = write (Settled_pending_emit outcome) in
     Ok (Settled_ready updated)
-  in
-  let apply_to_active () =
-    match worker_state with
-    | Worker_queued | Worker_running ->
-      (match existing.phase with
-       | Preparing_dispatch ->
-         let (updated : chain_receipt) =
-           { existing with phase = Dispatched_to_worker { instance_id } }
-         in
-         let* () = write_receipt_atomic ~masc_dir updated in
-         Ok (Still_in_progress updated)
-       | Dispatched_to_worker _ | Settled_pending_emit _ | Emitted _ ->
-         Ok (Still_in_progress existing))
-    | Worker_confirmed { result_json = _; result_revision_digest } ->
-      commit_terminal (Action_confirmed { result_revision_digest })
-    | Worker_failed_before_effect detail ->
-      commit_terminal
-        (Action_aborted
-           { reason = format_abort_reason ~tag:"failed_before_effect" detail })
-    | Worker_outcome_unknown detail ->
-      commit_terminal
-        (Action_aborted
-           { reason = format_abort_reason ~tag:"outcome_unknown" detail })
-  in
-  match existing.phase with
-  | Preparing_dispatch -> apply_to_active ()
-  | Dispatched_to_worker { instance_id = prev } ->
-    if String.equal prev instance_id
-    then apply_to_active ()
+  | Settled_pending_emit previous, Some outcome ->
+    if equal_terminal_outcome previous outcome
+    then Ok (Settled_ready existing)
     else
       Error
         (Printf.sprintf
-           "addon chain receipt %s instance mismatch (recorded %S, got %S)"
-           request_id
-           prev
-           instance_id)
-  | Settled_pending_emit { instance_id = prev_inst; outcome = prev_outcome } ->
-    let requested_outcome =
-      match worker_state with
-      | Worker_confirmed { result_json = _; result_revision_digest } ->
-        Some (Action_confirmed { result_revision_digest })
-      | Worker_failed_before_effect detail ->
-        Some
-          (Action_aborted
-             { reason = format_abort_reason ~tag:"failed_before_effect" detail })
-      | Worker_outcome_unknown detail ->
-        Some
-          (Action_aborted
-             { reason = format_abort_reason ~tag:"outcome_unknown" detail })
-      | Worker_queued | Worker_running -> None
-    in
-    (match requested_outcome with
-     | Some o
-       when Option.equal String.equal prev_inst (Some instance_id)
-            && equal_terminal_outcome prev_outcome o ->
-       Ok (Settled_ready existing)
-     | Some _ | None ->
-       Error
-         (Printf.sprintf
-            "conflicting terminal settlement for addon chain receipt %s"
-            request_id))
-  | Emitted _ ->
+           "conflicting terminal settlement for addon chain receipt %s"
+           request_id)
+  | Settled_pending_emit _, None ->
+    Error
+      (Printf.sprintf
+         "conflicting terminal settlement for addon chain receipt %s"
+         request_id)
+  | Emitted _, (Some _ | None) ->
     Error
       (Printf.sprintf "addon chain receipt %s already emitted" request_id)
 
@@ -1013,14 +931,14 @@ let mark_emitted ~masc_dir ~request_id =
     require_existing_receipt ~masc_dir ~request_id
   in
   match existing.phase with
-  | Preparing_dispatch | Dispatched_to_worker _ ->
+  | Preparing_dispatch | Dispatched_to_worker ->
     Error
       (Printf.sprintf
          "cannot mark addon chain receipt %s emitted before worker settles"
          request_id)
-  | Settled_pending_emit { instance_id; outcome } ->
+  | Settled_pending_emit outcome ->
     let (updated : chain_receipt) =
-      { existing with phase = Emitted { instance_id; outcome } }
+      { existing with phase = Emitted outcome }
     in
     let* () = write_receipt_atomic ~masc_dir updated in
     Ok updated
@@ -1028,34 +946,29 @@ let mark_emitted ~masc_dir ~request_id =
 
 type recovery_action =
   | Reconcile_preparing of chain_receipt
-  | Poll_worker_status of
-      { receipt : chain_receipt
-      ; instance_id : string
-      }
+  | Poll_worker_status of chain_receipt
   | Reemit_action_completed of
       { receipt : chain_receipt
       ; out_jack : FC.out_jack
       ; output_ref : payload_ref
       }
   | Finalize_aborted of chain_receipt
+  | Unreadable_receipt of
+      { file : string
+      ; reason : string
+      }
 
 let is_receipt_json_file name =
   (not (String.starts_with ~prefix:"." name))
   && Filename.check_suffix name ".json"
   && not (Filename.check_suffix name ".tmp.json")
 
-let recover_one ~masc_dir ~request_id =
-  let* (receipt : chain_receipt) =
-    require_existing_receipt ~masc_dir ~request_id
-  in
+let recovery_of_receipt (receipt : chain_receipt) =
   match receipt.phase with
   | Emitted _ -> Ok None
   | Preparing_dispatch -> Ok (Some (Reconcile_preparing receipt))
-  | Dispatched_to_worker { instance_id } ->
-    Ok (Some (Poll_worker_status { receipt; instance_id }))
-  | Settled_pending_emit
-      { instance_id = _; outcome = Action_confirmed { result_revision_digest } }
-    ->
+  | Dispatched_to_worker -> Ok (Some (Poll_worker_status receipt))
+  | Settled_pending_emit (Action_confirmed { result_revision_digest }) ->
     let* output_ref =
       make_action_completed_ref
         ~run_id:receipt.run_id
@@ -1074,8 +987,14 @@ let recover_one ~masc_dir ~request_id =
         }
     in
     Ok (Some (Reemit_action_completed { receipt; out_jack; output_ref }))
-  | Settled_pending_emit { instance_id = _; outcome = Action_aborted _ } ->
+  | Settled_pending_emit (Action_aborted _) ->
     Ok (Some (Finalize_aborted receipt))
+
+let recover_file ~masc_dir file =
+  let stem = Filename.chop_suffix file ".json" in
+  let request_id = request_id_prefix ^ stem in
+  let* receipt = require_existing_receipt ~masc_dir ~request_id in
+  recovery_of_receipt receipt
 
 let recover_all ~masc_dir =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in
@@ -1095,20 +1014,15 @@ let recover_all ~masc_dir =
     let json_files =
       entries |> List.filter is_receipt_json_file |> List.sort String.compare
     in
-    let rec loop acc = function
-      | [] -> Ok (List.rev acc)
-      | name :: rest ->
-        let stem = Filename.chop_suffix name ".json" in
-        let request_id = request_id_prefix ^ stem in
-        let* action_opt = recover_one ~masc_dir ~request_id in
-        let acc =
-          match action_opt with
-          | None -> acc
-          | Some act -> act :: acc
-        in
-        loop acc rest
-    in
-    loop [] json_files
+    (* One receipt that cannot be read is reported and the rest are still
+       recovered. *)
+    Ok
+      (List.filter_map
+         (fun file ->
+            match recover_file ~masc_dir file with
+            | Ok action_opt -> action_opt
+            | Error reason -> Some (Unreadable_receipt { file; reason }))
+         json_files)
 
 (* --- 5. Plain-Korean multi-stage workflow chain templates --- *)
 

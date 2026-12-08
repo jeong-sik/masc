@@ -49,6 +49,7 @@
   masc.board_handlers
   ;; The Task row case builds the rows with the server's own row writer.
   masc.dashboard
+  masc.shared_types
   masc.dated_jsonl
   masc.fs_compat
   ;; The chat submit case parses the TUI body with the server's own parser;

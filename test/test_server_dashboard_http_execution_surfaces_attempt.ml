@@ -348,19 +348,18 @@ let test_execution_task_views () =
   let first view = List.hd (member_rows view) in
   Alcotest.(check bool) "Work keeps the supplied handoff, including null" true
     (Json_util.assoc_member_opt "handoff_context" (first Tasks) = Some `Null);
-  Alcotest.(check bool) "TUI keeps lifecycle timestamps" true
-    (Json_util.assoc_string_opt "claimed_at" (first Planning) = Some "today");
-  List.iter (fun view ->
-    Alcotest.(check bool) "Work and the TUI keep the unanswered rejection" true
-      (Json_util.assoc_member_opt "unanswered_rejection" (first view)
-       = Some (`Assoc ["delivery", `String "delivered"])))
-    [Tasks; Planning];
+  Alcotest.(check bool) "Work strips lifecycle timestamps now served via GraphQL Query.tasks" true
+    (Json_util.assoc_member_opt "claimed_at" (first Tasks) = None);
+  Alcotest.(check bool) "Work keeps the unanswered rejection" true
+    (Json_util.assoc_member_opt "unanswered_rejection" (first Tasks)
+     = Some (`Assoc ["delivery", `String "delivered"]));
   Alcotest.(check bool) "a linked row is not given it" true
     (Json_util.assoc_member_opt "unanswered_rejection" (first linked) = None);
-  check Planning "keepers" (Some (`List [`Assoc ["name", `String "핀";
-    "meta", `Assoc ["sandbox_profile", `String "ssh"]; "turn_count", `Int 0]]));
-  check Planning "candle" (Some `Null);
-  check Planning "execution_queue" None;
+  Alcotest.(check bool) "retired view=planning returns None" true
+    (of_query ~view:(Some "planning") ~assignee:None = None);
+  check Tasks "keepers" None;
+  check Tasks "candle" None;
+  check Tasks "execution_queue" None;
   let failure = `Assoc ["error", `String "unavailable"] in
   Alcotest.(check bool) "missing tasks is still an error" true (project linked failure == failure)
 ;;
@@ -375,7 +374,7 @@ let test_prepared_planning_uses_the_observed_source () =
   let view = Server_cached_read_http.create_view (fun source ->
     incr count;
     if source == old then begin Eio.Promise.resolve started (); Eio.Promise.await release end;
-    Server_execution_task_view.project Planning source) in
+    Server_execution_task_view.project Tasks source) in
   let prepare = Server_cached_read_http.prepare_view view in
   let first = Eio.Fiber.fork_promise ~sw (fun () -> prepare old) in
   Eio.Promise.await entered;
@@ -403,7 +402,7 @@ let test_prepared_planning_recovers_after_interruption () =
     match !count with
     | 1 -> Eio.Promise.resolve started (); Eio.Fiber.await_cancel ()
     | 2 -> raise interrupted
-    | _ -> Server_execution_task_view.project Planning source) in
+    | _ -> Server_execution_task_view.project Tasks source) in
   let prepare () = Server_cached_read_http.prepare_view view source in
   Eio.Fiber.first (fun () -> ignore (prepare ())) (fun () -> Eio.Promise.await entered);
   Alcotest.check_raises "a failed preparation reaches this reader" interrupted (fun () -> ignore (prepare ()));
@@ -421,7 +420,7 @@ let test_prepared_planning_from_an_occupied_worker () =
   let occupied, entered = Eio.Promise.create () and consult, resume = Eio.Promise.create () in
   let count = Atomic.make 0 in
   let view = Server_cached_read_http.create_view (fun s ->
-    ignore (Atomic.fetch_and_add count 1); Server_execution_task_view.project Planning s) in
+    ignore (Atomic.fetch_and_add count 1); Server_execution_task_view.project Tasks s) in
   let source = `Assoc ["tasks", `List []] in
   let read () = Server_cached_read_http.prepare_view view source in
   let nested = Eio.Fiber.fork_promise ~sw (fun () ->
@@ -442,11 +441,11 @@ let () =
     [ ( "attempt"
       , [ Alcotest.test_case "task views preserve scope, row ownership and TUI state" `Quick
             test_execution_task_views
-        ; Alcotest.test_case "Planning prepares once per observed source" `Quick
+        ; Alcotest.test_case "Tasks view prepares once per observed source" `Quick
             test_prepared_planning_uses_the_observed_source
-        ; Alcotest.test_case "Planning retries cancelled and failed preparations" `Quick
+        ; Alcotest.test_case "Tasks view retries cancelled and failed preparations" `Quick
             test_prepared_planning_recovers_after_interruption
-        ; Alcotest.test_case "Planning can be prepared by the occupied worker" `Quick
+        ; Alcotest.test_case "Tasks view can be prepared by the occupied worker" `Quick
             test_prepared_planning_from_an_occupied_worker
         ; Alcotest.test_case "lifecycle patch cannot revive invalidated Task rows" `Quick
             test_lifecycle_patch_cannot_revive_invalidated_task_rows

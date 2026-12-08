@@ -895,6 +895,37 @@ let timed_scan ~base_path job =
   elapsed_s, outcome
 ;;
 
+(* A file of a store this build removed is read by no scan of
+   [validate_stores], and the blob sweep's scope classifies no such name. A
+   sweep that meets an unclassified name deletes no blob (the [unclassified]
+   field of [Tool_blob_maintenance.report]), so each one is named here with
+   the step that clears it. It does not refuse the deploy: no reader of this
+   build opens the file. *)
+let print_unclassified_scope_entries base_path =
+  match
+    Tool_blob_maintenance.unclassified_entries ~base_path Server_tool_blob_scope.scope
+  with
+  | Error error ->
+    Printf.printf
+      "tool blob scope scan_failed=%s\n%!"
+      (Tool_blob_maintenance.error_to_string error)
+  | Ok entries ->
+    Printf.printf "tool blob scope unclassified=%d\n%!" (List.length entries);
+    List.iter
+      (fun entry ->
+         Printf.printf
+           "  unclassified: %s\n%!"
+           (Tool_blob_maintenance.unclassified_entry_to_string entry))
+      entries;
+    (match entries with
+     | [] -> ()
+     | _ :: _ ->
+       Printf.printf
+         "  while one exists the blob sweep deletes no blob: delete what a \
+          changelog Fresh state required entry names, or classify the name in \
+          Server_tool_blob_scope\n%!")
+;;
+
 (* Every store [Keeper_durable_store.preflight_scan] names: a deploy is where
    the operator watches, so any file or row this build cannot read stops it.
    The Lane Add-on records follow, with current consumer payload checks for
@@ -1020,6 +1051,7 @@ let validate_stores ~jobs base_path =
            | Ok _ -> None)
         lane_addon_reports
   in
+  print_unclassified_scope_entries base_path;
   if failed_scans <> []
   then errorf "store scan failed: %s" (String.concat ", " failed_scans)
   else if refused = 0
@@ -1058,7 +1090,8 @@ let scan_jobs =
 let validate_stores_cmd =
   let doc =
     "read every durable store this gate knows with the production decoders \
-     and report unreadable rows and publications awaiting owner recovery"
+     and report unreadable rows, publications awaiting owner recovery and \
+     the workspace entries the blob sweep scope does not classify"
   in
   Cmd.v
     (Cmd.info "validate-stores" ~doc)

@@ -156,7 +156,6 @@ let workspace =
     ; no_reference Goal_store.goal_events_filename
     ; no_reference Goal_measurement.filename
     ; no_reference Goal_verification.verifications_filename
-    ; no_reference Goal_delivery.notification_lock_key
     ; no_reference Goal_verification_run_registry.storage_filename
       (* A request record names the text bodies it stored whole by their
          content address. The sweep counts those references: a body no record

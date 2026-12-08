@@ -524,7 +524,8 @@ type HarnessVerdictRow {
   notesHash: String!
 }
 
-type KeeperGroup {
+type KeeperGroup implements Node {
+  id: ID!
   name: String
   keepers: [String!]!
 }
@@ -593,6 +594,7 @@ type Query {
   runtimeDefaults: RuntimeDefaultsSnapshot!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
+  tasks: TasksResult!
 }
 
 type RuntimeConsoleSinkMetrics {
@@ -720,6 +722,26 @@ type RuntimeTransitionAuditMetrics {
   queueDepth: Int
 }
 
+type Task implements Node {
+  id: ID!
+  taskId: String!
+  title: String!
+  description: String!
+  priority: Int!
+  createdAt: String!
+  lastTransitionAt: String!
+  goalId: String
+  lifecycle: TaskLifecycle!
+  contract: TaskContract
+}
+
+type TaskAwaitingVerification {
+  assignee: String!
+  startedAt: String!
+  submittedAt: String!
+  verificationId: String!
+}
+
 type TaskBacklogCounts {
   todo: Int!
   claimed: Int!
@@ -728,6 +750,48 @@ type TaskBacklogCounts {
   done: Int!
   cancelled: Int!
 }
+
+type TaskCancelled {
+  cancelledBy: String!
+  cancelledAt: String!
+  reason: String
+}
+
+type TaskClaimed {
+  assignee: String!
+  claimedAt: String!
+}
+
+type TaskConnection {
+  edges: [TaskEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type TaskContract {
+  completionContract: [String!]!
+  requiredEvidence: [String!]!
+  inspectGateEvidence: [String!]!
+  verifyGateEvidence: [String!]!
+}
+
+type TaskDone {
+  assignee: String!
+  completedAt: String!
+  notes: String
+}
+
+type TaskEdge {
+  cursor: String!
+  node: Task!
+}
+
+type TaskInProgress {
+  assignee: String!
+  startedAt: String!
+}
+
+union TaskLifecycle = TaskAwaitingVerification | TaskCancelled | TaskClaimed | TaskDone | TaskInProgress | TaskTodo
 
 type TaskLoopAfterRejection {
   resubmitted: Int!
@@ -781,6 +845,23 @@ enum TaskStatusKind {
   CANCELLED
 }
 
+type TaskTodo {
+  todo: Boolean!
+}
+
+type TasksBacklogUnavailable {
+  detail: String!
+}
+
+union TasksResult = TasksBacklogUnavailable | TasksSnapshot
+
+type TasksSnapshot {
+  generatedAt: String!
+  tasks: [Task!]!
+  backlog: TaskBacklogCounts!
+  tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
+}
+
 enum VerificationInfrastructureStage {
   REVIEW_PREPARATION
   LOOKUP_SURFACE
@@ -830,7 +911,8 @@ type VerificationOutcomeSuperseded {
   authority: String!
 }
 
-type VerificationRun {
+type VerificationRun implements Node {
+  id: ID!
   verificationId: String!
   taskId: String!
   producer: String!

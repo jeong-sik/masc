@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<cb53d5983d96aef0e8d74e743bb374a5>>
+ * @generated SignedSource<<b8930a4ff8c2d9cc046ff07869f2d9cf>>
  * @lightSyntaxTransform
  */
 
@@ -24,58 +24,60 @@ export type DashboardShellGroupsQuery = {
 };
 
 const node: ConcreteRequest = (function(){
-var v0 = [
-  {
-    "alias": null,
-    "args": null,
-    "concreteType": "KeeperGroupsSnapshot",
-    "kind": "LinkedField",
-    "name": "keeperGroups",
-    "plural": false,
-    "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": "KeeperGroup",
-        "kind": "LinkedField",
-        "name": "groups",
-        "plural": true,
-        "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "name",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "keepers",
-            "storageKey": null
-          }
-        ],
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "configuredKeeperNames",
-        "storageKey": null
-      }
-    ],
-    "storageKey": null
-  }
-];
+var v0 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "name",
+  "storageKey": null
+},
+v1 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "keepers",
+  "storageKey": null
+},
+v2 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "configuredKeeperNames",
+  "storageKey": null
+};
 return {
   "fragment": {
     "argumentDefinitions": [],
     "kind": "Fragment",
     "metadata": null,
     "name": "DashboardShellGroupsQuery",
-    "selections": (v0/*:: as any*/),
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "KeeperGroupsSnapshot",
+        "kind": "LinkedField",
+        "name": "keeperGroups",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "KeeperGroup",
+            "kind": "LinkedField",
+            "name": "groups",
+            "plural": true,
+            "selections": [
+              (v0/*:: as any*/),
+              (v1/*:: as any*/)
+            ],
+            "storageKey": null
+          },
+          (v2/*:: as any*/)
+        ],
+        "storageKey": null
+      }
+    ],
     "type": "Query",
     "abstractKey": null
   },
@@ -84,15 +86,48 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "DashboardShellGroupsQuery",
-    "selections": (v0/*:: as any*/)
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "KeeperGroupsSnapshot",
+        "kind": "LinkedField",
+        "name": "keeperGroups",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "KeeperGroup",
+            "kind": "LinkedField",
+            "name": "groups",
+            "plural": true,
+            "selections": [
+              (v0/*:: as any*/),
+              (v1/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "id",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          },
+          (v2/*:: as any*/)
+        ],
+        "storageKey": null
+      }
+    ]
   },
   "params": {
-    "cacheID": "64cdfd6a9bc0da47b1c54cc54e0df49f",
+    "cacheID": "ddd7640e5beb268e71293d195e6981ec",
     "id": null,
     "metadata": {},
     "name": "DashboardShellGroupsQuery",
     "operationKind": "query",
-    "text": "query DashboardShellGroupsQuery {\n  keeperGroups {\n    groups {\n      name\n      keepers\n    }\n    configuredKeeperNames\n  }\n}\n"
+    "text": "query DashboardShellGroupsQuery {\n  keeperGroups {\n    groups {\n      name\n      keepers\n      id\n    }\n    configuredKeeperNames\n  }\n}\n"
   }
 };
 })();

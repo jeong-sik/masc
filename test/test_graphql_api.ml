@@ -619,6 +619,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "runtimeDefaults"
     ; "taskLoop"
     ; "harnessHealth"
+    ; "tasks"
     ; "node"
     ];
   List.iter
@@ -2324,6 +2325,407 @@ let test_keeper_groups_ssot_and_cache_ready_states () =
     ]
     (pairs_of grouped)
 
+let make_test_task ?(description = "") ?(priority = 2) ?contract ~id ~title
+    ~created_at task_status : Masc_domain.task =
+  {
+    id;
+    title;
+    description;
+    task_status;
+    priority;
+    files = [];
+    created_at;
+    created_by = None;
+    predecessor_task_id = None;
+    contract;
+    execution_links = Masc_domain.no_execution_links;
+    handoff_context = None;
+    cycle_count = 0;
+  }
+
+let write_test_tasks config (tasks : Masc_domain.task list) =
+  let current = Workspace_backlog.read_backlog config in
+  Workspace_backlog.write_backlog config { current with tasks }
+
+let test_tasks_query_all_lifecycles_and_unavailable () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Tasks pass"))
+  in
+  ignore
+    (match
+       Goal_store.upsert_goal_with_events config ~actor:"tester"
+         ~id:"goal-tasks-1" ~title:"Tasks Goal" ~measure
+         ~procedure:"Verify tasks" ~priority:1 ()
+     with
+     | Ok v -> v
+     | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
+  let contract : Masc_domain.task_contract =
+    {
+      completion_contract = [ "all tests pass" ];
+      required_evidence = [ "ci-log" ];
+      inspect_gate_evidence = [ "diff-review" ];
+      verify_gate_evidence = [ "typecheck" ];
+    }
+  in
+  let tasks =
+    [ make_test_task ~id:"t-todo" ~title:"Todo task" ~description:"d0"
+        ~priority:1 ~created_at:"2026-01-01T00:00:01Z" ~contract
+        Masc_domain.Todo
+    ; make_test_task ~id:"t-claimed" ~title:"Claimed task"
+        ~created_at:"2026-01-01T00:00:02Z"
+        (Masc_domain.Claimed
+           { assignee = "keeper-a"; claimed_at = "2026-01-01T00:01:00Z" })
+    ; make_test_task ~id:"t-inprog" ~title:"InProgress task"
+        ~created_at:"2026-01-01T00:00:03Z"
+        (Masc_domain.InProgress
+           { assignee = "keeper-b"; started_at = "2026-01-01T00:02:00Z" })
+    ; make_test_task ~id:"t-await" ~title:"Awaiting task"
+        ~created_at:"2026-01-01T00:00:04Z"
+        (Masc_domain.AwaitingVerification
+           {
+             assignee = "keeper-c";
+             started_at = "2026-01-01T00:03:00Z";
+             submitted_at = "2026-01-01T00:04:00Z";
+             verification_id = "vr-task-await";
+           })
+    ; make_test_task ~id:"t-done" ~title:"Done task"
+        ~created_at:"2026-01-01T00:00:05Z"
+        (Masc_domain.Done
+           {
+             assignee = "keeper-d";
+             completed_at = "2026-01-01T00:05:00Z";
+             notes = Some "shipped";
+           })
+    ; make_test_task ~id:"t-cancel" ~title:"Cancelled task"
+        ~created_at:"2026-01-01T00:00:06Z"
+        (Masc_domain.Cancelled
+           {
+             cancelled_by = "operator";
+             cancelled_at = "2026-01-01T00:06:00Z";
+             reason = Some "superseded";
+           })
+    ]
+  in
+  write_test_tasks config tasks;
+  ok_or_fail "link task to goal"
+    (Workspace_goal_index.link_task_to_goal_result config
+       ~goal_id:"goal-tasks-1" ~task_id:"t-todo");
+  let query =
+    {|{
+        tasks {
+          __typename
+          ... on TasksSnapshot {
+            generatedAt
+            backlog { todo claimed inProgress awaitingVerification done cancelled }
+            tasks {
+              id
+              taskId
+              title
+              description
+              priority
+              createdAt
+              lastTransitionAt
+              goalId
+              contract {
+                completionContract
+                requiredEvidence
+                inspectGateEvidence
+                verifyGateEvidence
+              }
+              lifecycle {
+                __typename
+                ... on TaskTodo { todo }
+                ... on TaskClaimed { assignee claimedAt }
+                ... on TaskInProgress { assignee startedAt }
+                ... on TaskAwaitingVerification {
+                  assignee startedAt submittedAt verificationId
+                }
+                ... on TaskDone { assignee completedAt notes }
+                ... on TaskCancelled { cancelledBy cancelledAt reason }
+              }
+            }
+          }
+          ... on TasksBacklogUnavailable { detail }
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let snap = exec_ok ~config query |> member "data" |> member "tasks" in
+  Alcotest.(check string) "typename" "TasksSnapshot"
+    (snap |> member "__typename" |> to_string);
+  let backlog = snap |> member "backlog" in
+  Alcotest.(check int) "todo count" 1 (backlog |> member "todo" |> to_int);
+  Alcotest.(check int) "claimed count" 1 (backlog |> member "claimed" |> to_int);
+  Alcotest.(check int) "inProgress count" 1
+    (backlog |> member "inProgress" |> to_int);
+  Alcotest.(check int) "awaitingVerification count" 1
+    (backlog |> member "awaitingVerification" |> to_int);
+  Alcotest.(check int) "done count" 1 (backlog |> member "done" |> to_int);
+  Alcotest.(check int) "cancelled count" 1
+    (backlog |> member "cancelled" |> to_int);
+  let rows = snap |> member "tasks" |> to_list in
+  Alcotest.(check int) "6 tasks returned" 6 (List.length rows);
+  let find_row tid =
+    List.find (fun r -> r |> member "taskId" |> to_string = tid) rows
+  in
+  let r_todo = find_row "t-todo" in
+  Alcotest.(check string) "t-todo global id"
+    (Graphql_api.encode_global_id Graphql_api.Task_node "t-todo")
+    (r_todo |> member "id" |> to_string);
+  Alcotest.(check (option string)) "t-todo goalId" (Some "goal-tasks-1")
+    (r_todo |> member "goalId" |> to_string_option);
+  Alcotest.(check (list string)) "t-todo completionContract"
+    [ "all tests pass" ]
+    (r_todo |> member "contract" |> member "completionContract" |> to_list
+     |> List.map to_string);
+  Alcotest.(check string) "t-todo lifecycle" "TaskTodo"
+    (r_todo |> member "lifecycle" |> member "__typename" |> to_string);
+  Alcotest.(check bool) "t-todo flag" true
+    (r_todo |> member "lifecycle" |> member "todo" |> to_bool);
+  let r_claimed = find_row "t-claimed" in
+  Alcotest.(check (option string)) "t-claimed goalId" None
+    (r_claimed |> member "goalId" |> to_string_option);
+  Alcotest.(check string) "t-claimed lifecycle" "TaskClaimed"
+    (r_claimed |> member "lifecycle" |> member "__typename" |> to_string);
+  Alcotest.(check string) "t-claimed assignee" "keeper-a"
+    (r_claimed |> member "lifecycle" |> member "assignee" |> to_string);
+  let r_inprog = find_row "t-inprog" in
+  Alcotest.(check string) "t-inprog lifecycle" "TaskInProgress"
+    (r_inprog |> member "lifecycle" |> member "__typename" |> to_string);
+  let r_await = find_row "t-await" in
+  Alcotest.(check string) "t-await lifecycle" "TaskAwaitingVerification"
+    (r_await |> member "lifecycle" |> member "__typename" |> to_string);
+  Alcotest.(check string) "t-await verificationId" "vr-task-await"
+    (r_await |> member "lifecycle" |> member "verificationId" |> to_string);
+  let r_done = find_row "t-done" in
+  Alcotest.(check string) "t-done lifecycle" "TaskDone"
+    (r_done |> member "lifecycle" |> member "__typename" |> to_string);
+  Alcotest.(check (option string)) "t-done notes" (Some "shipped")
+    (r_done |> member "lifecycle" |> member "notes" |> to_string_option);
+  let r_cancel = find_row "t-cancel" in
+  Alcotest.(check string) "t-cancel lifecycle" "TaskCancelled"
+    (r_cancel |> member "lifecycle" |> member "__typename" |> to_string);
+  Alcotest.(check (option string)) "t-cancel reason" (Some "superseded")
+    (r_cancel |> member "lifecycle" |> member "reason" |> to_string_option);
+  (* Corrupt primary & recovery backlog -> TasksBacklogUnavailable *)
+  let recovery_path = Workspace_backlog.backlog_recovery_path config in
+  if Sys.file_exists recovery_path then Unix.unlink recovery_path;
+  write_raw (Workspace_backlog.backlog_path config) "{corrupt-backlog";
+  Workspace_backlog.invalidate_backlog_cache config;
+  let unavailable = exec_ok ~config query |> member "data" |> member "tasks" in
+  Alcotest.(check string) "unavailable typename" "TasksBacklogUnavailable"
+    (unavailable |> member "__typename" |> to_string);
+  Alcotest.(check bool) "unavailable detail non-empty" true
+    (String.length (unavailable |> member "detail" |> to_string) > 0)
+
+let test_tasks_connection_keyset_prepend_eviction_and_bad_cursor () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let t1 =
+    make_test_task ~id:"task-1" ~title:"One" ~created_at:"2026-01-01T00:00:01Z"
+      Masc_domain.Todo
+  in
+  let t2 =
+    make_test_task ~id:"task-2" ~title:"Two" ~created_at:"2026-01-01T00:00:02Z"
+      Masc_domain.Todo
+  in
+  let t3 =
+    make_test_task ~id:"task-3" ~title:"Three"
+      ~created_at:"2026-01-01T00:00:03Z" Masc_domain.Todo
+  in
+  let t4 =
+    make_test_task ~id:"task-4" ~title:"Four" ~created_at:"2026-01-01T00:00:04Z"
+      Masc_domain.Todo
+  in
+  write_test_tasks config [ t1; t2; t3 ];
+  let open Yojson.Safe.Util in
+  let run_page ?after first =
+    let after_arg =
+      match after with
+      | None -> ""
+      | Some c -> Printf.sprintf ", after: %S" c
+    in
+    let q =
+      Printf.sprintf
+        {|{
+            tasks {
+              ... on TasksSnapshot {
+                tasksConnection(first: %d%s) {
+                  totalCount
+                  pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
+                  edges { cursor node { taskId } }
+                }
+              }
+            }
+          }|}
+        first after_arg
+    in
+    exec_ok ~config q
+  in
+  let p1 = run_page 1 |> member "data" |> member "tasks" |> member "tasksConnection" in
+  Alcotest.(check int) "totalCount 3" 3 (p1 |> member "totalCount" |> to_int);
+  Alcotest.(check bool) "hasNextPage true" true
+    (p1 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
+  let p1_ids =
+    p1 |> member "edges" |> to_list
+    |> List.map (fun e -> e |> member "node" |> member "taskId" |> to_string)
+  in
+  Alcotest.(check (list string)) "newest first page 1" [ "task-3" ] p1_ids;
+  let c3 = p1 |> member "pageInfo" |> member "endCursor" |> to_string in
+  (* Prepend newer task-4; after=c3 must continue at [task-2; task-1] without duplicating task-3. *)
+  write_test_tasks config [ t1; t2; t3; t4 ];
+  let p2 =
+    run_page ~after:c3 2 |> member "data" |> member "tasks"
+    |> member "tasksConnection"
+  in
+  let p2_ids =
+    p2 |> member "edges" |> to_list
+    |> List.map (fun e -> e |> member "node" |> member "taskId" |> to_string)
+  in
+  Alcotest.(check (list string)) "prepend stable page 2" [ "task-2"; "task-1" ]
+    p2_ids;
+  (* Evict anchor task-3; keyset fallback still continues at [task-2; task-1]. *)
+  write_test_tasks config [ t1; t2; t4 ];
+  let p3 =
+    run_page ~after:c3 2 |> member "data" |> member "tasks"
+    |> member "tasksConnection"
+  in
+  let p3_ids =
+    p3 |> member "edges" |> to_list
+    |> List.map (fun e -> e |> member "node" |> member "taskId" |> to_string)
+  in
+  Alcotest.(check (list string)) "eviction fallback" [ "task-2"; "task-1" ]
+    p3_ids;
+  (* Malformed cursor is rejected. *)
+  let bad = run_page ~after:"not-a-cursor" 2 in
+  Alcotest.(check bool) "malformed cursor returns error" true
+    (List.length (bad |> member "errors" |> to_list) >= 1)
+
+let test_node_resolves_task_verification_run_keeper_group_and_auth () =
+  with_workspace @@ fun ~base_path ~config ->
+  let t1 =
+    make_test_task ~id:"node-task-1" ~title:"Node Task"
+      ~created_at:"2026-01-01T00:00:01Z" Masc_domain.Todo
+  in
+  write_test_tasks config [ t1 ];
+  let module Vrr = Masc.Verification_run_registry in
+  let reg = Vrr.global () in
+  Vrr.register_running reg ~verification_id:"node-vr-1" ~task_id:"node-task-1"
+    ~producer:"keeper-a" ~authority_kind:"system_llm_agent"
+    ~authority_actor:"verifier-1" ~started_at:1700000100.0;
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p keepers_dir;
+  write_raw (Filename.concat keepers_dir "k-alpha.toml")
+    "[keeper]\nname = \"k-alpha\"\ngroup = \"alpha\"\n";
+  write_raw (Filename.concat keepers_dir "k-lit.toml")
+    "[keeper]\nname = \"k-lit\"\ngroup = \"ungrouped\"\n";
+  write_raw (Filename.concat keepers_dir "k-none.toml")
+    "[keeper]\nname = \"k-none\"\n";
+  let tid = Graphql_api.encode_global_id Graphql_api.Task_node "node-task-1" in
+  let vrid =
+    Graphql_api.encode_global_id Graphql_api.Verification_run_node "node-vr-1"
+  in
+  let kg_alpha = Graphql_api.keeper_group_node_id (Some "alpha") in
+  let kg_lit = Graphql_api.keeper_group_node_id (Some "ungrouped") in
+  let kg_none = Graphql_api.keeper_group_node_id None in
+  let missing_t =
+    Graphql_api.encode_global_id Graphql_api.Task_node "no-such-task"
+  in
+  let missing_vr =
+    Graphql_api.encode_global_id Graphql_api.Verification_run_node "no-such-vr"
+  in
+  let missing_kg = Graphql_api.keeper_group_node_id (Some "no-such-group") in
+  let query =
+    Printf.sprintf
+      {|{
+          task: node(id: %S) {
+            __typename id
+            ... on Task { taskId title }
+          }
+          vr: node(id: %S) {
+            __typename id
+            ... on VerificationRun { verificationId taskId }
+          }
+          kgAlpha: node(id: %S) {
+            __typename id
+            ... on KeeperGroup { name keepers }
+          }
+          kgLit: node(id: %S) {
+            __typename id
+            ... on KeeperGroup { name keepers }
+          }
+          kgNone: node(id: %S) {
+            __typename id
+            ... on KeeperGroup { name keepers }
+          }
+          missingTask: node(id: %S) { id }
+          missingVr: node(id: %S) { id }
+          missingKg: node(id: %S) { id }
+        }|}
+      tid vrid kg_alpha kg_lit kg_none missing_t missing_vr missing_kg
+  in
+  let open Yojson.Safe.Util in
+  let data = exec_ok ~config query |> member "data" in
+  Alcotest.(check string) "task node typename" "Task"
+    (data |> member "task" |> member "__typename" |> to_string);
+  Alcotest.(check string) "task node taskId" "node-task-1"
+    (data |> member "task" |> member "taskId" |> to_string);
+  Alcotest.(check string) "vr node typename" "VerificationRun"
+    (data |> member "vr" |> member "__typename" |> to_string);
+  Alcotest.(check string) "vr node verificationId" "node-vr-1"
+    (data |> member "vr" |> member "verificationId" |> to_string);
+  Alcotest.(check (option string)) "kgAlpha name" (Some "alpha")
+    (data |> member "kgAlpha" |> member "name" |> to_string_option);
+  Alcotest.(check (list string)) "kgAlpha keepers" [ "k-alpha" ]
+    (data |> member "kgAlpha" |> member "keepers" |> to_list
+     |> List.map to_string);
+  Alcotest.(check (option string)) "kgLit name" (Some "ungrouped")
+    (data |> member "kgLit" |> member "name" |> to_string_option);
+  Alcotest.(check (list string)) "kgLit keepers" [ "k-lit" ]
+    (data |> member "kgLit" |> member "keepers" |> to_list
+     |> List.map to_string);
+  Alcotest.(check (option string)) "kgNone name" None
+    (data |> member "kgNone" |> member "name" |> to_string_option);
+  Alcotest.(check (list string)) "kgNone keepers" [ "k-none" ]
+    (data |> member "kgNone" |> member "keepers" |> to_list
+     |> List.map to_string);
+  Alcotest.(check bool) "missingTask is null" true
+    (data |> member "missingTask" = `Null);
+  Alcotest.(check bool) "missingVr is null" true
+    (data |> member "missingVr" = `Null);
+  Alcotest.(check bool) "missingKg is null" true
+    (data |> member "missingKg" = `Null);
+  (* Narrowed caller without CanReadState is denied Query.tasks and Task node. *)
+  let ps_id =
+    id_or_fail "ps_id"
+      (Authz_types.Permission_set_id.of_string "ps-narrow-w11")
+  in
+  let narrowed_caller =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           {
+             permission_set_id = ps_id;
+             name = "narrow-w11";
+             permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanAddTask ];
+           })
+      ()
+  in
+  let denied_tasks =
+    exec_ok ~config ~caller:narrowed_caller "{ tasks { __typename } }"
+  in
+  Alcotest.(check bool) "narrowed caller denied Query.tasks" true
+    (List.length (denied_tasks |> member "errors" |> to_list) >= 1);
+  let denied_task_node =
+    exec_ok ~config ~caller:narrowed_caller
+      (Printf.sprintf "{ node(id: %S) { id } }" tid)
+  in
+  Alcotest.(check bool) "narrowed caller denied Task node" true
+    (List.length (denied_task_node |> member "errors" |> to_list) >= 1)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -2394,6 +2796,14 @@ let () =
             test_goals_player_denied_worker_allowed
         ; test_case "player denied and worker allowed on Query.keeperGroups" `Quick
             test_keeper_groups_player_denied_worker_allowed
+        ] )
+    ; ( "tasks"
+      , [ test_case "all 6 TaskLifecycle variants, goalId, contract, and TasksBacklogUnavailable"
+            `Quick test_tasks_query_all_lifecycles_and_unavailable
+        ; test_case "tasksConnection keyset pagination (prepend, eviction, bad cursor)"
+            `Quick test_tasks_connection_keyset_prepend_eviction_and_bad_cursor
+        ; test_case "Query.node resolves Task, VerificationRun, KeeperGroup (incl. ungrouped) and enforces auth"
+            `Quick test_node_resolves_task_verification_run_keeper_group_and_auth
         ] )
     ; ( "validation"
       , [ test_case "unknown fields, depth ceiling, mutation gate, bad variables"

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<5d058c3b4d9fd6aeded52ce5a58d1139>>
+ * @generated SignedSource<<d120d0dce7671849ba5294143334ece4>>
  * @lightSyntaxTransform
  */
 
@@ -92,10 +92,59 @@ var v0 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "generatedAt",
+  "storageKey": null
+},
+v1 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "verificationId",
+  "storageKey": null
+},
+v2 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "taskId",
+  "storageKey": null
+},
+v3 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "producer",
+  "storageKey": null
+},
+v4 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "authorityKind",
+  "storageKey": null
+},
+v5 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "authorityActor",
+  "storageKey": null
+},
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "startedAt",
+  "storageKey": null
+},
+v7 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "__typename",
   "storageKey": null
 },
-v1 = [
+v8 = [
   {
     "alias": null,
     "args": null,
@@ -104,284 +153,252 @@ v1 = [
     "storageKey": null
   }
 ],
-v2 = {
+v9 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "detail",
   "storageKey": null
 },
-v3 = [
-  (v2/*:: as any*/)
+v10 = [
+  (v9/*:: as any*/)
 ],
-v4 = [
-  {
-    "alias": null,
-    "args": null,
-    "concreteType": "VerificationRunsSnapshot",
-    "kind": "LinkedField",
-    "name": "verificationRuns",
-    "plural": false,
+v11 = {
+  "alias": null,
+  "args": null,
+  "concreteType": null,
+  "kind": "LinkedField",
+  "name": "state",
+  "plural": false,
+  "selections": [
+    (v7/*:: as any*/),
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "running",
+          "storageKey": null
+        }
+      ],
+      "type": "VerificationRunRunning",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "evaluatorRuntime",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "elapsedSeconds",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "concreteType": "VerificationToolObservation",
+          "kind": "LinkedField",
+          "name": "tools",
+          "plural": true,
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "toolName",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "inputJson",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "disposition",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "outputExcerpt",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "outputTruncated",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "durationMs",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "finishedAt",
+              "storageKey": null
+            }
+          ],
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "concreteType": null,
+          "kind": "LinkedField",
+          "name": "outcome",
+          "plural": false,
+          "selections": [
+            (v7/*:: as any*/),
+            {
+              "kind": "InlineFragment",
+              "selections": (v8/*:: as any*/),
+              "type": "VerificationOutcomeApproved",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": (v8/*:: as any*/),
+              "type": "VerificationOutcomeRejected",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "stage",
+                  "storageKey": null
+                },
+                (v9/*:: as any*/)
+              ],
+              "type": "VerificationOutcomeInfrastructureUnavailable",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "gate",
+                  "storageKey": null
+                },
+                (v9/*:: as any*/)
+              ],
+              "type": "VerificationOutcomeNotReviewed",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": (v10/*:: as any*/),
+              "type": "VerificationOutcomeCommitFailed",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": (v10/*:: as any*/),
+              "type": "VerificationOutcomeExecutionPending",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": (v10/*:: as any*/),
+              "type": "VerificationOutcomeExecutionRepairRequired",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": (v10/*:: as any*/),
+              "type": "VerificationOutcomeRaised",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": (v10/*:: as any*/),
+              "type": "VerificationOutcomeReviewCancelled",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "authority",
+                  "storageKey": null
+                }
+              ],
+              "type": "VerificationOutcomeSuperseded",
+              "abstractKey": null
+            }
+          ],
+          "storageKey": null
+        }
+      ],
+      "type": "VerificationRunCompleted",
+      "abstractKey": null
+    }
+  ],
+  "storageKey": null
+};
+return {
+  "fragment": {
+    "argumentDefinitions": [],
+    "kind": "Fragment",
+    "metadata": null,
+    "name": "DashboardVerificationRunsQuery",
     "selections": [
       {
         "alias": null,
         "args": null,
-        "kind": "ScalarField",
-        "name": "generatedAt",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": "VerificationRun",
+        "concreteType": "VerificationRunsSnapshot",
         "kind": "LinkedField",
-        "name": "runs",
-        "plural": true,
+        "name": "verificationRuns",
+        "plural": false,
         "selections": [
+          (v0/*:: as any*/),
           {
             "alias": null,
             "args": null,
-            "kind": "ScalarField",
-            "name": "verificationId",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "taskId",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "producer",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "authorityKind",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "authorityActor",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "startedAt",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": null,
+            "concreteType": "VerificationRun",
             "kind": "LinkedField",
-            "name": "state",
-            "plural": false,
+            "name": "runs",
+            "plural": true,
             "selections": [
-              (v0/*:: as any*/),
-              {
-                "kind": "InlineFragment",
-                "selections": [
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "running",
-                    "storageKey": null
-                  }
-                ],
-                "type": "VerificationRunRunning",
-                "abstractKey": null
-              },
-              {
-                "kind": "InlineFragment",
-                "selections": [
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "evaluatorRuntime",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "elapsedSeconds",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": "VerificationToolObservation",
-                    "kind": "LinkedField",
-                    "name": "tools",
-                    "plural": true,
-                    "selections": [
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "toolName",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "inputJson",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "disposition",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "outputExcerpt",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "outputTruncated",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "durationMs",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "finishedAt",
-                        "storageKey": null
-                      }
-                    ],
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": null,
-                    "kind": "LinkedField",
-                    "name": "outcome",
-                    "plural": false,
-                    "selections": [
-                      (v0/*:: as any*/),
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v1/*:: as any*/),
-                        "type": "VerificationOutcomeApproved",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v1/*:: as any*/),
-                        "type": "VerificationOutcomeRejected",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "stage",
-                            "storageKey": null
-                          },
-                          (v2/*:: as any*/)
-                        ],
-                        "type": "VerificationOutcomeInfrastructureUnavailable",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "gate",
-                            "storageKey": null
-                          },
-                          (v2/*:: as any*/)
-                        ],
-                        "type": "VerificationOutcomeNotReviewed",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v3/*:: as any*/),
-                        "type": "VerificationOutcomeCommitFailed",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v3/*:: as any*/),
-                        "type": "VerificationOutcomeExecutionPending",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v3/*:: as any*/),
-                        "type": "VerificationOutcomeExecutionRepairRequired",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v3/*:: as any*/),
-                        "type": "VerificationOutcomeRaised",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v3/*:: as any*/),
-                        "type": "VerificationOutcomeReviewCancelled",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "authority",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "VerificationOutcomeSuperseded",
-                        "abstractKey": null
-                      }
-                    ],
-                    "storageKey": null
-                  }
-                ],
-                "type": "VerificationRunCompleted",
-                "abstractKey": null
-              }
+              (v1/*:: as any*/),
+              (v2/*:: as any*/),
+              (v3/*:: as any*/),
+              (v4/*:: as any*/),
+              (v5/*:: as any*/),
+              (v6/*:: as any*/),
+              (v11/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -389,16 +406,6 @@ v4 = [
         "storageKey": null
       }
     ],
-    "storageKey": null
-  }
-];
-return {
-  "fragment": {
-    "argumentDefinitions": [],
-    "kind": "Fragment",
-    "metadata": null,
-    "name": "DashboardVerificationRunsQuery",
-    "selections": (v4/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -407,15 +414,53 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "DashboardVerificationRunsQuery",
-    "selections": (v4/*:: as any*/)
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "VerificationRunsSnapshot",
+        "kind": "LinkedField",
+        "name": "verificationRuns",
+        "plural": false,
+        "selections": [
+          (v0/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "VerificationRun",
+            "kind": "LinkedField",
+            "name": "runs",
+            "plural": true,
+            "selections": [
+              (v1/*:: as any*/),
+              (v2/*:: as any*/),
+              (v3/*:: as any*/),
+              (v4/*:: as any*/),
+              (v5/*:: as any*/),
+              (v6/*:: as any*/),
+              (v11/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "id",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
+      }
+    ]
   },
   "params": {
-    "cacheID": "0999976a9b749a0d9876d12a18b66dd0",
+    "cacheID": "32b7d637013e610e3cd0b0e62c29924d",
     "id": null,
     "metadata": {},
     "name": "DashboardVerificationRunsQuery",
     "operationKind": "query",
-    "text": "query DashboardVerificationRunsQuery {\n  verificationRuns {\n    generatedAt\n    runs {\n      verificationId\n      taskId\n      producer\n      authorityKind\n      authorityActor\n      startedAt\n      state {\n        __typename\n        ... on VerificationRunRunning {\n          running\n        }\n        ... on VerificationRunCompleted {\n          evaluatorRuntime\n          elapsedSeconds\n          tools {\n            toolName\n            inputJson\n            disposition\n            outputExcerpt\n            outputTruncated\n            durationMs\n            finishedAt\n          }\n          outcome {\n            __typename\n            ... on VerificationOutcomeApproved {\n              reason\n            }\n            ... on VerificationOutcomeRejected {\n              reason\n            }\n            ... on VerificationOutcomeInfrastructureUnavailable {\n              stage\n              detail\n            }\n            ... on VerificationOutcomeNotReviewed {\n              gate\n              detail\n            }\n            ... on VerificationOutcomeCommitFailed {\n              detail\n            }\n            ... on VerificationOutcomeExecutionPending {\n              detail\n            }\n            ... on VerificationOutcomeExecutionRepairRequired {\n              detail\n            }\n            ... on VerificationOutcomeRaised {\n              detail\n            }\n            ... on VerificationOutcomeReviewCancelled {\n              detail\n            }\n            ... on VerificationOutcomeSuperseded {\n              authority\n            }\n          }\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query DashboardVerificationRunsQuery {\n  verificationRuns {\n    generatedAt\n    runs {\n      verificationId\n      taskId\n      producer\n      authorityKind\n      authorityActor\n      startedAt\n      state {\n        __typename\n        ... on VerificationRunRunning {\n          running\n        }\n        ... on VerificationRunCompleted {\n          evaluatorRuntime\n          elapsedSeconds\n          tools {\n            toolName\n            inputJson\n            disposition\n            outputExcerpt\n            outputTruncated\n            durationMs\n            finishedAt\n          }\n          outcome {\n            __typename\n            ... on VerificationOutcomeApproved {\n              reason\n            }\n            ... on VerificationOutcomeRejected {\n              reason\n            }\n            ... on VerificationOutcomeInfrastructureUnavailable {\n              stage\n              detail\n            }\n            ... on VerificationOutcomeNotReviewed {\n              gate\n              detail\n            }\n            ... on VerificationOutcomeCommitFailed {\n              detail\n            }\n            ... on VerificationOutcomeExecutionPending {\n              detail\n            }\n            ... on VerificationOutcomeExecutionRepairRequired {\n              detail\n            }\n            ... on VerificationOutcomeRaised {\n              detail\n            }\n            ... on VerificationOutcomeReviewCancelled {\n              detail\n            }\n            ... on VerificationOutcomeSuperseded {\n              authority\n            }\n          }\n        }\n      }\n      id\n    }\n  }\n}\n"
   }
 };
 })();

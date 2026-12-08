@@ -95,17 +95,20 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
 
 - 무엇을 남기나.
   - provider 가 usage 를 준 visit 마다 한 행이다. 고른 slot 만이 아니라 지나간 slot 도, 실패한 visit 도 남긴다.
-  - run 을 남기지 않는 lane(`librarian_memory`, 큐레이터, verifier)도 같은 행을 남긴다. 큐레이터는 버리던 `success` 의 usage 를 넘긴다.
+  - run 을 남기지 않는 lane(`librarian_memory`, 큐레이터, verifier)도 같은 행을 남긴다. `success` 의 usage 만 쓰면 앞선 실패 visit 이 빠진다. run 을 남기는 lane 처럼 걸음 receipt 의 visit 별 usage 를 쓴다(`exact_output.mli` 의 `usage`).
   - 보내기 전 입력 측정(`Agent_core.Exact_output.flow_measurement_receipt`)이 받은 입력 토큰은 같은 행의 다른 필드다. 값을 받지 않는 측정이라 지출과 섞지 않는다.
 - 어디에, 어떻게 쓰나(Q1).
   - 비용 장부(`costs/`)에 덧붙인다. 합을 다시 쓰지 않는다. 장부는 append-only 그대로다.
   - (lane, slot, 1시간) 합은 읽는 쪽이 만든다. 저장하지 않는 projection 이다. 그래서 재시작으로 잃는 합이 없다.
-  - usage 가 없는 visit 은 행을 쓰지 않는다. HTTP 4xx 거절이 그렇다. 크레딧이 바닥난 slot 을 장애 내내 불러도 장부는 자라지 않는다. I10 을 지킨다. 이런 visit 은 run 기록의 `slot_observations` 에 이미 남는다.
+  - usage 가 없는 visit 은 둘로 나눈다.
+    - provider 가 거절을 말한 HTTP 4xx 는 값을 받지 않는다. 지출 행을 쓰지 않는다. 크레딧이 바닥난 slot 을 장애 내내 불러도 장부는 자라지 않는다(I10). 그 반복을 보이는 일은 지출이 아니라 4.4(L2)가 맡는다.
+    - 보냈는데 usage 를 모르는 visit 은 `Usage_unknown` 행을 쓴다. 보낸 뒤 시간 초과, 연결 끊김, usage 가 없는 응답, 개수가 빠져 파싱에 실패한 응답이 그렇다. provider 가 값을 받았을 수 있다. 값을 받았을 수 있는 시도 하나에 한 행이라 지출 행과 같은 규칙으로 자란다.
+    - 화면은 lane·slot 별 `Usage_unknown` 수를 따로 보인다. 0 원과 섞지 않는다.
 - 행의 모양.
   - `Cost_ledger` 의 행은 닫힌 종류다. Keeper 턴 식별자가 없는 새 생성자(예: `Lane_visit { lane; slot; call_id; usage; cost }`)를 더한다.
   - 행을 읽는 모든 곳(`keeper_efficiency` 의 집계 포함)은 match 로 새 생성자를 다뤄야 컴파일된다. Keeper 턴 집계는 이 행을 명시적으로 뺀다.
 - 값을 모를 때.
-  - exact 실행의 usage 에는 `cost_usd` 가 없다(`Pricing_annotation_omitted`). 값은 catalog 와 binding 덮어쓰기로 계산한다(Q1).
+  - exact 실행의 usage 에는 `cost_usd` 가 없다(`Pricing_annotation_omitted`). 값은 catalog 단가로만 계산한다(Q1). 비용 계산이 읽는 단가가 `Provider_config.pricing_source`(catalog 의 request policy)이기 때문이다.
   - 단가가 없는 모델이면 `cost` 를 `Unpriced` 로 적는다. `0.0` 으로 채우지 않는다. 기존 Keeper 장부 길(`Keeper_usage_resolution.reported_cost_usd`)처럼 보고가 없을 때 0 을 쓰면, 이번 사건처럼 지출이 작게 보인다.
   - 화면은 값을 아는 visit 의 합과 `Unpriced` visit 수를 따로 보인다.
 - 쓰기가 실패할 때.
@@ -139,7 +142,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
 
 ### 4.3 크기를 값 계단에 맞춘다 (P2)
 
-- 값 계단은 새로 선언하지 않는다(Q1). 배포 catalog 의 `long_context_threshold_tokens` 를 쓴다. 계약이 다른 계정은 runtime.toml binding 의 `price-input`·`price-output` 덮어쓰기가 이긴다(`Runtime.pricing_of_runtime_id`). catalog 에 계단이 없는 모델은 계단이 없는 것으로 본다. 지금 동작과 같다.
+- 값 계단은 새로 선언하지 않는다(Q1). 배포 catalog 의 `long_context_threshold_tokens` 를 쓴다. catalog 에 계단이 없는 모델은 계단이 없는 것으로 본다. 지금 동작과 같다.
 - 크기를 정하는 규칙은 바이트 대신 측정한 토큰을 쓴다. 보내기 전 입력 측정이 이미 있다.
 - 큐레이터 요청 크기는 「lane 의 가장 큰 창」이 아니라 「그 요청을 받을 slot 의 창과 계단 중 작은 것」으로 정한다.
   - 계단이 있는 slot 에는 계단 아래 묶음을 보낸다.
@@ -154,7 +157,7 @@ provider 는 크레딧 소진을 타입으로 주지 않는다. 메시지 문구
   - 거절을 부르는 사실이 두 반쪽에 하나씩 있으면 두 반쪽이 모두 거절된다. `Unsized` 에는 refusal·content filter 도 들어간다(curator RFC §4.1).
   - 이것을 slot 의 거절로 읽으면 그 slot 이 패스마다 빠지고, 두 사실은 끝내 따로 빠지지 않는다. slot 이 하나인 lane 은 같은 자리에서 멈춘다.
 - 그래서 내용이 괜찮다는 증거가 하나 더 있을 때만 slot 의 거절로 본다. 후보는 셋이다(Q3 의 열린 것).
-  - (a) 다른 slot 이 같은 요청 본문(`request_body_sha256`)을 받아들였다.
+  - (a) 다른 slot 이 같은 요청 본문(`request_body_sha256`)을 받아들였다. 본문에 `model` 이 들어가므로, 같은 모델을 두 계정에 둔 경우에만 성립한다.
   - (b) 같은 slot 이 사실이 없는 작은 확인 요청까지 `Unsized` 로 거절했다. 확인 요청 한 번의 값이 든다.
   - (c) 같은 slot 이 이번 패스에서 이미 받아들인 요청보다 작은 요청을 거절했다. 내용은 다르므로 (a)·(b) 보다 약하다.
 - 증거가 있으면 큐레이터는 더 나누지 않고 그 slot 을 이번 패스에서 뺀다. 사실 하나를 따로 빼는 판단에서는 그 slot 의 거절을 세지 않는다.
@@ -175,7 +178,8 @@ provider 는 크레딧 소진을 타입으로 주지 않는다. 메시지 문구
 
 ## 5. 하지 않는 것
 
-- 가격표를 새로 만들지 않는다. 단가와 계단은 배포 catalog(`packages/agent_core/models.toml`)가 이미 갖고 있고, 계정 계약이 다르면 runtime.toml binding 덮어쓰기가 이긴다. 이 RFC 는 둘 중 어느 것도 바꾸지 않는다.
+- 가격표를 새로 만들지 않는다. 단가와 계단은 배포 catalog(`packages/agent_core/models.toml`)가 이미 갖고 있다.
+- runtime.toml binding 의 `price-input`·`price-output` 을 비용 계산에 넣지 않는다. 지금 이 두 값은 턴 기록(`keeper_agent_run.ml`, `Runtime.pricing_of_runtime_id`)과 대시보드·TUI 의 단가 표시에만 쓰인다. 필드가 둘뿐이라 100K 위 단가와 캐시 배수와 섞는 규칙도 없다. 계정마다 단가가 다른 경우가 생기면 따로 다룬다.
 - verifier 의 자리 문제는 다루지 않는다(RFC exact-lane-walks-one-slot-list §7).
 - ACP 한 번 답하기와 slot 걷기를 하나로 모으는 일은 다른 RFC 가 다룬다.
 
@@ -183,7 +187,8 @@ provider 는 크레딧 소진을 타입으로 주지 않는다. 메시지 문구
 
 - **Q1. 지출 기록과 단가는 어디에?** — 정함(운영자, 2026-12-08, 리뷰 뒤 다시 확인).
   - lane 지출은 비용 장부(`costs/`)에 새 행 종류로 덧붙인다. 지출은 한 곳에서 읽는다.
-  - 단가와 값 계단은 새로 선언하지 않는다. 배포 catalog 를 쓰고, binding 의 `price-input`·`price-output` 덮어쓰기가 이긴다. 처음에는 runtime.toml 모델 선언에 적기로 했으나, catalog 에 이미 있다는 리뷰를 보고 바꿨다.
+  - 단가와 값 계단은 새로 선언하지 않고 배포 catalog 만 쓴다. binding 의 `price-input`·`price-output` 은 지금처럼 표시용으로 둔다(§5).
+  - 처음에는 runtime.toml 모델 선언에 적기로 했다. catalog 에 이미 있다는 리뷰와, binding 값이 계산에 쓰이지 않는다는 리뷰를 보고 두 번 다시 정했다.
 - **Q2. 값 계단을 어디부터 쓸까?** — 정함(운영자, 2026-12-08).
   - 큐레이터 요청 크기에 먼저 쓴다.
   - molt 기준과 briefing 은 4.2(a) 캐시 측정 뒤에 다시 정한다.
@@ -191,7 +196,7 @@ provider 는 크레딧 소진을 타입으로 주지 않는다. 메시지 문구
   - 걷는 코드 셋(큐레이터, exact lane, Add-on exact lane)에 같은 규칙을 세 번 쓰지 않는다. Add-on exact lane 의 걸음(`lib/server/server_lane_addon_exact.ml`)은 지금 자리도 잡지 않고 slot 을 쉬게 하지도 않는다.
   - 그림은 이렇다.
     - lane 걸음이 slot 결과를 `Tap Out` 으로 낸다. 예: `lane:<lane_id>.out.slot_refused`. 원문 대신 거절 증거를 가리키는 `Payload_ref` 를 싣는다(RFC a-patch-cable-connects-named-jacks-across-modules §3).
-    - 판단은 모듈이 한다. Utility 나 Add-on 이 「같은 slot 이 서로 겹치지 않는 두 요청을 `Unsized` 로 거절」을 보고 `out.slot_unavailable` 을 낸다.
+    - 판단은 모듈이 한다. Utility 나 Add-on 이 「같은 slot 이 서로 겹치지 않는 두 요청을 `Unsized` 로 거절」에 더해 §4.4 의 증거 조건이 설 때만 `out.slot_unavailable` 을 낸다. 증거가 없으면 내지 않고, 큐레이터는 지금처럼 나눈다.
     - lane 은 `in.rest_slot` 잭으로 받고, 쉬게 하는 일은 자리를 가진 lane 이 한다.
     - 같은 잭에 다른 판단 모듈을 꽂을 수 있다. Q4 의 돈 한도를 다시 볼 때나 값 계단에 따라 slot 을 고를 때가 그 예다.
   - 이 방향이 요구하는 것.
@@ -213,6 +218,7 @@ provider 는 크레딧 소진을 타입으로 주지 않는다. 메시지 문구
   - 단가가 없는 모델의 visit 이 `0.0` 이 아니라 `Unpriced` 로 남는지 본다.
   - 장부 쓰기를 실패시키는 시험으로 「지출 기록 실패 수」가 오르는지 본다.
   - 400 만 돌려주는 slot 을 오래 불러도 장부 행이 늘지 않는지 본다(I10).
+  - 보낸 뒤 시간 초과로 끝난 visit 이 `Usage_unknown` 행으로 남고, 화면에서 0 원과 따로 보이는지 본다.
 - 캐시(4.2a): 같은 Keeper 의 연속 읽기에서 프롬프트 앞부분이 그대로인 비율을 잰다. 켠 뒤 usage 의 cache 토큰 비율을 본다.
 - 크기(4.3): 큐레이터 batch 를 재현해 계단 아래로 나눴을 때 요청 수와 값을 표로 낸다.
 - 거절(4.4):

@@ -96,7 +96,7 @@ let lookup_of_authority authority =
   }
 ;;
 
-type t =
+type content =
   { verification_id : string
   ; attempt : int
   ; review_request : AR.review_request
@@ -109,6 +109,18 @@ type t =
   ; system_prompt : string
   ; system_instructions : string
   ; output_contract : string
+  }
+
+(* An original and the digest of its canonical JSON, computed once when the
+   original is made or read. Every check that an owner record, a summary or an
+   execution belongs to this original asks for the digest; computing it on
+   each ask re-wrote and re-hashed the whole original, system prompt
+   included, several times per retained record. At server start that ran on
+   the main domain for every retained original, twice (#57923). The digest
+   follows from the content, so equal originals stay equal values. *)
+type t =
+  { content : content
+  ; digest : (string, string) result
   }
 
 (* A refused input and a prompt template that cannot be rendered now are
@@ -156,23 +168,18 @@ let prepare_checked ~generator_runtime ~verification_id ~attempt ~question ~look
       })
 ;;
 
-let prepare ~generator_runtime ~verification_id ~attempt ~question ~lookup req =
-  prepare_checked ~generator_runtime ~verification_id ~attempt ~question ~lookup req
-  |> Result.map_error (function Invalid_input detail | Prompt_render detail -> detail)
-;;
-
-let verification_id t = t.verification_id
-let attempt t = t.attempt
-let review_request t = t.review_request
-let generator_runtime t = t.generator_runtime
-let question t = t.question
-let question_binding t = t.question_binding
-let lookup_root t = t.lookup_root
-let lookup_schemas t = t.lookup_schemas
-let authority_binding t = t.authority_binding
-let system_prompt_text t = t.system_prompt
-let system_instructions t = t.system_instructions
-let output_contract t = t.output_contract
+let verification_id t = t.content.verification_id
+let attempt t = t.content.attempt
+let review_request t = t.content.review_request
+let generator_runtime t = t.content.generator_runtime
+let question t = t.content.question
+let question_binding t = t.content.question_binding
+let lookup_root t = t.content.lookup_root
+let lookup_schemas t = t.content.lookup_schemas
+let authority_binding t = t.content.authority_binding
+let system_prompt_text t = t.content.system_prompt
+let system_instructions t = t.content.system_instructions
+let output_contract t = t.content.output_contract
 
 (* Serialisation. The subject, question and lookup grants are the parts a
    worker must not flatten away, so they are encoded as their own fields and
@@ -422,7 +429,7 @@ let field_names =
   ]
 ;;
 
-let to_json t =
+let content_to_json t =
   `Assoc
     [ "schema", `String schema
     ; "verification_id", `String t.verification_id
@@ -438,6 +445,22 @@ let to_json t =
     ; "system_prompt", `String t.system_prompt
     ; "output_contract", `String t.output_contract
     ]
+;;
+
+let seal content =
+  let digest =
+    let* canonical = Lane_addon_action.canonical (content_to_json content) in
+    Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical))
+  in
+  { content; digest }
+;;
+
+let to_json t = content_to_json t.content
+
+let prepare ~generator_runtime ~verification_id ~attempt ~question ~lookup req =
+  prepare_checked ~generator_runtime ~verification_id ~attempt ~question ~lookup req
+  |> Result.map seal
+  |> Result.map_error (function Invalid_input detail | Prompt_render detail -> detail)
 ;;
 
 let of_json json =
@@ -498,26 +521,24 @@ let of_json json =
       then Error "verifier review original lookup_schemas must not be empty"
       else
         Ok
-          { verification_id
-          ; attempt
-          ; review_request
-          ; generator_runtime
-          ; question
-          ; question_binding
-          ; lookup_root
-          ; lookup_schemas
-          ; authority_binding
-          ; system_prompt
-          ; system_instructions
-          ; output_contract
-          })
+          (seal
+             { verification_id
+             ; attempt
+             ; review_request
+             ; generator_runtime
+             ; question
+             ; question_binding
+             ; lookup_root
+             ; lookup_schemas
+             ; authority_binding
+             ; system_prompt
+             ; system_instructions
+             ; output_contract
+             }))
   | _ -> Error "verifier review original must be an object"
 ;;
 
-let digest t =
-  let* canonical = Lane_addon_action.canonical (to_json t) in
-  Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical))
-;;
+let digest t = t.digest
 
 type successor_error =
   | Question_changed
@@ -530,7 +551,7 @@ type successor_error =
    travels: subject, question, captured producer runtime and question digest
    come from the parent. A [lookup] built for another question is refused,
    never adopted. *)
-let successor ~lookup parent =
+let successor ~lookup { content = parent; digest = _ } =
   if not (String.equal lookup.question_digest parent.question_binding)
   then Error Question_changed
   else if parent.attempt = Int.max_int
@@ -543,12 +564,13 @@ let successor ~lookup parent =
       ~question:parent.question
       ~lookup
       parent.review_request
+    |> Result.map seal
     |> Result.map_error (function
       | Invalid_input detail -> Successor_unavailable detail
       | Prompt_render detail -> Prompt_unavailable detail)
 ;;
 
-let question_projection t =
+let question_projection { content = t; digest = _ } =
   `Assoc
     [ "verification_id", `String t.verification_id
     ; "generator_runtime", Json_util.string_opt_to_json t.generator_runtime
@@ -559,7 +581,7 @@ let question_projection t =
 ;;
 
 let is_successor_of ~parent child =
-  parent.attempt < Int.max_int
-  && child.attempt = parent.attempt + 1
+  parent.content.attempt < Int.max_int
+  && child.content.attempt = parent.content.attempt + 1
   && Yojson.Safe.equal (question_projection parent) (question_projection child)
 ;;

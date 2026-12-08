@@ -58,6 +58,7 @@ type t =
   | Lane_addons  (** Lane Add-on container engine control settings *)
   | Session  (** MCP session lifetimes *)
   | Voice_bridge  (** voice bridge timeouts *)
+  | Board  (** board persistence settings *)
   | Process_memory_log  (** the server's periodic memory log line *)
 [@@deriving enumerate]
 (* [all] is generated, so a table added to [t] is in it. *)

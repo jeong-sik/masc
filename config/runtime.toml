@@ -278,6 +278,9 @@ rate_limit_entry_max_age_sec = 3600.0
 # No variable in the environment sets these two.
 rate_limit_max_entries = 10000
 rate_limit_full_entry_max_age_sec = 60.0
+# Items one MCP list page holds (tools, resources, resource templates,
+# prompts), from 10 to 1024. Read on each list request.
+list_page_size = 512
 
 # MCP HTTP sessions.
 [session]
@@ -296,6 +299,12 @@ sse_grace_period_sec = 3600.0
 http_request_timeout_sec = 35.0
 # Seconds the audio test tone may take, sox start-up included, at least 0.2.
 audio_test_tone_timeout_sec = 2.0
+
+[board]
+# Seconds between board persistence flushes, at least 0. The first board call
+# this long after the last flush asks the flusher to write the changed posts
+# and comments. Read on each board call.
+flush_interval_sec = 30.0
 
 # OpenTelemetry export. No collector ships with masc, so export starts off.
 # endpoint is the OTLP/HTTP collector's base address; the exporter appends

@@ -151,14 +151,26 @@ end
 (** {1 Board persistence} *)
 
 module Board : sig
-  val flush_interval_sec : float
+  val flush_interval_env : string
+  val flush_interval_toml_key : string
+
+  val flush_interval_sec : unit -> float
+  (** [board.flush_interval_sec]: seconds between board persistence
+      flushes. *)
+
   val flusher_inbox_capacity : int
 end
 
 (** {1 Tool surface} *)
 
 module Tools : sig
+  val list_page_size_env : string
+  val list_page_size_toml_key : string
+
   val list_page_size : unit -> int
+  (** [transport.list_page_size]: items one MCP list page holds (tools,
+      resources, resource templates, prompts), clamped to [10, 1024]. *)
+
   val web_search_provider_opt : unit -> string option
   val web_search_provider_order_opt : unit -> string option
   val web_search_fallbacks_opt : unit -> string option

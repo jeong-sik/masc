@@ -15,7 +15,7 @@ include module type of struct
   include Board_core_json
 end
 
-val flush_interval_sec : float
+val flush_interval_sec : unit -> float
 val flusher_inbox_capacity : int
 (** Capacity of {!store.flusher_inbox}. The scheduler reserves room for a whole
     sweep/flush batch before enqueueing. *)

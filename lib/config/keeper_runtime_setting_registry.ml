@@ -45,6 +45,7 @@ type category =
   | Metrics
   | Memory
   | Media
+  | Board
   | Transport
   | Sandbox
   | Web_search
@@ -956,6 +957,16 @@ let all =
       ~category:Transport
       "Seconds a rate limit bucket may sit unused before a full table drops it"
   ; shipped_file_setting
+      ~range:(int_range ~min:10 ~max:1024 ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_runtime.Tools.list_page_size ())))
+      ~env_name:Env_config_runtime.Tools.list_page_size_env
+      ~toml_key:Env_config_runtime.Tools.list_page_size_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Mcp_server_eio_tool_profile.page_items_with_cursor" ]
+      ~category:Transport
+      "Items one MCP list page holds: tools, resources, resource templates, prompts"
+  ; shipped_file_setting
       ~range:(float_range ~min:30.0 ~max:600.0 ())
       ~effective:
         (Reader
@@ -1013,6 +1024,16 @@ let all =
       ~consumers:[ "Voice_player.play_tone" ]
       ~category:Voice
       "Seconds the audio test tone may take, sox start-up included"
+  ; shipped_file_setting
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader (fun () -> display_file_float (Env_config_runtime.Board.flush_interval_sec ())))
+      ~env_name:Env_config_runtime.Board.flush_interval_env
+      ~toml_key:Env_config_runtime.Board.flush_interval_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Board_core_persist.maybe_sweep" ]
+      ~category:Board
+      "Seconds between board persistence flushes"
   ;(* The workspace default for a microVM guest's size. A keeper's own
        [microvm_memory] / [microvm_cpus] wins per dimension. runtime.toml is
        the only input and the process environment is not read: [masc restart]
@@ -1432,6 +1453,7 @@ let category_label = function
   | Metrics -> "metrics"
   | Memory -> "memory"
   | Media -> "media"
+  | Board -> "board"
   | Transport -> "transport"
   | Sandbox -> "sandbox"
   | Web_search -> "web_search"

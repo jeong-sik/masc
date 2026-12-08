@@ -174,7 +174,8 @@ val requested_tool_list_params :
 val list_page_size : unit -> int
 (** [list_page_size ()] reads [Env_config.Tools.list_page_size ()]
     at call time.  Used by {!page_items_with_cursor} as the page
-    cap — env mutation takes effect on next call. *)
+    cap — a value the runtime.toml load stores takes effect on the
+    next call. *)
 
 val page_items_with_cursor :
   kind:string ->

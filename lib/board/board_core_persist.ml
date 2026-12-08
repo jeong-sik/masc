@@ -569,12 +569,13 @@ let enqueue_scheduled_msgs store scheduled =
 ;;
 
 let maybe_sweep store =
+  let flush_interval = flush_interval_sec () in
   let now_fast = Time_compat.now () in
   if Stdlib.Float.compare
        (now_fast -. store.last_sweep)
        (Stdlib.Float.of_int Limits.sweeper_interval_sec)
      <= 0
-     && Stdlib.Float.compare (now_fast -. store.last_flush) flush_interval_sec <= 0
+     && Stdlib.Float.compare (now_fast -. store.last_flush) flush_interval <= 0
   then ()
   else
   let scheduled =
@@ -594,7 +595,7 @@ let maybe_sweep store =
         else scheduled
       in
       let scheduled =
-        if Stdlib.Float.compare (now -. store.last_flush) flush_interval_sec > 0
+        if Stdlib.Float.compare (now -. store.last_flush) flush_interval > 0
         then (
           let previous_ts = store.last_flush in
           store.last_flush <- now;

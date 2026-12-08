@@ -15,6 +15,7 @@ type registry_section =
   | Transport_section
   | Web_search_section
   | Session_section
+  | Storage_section
   | Runtime_section
 
 let registry_section : Keeper_runtime_setting_registry.category -> registry_section =
@@ -25,6 +26,7 @@ let registry_section : Keeper_runtime_setting_registry.category -> registry_sect
   | Transport -> Transport_section
   | Web_search -> Web_search_section
   | Session -> Session_section
+  | Board -> Storage_section
   | Otel | Lane_addons | Voice -> Runtime_section
 ;;
 
@@ -145,12 +147,6 @@ let dashboard_entries =
       "Transport health timeout";
   ]
 
-let board_entries =
-  [
-    entry ~default:"30.0" "MASC_BOARD_FLUSH_INTERVAL_SEC"
-      "Flush interval for board persistence (seconds)";
-  ]
-
 let channel_gate_entries = declared_entries "channel"
 
 let decision_entries =
@@ -224,12 +220,6 @@ let test_entries =
       "Allow explicit MASC_CONFIG_DIR overrides in test executables";
   ]
 
-let tool_entries =
-  [
-    entry ~default:"512" "MASC_LIST_PAGE_SIZE"
-      "Tool list page size (clamped 10-1024)";
-  ]
-
 let category_specs () =
   [
     ( "server"
@@ -239,11 +229,10 @@ let category_specs () =
     ( "transport"
     , transport_entries @ registry_entries Transport_section
       @ declared_entries "transport" );
-    "storage", storage_entries @ board_entries;
+    "storage", storage_entries @ registry_entries Storage_section;
     ( "runtime"
     , runtime_entries
       @ sse_entries @ registry_entries Runtime_section
-      @ tool_entries
       @ host_pressure_entries
       @ declared_entries "runtime" );
     "inference", local_runtime_entries;

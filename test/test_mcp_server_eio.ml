@@ -61,14 +61,11 @@ let reset_board_test_globals () =
   Masc.Board.reset_global_for_test ();
   Masc.Board_dispatch.reset_for_test ()
 
-let with_env key value f =
-  let old = Sys.getenv_opt key in
-  Unix.putenv key value;
-  Fun.protect
-    ~finally:(fun () ->
-      match old with
-      | Some prev -> Unix.putenv key prev
-      | None -> Unix.putenv key "")
+(* [transport.list_page_size] reaches the reader through the boot store,
+   where the runtime.toml load leaves it; the process environment does not. *)
+let with_list_page_size size f =
+  Masc_test_deps.with_file_owned_values
+    [ Env_config_runtime.Tools.list_page_size_env, string_of_int size ]
     f
 
 let write_text_file path content =
@@ -3797,7 +3794,7 @@ let test_handle_request_task_augmented_tools_call_branches () =
   cleanup_dir base_path
 
 let test_handle_request_resources_list_includes_tool_help () =
-  with_env "MASC_LIST_PAGE_SIZE" "10" @@ fun () ->
+  with_list_page_size 10 @@ fun () ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
@@ -3941,7 +3938,7 @@ let test_listed_resource_uris_have_readers () =
     Mcp.resource_templates
 
 let test_handle_request_tools_list_paginates () =
-  with_env "MASC_LIST_PAGE_SIZE" "10" @@ fun () ->
+  with_list_page_size 10 @@ fun () ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in

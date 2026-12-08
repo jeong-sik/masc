@@ -301,9 +301,14 @@ end
 (** {1 Board Configuration} *)
 
 module Board = struct
-  (** Flush interval for board persistence (seconds). Default: 30. *)
-  let flush_interval_sec =
-    get_float ~default:30.0 "MASC_BOARD_FLUSH_INTERVAL_SEC"
+  let flush_interval_env = "MASC_BOARD_FLUSH_INTERVAL_SEC"
+  let flush_interval_toml_key = "board.flush_interval_sec"
+
+  (** Seconds between board persistence flushes. *)
+  let flush_interval_sec () =
+    get_float
+      ~default:(Shipped_runtime_toml.float flush_interval_toml_key)
+      flush_interval_env
 
   (** Capacity of the board flusher inbox (scheduled sweep/flush messages
       enqueued by the sweeper). Single source of truth shared by the
@@ -318,10 +323,17 @@ end
 (** {1 Tool Surface Configuration} *)
 
 module Tools = struct
-  (** Tool list page size, clamped to [10, 1024]. Default: 512.
+  let list_page_size_env = "MASC_LIST_PAGE_SIZE"
+  let list_page_size_toml_key = "transport.list_page_size"
+
+  (** Tool list page size, clamped to [10, 1024].
       Re-readable within the process; not a guarantee of shell-level hot reload. *)
   let list_page_size () =
-    let v = get_int ~default:512 "MASC_LIST_PAGE_SIZE" in
+    let v =
+      get_int
+        ~default:(Shipped_runtime_toml.int list_page_size_toml_key)
+        list_page_size_env
+    in
     max 10 (min 1024 v)
 
   let web_search_provider_opt () =

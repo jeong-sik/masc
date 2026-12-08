@@ -23,7 +23,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core/observer'
-import { resourceCache, type FetchReason } from '../../core/resource-cache'
+import { resourceCache, RETAINED_VALUE_NOTE, type FetchReason, type Observed } from '../../core/resource-cache'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGet, apiMutate, apiRequest, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
@@ -522,6 +522,8 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const [showAllDisconnected, setShowAllDisconnected] = useState(false)
   const [expandedTaskBuckets, setExpandedTaskBuckets] = useState<Readonly<Record<string, boolean>>>({})
   const [focusedLaneId, setFocusedLaneId] = useState<string | null>(null)
+  // The last load of every source that ran to its end, and the session it ran in.
+  const [settledLoad, setSettledLoad] = useState<{ readonly epoch: number; readonly count: number } | null>(null)
 
   const loadAll = useCallback(async (
     reason: FetchReason,
@@ -584,7 +586,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       loadTaskSources(reason),
       loadKeeperRoster(reason),
     ])
-    if (mountedRef.current && isEpochCurrent(startEpoch)) markViewSynced()
+    if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      setSettledLoad((prev) => ({ epoch: startEpoch, count: (prev?.count ?? 0) + 1 }))
+    }
   }, [])
 
   useEffect(() => {
@@ -652,13 +656,24 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     }
   }, [epoch, isMember, loadAll])
 
-  const addonsObs = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
-  const asksObs = resourceCache.observe<LaneAddonAsksResponse>(ASKS_CACHE_KEY).value
-  const subsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
-  const schedObs = resourceCache.observe<ScheduleProjection>(SCHEDULES_CACHE_KEY).value
-  const goalsObs = resourceCache.observe<readonly GoalItem[]>(GOALS_CACHE_KEY).value
-  const execTasksObs = resourceCache.observe<ExecutionTasks>(executionKey).value
+  // A refresh that fails for a reason that may pass (the server restarting, a
+  // gateway in front of it) leaves the lanes the tab drew: each of the six
+  // sources below is read with its last value kept and that failure beside it.
+  // Some of these entries are shared with views that show the failure instead,
+  // so the choice is made here, where the entry is read. Who is working or
+  // connected right now is read as it is: a kept Keeper turn or agent list
+  // would show a Keeper as still working, or a session as still connected.
+  const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+  const asksObs = resourceCache.observeKeepingLastValue<LaneAddonAsksResponse>(ASKS_CACHE_KEY).value
+  const subsObs = resourceCache.observeKeepingLastValue<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
+  const schedObs = resourceCache.observeKeepingLastValue<ScheduleProjection>(SCHEDULES_CACHE_KEY).value
+  const goalsObs = resourceCache.observeKeepingLastValue<readonly GoalItem[]>(GOALS_CACHE_KEY).value
+  const execTasksObs = resourceCache.observeKeepingLastValue<ExecutionTasks>(executionKey).value
   const activeAgentsObs = resourceCache.observe<ReadonlySet<string>>(ACTIVE_AGENTS_CACHE_KEY).value
+  // A save starts from what the last read of the configuration answered. A
+  // kept value is drawn and not offered for editing.
+  const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
+  const editableSubConfig = isAdmin && subsRead.kind === 'value' ? subsRead.data : null
   const { roster: listingObs, turns: turnsObs } = readKeeperRosterSources()
 
   const turnsObservation = useMemo(
@@ -703,18 +718,27 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     || listingObs.kind === 'loading'
   const goalsKnown = goalsObs.kind === 'value'
 
+  // A source the tab holds no value for is unread. A source whose last value
+  // is still drawn after a refresh of it failed is kept.
   const sourceWarnings: string[] = []
-  if (addonsObs.kind === 'failed') sourceWarnings.push(`Add-on 목록: ${addonsObs.error.message}`)
-  if (asksObs.kind === 'failed') sourceWarnings.push(`Add-on 질문: ${asksObs.error.message}`)
-  if (isAdmin && subsObs.kind === 'failed') sourceWarnings.push(`구독 설정: ${subsObs.error.message}`)
-  if (schedObs.kind === 'failed') sourceWarnings.push(`예약 원장: ${schedObs.error.message}`)
-  else if (schedObs.kind === 'value' && schedObs.data.state === 'unavailable') {
-    sourceWarnings.push(`예약 원장: ${schedObs.data.reason}`)
+  const retainedSources: string[] = []
+  const reportSource = (label: string, obs: Observed<unknown>): void => {
+    if (obs.kind === 'failed') sourceWarnings.push(`${label}: ${obs.error.message}`)
+    else if (obs.kind === 'value' && obs.refreshError) retainedSources.push(`${label}: ${obs.refreshError.message}`)
   }
-  if (goalsObs.kind === 'failed') sourceWarnings.push(`Goal 목록: ${goalsObs.error.message}`)
-  if (execTasksObs.kind === 'failed') sourceWarnings.push(`Task 목록: ${execTasksObs.error.message}`)
-  if (activeAgentsObs.kind === 'failed') sourceWarnings.push(`접속 에이전트 목록: ${activeAgentsObs.error.message}`)
-  if (listingObs.kind === 'failed') sourceWarnings.push(`Keeper 목록: ${listingObs.error.message}`)
+  reportSource('Add-on 목록', addonsObs)
+  reportSource('Add-on 질문', asksObs)
+  if (isAdmin) reportSource('구독 설정', subsObs)
+  if (schedObs.kind === 'value' && schedObs.data.state === 'unavailable') {
+    // The ledger's last answer was that it could not be read: it has no rows to keep.
+    sourceWarnings.push(`예약 원장: ${schedObs.data.reason}`)
+  } else {
+    reportSource('예약 원장', schedObs)
+  }
+  reportSource('Goal 목록', goalsObs)
+  reportSource('Task 목록', execTasksObs)
+  reportSource('접속 에이전트 목록', activeAgentsObs)
+  reportSource('Keeper 목록', listingObs)
   if (turnsObs.kind === 'failed') {
     sourceWarnings.push(`Keeper 실행 상태: ${turnsObs.error.message}`)
   } else if (turnsObs.kind === 'value') {
@@ -724,6 +748,13 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       sourceWarnings.push(`대기 큐 조회 실패${reason ? `: ${reason}` : ''}`)
     }
   }
+
+  // A load that ran to its end leaves the page caught up, unless the page
+  // still draws a value it could not read again.
+  const drawsKeptReading = retainedSources.length > 0
+  useEffect(() => {
+    if (settledLoad !== null && settledLoad.epoch === epoch && !drawsKeptReading) markViewSynced()
+  }, [settledLoad, epoch, drawsKeptReading])
 
   const rosterKnown = listingObs.kind === 'value'
   const activeAgentNames = activeAgentsObs.kind === 'value' ? activeAgentsObs.data : null
@@ -883,7 +914,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
 
   const handleToggleWake = useCallback(
     async (sub: LaneSubscription, nextWake: boolean) => {
-      if (!subConfig || !canAccessAdmin(authSession.peek()) || savingWakeOwnerRef.current !== null) return
+      if (!editableSubConfig || !canAccessAdmin(authSession.peek()) || savingWakeOwnerRef.current !== null) return
       const startEpoch = currentSessionEpoch()
       const owner = Symbol('lanes-wake-toggle')
       savingWakeOwnerRef.current = owner
@@ -891,11 +922,11 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         mountedRef.current && savingWakeOwnerRef.current === owner && isEpochCurrent(startEpoch)
       setSavingWake(true)
       try {
-        const next = withSubscriptionWake(subConfig, sub, nextWake)
+        const next = withSubscriptionWake(editableSubConfig, sub, nextWake)
         const res = await apiMutate<SubscriptionConfig>(
           'POST',
           SUBSCRIPTIONS_PATH,
-          saveRequest(subConfig, next),
+          saveRequest(editableSubConfig, next),
           { decode: decodeSubscriptionConfig },
         )
         if (!isEpochCurrent(startEpoch) || !mountedRef.current) return
@@ -919,7 +950,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         }
       }
     },
-    [loadAll, subConfig],
+    [loadAll, editableSubConfig],
   )
 
   const inspectSchedule = (row: ScheduleRow) => {
@@ -1219,7 +1250,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                       <span className="mono ln-sub-label">
                         구독 ${sub.installationId}/${sub.outputId}${unread > 0 ? ` (+${unread})` : brokenNote}
                       </span>
-                      ${isAdmin && subConfig !== null
+                      ${isAdmin && editableSubConfig !== null
                         ? html`
                             <button
                               type="button"
@@ -1768,6 +1799,12 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
+      ${retainedSources.length > 0 && html`
+        <div className="ap-error sev-warn" role="status" data-testid="lanes-source-retained">
+          ${RETAINED_VALUE_NOTE}: ${retainedSources.join(' · ')}
+        </div>
+      `}
+
       <dl className="ln-kpi-strip" aria-label="흐름 요약">
         <div className="ln-kpi">
           <dt>활성 흐름 / 전체</dt>
@@ -2207,7 +2244,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
           keepers=${mergedKeepers.map((k) => k.name)}
           goals=${goals}
           rack=${rack}
-          subscriptionConfig=${subConfig}
+          subscriptionConfig=${editableSubConfig}
           canEditSubscriptions=${isAdmin}
           initialKeeper=${composerInit.keeper}
           initialGoalId=${composerInit.goalId}

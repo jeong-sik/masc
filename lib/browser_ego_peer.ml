@@ -135,12 +135,14 @@ let agent_ownership = space_owner_to_wire Agent_owner
 type holder = Agent_holds | Operator_holds | Either_holds
 (* What a step is told when ego has the space in the user's control. ego
    hands a space over without a person too (measurements U3), so the answer
-   names what the caller can do alone. The way back is named only for a
+   names what the caller can do alone. Neither ego nor this connection tells
+   a hand_off another Keeper made for a person from ego's own hand-over, so
+   the way back says whose hand-over it is for. It is named only for a
    space handed over while its task runs: takeOverTaskSpace on a space whose
    task ended ends the nodejs process ([claim_space] below), and take_over
    with a clientId is that call. *)
 let user_controls_refused = "ego reports this task space in the user's control, so nothing was done. To go on now, open a task space of your own with open_space."
-let handed_over_way_back = " take_over with this connection's clientId takes this one back; after a hand_off, call it once the person says they are done."
+let handed_over_way_back = " take_over with this connection's clientId takes this one back. Who handed it over is not in this answer: call take_over when the hand-over was yours, after your own hand_off once the person says they are done, or after a browser permission prompt on your own step. Otherwise go on in a space of your own."
 let agent_holds_refused = "the agent already holds this ego task space; there is nothing to take over"
 let held_by holder body = match holder with
   | Either_holds -> [body]

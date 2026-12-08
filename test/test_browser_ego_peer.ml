@@ -2832,6 +2832,8 @@ let test_the_space_goes_to_the_operator_and_back () =
     (contains handed_over "open a task space of your own with open_space");
   check bool "a space handed over while its task runs is taken back on its connection" true
     (contains handed_over "take_over with this connection's clientId");
+  check bool "by the Keeper whose hand-over it was, since the answer cannot say whose it is" true
+    (contains handed_over "Who handed it over is not in this answer: call take_over when the hand-over was yours");
   check string "and nothing in the space is called" "[]" (seen ());
   check bool "a second hand-off is refused the same way, with ego's owner" true
     (contains (before_effect "a second hand-off" (act Lane.Action.Hand_off)) "ego ownership: agentDelegatedToUser");

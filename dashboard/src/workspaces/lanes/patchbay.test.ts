@@ -2359,6 +2359,27 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   cover: 'it-studio',
                   mounted: ['keeper:b-1'],
                   bays: [{ bayId: 'intake', title: 'Intake', modules: ['keeper:b-1'] }],
+                  layout: {
+                    bays: [
+                      {
+                        index: 0,
+                        bayId: 'intake',
+                        title: 'Intake',
+                        pinned: true,
+                        modules: [{ address: 'keeper:b-1', kind: 'KEEPER', slotIndex: 0 }],
+                      },
+                    ],
+                    cables: [
+                      {
+                        cableId: 'shared-c',
+                        geometry: 'FORWARD',
+                        fromBay: 0,
+                        fromSlot: 0,
+                        toBay: 1,
+                        toSlot: 0,
+                      },
+                    ],
+                  },
                   toml: '[patch]\nname = "Patch A"\n',
                   utilities: [
                     {
@@ -2396,6 +2417,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   cover: null,
                   mounted: [],
                   bays: [],
+                  layout: null,
                   toml: '[patch]\nname = "Patch B"\n',
                   utilities: [
                     {
@@ -2487,6 +2509,28 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       [['keeper:b-1'], [{ bayId: 'intake', title: 'Intake', modules: ['keeper:b-1'] }]],
       [[], []],
     ])
+    expect(res.value.patches[0]?.layout).toEqual({
+      bays: [
+        {
+          index: 0,
+          bayId: 'intake',
+          title: 'Intake',
+          pinned: true,
+          modules: [{ address: 'keeper:b-1', kind: 'KEEPER', slotIndex: 0 }],
+        },
+      ],
+      cables: [
+        {
+          cableId: 'shared-c',
+          geometry: 'FORWARD',
+          fromBay: 0,
+          fromSlot: 0,
+          toBay: 1,
+          toSlot: 0,
+        },
+      ],
+    })
+    expect(res.value.patches[1]?.layout).toBeUndefined()
     expect(res.value.availableTools[0]?.outPorts).toEqual(['all', 'called', 'succeeded', 'failed'])
     expect(res.value.availableAddons[0]?.inPorts).toEqual(['refresh', 'act:publish_card'])
     expect(res.value.unresolvedKeepers[0]?.groupRef).toBe('ghost')
@@ -2598,6 +2642,109 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     if (missRes.ok) {
       expect(missRes.value.kind).toBe('keeper_not_found')
     }
+  })
+
+  it('fetches Query.patchbayDraft and decodes PatchbayDraftView, PatchValidationFailure, and unknown union fail-closed', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              patchbayDraft: {
+                __typename: 'PatchbayDraftView',
+                patch: {
+                  id: 'draft-1',
+                  name: 'Draft 1',
+                  description: '',
+                  enabled: false,
+                  operatorAuthority: false,
+                  archetype: null,
+                  cover: null,
+                  mounted: ['keeper:b-1'],
+                  bays: [],
+                  layout: {
+                    bays: [
+                      {
+                        index: 0,
+                        bayId: 'bay-0',
+                        title: 'Stage 1',
+                        pinned: false,
+                        modules: [{ address: 'keeper:b-1', kind: 'KEEPER', slotIndex: 0 }],
+                      },
+                    ],
+                    cables: [],
+                  },
+                  toml: '[patch]\nname = "Draft 1"\n',
+                  utilities: [],
+                  cables: [],
+                  inserts: [],
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              patchbayDraft: {
+                __typename: 'PatchValidationFailure',
+                reason: 'invalid_toml',
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              patchbayDraft: {
+                __typename: 'FutureDraftResult',
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+
+    const viewed = await defaultPatchbayTransport.viewDraft!(
+      'draft-1',
+      '[patch]\nname = "Draft 1"\n',
+      new AbortController().signal,
+    )
+    expect(viewed.ok).toBe(true)
+    if (viewed.ok) {
+      expect(viewed.value.kind).toBe('viewed')
+      if (viewed.value.kind === 'viewed') {
+        expect(viewed.value.patch.id).toBe('draft-1')
+        expect(viewed.value.patch.layout?.bays[0]?.modules[0]).toEqual({
+          address: 'keeper:b-1',
+          kind: 'KEEPER',
+          slotIndex: 0,
+        })
+      }
+    }
+
+    const invalid = await defaultPatchbayTransport.viewDraft!(
+      'draft-1',
+      'not toml',
+      new AbortController().signal,
+    )
+    expect(invalid.ok).toBe(true)
+    if (invalid.ok) {
+      expect(invalid.value).toEqual({ kind: 'validation_failure', reason: 'invalid_toml' })
+    }
+
+    const unknown = await defaultPatchbayTransport.viewDraft!(
+      'draft-1',
+      '[patch]\nname = "Draft 1"\n',
+      new AbortController().signal,
+    )
+    expect(unknown.ok).toBe(false)
   })
 })
 

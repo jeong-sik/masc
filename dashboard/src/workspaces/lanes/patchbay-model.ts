@@ -140,6 +140,57 @@ export interface PatchbayBayPin {
   readonly modules: readonly string[]
 }
 
+export type PatchbayModuleKind =
+  | 'KEEPER'
+  | 'GROUP'
+  | 'GOAL'
+  | 'TASKS'
+  | 'VERIFIER'
+  | 'FUSION'
+  | 'BOARD'
+  | 'SCHEDULE'
+  | 'CONNECTOR'
+  | 'ADDON'
+  | 'TOOL'
+  | 'ARTIFACTS'
+  | 'CANDLE'
+  | 'UTILITY'
+
+/** How the server routes a cable between two cards: on to a later stage,
+ *  between two cards of one stage, or back to an earlier stage. */
+export type PatchbayCableGeometry = 'FORWARD' | 'INTRA_BAY' | 'FEEDBACK'
+
+/** One module of the patch as one card: its address, and its place in a stage. */
+export interface PatchbayPlacedModule {
+  readonly address: string
+  readonly kind: PatchbayModuleKind
+  readonly slotIndex: number
+}
+
+/** One stage of the rack, left to right. `pinned` stages come from `[[bays]]`. */
+export interface PatchbayStageBay {
+  readonly index: number
+  readonly bayId: string
+  readonly title: string
+  readonly pinned: boolean
+  readonly modules: readonly PatchbayPlacedModule[]
+}
+
+/** Where a cable leaves and arrives: the stage and the slot of each card. */
+export interface PatchbayRoutedCable {
+  readonly cableId: string
+  readonly geometry: PatchbayCableGeometry
+  readonly fromBay: number
+  readonly fromSlot: number
+  readonly toBay: number
+  readonly toSlot: number
+}
+
+export interface PatchbayRackLayout {
+  readonly bays: readonly PatchbayStageBay[]
+  readonly cables: readonly PatchbayRoutedCable[]
+}
+
 export interface PatchbayPatch {
   readonly id: string
   readonly name: string
@@ -152,6 +203,11 @@ export interface PatchbayPatch {
   readonly mounted?: readonly string[]
   /** `[[bays]]`: the pinned stages as stored. Absent means none. */
   readonly bays?: readonly PatchbayBayPin[]
+  /** The stages and cable routes the server worked out for the document it
+   *  sent. It is not kept in step with edits made on this screen: an edited
+   *  patch is laid out again by `viewDraft`. Absent on a patch the server has
+   *  not laid out. */
+  readonly layout?: PatchbayRackLayout
   readonly toml: string
   readonly utilities: readonly PatchbayUtility[]
   readonly cables: readonly PatchbayCable[]

@@ -1,8 +1,8 @@
 /**
  * Typed Relay GraphQL transport boundary for `PatchbayRack`.
  *
- * Uses compiled Relay artifacts (`Query.patchbay` + 4 closed-sum `Mutation`
- * operations) over `core/relay-environment.ts` (`GET /graphql` with ETag 304
+ * Uses compiled Relay artifacts (`Query.patchbay`, `Query.patchbayDraft` and
+ * the closed-sum `Mutation` operations) over `core/relay-environment.ts` (`GET /graphql` with ETag 304
  * revalidation for reads, `POST /graphql` with CSRF header for mutations).
  * Zero unsafe `as T` casts; unknown enum `%future added value` fails closed.
  */
@@ -19,6 +19,7 @@ import {
 } from 'relay-runtime'
 import type { PatchbayRelayDeleteKeeperGroupMutation } from '../../__generated__/PatchbayRelayDeleteKeeperGroupMutation.graphql'
 import type { PatchbayRelayDeletePatchMutation } from '../../__generated__/PatchbayRelayDeletePatchMutation.graphql'
+import type { PatchbayRelayDraftQuery } from '../../__generated__/PatchbayRelayDraftQuery.graphql'
 import type {
   PatchbayLaneArchetype,
   PatchbayRelayGenerateLaneCoverMutation,
@@ -47,13 +48,16 @@ import type {
   LaneArchetype,
   PatchbayAddonPort,
   PatchbayCable,
+  PatchbayCableGeometry,
   PatchbayGroup,
   PatchbayGroupMember,
   PatchbayInboxItem,
   PatchbayInsert,
   PatchbayJoinProgress,
   PatchbayMemberStatus,
+  PatchbayModuleKind,
   PatchbayPatch,
+  PatchbayRackLayout,
   PatchbayRefusedFile,
   PatchbaySnapshot,
   PatchbayToolPort,
@@ -70,6 +74,11 @@ export type SavePatchOutcome =
   | { readonly kind: 'authority_denied'; readonly reason: string }
   /** `createOnly` found a patch file that already holds the id. Nothing was written. */
   | { readonly kind: 'already_exists'; readonly id: string }
+
+/** The editor's unsaved document as the server reads it. */
+export type DraftViewOutcome =
+  | { readonly kind: 'viewed'; readonly patch: PatchbayPatch }
+  | { readonly kind: 'validation_failure'; readonly reason: string }
 
 export type DeletePatchOutcome =
   | { readonly kind: 'deleted'; readonly id: string }
@@ -124,6 +133,9 @@ export interface PatchbayTransport {
   readonly deleteGroup: (id: string) => Promise<Result<DeleteGroupOutcome, ApiError>>
   readonly setKeeperGroup?: (keeperName: string, groupId: string | null) => Promise<Result<SetKeeperGroupOutcome, ApiError>>
   readonly generateLaneCover?: (input: GenerateLaneCoverInput) => Promise<Result<GenerateLaneCoverOutcome, ApiError>>
+  /** Reads an unsaved document as a patch, laid out on its stages. Nothing is
+   *  stored. A transport without it can show only what is already stored. */
+  readonly viewDraft?: (id: string, toml: string, signal: AbortSignal) => Promise<Result<DraftViewOutcome, ApiError>>
 }
 
 const patchbayRelayGroupFragment = graphql`
@@ -167,6 +179,27 @@ const patchbayRelayPatchFragment = graphql`
       title
       modules
     }
+    layout {
+      bays {
+        index
+        bayId
+        title
+        pinned
+        modules {
+          address
+          kind
+          slotIndex
+        }
+      }
+      cables {
+        cableId
+        geometry
+        fromBay
+        fromSlot
+        toBay
+        toSlot
+      }
+    }
     toml
     utilities {
       id
@@ -202,6 +235,22 @@ const patchbayRelayPatchFragment = graphql`
       point
       handlerAddon
       gate
+    }
+  }
+`
+
+const patchbayRelayDraftQuery = graphql`
+  query PatchbayRelayDraftQuery($patchId: String!, $toml: String!) {
+    patchbayDraft(patchId: $patchId, toml: $toml) {
+      __typename
+      ... on PatchbayDraftView {
+        patch {
+          ...PatchbayRelayPatch_patch
+        }
+      }
+      ... on PatchValidationFailure {
+        reason
+      }
     }
   }
 `
@@ -430,6 +479,57 @@ function mapUtilityKind(raw: string): PatchbayUtilityKind {
   throw new Error(`Unknown PatchbayUtilityKind: ${raw}`)
 }
 
+function mapModuleKind(raw: string): PatchbayModuleKind {
+  switch (raw) {
+    case 'KEEPER':
+    case 'GROUP':
+    case 'GOAL':
+    case 'TASKS':
+    case 'VERIFIER':
+    case 'FUSION':
+    case 'BOARD':
+    case 'SCHEDULE':
+    case 'CONNECTOR':
+    case 'ADDON':
+    case 'TOOL':
+    case 'ARTIFACTS':
+    case 'CANDLE':
+    case 'UTILITY':
+      return raw
+    default:
+      throw new Error(`Unknown PatchbayModuleKind: ${raw}`)
+  }
+}
+
+function mapCableGeometry(raw: string): PatchbayCableGeometry {
+  if (raw === 'FORWARD' || raw === 'INTRA_BAY' || raw === 'FEEDBACK') return raw
+  throw new Error(`Unknown PatchbayCableGeometry: ${raw}`)
+}
+
+function mapLayout(layout: NonNullable<PatchbayRelayPatch_patch$data['layout']>): PatchbayRackLayout {
+  return {
+    bays: layout.bays.map((bay) => ({
+      index: bay.index,
+      bayId: bay.bayId,
+      title: bay.title,
+      pinned: bay.pinned,
+      modules: bay.modules.map((placed) => ({
+        address: placed.address,
+        kind: mapModuleKind(placed.kind),
+        slotIndex: placed.slotIndex,
+      })),
+    })),
+    cables: layout.cables.map((routed) => ({
+      cableId: routed.cableId,
+      geometry: mapCableGeometry(routed.geometry),
+      fromBay: routed.fromBay,
+      fromSlot: routed.fromSlot,
+      toBay: routed.toBay,
+      toSlot: routed.toSlot,
+    })),
+  }
+}
+
 function mapWakeMode(raw: string): PatchbayWakeMode {
   if (raw === 'NOW' || raw === 'AT_TICK' || raw === 'CARRY') return raw
   throw new Error(`Unknown PatchbayWakeMode: ${raw}`)
@@ -551,6 +651,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     cover: p.cover ?? null,
     mounted: [...p.mounted],
     bays: p.bays.map((bay) => ({ bayId: bay.bayId, title: bay.title, modules: [...bay.modules] })),
+    ...(p.layout !== null && p.layout !== undefined ? { layout: mapLayout(p.layout) } : {}),
     toml: p.toml,
     utilities,
     cables,
@@ -853,6 +954,31 @@ export const defaultPatchbayTransport: PatchbayTransport = {
         return ok({ kind: 'validation_failure', reason: payload.reason })
       default:
         return err(failClosedDecode(`Unknown GenerateLaneCoverResult: ${payload.__typename}`))
+    }
+  },
+
+  async viewDraft(id, toml, signal) {
+    const res = await fetchRelayQuery<PatchbayRelayDraftQuery>(
+      patchbayRelayDraftQuery,
+      { patchId: id, toml },
+      { signal, environment: getPatchbayEnvironment() },
+    )
+    if (!res.ok) return res
+    const payload = res.value.patchbayDraft
+    try {
+      switch (payload.__typename) {
+        case 'PatchbayDraftView':
+          return ok({
+            kind: 'viewed',
+            patch: mapPatch(readInlineData<PatchbayRelayPatch_patch$key>(patchbayPatchFragment, payload.patch)),
+          })
+        case 'PatchValidationFailure':
+          return ok({ kind: 'validation_failure', reason: payload.reason })
+        default:
+          return err(failClosedDecode(`Unknown PatchbayDraftResult: ${payload.__typename}`))
+      }
+    } catch (cause) {
+      return err(failClosedDecode(cause instanceof Error ? cause.message : 'Invalid patchbayDraft payload', cause))
     }
   },
 }

@@ -1,0 +1,27 @@
+[patch]
+name = "운영자 전용 · 도구 실행 전 안전 훅"
+description = "Operator-authority before_tool safety gates using canonical server insert schema"
+enabled = true
+operator_authority = true
+archetype = "watch"
+cover = "security-vault"
+
+[[cables]]
+id = "c-fail-audit"
+from = "tool:masc_lane_act.out.failed"
+to = "group:security-auditors.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[inserts]]
+id = "hook-all-before-tool"
+scope = "all"
+point = "before_tool"
+gate = "approval_clear"
+
+[[inserts]]
+id = "hook-builders-lane-act"
+scope = "group:app-builders"
+point = "before_tool:masc_lane_act"
+gate = "approval_clear"

@@ -1,0 +1,36 @@
+[patch]
+name = "도구 실패 구조 · 성공 CARRY 기록"
+description = "Optional output-only tool tap-out without constraining Keeper tool choice"
+enabled = true
+operator_authority = false
+archetype = "watch"
+cover = "incident-rescue"
+
+[[utilities]]
+id = "rescue-gate"
+kind = "gate"
+gate = "group_has_idle:incident-team"
+
+[[cables]]
+id = "c-lane-act-failed"
+from = "tool:masc_lane_act.out.failed"
+to = "utility:rescue-gate.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-rescue-dispatch"
+from = "utility:rescue-gate.out.fire"
+to = "group:incident-team.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "c-transition-carry"
+from = "tool:masc_transition.out.succeeded"
+to = "group:ops-chronicle.in.broadcast"
+wake = "carry"
+when = "any"
+exclude_actor = false

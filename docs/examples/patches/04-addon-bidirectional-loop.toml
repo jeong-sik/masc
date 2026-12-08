@@ -1,0 +1,44 @@
+[patch]
+name = "플러그인 양방향 관측 루프"
+description = "Addon anomaly output -> triage analysts -> verdict switch -> refresh or owner recheck"
+enabled = true
+operator_authority = false
+archetype = "pipeline"
+cover = "data-prism"
+
+[[utilities]]
+id = "obs-switch"
+kind = "switch"
+branches = ["ok=verdict:approved", "recheck=verdict:rejected"]
+
+[[cables]]
+id = "c-anomaly-triage"
+from = "addon:telemetry/metrics-probe.out.anomaly_detected"
+to = "group:triage-analysts.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-triage-switch"
+from = "domain:verifier.out.all"
+to = "utility:obs-switch.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-ok-refresh"
+from = "utility:obs-switch.out.branch:ok"
+to = "addon:telemetry/metrics-probe.in.refresh"
+wake = "at_tick"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-recheck-owner"
+from = "utility:obs-switch.out.branch:recheck"
+to = "group:triage-analysts.in.route_owner"
+wake = "now"
+when = "any"
+exclude_actor = false

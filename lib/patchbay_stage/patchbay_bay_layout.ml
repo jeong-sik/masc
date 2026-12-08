@@ -858,7 +858,7 @@ let parse_one_bay ~idx entries =
   in
   walk None None None entries
 
-let extract_bays_value = function
+let bays_of_toml = function
   | Otoml.TomlTableArray tables ->
       let rec loop idx acc = function
         | [] -> Ok (List.rev acc)
@@ -897,57 +897,6 @@ let extract_bays_value = function
         (Toml_error
            (Printf.sprintf "bays must be an array of tables ([[bays]]), got %s"
               (toml_value_kind other)))
-
-let parse_bays_from_doc ~allow_patch_sections = function
-  | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
-      let rec walk bays_val = function
-        | [] -> (
-            match bays_val with
-            | None -> Ok []
-            | Some v -> extract_bays_value v)
-        | (key, value) :: rest -> (
-            match key with
-            | "bays" ->
-                if Option.is_some bays_val then
-                  Error (Toml_error "duplicate top-level key 'bays'")
-                else
-                  walk (Some value) rest
-            | "patch" | "utilities" | "cables" | "inserts"
-              when allow_patch_sections ->
-                walk bays_val rest
-            | unknown ->
-                Error
-                  (Toml_error
-                     (Printf.sprintf "unknown top-level key '%s'" unknown)))
-      in
-      walk None entries
-  | ( Otoml.TomlString _
-    | Otoml.TomlInteger _
-    | Otoml.TomlFloat _
-    | Otoml.TomlBoolean _
-    | Otoml.TomlOffsetDateTime _
-    | Otoml.TomlLocalDateTime _
-    | Otoml.TomlLocalDate _
-    | Otoml.TomlLocalTime _
-    | Otoml.TomlArray _
-    | Otoml.TomlTableArray _ ) as other ->
-      Error
-        (Toml_error
-           (Printf.sprintf "expected root TOML table, got %s"
-              (toml_value_kind other)))
-
-let parse_bays_from_table doc =
-  parse_bays_from_doc ~allow_patch_sections:true doc
-
-let parse_bays_toml raw =
-  match Otoml_strings.parse raw with
-  | Error msg -> Error (Toml_error msg)
-  | Ok doc -> parse_bays_from_doc ~allow_patch_sections:false doc
-
-let parse_bays_from_patch_toml raw =
-  match Otoml_strings.parse raw with
-  | Error msg -> Error (Toml_error msg)
-  | Ok doc -> parse_bays_from_table doc
 
 let escape_toml_string s =
   let buf = Buffer.create (String.length s + 4) in
@@ -1005,100 +954,10 @@ let parse_mounted_addrs ~ctx raw_list =
   in
   loop 0 Addr_map.empty [] raw_list
 
-let extract_mounted_value = function
-  | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
-      let rec walk mounted_val = function
-        | [] -> (
-            match mounted_val with
-            | None -> Ok []
-            | Some v ->
-                Result.bind
-                  (expect_string_list ~ctx:"[patch].mounted" v)
-                  (parse_mounted_addrs ~ctx:"[patch].mounted"))
-        | (key, value) :: rest -> (
-            match key with
-            | "mounted" ->
-                if Option.is_some mounted_val then
-                  Error (Toml_error "duplicate key [patch].mounted")
-                else
-                  walk (Some value) rest
-            | "name" | "description" | "enabled" | "operator_authority" ->
-                walk mounted_val rest
-            | unknown ->
-                Error
-                  (Toml_error
-                     (Printf.sprintf "unknown key '%s' in [patch]" unknown)))
-      in
-      walk None entries
-  | ( Otoml.TomlString _
-    | Otoml.TomlInteger _
-    | Otoml.TomlFloat _
-    | Otoml.TomlBoolean _
-    | Otoml.TomlOffsetDateTime _
-    | Otoml.TomlLocalDateTime _
-    | Otoml.TomlLocalDate _
-    | Otoml.TomlLocalTime _
-    | Otoml.TomlArray _
-    | Otoml.TomlTableArray _ ) as other ->
-      Error
-        (Toml_error
-           (Printf.sprintf "[patch] must be a table, got %s"
-              (toml_value_kind other)))
-
-let parse_mounted_from_table = function
-  | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
-      let rec walk patch_val = function
-        | [] -> (
-            match patch_val with
-            | None -> Ok []
-            | Some v -> extract_mounted_value v)
-        | (key, value) :: rest -> (
-            match key with
-            | "patch" ->
-                if Option.is_some patch_val then
-                  Error (Toml_error "duplicate top-level key 'patch'")
-                else
-                  walk (Some value) rest
-            | "utilities" | "cables" | "inserts" | "bays" ->
-                walk patch_val rest
-            | unknown ->
-                Error
-                  (Toml_error
-                     (Printf.sprintf "unknown top-level key '%s'" unknown)))
-      in
-      walk None entries
-  | ( Otoml.TomlString _
-    | Otoml.TomlInteger _
-    | Otoml.TomlFloat _
-    | Otoml.TomlBoolean _
-    | Otoml.TomlOffsetDateTime _
-    | Otoml.TomlLocalDateTime _
-    | Otoml.TomlLocalDate _
-    | Otoml.TomlLocalTime _
-    | Otoml.TomlArray _
-    | Otoml.TomlTableArray _ ) as other ->
-      Error
-        (Toml_error
-           (Printf.sprintf "expected root TOML table, got %s"
-              (toml_value_kind other)))
-
-let parse_mounted_from_patch_toml raw =
-  match Otoml_strings.parse raw with
-  | Error msg -> Error (Toml_error msg)
-  | Ok doc -> parse_mounted_from_table doc
-
-let render_mounted_toml (mounted : Patchbay_first_class.module_addr list) =
-  match mounted with
-  | [] -> ""
-  | _ :: _ ->
-      let mods_s =
-        mounted
-        |> List.map (fun m ->
-               escape_toml_string
-                 (Patchbay_first_class.module_addr_to_string m))
-        |> String.concat ", "
-      in
-      Printf.sprintf "[patch]\nmounted = [%s]\n" mods_s
+let mounted_of_toml value =
+  Result.bind
+    (expect_string_list ~ctx:"[patch].mounted" value)
+    (parse_mounted_addrs ~ctx:"[patch].mounted")
 
 let geometry_to_yojson = function
   | Forward_span { from_bay; to_bay; span } ->

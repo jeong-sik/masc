@@ -3,6 +3,11 @@ let must_id raw =
   | Ok id -> id
   | Error msg -> Alcotest.failf "expected valid group id '%s': %s" raw msg
 
+let must_addr raw =
+  match Patchbay_first_class.parse_module_addr raw with
+  | Ok addr -> addr
+  | Error msg -> Alcotest.failf "module address %S: %s" raw msg
+
 let rec rm_rf path =
   match Unix.lstat path with
   | exception Unix.Unix_error (code, _, _) when code = Unix.ENOENT -> ()
@@ -1029,6 +1034,26 @@ let test_patchbay_toml_round_trip () =
       operator_authority = true;
       archetype = None;
       cover = None;
+      mounted =
+        [
+          must_addr "schedule:hourly";
+          must_addr "goal:g-42";
+          must_addr "utility:release-join";
+        ];
+      bays =
+        [
+          {
+            id = must_id "intake";
+            title = "입구 \"quoted\"";
+            modules = [ must_addr "group:builders"; must_addr "domain:tasks" ];
+          };
+          {
+            id = must_id "review";
+            title = "review";
+            modules =
+              [ must_addr "group:reviewers"; must_addr "utility:review-gate" ];
+          };
+        ];
       utilities =
         [
           (must_id "release-join", `Join [ "build"; "qa"; "docs" ]);
@@ -1115,6 +1140,22 @@ let test_patchbay_toml_round_trip () =
   let reparsed = must_parse_patch ~id:"build-review-loop" rendered in
   let rerendered = Patchbay_toml.to_toml_string reparsed in
   Alcotest.(check string) "canonical toml stable" rendered rerendered;
+  Alcotest.(check (list string))
+    "mounted kept in order"
+    [ "schedule:hourly"; "goal:g-42"; "utility:release-join" ]
+    (List.map Patchbay_first_class.module_addr_to_string reparsed.mounted);
+  Alcotest.(check (list (triple string string (list string))))
+    "bays kept in order"
+    [
+      ("intake", "입구 \"quoted\"", [ "group:builders"; "domain:tasks" ]);
+      ("review", "review", [ "group:reviewers"; "utility:review-gate" ]);
+    ]
+    (List.map
+       (fun (bay : Patchbay_bay_layout.bay_pin) ->
+         ( Patchbay_first_class.slug_to_string bay.id,
+           bay.title,
+           List.map Patchbay_first_class.module_addr_to_string bay.modules ))
+       reparsed.bays);
   Alcotest.(check int) "utilities count" 3 (List.length reparsed.utilities);
   Alcotest.(check int) "cables count" 6 (List.length reparsed.cables);
   Alcotest.(check int) "inserts count" 1 (List.length reparsed.inserts)
@@ -1131,6 +1172,41 @@ let test_patchbay_toml_strict_rejections () =
   expect_schema "unknown top-level key" "[patch]\nname = \"x\"\n[foo]\na = 1\n";
   expect_schema "embedded patch id" "[patch]\nid = \"p1\"\nname = \"x\"\n";
   expect_schema "unknown patch key" "[patch]\nname = \"x\"\nextra = 1\n";
+  expect_schema "mounted is not an array"
+    "[patch]\nname = \"x\"\nmounted = \"keeper:a\"\n";
+  expect_schema "mounted address does not parse"
+    "[patch]\nname = \"x\"\nmounted = [\"nowhere:a\"]\n";
+  expect_schema "mounted names a module twice"
+    "[patch]\nname = \"x\"\nmounted = [\"keeper:a\", \"keeper:a\"]\n";
+  expect_schema "mounted places an undeclared utility"
+    "[patch]\nname = \"x\"\nmounted = [\"utility:nope\"]\n";
+  expect_schema "unknown bay key"
+    "[patch]\nname = \"x\"\n[[bays]]\nid = \"b\"\nmodules = [\"keeper:a\"]\nwidth = 2\n";
+  expect_schema "bay without modules"
+    "[patch]\nname = \"x\"\n[[bays]]\nid = \"b\"\nmodules = []\n";
+  expect_schema "bay id is not a slug"
+    "[patch]\nname = \"x\"\n[[bays]]\nid = \"Bay One\"\nmodules = [\"keeper:a\"]\n";
+  expect_schema "two bays share an id"
+    "[patch]\nname = \"x\"\n[[bays]]\nid = \"b\"\nmodules = [\"keeper:a\"]\n[[bays]]\nid = \"b\"\nmodules = [\"keeper:b\"]\n";
+  expect_schema "a module pinned in two bays"
+    "[patch]\nname = \"x\"\n[[bays]]\nid = \"b1\"\nmodules = [\"keeper:a\"]\n[[bays]]\nid = \"b2\"\nmodules = [\"keeper:a\"]\n";
+  expect_schema "a bay places an undeclared utility"
+    "[patch]\nname = \"x\"\n[[bays]]\nid = \"b\"\nmodules = [\"utility:nope\"]\n";
+  expect_schema "bays is a plain table"
+    "[patch]\nname = \"x\"\n[bays]\nid = \"b\"\n";
+  (* The keys a patch already had stay readable next to the new ones. *)
+  (match
+     Patchbay_toml.parse_toml ~id:"p1"
+       "[patch]\nname = \"x\"\narchetype = \"pipeline\"\ncover = \"it-studio\"\nmounted = [\"keeper:a\"]\n[[bays]]\nid = \"b\"\nmodules = [\"keeper:b\"]\n"
+   with
+  | Ok doc ->
+      Alcotest.(check int) "mounted next to archetype and cover" 1
+        (List.length doc.mounted);
+      Alcotest.(check int) "bays next to archetype and cover" 1
+        (List.length doc.bays)
+  | Error err ->
+      Alcotest.failf "archetype, cover, mounted and bays together: %s"
+        (Patchbay_toml.parse_error_to_string err));
   expect_schema "unknown cable key"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"keeper:a.in.inbox\"\nbogus = 1\n";
   expect_schema "unknown utility key"
@@ -1158,6 +1234,8 @@ let test_patchbay_two_tier_authority () =
       operator_authority = false;
       archetype = None;
       cover = None;
+      mounted = [];
+      bays = [];
       utilities = [];
       cables =
         [
@@ -2464,6 +2542,8 @@ wake = "now"
       operator_authority = false;
       archetype = None;
       cover = None;
+      mounted = [];
+      bays = [];
       utilities = [];
       cables =
         [
@@ -2622,6 +2702,8 @@ wake = "now"
           operator_authority = true;
           archetype = None;
           cover = None;
+          mounted = [];
+          bays = [];
           utilities = [];
           cables = [];
           inserts =
@@ -2667,6 +2749,8 @@ let test_cross_patch_union_save_scan_and_engine () =
       operator_authority = false;
       archetype = None;
       cover = None;
+      mounted = [];
+      bays = [];
       utilities = [];
       cables =
         [
@@ -2686,6 +2770,8 @@ let test_cross_patch_union_save_scan_and_engine () =
       operator_authority = false;
       archetype = None;
       cover = None;
+      mounted = [];
+      bays = [];
       utilities = [];
       cables =
         [
@@ -2705,6 +2791,8 @@ let test_cross_patch_union_save_scan_and_engine () =
       operator_authority = false;
       archetype = None;
       cover = None;
+      mounted = [];
+      bays = [];
       utilities = [];
       cables =
         [

@@ -81,38 +81,20 @@ val compute :
   unit ->
   (rack_layout, layout_error) result
 
-val parse_bays_toml : string -> (bay_pin list, layout_error) result
-(** Parse a standalone TOML document containing only optional [\[\[bays\]\]]
-    entries. Rejects any unknown top-level or per-bay key. *)
+val bays_of_toml : Otoml.t -> (bay_pin list, layout_error) result
+(** Read the value of a patch document's [bays] key, an array of tables
+    ([\[\[bays\]\]]). A bay has [id] (a slug), an optional [title] (blank or
+    absent becomes the [id]) and a non-empty [modules]; any other key is an
+    error, as are a repeated bay [id] and a module pinned twice. Which keys a
+    patch document may hold is {!Patchbay_toml}'s to say, not this module's. *)
 
-val parse_bays_from_table : Otoml.t -> (bay_pin list, layout_error) result
-(** Extract optional [\[\[bays\]\]] entries from a full patch TOML table,
-    allowing standard top-level sections ([patch], [utilities], [cables],
-    [inserts], [bays]) and rejecting unknown top-level or per-bay keys. *)
-
-val parse_bays_from_patch_toml : string -> (bay_pin list, layout_error) result
-(** Parse a full patch TOML string via {!Otoml_strings.parse} and delegate to
-    {!parse_bays_from_table}. *)
+val mounted_of_toml :
+  Otoml.t -> (Patchbay_first_class.module_addr list, layout_error) result
+(** Read the value of [[patch].mounted], an array of module address strings.
+    An address that does not parse or appears twice is an error. *)
 
 val render_bays_toml : bay_pin list -> string
-(** Render [\[\[bays\]\]] entries, normalizing blank titles to each bay's [id]
-    slug so {!parse_bays_toml} round-trips losslessly. *)
-
-val parse_mounted_from_table :
-  Otoml.t -> (Patchbay_first_class.module_addr list, layout_error) result
-(** Extract optional [\[patch\].mounted] entries from a full patch TOML table,
-    allowing standard top-level sections ([patch], [utilities], [cables],
-    [inserts], [bays]) and standard [\[patch\]] keys ([name], [description],
-    [enabled], [operator_authority], [mounted]). Rejects unknown keys, invalid
-    module addresses, and duplicate addresses. *)
-
-val parse_mounted_from_patch_toml :
-  string -> (Patchbay_first_class.module_addr list, layout_error) result
-(** Parse a full patch TOML string via {!Otoml_strings.parse} and delegate to
-    {!parse_mounted_from_table}. *)
-
-val render_mounted_toml : Patchbay_first_class.module_addr list -> string
-(** Render a standalone [\[patch\]] snippet with [mounted = [...]] (or empty
-    string when empty) that round-trips with {!parse_mounted_from_patch_toml}. *)
+(** Render [\[\[bays\]\]] entries. A blank title is written as the bay's [id],
+    so what {!bays_of_toml} reads back is what was rendered. *)
 
 val layout_to_yojson : rack_layout -> Yojson.Safe.t

@@ -19,6 +19,24 @@ let in_exn s = ok_or_fail ~ctx:("in:" ^ s) (FC.parse_in_jack s)
 let cable id from_s to_s : BL.cable_edge =
   { id; from_jack = out_exn from_s; to_jack = in_exn to_s }
 
+(* This library reads the value of one key. Which keys a patch document may
+   hold is Patchbay_toml's to say (test_patchbay_core). These two pick the
+   value out of a document so the cases below can stay TOML text. *)
+let toml_value_at ~path raw =
+  match Otoml_strings.parse raw with
+  | Error msg -> Alcotest.failf "test TOML does not parse: %s" msg
+  | Ok doc -> Otoml.find_opt doc Otoml.get_value path
+
+let bays_in raw =
+  match toml_value_at ~path:[ "bays" ] raw with
+  | None -> Alcotest.fail "test TOML has no [[bays]]"
+  | Some value -> BL.bays_of_toml value
+
+let mounted_in raw =
+  match toml_value_at ~path:[ "patch"; "mounted" ] raw with
+  | None -> Alcotest.fail "test TOML has no [patch].mounted"
+  | Some value -> BL.mounted_of_toml value
+
 let bay_module_strings (layout : BL.rack_layout) =
   List.map
     (fun (b : BL.stage_bay) -> List.map FC.module_addr_to_string b.modules)
@@ -548,18 +566,18 @@ modules = ["keeper:na"]
   in
   let pins =
     layout_ok ~ctx:"parse patch toml"
-      (BL.parse_bays_from_patch_toml full_patch_toml)
+      (bays_in full_patch_toml)
   in
   Alcotest.(check int) "parsed 2 pinned bays" 2 (List.length pins);
   let rendered = BL.render_bays_toml pins in
-  let reparsed = layout_ok ~ctx:"roundtrip bays" (BL.parse_bays_toml rendered) in
+  let reparsed = layout_ok ~ctx:"roundtrip bays" (bays_in rendered) in
   Alcotest.(check (list string))
     "roundtrip ids"
     [ "intake"; "synthesis" ]
     (List.map (fun (b : BL.bay_pin) -> FC.slug_to_string b.id) reparsed);
   (* Strict rejection: unknown key & duplicate module pin *)
   (match
-     BL.parse_bays_toml
+     bays_in
        {|
 [[bays]]
 id = "intake"
@@ -570,7 +588,7 @@ modules = ["group:ga"]
   | Error (BL.Toml_error _) -> ()
   | Ok _ | Error _ -> Alcotest.fail "unknown key inside [[bays]] must fail");
   (match
-     BL.parse_bays_toml
+     bays_in
        {|
 [[bays]]
 id = "b1"
@@ -919,7 +937,7 @@ let test_layout_boundaries_and_mounted_toml () =
   in
   let blank_rendered = BL.render_bays_toml [ blank_pin ] in
   let blank_reparsed =
-    layout_ok ~ctx:"blank title reparse" (BL.parse_bays_toml blank_rendered)
+    layout_ok ~ctx:"blank title reparse" (bays_in blank_rendered)
   in
   (match blank_reparsed with
   | [ b ] ->
@@ -939,18 +957,21 @@ let test_layout_boundaries_and_mounted_toml () =
   let mounted_addrs =
     [ addr_exn "schedule:hourly"; addr_exn "goal:g-42"; addr_exn "fusion:joj" ]
   in
-  let rendered_m = BL.render_mounted_toml mounted_addrs in
   let reparsed_m =
-    layout_ok ~ctx:"mounted roundtrip"
-      (BL.parse_mounted_from_patch_toml rendered_m)
+    layout_ok ~ctx:"mounted addresses"
+      (mounted_in
+         {|
+[patch]
+mounted = ["schedule:hourly", "goal:g-42", "fusion:joj"]
+|})
   in
   Alcotest.(check (list string))
-    "mounted roundtrip addrs"
-    [ "schedule:hourly"; "goal:g-42"; "fusion:joj" ]
+    "mounted addresses"
+    (List.map FC.module_addr_to_string mounted_addrs)
     (List.map FC.module_addr_to_string reparsed_m);
   let full_m =
     layout_ok ~ctx:"mounted in full patch toml"
-      (BL.parse_mounted_from_patch_toml
+      (mounted_in
          {|
 [patch]
 name = "demo"
@@ -969,12 +990,11 @@ modules = ["keeper:a"]
     [ "schedule:hourly"; "board:rfc" ]
     (List.map FC.module_addr_to_string full_m);
   let empty_m =
-    layout_ok ~ctx:"empty mounted"
-      (BL.parse_mounted_from_patch_toml (BL.render_mounted_toml []))
+    layout_ok ~ctx:"empty mounted" (mounted_in "[patch]\nmounted = []\n")
   in
   Alcotest.(check int) "empty mounted list" 0 (List.length empty_m);
   (match
-     BL.parse_mounted_from_patch_toml
+     mounted_in
        {|
 [patch]
 mounted = ["keeper:a", "keeper:a"]
@@ -986,7 +1006,7 @@ mounted = ["keeper:a", "keeper:a"]
       Alcotest.failf "expected Toml_error on duplicate mounted, got %s"
         (BL.layout_error_to_string err));
   (match
-     BL.parse_mounted_from_patch_toml
+     mounted_in
        {|
 [patch]
 mounted = ["unknown:foo"]
@@ -998,20 +1018,7 @@ mounted = ["unknown:foo"]
       Alcotest.failf "expected Toml_error on invalid mounted addr, got %s"
         (BL.layout_error_to_string err));
   (match
-     BL.parse_mounted_from_patch_toml
-       {|
-[patch]
-extra_key = 1
-mounted = ["keeper:a"]
-|}
-   with
-  | Error (BL.Toml_error _) -> ()
-  | Ok _ -> Alcotest.fail "unknown key in [patch] must fail"
-  | Error err ->
-      Alcotest.failf "expected Toml_error on unknown [patch] key, got %s"
-        (BL.layout_error_to_string err));
-  (match
-     BL.parse_mounted_from_patch_toml
+     mounted_in
        {|
 [patch]
 mounted = "keeper:a"

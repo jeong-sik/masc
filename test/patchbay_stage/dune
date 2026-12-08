@@ -1,3 +1,3 @@
 (tests
  (names test_patchbay_stage test_patchbay_sticky_dock)
- (libraries alcotest yojson otoml masc.patchbay_stage))
+ (libraries alcotest yojson otoml masc.otoml_strings masc.patchbay_stage))

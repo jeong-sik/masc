@@ -12,7 +12,10 @@
 import type { BuiltInCoverSlug, LaneArchetype } from './lane-identity'
 import {
   nextUniqueSlug,
+  parseInJack,
+  parseOutJack,
   renderPatchToml,
+  type ParsedModuleAddr,
   type PatchbayCable,
   type PatchbayGroup,
   type PatchbayPatch,
@@ -311,6 +314,41 @@ export function buildWalkthroughSandboxGroups(
     }
   })
   return { groups, roleByGroupId, templateKeeperKeys }
+}
+
+/**
+ * The teams a practice patch wires that the workspace does not have yet, in the
+ * order the cables first name them. The server saves a patch without checking
+ * that the teams it names exist, so a patch kept without them is stored but
+ * reaches no one, and the rack stops drawing the cables that end at them.
+ */
+export function missingWalkthroughTeamIds(
+  draft: PatchbayPatch | null,
+  liveGroups: readonly PatchbayGroup[],
+): readonly string[] {
+  if (draft === null) return []
+  const live = new Set(liveGroups.map((group) => group.id))
+  const missing: string[] = []
+  const note = (addr: ParsedModuleAddr | undefined): void => {
+    if (addr === undefined || addr.kind !== 'group') return
+    if (!live.has(addr.id) && !missing.includes(addr.id)) missing.push(addr.id)
+  }
+  for (const cable of draft.cables) {
+    note(parseOutJack(cable.fromJack)?.owner)
+    note(parseInJack(cable.toJack)?.target)
+  }
+  return missing
+}
+
+/** The practice patch is a sandbox, so the cover picker does not offer the AI cover request. */
+export const WALKTHROUGH_AI_COVER_NOTE = '연습 중에는 AI 커버를 만들 수 없습니다. 연습을 마친 뒤에 만들 수 있습니다.'
+
+/** Why 「연습 패치 남기기」 is off: the teams the practice patch wires do not exist yet. */
+export function walkthroughKeepBlockedCopy(teamIds: readonly string[], isAdmin: boolean): string {
+  const next = isAdmin
+    ? '「연습 종료」로 이전 작업 상태로 돌아간 뒤 「새 팀」으로 팀을 만들고 다시 연습하면 남길 수 있습니다.'
+    : '팀은 관리자가 만들 수 있습니다. 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
+  return `이 작업공간에 없는 팀이 있어 연습 패치를 남길 수 없습니다: ${teamIds.join(', ')}. 남겨서 저장하면 그 팀에 닿지 않고 케이블도 그려지지 않습니다. ${next}`
 }
 
 export function mergeWalkthroughTools(

@@ -74,7 +74,12 @@ import {
   type PatchbaySnapshot,
   type PatchbayUtility,
 } from './patchbay-model'
-import { PATCHBAY_WALKTHROUGH_TRACKS } from './patchbay-walkthrough'
+import {
+  missingWalkthroughTeamIds,
+  PATCHBAY_WALKTHROUGH_TRACKS,
+  WALKTHROUGH_AI_COVER_NOTE,
+  walkthroughKeepBlockedCopy,
+} from './patchbay-walkthrough'
 import { PatchbayRack } from './patchbay-rack'
 import {
   PATCHBAY_PRESETS,
@@ -3448,9 +3453,12 @@ function parseCanonicalExamplePatchToml(id: string, raw: string): PatchbayPatch 
 }
 
 describe('patchbay interactive walkthrough & canonical TOML examples', () => {
-  function makeWalkthroughTransport(saved: Array<{ id: string; toml: string }>): PatchbayTransport {
+  function makeWalkthroughTransport(
+    saved: Array<{ id: string; toml: string }>,
+    snapshot: PatchbaySnapshot = makeFixtureSnapshot(),
+  ): PatchbayTransport {
     return {
-      loadSnapshot: vi.fn(async () => ok(makeFixtureSnapshot())),
+      loadSnapshot: vi.fn(async () => ok(snapshot)),
       savePatch: vi.fn(async (id: string, toml: string) => {
         saved.push({ id, toml })
         const base = makeFixtureSnapshot().patches[0]!
@@ -3465,6 +3473,23 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) =>
         ok({ kind: 'updated' as const, keeperName, groupId }),
       ),
+    }
+  }
+
+  // The workspace's teams, each with one voice, replacing the fixture's teams.
+  function withTeams(snapshot: PatchbaySnapshot, teamIds: readonly string[]): PatchbaySnapshot {
+    return {
+      ...snapshot,
+      groups: teamIds.map((id) => ({
+        id,
+        name: id,
+        description: '',
+        instructions: '',
+        goals: [],
+        members: [{ name: `${id}-voice`, status: 'IDLE' as const }],
+        inboxDepth: 0,
+        inboxItems: [],
+      })),
     }
   }
 
@@ -3562,7 +3587,11 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     })
     expect(coach()?.getAttribute('data-done')).toBe('true')
     expect(coach()?.textContent).toContain('4/4')
-    expect(container.querySelector('[data-testid="pb-walkthrough-keep"]')).not.toBeNull()
+    // Both teams of the course (`builders`, `reviewers`) are in the workspace, so keeping is on.
+    const keepBtn = container.querySelector('[data-testid="pb-walkthrough-keep"]') as HTMLButtonElement | null
+    expect(keepBtn).not.toBeNull()
+    expect(keepBtn?.disabled).toBe(false)
+    expect(container.querySelector('[data-testid="pb-walkthrough-keep-blocked"]')).toBeNull()
 
     // Exit restores prior dirty draft without touching server savePatch.
     await act(async () => {
@@ -3648,12 +3677,14 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
 
   it('completes track-logic-join via autofill in 3 clicks and keeps disabled unsaved draft on pb-walkthrough-keep', async () => {
     const saved: Array<{ id: string; toml: string }> = []
-    const transport = makeWalkthroughTransport(saved)
+    // The course wires `builders` and `release-team`; the workspace has both.
+    const snapshot = withTeams(makeFixtureSnapshot(), ['builders', 'release-team'])
+    const transport = makeWalkthroughTransport(saved, snapshot)
     const { container } = render(
       h(PatchbayRack, {
         isAdmin: false,
         canWrite: true,
-        initialSnapshot: makeFixtureSnapshot(),
+        initialSnapshot: snapshot,
         transport,
       }),
     )
@@ -3697,6 +3728,157 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(tomlText).toContain('kind = "join"')
     expect(tomlText).toContain('slots = ["impl", "verify"]')
     expect(tomlText.match(/\[\[cables\]\]/g)).toHaveLength(3)
+  })
+
+  it('names the teams a practice patch wires that the workspace does not have, once each, in the order the cables name them', () => {
+    const base = makeFixtureSnapshot().patches[0]!
+    const cable = (id: string, fromJack: string, toJack: string): PatchbayCable => ({
+      id,
+      fromJack,
+      toJack,
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: false,
+      gate: null,
+      lastDigest: null,
+    })
+    const wired: PatchbayPatch = {
+      ...base,
+      // `builders` is first named as a target, `reviewers` only as a source, and `builders` is named again.
+      cables: [
+        cable('c1', 'domain:tasks.out.task_submitted', 'group:builders.in.dispatch_one'),
+        cable('c2', 'group:reviewers.out.stalled', 'utility:review-gate.in.trigger'),
+        cable('c3', 'tool:masc_lane_act.out.failed', 'utility:review-gate.in.trigger'),
+        cable('c4', 'group:builders.out.task_submitted', 'utility:review-gate.in.trigger'),
+      ],
+    }
+    const team = (id: string) => withTeams(makeFixtureSnapshot(), [id]).groups[0]!
+
+    expect(missingWalkthroughTeamIds(null, [])).toEqual([])
+    expect(missingWalkthroughTeamIds({ ...wired, cables: [] }, [])).toEqual([])
+    expect(missingWalkthroughTeamIds(wired, [])).toEqual(['builders', 'reviewers'])
+    expect(missingWalkthroughTeamIds(wired, [team('builders')])).toEqual(['reviewers'])
+    // A team the workspace has counts as present even with no voice: the rack draws it.
+    expect(missingWalkthroughTeamIds(wired, [{ ...team('builders'), members: [] }, team('reviewers')])).toEqual([])
+  })
+
+  it('tells who can make the missing teams', () => {
+    expect(walkthroughKeepBlockedCopy(['builders', 'reviewers'], true)).toContain('builders, reviewers')
+    expect(walkthroughKeepBlockedCopy(['release-team'], true)).toContain('「새 팀」')
+    const member = walkthroughKeepBlockedCopy(['release-team'], false)
+    expect(member).toContain('관리자')
+    expect(member).not.toContain('「새 팀」')
+  })
+
+  async function finishWalkthrough(container: HTMLElement, trackTestId: string, autofillClicks: number): Promise<void> {
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector(`[data-testid="${trackTestId}"]`) as HTMLButtonElement)
+    })
+    for (let step = 0; step < autofillClicks; step += 1) {
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-autofill"]') as HTMLButtonElement)
+      })
+    }
+  }
+
+  it('does not offer 연습 패치 남기기 in a workspace without the course teams, and says which teams are missing', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const snapshot: PatchbaySnapshot = { ...makeFixtureSnapshot(), groups: [], patches: [] }
+    const { container } = render(
+      h(PatchbayRack, {
+        isAdmin: false,
+        canWrite: true,
+        initialSnapshot: snapshot,
+        transport: makeWalkthroughTransport(saved, snapshot),
+      }),
+    )
+    await finishWalkthrough(container, 'pb-walkthrough-track-basic-handoff', 4)
+
+    const coach = () => container.querySelector('[data-testid="pb-walkthrough-coach"]') as HTMLElement | null
+    expect(coach()?.getAttribute('data-done')).toBe('true')
+    const keep = container.querySelector('[data-testid="pb-walkthrough-keep"]') as HTMLButtonElement
+    expect(keep.disabled).toBe(true)
+    expect(container.querySelector('[data-testid="pb-walkthrough-keep-blocked"]')?.textContent).toBe(
+      walkthroughKeepBlockedCopy(['builders', 'reviewers'], false),
+    )
+
+    // The practice goes on: nothing is saved, and the course can still be left.
+    await act(async () => {
+      fireEvent.click(keep)
+    })
+    expect(coach()).not.toBeNull()
+    expect(saved).toHaveLength(0)
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-exit"]') as HTMLButtonElement)
+    })
+    expect(coach()).toBeNull()
+  })
+
+  it('names only the missing team when the workspace has some of the course teams', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    // The fixture has `builders` and `reviewers`; the course wires `builders` and `release-team`.
+    const snapshot = makeFixtureSnapshot()
+    const { container } = render(
+      h(PatchbayRack, {
+        isAdmin: true,
+        canWrite: true,
+        initialSnapshot: snapshot,
+        transport: makeWalkthroughTransport(saved, snapshot),
+      }),
+    )
+    await finishWalkthrough(container, 'pb-walkthrough-track-logic-join', 3)
+
+    expect((container.querySelector('[data-testid="pb-walkthrough-keep"]') as HTMLButtonElement).disabled).toBe(true)
+    const why = container.querySelector('[data-testid="pb-walkthrough-keep-blocked"]')?.textContent ?? ''
+    expect(why).toBe(walkthroughKeepBlockedCopy(['release-team'], true))
+    expect(why).not.toContain('builders')
+    expect(saved).toHaveLength(0)
+  })
+
+  it('does not offer the AI cover request while the practice sandbox is open, and offers it again after', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const snapshot: PatchbaySnapshot = { ...makeFixtureSnapshot(), aiCoverAvailable: true }
+    const generateLaneCover = vi.fn(async () =>
+      ok({ kind: 'generated' as const, coverUrl: `/api/v1/attachments/att_${'a'.repeat(64)}`, runtimeId: 'gemini-image' }),
+    )
+    const transport: PatchbayTransport = { ...makeWalkthroughTransport(saved, snapshot), generateLaneCover }
+    const { container } = render(
+      h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: snapshot, transport }),
+    )
+    const toggleCoverPicker = async () => {
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+      })
+    }
+    const aiButton = () => container.querySelector('[data-testid="lane-head-ai-generate"]')
+
+    // Outside the sandbox the request is offered.
+    await toggleCoverPicker()
+    expect(aiButton()).not.toBeNull()
+    await toggleCoverPicker()
+
+    // Inside it, the picker says why there is none and the transport is not called.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-track-basic-handoff"]') as HTMLButtonElement)
+    })
+    await toggleCoverPicker()
+    expect(aiButton()).toBeNull()
+    expect(container.querySelector('[data-testid="lane-head-ai-note"]')?.textContent).toBe(WALKTHROUGH_AI_COVER_NOTE)
+    expect(generateLaneCover).not.toHaveBeenCalled()
+    await toggleCoverPicker()
+
+    // Leaving the practice gives the request back.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-exit"]') as HTMLButtonElement)
+    })
+    await toggleCoverPicker()
+    expect(aiButton()).not.toBeNull()
   })
 
   it('validates all 6 canonical docs/examples/patches/*.toml files against server schema rules, canConnectJacks, and byte-exact renderPatchToml parity', () => {

@@ -112,9 +112,12 @@ import {
   evaluateWalkthroughProgress,
   findWalkthroughTrack,
   mergeWalkthroughTools,
+  missingWalkthroughTeamIds,
   PATCHBAY_WALKTHROUGH_TRACKS,
   type WalkthroughTrack,
   type WalkthroughTrackId,
+  WALKTHROUGH_AI_COVER_NOTE,
+  walkthroughKeepBlockedCopy,
 } from './patchbay-walkthrough'
 import {
   defaultPatchbayTransport,
@@ -834,6 +837,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const walkthroughPreview = useMemo(
     () => (activeWalkthrough !== null ? buildWalkthroughSandboxGroups(activeWalkthrough, liveGroups) : null),
     [activeWalkthrough, liveGroups],
+  )
+  // 「연습 패치 남기기」 is off while a team is missing: a patch kept without its teams is saved
+  // but reaches no one, and the rack stops drawing cables to a team it does not have.
+  const missingTeamIds = useMemo(
+    () => (activeWalkthrough !== null ? missingWalkthroughTeamIds(draft, liveGroups) : []),
+    [activeWalkthrough, draft, liveGroups],
   )
   const groups =
     presetPreview !== null
@@ -3500,6 +3509,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       draft === null
       || patchIdentity === null
       || isReadOnly
+      || inWalkthrough
       || !props.isAdmin
       || !snapshot?.aiCoverAvailable
       || aiQuotaExhausted
@@ -3606,8 +3616,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   aiCoverAvailable=${Boolean(snapshot?.aiCoverAvailable)}
                   aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
                   aiGenerating=${aiGenerating}
-                  aiStatusNote=${aiStatusNote}
-                  onGenerateAiCover=${transport.generateLaneCover !== undefined
+                  aiStatusNote=${inWalkthrough ? WALKTHROUGH_AI_COVER_NOTE : aiStatusNote}
+                  onGenerateAiCover=${transport.generateLaneCover !== undefined && !inWalkthrough
                     ? () => { void handleGeneratePatchAiCover() }
                     : undefined}
                   onSelectArchetype=${(nextArch: LaneArchetype | null) =>
@@ -4325,6 +4335,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     type="button"
                     className="pb-btn pb-btn--sm pb-btn--primary"
                     data-testid="pb-walkthrough-keep"
+                    disabled=${missingTeamIds.length > 0}
                     onClick=${keepWalkthroughPatch}
                   >
                     연습 패치 남기기
@@ -4352,9 +4363,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     <p className="pb-wt-instr" data-testid="pb-wt-instruction">
                       <strong>완료!</strong> ${activeWalkthrough.shortLabel} 흐름을 직접 연결하고 신호 전파까지 확인했습니다.
                     </p>
-                    <p className="pb-wt-why">
+                    <p
+                      className="pb-wt-why"
+                      data-testid=${props.canWrite && missingTeamIds.length > 0 ? 'pb-walkthrough-keep-blocked' : undefined}
+                    >
                       ${props.canWrite
-                        ? '「연습 패치 남기기」를 누르면 비활성(꺼짐) 초안으로 유지되며, 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
+                        ? missingTeamIds.length > 0
+                          ? walkthroughKeepBlockedCopy(missingTeamIds, props.isAdmin)
+                          : '「연습 패치 남기기」를 누르면 비활성(꺼짐) 초안으로 유지되며, 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
                         : '「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다. 읽기 전용 세션에서는 저장 없이 실습만 진행됩니다.'}
                     </p>
                   `}

@@ -2825,11 +2825,24 @@ let test_the_space_goes_to_the_operator_and_back () =
     (answer "hand-off" (act Lane.Action.Hand_off));
   check string "by ego's own handOff" {|["handOff"]|} (seen ());
   ownership := "agentDelegatedToUser";
-  check bool "while the operator holds it, a step is refused before any effect" true
-    (contains (before_effect "a listing" (dispatch peer Live.Tabs_list (obj []))) "the operator holds this ego task space");
+  let handed_over = before_effect "a listing" (dispatch peer Live.Tabs_list (obj [])) in
+  check bool "while ego has it in the user's control, a step is refused before any effect" true
+    (contains handed_over "ego reports this task space in the user's control");
+  check bool "the refusal names the way on that needs no one else" true
+    (contains handed_over "open a task space of your own with open_space");
+  check bool "a space handed over while its task runs is taken back on its connection" true
+    (contains handed_over "take_over with this connection's clientId");
   check string "and nothing in the space is called" "[]" (seen ());
   check bool "a second hand-off is refused the same way, with ego's owner" true
     (contains (before_effect "a second hand-off" (act Lane.Action.Hand_off)) "ego ownership: agentDelegatedToUser");
+  ownership := "user";
+  let ended = before_effect "a listing after the task ended" (dispatch peer Live.Tabs_list (obj [])) in
+  check bool "a space whose task ended in the user's hands is refused with ego's owner" true
+    (contains ended "open a task space of your own with open_space. ego ownership: user");
+  check bool "and is not sent to take_over, which ends the nodejs process there" false
+    (contains ended "take_over");
+  check string "and nothing in that space is called either" "[]" (seen ());
+  ownership := "agentDelegatedToUser";
   let taken=Yojson.Safe.from_string (answer "take-over" (act Lane.Action.Take_over)) in
   check int "taking it back names the native boundary Page" 1 (Yojson.Safe.Util.to_int (field "activeTabId" taken));
   check int "takeover retains original Space" 51 (Yojson.Safe.Util.to_int (field "spaceId" taken));

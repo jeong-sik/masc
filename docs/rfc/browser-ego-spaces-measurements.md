@@ -127,3 +127,26 @@ listTaskSpaces()
 
 `ps` 로 한 번 읽었다. `masc-browser-addon-worker` 의 RSS 는 53.8MB, 그 아래 `ego-browser nodejs` 는 58.5MB 였다.
 worker 는 뜬 지 1분 19초였다. 오래 돈 뒤의 값은 재지 않았다.
+
+### U3. Space 가 사용자에게 넘어간 까닭 (2026-12-08 에 셈)
+
+U1 과 같은 tool call 기록(12-01 ~ 12-07, 한국 시각)에서 셌다. 읽기만 했다. Keeper 이름과 URL 은 옮기지 않는다.
+
+| 항목 | 값 |
+|---|---|
+| Keeper 가 부른 `hand_off` | 3번 (12-01 에 1번, 12-03 에 2번) |
+| ego 가 스스로 넘긴 것 | 2번 (12-03 에 1번, 12-07 에 1번). 둘 다 사이트가 알림 권한 창을 띄웠을 때다 |
+| 12-07 의 거절 4번 | 모두 ego 가 넘긴 뒤 4분 30초 사이에 나왔다. ownership 은 `agentDelegatedToUser` |
+
+ego 가 스스로 넘기면서 그 단계에 준 답이다(0.6.4.31, 원문).
+
+> A browser permission prompt for notifications has appeared.
+> The user now controls this task space. Wait for the user to handle the prompt.
+> Resume only after the user confirms, using takeOverTaskSpace(spaceId).
+
+읽은 것:
+
+- Space 가 사용자에게 넘어갔다고 사람이 그 Space 를 쓰고 있는 것은 아니다. 12-07 에 운영자는 그 Space 를 쓰지 않았다.
+- 12-07 에 권한 창을 만난 Keeper 는 운영자에게 묻고 기다린 뒤, clientId 를 준 `take_over` 로 되찾았다. 그동안 같은 Space 를 쓰던 Keeper 셋이 거절을 받았다.
+- 그 셋 가운데 하나는 `take_over` 를 `lane=live` 로 clientId 없이 불렀고 거절됐다. 그 길은 worker 가 user 소유나 사라짐으로 알린 Space 만 되찾는다.
+- 권한 창이 뜬 채로 되찾으면 창이 어떻게 되는지는 `미실측`이다. 권한을 미리 거절로 정해 두면 창과 넘김이 생기지 않는지도 `미실측`이다.

@@ -16,7 +16,7 @@
       production sister aliases are unused leftovers
       (cycle 223 unused-alias pattern).
 
-    External surface (18 entries):
+    External surface:
     - {b Legacy dashboard handlers}
       ({!serve_dashboard_index},
       {!serve_dashboard_asset},
@@ -29,8 +29,6 @@
       {!graphql_csp_header}).
     - {b Asset / file utilities}
       ({!asset_content_type},
-      {!read_file},
-      {!playground_asset_path},
       {!dashboard_etag_of_body},
       {!dashboard_index_cache_control},
       {!favicon_svg}).
@@ -39,9 +37,8 @@
     - {b Misc} ({!serve_favicon}).
 
     Internal helpers stay private at this boundary
-    (~7 internal lets — [assets_root] /
-    [playground_asset_root], [handle_get_graphql],
-    [graphql_headers] helper). *)
+    ([handle_get_graphql], [graphql_headers] and the other unexported
+    lets). *)
 
 (** {1 GraphQL Playground assets} *)
 
@@ -58,7 +55,9 @@ val graphql_csp_header : Csp_nonce.t -> string
 
 val serve_playground_asset :
   string -> Httpun.Request.t -> Http_reqd.t -> unit
-(** Serves a GraphQL Playground static asset by name. *)
+(** Serves a GraphQL Playground static asset by name from the copy built
+    into the binary, so it needs no assets directory. A name the binary does
+    not carry answers 404. *)
 
 val handle_graphql :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
@@ -78,15 +77,6 @@ val asset_content_type : string -> string
     extension (.css / .js / .html / .svg / .png / etc.).
     Defaults to [application/octet-stream] for unknown
     extensions. *)
-
-val read_file : string -> (string, string) result
-(** Reads [path] in binary mode and returns its bytes
-    as a string.  [Error msg] on [Sys_error] and similar
-    OS failures.  [Eio.Cancel.Cancelled] re-raises. *)
-
-val playground_asset_path : string -> string option
-(** Path to a Playground asset under the
-    [.../playground/] resource root. *)
 
 val dashboard_etag_hex_chars : int
 (** Number of hex digest characters included in the

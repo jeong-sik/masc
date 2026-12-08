@@ -1,12 +1,10 @@
-(** [Server_routes_http_pages.read_file] coverage.
+(** Asset handlers of [Server_routes_http_pages].
 
-    [read_file] backs Playground static-asset serving.  It was
-    migrated from [In_channel.with_open_bin path In_channel.input_all] to
-    [Fs_compat.load_file path] so the read is Eio-native (non-blocking on
-    the HTTP handler's domain) when the global fs is wired.  These tests
-    pin the two invariants that migration must preserve:
-    - byte-exact round-trip (asset bundles include binary PNG / woff2);
-    - missing file maps to [Error _] (the handler turns it into 404). *)
+    The GraphQL Playground script and stylesheet are carried by the binary
+    ([Embedded_playground]), so [GET /static/js/middleware.js] and
+    [/static/css/middleware.css] answer wherever the binary is installed. The
+    dashboard asset tests pin the statuses of a missing, unreadable or private
+    bundle file. *)
 
 open Alcotest
 
@@ -20,33 +18,6 @@ let with_temp_dir f =
   Sys.remove dir;
   Unix.mkdir dir 0o755;
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
-;;
-
-let test_read_file_binary_roundtrip () =
-  with_temp_dir (fun dir ->
-    let path = Filename.concat dir "asset.bin" in
-    let payload = String.init 256 Char.chr in
-    Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc payload);
-    match Pages.read_file path with
-    | Ok body -> check string "byte-exact round-trip" payload body
-    | Error e -> failf "expected Ok, got Error %s" e)
-;;
-
-let test_read_file_empty () =
-  with_temp_dir (fun dir ->
-    let path = Filename.concat dir "empty.css" in
-    Out_channel.with_open_bin path (fun _ -> ());
-    match Pages.read_file path with
-    | Ok body -> check string "empty file" "" body
-    | Error e -> failf "expected Ok, got Error %s" e)
-;;
-
-let test_read_file_missing () =
-  with_temp_dir (fun dir ->
-    let path = Filename.concat dir "does-not-exist.js" in
-    match Pages.read_file path with
-    | Ok _ -> fail "expected Error for missing file"
-    | Error _ -> ())
 ;;
 
 let restore_env name = function
@@ -242,6 +213,35 @@ let http2_dashboard_asset_response path =
   match !status with
   | Some code -> code, Buffer.contents response_body
   | None -> fail "HTTP/2 response did not include a status"
+;;
+
+(* MASC_ASSETS_DIR names an empty directory, as in a server installed without
+   assets/playground, where the page's script and stylesheet were a 404. *)
+let test_playground_assets_are_served_from_the_binary () =
+  let script = "static/js/middleware.js" in
+  let files = [ script; "static/css/middleware.css" ] in
+  with_temp_dir (fun empty_assets ->
+    with_env [ "MASC_ASSETS_DIR", empty_assets ] (fun () ->
+      List.iter (fun name ->
+        check bool (name ^ " is carried by the binary") true
+          (List.mem name Embedded_playground.file_list))
+        files;
+      List.iter (fun (protocol, request) ->
+        List.iter (fun name ->
+          let status, body = request ("/" ^ name) in
+          check int (protocol ^ " answers /" ^ name) 200 status;
+          (match Embedded_playground.read name with
+           | Some embedded ->
+             check bool (protocol ^ " sends the embedded bytes of " ^ name) true
+               (String.equal embedded body)
+           | None -> failf "%s is not embedded" name);
+          check bool (protocol ^ " sends a body for " ^ name) true (body <> "");
+          (* The page's boot script calls GraphQLPlayground.init. *)
+          if String.equal name script then
+            check bool (protocol ^ " sends a script that defines GraphQLPlayground") true
+              (String_util.contains_substring body "GraphQLPlayground"))
+          files)
+        [ "HTTP/1", http1_dashboard_asset_response; "HTTP/2", http2_dashboard_asset_response ]))
 ;;
 
 let with_dashboard_asset_tree f =
@@ -602,10 +602,11 @@ let test_with_env_restores_missing_env_as_unset () =
 
 let () =
   run "http_pages_asset_read"
-    [ ( "read_file"
-      , [ test_case "binary round-trip" `Quick test_read_file_binary_roundtrip
-        ; test_case "empty file" `Quick test_read_file_empty
-        ; test_case "missing file -> Error" `Quick test_read_file_missing
+    [ ( "playground_assets"
+      , [ test_case
+            "served from the binary, with no assets directory"
+            `Quick
+            test_playground_assets_are_served_from_the_binary
         ] )
     ; ( "dashboard_assets"
       , [ test_case

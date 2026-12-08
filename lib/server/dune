@@ -76,6 +76,8 @@
   ;; #20929: server bootstrap converges <base>/.masc/config/prompts onto the
   ;; binary-embedded config/ tree so merged prompt edits ship on restart.
   masc.embedded_config
+  ;; GET /graphql loads its script and stylesheet from the binary.
+  masc.embedded_playground
   masc.keeper_chat_operations
   masc.keeper_approval
   ;; Attaching a Keeper to a work service: the exchange lives in

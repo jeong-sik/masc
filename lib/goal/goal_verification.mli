@@ -151,7 +151,7 @@ val reopen_goal :
     Already-Executing preserves every existing proof and pending request. Call outside an existing Goal transaction. Verification reset followed by later Goal persistence failure may leave the proof idle; this is serialized across the two stores, not a cross-file atomic filesystem write.
 
     [effects] goes to {!Goal_store.transact_goal}: it runs only when the phase
-    is written, and its events and notifications commit in that same write. *)
+    is written, and its events commit in that same write. *)
 
 val mark_proof_pending :
   ?submitted_evidence:Workspace_verification_store.submitted_evidence_item list ->

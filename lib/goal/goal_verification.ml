@@ -658,12 +658,10 @@ let reopen_goal ?effects config ~goal_id ~actor ~note =
     in
     let caller_effects =
       match effects with
-      | None -> { Goal_store.events = []; notifications = [] }
+      | None -> { Goal_store.events = [] }
       | Some make -> make reopened (outcome, phase_changed)
     in
-    { Goal_store.events = archive_events @ caller_effects.events
-    ; notifications = caller_effects.notifications
-    }
+    { Goal_store.events = archive_events @ caller_effects.events }
   in
   let* goal, (outcome, _archived_completion, phase_changed) =
     (* The reopen chain is a string [let*]; the store's typed refusal is

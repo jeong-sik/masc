@@ -14,7 +14,6 @@ open Result.Syntax
 
 type transition_effects = {
   events : (event_kind * Yojson.Safe.t) list;
-  notifications : (string * string) list;
 }
 
 type rollup = {
@@ -560,20 +559,17 @@ let transact_goal ?effects config ~goal_id f =
           let now = Masc_domain.now_iso () in
           let updated = { updated with updated_at = now } in
           let revision = state.version + 1 in
-          let effects = match effects with None -> {events=[]; notifications=[]}
+          let effects = match effects with None -> {events=[]}
             | Some make -> make updated result in
           let events = List.map (fun (kind, payload) ->
             {event_id=Random_id.hex ~bytes:16; goal_id; store_revision=revision;
              recorded_at=now; kind; payload}) effects.events in
-          let notices = List.map (fun (sender, content) ->
-            {notification_id=Workspace_request_id.(create () |> to_string);
-             goal_id; sender; content; delivery=Awaiting_recipients}) effects.notifications in
           let next =
             { version = revision
             ; updated_at = now
             ; goals = replace_goal state.goals updated
             ; pending_events = state.pending_events @ events
-            ; pending_notifications = state.pending_notifications @ notices
+            ; pending_notifications = state.pending_notifications
             } in
           (match write_state_result config next with
            | Ok () -> Ok (updated, result)

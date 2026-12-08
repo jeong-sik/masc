@@ -123,10 +123,10 @@ type confirmation_step =
     cannot supply or impersonate it. The ledger commit precedes any phase
     write, and a stale/non-pending verdict is refused. An exact replay after
     the target phase committed returns success without rewriting state or
-    repeating phase events and announcements. A bound result arriving during
+    repeating phase events. A bound result arriving during
     a suspension of [Verifying] only commits its exact ledger result, with
     Candle-before-proof ordering. The suspension and its restore state remain
-    unchanged; phase progression and completion notices wait for resume.
+    unchanged; phase progression and its phase events wait for resume.
 
     [before_proof_commit] runs for a [Proof_proven] verdict that moves the
     Goal, after the criterion and phase checks and before the verdict reaches

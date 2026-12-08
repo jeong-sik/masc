@@ -107,7 +107,6 @@ type pending_notification = {
 
 type transition_effects = {
   events : (event_kind * Yojson.Safe.t) list;
-  notifications : (string * string) list; (** sender, literal content *)
 }
 
 type state = {
@@ -314,9 +313,9 @@ val transact_goal :
     or effects run. A callback may acquire the verification ledger lock;
     it must not acquire this Goal lock again. A callback [Error] is returned
     as {!Rejected} and an unchanged goal writes nothing. [effects] is a pure
-    projection of a changed committed goal/result. Its audit and notification
-    intents are written atomically with that goal; no delivery runs under the
-    lock. Unchanged/replayed transactions do not create new intents. *)
+    projection of a changed committed goal/result. Its audit intents are
+    written atomically with that goal; no delivery runs under the lock.
+    Unchanged/replayed transactions do not create new intents. *)
 
 type delete_goal_outcome =
   | Deleted

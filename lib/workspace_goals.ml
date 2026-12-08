@@ -643,19 +643,6 @@ let gate_verdict
   }
 ;;
 
-(* Freeze the announcement at the phase commit, not at delivery time. It is
-   informational even when the quoted title/evidence contains mention syntax. *)
-let proof_announcement ~(goal : Goal_store.goal) (verdict : Goal_verification.verdict) =
-  let outcome, confirmation = match verdict.outcome with
-    | Goal_verification.Proven -> "proven", "human confirmation required"
-    | Goal_verification.Refuted {reason} -> "refuted: " ^ reason, "not ready for confirmation" in
-  let Goal_store.Criterion {revision;_} = verdict.criterion in
-  Printf.sprintf
-    "[goal_verdict] %s — %s\nphase: %s\noutcome: %s\n%s\nevidence: %s\nproof: %s / %s\ncriterion: %s\nrecorded_at: %s"
-    goal.id goal.title (Goal_phase.to_string goal.phase) outcome confirmation verdict.evidence
-    verdict.request_id verdict.verification_run_id revision verdict.recorded_at
-;;
-
 let gate_event_payload (ctx : context) ~phase (verdict : Goal_verification.verdict) =
   let outcome_fields =
     match verdict.outcome with
@@ -678,11 +665,10 @@ let gate_event_payload (ctx : context) ~phase (verdict : Goal_verification.verdi
 let proof_effects config (goal : Goal_store.goal) verdict : Goal_store.transition_effects =
   let actor = Standalone_lane.to_id Standalone_lane.Verifier in
   let ctx : context = {config; agent_name=actor} in
-  {events=[Goal_store.Phase, gate_event_payload ctx ~phase:goal.phase verdict];
-   notifications=[actor, proof_announcement ~goal verdict]}
+  {events=[Goal_store.Phase, gate_event_payload ctx ~phase:goal.phase verdict]}
 ;;
 
-let no_goal_effects : Goal_store.transition_effects = {events=[]; notifications=[]}
+let no_goal_effects : Goal_store.transition_effects = {events=[]}
 
 let recorded_proof (record : Goal_verification.record) = match record.completion with
   | Goal_verification.Proof_proven verdict | Proof_refuted verdict | Human_confirmed (verdict, _) -> Ok verdict
@@ -690,7 +676,7 @@ let recorded_proof (record : Goal_verification.record) = match record.completion
 ;;
 
 let deliver_goal_effects config =
-  match Goal_delivery.flush config with
+  match Goal_store.flush_pending_events config with
   | Ok () -> `Assoc ["status", `String "delivered"]
   | Error detail ->
       Log.Misc.warn "Goal effects retained for retry: %s" detail;
@@ -959,8 +945,7 @@ let proof_request_failure ~tool_name ~start_time = function
 let request_current_proof_bound ?evidence_refs ?expected_verification config ~goal_id ~actor =
   let effects (goal : Goal_store.goal) _ : Goal_store.transition_effects =
     { events = [ Goal_store.Phase,
-        `Assoc [ "phase", Goal_phase.to_yojson goal.phase; "actor", `String actor ] ]
-    ; notifications = [] }
+        `Assoc [ "phase", Goal_phase.to_yojson goal.phase; "actor", `String actor ] ] }
   in
   transact_or_refuse ~effects config ~goal_id (fun goal ->
     let open Result.Syntax in
@@ -1121,8 +1106,7 @@ let finish_goal_drop ~tool_name ~start_time (ctx : context) ~goal_id ~reason =
       { events = [ Goal_store.Phase,
           `Assoc [ "phase", `String (Goal_phase.to_string goal.phase)
                  ; "resume_phase", Goal_phase.resume_phase_to_yojson goal.phase
-                 ; "actor", `String ctx.agent_name ] ]
-      ; notifications = [] }
+                 ; "actor", `String ctx.agent_name ] ] }
   in
   match Goal_store.transact_goal ~effects ctx.config ~goal_id (fun goal ->
     match Goal_phase.decide_transition ~phase:goal.phase ~action:Goal_phase.Drop with
@@ -1167,8 +1151,7 @@ let finish_goal_reopen ~tool_name ~start_time (ctx : context) ~note goal =
   let goal_id = goal.Goal_store.id in
   let effects (reopened : Goal_store.goal) _ : Goal_store.transition_effects =
     { events = [ Goal_store.Phase,
-        `Assoc [ "phase", Goal_phase.to_yojson reopened.phase; "actor", `String ctx.agent_name ] ]
-    ; notifications = [] }
+        `Assoc [ "phase", Goal_phase.to_yojson reopened.phase; "actor", `String ctx.agent_name ] ] }
   in
   match Goal_verification.reopen_goal ~effects ctx.config ~goal_id ~actor:ctx.agent_name ~note with
   | Error msg -> error_result_typed ~tool_name ~start_time ~code:Internal_error msg
@@ -1204,8 +1187,7 @@ let finish_goal_suspension ~tool_name ~start_time (ctx : context) ~goal_id ~acti
           `Assoc [ "phase", `String (Goal_phase.to_string goal.phase)
                  ; "resume_phase", Goal_phase.resume_phase_to_yojson goal.phase
                  ; "actor", `String ctx.agent_name
-                 ; "action", `String (Goal_phase.action_to_string action) ] ];
-        notifications = [] } in
+                 ; "action", `String (Goal_phase.action_to_string action) ] ] } in
   match Goal_store.transact_goal ~effects ctx.config ~goal_id (fun goal ->
       match Goal_phase.decide_transition ~phase:goal.phase ~action with
       | Error detail -> Error detail
@@ -1415,8 +1397,7 @@ let confirm_completion ?after_confirmation config ~goal_id ~operator_id
         `Assoc ["phase", Goal_phase.to_yojson goal.phase;
           "authority_kind", `String "human_operator"; "actor", `String confirming_operator;
           "request_id", `String request_id; "verification_run_id", `String verification_run_id;
-          "criterion_revision", `String criterion_revision] ]
-    ; notifications = [] }
+          "criterion_revision", `String criterion_revision] ] }
   in
   Goal_store.transact_goal ~effects config ~goal_id (fun goal ->
     let open Result.Syntax in

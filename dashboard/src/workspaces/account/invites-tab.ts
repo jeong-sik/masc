@@ -15,6 +15,8 @@ import {
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
+import { ShortId } from '../../components/common/short-id'
+import { consumedBy, inviteRoleWords, inviteStatusWords } from './words'
 import {
   issueInvite,
   listInvites,
@@ -23,13 +25,6 @@ import {
   type InviteRole,
   type IssuedInvite,
 } from './wire'
-
-function formatInviteStatus(status: InviteRecord['status']): string {
-  switch (status.kind) {
-    case 'consumed': return `consumed (${status.joined})`
-    default: return status.kind
-  }
-}
 
 export function InvitesTab(): ReactElement {
   const epoch = sessionEpoch.value
@@ -94,7 +89,7 @@ export function InvitesTab(): ReactElement {
         return
       }
       setIssued(res.value)
-      pushShellToast(`초대 링크가 생성되었습니다 (${role}).`, 'success')
+      pushShellToast(`초대 링크를 만들었어요 (${inviteRoleWords(role)}).`, 'success')
       await reload()
     } finally {
       if (mountedRef.current) setIssuing(false)
@@ -111,7 +106,7 @@ export function InvitesTab(): ReactElement {
         setError(res.error.message)
         return
       }
-      pushShellToast(`초대 취소 완료 (${id})`, 'info')
+      pushShellToast(`초대를 해지했어요 (${id})`, 'info')
       await reload()
     } finally {
       if (mountedRef.current) setRevokingId(null)
@@ -127,35 +122,35 @@ export function InvitesTab(): ReactElement {
       <section className="ap-card">
         <header className="ap-card-head">
           <div>
-            <h2 className="ap-card-title">Create Invitation</h2>
+            <h2 className="ap-card-title">초대 만들기</h2>
             <p className="ap-card-sub">
-              One-time onboarding links for new Members or Admins. Token fragment is shown only once.
+              새 구성원이나 관리자를 위한 일회용 초대 링크예요. 토큰 조각은 한 번만 보여요.
             </p>
           </div>
         </header>
 
         <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleIssue(e) }}>
           <label className="ap-field">
-            <span>Role</span>
+            <span>역할</span>
             <select
               className="ap-input"
               value=${role}
               onChange=${(e: SyntheticEvent) => setRole((e.currentTarget as HTMLSelectElement).value as InviteRole)}
             >
-              <option value="member">Member (Worker)</option>
-              <option value="admin">Admin</option>
+              <option value="member">구성원</option>
+              <option value="admin">관리자</option>
             </select>
           </label>
           <button type="submit" className="btn-primary" disabled=${issuing}>
-            ${issuing ? 'Creating…' : 'Create Invite Link'}
+            ${issuing ? '만드는 중…' : '초대 링크 만들기'}
           </button>
         </form>
 
         ${issued && html`
           <div className="ap-secret-box" role="status" data-testid="issued-invite-link">
             <div className="ap-secret-head">
-              <strong>One-time invite link (${issued.role})</strong>
-              <button type="button" className="btn-ghost" onClick=${() => setIssued(null)}>Dismiss</button>
+              <strong>일회용 초대 링크 (${inviteRoleWords(issued.role)})</strong>
+              <button type="button" className="btn-ghost" onClick=${() => setIssued(null)}>닫기</button>
             </div>
             <div className="ap-secret-value">
               <code className="mono">${fullInviteUrl}</code>
@@ -165,14 +160,14 @@ export function InvitesTab(): ReactElement {
                 onClick=${() => {
                   void copyToClipboard(fullInviteUrl).then((copied) => {
                     if (copied) {
-                      pushShellToast('초대 링크를 복사했습니다.', 'success')
+                      pushShellToast('초대 링크를 복사했어요.', 'success')
                     } else {
-                      pushShellToast('클립보드 복사에 실패했습니다. 링크를 직접 선택해 복사하세요.', 'error')
+                      pushShellToast('클립보드 복사에 실패했어요. 링크를 직접 선택해 복사해 주세요.', 'error')
                     }
                   })
                 }}
               >
-                Copy
+                복사
               </button>
             </div>
           </div>
@@ -181,8 +176,8 @@ export function InvitesTab(): ReactElement {
 
       <section className="ap-card">
         <header className="ap-card-head">
-          <h2 className="ap-card-title">Invitations (${invites.length})</h2>
-          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>Refresh</button>
+          <h2 className="ap-card-title">초대 (${invites.length})</h2>
+          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
         </header>
 
         ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
@@ -197,21 +192,23 @@ export function InvitesTab(): ReactElement {
                       inv.status.kind === 'open'
                       || inv.status.kind === 'expired'
                       || inv.status.kind === 'revocation_pending'
+                    const joined = consumedBy(inv.status)
                     return html`
                       <li key=${inv.id} className="ap-acct-row" data-invite-id=${inv.id}>
                         <div>
                           <div className="ap-acct-row-top">
-                            <code className="mono">${inv.id}</code>
+                            <${ShortId} value=${inv.id} what="초대 ID" />
                             <span className=${`ap-badge ap-badge--${inv.role === 'admin' ? 'brass' : 'muted'}`}>
-                              ${inv.role}
+                              ${inviteRoleWords(inv.role)}
                             </span>
                             <span className=${`ap-badge ap-badge--${inv.status.kind === 'open' ? 'ok' : inv.status.kind === 'revocation_pending' ? 'warn' : 'muted'}`}>
-                              ${formatInviteStatus(inv.status)}
+                              ${inviteStatusWords(inv.status)}
                             </span>
+                            ${joined !== null && html`<${ShortId} value=${joined} what="사용한 계정 ID" />`}
                           </div>
                           <div className="ap-muted mono">
-                            issuer: ${inv.issuer.kind === 'local_operator' ? 'local_operator' : inv.issuer.userId} ·
-                            expires ${new Date(inv.expiresAtMs).toISOString().slice(0, 16).replace('T', ' ')}
+                            발급: ${inv.issuer.kind === 'local_operator' ? '로컬 오퍼레이터' : html`<${ShortId} value=${inv.issuer.userId} what="발급자 ID" />`} ·
+                            만료 ${new Date(inv.expiresAtMs).toISOString().slice(0, 16).replace('T', ' ')}
                           </div>
                         </div>
                         ${canRevoke && html`
@@ -221,7 +218,7 @@ export function InvitesTab(): ReactElement {
                             disabled=${revokingId === inv.id}
                             onClick=${() => { void handleRevoke(inv.id) }}
                           >
-                            ${revokingId === inv.id ? 'Revoking…' : 'Revoke'}
+                            ${revokingId === inv.id ? '해지하는 중…' : '해지'}
                           </button>
                         `}
                       </li>

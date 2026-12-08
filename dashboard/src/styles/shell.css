@@ -1696,6 +1696,50 @@
   gap: var(--sp-2);
 }
 
+/* An identifier that reads short, with its whole value on hover and a copy button. */
+.ap-short-id {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.ap-copy {
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--fs-10);
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.ap-copy:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.ap-copy:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.ap-advanced {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.ap-advanced summary {
+  cursor: pointer;
+  color: var(--fg-3);
+}
+
+.ap-advanced[open] summary {
+  margin-bottom: var(--sp-2);
+}
+
 .ap-acct-actions {
   display: flex;
   flex-wrap: wrap;

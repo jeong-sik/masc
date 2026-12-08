@@ -299,9 +299,9 @@ export function PermissionSetsTab(): ReactElement {
       ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
 
       <form
-        className="ap-inline-panel"
+        className="ap-inline-panel ap-inline-panel--col"
         data-testid="permission-set-form"
-        style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', marginBottom: 'var(--sp-4)' }}
+        style=${{ marginBottom: 'var(--sp-4)' }}
         onSubmit=${(e: SyntheticEvent) => { void handleSubmit(e) }}
       >
         <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
@@ -342,7 +342,7 @@ export function PermissionSetsTab(): ReactElement {
           <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>허용할 구성원 권한 (교집합)</legend>
           <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
             ${MEMBER_PERMISSION_NAMES.map((perm) => html`
-              <label key=${perm} style=${{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+              <label key=${perm} style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   data-permission=${perm}
@@ -359,7 +359,7 @@ export function PermissionSetsTab(): ReactElement {
               <span className="ap-muted">이 묶음에 남아 있는 관리자 전용 권한 (구성원에게만 교집합으로 쓰여 실제 부여되지 않음):</span>
               <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', marginTop: 'var(--sp-1)' }}>
                 ${existingAdminPerms.map((perm) => html`
-                  <label key=${perm} style=${{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                  <label key=${perm} style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', cursor: 'pointer' }}>
                     <input
                       type="checkbox"
                       data-permission=${perm}
@@ -378,7 +378,7 @@ export function PermissionSetsTab(): ReactElement {
         <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
           <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>Runtime 범위</legend>
           <div style=${{ display: 'flex', gap: 'var(--sp-3)', marginBottom: 'var(--sp-1)' }}>
-            <label style=${{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <label style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
               <input
                 type="radio"
                 name="ps-runtime-mode"
@@ -388,7 +388,7 @@ export function PermissionSetsTab(): ReactElement {
               />
               <span>모든 Runtime</span>
             </label>
-            <label style=${{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <label style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
               <input
                 type="radio"
                 name="ps-runtime-mode"
@@ -417,7 +417,7 @@ export function PermissionSetsTab(): ReactElement {
         <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
           <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>허용 Effect 범위</legend>
           <div style=${{ display: 'flex', gap: 'var(--sp-3)', marginBottom: 'var(--sp-1)' }}>
-            <label style=${{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <label style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
               <input
                 type="radio"
                 name="ps-effect-mode"
@@ -427,7 +427,7 @@ export function PermissionSetsTab(): ReactElement {
               />
               <span>모든 Effect</span>
             </label>
-            <label style=${{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <label style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
               <input
                 type="radio"
                 name="ps-effect-mode"
@@ -441,7 +441,7 @@ export function PermissionSetsTab(): ReactElement {
           ${editor.effectMode === 'only' && html`
             <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
               ${ALL_EFFECT_NAMES.map((effect) => html`
-                <label key=${effect} style=${{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                <label key=${effect} style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     data-effect=${effect}

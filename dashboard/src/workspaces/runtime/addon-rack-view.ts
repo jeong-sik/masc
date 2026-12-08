@@ -4,6 +4,7 @@
  */
 
 import { html } from '../../lib/html'
+import { shortIdentifier } from '../../lib/short-id'
 import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { formatTimeHms } from '../../lib/format-time'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
@@ -189,11 +190,7 @@ function readingText(patch: SubscriptionPatch): string {
   return `${reading.newObservations ? '안 읽은 관측 있음' : '다 읽음'} ${reading.afterSequence}/${reading.latestSequence}${reading.replaced ? ' · worker 가 바뀜' : ''}`
 }
 
-const OPAQUE_ID_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,64})$/i
-
-export function shortIdentifier(value: string): string {
-  return OPAQUE_ID_RE.test(value) ? `${value.slice(0, 8)}…` : value
-}
+export { shortIdentifier }
 
 function shortDirectoryTail(path: string): string {
   const parts = path.split('/').filter(Boolean)

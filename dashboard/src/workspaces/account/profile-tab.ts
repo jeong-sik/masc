@@ -21,6 +21,8 @@ import {
 } from '../../core/auth'
 import { startObserverStream } from '../../core/observer'
 import { pushShellToast } from '../../shell/shell-state'
+import { ShortId } from '../../components/common/short-id'
+import { ROLE_WORDS } from './words'
 import { AppearancePanel } from '../settings/appearance-panel'
 import { MicrophonePrefsPanel } from '../settings/microphone-prefs-panel'
 import { fetchWhoami, formatIdentityProviderName, postLogout, type WhoamiInfo } from './wire'
@@ -70,6 +72,7 @@ export function ProfileSessionsTab({
   }, [session.accountId, epoch])
 
   const verifiedWhoami = whoami !== null && whoami.id === session.accountId ? whoami : null
+  const accountId = verifiedWhoami?.id ?? session.accountId
 
   const handleSignOut = async () => {
     if (signingOut) return
@@ -149,9 +152,9 @@ export function ProfileSessionsTab({
       <section className="ap-card">
         <header className="ap-card-head">
           <div>
-            <h2 className="ap-card-title">Profile & Active Browser Session</h2>
+            <h2 className="ap-card-title">프로필과 현재 브라우저 세션</h2>
             <p className="ap-card-sub">
-              Cookie-authenticated same-origin session with CSRF header protection (zero tokens stored in Web Storage).
+              쿠키로 인증하는 같은 출처 세션이에요. CSRF 헤더로 보호하고, 토큰은 Web Storage 에 두지 않아요.
             </p>
           </div>
           <button
@@ -160,19 +163,25 @@ export function ProfileSessionsTab({
             disabled=${signingOut}
             onClick=${() => { void handleSignOut() }}
           >
-            ${signingOut ? 'Signing out…' : 'Sign out'}
+            ${signingOut ? '로그아웃하는 중…' : '로그아웃'}
           </button>
         </header>
 
         <dl className="ap-kv-grid mono">
-          <div><dt>Principal</dt><dd>${session.displayName}</dd></div>
-          <div><dt>Account ID</dt><dd>${verifiedWhoami?.id ?? session.accountId}</dd></div>
-          <div><dt>Role</dt><dd>${session.role === 'admin' ? 'Admin' : session.role === 'worker' ? 'Worker (Member)' : 'Player'}</dd></div>
-          <div><dt>Email</dt><dd>${session.email ?? '없음'}</dd></div>
-          <div><dt>Sign-in</dt><dd data-testid="profile-sign-in">${formatIdentityProviderName(verifiedWhoami?.identityProvider ?? null)}</dd></div>
-          <div><dt>Session Epoch</dt><dd className="tnum">${String(epoch)}</dd></div>
-          <div><dt>CSRF Guard</dt><dd>${session.csrfToken ? 'Active' : 'Missing'}</dd></div>
+          ${session.displayName !== accountId && html`<div><dt>이름</dt><dd>${session.displayName}</dd></div>`}
+          <div><dt>계정 ID</dt><dd><${ShortId} value=${accountId} what="계정 ID" /></dd></div>
+          <div><dt>역할</dt><dd>${session.role === 'admin' ? ROLE_WORDS.admin : session.role === 'worker' ? ROLE_WORDS.member : ROLE_WORDS.player}</dd></div>
+          <div><dt>이메일</dt><dd>${session.email ?? '없음'}</dd></div>
+          <div><dt>로그인 방식</dt><dd data-testid="profile-sign-in">${formatIdentityProviderName(verifiedWhoami?.identityProvider ?? null)}</dd></div>
         </dl>
+
+        <details className="ap-advanced">
+          <summary>세션 기술 정보</summary>
+          <dl className="ap-kv-grid mono">
+            <div><dt>세션 epoch</dt><dd className="tnum">${String(epoch)}</dd></div>
+            <div><dt>CSRF 보호</dt><dd>${session.csrfToken ? '켜짐' : '없음'}</dd></div>
+          </dl>
+        </details>
 
         ${whoamiError && html`
           <div className="ap-inline-alert ap-inline-alert--warn" role="alert">
@@ -184,9 +193,9 @@ export function ProfileSessionsTab({
       <section className="ap-card">
         <header className="ap-card-head">
           <div>
-            <h2 className="ap-card-title">Connected Workspace Targets (${targets.length})</h2>
+            <h2 className="ap-card-title">연결된 워크스페이스 (${targets.length})</h2>
             <p className="ap-card-sub">
-              Switching workspace increments the monotonic session epoch and drops stale in-flight fetches.
+              워크스페이스를 바꾸면 세션 epoch 가 올라가고, 아직 오는 중인 옛 요청은 버려요.
             </p>
           </div>
         </header>
@@ -212,7 +221,7 @@ export function ProfileSessionsTab({
                       }
                     }}
                   >
-                    ${active ? 'Active' : 'Switch'}
+                    ${active ? '사용 중' : '전환'}
                   </button>
                   ${targets.length > 1 && target.id !== 'default' && html`
                     <button
@@ -220,7 +229,7 @@ export function ProfileSessionsTab({
                       className="btn-ghost"
                       onClick=${() => handleRemoveWorkspace(target.id)}
                     >
-                      Remove
+                      제거
                     </button>
                   `}
                 </div>
@@ -231,17 +240,17 @@ export function ProfileSessionsTab({
 
         <form className="ap-form-row" onSubmit=${handleAddWorkspace}>
           <label className="ap-field">
-            <span>Workspace Label</span>
+            <span>워크스페이스 이름</span>
             <input
               type="text"
               className="ap-input"
-              placeholder="e.g. Staging MASC"
+              placeholder="예: 스테이징 MASC"
               value=${wsLabel}
               onInput=${(e: SyntheticEvent) => setWsLabel((e.currentTarget as HTMLInputElement).value)}
             />
           </label>
           <label className="ap-field ap-field--grow">
-            <span>Same-Origin Path Prefix or URL (optional)</span>
+            <span>같은 출처의 경로 접두사 또는 URL (선택)</span>
             <input
               type="text"
               className="ap-input mono"
@@ -250,7 +259,7 @@ export function ProfileSessionsTab({
               onInput=${(e: SyntheticEvent) => setWsBaseUrl((e.currentTarget as HTMLInputElement).value)}
             />
           </label>
-          <button type="submit" className="btn-ghost">Add Workspace</button>
+          <button type="submit" className="btn-ghost">워크스페이스 추가</button>
         </form>
         ${wsError && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${wsError}</div>`}
       </section>
@@ -258,9 +267,9 @@ export function ProfileSessionsTab({
       <section className="ap-card" data-testid="account-user-prefs">
         <header className="ap-card-head">
           <div>
-            <h2 className="ap-card-title">Appearance & Microphone</h2>
+            <h2 className="ap-card-title">화면과 마이크</h2>
             <p className="ap-card-sub">
-              Theme, font size, layout density, and microphone settings for this browser.
+              이 브라우저의 테마, 글꼴 크기, 레이아웃 밀도, 마이크 설정이에요.
             </p>
           </div>
           <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>

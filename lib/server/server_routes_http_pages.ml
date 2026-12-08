@@ -208,10 +208,30 @@ let graphql_playground_html ~nonce =
           return;
         }
         root.classList.add("playgroundIn");
-        GraphQLPlayground.init(root, {
-          endpoint: "/graphql",
-          settings: { "request.credentials": "same-origin" }
-        });
+        // The session cookie is HttpOnly, and the server refuses a POST that
+        // carries it without the CSRF token of that session. The session route
+        // gives the page that token, as it gives it to the dashboard, and the
+        // first tab sends it with every request.
+        fetch("/auth/session", { credentials: "same-origin", headers: { accept: "application/json" } })
+          .then(function (answer) { return answer.ok ? answer.json() : null; })
+          .then(
+            function (session) {
+              return session && typeof session.csrf_token === "string" ? session.csrf_token : "";
+            },
+            function () { return ""; }
+          )
+          .then(function (token) {
+            var options = {
+              endpoint: "/graphql",
+              settings: { "request.credentials": "same-origin" }
+            };
+            if (token !== "") {
+              options.tabs = [{ endpoint: "/graphql", query: "", headers: { "|};
+    Authz_browser_request.csrf_header;
+    {|": token } }];
+            }
+            GraphQLPlayground.init(root, options);
+          });
       });
     </script>
     <script src="/static/js/middleware.js"></script>

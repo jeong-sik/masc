@@ -523,7 +523,8 @@ let category_of_registry_category : Registry.category -> config_category = funct
     Cat_sandbox_infra
   | Registry.Memory | Registry.Web_search | Registry.Board -> Cat_memory_knowledge
   | Registry.Media | Registry.Voice -> Cat_economy_connectors
-  | Registry.Diagnostics | Registry.Supervisor | Registry.Metrics | Registry.Otel ->
+  | Registry.Diagnostics | Registry.Supervisor | Registry.Metrics | Registry.Otel
+  | Registry.Dashboard ->
     Cat_observability_ops
 ;;
 

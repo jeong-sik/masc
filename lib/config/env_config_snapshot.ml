@@ -16,6 +16,7 @@ type registry_section =
   | Web_search_section
   | Session_section
   | Storage_section
+  | Dashboard_section
   | Runtime_section
 
 let registry_section : Keeper_runtime_setting_registry.category -> registry_section =
@@ -27,6 +28,7 @@ let registry_section : Keeper_runtime_setting_registry.category -> registry_sect
   | Web_search -> Web_search_section
   | Session -> Session_section
   | Board -> Storage_section
+  | Dashboard -> Dashboard_section
   | Otel | Lane_addons | Voice -> Runtime_section
 ;;
 
@@ -129,12 +131,6 @@ let dashboard_entries =
       "Dashboard cache max entries (clamped 16-512)";
     entry ~default:"48" "MASC_DASHBOARD_EXECUTION_REFRESH_TIMEOUT_S"
       "Execution refresh timeout (floor 30, ceiling 300)";
-    entry ~default:"120" "MASC_DASHBOARD_EXECUTION_TIMEOUT_SEC"
-      "Execution surface compute timeout (floor 5)";
-    entry ~default:"30" "MASC_DASHBOARD_EXECUTION_TRUST_TIMEOUT_SEC"
-      "Execution-trust surface compute timeout (floor 1)";
-    entry ~default:"3600.0" "MASC_DASHBOARD_KEEPER_ACTION_STALE_SEC"
-      "Keeper action-age threshold (seconds, 1 hour)";
     entry ~default:"8" "MASC_DASHBOARD_SHELL_LIGHT_TIMEOUT_SEC"
       "Shell render timeout — light path (floor 0.5)";
     entry ~default:"30" "MASC_DASHBOARD_SHELL_PREWARM_TIMEOUT_SEC"
@@ -239,7 +235,7 @@ let category_specs () =
     ( "keeper"
     , registry_entries Keeper_section @ keeper_sandbox_entries );
     "keeper_execution", decision_entries;
-    "dashboard", dashboard_entries;
+    "dashboard", dashboard_entries @ registry_entries Dashboard_section;
     "operations", operator_entries;
     "channel", channel_gate_entries;
     "process", shutdown_entries;

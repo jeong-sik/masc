@@ -60,6 +60,7 @@ type category =
   | Lane_addons
   | Session
   | Voice
+  | Dashboard
 
 (** Where the operator surface reads a row's default from. [Shown] restates it
     here: a value, or a phrase such as ["(none)"]. [Shipped key] is the value

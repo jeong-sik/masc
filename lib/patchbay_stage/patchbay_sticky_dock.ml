@@ -140,6 +140,7 @@ let equal_snap_target a b =
 type refusal_reason =
   | Refuse_output_only_target of string
   | Refuse_no_compatible_ports of string
+  | Refuse_incompatible_payload_refs of string
   | Refuse_operator_authority_required of string
   | Refuse_turnless_cycle of FC.cycle_error list
   | Refuse_out_of_bounds_dock of string
@@ -150,6 +151,8 @@ type refusal_reason =
 let refusal_reason_to_string = function
   | Refuse_output_only_target detail -> "output-only target: " ^ detail
   | Refuse_no_compatible_ports detail -> "no compatible ports: " ^ detail
+  | Refuse_incompatible_payload_refs detail ->
+      "incompatible payload refs: " ^ detail
   | Refuse_operator_authority_required detail ->
       "operator authority required: " ^ detail
   | Refuse_turnless_cycle errs ->
@@ -303,6 +306,26 @@ let check_cycles_with_edges (ctx : patch_context) candidate_edges =
   match FC.validate_turnless_cycles (current_entry :: peers) with
   | Ok () -> Ok ()
   | Error errs -> Error (Refuse_turnless_cycle errs)
+
+let check_payload_refs (from_j : FC.out_jack) (to_j : FC.in_jack) =
+  match FC.validate_cable_payload_refs from_j to_j with
+  | Ok () -> Ok ()
+  | Error err ->
+      Error (Refuse_incompatible_payload_refs (FC.jack_error_to_string err))
+
+let validate_cable_jacks ~utilities (from_j : FC.out_jack) (to_j : FC.in_jack) =
+  match FC.validate_out_jack ~utilities from_j with
+  | Error errs ->
+      Error
+        (Refuse_no_compatible_ports
+           (String.concat "; " (List.map FC.jack_error_to_string errs)))
+  | Ok () -> (
+      match FC.validate_in_jack ~utilities to_j with
+      | Error errs ->
+          Error
+            (Refuse_no_compatible_ports
+               (String.concat "; " (List.map FC.jack_error_to_string errs)))
+      | Ok () -> check_payload_refs from_j to_j)
 
 let module_edges_of_cables (cables : BL.cable_edge list) =
   List.map
@@ -768,11 +791,14 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                               (FC.out_jack_to_string out_j)
                               (FC.in_jack_to_string in_j)))
                     else
-                      let edges =
-                        (out_j.FC.owner, in_j.FC.target)
-                        :: module_edges_of_cables ctx.cables
-                      in
-                      check_cycles_with_edges ctx edges)
+                      match check_payload_refs out_j in_j with
+                      | Error reason -> Error reason
+                      | Ok () ->
+                          let edges =
+                            (out_j.FC.owner, in_j.FC.target)
+                            :: module_edges_of_cables ctx.cables
+                          in
+                          check_cycles_with_edges ctx edges)
           | Snap_in_card dst_addr -> (
               match candidate_in_options ctx dst_addr with
               | In_output_only ->
@@ -787,12 +813,35 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                   Error
                     (Refuse_no_compatible_ports
                        (FC.module_addr_to_string dst_addr))
-              | In_available _ ->
-                  let edges =
-                    (out_j.FC.owner, dst_addr)
-                    :: module_edges_of_cables ctx.cables
+              | In_available _ -> (
+                  let card_ref_check =
+                    match dst_addr with
+                    | FC.Mod_fusion _ ->
+                        check_payload_refs out_j
+                          { FC.target = dst_addr; FC.port = FC.In_fusion_deliberate }
+                    | FC.Mod_keeper _
+                    | FC.Mod_group _
+                    | FC.Mod_goal _
+                    | FC.Mod_tasks
+                    | FC.Mod_verifier
+                    | FC.Mod_board _
+                    | FC.Mod_schedule _
+                    | FC.Mod_connector _
+                    | FC.Mod_addon _
+                    | FC.Mod_tool _
+                    | FC.Mod_artifacts
+                    | FC.Mod_candle
+                    | FC.Mod_utility _ ->
+                        Ok ()
                   in
-                  check_cycles_with_edges ctx edges)
+                  match card_ref_check with
+                  | Error reason -> Error reason
+                  | Ok () ->
+                      let edges =
+                        (out_j.FC.owner, dst_addr)
+                        :: module_edges_of_cables ctx.cables
+                      in
+                      check_cycles_with_edges ctx edges))
           | Snap_bay_gap _ | Snap_bay_slot _ | Snap_cable_splice _ ->
               Error
                 (Refuse_invalid_subject_target_pair
@@ -2303,16 +2352,10 @@ let commit_drop ~(ctx : patch_context) ~(subject : drag_subject)
                   else
                     let util_pairs = utility_pairs_of ctx.utilities in
                     match
-                      ( FC.validate_out_jack ~utilities:util_pairs from_j,
-                        FC.validate_in_jack ~utilities:util_pairs to_j )
+                      validate_cable_jacks ~utilities:util_pairs from_j to_j
                     with
-                    | Error errs, _ | _, Error errs ->
-                        Error
-                          (Commit_refused
-                             (Refuse_no_compatible_ports
-                                (String.concat "; "
-                                   (List.map FC.jack_error_to_string errs))))
-                    | Ok (), Ok () ->
+                    | Error reason -> Error (Commit_refused reason)
+                    | Ok () ->
                         Result.bind
                           (check_operator_promotion ~ctx ~in_j:to_j ~answers)
                           (fun next_auth ->
@@ -2496,16 +2539,10 @@ let commit_drop ~(ctx : patch_context) ~(subject : drag_subject)
                   else
                     let util_pairs = utility_pairs_of ctx.utilities in
                     match
-                      ( FC.validate_out_jack ~utilities:util_pairs from_j,
-                        FC.validate_in_jack ~utilities:util_pairs to_j )
+                      validate_cable_jacks ~utilities:util_pairs from_j to_j
                     with
-                    | Error errs, _ | _, Error errs ->
-                        Error
-                          (Commit_refused
-                             (Refuse_no_compatible_ports
-                                (String.concat "; "
-                                   (List.map FC.jack_error_to_string errs))))
-                    | Ok (), Ok () ->
+                    | Error reason -> Error (Commit_refused reason)
+                    | Ok () ->
                         Result.bind
                           (check_operator_promotion ~ctx ~in_j:to_j ~answers)
                           (fun next_auth ->

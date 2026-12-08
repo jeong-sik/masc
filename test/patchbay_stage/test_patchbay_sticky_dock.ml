@@ -165,7 +165,45 @@ let test_hysteresis_and_refusals () =
    with
   | SD.Snap_near_refused { reason = SD.Refuse_turnless_cycle _; _ } -> ()
   | SD.Snap_free | SD.Snap_latched _ | SD.Snap_near_refused _ ->
-      Alcotest.fail "expected Refuse_turnless_cycle on addon:r/b -> addon:r/a")
+      Alcotest.fail "expected Refuse_turnless_cycle on addon:r/b -> addon:r/a");
+  (* Incompatible payload refs refused at snap & compatibility time *)
+  (match
+     SD.evaluate_target_compatibility ~ctx
+       ~subject:(SD.Drag_cable_from_jack (out_exn "group:builders.out.all_idle"))
+       (SD.Snap_in_jack (in_exn "fusion:joj.in.deliberate"))
+   with
+  | Error (SD.Refuse_incompatible_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "all_idle -> fusion.in.deliberate must be refused"
+  | Error r ->
+      Alcotest.failf "expected Refuse_incompatible_payload_refs, got %s"
+        (SD.refusal_reason_to_string r));
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds
+       ~subject:(SD.Drag_cable_from_jack (out_exn "group:builders.out.all_idle"))
+       ~current_latch:None ~pointer:{ x = 0.0; y = 0.0 }
+       ~candidates:
+         [
+           {
+             SD.target = SD.Snap_in_card (FC.Mod_fusion (slug_exn "joj"));
+             anchor = { x = 0.0; y = 0.0 };
+           };
+         ]
+   with
+  | SD.Snap_near_refused { reason = SD.Refuse_incompatible_payload_refs _; _ } ->
+      ()
+  | SD.Snap_free | SD.Snap_latched _ | SD.Snap_near_refused _ ->
+      Alcotest.fail
+        "expected Refuse_incompatible_payload_refs on all_idle -> fusion card");
+  (match
+     SD.evaluate_target_compatibility ~ctx
+       ~subject:(SD.Drag_cable_from_jack (out_exn "keeper:a.out.turn_closed"))
+       (SD.Snap_in_jack (in_exn "group:builders.in.route_owner"))
+   with
+  | Error (SD.Refuse_incompatible_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "turn_closed -> group.in.route_owner must be refused"
+  | Error r ->
+      Alcotest.failf "expected Refuse_incompatible_payload_refs, got %s"
+        (SD.refusal_reason_to_string r))
 
 (* ------------------------------------------------------------------------- *)
 (* 2. 0-Question fast-path module drag (serial gap & vertical parallel slot) *)
@@ -347,7 +385,8 @@ let test_template_sticky_intake_and_preservation () =
         (match SD.cancel_session preserved with
         | SD.Session_idle -> true
         | SD.Session_dragging _ | SD.Session_awaiting_intake _ -> false)
-  | Ok _ | Error (_, err) ->
+  | Ok _ -> Alcotest.fail "expected Session_idle commit after fixing slots"
+  | Error (_, err) ->
       Alcotest.failf "expected commit after fixing slots, got %s"
         (SD.intake_error_to_string err)
 
@@ -408,7 +447,8 @@ let test_multi_port_card_drop () =
       Alcotest.(check string)
         "committed quorum:3 jack" "group:reviewers.in.quorum:3"
         (FC.in_jack_to_string added.cable.BL.to_jack)
-  | Ok _ | Error (_, err) ->
+  | Ok _ -> Alcotest.fail "expected Session_idle after group quorum commit"
+  | Error (_, err) ->
       Alcotest.failf "group quorum commit failed: %s"
         (SD.intake_error_to_string err));
   (* Drop cable onto Join card where slot:a is occupied -> default_key is slot:b *)
@@ -632,7 +672,8 @@ let test_feedback_prompt_and_inline_splice () =
             "downstream wired from branch:fix"
             "utility:verdict-sw.out.branch:fix"
             (FC.out_jack_to_string c_out.cable.BL.from_jack)
-      | Ok _ | Error (_, err) ->
+      | Ok _ -> Alcotest.fail "expected Session_idle after switch splice commit"
+      | Error (_, err) ->
           Alcotest.failf "switch splice commit failed: %s"
             (SD.intake_error_to_string err))
   | Ok _ | Error _ -> Alcotest.fail "expected branch selection on Util_switch splice"

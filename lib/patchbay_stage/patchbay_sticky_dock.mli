@@ -91,6 +91,7 @@ val equal_snap_target : snap_target -> snap_target -> bool
 type refusal_reason =
   | Refuse_output_only_target of string
   | Refuse_no_compatible_ports of string
+  | Refuse_incompatible_payload_refs of string
   | Refuse_operator_authority_required of string
   | Refuse_turnless_cycle of Patchbay_first_class.cycle_error list
   | Refuse_out_of_bounds_dock of string

@@ -1,9 +1,14 @@
 import { html } from '../../lib/html'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
-import { RelayTransportError, resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import {
+  getRelayEnvironment,
+  RelayTransportError,
+  resetRelayEnvironmentForTest,
+} from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import type { ObserverFrame } from '../../core/observer'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
@@ -14,7 +19,11 @@ import {
   updateHostDiskObservation,
 } from '../../shell/shell-state'
 import { TopBar } from '../../shell/top-bar'
-import { HostStorageCard, mapRelayRuntimeObservablesStores } from './host-storage-card'
+import {
+  HostStorageCard,
+  mapRelayRuntimeObservablesStores,
+  preloadHostStorageObservables,
+} from './host-storage-card'
 
 const GIB = 1024 * 1024 * 1024
 
@@ -595,5 +604,249 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expectDecodeError(() => mapRelayRuntimeObservablesStores([
       { store: 'logs', observedAt: 1, read: { __typename: '%other' } },
     ]))
+  })
+
+  it('preloadHostStorageObservables fires GET /graphql before mount and HostStorageCard consumes it with 1 total fetch', async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json(makeObservablesPayload(2)))
+    vi.stubGlobal('fetch', fetcher)
+
+    preloadHostStorageObservables()
+
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    const firstUrl = String(fetcher.mock.calls[0]?.[0] ?? '')
+    expect(firstUrl).toContain('/graphql?query=')
+
+    const view = render(html`<${HostStorageCard} hostStorage=${null} />`)
+    await waitFor(() => {
+      expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-2')
+    })
+    expect(view.container.querySelectorAll('.hst-store-table tbody tr')).toHaveLength(2)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('updates rendered rows live when commitLocalUpdate mutates runtimeObservables.stores with 0 network requests', async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json(makeObservablesPayload(2)))
+    vi.stubGlobal('fetch', fetcher)
+
+    const view = render(html`<${HostStorageCard} hostStorage=${null} />`)
+    await waitFor(() => {
+      expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-2')
+    })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      commitLocalUpdate(getRelayEnvironment(), (store) => {
+        const observables = store.getRoot().getLinkedRecord('runtimeObservables')
+        const stores = observables?.getLinkedRecords('stores')
+        const firstStore = stores?.[0]
+        const read = firstStore?.getLinkedRecord('read')
+        firstStore?.setValue('store-mutated-live', 'store')
+        read?.setValue(String(500 * 1024 * 1024), 'bytes')
+        read?.setValue(77, 'files')
+      })
+    })
+
+    await waitFor(() => {
+      expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-mutated-live')
+    })
+    const rows = Array.from(view.container.querySelectorAll('.hst-store-table tbody tr'))
+    expect(rows[0]!.textContent).toContain('store-mutated-live')
+    expect(rows[0]!.textContent).toContain('500.0 MiB')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps existing rows mounted during in-flight refresh without Suspense unmount and updates on resolve', async () => {
+    let resolveSecond!: (response: Response) => void
+    const secondPayload = {
+      data: {
+        runtimeObservables: {
+          stores: [
+            {
+              store: 'store-refreshed',
+              observedAt: 1_700_000_999,
+              read: { __typename: 'RuntimeStoreComplete', bytes: String(42 * 1024 * 1024), files: 9 },
+            },
+          ],
+        },
+      },
+    }
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(makeObservablesPayload(2)))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSecond = resolve }))
+    vi.stubGlobal('fetch', fetcher)
+
+    const view = render(html`<${HostStorageCard} hostStorage=${null} />`)
+    await waitFor(() => {
+      expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-2')
+    })
+    const tableBeforeRefresh = view.container.querySelector('.hst-store-table')
+    expect(tableBeforeRefresh).not.toBeNull()
+
+    const refreshBtn = view.getByRole('button', { name: '저장소 새로고침' })
+    fireEvent.click(refreshBtn)
+
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    // Existing table and rows stay mounted in-place while refresh is in-flight.
+    expect(view.container.querySelector('.hst-store-table')).toBe(tableBeforeRefresh)
+    expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-2')
+    expect(view.container.textContent).not.toContain('런타임 스토어 통계 수집 중…')
+    expect((refreshBtn as HTMLButtonElement).disabled).toBe(true)
+
+    resolveSecond(Response.json(secondPayload))
+
+    await waitFor(() => {
+      expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-refreshed')
+    })
+    expect(view.getByTestId('host-storage-stores-body').textContent).toContain('42.0 MiB')
+    expect((refreshBtn as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('recovers StoresErrorBoundary and resets mid-refresh state when sessionEpoch advances', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const epoch2Payload = {
+      data: {
+        runtimeObservables: {
+          stores: [
+            {
+              store: 'store-epoch-2',
+              observedAt: 1_700_001_000,
+              read: { __typename: 'RuntimeStoreComplete', bytes: String(12 * 1024 * 1024), files: 4 },
+            },
+          ],
+        },
+      },
+    }
+    const epoch3Payload = {
+      data: {
+        runtimeObservables: {
+          stores: [
+            {
+              store: 'store-epoch-3',
+              observedAt: 1_700_002_000,
+              read: { __typename: 'RuntimeStoreComplete', bytes: String(24 * 1024 * 1024), files: 8 },
+            },
+          ],
+        },
+      },
+    }
+    const fetcher = vi.fn<typeof fetch>()
+      // Epoch 1: initial GraphQL failure caught by StoresErrorBoundary
+      .mockResolvedValueOnce(Response.json({ errors: [{ message: 'epoch-1 store error' }] }))
+      // Epoch 2: succeeds cleanly after sessionEpoch bump
+      .mockResolvedValueOnce(Response.json(epoch2Payload))
+      // Epoch 2 mid-refresh: hangs until aborted by epoch 3 transition
+      .mockImplementationOnce(() => new Promise<Response>(() => {}))
+      // Epoch 3: loads fresh data and button stays enabled
+      .mockResolvedValueOnce(Response.json(epoch3Payload))
+    vi.stubGlobal('fetch', fetcher)
+
+    try {
+      const view = render(html`<${HostStorageCard} hostStorage=${null} />`)
+      await waitFor(() => {
+        expect(view.getByTestId('host-storage-stores-toggle').textContent).toContain('epoch-1 store error')
+      })
+
+      // Advancing sessionEpoch remounts StoresErrorBoundary and loads epoch 2 cleanly.
+      act(() => {
+        bumpSessionEpoch()
+      })
+      await waitFor(() => {
+        expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-epoch-2')
+      })
+
+      // Start an in-flight refresh in epoch 2, then switch epoch mid-refresh.
+      const refreshBtn = view.getByRole('button', { name: '저장소 새로고침' }) as HTMLButtonElement
+      fireEvent.click(refreshBtn)
+      await waitFor(() => expect(refreshBtn.disabled).toBe(true))
+
+      act(() => {
+        bumpSessionEpoch()
+      })
+      await waitFor(() => {
+        expect(view.getByTestId('host-storage-stores-body').textContent).toContain('store-epoch-3')
+      })
+      expect(refreshBtn.disabled).toBe(false)
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('disposes preloaded query on unmount and refetches fresh store sizes on tab re-entry remount', async () => {
+    const secondPayload = {
+      data: {
+        runtimeObservables: {
+          stores: [
+            {
+              store: 'store-reentered',
+              observedAt: 1_700_003_000,
+              read: { __typename: 'RuntimeStoreComplete', bytes: String(88 * 1024 * 1024), files: 15 },
+            },
+          ],
+        },
+      },
+    }
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(makeObservablesPayload(2)))
+      .mockResolvedValueOnce(Response.json(secondPayload))
+    vi.stubGlobal('fetch', fetcher)
+
+    const firstMount = render(html`<${HostStorageCard} hostStorage=${null} />`)
+    await waitFor(() => {
+      expect(firstMount.getByTestId('host-storage-stores-body').textContent).toContain('store-2')
+    })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    firstMount.unmount()
+
+    // Re-entering Infra Sandboxes triggers preload before remount; must fire a fresh GET /graphql.
+    preloadHostStorageObservables()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+
+    const secondMount = render(html`<${HostStorageCard} hostStorage=${null} />`)
+    await waitFor(() => {
+      expect(secondMount.getByTestId('host-storage-stores-body').textContent).toContain('store-reentered')
+    })
+    expect(secondMount.getByTestId('host-storage-stores-body').textContent).toContain('88.0 MiB')
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('recovers automatically on unmount and remount after an initial GET /graphql failure without manual refresh', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const recoveredPayload = {
+      data: {
+        runtimeObservables: {
+          stores: [
+            {
+              store: 'store-recovered',
+              observedAt: 1_700_004_000,
+              read: { __typename: 'RuntimeStoreComplete', bytes: String(64 * 1024 * 1024), files: 12 },
+            },
+          ],
+        },
+      },
+    }
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ errors: [{ message: 'initial transient failure' }] }))
+      .mockResolvedValueOnce(Response.json(recoveredPayload))
+    vi.stubGlobal('fetch', fetcher)
+
+    try {
+      const failedMount = render(html`<${HostStorageCard} hostStorage=${null} />`)
+      await waitFor(() => {
+        expect(failedMount.getByTestId('host-storage-stores-toggle').textContent).toContain('initial transient failure')
+      })
+      expect(fetcher).toHaveBeenCalledTimes(1)
+
+      failedMount.unmount()
+
+      const recoveredMount = render(html`<${HostStorageCard} hostStorage=${null} />`)
+      await waitFor(() => {
+        expect(recoveredMount.getByTestId('host-storage-stores-body').textContent).toContain('store-recovered')
+      })
+      expect(recoveredMount.getByTestId('host-storage-stores-body').textContent).toContain('64.0 MiB')
+      expect(fetcher).toHaveBeenCalledTimes(2)
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
   })
 })

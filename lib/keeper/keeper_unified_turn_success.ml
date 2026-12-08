@@ -36,13 +36,26 @@ type terminal_outcome =
 type handle_result =
   | Completed of Keeper_meta_contract.keeper_meta
 
+(* An autonomous turn moves the message lane's cursor past the rows it was
+   shown. A turn that rolled over leaves the cursor where it was: the turn
+   that takes the work up is shown the same rows, and the mention text lives
+   only in those rows (RFC turn-rolls-over-when-one-turn-overflows-the-window,
+   R6). That turn moves the cursor when it ends. *)
 let acknowledge_pending_messages
+      ~(stop_reason : Runtime_agent.stop_reason)
       (meta : Keeper_meta_contract.keeper_meta)
-      (observation : Keeper_world_observation.world_observation)
+      (pending_messages : Keeper_world_observation_message_scope.pending_message list)
   =
-  match List.rev observation.pending_messages with
-  | [] -> meta
-  | latest :: _ ->
+  match stop_reason, List.rev pending_messages with
+  | Runtime_agent.Rolled_over _, ([] | _ :: _)
+  | ( ( Runtime_agent.Completed _
+      | Runtime_agent.Yielded_to_durable_stimulus _
+      | Runtime_agent.InputRequired _ )
+    , [] ) -> meta
+  | ( ( Runtime_agent.Completed _
+      | Runtime_agent.Yielded_to_durable_stimulus _
+      | Runtime_agent.InputRequired _ )
+    , latest :: (_ : Keeper_world_observation_message_scope.pending_message list) ) ->
     { meta with
       runtime =
         { meta.runtime with message_scope_ack_id = Some latest.message_id }
@@ -483,6 +496,7 @@ let reset_turn_failures_for_stop_reason ~config ~updated_meta result =
 ;;
 
 module For_testing = struct
+  let acknowledge_pending_messages = acknowledge_pending_messages
   let persist_terminal_turn_meta = persist_terminal_turn_meta
   let reset_turn_failures_for_stop_reason = reset_turn_failures_for_stop_reason
 end
@@ -617,7 +631,9 @@ let handle
   in
   let updated_meta =
     if Keeper_execution_outcome.is_autonomous execution_outcome
-    then acknowledge_pending_messages updated_meta observation
+    then
+      acknowledge_pending_messages ~stop_reason:result.Keeper_agent_run.stop_reason updated_meta
+        observation.pending_messages
     else updated_meta
   in
   (* The no-progress loop detector is retired, so the

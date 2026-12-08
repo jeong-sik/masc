@@ -577,6 +577,49 @@ let test_ack_clears_only_injected_prefix () =
     (List.map (fun (message : MS.pending_message) -> message.content) pending)
 ;;
 
+(* RFC turn-rolls-over-when-one-turn-overflows-the-window, R6. A turn that
+   rolled over leaves the lane's cursor where it was, so the next observation
+   shows the same rows to the turn that takes the work up: a broadcast
+   mention's text lives only in its row. A turn that completed moves the
+   cursor past the last row it was shown. *)
+let test_a_rolled_over_turn_leaves_its_rows_pending () =
+  let lane =
+    [ msg ~id:"m1" ~role:Store.Role.User "@alice take this"
+    ; msg ~id:"m2" ~role:Store.Role.User "@alice and this"
+    ]
+  in
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alice" ]) with
+    | Ok meta -> meta
+    | Error detail -> failf "keeper meta fixture failed: %s" detail
+  in
+  let shown = MS.pending_messages_of_messages ~targets lane in
+  let ids (pending : MS.pending_message list) =
+    List.map (fun (message : MS.pending_message) -> message.message_id) pending
+  in
+  check (list string) "the turn is shown both rows" [ "m1"; "m2" ] (ids shown);
+  let after stop_reason =
+    Masc.Keeper_unified_turn_success.For_testing.acknowledge_pending_messages ~stop_reason meta
+      shown
+  in
+  let rolled =
+    after
+      (Runtime_agent.Rolled_over
+         { turns_used = 3; provider_turn_ordinal = 2; peak_tokens = 401_000; input_limit = 400_000 })
+  in
+  check (option string) "a rolled-over turn leaves the cursor"
+    meta.runtime.message_scope_ack_id rolled.runtime.message_scope_ack_id;
+  check (list string) "the next observation shows the same rows" [ "m1"; "m2" ]
+    (ids (MS.pending_messages_of_messages ?ack_id:rolled.runtime.message_scope_ack_id ~targets lane));
+  let completed = after (Runtime_agent.Completed { provider_turn_ordinal = 4 }) in
+  check (option string) "a completed turn moves the cursor past the last row it was shown"
+    (Some "m2") completed.runtime.message_scope_ack_id;
+  check (list string) "and the next observation shows none of them" []
+    (ids
+       (MS.pending_messages_of_messages ?ack_id:completed.runtime.message_scope_ack_id ~targets
+          lane))
+;;
+
 let test_all_pending_rows_preserve_source_order_without_cap () =
   let lane =
     List.init 20 (fun index ->
@@ -699,6 +742,8 @@ let () =
             test_ack_clears_only_injected_prefix
         ; test_case "all_rows_source_order_no_cap" `Quick
             test_all_pending_rows_preserve_source_order_without_cap
+        ; test_case "a rolled-over turn leaves its rows pending" `Quick
+            test_a_rolled_over_turn_leaves_its_rows_pending
         ] )
     ; ( "fleet_messages"
       , [ test_case "projected_broadcast_reaches_layer" `Quick

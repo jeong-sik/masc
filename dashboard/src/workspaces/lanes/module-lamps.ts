@@ -10,7 +10,7 @@ import type { LaneActivity, LaneKeeperFaultState, ScheduleDrive } from './lanes-
  *   pulse  — work moves now (a Keeper's turn runs).
  *   lit    — switched on (an Add-on that is on).
  *   dim    — up, nothing moves.
- *   amber  — waiting on something outside it (a provider's limit reset).
+ *   amber  — waiting on something outside it (a Keeper's runtime path at rest).
  *   changing — being started, cleaned or detached (amber, blinks like `pulse`).
  *   off    — stopped.
  *   unseen — its state is not observed here.

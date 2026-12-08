@@ -10,13 +10,12 @@ type response = {
   body : string;
 }
 
-type cache_ready_state =
+type cache_ready_state = Cache_stats_types.cache_ready_state =
   | Cache_fresh
   | Cache_stale
   | Cache_expired
-[@@deriving enumerate]
 
-type cache_entry_stat =
+type cache_entry_stat = Cache_stats_types.cache_entry_stat =
   | Cache_ready_entry of {
       key : string;
       state : cache_ready_state;
@@ -29,7 +28,7 @@ type cache_entry_stat =
       has_stale_fallback : bool;
     }
 
-type cache_stats_snapshot = {
+type cache_stats_snapshot = Cache_stats_types.cache_stats_snapshot = {
   entries : int;
   fresh : int;
   stale : int;
@@ -2184,20 +2183,7 @@ let goals_as_task_links_unavailable =
 let goals_as_snapshot =
   Schema.add_type goals_result_typ goals_snapshot_typ
 
-module Keeper_group_key = struct
-  type t = string option
-
-  let compare a b =
-    match a, b with
-    | None, None -> 0
-    | None, Some _ -> 1
-    | Some _, None -> -1
-    | Some a, Some b -> String.compare a b
-end
-
-module Keeper_group_map = Map.Make (Keeper_group_key)
-
-type keeper_group_row = {
+type keeper_group_row = Keeper_types_profile.keeper_group = {
   group_name : string option;
   keepers : string list;
 }
@@ -2215,27 +2201,9 @@ let load_keeper_groups_snapshot (config : Workspace_utils.config) :
   let configured_keeper_names =
     Keeper_types_profile.snapshot_configured_keeper_names snapshot
   in
-  let grouped =
-    List.fold_left
-      (fun acc name ->
-        match Keeper_types_profile.snapshot_keeper_declaration snapshot name with
-        | Ok (declaration : Keeper_types_profile.keeper_declaration) ->
-            let group =
-              Keeper_types_profile.normalize_keeper_group
-                declaration.declared_group
-            in
-            Keeper_group_map.update group
-              (function
-                | None -> Some [ name ]
-                | Some prev -> Some (name :: prev))
-              acc
-        | Error _ -> acc)
-      Keeper_group_map.empty configured_keeper_names
-  in
   let groups =
-    Keeper_group_map.bindings grouped
-    |> List.map (fun (group_name, members) ->
-           { group_name; keepers = List.sort String.compare members })
+    Keeper_types_profile.snapshot_keeper_groups snapshot
+      configured_keeper_names
   in
   { groups; configured_keeper_names }
 
@@ -3560,7 +3528,7 @@ let dashboard_cache_ready_state_typ =
     ~values:
       (List.map
          (fun v -> Schema.enum_value (cache_ready_state_name v) ~value:v)
-         all_of_cache_ready_state)
+         Cache_stats_types.all_of_cache_ready_state)
 
 let dashboard_cache_ready_entry_typ =
   Schema.obj "DashboardCacheReadyEntry"
@@ -4136,9 +4104,11 @@ let is_harness_health_entry_live ~now (entry : cached_harness_health_entry) =
 let insert_bounded_harness_health_cache ~now
     (key : Harness_health_cache_key.t)
     (entry : cached_harness_health_entry) entries =
+  (* Sweep only expired entries; preserve entries with [hh_cached_at > now]
+     so a slower concurrent loader does not drop a newer entry. *)
   let live_entries =
     HarnessHealthCacheMap.filter
-      (fun _ e -> is_harness_health_entry_live ~now e)
+      (fun _ e -> now -. e.hh_cached_at <= harness_health_cache_ttl_s)
       entries
   in
   let with_entry = HarnessHealthCacheMap.add key entry live_entries in
@@ -5059,6 +5029,7 @@ let schema : ctx Schema.schema =
                                load_harness_health_snapshot ?since ?until
                                  ~base_path ()
                              in
+                             let sweep_now = Time_compat.now () in
                              atomic_update_harness_health_cache (fun cur ->
                                  if cur.hhc_gen = start_gen then
                                    Some
@@ -5066,7 +5037,7 @@ let schema : ctx Schema.schema =
                                        hhc_gen = cur.hhc_gen;
                                        hhc_entries =
                                          insert_bounded_harness_health_cache
-                                           ~now:read_started_at key
+                                           ~now:sweep_now key
                                            {
                                              hh_cached_at = read_started_at;
                                              hh_snapshot = snapshot;

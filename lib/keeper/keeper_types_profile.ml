@@ -320,6 +320,53 @@ let snapshot_profile_defaults snapshot name =
     (fun declaration -> declaration.profile_defaults)
 ;;
 
+type keeper_group =
+  { group_name : string option
+  ; keepers : string list
+  }
+
+module Keeper_group_key = struct
+  type t = string option
+
+  let compare a b =
+    match a, b with
+    | None, None -> 0
+    | None, Some _ -> 1
+    | Some _, None -> -1
+    | Some a, Some b -> String.compare a b
+  ;;
+end
+
+module Keeper_group_map = Map.Make (Keeper_group_key)
+
+let group_keepers (keepers : (string * string option) list) : keeper_group list =
+  let grouped =
+    List.fold_left
+      (fun acc (name, group_opt) ->
+         let group = normalize_keeper_group group_opt in
+         Keeper_group_map.update
+           group
+           (function
+             | None -> Some [ name ]
+             | Some prev -> Some (name :: prev))
+           acc)
+      Keeper_group_map.empty
+      keepers
+  in
+  Keeper_group_map.bindings grouped
+  |> List.map (fun (group_name, members) ->
+       { group_name; keepers = List.sort String.compare members })
+;;
+
+let snapshot_keeper_groups snapshot configured_names =
+  configured_names
+  |> List.filter_map (fun name ->
+       match snapshot_keeper_declaration snapshot name with
+       | Ok declaration -> Some (name, declaration.declared_group)
+       | Error _ -> None)
+  |> group_keepers
+;;
+
 type declarative_manifest_snapshot =
   | Declarative_manifest_missing
   | Declarative_manifest_present of

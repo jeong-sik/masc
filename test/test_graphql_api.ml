@@ -2247,6 +2247,43 @@ let test_harness_health_cache_bounded_eviction () =
   Alcotest.(check int) "evicted unbounded key recomputes with new verdict" 3
     refreshed_unbounded
 
+let test_keeper_groups_ssot_and_cache_ready_states () =
+  let state_label = function
+    | Graphql_api.Cache_fresh -> "fresh"
+    | Graphql_api.Cache_stale -> "stale"
+    | Graphql_api.Cache_expired -> "expired"
+  in
+  Alcotest.(check (list string))
+    "Cache_stats_types enumerates all three ready states transparently"
+    [ "fresh"; "stale"; "expired" ]
+    (List.map state_label Masc.Cache_stats_types.all_of_cache_ready_state);
+  let pairs_of groups =
+    List.map
+      (fun (g : Masc.Keeper_types_profile.keeper_group) ->
+        (g.group_name, g.keepers))
+      groups
+  in
+  Alcotest.(check (list (pair (option string) (list string))))
+    "empty keeper list yields empty groups" []
+    (pairs_of (Masc.Keeper_types_profile.group_keepers []));
+  let grouped =
+    Masc.Keeper_types_profile.group_keepers
+      [ ("zoe", None)
+      ; ("bob", Some "  beta ")
+      ; ("amy", Some "")
+      ; ("dan", Some "alpha")
+      ; ("cal", Some "alpha")
+      ; ("cal", Some "  alpha  ")
+      ]
+  in
+  Alcotest.(check (list (pair (option string) (list string))))
+    "named groups sort ascending, None last, members sorted with duplicates kept"
+    [ (Some "alpha", [ "cal"; "cal"; "dan" ])
+    ; (Some "beta", [ "bob" ])
+    ; (None, [ "amy"; "zoe" ])
+    ]
+    (pairs_of grouped)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -2273,6 +2310,8 @@ let () =
     ; ( "keeperGroups"
       , [ test_case "grouping, trimming, null-last ordering, unreadable retention, delete visibility"
             `Quick test_keeper_groups_snapshot_semantics
+        ; test_case "Keeper_types_profile.group_keepers SSOT and Cache_stats_types states"
+            `Quick test_keeper_groups_ssot_and_cache_ready_states
         ] )
     ; ( "verificationRuns"
       , [ test_case "running/completed runs and tool/stage enum serialization"

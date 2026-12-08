@@ -149,6 +149,25 @@ val snapshot_profile_defaults :
 (** A name the snapshot holds no declaration for is [Error] with kind
     [Declaration_not_found name]. *)
 
+(** Keepers grouped by normalized declared group name.
+    [group_name = None] represents ungrouped keepers and sorts after all
+    [Some _] groups. *)
+type keeper_group =
+  { group_name : string option
+  ; keepers : string list
+  }
+
+(** Group [(keeper_name, declared_group)] pairs using [normalize_keeper_group],
+    ordering named groups with [String.compare], placing ungrouped ([None])
+    last, and sorting each bucket's [keepers] with [String.compare] while
+    preserving duplicate names. *)
+val group_keepers : (string * string option) list -> keeper_group list
+
+(** Group the successfully declared keepers among the given names from a
+    captured snapshot, skipping names whose declaration is [Error _]. *)
+val snapshot_keeper_groups :
+  keeper_profile_snapshot -> string list -> keeper_group list
+
 type declarative_manifest_snapshot =
   | Declarative_manifest_missing
   | Declarative_manifest_present of

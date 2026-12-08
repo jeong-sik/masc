@@ -230,48 +230,25 @@ let tasks_24h_rollup_json ~now (tasks : Masc_domain.task list) : Yojson.Safe.t =
     ]
 ;;
 
-let compare_group_names a b =
-  match a, b with
-  | None, None -> 0
-  | None, Some _ -> 1
-  | Some _, None -> -1
-  | Some a, Some b -> String.compare a b
+let keeper_groups_to_json (groups : Keeper_types_profile.keeper_group list) : Yojson.Safe.t =
+  `List
+    (List.map
+       (fun (g : Keeper_types_profile.keeper_group) ->
+          `Assoc
+            [ "group", Json_util.string_opt_to_json g.group_name
+            ; "keeper_count", `Int (List.length g.keepers)
+            ; "keepers", `List (List.map (fun s -> `String s) g.keepers)
+            ])
+       groups)
 ;;
 
 let keeper_groups_json (keepers : (string * string option) list) : Yojson.Safe.t =
-  let tbl : (string option, string list) Hashtbl.t = Hashtbl.create 8 in
-  List.iter
-    (fun (name, group_opt) ->
-      let g = Keeper_types_profile.normalize_keeper_group group_opt in
-      let prev = Option.value ~default:[] (Hashtbl.find_opt tbl g) in
-      Hashtbl.replace tbl g (name :: prev))
-    keepers;
-  let rows =
-    Hashtbl.fold
-      (fun group members acc ->
-        let sorted = List.sort String.compare members in
-        ( group
-        , `Assoc
-            [ "group", Json_util.string_opt_to_json group
-            ; "keeper_count", `Int (List.length sorted)
-            ; "keepers", `List (List.map (fun s -> `String s) sorted)
-            ] )
-        :: acc)
-      tbl
-      []
-    |> List.sort (fun (a, _) (b, _) -> compare_group_names a b)
-    |> List.map snd
-  in
-  `List rows
+  Keeper_types_profile.group_keepers keepers |> keeper_groups_to_json
 ;;
 
 let keeper_groups_of_snapshot snapshot configured_names =
-  configured_names
-  |> List.filter_map (fun name ->
-       match Keeper_types_profile.snapshot_keeper_declaration snapshot name with
-       | Ok declaration -> Some (name, declaration.declared_group)
-       | Error _ -> None)
-  |> keeper_groups_json
+  Keeper_types_profile.snapshot_keeper_groups snapshot configured_names
+  |> keeper_groups_to_json
 ;;
 
 let fleet_turns_24h_from_pulse ~now ~base_path (keeper_names : string list) : int option =

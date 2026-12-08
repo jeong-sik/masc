@@ -94,11 +94,23 @@ import {
   type TaskItem,
 } from '../work/types'
 import type { WorkspaceViewProps } from '../types'
-import { LaneHeadPopover, LaneHeadTile, type LaneHeadSize } from './lane-head-tile'
 import {
+  AI_COVER_EXHAUSTED_NOTE,
+  canStartAutoAiCoverDraw,
+  isAiCoverQuotaExhausted,
+  LaneHeadPopover,
+  LaneHeadTile,
+  markAutoAiCoverDrawFinished,
+  markAutoAiCoverDrawStarted,
+  tripAiCoverQuotaCircuitBreaker,
+  type LaneHeadSize,
+} from './lane-head-tile'
+import {
+  assignAutoLaneHeads,
   LANE_ARCHETYPE_META,
   LANE_ARCHETYPES,
   LANE_TIER_LABELS,
+  LANE_TOPIC_LABELS,
   loadLaneHeadOverrides,
   resolveWorkflowLaneIdentity,
   saveLaneHeadOverrides,
@@ -110,6 +122,7 @@ import {
 import { LanesComposer } from './lanes-composer'
 import type { PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
+import { defaultPatchbayTransport } from './patchbay-relay'
 import {
   buildWorkflowLanes,
   classifyNonUrgentKeeperActivity,
@@ -759,7 +772,12 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const [knownPatchbay, setKnownPatchbay] = useState<{
     readonly patches: readonly PatchbayPatch[]
     readonly groups: readonly PatchbayGroup[]
-  }>({ patches: [], groups: [] })
+    readonly aiCoverAvailable: boolean
+  }>({ patches: [], groups: [], aiCoverAvailable: false })
+  const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
+  const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
+  const [aiNoteByLaneId, setAiNoteByLaneId] = useState<Readonly<Record<string, string>>>({})
+  const [autoAiTick, setAutoAiTick] = useState(0)
   const [focusedLaneId, setFocusedLaneId] = useState<string | null>(null)
   // The last load of every source that ran to its end, and the session it ran in.
   const [settledLoad, setSettledLoad] = useState<SettledLoadState | null>(null)
@@ -795,8 +813,70 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   )
 
   const handlePatchbaySnapshotChange = useCallback((snap: PatchbaySnapshot) => {
-    setKnownPatchbay({ patches: snap.patches, groups: snap.groups })
+    setKnownPatchbay({
+      patches: snap.patches,
+      groups: snap.groups,
+      aiCoverAvailable: Boolean(snap.aiCoverAvailable),
+    })
+    setAiQuotaExhausted(isAiCoverQuotaExhausted())
   }, [])
+
+  const handleGenerateLaneAiCover = useCallback(
+    async (card: WorkflowLaneCard, identity: ResolvedLaneIdentity) => {
+      if (
+        !isAdmin
+        || !knownPatchbay.aiCoverAvailable
+        || aiQuotaExhausted
+        || isAiCoverQuotaExhausted()
+        || aiGeneratingLaneId !== null
+        || defaultPatchbayTransport.generateLaneCover === undefined
+      ) {
+        return
+      }
+      setAiGeneratingLaneId(card.id)
+      setAiNoteByLaneId((prev) => {
+        if (!(card.id in prev)) return prev
+        const next = { ...prev }
+        delete next[card.id]
+        return next
+      })
+      const res = await defaultPatchbayTransport.generateLaneCover({
+        title: card.title,
+        archetype: identity.archetype,
+        topic: LANE_TOPIC_LABELS[identity.topic],
+      })
+      if (!mountedRef.current) return
+      setAiGeneratingLaneId(null)
+      if (!res.ok) {
+        tripAiCoverQuotaCircuitBreaker()
+        setAiQuotaExhausted(true)
+        setAiNoteByLaneId((prev) => ({ ...prev, [card.id]: AI_COVER_EXHAUSTED_NOTE }))
+        return
+      }
+      switch (res.value.kind) {
+        case 'generated': {
+          const url = res.value.coverUrl
+          updateLaneHeadOverride(identity.anchorKey, (prev) => ({
+            ...(prev?.archetype !== undefined ? { archetype: prev.archetype } : {}),
+            cover: url,
+          }))
+          pushShellToast(`AI 커버 생성됨: ${card.title}`, 'success')
+          return
+        }
+        case 'unavailable':
+          tripAiCoverQuotaCircuitBreaker()
+          setAiQuotaExhausted(true)
+          setAiNoteByLaneId((prev) => ({ ...prev, [card.id]: AI_COVER_EXHAUSTED_NOTE }))
+          return
+        case 'validation_failure': {
+          const reason = res.value.reason
+          setAiNoteByLaneId((prev) => ({ ...prev, [card.id]: reason }))
+          return
+        }
+      }
+    },
+    [isAdmin, knownPatchbay.aiCoverAvailable, aiQuotaExhausted, aiGeneratingLaneId, updateLaneHeadOverride],
+  )
 
   const loadAll = useCallback(async (
     reason: FetchReason,
@@ -1339,6 +1419,69 @@ function WorkflowsTabBoard(
     () => visibleLaneEntries.filter((entry) => entry.identity.tier === 'slim'),
     [visibleLaneEntries],
   )
+
+  const autoHeadAssignments = useMemo(
+    () => assignAutoLaneHeads(visibleLaneEntries),
+    [visibleLaneEntries],
+  )
+
+  // Bounded zero-config background auto-AI draw for uncovered `flagship` lanes:
+  // max 1 concurrent, max 2 per page session, cached to localStorage so reloads
+  // never re-spend credits, immediately trips circuit breaker on first `unavailable`.
+  useEffect(() => {
+    if (
+      viewMode !== 'flows'
+      || !isAdmin
+      || !knownPatchbay.aiCoverAvailable
+      || aiQuotaExhausted
+      || isAiCoverQuotaExhausted()
+      || defaultPatchbayTransport.generateLaneCover === undefined
+    ) {
+      return
+    }
+    const candidate = primaryLaneEntries.find(
+      ({ identity }) =>
+        identity.tier === 'flagship'
+        && identity.cover === null
+        && canStartAutoAiCoverDraw(`${workspaceId}::${identity.anchorKey}`),
+    )
+    if (!candidate) return
+    const scopedKey = `${workspaceId}::${candidate.identity.anchorKey}`
+    const startEpoch = currentSessionEpoch()
+    markAutoAiCoverDrawStarted(scopedKey)
+    void defaultPatchbayTransport
+      .generateLaneCover({
+        title: candidate.card.title,
+        archetype: candidate.identity.archetype,
+        topic: LANE_TOPIC_LABELS[candidate.identity.topic],
+      })
+      .then((res) => {
+        markAutoAiCoverDrawFinished()
+        if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+        if (!res.ok || res.value.kind === 'unavailable') {
+          tripAiCoverQuotaCircuitBreaker()
+          setAiQuotaExhausted(true)
+          return
+        }
+        if (res.value.kind === 'generated') {
+          const url = res.value.coverUrl
+          updateLaneHeadOverride(candidate.identity.anchorKey, (prev) => ({
+            ...(prev?.archetype !== undefined ? { archetype: prev.archetype } : {}),
+            cover: url,
+          }))
+          setAutoAiTick((n) => n + 1)
+        }
+      })
+  }, [
+    viewMode,
+    isAdmin,
+    knownPatchbay.aiCoverAvailable,
+    aiQuotaExhausted,
+    primaryLaneEntries,
+    workspaceId,
+    autoAiTick,
+    updateLaneHeadOverride,
+  ])
 
   const visibleLanes = useMemo(
     () => visibleLaneEntries.map((entry) => entry.card),
@@ -2100,6 +2243,10 @@ function WorkflowsTabBoard(
   ) => {
     const isOpen = openHeadEditorId === card.id
     const stored = headOverrides[identity.anchorKey]
+    const headAssignment = autoHeadAssignments.get(card.id)
+    const displayCover = headAssignment ? headAssignment.displayCover : (identity.cover ?? identity.autoTheme)
+    const displayTheme = headAssignment ? headAssignment.theme : identity.autoTheme
+    const displaySeed = headAssignment ? headAssignment.posterSeed : `${card.id}::${card.title}`
     const inheritedNote =
       !identity.hasOverride && identity.inheritedPatchId !== null
         ? `활성 패치 '${identity.inheritedPatchId}'의 설정을 상속 중입니다.`
@@ -2122,8 +2269,10 @@ function WorkflowsTabBoard(
           <${LaneHeadTile}
             archetype=${identity.archetype}
             topic=${identity.topic}
-            seed=${`${card.id}::${card.title}`}
-            cover=${identity.cover}
+            theme=${displayTheme}
+            seed=${displaySeed}
+            cover=${displayCover}
+            autoMode=${headAssignment?.autoMode}
             size=${size}
             live=${isLive}
             tone=${tone}
@@ -2137,10 +2286,19 @@ function WorkflowsTabBoard(
             currentArchetype=${identity.archetype}
             explicitArchetype=${stored?.archetype ?? null}
             currentCover=${identity.cover}
+            autoTheme=${identity.autoTheme}
             topic=${identity.topic}
             seed=${`${card.id}::${card.title}`}
             hasOverride=${identity.hasOverride}
             inheritedNote=${inheritedNote}
+            isAdmin=${isAdmin}
+            aiCoverAvailable=${knownPatchbay.aiCoverAvailable}
+            aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
+            aiGenerating=${aiGeneratingLaneId === card.id}
+            aiStatusNote=${aiNoteByLaneId[card.id] ?? null}
+            onGenerateAiCover=${defaultPatchbayTransport.generateLaneCover !== undefined
+              ? () => { void handleGenerateLaneAiCover(card, identity) }
+              : undefined}
             onSelectArchetype=${(nextArch: LaneArchetype | null) =>
               updateLaneHeadOverride(identity.anchorKey, (prev) => {
                 const next: { archetype?: LaneArchetype; cover?: string | null } = {}

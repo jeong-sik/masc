@@ -4,20 +4,37 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { ok } from '../../lib/result'
 import {
+  BAUHAUS_POSTER_PALETTES,
+  computePosterVariation,
+} from './lane-generative-poster'
+import {
+  AI_COVER_EXHAUSTED_NOTE,
+  AI_COVER_UNAVAILABLE_STATUS,
   BUILT_IN_LANE_COVERS,
+  canStartAutoAiCoverDraw,
+  isAiCoverQuotaExhausted,
   LaneHeadTile,
+  markAutoAiCoverDrawFinished,
+  markAutoAiCoverDrawStarted,
+  MAX_AUTO_AI_COVERS_PER_SESSION,
+  resetAiCoverSessionForTest,
   resolveLaneCoverSrc,
 } from './lane-head-tile'
 import {
+  assignAutoLaneHeads,
+  BUILT_IN_COVER_SLUGS,
   classifyPatchArchetype,
   classifyPatchScaleTier,
   classifyWorkflowLaneArchetype,
   classifyWorkflowLaneScaleTier,
+  detectLaneCoverTheme,
   detectLaneTopicDomain,
+  isPosterCoverSlug,
   isValidLaneCover,
   LANE_HEAD_OVERRIDES_STORAGE_KEY,
   laneAnchorKey,
   loadLaneHeadOverrides,
+  nextPosterCoverSlug,
   normalizeLaneCover,
   resolveWorkflowLaneIdentity,
   saveLaneHeadOverrides,
@@ -1706,6 +1723,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               },
               stateError: null,
               configuredKeeperNames: ['b-1', 'b-2', 'stray'],
+              aiCoverAvailable: true,
             },
           },
         }),
@@ -1731,6 +1749,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.patches[0]?.cables[0]?.lastSubjectKey).toBe('task-42')
     expect(res.value.patches[0]?.cables[0]?.lastFiredAt).toBe(1700000123.5)
     expect(res.value.configuredKeeperNames).toEqual(['b-1', 'b-2', 'stray'])
+    expect(res.value.aiCoverAvailable).toBe(true)
     expect(res.value.patches[1]?.cables[0]?.fromJack).toBe('domain:tasks.out.task_submitted')
     expect(res.value.patches[1]?.utilities[0]?.joinProgress[0]).toEqual({
       subjectKey: 'task-1',
@@ -1886,11 +1905,15 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     container = document.createElement('div')
     document.body.appendChild(container)
     window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+    resetAiCoverSessionForTest()
   })
 
   afterEach(() => {
     container.remove()
     window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+    resetAiCoverSessionForTest()
+    vi.restoreAllMocks()
+    resetRelayEnvironmentForTest()
   })
 
   it('enforces strict CSP-safe cover slug and root-relative path validation', () => {
@@ -2206,14 +2229,21 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(savedCalls[0]!.toml).toContain('cover = "goal-campaign"')
     expect(savedCalls[0]!.toml).toContain('operator_authority = false')
 
-    // Reset back to auto-classification
+    // Reset back to auto-classification (zero-config displays auto-matched curated `.webp` cover, omitting explicit `cover =` in TOML)
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
     })
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-reset"]') as HTMLButtonElement)
     })
-    expect(container.querySelector('[data-testid="pb-lane-head-btn"] img.lh-cover-img')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] .lh-tile')?.getAttribute('data-auto-mode')).toBe('curated')
+
+    // Click `새 포스터 구도` reroll button -> switches to procedural tactile Bauhaus poster SVG
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lane-head-reroll"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] svg.lh-poster-svg')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] .lh-tile')?.getAttribute('data-auto-mode')).toBe('poster')
 
     // Preset menu shows `.webp` cover thumbnails
     await act(async () => {
@@ -2336,7 +2366,18 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       loadSnapshot: async () => ok(snap),
       savePatch: async (id, toml) => {
         savedCalls.push({ id, toml })
-        return ok({ kind: 'saved', patch: { ...findPatchbayPreset('preset-it-studio')!.patch, id, toml } })
+        const enabledMatch = /^enabled\s*=\s*(true|false)$/m.exec(toml)
+        const nameMatch = /^name\s*=\s*"([^"]+)"$/m.exec(toml)
+        return ok({
+          kind: 'saved',
+          patch: {
+            ...findPatchbayPreset('preset-it-studio')!.patch,
+            id,
+            name: nameMatch?.[1] ?? id,
+            enabled: enabledMatch ? enabledMatch[1] === 'true' : true,
+            toml,
+          },
+        })
       },
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
@@ -2380,11 +2421,13 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       expect(savedCalls).toHaveLength(1)
     })
     expect(savedCalls[0]!.id).toBe('preset-it-studio-2')
+    expect(savedCalls[0]!.toml).toContain('enabled = false')
+    expect(savedCalls[0]!.toml).toContain('(사본)')
     // Existing preset-it-studio option remains preserved
     const opts = [...container.querySelectorAll('[data-testid="patchbay-patch-select"] option')].map((o) => o.textContent)
     expect(opts.some((t) => t?.includes('운영자 커스텀 IT 패치'))).toBe(true)
 
-    // Re-open preset-it-studio: conflict mode resets to safe 'new'; explicitly opt into overwrite -> saves to preset-it-studio
+    // Re-open preset-it-studio: conflict mode resets to safe 'new'; explicitly opt into overwrite -> saves enabled to preset-it-studio
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
     })
@@ -2405,6 +2448,193 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       expect(savedCalls).toHaveLength(2)
     })
     expect(savedCalls[1]!.id).toBe('preset-it-studio')
+    expect(savedCalls[1]!.toml).toContain('enabled = true')
+    expect(savedCalls[1]!.toml).not.toContain('(사본)')
+  })
+
+  it('keeps strictly 1 enabled patch when applying the same preset twice with default new-copy mode (v7 P2)', async () => {
+    const base = makeFixtureSnapshot()
+    const snap: PatchbaySnapshot = { ...base, patches: [] }
+    const snapshots: PatchbaySnapshot[] = []
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => ok(snap),
+      savePatch: async (id, toml) => {
+        const enabled = !/^enabled\s*=\s*false$/m.test(toml)
+        const nameMatch = /^name\s*=\s*"([^"]+)"$/m.exec(toml)
+        return ok({
+          kind: 'saved',
+          patch: {
+            ...findPatchbayPreset('preset-it-studio')!.patch,
+            id,
+            name: nameMatch?.[1] ?? id,
+            enabled,
+            toml,
+          },
+        })
+      },
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({
+        kind: 'saved',
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+      }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+      setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+          onSnapshotChange: (s) => { snapshots.push(s) },
+        }),
+        { container },
+      )
+    })
+
+    // First apply -> preset-it-studio enabled: true
+    for (let i = 0; i < 2; i += 1) {
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+      })
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="pb-preset-sheet"]')).toBeNull()
+      })
+    }
+
+    const latest = snapshots.at(-1)
+    expect(latest).toBeDefined()
+    if (!latest) return
+    const first = latest.patches.find((p) => p.id === 'preset-it-studio')
+    const copy = latest.patches.find((p) => p.id === 'preset-it-studio-1')
+    expect(first?.enabled).toBe(true)
+    expect(copy?.enabled).toBe(false)
+    expect(copy?.name).toContain('(사본)')
+    expect(latest.patches.filter((p) => p.enabled)).toHaveLength(1)
+  })
+
+  it('classifies all 12 curated cover themes from Korean and English keywords and exposes 12 static WebP options', () => {
+    expect(BUILT_IN_COVER_SLUGS).toHaveLength(12)
+    expect(BUILT_IN_LANE_COVERS).toHaveLength(12)
+    expect(new Set(BUILT_IN_LANE_COVERS.map((c) => c.slug)).size).toBe(12)
+    expect(BAUHAUS_POSTER_PALETTES).toHaveLength(8)
+
+    expect(detectLaneCoverTheme('pipeline', ['보안 감사 RBAC 토큰 점검'])).toBe('security-vault')
+    expect(detectLaneCoverTheme('watch', ['인프라 헬스 순찰 telemetry'])).toBe('radar-telemetry')
+    expect(detectLaneCoverTheme('pipeline', ['데이터 통계 분석 벤치마크 sql'])).toBe('data-prism')
+    expect(detectLaneCoverTheme('pipeline', ['디자인 시스템 UI 레이아웃 테마'])).toBe('design-atelier')
+    expect(detectLaneCoverTheme('pipeline', ['긴급 장애 핫픽스 복구 incident'])).toBe('incident-rescue')
+    expect(detectLaneCoverTheme('watch', ['지식 위키 메모리 색인 neo4j'])).toBe('knowledge-archive')
+    expect(detectLaneCoverTheme('watch', ['정기 아침 스케줄 cron 배치'])).toBe('schedule-chronos')
+    expect(detectLaneCoverTheme('pipeline', ['음악 스템 믹싱 마스터링'])).toBe('music-studio')
+    expect(detectLaneCoverTheme('pipeline', ['출판 원고 교열 조판'])).toBe('publishing-house')
+    expect(detectLaneCoverTheme('pipeline', ['PR 코드 리뷰 빌드 배포'])).toBe('it-studio')
+    expect(detectLaneCoverTheme('goal', ['분기 목표 캠페인 로드맵'])).toBe('goal-campaign')
+    // Fallback by archetype when no specialized keyword hits
+    expect(detectLaneCoverTheme('solo', ['xyz-misc'])).toBe('solo-workbench')
+    expect(detectLaneCoverTheme('goal', ['xyz-misc'])).toBe('goal-campaign')
+    expect(detectLaneCoverTheme('watch', ['xyz-misc'])).toBe('radar-telemetry')
+    expect(detectLaneCoverTheme('pipeline', ['xyz-misc'])).toBe('it-studio')
+  })
+
+  it('de-duplicates sibling auto heads via assignAutoLaneHeads so same-theme siblings never share identical thumbnails', () => {
+    const laneA = makeLaneCardStub({ id: 'lane:pipe:a', title: '앱 코드 빌드 배포 A' })
+    const laneB = makeLaneCardStub({ id: 'lane:pipe:b', title: '백엔드 코드 빌드 배포 B' })
+    const laneC = makeLaneCardStub({ id: 'lane:sec:c', title: '보안 토큰 감사 C' })
+
+    const entries = [laneA, laneB, laneC].map((card) => ({
+      card,
+      identity: resolveWorkflowLaneIdentity(card),
+    }))
+    const assigned = assignAutoLaneHeads(entries)
+    expect(assigned.get('lane:pipe:a')?.autoMode).toBe('curated')
+    expect(assigned.get('lane:pipe:a')?.displayCover).toBe('it-studio')
+    expect(assigned.get('lane:pipe:b')?.autoMode).toBe('poster')
+    expect(assigned.get('lane:pipe:b')?.displayCover).toBeNull()
+    expect(assigned.get('lane:pipe:b')?.theme).toBe('it-studio')
+    expect(assigned.get('lane:sec:c')?.autoMode).toBe('curated')
+    expect(assigned.get('lane:sec:c')?.displayCover).toBe('security-vault')
+
+    // If laneB explicitly pins `it-studio`, auto laneA automatically gets a unique tactile poster instead!
+    const pinnedEntries = [
+      { card: laneA, identity: resolveWorkflowLaneIdentity(laneA) },
+      {
+        card: laneB,
+        identity: resolveWorkflowLaneIdentity(laneB, {
+          overrides: { [laneAnchorKey(laneB)]: { cover: 'it-studio' } },
+        }),
+      },
+    ]
+    const assignedPinned = assignAutoLaneHeads(pinnedEntries)
+    expect(assignedPinned.get('lane:pipe:b')?.autoMode).toBe('pinned')
+    expect(assignedPinned.get('lane:pipe:b')?.displayCover).toBe('it-studio')
+    expect(assignedPinned.get('lane:pipe:a')?.autoMode).toBe('poster')
+    expect(assignedPinned.get('lane:pipe:a')?.displayCover).toBeNull()
+  })
+
+  it('validates poster-<hex> slugs, round-trips TOML without operator_authority, and produces unique scoped SVG defs', async () => {
+    expect(isPosterCoverSlug('poster-a1f3c2')).toBe(true)
+    expect(isValidLaneCover('poster-a1f3c2')).toBe(true)
+    expect(resolveLaneCoverSrc('poster-a1f3c2')).toBeNull()
+    expect(isPosterCoverSlug('poster-')).toBe(false)
+    expect(isPosterCoverSlug('poster-UPPER')).toBe(false)
+    expect(isPosterCoverSlug('it-studio')).toBe(false)
+
+    const r1 = nextPosterCoverSlug(null, 'lane:1', 101)
+    const r2 = nextPosterCoverSlug(r1, 'lane:1', 102)
+    expect(isPosterCoverSlug(r1)).toBe(true)
+    expect(isPosterCoverSlug(r2)).toBe(true)
+    expect(r1).not.toBe(r2)
+
+    // Determinism & seed-driven variation
+    expect(computePosterVariation('it-studio', r1)).toEqual(computePosterVariation('it-studio', r1))
+    const varied = new Set(
+      ['poster-000001', 'poster-1a2b3c', 'poster-9f8e7d', 'poster-44cc22', 'poster-deadbe'].map((s) =>
+        JSON.stringify(computePosterVariation('data-prism', s)),
+      ),
+    )
+    expect(varied.size).toBeGreaterThanOrEqual(4)
+
+    const toml = renderPatchToml({
+      id: 'poster-demo',
+      name: '포스터 테스트',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      archetype: 'solo',
+      cover: 'poster-a1f3c2',
+      toml: '',
+      utilities: [],
+      cables: [],
+      inserts: [],
+    })
+    expect(toml).toContain('operator_authority = false')
+    expect(toml).toContain('cover = "poster-a1f3c2"')
+
+    // Two sibling tactile poster tiles have strictly distinct <defs> gradient IDs
+    await act(async () => {
+      render(
+        h('div', null,
+          h(LaneHeadTile, { archetype: 'pipeline', topic: 'code', theme: 'it-studio', seed: 'tile-a', cover: 'poster-a1f3c2', size: 'flagship' }),
+          h(LaneHeadTile, { archetype: 'pipeline', topic: 'code', theme: 'it-studio', seed: 'tile-b', cover: 'poster-9f8e7d', size: 'standard' }),
+        ),
+        { container },
+      )
+    })
+    const gradIds = [...container.querySelectorAll('linearGradient, radialGradient')].map((el) => el.id)
+    expect(gradIds.length).toBe(4)
+    expect(new Set(gradIds).size).toBe(4)
   })
 
   it('syncs created groups and reassigned keepers into snapshot with applied count summary when savePatch fails mid-apply (P2-3)', async () => {
@@ -2497,5 +2727,168 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     })
     expect(createdGroupIds).toHaveLength(3)
     expect(assignedCalls).toHaveLength(1)
+  })
+
+  it('supports credit-aware AI cover generation: success, unavailable circuit-breaker fallback, quiet unavailable mode, and 2-per-session auto-draw cap', async () => {
+    const attUrl = `/api/v1/attachments/att_${'a'.repeat(64)}`
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const base = makeFixtureSnapshot()
+
+    // (a) aiCoverAvailable = false -> quiet status, zero AI button rendered
+    const quietSnap: PatchbaySnapshot = { ...base, aiCoverAvailable: false }
+    const quietTransport: PatchbayTransport = {
+      loadSnapshot: async () => ok(quietSnap),
+      savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [] } }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+      generateLaneCover: async () => ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }),
+    }
+    const { unmount: unmountQuiet } = render(
+      h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: quietSnap, transport: quietTransport }),
+      { container },
+    )
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lane-head-ai-generate"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-head-ai-status"]')?.textContent).toBe(AI_COVER_UNAVAILABLE_STATUS)
+    unmountQuiet()
+
+    // (b) aiCoverAvailable = true + success -> sets cover to /api/v1/attachments/att_... and saves in TOML
+    //     followed by `unavailable` -> trips session circuit breaker & shows non-blocking note!
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      }),
+    )
+    const liveContainer = document.createElement('div')
+    document.body.appendChild(liveContainer)
+    let callIdx = 0
+    const liveSnap: PatchbaySnapshot = { ...base, aiCoverAvailable: true }
+    const liveTransport: PatchbayTransport = {
+      ...quietTransport,
+      loadSnapshot: async () => ok(liveSnap),
+      savePatch: async (id, toml) => {
+        savedCalls.push({ id, toml })
+        return ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml, cover: attUrl } })
+      },
+      generateLaneCover: async () => {
+        callIdx += 1
+        if (callIdx === 1) {
+          return ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' })
+        }
+        return ok({ kind: 'unavailable', reason: 'quota_exhausted' })
+      },
+    }
+    try {
+      await act(async () => {
+        render(
+          h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: liveSnap, transport: liveTransport }),
+          { container: liveContainer },
+        )
+      })
+      await act(async () => {
+        fireEvent.click(liveContainer.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+      })
+      const genBtn = liveContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement
+      expect(genBtn).not.toBeNull()
+      await act(async () => {
+        fireEvent.click(genBtn)
+      })
+      await waitFor(() => {
+        expect(callIdx).toBe(1)
+      })
+      await act(async () => {
+        fireEvent.click(liveContainer.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
+      })
+      await waitFor(() => {
+        expect(savedCalls).toHaveLength(1)
+      })
+      expect(savedCalls[0]!.toml).toContain(`cover = "${attUrl}"`)
+      expect(savedCalls[0]!.toml).toContain('operator_authority = false')
+
+      if (liveContainer.querySelector('[data-testid="pb-lane-head-popover"]') === null) {
+        await act(async () => {
+          fireEvent.click(liveContainer.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+        })
+      }
+      // Second click hits `unavailable` -> trips session circuit breaker cleanly
+      await act(async () => {
+        fireEvent.click(liveContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement)
+      })
+      await waitFor(() => {
+        expect(isAiCoverQuotaExhausted()).toBe(true)
+      })
+      expect(liveContainer.querySelector('[data-testid="lane-head-ai-generate"]')).toBeNull()
+      expect(liveContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent).toBe(AI_COVER_EXHAUSTED_NOTE)
+    } finally {
+      liveContainer.remove()
+    }
+
+    // (c) Bounded auto-draw cap: max 1 concurrent, max 2 per session
+    resetAiCoverSessionForTest()
+    expect(MAX_AUTO_AI_COVERS_PER_SESSION).toBe(2)
+    expect(canStartAutoAiCoverDraw('ws::goal:1')).toBe(true)
+    markAutoAiCoverDrawStarted('ws::goal:1')
+    expect(canStartAutoAiCoverDraw('ws::goal:2')).toBe(false) // concurrent blocked
+    markAutoAiCoverDrawFinished()
+    expect(canStartAutoAiCoverDraw('ws::goal:1')).toBe(false) // same anchor blocked
+    expect(canStartAutoAiCoverDraw('ws::goal:2')).toBe(true)
+    markAutoAiCoverDrawStarted('ws::goal:2')
+    markAutoAiCoverDrawFinished()
+    expect(canStartAutoAiCoverDraw('ws::goal:3')).toBe(false) // session cap 2 reached
+  })
+
+  it('decodes Mutation.generateLaneCover closed union via POST /graphql', async () => {
+    const attUrl = `/api/v1/attachments/att_${'b'.repeat(64)}`
+    vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              generateLaneCover: {
+                __typename: 'GenerateLaneCoverSuccess',
+                coverUrl: attUrl,
+                runtimeId: 'gemini-image',
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              generateLaneCover: {
+                __typename: 'LaneCoverGeneratorUnavailable',
+                reason: 'no_image_generator_available',
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+
+    const okRes = await defaultPatchbayTransport.generateLaneCover!({
+      title: '릴리스 캠페인',
+      archetype: 'goal',
+      topic: '개발·배포',
+    })
+    expect(okRes.ok).toBe(true)
+    if (okRes.ok) {
+      expect(okRes.value).toEqual({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' })
+    }
+    const unavailRes = await defaultPatchbayTransport.generateLaneCover!({
+      title: '릴리스 캠페인',
+      archetype: null,
+      topic: null,
+    })
+    expect(unavailRes.ok).toBe(true)
+    if (unavailRes.ok) {
+      expect(unavailRes.value).toEqual({ kind: 'unavailable', reason: 'no_image_generator_available' })
+    }
   })
 })

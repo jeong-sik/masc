@@ -2,25 +2,39 @@
  * Hybrid Representative Head tile (`LaneHeadTile`) & shared `종류 · 대표 헤드 설정`
  * popover (`LaneHeadPopover`) used across both `Lanes -> 목록` and `Lanes -> 패치베이`.
  *
- * - Built-in `.webp` covers are Vite static imports (`img-src 'self' data:;` compliant,
- *   zero runtime `fetch()` requests).
- * - Safe same-origin root-relative asset paths fall back automatically to the geometric
- *   TE/Braun SVG signature crest on `onError`.
+ * - All 12 built-in `.webp` covers are Vite static imports (`img-src 'self' data:;`
+ *   compliant, zero runtime `fetch()` requests).
+ * - Procedural `poster-<hex>` slugs, auto de-duplicated siblings, and image `onError`
+ *   fallbacks render the tactile 3-face isometric Bauhaus/Braun poster synthesizer.
  * - Zero JSX (React 19 + `htm` tagged templates), zero nested `<button>` elements.
  */
 
 import { html } from '../../lib/html'
-import { useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { appendAttachmentQuery, isWorkspaceAttachmentPath } from '../../lib/keeper-media'
+import { acquireWorkspaceMediaDataUrl } from '../../lib/workspace-media-cache'
+import coverDataPrism from '../../assets/lanes/cover-data-prism.webp'
+import coverDesignAtelier from '../../assets/lanes/cover-design-atelier.webp'
 import coverGoalCampaign from '../../assets/lanes/cover-goal-campaign.webp'
+import coverIncidentRescue from '../../assets/lanes/cover-incident-rescue.webp'
 import coverItStudio from '../../assets/lanes/cover-it-studio.webp'
+import coverKnowledgeArchive from '../../assets/lanes/cover-knowledge-archive.webp'
 import coverMusicStudio from '../../assets/lanes/cover-music-studio.webp'
 import coverPublishingHouse from '../../assets/lanes/cover-publishing-house.webp'
+import coverRadarTelemetry from '../../assets/lanes/cover-radar-telemetry.webp'
+import coverScheduleChronos from '../../assets/lanes/cover-schedule-chronos.webp'
+import coverSecurityVault from '../../assets/lanes/cover-security-vault.webp'
+import coverSoloWorkbench from '../../assets/lanes/cover-solo-workbench.webp'
+import { LaneGenerativePoster } from './lane-generative-poster'
 import {
+  defaultCoverThemeForArchetype,
   hashLaneSeed,
   isBuiltInCoverSlug,
+  isPosterCoverSlug,
   LANE_ARCHETYPE_META,
   LANE_ARCHETYPES,
   LANE_TOPIC_LABELS,
+  nextPosterCoverSlug,
   normalizeLaneCover,
   type BuiltInCoverSlug,
   type LaneArchetype,
@@ -36,30 +50,18 @@ export interface BuiltInCoverOption {
 }
 
 export const BUILT_IN_LANE_COVERS: readonly BuiltInCoverOption[] = [
-  {
-    slug: 'it-studio',
-    label: 'IT 개발·배포',
-    subtitle: '코드·리뷰·릴리스',
-    src: coverItStudio,
-  },
-  {
-    slug: 'publishing-house',
-    label: '출판·교열',
-    subtitle: '원고·교정·조판',
-    src: coverPublishingHouse,
-  },
-  {
-    slug: 'music-studio',
-    label: '음악 제작',
-    subtitle: '스템·믹싱·마스터',
-    src: coverMusicStudio,
-  },
-  {
-    slug: 'goal-campaign',
-    label: '목표 캠페인',
-    subtitle: '목표·마일스톤',
-    src: coverGoalCampaign,
-  },
+  { slug: 'it-studio', label: '개발·배포', subtitle: '코드·리뷰·릴리스', src: coverItStudio },
+  { slug: 'publishing-house', label: '출판·교열', subtitle: '원고·교정·조판', src: coverPublishingHouse },
+  { slug: 'music-studio', label: '음악 제작', subtitle: '스템·믹싱·마스터', src: coverMusicStudio },
+  { slug: 'goal-campaign', label: '목표 캠페인', subtitle: '목표·마일스톤', src: coverGoalCampaign },
+  { slug: 'security-vault', label: '보안·감사', subtitle: '인증·권한·시크릿', src: coverSecurityVault },
+  { slug: 'radar-telemetry', label: '인프라·관측', subtitle: '순찰·헬스·로그', src: coverRadarTelemetry },
+  { slug: 'data-prism', label: '데이터·분석', subtitle: '통계·지표·벤치', src: coverDataPrism },
+  { slug: 'design-atelier', label: '디자인·UI', subtitle: '화면·레이아웃·테마', src: coverDesignAtelier },
+  { slug: 'incident-rescue', label: '장애 대응', subtitle: '긴급·핫픽스·복구', src: coverIncidentRescue },
+  { slug: 'knowledge-archive', label: '지식·메모리', subtitle: '위키·색인·회고', src: coverKnowledgeArchive },
+  { slug: 'schedule-chronos', label: '스케줄·배치', subtitle: '정기·예약·크론', src: coverScheduleChronos },
+  { slug: 'solo-workbench', label: '단독 공방', subtitle: '단독 집중 작업', src: coverSoloWorkbench },
 ] as const
 
 const COVER_SRC_BY_SLUG: Readonly<Record<BuiltInCoverSlug, string>> = {
@@ -67,11 +69,20 @@ const COVER_SRC_BY_SLUG: Readonly<Record<BuiltInCoverSlug, string>> = {
   'publishing-house': coverPublishingHouse,
   'music-studio': coverMusicStudio,
   'goal-campaign': coverGoalCampaign,
+  'security-vault': coverSecurityVault,
+  'radar-telemetry': coverRadarTelemetry,
+  'data-prism': coverDataPrism,
+  'design-atelier': coverDesignAtelier,
+  'incident-rescue': coverIncidentRescue,
+  'knowledge-archive': coverKnowledgeArchive,
+  'schedule-chronos': coverScheduleChronos,
+  'solo-workbench': coverSoloWorkbench,
 }
 
 export function resolveLaneCoverSrc(cover: string | null | undefined): string | null {
   const normalized = normalizeLaneCover(cover)
   if (normalized === null) return null
+  if (isPosterCoverSlug(normalized)) return null
   if (isBuiltInCoverSlug(normalized)) return COVER_SRC_BY_SLUG[normalized]
   if (normalized.startsWith('/')) return normalized
   return null
@@ -85,157 +96,107 @@ export type LaneHeadSize =
   | 'pb-standard'
   | 'pb-slim'
   | 'thumb'
+  | 'gallery'
 
 export interface LaneHeadTileProps {
   readonly archetype: LaneArchetype
   readonly topic: LaneTopicDomain
   readonly seed: string
+  readonly theme?: BuiltInCoverSlug
   readonly cover?: string | null
   readonly size: LaneHeadSize
   readonly live?: boolean
   readonly tone?: 'info' | 'bad' | 'warn' | 'idle'
   readonly alt?: string
   readonly className?: string
+  readonly autoMode?: 'pinned' | 'curated' | 'poster'
 }
 
-function renderArchetypeFrame(archetype: LaneArchetype, wide: boolean) {
-  if (wide) {
-    switch (archetype) {
-      case 'goal':
-        return html`
-          <g className="lh-frame">
-            <circle cx="44" cy="30" r="23" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.28" />
-            <circle cx="44" cy="30" r="16" fill="none" stroke="var(--lh-accent)" strokeWidth="1.6" opacity="0.55" />
-            <line x1="12" y1="30" x2="23" y2="30" stroke="currentColor" strokeWidth="1.2" opacity="0.32" />
-            <line x1="65" y1="30" x2="76" y2="30" stroke="currentColor" strokeWidth="1.2" opacity="0.32" />
-            <line x1="44" y1="4" x2="44" y2="11" stroke="currentColor" strokeWidth="1.2" opacity="0.32" />
-            <line x1="44" y1="49" x2="44" y2="56" stroke="currentColor" strokeWidth="1.2" opacity="0.32" />
-          </g>
-        `
-      case 'pipeline':
-        return html`
-          <g className="lh-frame">
-            <line x1="12" y1="30" x2="72" y2="30" stroke="var(--lh-accent)" strokeWidth="1.8" opacity="0.48" />
-            <rect x="11" y="21" width="12" height="18" rx="3" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.4" />
-            <rect x="61" y="21" width="12" height="18" rx="3" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.4" />
-            <rect x="27" y="12" width="30" height="36" rx="6" fill="var(--lh-well)" stroke="var(--lh-accent)" strokeWidth="1.6" opacity="0.88" />
-          </g>
-        `
-      case 'watch':
-        return html`
-          <g className="lh-frame">
-            <path d="M 18 46 A 28 28 0 0 1 66 46" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.3" />
-            <path d="M 25 46 A 20 20 0 0 1 59 46" fill="none" stroke="var(--lh-accent)" strokeWidth="1.6" opacity="0.55" />
-            <line x1="42" y1="46" x2="57" y2="21" stroke="var(--lh-accent)" strokeWidth="1.6" strokeLinecap="round" opacity="0.7" />
-            <line x1="14" y1="46" x2="70" y2="46" stroke="currentColor" strokeWidth="1.2" opacity="0.28" />
-          </g>
-        `
-      case 'solo':
-        return html`
-          <g className="lh-frame">
-            <polygon points="22,10 62,10 70,18 70,50 14,50 14,18" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.35" />
-            <circle cx="21" cy="17" r="2.2" fill="var(--lh-accent)" opacity="0.85" />
-            <line x1="14" y1="43" x2="70" y2="43" stroke="currentColor" strokeWidth="1" opacity="0.22" />
-          </g>
-        `
-    }
-  }
+export const AI_COVER_EXHAUSTED_NOTE = 'AI 크레딧/런타임 미사용 — 자동 포스터로 유지됩니다'
+export const AI_COVER_UNAVAILABLE_STATUS = 'AI 미연결 · 자동 포스터 사용 중'
+export const MAX_AUTO_AI_COVERS_PER_SESSION = 2
 
-  // Square 48×48 viewBox for standard / slim / pb-standard / pb-slim
-  switch (archetype) {
-    case 'goal':
-      return html`
-        <g className="lh-frame">
-          <circle cx="24" cy="24" r="19" fill="none" stroke="currentColor" strokeWidth="1.6" opacity="0.28" />
-          <circle cx="24" cy="24" r="13.5" fill="none" stroke="var(--lh-accent)" strokeWidth="1.8" opacity="0.58" />
-          <line x1="3" y1="24" x2="8" y2="24" stroke="currentColor" strokeWidth="1.4" opacity="0.35" />
-          <line x1="40" y1="24" x2="45" y2="24" stroke="currentColor" strokeWidth="1.4" opacity="0.35" />
-        </g>
-      `
-    case 'pipeline':
-      return html`
-        <g className="lh-frame">
-          <line x1="4" y1="24" x2="44" y2="24" stroke="var(--lh-accent)" strokeWidth="2" opacity="0.5" />
-          <circle cx="7" cy="24" r="2.6" fill="var(--lh-accent)" opacity="0.8" />
-          <circle cx="41" cy="24" r="2.6" fill="var(--lh-accent)" opacity="0.8" />
-          <rect x="12" y="10" width="24" height="28" rx="5" fill="var(--lh-well)" stroke="var(--lh-accent)" strokeWidth="1.7" />
-        </g>
-      `
-    case 'watch':
-      return html`
-        <g className="lh-frame">
-          <path d="M 7 35 A 18 18 0 0 1 41 35" fill="none" stroke="currentColor" strokeWidth="1.6" opacity="0.3" />
-          <path d="M 12 35 A 13 13 0 0 1 36 35" fill="none" stroke="var(--lh-accent)" strokeWidth="1.8" opacity="0.6" />
-          <line x1="24" y1="35" x2="34" y2="16" stroke="var(--lh-accent)" strokeWidth="1.8" strokeLinecap="round" opacity="0.72" />
-          <line x1="6" y1="35" x2="42" y2="35" stroke="currentColor" strokeWidth="1.4" opacity="0.3" />
-        </g>
-      `
-    case 'solo':
-      return html`
-        <g className="lh-frame">
-          <polygon points="12,7 36,7 41,12 41,41 7,41 7,12" fill="none" stroke="currentColor" strokeWidth="1.6" opacity="0.36" />
-          <circle cx="13" cy="13" r="2.1" fill="var(--lh-accent)" opacity="0.9" />
-        </g>
-      `
-  }
+let sessionAiQuotaExhausted = false
+let sessionAutoAiDrawsUsed = 0
+let sessionAutoAiInFlight = false
+const sessionAttemptedAutoAiAnchors = new Set<string>()
+
+export function isAiCoverQuotaExhausted(): boolean {
+  return sessionAiQuotaExhausted
 }
 
-function renderTopicMotif(topic: LaneTopicDomain, cx: number, cy: number) {
-  switch (topic) {
-    case 'code':
-      return html`
-        <g className="lh-motif" transform=${`translate(${cx - 10}, ${cy - 8})`}>
-          <path d="M 6 3 L 1.5 8 L 6 13" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M 14 3 L 18.5 8 L 14 13" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx="10" cy="8" r="2.3" fill="var(--lh-accent)" />
-        </g>
-      `
-    case 'editorial':
-      return html`
-        <g className="lh-motif" transform=${`translate(${cx - 10}, ${cy - 8})`}>
-          <rect x="2" y="2" width="16" height="12" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
-          <line x1="10" y1="2" x2="10" y2="14" stroke="currentColor" strokeWidth="1.5" />
-          <line x1="4.8" y1="6" x2="7.6" y2="6" stroke="var(--lh-accent)" strokeWidth="1.8" strokeLinecap="round" />
-          <line x1="4.8" y1="10" x2="7.6" y2="10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" opacity="0.7" />
-          <line x1="12.4" y1="6" x2="15.2" y2="6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" opacity="0.7" />
-          <line x1="12.4" y1="10" x2="15.2" y2="10" stroke="var(--lh-accent)" strokeWidth="1.8" strokeLinecap="round" />
-        </g>
-      `
-    case 'media':
-      return html`
-        <g className="lh-motif" transform=${`translate(${cx - 10}, ${cy - 8})`}>
-          <rect x="1.5" y="6" width="2.6" height="6" rx="1.3" fill="currentColor" opacity="0.78" />
-          <rect x="5.5" y="3" width="2.6" height="10" rx="1.3" fill="var(--lh-accent)" />
-          <rect x="9.5" y="1" width="2.6" height="14" rx="1.3" fill="currentColor" />
-          <rect x="13.5" y="4" width="2.6" height="9" rx="1.3" fill="var(--lh-accent)" opacity="0.88" />
-          <rect x="17.5" y="6.5" width="2.6" height="5" rx="1.3" fill="currentColor" opacity="0.72" />
-        </g>
-      `
-    case 'ops':
-      return html`
-        <g className="lh-motif" transform=${`translate(${cx - 10}, ${cy - 8})`}>
-          <path d="M 1 9 L 5.5 9 L 8 3 L 11.5 13 L 14.5 7 L 19 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx="19" cy="7" r="2.2" fill="var(--lh-accent)" />
-        </g>
-      `
-    case 'research':
-      return html`
-        <g className="lh-motif" transform=${`translate(${cx - 10}, ${cy - 8})`}>
-          <polygon points="10,1.5 17.5,8 10,14.5 2.5,8" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />
-          <circle cx="10" cy="8" r="2.6" fill="var(--lh-accent)" />
-        </g>
-      `
-  }
+export function tripAiCoverQuotaCircuitBreaker(): void {
+  sessionAiQuotaExhausted = true
+}
+
+export function canStartAutoAiCoverDraw(scopedAnchorKey: string): boolean {
+  return (
+    !sessionAiQuotaExhausted
+    && !sessionAutoAiInFlight
+    && sessionAutoAiDrawsUsed < MAX_AUTO_AI_COVERS_PER_SESSION
+    && !sessionAttemptedAutoAiAnchors.has(scopedAnchorKey)
+  )
+}
+
+export function markAutoAiCoverDrawStarted(scopedAnchorKey: string): void {
+  sessionAutoAiInFlight = true
+  sessionAutoAiDrawsUsed += 1
+  sessionAttemptedAutoAiAnchors.add(scopedAnchorKey)
+}
+
+export function markAutoAiCoverDrawFinished(): void {
+  sessionAutoAiInFlight = false
+}
+
+export function resetAiCoverSessionForTest(): void {
+  sessionAiQuotaExhausted = false
+  sessionAutoAiDrawsUsed = 0
+  sessionAutoAiInFlight = false
+  sessionAttemptedAutoAiAnchors.clear()
 }
 
 export function LaneHeadTile(props: LaneHeadTileProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const [attachmentData, setAttachmentData] = useState<{
+    readonly src: string
+    readonly dataUrl: string
+  } | null>(null)
   const coverSrc = resolveLaneCoverSrc(props.cover)
-  const showCover = coverSrc !== null && failedSrc !== coverSrc
+  const isAttachment = coverSrc !== null && isWorkspaceAttachmentPath(coverSrc)
+
+  useEffect(() => {
+    if (!isAttachment || coverSrc === null) return undefined
+    const controller = new AbortController()
+    const sizedPath = appendAttachmentQuery(coverSrc, { maxPx: 320 })
+    void acquireWorkspaceMediaDataUrl(sizedPath, { signal: controller.signal }).then((res) => {
+      if (controller.signal.aborted) return
+      if (res.ok) {
+        setAttachmentData({ src: coverSrc, dataUrl: res.value.dataUrl })
+      } else {
+        setFailedSrc(coverSrc)
+      }
+    })
+    return () => controller.abort()
+  }, [isAttachment, coverSrc])
+
+  const effectiveImgSrc = isAttachment
+    ? (attachmentData?.src === coverSrc ? attachmentData.dataUrl : null)
+    : coverSrc
+  const showCover = effectiveImgSrc !== null && failedSrc !== coverSrc
   const variant = hashLaneSeed(props.seed) % 4
-  const isWide = props.size === 'flagship' || props.size === 'pb-flagship' || props.size === 'thumb'
+  const isWide =
+    props.size === 'flagship'
+    || props.size === 'pb-flagship'
+    || props.size === 'thumb'
+    || props.size === 'gallery'
   const archMeta = LANE_ARCHETYPE_META[props.archetype]
   const topicLabel = LANE_TOPIC_LABELS[props.topic]
+  const resolvedTheme: BuiltInCoverSlug =
+    props.theme
+    ?? (typeof props.cover === 'string' && isBuiltInCoverSlug(props.cover)
+      ? props.cover
+      : defaultCoverThemeForArchetype(props.archetype))
+  const posterSeed = isPosterCoverSlug(props.cover) ? `${props.cover}::${props.seed}` : props.seed
   const showDot = Boolean(props.live) || props.tone === 'bad' || props.tone === 'warn'
   const dotTone = props.tone === 'bad' ? 'bad' : props.tone === 'warn' ? 'warn' : 'live'
 
@@ -244,6 +205,8 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
       className=${`lh-tile lh-tile--${props.size}${props.className ? ` ${props.className}` : ''}`}
       data-archetype=${props.archetype}
       data-topic=${props.topic}
+      data-theme-slug=${resolvedTheme}
+      data-auto-mode=${props.autoMode ?? (showCover ? 'curated' : 'poster')}
       data-variant=${String(variant)}
       data-has-cover=${showCover ? 'true' : 'false'}
       data-live=${props.live ? 'true' : 'false'}
@@ -253,7 +216,7 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
         ? html`
             <img
               className="lh-cover-img"
-              src=${coverSrc}
+              src=${effectiveImgSrc}
               alt=${props.alt ?? `${archMeta.label} · ${topicLabel} 커버`}
               loading="lazy"
               decoding="async"
@@ -261,16 +224,11 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
             />
           `
         : html`
-            <svg
-              className="lh-crest-svg"
-              viewBox=${isWide ? '0 0 84 60' : '0 0 48 48'}
-              width="100%"
-              height="100%"
-              aria-hidden="true"
-            >
-              ${renderArchetypeFrame(props.archetype, isWide)}
-              ${renderTopicMotif(props.topic, isWide ? (props.archetype === 'goal' ? 44 : 42) : 24, isWide ? (props.archetype === 'watch' ? 32 : 30) : (props.archetype === 'watch' ? 26 : 24))}
-            </svg>
+            <${LaneGenerativePoster}
+              theme=${resolvedTheme}
+              seed=${posterSeed}
+              wide=${isWide}
+            />
           `}
       ${showDot && html`
         <span className="lh-status-dot" data-tone=${dotTone} aria-hidden="true"></span>
@@ -287,11 +245,18 @@ export interface LaneHeadPopoverProps {
   readonly currentArchetype: LaneArchetype
   readonly explicitArchetype: LaneArchetype | null
   readonly currentCover: string | null
+  readonly autoTheme?: BuiltInCoverSlug
   readonly topic: LaneTopicDomain
   readonly seed: string
   readonly hasOverride: boolean
   readonly disabled?: boolean
   readonly inheritedNote?: string | null
+  readonly isAdmin?: boolean
+  readonly aiCoverAvailable?: boolean
+  readonly aiQuotaExhausted?: boolean
+  readonly aiGenerating?: boolean
+  readonly aiStatusNote?: string | null
+  readonly onGenerateAiCover?: () => void
   readonly onSelectArchetype: (next: LaneArchetype | null) => void
   readonly onSelectCover: (next: string | null) => void
   readonly onResetAuto: () => void
@@ -301,6 +266,14 @@ export interface LaneHeadPopoverProps {
 export function LaneHeadPopover(props: LaneHeadPopoverProps) {
   const disabled = Boolean(props.disabled)
   const autoLabel = LANE_ARCHETYPE_META[props.autoArchetype].label
+  const activeTheme = props.autoTheme ?? defaultCoverThemeForArchetype(props.currentArchetype)
+  const isPosterPinned = isPosterCoverSlug(props.currentCover)
+  const previewPosterSeed = isPosterPinned ? `${props.currentCover}::${props.seed}` : props.seed
+  const showAiGenerateBtn =
+    Boolean(props.isAdmin)
+    && Boolean(props.aiCoverAvailable)
+    && !props.aiQuotaExhausted
+    && props.onGenerateAiCover !== undefined
 
   return html`
     <div
@@ -358,7 +331,7 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
 
       <div className="lh-pop-section">
         <div className="lh-pop-label-row">
-          <span className="lh-pop-label">대표 헤드</span>
+          <span className="lh-pop-label">대표 헤드 (12종 · 자동 다양화)</span>
           ${props.currentCover !== null && !disabled && html`
             <button
               type="button"
@@ -370,25 +343,81 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
             </button>
           `}
         </div>
-        <div className="lh-cover-grid">
+
+        <div className="lh-mode-row">
           <button
             type="button"
-            className="lh-cover-opt"
+            className="lh-mode-btn"
             data-testid=${`${props.testId}-cover-svg`}
             aria-pressed=${props.currentCover === null}
             disabled=${disabled}
+            title="키워드에 맞는 테마 커버를 자동 매칭하고, 같은 테마 형제 레인은 고유 포스터로 구분합니다"
             onClick=${() => props.onSelectCover(null)}
           >
             <${LaneHeadTile}
               archetype=${props.currentArchetype}
               topic=${props.topic}
+              theme=${activeTheme}
               seed=${props.seed}
-              cover=${null}
-              size="thumb"
+              cover=${activeTheme}
+              size="pb-slim"
               alt=""
             />
-            <span className="lh-cover-name">기하학 시그니처</span>
+            <span className="lh-mode-copy">
+              <span className="lh-mode-title">자동 생성</span>
+              <span className="lh-mode-sub">테마 매칭 · 중복 방지</span>
+            </span>
           </button>
+
+          <button
+            type="button"
+            className="lh-mode-btn"
+            data-testid="lane-head-reroll"
+            aria-pressed=${isPosterPinned}
+            disabled=${disabled}
+            title="클릭할 때마다 새 시드의 등각 바우하우스 포스터 구도를 생성합니다"
+            onClick=${() => props.onSelectCover(nextPosterCoverSlug(props.currentCover, props.seed))}
+          >
+            <${LaneHeadTile}
+              archetype=${props.currentArchetype}
+              topic=${props.topic}
+              theme=${activeTheme}
+              seed=${previewPosterSeed}
+              cover=${null}
+              size="pb-slim"
+              alt=""
+            />
+            <span className="lh-mode-copy">
+              <span className="lh-mode-title">새 포스터 구도</span>
+              <span className="lh-mode-sub">
+                ${isPosterPinned ? props.currentCover : '시드 변주 생성'}
+              </span>
+            </span>
+          </button>
+        </div>
+
+        ${showAiGenerateBtn
+          ? html`
+              <button
+                type="button"
+                className="lh-ai-btn"
+                data-testid="lane-head-ai-generate"
+                disabled=${disabled || Boolean(props.aiGenerating)}
+                onClick=${() => props.onGenerateAiCover?.()}
+              >
+                <span className="lh-ai-dot" aria-hidden="true"></span>
+                <span>${props.aiGenerating ? '생성 중…' : 'AI 커버 생성'}</span>
+              </button>
+            `
+          : props.aiStatusNote
+            ? html`<p className="lh-ai-note" data-testid="lane-head-ai-note">${props.aiStatusNote}</p>`
+            : html`<p className="lh-ai-status" data-testid="lane-head-ai-status">${AI_COVER_UNAVAILABLE_STATUS}</p>`}
+
+        ${showAiGenerateBtn && props.aiStatusNote && html`
+          <p className="lh-ai-note" data-testid="lane-head-ai-note">${props.aiStatusNote}</p>
+        `}
+
+        <div className="lh-cover-grid lh-cover-grid--12">
           ${BUILT_IN_LANE_COVERS.map((opt) => html`
             <button
               key=${opt.slug}
@@ -397,15 +426,16 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
               data-testid=${`${props.testId}-cover-${opt.slug}`}
               aria-pressed=${props.currentCover === opt.slug}
               disabled=${disabled}
-              title=${opt.subtitle}
+              title=${`${opt.label} · ${opt.subtitle}`}
               onClick=${() => props.onSelectCover(opt.slug)}
             >
               <${LaneHeadTile}
                 archetype=${props.currentArchetype}
                 topic=${props.topic}
+                theme=${opt.slug}
                 seed=${props.seed}
                 cover=${opt.slug}
-                size="thumb"
+                size="gallery"
                 alt=""
               />
               <span className="lh-cover-name">${opt.label}</span>

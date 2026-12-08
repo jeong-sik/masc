@@ -1,5 +1,6 @@
 /**
- * Shared lane identity, topic domain, cover validation, override persistence,
+ * Shared lane identity, 12-theme cover matching, sibling de-duplication,
+ * procedural `poster-<hex>` slugs, cover validation, override persistence,
  * and 3-tier scale hierarchy unified across `Lanes -> 목록` and `Lanes -> 패치베이`.
  *
  * Pure TypeScript, zero unsafe `as T` wire casts, 100% plain Korean labels,
@@ -20,6 +21,14 @@ export type BuiltInCoverSlug =
   | 'publishing-house'
   | 'music-studio'
   | 'goal-campaign'
+  | 'security-vault'
+  | 'radar-telemetry'
+  | 'data-prism'
+  | 'design-atelier'
+  | 'incident-rescue'
+  | 'knowledge-archive'
+  | 'schedule-chronos'
+  | 'solo-workbench'
 
 export type LaneIdentitySource = 'override' | 'patch' | 'auto'
 
@@ -83,7 +92,17 @@ export const BUILT_IN_COVER_SLUGS: readonly BuiltInCoverSlug[] = [
   'publishing-house',
   'music-studio',
   'goal-campaign',
+  'security-vault',
+  'radar-telemetry',
+  'data-prism',
+  'design-atelier',
+  'incident-rescue',
+  'knowledge-archive',
+  'schedule-chronos',
+  'solo-workbench',
 ] as const
+
+const BUILT_IN_COVER_SET: ReadonlySet<string> = new Set(BUILT_IN_COVER_SLUGS)
 
 export function isLaneArchetype(raw: string): raw is LaneArchetype {
   return raw === 'goal' || raw === 'pipeline' || raw === 'watch' || raw === 'solo'
@@ -96,16 +115,37 @@ export function parseLaneArchetype(raw: string | null | undefined): LaneArchetyp
 }
 
 export function isBuiltInCoverSlug(raw: string): raw is BuiltInCoverSlug {
-  return (
-    raw === 'it-studio'
-    || raw === 'publishing-house'
-    || raw === 'music-studio'
-    || raw === 'goal-campaign'
-  )
+  return BUILT_IN_COVER_SET.has(raw)
 }
 
 const COVER_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const COVER_PATH_RE = /^\/[A-Za-z0-9._/-]+$/
+const POSTER_SLUG_RE = /^poster-[a-z0-9]{1,16}$/
+
+/** Matches procedural seed-based Bauhaus poster cover slugs (valid under `Patchbay_toml.validate_cover`). */
+export function isPosterCoverSlug(raw: string | null | undefined): raw is `poster-${string}` {
+  return typeof raw === 'string' && POSTER_SLUG_RE.test(raw)
+}
+
+let posterRerollCounter = 0
+
+/** Generates a fresh 6-char hex procedural poster slug guaranteed distinct from `prevCover`. */
+export function nextPosterCoverSlug(
+  prevCover: string | null | undefined,
+  baseSeed: string,
+  salt?: number,
+): `poster-${string}` {
+  posterRerollCounter = (posterRerollCounter + 1) >>> 0
+  let step = salt ?? ((Date.now() ^ (posterRerollCounter * 0x9e3779b1)) >>> 0)
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const h = hashLaneSeed(`${baseSeed}::${prevCover ?? ''}::${step}::${attempt}`)
+    const hex = (h & 0xffffff).toString(16).padStart(6, '0')
+    const candidate: `poster-${string}` = `poster-${hex}`
+    if (candidate !== prevCover) return candidate
+    step = (step + 1) >>> 0
+  }
+  return 'poster-1a2b3c'
+}
 
 /**
  * Mirrors strict `Patchbay_toml` CSP-safe `cover` rules (`img-src 'self' data:;`):
@@ -145,6 +185,125 @@ export function hashLaneSeed(seed: string): number {
   }
   return h >>> 0
 }
+
+/* ── 12-Theme Cover Auto-Matching ───────────────────────────────────── */
+
+const COVER_THEME_KEYWORDS: readonly {
+  readonly slug: BuiltInCoverSlug
+  readonly ascii: readonly string[]
+  readonly korean: readonly string[]
+}[] = [
+  {
+    slug: 'security-vault',
+    ascii: ['auth', 'rbac', 'security', 'secret', 'secrets', 'cve', 'audit', 'token', 'oauth', 'vault', 'csrf', 'csp', 'tls', 'acl', 'permission'],
+    korean: ['보안', '인증', '권한', '감사', '시크릿', '토큰', '암호', '취약점'],
+  },
+  {
+    slug: 'incident-rescue',
+    ascii: ['hotfix', 'incident', 'alert', 'crash', 'recover', 'recovery', 'fix', 'bug', 'outage', 'rollback', 'triage', 'blocker', 'emergency', 'rescue'],
+    korean: ['장애', '긴급', '핫픽스', '복구', '오류', '차단', '버그', '수정', '롤백', '대응'],
+  },
+  {
+    slug: 'music-studio',
+    ascii: ['music', 'audio', 'sound', 'stem', 'stems', 'synth', 'mix', 'mixing', 'master', 'mastering', 'track', 'song', 'beat', 'bass', 'bounce', 'remix', 'lufs', 'daw', 'podcast', 'tts'],
+    korean: ['음악', '오디오', '사운드', '스템', '믹싱', '마스터링', '작곡', '신스', '트랙', '프레이즈', '바운스', '리믹스', '녹음', '음성'],
+  },
+  {
+    slug: 'publishing-house',
+    ascii: ['press', 'publish', 'publishing', 'book', 'doc', 'docs', 'write', 'writer', 'writers', 'draft', 'copy', 'proof', 'typeset', 'blog', 'article', 'report', 'changelog', 'guide', 'spec', 'manual', 'folio', 'editorial'],
+    korean: ['출판', '원고', '교열', '교정', '조판', '인쇄', '편집', '집필', '문서', '기사', '가이드', '보고서', '명세', '번역', '표지', '출고', '초안'],
+  },
+  {
+    slug: 'design-atelier',
+    ascii: ['design', 'ui', 'ux', 'css', 'figma', 'layout', 'visual', 'tui', 'theme', 'style', 'typo', 'typography', 'component', 'icon', 'poster', 'canvas', 'atelier'],
+    korean: ['디자인', '화면', '레이아웃', '테마', '스타일', '타이포', '컴포넌트', '시각', '아이콘', '팔레트'],
+  },
+  {
+    slug: 'data-prism',
+    ascii: ['data', 'analytics', 'metric', 'metrics', 'bench', 'benchmark', 'eval', 'sql', 'graphql', 'stats', 'chart', 'query', 'wkbl', 'score', 'dataset', 'prism', 'analyze', 'analysis'],
+    korean: ['데이터', '통계', '분석', '벤치', '지표', '측정', '평가', '차트', '쿼리', '경기', '리서치', '연구'],
+  },
+  {
+    slug: 'knowledge-archive',
+    ascii: ['memory', 'wiki', 'neo4j', 'knowledge', 'kb', 'index', 'search', 'note', 'notes', 'archive', 'retro', 'recall', 'catalog', 'graph'],
+    korean: ['지식', '메모리', '위키', '기억', '색인', '검색', '회고', '노트', '아카이브', '정리'],
+  },
+  {
+    slug: 'schedule-chronos',
+    ascii: ['cron', 'schedule', 'scheduled', 'daily', 'weekly', 'hourly', 'batch', 'timer', 'tick', 'digest', 'morning', 'nightly', 'periodic', 'chronos'],
+    korean: ['정기', '스케줄', '예약', '크론', '배치', '주기', '아침', '일일', '주간', '매일', '매주'],
+  },
+  {
+    slug: 'radar-telemetry',
+    ascii: ['watch', 'patrol', 'radar', 'telemetry', 'health', 'infra', 'sse', 'monitor', 'uptime', 'observer', 'heartbeat', 'log', 'logs', 'poll', 'sync', 'sentry', 'ops', 'stall'],
+    korean: ['관측', '모니터', '순찰', '패트롤', '헬스', '인프라', '상태', '감시', '로그', '점검', '동기화', '정체'],
+  },
+  {
+    slug: 'it-studio',
+    ascii: ['dev', 'code', 'build', 'builder', 'builders', 'ci', 'cd', 'deploy', 'release', 'repo', 'git', 'github', 'pr', 'merge', 'lint', 'test', 'qa', 'api', 'sdk', 'frontend', 'backend', 'sre', 'ocaml', 'dune', 'typescript', 'react', 'relay', 'app', 'ship', 'compile', 'review'],
+    korean: ['개발', '배포', '코드', '리뷰', '빌드', '릴리스', '테스트', '검수', '앱', '구현', '기능', '컴파일', '프로덕트'],
+  },
+  {
+    slug: 'goal-campaign',
+    ascii: ['goal', 'campaign', 'milestone', 'roadmap', 'okr', 'kpi', 'launch', 'epic', 'initiative', 'target', 'quarter', 'sprint'],
+    korean: ['목표', '캠페인', '마일스톤', '로드맵', '달성', '런칭', '분기', '스프린트'],
+  },
+  {
+    slug: 'solo-workbench',
+    ascii: ['solo', 'craft', 'workbench', 'sandbox', 'scratch', 'drafting', 'focus', 'personal'],
+    korean: ['단독', '공방', '집중', '개인', '자율'],
+  },
+]
+
+export function defaultCoverThemeForArchetype(archetype: LaneArchetype): BuiltInCoverSlug {
+  switch (archetype) {
+    case 'goal':
+      return 'goal-campaign'
+    case 'pipeline':
+      return 'it-studio'
+    case 'watch':
+      return 'radar-telemetry'
+    case 'solo':
+      return 'solo-workbench'
+  }
+}
+
+/**
+ * Classifies the strongest matching curated cover theme (`1 of 12`) from plain
+ * Korean/English text fields, falling back cleanly to the archetype's default theme.
+ */
+export function detectLaneCoverTheme(
+  archetype: LaneArchetype,
+  texts: readonly (string | null | undefined)[],
+): BuiltInCoverSlug {
+  const joined = texts
+    .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+    .join(' ')
+    .toLowerCase()
+  if (joined.length > 0) {
+    const tokens = new Set(joined.split(/[^a-z0-9]+/).filter((t) => t.length > 0))
+    let best: BuiltInCoverSlug | null = null
+    let bestScore = 0
+    for (const entry of COVER_THEME_KEYWORDS) {
+      let score = 0
+      for (const kw of entry.korean) {
+        if (joined.includes(kw)) score += 2
+      }
+      for (const kw of entry.ascii) {
+        if (tokens.has(kw)) score += 2
+        else if (kw.length >= 5 && joined.includes(kw)) score += 1
+      }
+      if (score > bestScore) {
+        bestScore = score
+        best = entry.slug
+      }
+    }
+    if (best !== null) return best
+  }
+  return defaultCoverThemeForArchetype(archetype)
+}
+
+/* ── 5-Topic Broad Domain Classifier (retained for accessibility/tags) ─ */
 
 const TOPIC_ORDERED: readonly LaneTopicDomain[] = [
   'code',
@@ -255,8 +414,8 @@ export function detectLaneTopicDomain(seed: string, texts: readonly (string | nu
   return TOPIC_ORDERED[hashLaneSeed(seed) % TOPIC_ORDERED.length]!
 }
 
-export function detectWorkflowLaneTopic(card: WorkflowLaneCard): LaneTopicDomain {
-  const texts: string[] = [
+function collectWorkflowLaneTexts(card: WorkflowLaneCard): readonly string[] {
+  return [
     card.title,
     ...card.groups,
     ...card.runIds,
@@ -265,23 +424,59 @@ export function detectWorkflowLaneTopic(card: WorkflowLaneCard): LaneTopicDomain
     ...card.keepers.map((k) => k.name),
     ...card.tasks.slice(0, 6).map((t) => t.title),
   ]
-  return detectLaneTopicDomain(`${card.id}::${card.title}`, texts)
 }
 
-export function detectPatchTopic(patch: PatchbayPatch, groups: readonly PatchbayGroup[]): LaneTopicDomain {
-  if (patch.cover === 'it-studio') return 'code'
-  if (patch.cover === 'publishing-house') return 'editorial'
-  if (patch.cover === 'music-studio') return 'media'
+export function detectWorkflowLaneTopic(card: WorkflowLaneCard): LaneTopicDomain {
+  return detectLaneTopicDomain(`${card.id}::${card.title}`, collectWorkflowLaneTexts(card))
+}
+
+export function detectWorkflowLaneCoverTheme(
+  card: WorkflowLaneCard,
+  archetype: LaneArchetype,
+): BuiltInCoverSlug {
+  const texts = collectWorkflowLaneTexts(card)
+  const detected = detectLaneCoverTheme(archetype, texts)
+  if (
+    detected === defaultCoverThemeForArchetype(archetype)
+    && archetype === 'watch'
+    && card.schedules.length > 0
+    && card.modules.length === 0
+  ) {
+    return 'schedule-chronos'
+  }
+  return detected
+}
+
+function collectPatchTexts(patch: PatchbayPatch, groups: readonly PatchbayGroup[]): readonly string[] {
   const refGroupIds = collectPatchGroupIds(patch)
   const refGroups = groups.filter((g) => refGroupIds.has(g.id))
-  const texts: string[] = [
+  return [
     patch.id,
     patch.name,
     patch.description,
     ...refGroups.map((g) => `${g.id} ${g.name} ${g.description}`),
     ...patch.cables.slice(0, 12).map((c) => `${c.fromJack} ${c.toJack}`),
   ]
-  return detectLaneTopicDomain(`${patch.id}::${patch.name}`, texts)
+}
+
+export function detectPatchTopic(patch: PatchbayPatch, groups: readonly PatchbayGroup[]): LaneTopicDomain {
+  if (patch.cover === 'it-studio' || patch.cover === 'incident-rescue') return 'code'
+  if (patch.cover === 'publishing-house') return 'editorial'
+  if (patch.cover === 'music-studio' || patch.cover === 'design-atelier') return 'media'
+  if (patch.cover === 'security-vault' || patch.cover === 'radar-telemetry' || patch.cover === 'schedule-chronos') return 'ops'
+  if (patch.cover === 'data-prism' || patch.cover === 'knowledge-archive') return 'research'
+  return detectLaneTopicDomain(`${patch.id}::${patch.name}`, collectPatchTexts(patch, groups))
+}
+
+export function detectPatchCoverTheme(
+  patch: PatchbayPatch,
+  groups: readonly PatchbayGroup[],
+  archetype: LaneArchetype,
+): BuiltInCoverSlug {
+  if (typeof patch.cover === 'string' && isBuiltInCoverSlug(patch.cover)) {
+    return patch.cover
+  }
+  return detectLaneCoverTheme(archetype, collectPatchTexts(patch, groups))
 }
 
 function collectPatchGroupIds(patch: PatchbayPatch): ReadonlySet<string> {
@@ -659,6 +854,7 @@ export interface ResolvedLaneIdentity {
   readonly archetypeSource: LaneIdentitySource
   readonly cover: string | null
   readonly coverSource: LaneIdentitySource
+  readonly autoTheme: BuiltInCoverSlug
   readonly inheritedPatchId: string | null
   readonly topic: LaneTopicDomain
   readonly tier: LaneScaleTier
@@ -706,6 +902,7 @@ export function resolveWorkflowLaneIdentity(
 
   const tier = classifyWorkflowLaneScaleTier(card, archetype, opts.focusedLaneId ?? null)
   const topic = detectWorkflowLaneTopic(card)
+  const autoTheme = detectWorkflowLaneCoverTheme(card, archetype)
   const hasOverride =
     override !== undefined && (override.archetype !== undefined || 'cover' in override)
 
@@ -716,6 +913,7 @@ export function resolveWorkflowLaneIdentity(
     archetypeSource,
     cover,
     coverSource,
+    autoTheme,
     inheritedPatchId: matchedPatch?.id ?? null,
     topic,
     tier,
@@ -723,11 +921,86 @@ export function resolveWorkflowLaneIdentity(
   }
 }
 
+/* ── Deterministic Sibling Auto-Head De-Duplication ─────────────────── */
+
+export type AutoLaneHeadMode = 'pinned' | 'curated' | 'poster'
+
+export interface AutoLaneHeadAssignment {
+  readonly autoMode: AutoLaneHeadMode
+  /** Effective cover passed into `LaneHeadTile` (`null` renders tactile Bauhaus poster). */
+  readonly displayCover: string | null
+  readonly theme: BuiltInCoverSlug
+  readonly posterSeed: string
+}
+
+/**
+ * Assigns zero-config representative artwork across visible lanes without duplicating
+ * curated `.webp` covers on sibling lanes:
+ * - Explicitly pinned lanes (user override or inherited patch cover) keep their cover
+ *   and reserve any built-in `.webp` slug they use.
+ * - The first auto lane claiming a theme receives the curated `.webp` cover (`curated`).
+ * - Any subsequent auto lane sharing that theme automatically receives a unique
+ *   seed-generated tactile Bauhaus isometric poster (`poster`).
+ */
+export function assignAutoLaneHeads(
+  entries: readonly { readonly card: WorkflowLaneCard; readonly identity: ResolvedLaneIdentity }[],
+): ReadonlyMap<string, AutoLaneHeadAssignment> {
+  const claimedCurated = new Set<BuiltInCoverSlug>()
+  for (const { identity } of entries) {
+    if (identity.cover !== null && isBuiltInCoverSlug(identity.cover)) {
+      claimedCurated.add(identity.cover)
+    }
+  }
+
+  const out = new Map<string, AutoLaneHeadAssignment>()
+  const usedPosterSeeds = new Set<string>()
+  for (const { card, identity } of entries) {
+    const baseSeed = `${card.id}::${card.title}`
+    if (identity.cover !== null) {
+      const theme = isBuiltInCoverSlug(identity.cover) ? identity.cover : identity.autoTheme
+      const isPoster = isPosterCoverSlug(identity.cover)
+      out.set(card.id, {
+        autoMode: 'pinned',
+        displayCover: isPoster ? null : identity.cover,
+        theme,
+        posterSeed: isPoster ? `${identity.cover}::${card.id}` : baseSeed,
+      })
+      continue
+    }
+
+    if (!claimedCurated.has(identity.autoTheme)) {
+      claimedCurated.add(identity.autoTheme)
+      out.set(card.id, {
+        autoMode: 'curated',
+        displayCover: identity.autoTheme,
+        theme: identity.autoTheme,
+        posterSeed: baseSeed,
+      })
+    } else {
+      let posterSeed = baseSeed
+      let salt = 1
+      while (usedPosterSeeds.has(posterSeed)) {
+        posterSeed = `${baseSeed}::${salt}`
+        salt += 1
+      }
+      usedPosterSeeds.add(posterSeed)
+      out.set(card.id, {
+        autoMode: 'poster',
+        displayCover: null,
+        theme: identity.autoTheme,
+        posterSeed,
+      })
+    }
+  }
+  return out
+}
+
 export interface ResolvedPatchIdentity {
   readonly autoArchetype: LaneArchetype
   readonly archetype: LaneArchetype
   readonly isArchetypeOverridden: boolean
   readonly cover: string | null
+  readonly autoTheme: BuiltInCoverSlug
   readonly topic: LaneTopicDomain
   readonly tier: LaneScaleTier
   readonly hasOverride: boolean
@@ -742,12 +1015,14 @@ export function resolvePatchIdentity(
   const archetype = explicitArch ?? autoArchetype
   const cover = normalizeLaneCover(patch.cover ?? null)
   const topic = detectPatchTopic(patch, groups)
+  const autoTheme = detectPatchCoverTheme(patch, groups, archetype)
   const tier = classifyPatchScaleTier(patch, groups, archetype)
   return {
     autoArchetype,
     archetype,
     isArchetypeOverridden: explicitArch !== null,
     cover,
+    autoTheme,
     topic,
     tier,
     hasOverride: explicitArch !== null || cover !== null,

@@ -24,12 +24,21 @@ import {
 } from 'react'
 import { pushShellToast } from '../../shell/shell-state'
 import type { GoalItem } from '../work/types'
-import { LaneHeadPopover, LaneHeadTile, type LaneHeadSize } from './lane-head-tile'
+import {
+  AI_COVER_EXHAUSTED_NOTE,
+  isAiCoverQuotaExhausted,
+  LaneHeadPopover,
+  LaneHeadTile,
+  tripAiCoverQuotaCircuitBreaker,
+  type LaneHeadSize,
+} from './lane-head-tile'
 import {
   classifyPatchScaleTier,
   detectPatchTopic,
+  isPosterCoverSlug,
   LANE_ARCHETYPE_META,
   LANE_TIER_LABELS,
+  LANE_TOPIC_LABELS,
   resolvePatchIdentity,
   type LaneArchetype,
 } from './lane-identity'
@@ -541,6 +550,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [opError, setOpError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null)
+  const [aiGenerating, setAiGenerating] = useState(false)
+  const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
+  const [aiStatusNote, setAiStatusNote] = useState<string | null>(null)
 
   const [creatingPatch, setCreatingPatch] = useState(false)
   const [newPatchSlug, setNewPatchSlug] = useState('')
@@ -1235,13 +1247,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
 
     setPresetProgress('패치 저장 중…')
-    const patchToSave =
+    const rawPatch =
       draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch
     const hasExistingSameId = patches.some((p) => p.id === activePreset.patch.id)
-    const targetPatchId =
-      hasExistingSameId && presetConflictMode === 'new'
-        ? nextUniqueSlug(activePreset.patch.id, patches.map((p) => p.id))
-        : activePreset.patch.id
+    const isDisabledCopy = hasExistingSameId && presetConflictMode === 'new'
+    const targetPatchId = isDisabledCopy
+      ? nextUniqueSlug(activePreset.patch.id, patches.map((p) => p.id))
+      : activePreset.patch.id
+    const baseName = rawPatch.name.trim() || activePreset.patch.name || activePreset.patch.id
+    const copyName = baseName.endsWith('(사본)') ? baseName : `${baseName} (사본)`
+    const patchToSave: PatchbayPatch = isDisabledCopy
+      ? { ...rawPatch, id: targetPatchId, name: copyName, enabled: false }
+      : rawPatch
     const toml = renderPatchToml(patchToSave)
     const pRes = await transport.savePatch(targetPatchId, toml)
     if (!mountedRef.current) return
@@ -3223,6 +3240,55 @@ export function PatchbayRack(props: PatchbayRackProps) {
     `
   }
 
+  const handleGeneratePatchAiCover = async () => {
+    if (
+      draft === null
+      || patchIdentity === null
+      || isReadOnly
+      || !props.isAdmin
+      || !snapshot?.aiCoverAvailable
+      || aiQuotaExhausted
+      || isAiCoverQuotaExhausted()
+      || aiGenerating
+      || transport.generateLaneCover === undefined
+    ) {
+      return
+    }
+    setAiGenerating(true)
+    setAiStatusNote(null)
+    const targetPatchId = draft.id
+    const res = await transport.generateLaneCover({
+      title: draft.name.trim() || draft.id,
+      archetype: patchIdentity.archetype,
+      topic: LANE_TOPIC_LABELS[patchIdentity.topic],
+    })
+    if (!mountedRef.current) return
+    setAiGenerating(false)
+    if (!res.ok) {
+      tripAiCoverQuotaCircuitBreaker()
+      setAiQuotaExhausted(true)
+      setAiStatusNote(AI_COVER_EXHAUSTED_NOTE)
+      return
+    }
+    switch (res.value.kind) {
+      case 'generated': {
+        const nextUrl = res.value.coverUrl
+        mutateDraft((prev) => (prev.id === targetPatchId ? { ...prev, cover: nextUrl } : prev))
+        setAiStatusNote(null)
+        pushShellToast('AI 커버가 생성되었습니다. 저장을 눌러 반영하세요.', 'success')
+        return
+      }
+      case 'unavailable':
+        tripAiCoverQuotaCircuitBreaker()
+        setAiQuotaExhausted(true)
+        setAiStatusNote(AI_COVER_EXHAUSTED_NOTE)
+        return
+      case 'validation_failure':
+        setAiStatusNote(res.value.reason)
+        return
+    }
+  }
+
   return html`
     <section
       className="pb-root"
@@ -3251,8 +3317,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 <${LaneHeadTile}
                   archetype=${patchIdentity.archetype}
                   topic=${patchIdentity.topic}
+                  theme=${patchIdentity.autoTheme}
                   seed=${`${draft.id}::${draft.name}`}
-                  cover=${patchIdentity.cover}
+                  cover=${patchIdentity.cover ?? patchIdentity.autoTheme}
+                  autoMode=${patchIdentity.cover === null ? 'curated' : (isPosterCoverSlug(patchIdentity.cover) ? 'poster' : 'pinned')}
                   size=${patchHeadSize}
                   live=${hasAnyLiveCable}
                   tone=${displayedStalled > 0 ? 'warn' : 'idle'}
@@ -3274,10 +3342,19 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   currentArchetype=${patchIdentity.archetype}
                   explicitArchetype=${patchIdentity.isArchetypeOverridden ? patchIdentity.archetype : null}
                   currentCover=${patchIdentity.cover}
+                  autoTheme=${patchIdentity.autoTheme}
                   topic=${patchIdentity.topic}
                   seed=${`${draft.id}::${draft.name}`}
                   hasOverride=${patchIdentity.hasOverride}
                   disabled=${isReadOnly}
+                  isAdmin=${props.isAdmin}
+                  aiCoverAvailable=${Boolean(snapshot?.aiCoverAvailable)}
+                  aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
+                  aiGenerating=${aiGenerating}
+                  aiStatusNote=${aiStatusNote}
+                  onGenerateAiCover=${transport.generateLaneCover !== undefined
+                    ? () => { void handleGeneratePatchAiCover() }
+                    : undefined}
                   onSelectArchetype=${(nextArch: LaneArchetype | null) =>
                     mutateDraft((prev) => ({ ...prev, archetype: nextArch }))}
                   onSelectCover=${(nextCover: string | null) =>
@@ -3755,7 +3832,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       disabled=${saving}
                       onChange=${() => setPresetConflictMode('new')}
                     />
-                    <span>새 패치 ID로 저장 (<code className="mono">${suggestedPresetId}</code>)</span>
+                    <span className="pb-conflict-copy">
+                      <span className="pb-conflict-label">
+                        새 패치 ID로 비활성 사본 저장 (<code className="mono">${suggestedPresetId}</code>)
+                      </span>
+                      <span className="pb-conflict-hint">
+                        기존 패치와 신호가 중복 실행되지 않도록 비활성 상태로 저장됩니다. 확인 후 상단에서 활성화하세요.
+                      </span>
+                    </span>
                   </label>
                   <label className="pb-conflict-opt" data-selected=${presetConflictMode === 'overwrite' ? 'true' : 'false'}>
                     <input
@@ -3767,7 +3851,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       disabled=${saving}
                       onChange=${() => setPresetConflictMode('overwrite')}
                     />
-                    <span>기존 패치(<code className="mono">${activePreset.patch.id}</code>) 덮어쓰기</span>
+                    <span className="pb-conflict-copy">
+                      <span className="pb-conflict-label">
+                        기존 패치(<code className="mono">${activePreset.patch.id}</code>) 덮어쓰기
+                      </span>
+                      <span className="pb-conflict-hint">
+                        기존 패치 설정을 이 프리셋 초기 구성으로 교체합니다.
+                      </span>
+                    </span>
                   </label>
                 </div>
               </div>

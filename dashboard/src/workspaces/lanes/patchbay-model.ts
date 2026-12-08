@@ -182,6 +182,7 @@ export interface PatchbaySnapshot {
   readonly availableTools: readonly PatchbayToolPort[]
   readonly availableAddons: readonly PatchbayAddonPort[]
   readonly configuredKeeperNames?: readonly string[]
+  readonly aiCoverAvailable?: boolean
   readonly goalThroughput: PatchbayGoalThroughput
   readonly stateError: string | null
 }

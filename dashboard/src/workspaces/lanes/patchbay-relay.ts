@@ -19,6 +19,10 @@ import {
 } from 'relay-runtime'
 import type { PatchbayRelayDeleteKeeperGroupMutation } from '../../__generated__/PatchbayRelayDeleteKeeperGroupMutation.graphql'
 import type { PatchbayRelayDeletePatchMutation } from '../../__generated__/PatchbayRelayDeletePatchMutation.graphql'
+import type {
+  PatchbayLaneArchetype,
+  PatchbayRelayGenerateLaneCoverMutation,
+} from '../../__generated__/PatchbayRelayGenerateLaneCoverMutation.graphql'
 import patchbayGroupFragment, {
   type PatchbayRelayGroup_group$data,
   type PatchbayRelayGroup_group$key,
@@ -89,6 +93,17 @@ export type SetKeeperGroupOutcome =
   | { readonly kind: 'keeper_not_found'; readonly reason: string }
   | { readonly kind: 'validation_failure'; readonly reason: string }
 
+export interface GenerateLaneCoverInput {
+  readonly title: string
+  readonly archetype: LaneArchetype | null
+  readonly topic: string | null
+}
+
+export type GenerateLaneCoverOutcome =
+  | { readonly kind: 'generated'; readonly coverUrl: string; readonly runtimeId: string }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+  | { readonly kind: 'validation_failure'; readonly reason: string }
+
 export interface SaveGroupInput {
   readonly id: string
   readonly name: string
@@ -104,6 +119,7 @@ export interface PatchbayTransport {
   readonly saveGroup: (input: SaveGroupInput) => Promise<Result<SaveGroupOutcome, ApiError>>
   readonly deleteGroup: (id: string) => Promise<Result<DeleteGroupOutcome, ApiError>>
   readonly setKeeperGroup?: (keeperName: string, groupId: string | null) => Promise<Result<SetKeeperGroupOutcome, ApiError>>
+  readonly generateLaneCover?: (input: GenerateLaneCoverInput) => Promise<Result<GenerateLaneCoverOutcome, ApiError>>
 }
 
 const patchbayRelayGroupFragment = graphql`
@@ -232,6 +248,7 @@ const patchbayRelayQuery = graphql`
       }
       stateError
       configuredKeeperNames
+      aiCoverAvailable
     }
   }
 `
@@ -345,6 +362,28 @@ const patchbaySetKeeperGroupMutation = graphql`
   }
 `
 
+const patchbayGenerateLaneCoverMutation = graphql`
+  mutation PatchbayRelayGenerateLaneCoverMutation(
+    $archetype: PatchbayLaneArchetype
+    $title: String!
+    $topic: String
+  ) {
+    generateLaneCover(archetype: $archetype, title: $title, topic: $topic) {
+      __typename
+      ... on GenerateLaneCoverSuccess {
+        coverUrl
+        runtimeId
+      }
+      ... on LaneCoverGeneratorUnavailable {
+        reason
+      }
+      ... on LaneCoverValidationFailure {
+        reason
+      }
+    }
+  }
+`
+
 // Keep local references live so TS `noUnusedLocals` treats the compiler-transformed
 // tagged fragment literals identically to the imported fragment artifacts.
 void patchbayRelayGroupFragment
@@ -396,6 +435,20 @@ function mapLaneArchetype(raw: string | null | undefined): LaneArchetype | null 
       return 'solo'
     default:
       throw new Error(`Unknown PatchbayLaneArchetype: ${raw}`)
+  }
+}
+
+function toGraphqlLaneArchetype(raw: LaneArchetype | null): PatchbayLaneArchetype | null {
+  if (raw === null) return null
+  switch (raw) {
+    case 'goal':
+      return 'GOAL'
+    case 'pipeline':
+      return 'PIPELINE'
+    case 'watch':
+      return 'WATCH'
+    case 'solo':
+      return 'SOLO'
   }
 }
 
@@ -533,6 +586,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     availableTools,
     availableAddons,
     configuredKeeperNames: [...data.configuredKeeperNames],
+    aiCoverAvailable: data.aiCoverAvailable,
     goalThroughput: {
       activeGoalCount: data.goalThroughput.activeGoalCount,
       patchedGroupCount: data.goalThroughput.patchedGroupCount,
@@ -752,6 +806,33 @@ export const defaultPatchbayTransport: PatchbayTransport = {
         return ok({ kind: 'validation_failure', reason: payload.reason })
       default:
         return err(failClosedDecode(`Unknown SetKeeperGroupResult: ${payload.__typename}`))
+    }
+  },
+
+  async generateLaneCover(input) {
+    const res = await commitRelayMutation<PatchbayRelayGenerateLaneCoverMutation>(
+      patchbayGenerateLaneCoverMutation,
+      {
+        archetype: toGraphqlLaneArchetype(input.archetype),
+        title: input.title,
+        topic: input.topic,
+      },
+    )
+    if (!res.ok) return res
+    const payload = res.value.generateLaneCover
+    switch (payload.__typename) {
+      case 'GenerateLaneCoverSuccess':
+        return ok({
+          kind: 'generated',
+          coverUrl: payload.coverUrl,
+          runtimeId: payload.runtimeId,
+        })
+      case 'LaneCoverGeneratorUnavailable':
+        return ok({ kind: 'unavailable', reason: payload.reason })
+      case 'LaneCoverValidationFailure':
+        return ok({ kind: 'validation_failure', reason: payload.reason })
+      default:
+        return err(failClosedDecode(`Unknown GenerateLaneCoverResult: ${payload.__typename}`))
     }
   },
 }

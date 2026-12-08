@@ -133,6 +133,54 @@ let test_tail_after_each_line () =
     (tail_text path)
 ;;
 
+let continuation_text = function
+  | Store.Continues_a_rolled_over_turn -> "continues a rolled-over turn"
+  | Store.No_rolled_over_turn -> "no rolled-over turn"
+;;
+
+let continuation_of ?(trace_id = "trace-1") path =
+  match Store.read_tail_and_unit_end path with
+  | Ok (tail, unit_end) -> continuation_text (Store.continuation ~trace_id tail unit_end)
+  | Error error -> read_error_text error
+;;
+
+(* RFC turn-rolls-over-when-one-turn-overflows-the-window, D4: the tail
+   carries the line that ended its last unit. A rolled-over [Closed] says the
+   next turn continues it, an [Opened] after it does not change that, and a
+   later [Closed] or [Reset] does. *)
+let test_the_tail_names_the_line_that_ended_its_last_unit () =
+  let path = new_path () in
+  check string "nothing written" "no rolled-over turn" (continuation_of path);
+  let after_start = appended path ~at_end:0 (started, []) in
+  check string "a started log" "no rolled-over turn" (continuation_of path);
+  let after_opened = appended path ~at_end:after_start (opened 4, []) in
+  let after_rolled =
+    appended path ~at_end:after_opened (closed ~outcome:Log.Rolled_over after_start 7, [])
+  in
+  check string "a rolled-over turn" "continues a rolled-over turn" (continuation_of path);
+  check string "on another trace" "no rolled-over turn" (continuation_of ~trace_id:"trace-2" path);
+  (match Store.read_tail_and_unit_end path with
+   | Ok (Written { point; _ }, Some (Turn_closed Rolled_over)) ->
+     check int "the point is the rolled-over turn's end" 7 point.closed_messages
+   | Ok ((_ : Store.tail), (_ : Store.unit_end option)) ->
+     fail "the tail does not end with a rolled-over Closed"
+   | Error error -> fail (read_error_text error));
+  let after_next_opened = appended path ~at_end:after_rolled (opened 7, []) in
+  check string "the next turn admitted after it" "continues a rolled-over turn"
+    (continuation_of path);
+  let after_next_closed =
+    appended path ~at_end:after_next_opened (closed after_rolled 9, [])
+  in
+  check string "the next turn closed" "no rolled-over turn" (continuation_of path);
+  let after_second_roll =
+    appended path ~at_end:after_next_closed
+      (opened 9, [ closed ~outcome:Log.Rolled_over after_next_closed 11 ])
+  in
+  check string "a second rollover" "continues a rolled-over turn" (continuation_of path);
+  let (_ : int) = appended path ~at_end:after_second_roll (reset 11 0, []) in
+  check string "a reset after it" "no rolled-over turn" (continuation_of path)
+;;
+
 (* An admission that finds the last turn unclosed closes it and opens its own
    in one append. *)
 let test_two_lines_in_one_append () =
@@ -268,6 +316,8 @@ let () =
   run "keeper_turn_log_store"
     [ ( "tail"
       , [ test_case "after each kind of line" `Quick test_tail_after_each_line
+        ; test_case "the tail names the line that ended its last unit" `Quick
+            test_the_tail_names_the_line_that_ended_its_last_unit
         ; test_case "a torn fragment" `Quick test_torn_fragment
         ; test_case "a tail that cannot be read" `Quick test_tail_that_cannot_be_read
         ; test_case "reads only as far as it must" `Quick test_reads_only_as_far_as_it_must

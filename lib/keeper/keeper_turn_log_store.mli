@@ -64,6 +64,30 @@ val read_error_to_string : read_error -> string
     rules produced that is a few lines. *)
 val read_tail : string -> (tail, read_error) result
 
+(** The line that ended the last unit a tail names, the one its [point]
+    comes from. *)
+type unit_end =
+  | Log_began
+  | Turn_closed of Keeper_turn_log.outcome
+  | History_reset
+
+val read_tail_and_unit_end : string -> (tail * unit_end option, read_error) result
+(** {!read_tail} and, from the same read, the line that ended its last unit.
+    [None] exactly when nothing is written. An [Opened] does not end a unit,
+    so a turn admitted after that line reads the same end. *)
+
+(** Whether the turn that opens next continues a turn that rolled over at the
+    input limit (RFC turn-rolls-over-when-one-turn-overflows-the-window,
+    D4). *)
+type continuation =
+  | Continues_a_rolled_over_turn
+  | No_rolled_over_turn
+
+val continuation : trace_id:string -> tail -> unit_end option -> continuation
+(** [Continues_a_rolled_over_turn] when the last unit on [trace_id] ended with
+    a [Closed] whose outcome is [Rolled_over]. A later [Closed] or [Reset],
+    another trace, or nothing written says [No_rolled_over_turn]. *)
+
 (** The line that starts the log. It is the first line, at offset 0. *)
 type start =
   { id : Keeper_turn_log.Log_id.t

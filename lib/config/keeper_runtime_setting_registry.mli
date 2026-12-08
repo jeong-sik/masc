@@ -52,6 +52,7 @@ type category =
   | Metrics
   | Memory
   | Media
+  | Board
   | Transport
   | Sandbox
   | Web_search

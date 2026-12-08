@@ -149,8 +149,6 @@ let graphql_csp_header nonce =
      worker-src 'self' blob:"
     (Csp_nonce.source nonce)
 
-let assets_root = Web_dashboard.assets_root
-
 let asset_content_type name =
   if Filename.check_suffix name ".css" then
     "text/css; charset=utf-8"
@@ -175,25 +173,12 @@ let asset_content_type name =
   else
     "application/octet-stream"
 
-(* Static asset bodies (Playground) served on the HTTP handler
-   fiber.  [Fs_compat.load_file] is Eio-native when the global fs is wired
-   (prod boot), so the file read no longer blocks the whole domain. *)
-let read_file path =
-  try Ok (Fs_compat.load_file path)
-  with Eio.Cancel.Cancelled _ as e -> raise e | exn -> Error (Printexc.to_string exn)
-
-(** Local GraphQL Playground assets *)
-let playground_asset_root () =
-  Option.map (fun root -> Filename.concat root "playground") (assets_root ())
-
-let playground_asset_path name =
-  Option.map (fun root -> Filename.concat root name) (playground_asset_root ())
-
+(** GraphQL Playground assets, served from the copy built into the binary. *)
 let serve_playground_asset name _request reqd =
-  match Option.map read_file (playground_asset_path name) with
-  | Some (Ok body) ->
+  match Embedded_playground.read name with
+  | Some body ->
       Http.Response.bytes ~content_type:(asset_content_type name) body reqd
-  | None | Some (Error _) ->
+  | None ->
       Http.Response.not_found reqd
 
 (* The tag policy lives with the responder that emits it, so the HTML route

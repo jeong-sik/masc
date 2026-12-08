@@ -1,0 +1,26 @@
+(include_subdirs no)
+
+(library
+ (name embedded_playground)
+ (public_name masc.embedded_playground)
+ (modules embedded_playground)
+ (wrapped false))
+
+; The GraphQL Playground script and stylesheet that GET /graphql loads, written
+; into the binary the way embedded_config carries config/. -m plain produces
+;   val read : string -> string option
+;   val file_list : string list
+; with each path relative to assets/playground (static/js/middleware.js). Only
+; .js and .css files are carried, so a Finder's .DS_Store in the source
+; directory is not served. The page and the files it loads are then always the
+; ones this binary was built with, wherever the binary is installed: the install
+; scripts copied only assets/dashboard, so a server under ~/.local/bin answered
+; the page and a 404 for both files.
+(rule
+ (target embedded_playground.ml)
+ (deps
+  (source_tree ../../assets/playground))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain -e js -e css ../../assets/playground))))

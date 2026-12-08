@@ -1,0 +1,1209 @@
+module FC = Patchbay_first_class
+module BL = Patchbay_bay_layout
+module SD = Patchbay_sticky_dock
+
+let ok_str ~ctx = function
+  | Ok v -> v
+  | Error msg -> Alcotest.failf "%s: %s" ctx msg
+
+let slug_exn s = ok_str ~ctx:("slug:" ^ s) (FC.validate_slug s)
+let out_exn s = ok_str ~ctx:("out:" ^ s) (FC.parse_out_jack s)
+let in_exn s = ok_str ~ctx:("in:" ^ s) (FC.parse_in_jack s)
+
+let cable id from_s to_s : BL.cable_edge =
+  { BL.id; BL.from_jack = out_exn from_s; BL.to_jack = in_exn to_s }
+
+let empty_ctx ?(is_admin = true) ?(operator_authority = false)
+    ?(utilities = []) ?(mounted = []) ?(bays = []) ?(cables = [])
+    ?(peer_patches = []) ?(addon_catalog = []) () : SD.patch_context =
+  {
+    SD.patch_id = "main-patch";
+    is_admin;
+    operator_authority;
+    utilities;
+    mounted;
+    bays;
+    cables;
+    peer_patches;
+    addon_catalog;
+    known_keepers = [ "a"; "b"; "c"; "d"; "e" ];
+    known_groups = [ slug_exn "builders"; slug_exn "reviewers" ];
+    known_goals = [ "goal-42" ];
+    known_fusions = [ slug_exn "joj" ];
+    known_sub_boards = [ slug_exn "rfc" ];
+    known_schedules = [ "hourly" ];
+    known_tools = [ "masc_transition" ];
+  }
+
+let bay_strings (layout : BL.rack_layout) =
+  List.map
+    (fun (b : BL.stage_bay) -> List.map FC.module_addr_to_string b.BL.modules)
+    layout.BL.bays
+
+let question_ids (qs : SD.intake_question list) =
+  List.map (fun (q : SD.intake_question) -> q.SD.field_id) qs
+
+let default_thresholds : SD.snap_thresholds =
+  ok_str ~ctx:"default_thresholds"
+    (SD.validate_thresholds ~acquire_radius:24.0 ~release_radius:36.0
+       ~switch_margin:6.0)
+
+(* ------------------------------------------------------------------------- *)
+(* 1. Schmitt-trigger hysteresis & incompatible target refusal               *)
+(* ------------------------------------------------------------------------- *)
+
+let test_hysteresis_and_refusals () =
+  (match
+     SD.validate_thresholds ~acquire_radius:24.0 ~release_radius:36.0
+       ~switch_margin:6.0
+   with
+  | Ok _ -> ()
+  | Error e -> Alcotest.fail e);
+  (match
+     SD.validate_thresholds ~acquire_radius:40.0 ~release_radius:20.0
+       ~switch_margin:4.0
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "release < acquire must be rejected");
+  (match
+     SD.validate_thresholds ~acquire_radius:24.0 ~release_radius:36.0
+       ~switch_margin:0.0
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "switch_margin <= 0 must be rejected");
+  (match
+     SD.validate_thresholds ~acquire_radius:24.0 ~release_radius:36.0
+       ~switch_margin:40.0
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "switch_margin > release_radius must be rejected");
+  let ctx =
+    empty_ctx
+      ~cables:
+        [ cable "a-to-b" "addon:r/a.out.obs" "addon:r/b.in.refresh" ]
+      ()
+  in
+  let target_b = SD.Snap_in_jack (in_exn "keeper:b.in.inbox") in
+  let target_c = SD.Snap_in_jack (in_exn "keeper:c.in.inbox") in
+  let cands =
+    [
+      { SD.target = target_b; anchor = { x = 100.0; y = 100.0 } };
+      { SD.target = target_c; anchor = { x = 150.0; y = 100.0 } };
+    ]
+  in
+  let subject = SD.Drag_cable_from_jack (out_exn "keeper:a.out.turn_closed") in
+  (* Outside acquire radius -> free *)
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+       ~current_latch:None ~pointer:{ x = 60.0; y = 100.0 } ~candidates:cands
+   with
+  | SD.Snap_free -> ()
+  | SD.Snap_latched _ | SD.Snap_near_refused _ ->
+      Alcotest.fail "expected Snap_free outside acquire_radius");
+  (* Inside acquire radius (dist = 20 <= 24) -> latched onto target_b *)
+  let latched_b =
+    match
+      SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+        ~current_latch:None ~pointer:{ x = 80.0; y = 100.0 } ~candidates:cands
+    with
+    | SD.Snap_latched l ->
+        Alcotest.(check bool)
+          "latched target_b" true
+          (SD.equal_snap_target l.target target_b);
+        l
+    | SD.Snap_free | SD.Snap_near_refused _ ->
+        Alcotest.fail "expected Snap_latched on target_b"
+  in
+  (* Inside hysteresis band (dist = 30, between 24 and 36) -> STILL holds target_b *)
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+       ~current_latch:(Some latched_b) ~pointer:{ x = 70.0; y = 100.0 }
+       ~candidates:cands
+   with
+  | SD.Snap_latched l ->
+      Alcotest.(check bool)
+        "holds target_b in hysteresis band" true
+        (SD.equal_snap_target l.target target_b)
+  | SD.Snap_free | SD.Snap_near_refused _ ->
+      Alcotest.fail "expected hysteresis hold at dist 30");
+  (* Closer compatible challenger enters acquire_radius (dist_c = 18 <= 24 < dist_b = 32) *)
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+       ~current_latch:(Some latched_b) ~pointer:{ x = 132.0; y = 100.0 }
+       ~candidates:cands
+   with
+  | SD.Snap_latched l ->
+      Alcotest.(check bool)
+        "switches to strictly closer target_c" true
+        (SD.equal_snap_target l.target target_c)
+  | SD.Snap_free | SD.Snap_near_refused _ ->
+      Alcotest.fail "expected switch to target_c");
+  (* Beyond release_radius (dist = 40 > 36) -> releases *)
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+       ~current_latch:(Some latched_b) ~pointer:{ x = 60.0; y = 100.0 }
+       ~candidates:cands
+   with
+  | SD.Snap_free -> ()
+  | SD.Snap_latched _ | SD.Snap_near_refused _ ->
+      Alcotest.fail "expected release beyond release_radius");
+  (* Output-only target refused with Snap_near_refused *)
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+       ~current_latch:None ~pointer:{ x = 10.0; y = 10.0 }
+       ~candidates:
+         [
+           {
+             SD.target = SD.Snap_in_card (FC.Mod_tool "masc_transition");
+             anchor = { x = 10.0; y = 10.0 };
+           };
+         ]
+   with
+  | SD.Snap_near_refused { reason = SD.Refuse_output_only_target _; _ } -> ()
+  | SD.Snap_free | SD.Snap_latched _ | SD.Snap_near_refused _ ->
+      Alcotest.fail "expected Refuse_output_only_target on Mod_tool");
+  (* Output-only module cannot splice onto a cable *)
+  (match
+     SD.evaluate_target_compatibility ~ctx
+       ~subject:(SD.Drag_module_bound (FC.Mod_schedule "hourly"))
+       (SD.Snap_cable_splice { cable_id = "a-to-b" })
+   with
+  | Error (SD.Refuse_output_only_target _) -> ()
+  | Ok () | Error _ -> Alcotest.fail "schedule must not splice onto cable");
+  (* Turnless addon cycle refused at snap time *)
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds
+       ~subject:(SD.Drag_cable_from_jack (out_exn "addon:r/b.out.obs"))
+       ~current_latch:None ~pointer:{ x = 0.0; y = 0.0 }
+       ~candidates:
+         [
+           {
+             SD.target = SD.Snap_in_jack (in_exn "addon:r/a.in.refresh");
+             anchor = { x = 0.0; y = 0.0 };
+           };
+         ]
+   with
+  | SD.Snap_near_refused { reason = SD.Refuse_turnless_cycle _; _ } -> ()
+  | SD.Snap_free | SD.Snap_latched _ | SD.Snap_near_refused _ ->
+      Alcotest.fail "expected Refuse_turnless_cycle on addon:r/b -> addon:r/a");
+  (* Midpoint round-trip jitter hysteresis between adjacent targets (x=100 & x=130) *)
+  let adj_cands =
+    [
+      { SD.target = target_b; anchor = { x = 100.0; y = 100.0 } };
+      { SD.target = target_c; anchor = { x = 130.0; y = 100.0 } };
+    ]
+  in
+  let latch_adj_b =
+    match
+      SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+        ~current_latch:None ~pointer:{ x = 102.0; y = 100.0 }
+        ~candidates:adj_cands
+    with
+    | SD.Snap_latched l -> l
+    | SD.Snap_free | SD.Snap_near_refused _ ->
+        Alcotest.fail "expected initial latch on adjacent target_b"
+  in
+  (* Jitter across midpoint 114.9 <-> 115.1 (margin 0.2 < 6.0) stays on target_b *)
+  let latch_after_jitter_b =
+    match
+      SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+        ~current_latch:(Some latch_adj_b) ~pointer:{ x = 115.1; y = 100.0 }
+        ~candidates:adj_cands
+    with
+    | SD.Snap_latched l ->
+        Alcotest.(check bool)
+          "holds target_b across 115.1 jitter" true
+          (SD.equal_snap_target l.target target_b);
+        l
+    | SD.Snap_free | SD.Snap_near_refused _ ->
+        Alcotest.fail "expected target_b latch held at x=115.1"
+  in
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+       ~current_latch:(Some latch_after_jitter_b)
+       ~pointer:{ x = 114.9; y = 100.0 } ~candidates:adj_cands
+   with
+  | SD.Snap_latched l ->
+      Alcotest.(check bool)
+        "still holds target_b at 114.9" true
+        (SD.equal_snap_target l.target target_b)
+  | SD.Snap_free | SD.Snap_near_refused _ ->
+      Alcotest.fail "expected target_b latch held at x=114.9");
+  (* Decisive move to x=119.0 (dist_c=11, dist_b=19, delta=8 >= 6) switches to target_c *)
+  let latch_adj_c =
+    match
+      SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+        ~current_latch:(Some latch_after_jitter_b)
+        ~pointer:{ x = 119.0; y = 100.0 } ~candidates:adj_cands
+    with
+    | SD.Snap_latched l ->
+        Alcotest.(check bool)
+          "switches to target_c once switch_margin cleared" true
+          (SD.equal_snap_target l.target target_c);
+        l
+    | SD.Snap_free | SD.Snap_near_refused _ ->
+        Alcotest.fail "expected switch to target_c at x=119.0"
+  in
+  (* Jitter back across midpoint to 114.9 holds target_c *)
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+       ~current_latch:(Some latch_adj_c) ~pointer:{ x = 114.9; y = 100.0 }
+       ~candidates:adj_cands
+   with
+  | SD.Snap_latched l ->
+      Alcotest.(check bool)
+        "holds target_c across 114.9 jitter" true
+        (SD.equal_snap_target l.target target_c)
+  | SD.Snap_free | SD.Snap_near_refused _ ->
+      Alcotest.fail "expected target_c latch held at x=114.9");
+  (* Decisive move back to x=111.0 (dist_b=11, dist_c=19, delta=8 >= 6) switches back to target_b *)
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds ~subject
+       ~current_latch:(Some latch_adj_c) ~pointer:{ x = 111.0; y = 100.0 }
+       ~candidates:adj_cands
+   with
+  | SD.Snap_latched l ->
+      Alcotest.(check bool)
+        "switches back to target_b at x=111.0" true
+        (SD.equal_snap_target l.target target_b)
+  | SD.Snap_free | SD.Snap_near_refused _ ->
+      Alcotest.fail "expected switch back to target_b at x=111.0");
+  (* Card-drag duplicate cable pre-snap refusals (P3-1) *)
+  let dup_ctx =
+    empty_ctx
+      ~cables:
+        [
+          cable "art-b" "domain:artifacts.out.artifact_published"
+            "keeper:b.in.inbox";
+        ]
+      ()
+  in
+  (match
+     SD.evaluate_target_compatibility ~ctx:dup_ctx
+       ~subject:
+         (SD.Drag_cable_from_jack
+            (out_exn "domain:artifacts.out.artifact_published"))
+       (SD.Snap_in_card (FC.Mod_keeper "b"))
+   with
+  | Error (SD.Refuse_duplicate_cable _) -> ()
+  | Ok () -> Alcotest.fail "jack -> keeper card duplicate must be refused"
+  | Error r ->
+      Alcotest.failf "expected Refuse_duplicate_cable, got %s"
+        (SD.refusal_reason_to_string r));
+  (match
+     SD.evaluate_target_compatibility ~ctx:dup_ctx
+       ~subject:(SD.Drag_cable_from_card FC.Mod_artifacts)
+       (SD.Snap_in_jack (in_exn "keeper:b.in.inbox"))
+   with
+  | Error (SD.Refuse_duplicate_cable _) -> ()
+  | Ok () -> Alcotest.fail "card -> jack duplicate must be refused"
+  | Error r ->
+      Alcotest.failf "expected Refuse_duplicate_cable, got %s"
+        (SD.refusal_reason_to_string r));
+  (match
+     SD.evaluate_target_compatibility ~ctx:dup_ctx
+       ~subject:(SD.Drag_cable_from_card FC.Mod_artifacts)
+       (SD.Snap_in_card (FC.Mod_keeper "b"))
+   with
+  | Error (SD.Refuse_duplicate_cable _) -> ()
+  | Ok () -> Alcotest.fail "card -> card duplicate must be refused"
+  | Error r ->
+      Alcotest.failf "expected Refuse_duplicate_cable, got %s"
+        (SD.refusal_reason_to_string r));
+  (* Broken baseline patch returns Refuse_invalid_patch_layout (P3-2) *)
+  let broken_ctx =
+    empty_ctx
+      ~cables:
+        [
+          cable "same" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+          cable "same" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
+        ]
+      ()
+  in
+  (match
+     SD.evaluate_target_compatibility ~ctx:broken_ctx
+       ~subject:(SD.Drag_module_bound (FC.Mod_keeper "d"))
+       (SD.Snap_bay_gap { insert_index = 0 })
+   with
+  | Error (SD.Refuse_invalid_patch_layout (BL.Duplicate_cable_id "same")) -> ()
+  | Ok () -> Alcotest.fail "broken patch layout must be refused"
+  | Error r ->
+      Alcotest.failf "expected Refuse_invalid_patch_layout, got %s"
+        (SD.refusal_reason_to_string r));
+  (* Incompatible payload refs refused at snap & compatibility time *)
+  (match
+     SD.evaluate_target_compatibility ~ctx
+       ~subject:(SD.Drag_cable_from_jack (out_exn "group:builders.out.all_idle"))
+       (SD.Snap_in_jack (in_exn "fusion:joj.in.deliberate"))
+   with
+  | Error (SD.Refuse_incompatible_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "all_idle -> fusion.in.deliberate must be refused"
+  | Error r ->
+      Alcotest.failf "expected Refuse_incompatible_payload_refs, got %s"
+        (SD.refusal_reason_to_string r));
+  (match
+     SD.resolve_pointer_snap ~ctx ~thresholds:default_thresholds
+       ~subject:(SD.Drag_cable_from_jack (out_exn "group:builders.out.all_idle"))
+       ~current_latch:None ~pointer:{ x = 0.0; y = 0.0 }
+       ~candidates:
+         [
+           {
+             SD.target = SD.Snap_in_card (FC.Mod_fusion (slug_exn "joj"));
+             anchor = { x = 0.0; y = 0.0 };
+           };
+         ]
+   with
+  | SD.Snap_near_refused { reason = SD.Refuse_incompatible_payload_refs _; _ } ->
+      ()
+  | SD.Snap_free | SD.Snap_latched _ | SD.Snap_near_refused _ ->
+      Alcotest.fail
+        "expected Refuse_incompatible_payload_refs on all_idle -> fusion card");
+  (match
+     SD.evaluate_target_compatibility ~ctx
+       ~subject:(SD.Drag_cable_from_jack (out_exn "schedule:hourly.out.tick"))
+       (SD.Snap_in_jack (in_exn "group:builders.in.route_owner"))
+   with
+  | Error (SD.Refuse_incompatible_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "schedule.out.tick -> group.in.route_owner must be refused"
+  | Error r ->
+      Alcotest.failf "expected Refuse_incompatible_payload_refs, got %s"
+        (SD.refusal_reason_to_string r));
+  (match
+     SD.evaluate_target_compatibility ~ctx
+       ~subject:(SD.Drag_cable_from_jack (out_exn "group:builders.out.stalled"))
+       (SD.Snap_in_jack (in_exn "group:reviewers.in.route_owner"))
+   with
+  | Ok () -> ()
+  | Error r ->
+      Alcotest.failf "stalled -> group.in.route_owner should pass (#57826 parity): %s"
+        (SD.refusal_reason_to_string r))
+
+(* ------------------------------------------------------------------------- *)
+(* 2. 0-Question fast-path module drag (serial gap & vertical parallel slot) *)
+(* ------------------------------------------------------------------------- *)
+
+let test_fast_path_module_drag () =
+  let serial_ctx =
+    empty_ctx
+      ~cables:
+        [
+          cable "c1" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+          cable "c2" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
+          cable "c3" "keeper:c.out.turn_closed" "keeper:d.in.inbox";
+        ]
+      ()
+  in
+  let s0 = SD.start_drag (SD.Drag_module_bound (FC.Mod_keeper "e")) in
+  let s1 =
+    SD.move_drag ~ctx:serial_ctx ~thresholds:default_thresholds
+      ~pointer:{ x = 400.0; y = 50.0 }
+      ~candidates:
+        [
+          {
+            SD.target = SD.Snap_bay_gap { insert_index = 4 };
+            anchor = { x = 405.0; y = 50.0 };
+          };
+        ]
+      s0
+  in
+  (match SD.drop_drag ~ctx:serial_ctx s1 with
+  | Ok (SD.Session_idle, SD.Drop_committed commit) ->
+      Alcotest.(check (list (list string)))
+        "5 serial bays persisted after fast drop"
+        [
+          [ "keeper:a" ];
+          [ "keeper:b" ];
+          [ "keeper:c" ];
+          [ "keeper:d" ];
+          [ "keeper:e" ];
+        ]
+        (bay_strings commit.layout);
+      Alcotest.(check int) "5 pinned bays" 5 (List.length commit.bays)
+  | Ok _ | Error _ ->
+      Alcotest.fail "expected immediate Drop_committed for bound module gap drop");
+  (* Stacking keeper:d into Bay 1 = [a, b, c] between ga and na *)
+  let diamond_ctx =
+    empty_ctx
+      ~cables:
+        [
+          cable "fa" "group:ga.out.task_submitted" "keeper:a.in.inbox";
+          cable "fb" "group:ga.out.task_submitted" "keeper:b.in.inbox";
+          cable "fc" "group:ga.out.task_submitted" "keeper:c.in.inbox";
+          cable "ja" "keeper:a.out.artifact_published" "keeper:na.in.inbox";
+          cable "jb" "keeper:b.out.artifact_published" "keeper:na.in.inbox";
+          cable "jc" "keeper:c.out.artifact_published" "keeper:na.in.inbox";
+        ]
+      ()
+  in
+  let d0 = SD.start_drag (SD.Drag_module_bound (FC.Mod_keeper "d")) in
+  let d1 =
+    SD.move_drag ~ctx:diamond_ctx ~thresholds:default_thresholds
+      ~pointer:{ x = 200.0; y = 300.0 }
+      ~candidates:
+        [
+          {
+            SD.target = SD.Snap_bay_slot { bay_index = 1; slot_index = 3 };
+            anchor = { x = 200.0; y = 300.0 };
+          };
+        ]
+      d0
+  in
+  match SD.drop_drag ~ctx:diamond_ctx d1 with
+  | Ok (SD.Session_idle, SD.Drop_committed commit) ->
+      Alcotest.(check (list (list string)))
+        "keeper:d stacked vertically into Bay 1"
+        [
+          [ "group:ga" ];
+          [ "keeper:a"; "keeper:b"; "keeper:c"; "keeper:d" ];
+          [ "keeper:na" ];
+        ]
+        (bay_strings commit.layout)
+  | Ok _ | Error _ ->
+      Alcotest.fail "expected immediate Drop_committed for bay slot drop"
+
+(* ------------------------------------------------------------------------- *)
+(* 3. 0-Question fast-path cable drag                                        *)
+(* ------------------------------------------------------------------------- *)
+
+let test_fast_path_cable_drag () =
+  let ctx = empty_ctx ~mounted:[ FC.Mod_keeper "a"; FC.Mod_keeper "b" ] () in
+  let s0 =
+    SD.start_drag (SD.Drag_cable_from_jack (out_exn "keeper:a.out.turn_closed"))
+  in
+  let s1 =
+    SD.move_drag ~ctx ~thresholds:default_thresholds
+      ~pointer:{ x = 100.0; y = 50.0 }
+      ~candidates:
+        [
+          {
+            SD.target = SD.Snap_in_jack (in_exn "keeper:b.in.inbox");
+            anchor = { x = 100.0; y = 50.0 };
+          };
+        ]
+      s0
+  in
+  match SD.drop_drag ~ctx s1 with
+  | Ok (SD.Session_idle, SD.Drop_committed commit) ->
+      Alcotest.(check int) "1 cable added" 1 (List.length commit.added_cables);
+      Alcotest.(check (list (list string)))
+        "2 bays after wire"
+        [ [ "keeper:a" ]; [ "keeper:b" ] ]
+        (bay_strings commit.layout)
+  | Ok _ | Error _ -> Alcotest.fail "expected 0-question cable fast commit"
+
+(* ------------------------------------------------------------------------- *)
+(* 4. Template drop -> frozen sticky latch + failure_keeps_evidence          *)
+(* ------------------------------------------------------------------------- *)
+
+let test_template_sticky_intake_and_preservation () =
+  let ctx = empty_ctx ~mounted:[ FC.Mod_keeper "a" ] () in
+  let s0 = SD.start_drag (SD.Drag_module_template SD.Tpl_utility_join) in
+  let gap = SD.Snap_bay_gap { insert_index = 1 } in
+  let s1 =
+    SD.move_drag ~ctx ~thresholds:default_thresholds
+      ~pointer:{ x = 150.0; y = 50.0 }
+      ~candidates:[ { SD.target = gap; anchor = { x = 150.0; y = 50.0 } } ]
+      s0
+  in
+  let awaiting =
+    match SD.drop_drag ~ctx s1 with
+    | Ok ((SD.Session_awaiting_intake _ as st), SD.Drop_awaiting_intake { questions; _ }) ->
+        Alcotest.(check (list string))
+          "join template prompts utility_id and slots"
+          [ "utility_id"; "slots" ]
+          (question_ids questions);
+        st
+    | Ok _ | Error _ -> Alcotest.fail "expected Drop_awaiting_intake for Tpl_utility_join"
+  in
+  (* Pointer moves far away -> latch stays frozen! *)
+  let still_frozen =
+    SD.move_drag ~ctx ~thresholds:default_thresholds
+      ~pointer:{ x = 9999.0; y = 9999.0 } ~candidates:[] awaiting
+  in
+  (match still_frozen with
+  | SD.Session_awaiting_intake { latch; _ } ->
+      Alcotest.(check bool)
+        "sticky latch frozen during intake" true
+        (SD.equal_snap_target latch.target gap)
+  | SD.Session_idle | SD.Session_dragging _ ->
+      Alcotest.fail "latch must remain frozen while awaiting intake");
+  (* Invalid < 2 slots keeps latch AND valid utility_id draft answer *)
+  let preserved =
+    match
+      SD.submit_intake ~ctx
+        ~answers:
+          [
+            ("utility_id", SD.Ans_string "join-4");
+            ("slots", SD.Ans_string_list [ "only-one" ]);
+          ]
+        still_frozen
+    with
+    | Error (st, SD.Invalid_answer { field_id = "slots"; _ }) -> st
+    | Ok _ | Error _ -> Alcotest.fail "expected Invalid_answer on slots < 2"
+  in
+  (* Fix ONLY slots; previously entered utility_id is preserved! *)
+  match
+    SD.submit_intake ~ctx
+      ~answers:[ ("slots", SD.Ans_string_list [ "a"; "b"; "c"; "d" ]) ]
+      preserved
+  with
+  | Ok (SD.Session_idle, commit) ->
+      Alcotest.(check int) "1 utility created" 1 (List.length commit.utilities);
+      Alcotest.(check (list (list string)))
+        "join-4 placed in Bay 1"
+        [ [ "keeper:a" ]; [ "utility:join-4" ] ]
+        (bay_strings commit.layout);
+      Alcotest.(check bool)
+        "cancel_session returns idle" true
+        (match SD.cancel_session preserved with
+        | SD.Session_idle -> true
+        | SD.Session_dragging _ | SD.Session_awaiting_intake _ -> false)
+  | Ok _ -> Alcotest.fail "expected Session_idle commit after fixing slots"
+  | Error (_, err) ->
+      Alcotest.failf "expected commit after fixing slots, got %s"
+        (SD.intake_error_to_string err)
+
+(* ------------------------------------------------------------------------- *)
+(* 5. Multi-port card cable drop: Group quorum:3 & Join first-free-slot      *)
+(* ------------------------------------------------------------------------- *)
+
+let test_multi_port_card_drop () =
+  let join_slug = slug_exn "join-4" in
+  let ctx =
+    empty_ctx
+      ~utilities:
+        [
+          {
+            SD.id = join_slug;
+            kind = FC.Util_join [ "a"; "b"; "c"; "d" ];
+            gate_expr = None;
+          };
+        ]
+      ~cables:
+        [ cable "occ-a" "keeper:a.out.artifact_published" "utility:join-4.in.slot:a" ]
+      ()
+  in
+  (* Drop cable onto Group card -> pick quorum + k=3 *)
+  let g0 =
+    SD.start_drag (SD.Drag_cable_from_jack (out_exn "group:ga.out.task_submitted"))
+  in
+  let g1 =
+    SD.move_drag ~ctx ~thresholds:default_thresholds
+      ~pointer:{ x = 0.0; y = 0.0 }
+      ~candidates:
+        [
+          {
+            SD.target = SD.Snap_in_card (FC.Mod_group (slug_exn "reviewers"));
+            anchor = { x = 0.0; y = 0.0 };
+          };
+        ]
+      g0
+  in
+  let g_wait =
+    match SD.drop_drag ~ctx g1 with
+    | Ok (st, SD.Drop_awaiting_intake { questions; _ }) ->
+        Alcotest.(check (list string))
+          "group card asks in_port and quorum_k"
+          [ "in_port"; "quorum_k" ]
+          (question_ids questions);
+        st
+    | Ok _ | Error _ -> Alcotest.fail "expected intake for Group card drop"
+  in
+  (match
+     SD.submit_intake ~ctx
+       ~answers:
+         [ ("in_port", SD.Ans_string "quorum"); ("quorum_k", SD.Ans_int 3) ]
+       g_wait
+   with
+  | Ok (SD.Session_idle, commit) ->
+      let added = List.hd commit.added_cables in
+      Alcotest.(check string)
+        "committed quorum:3 jack" "group:reviewers.in.quorum:3"
+        (FC.in_jack_to_string added.cable.BL.to_jack)
+  | Ok _ -> Alcotest.fail "expected Session_idle after group quorum commit"
+  | Error (_, err) ->
+      Alcotest.failf "group quorum commit failed: %s"
+        (SD.intake_error_to_string err));
+  (* Drop cable onto Join card where slot:a is occupied -> default_key is slot:b *)
+  let j0 =
+    SD.start_drag (SD.Drag_cable_from_jack (out_exn "keeper:b.out.artifact_published"))
+  in
+  let j1 =
+    SD.move_drag ~ctx ~thresholds:default_thresholds
+      ~pointer:{ x = 0.0; y = 0.0 }
+      ~candidates:
+        [
+          {
+            SD.target = SD.Snap_in_card (FC.Mod_utility join_slug);
+            anchor = { x = 0.0; y = 0.0 };
+          };
+        ]
+      j0
+  in
+  match SD.drop_drag ~ctx j1 with
+  | Ok (_, SD.Drop_awaiting_intake { questions = [ q ]; _ }) -> (
+      match q.kind with
+      | SD.Q_select_one { default_key; _ } ->
+          Alcotest.(check (option string))
+            "first unoccupied join slot preselected" (Some "slot:b") default_key
+      | SD.Q_ident _
+      | SD.Q_slug _
+      | SD.Q_positive_int _
+      | SD.Q_string_list _
+      | SD.Q_bool _
+      | SD.Q_confirm_operator_authority _ ->
+          Alcotest.fail "expected Q_select_one for Join slot")
+  | Ok _ | Error _ -> Alcotest.fail "expected single slot question on Join card"
+
+(* ------------------------------------------------------------------------- *)
+(* 6. Operator authority promotion (in.act:* & fusion:*.in.deliberate)       *)
+(* ------------------------------------------------------------------------- *)
+
+let test_operator_authority_promotion () =
+  let non_admin = empty_ctx ~is_admin:false ~operator_authority:false () in
+  let non_admin_promoted = empty_ctx ~is_admin:false ~operator_authority:true () in
+  let admin = empty_ctx ~is_admin:true ~operator_authority:false () in
+  let subj = SD.Drag_cable_from_jack (out_exn "group:reviewers.out.verdict_approved") in
+  let act_target = SD.Snap_in_jack (in_exn "addon:r/pub.in.act:publish") in
+  (match SD.evaluate_target_compatibility ~ctx:non_admin ~subject:subj act_target with
+  | Error (SD.Refuse_operator_authority_required _) -> ()
+  | Ok () | Error _ -> Alcotest.fail "non-admin must be refused on in.act");
+  let fusion_target = SD.Snap_in_card (FC.Mod_fusion (slug_exn "joj")) in
+  (match SD.evaluate_target_compatibility ~ctx:non_admin ~subject:subj fusion_target with
+  | Error (SD.Refuse_operator_authority_required _) -> ()
+  | Ok () | Error _ -> Alcotest.fail "non-admin must be refused on fusion card");
+  (* Non-admin cannot modify an already-promoted operator_authority=true patch (P3-4) *)
+  (match
+     SD.evaluate_target_compatibility ~ctx:non_admin_promoted ~subject:subj
+       act_target
+   with
+  | Error (SD.Refuse_operator_authority_required _) -> ()
+  | Ok () | Error _ ->
+      Alcotest.fail "non-admin must be refused on already-promoted patch in.act");
+  (match
+     SD.evaluate_target_compatibility ~ctx:non_admin_promoted
+       ~subject:(SD.Drag_module_bound (FC.Mod_keeper "a"))
+       (SD.Snap_bay_gap { insert_index = 0 })
+   with
+  | Error (SD.Refuse_operator_authority_required _) -> ()
+  | Ok () | Error _ ->
+      Alcotest.fail
+        "non-admin must be refused for any drag on operator_authority=true patch");
+  (* Admin prompted for operator_authority promotion on in.act *)
+  let a1 =
+    SD.start_drag subj
+    |> SD.move_drag ~ctx:admin ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:[ { SD.target = act_target; anchor = { x = 0.0; y = 0.0 } } ]
+  in
+  let a_wait =
+    match SD.drop_drag ~ctx:admin a1 with
+    | Ok (st, SD.Drop_awaiting_intake { questions; _ }) ->
+        Alcotest.(check (list string))
+          "prompts confirm_operator_authority"
+          [ "confirm_operator_authority" ]
+          (question_ids questions);
+        st
+    | Ok _ | Error _ -> Alcotest.fail "expected authority confirmation prompt"
+  in
+  (* Declining refuses cleanly without mutating *)
+  (match
+     SD.submit_intake ~ctx:admin
+       ~answers:[ ("confirm_operator_authority", SD.Ans_bool false) ]
+       a_wait
+   with
+  | Error (SD.Session_awaiting_intake _, SD.Commit_refused (SD.Refuse_operator_authority_required _)) ->
+      ()
+  | Ok _ | Error _ -> Alcotest.fail "declining promotion must refuse cleanly");
+  (* Confirming promotes operator_authority = true *)
+  (match
+     SD.submit_intake ~ctx:admin
+       ~answers:[ ("confirm_operator_authority", SD.Ans_bool true) ]
+       a_wait
+   with
+  | Ok (SD.Session_idle, commit) ->
+      Alcotest.(check bool)
+        "promoted operator_authority" true commit.operator_authority
+  | Ok _ | Error _ -> Alcotest.fail "confirming promotion must commit");
+  (* Admin dragging onto fusion:joj card also promotes operator_authority *)
+  let f1 =
+    SD.start_drag subj
+    |> SD.move_drag ~ctx:admin ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:[ { SD.target = fusion_target; anchor = { x = 0.0; y = 0.0 } } ]
+  in
+  match SD.drop_drag ~ctx:admin f1 with
+  | Ok (st, SD.Drop_awaiting_intake { questions; _ }) -> (
+      Alcotest.(check (list string))
+        "fusion card asks authority confirmation"
+        [ "confirm_operator_authority" ]
+        (question_ids questions);
+      match
+        SD.submit_intake ~ctx:admin
+          ~answers:[ ("confirm_operator_authority", SD.Ans_bool true) ]
+          st
+      with
+      | Ok (SD.Session_idle, commit) ->
+          Alcotest.(check bool)
+            "fusion promoted operator_authority" true commit.operator_authority
+      | Ok _ | Error _ -> Alcotest.fail "fusion commit failed")
+  | Ok _ | Error _ -> Alcotest.fail "expected fusion authority prompt"
+
+(* ------------------------------------------------------------------------- *)
+(* 7. Feedback loop safety prompt & inline cable splice (Gate & Switch)      *)
+(* ------------------------------------------------------------------------- *)
+
+let test_feedback_prompt_and_inline_splice () =
+  let gate_slug = slug_exn "review-gate" in
+  let sw_slug = slug_exn "verdict-sw" in
+  let ctx =
+    empty_ctx
+      ~utilities:
+        [
+          { SD.id = gate_slug; kind = FC.Util_gate; gate_expr = Some "approval_clear" };
+          { SD.id = sw_slug; kind = FC.Util_switch [ "ok"; "fix" ]; gate_expr = None };
+        ]
+      ~cables:
+        [
+          cable "fwd" "group:builders.out.task_submitted"
+            "group:reviewers.in.dispatch_one";
+          cable "c1" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+        ]
+      ()
+  in
+  (* Closing feedback loop triggers exclude_actor + wake_mode questions *)
+  let fb1 =
+    SD.start_drag
+      (SD.Drag_cable_from_jack (out_exn "group:reviewers.out.verdict_rejected"))
+    |> SD.move_drag ~ctx ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:
+           [
+             {
+               SD.target = SD.Snap_in_jack (in_exn "group:builders.in.route_owner");
+               anchor = { x = 0.0; y = 0.0 };
+             };
+           ]
+  in
+  let fb_wait =
+    match SD.drop_drag ~ctx fb1 with
+    | Ok (st, SD.Drop_awaiting_intake { questions; _ }) ->
+        Alcotest.(check (list string))
+          "feedback loop asks exclude_actor and wake_mode"
+          [ "exclude_actor"; "wake_mode" ]
+          (question_ids questions);
+        let json = SD.session_to_yojson st in
+        (match json with
+        | `Assoc fields ->
+            Alcotest.(check bool)
+              "session json has questions" true
+              (List.mem_assoc "questions" fields)
+        | _ -> Alcotest.fail "expected JSON object");
+        st
+    | Ok _ | Error _ -> Alcotest.fail "expected feedback questions"
+  in
+  (match
+     SD.submit_intake ~ctx
+       ~answers:
+         [
+           ("exclude_actor", SD.Ans_bool true);
+           ("wake_mode", SD.Ans_string "at_tick");
+         ]
+       fb_wait
+   with
+  | Ok (SD.Session_idle, commit) ->
+      let meta = List.hd commit.added_cables in
+      Alcotest.(check bool) "exclude_actor true" true meta.exclude_actor;
+      Alcotest.(check string)
+        "wake at_tick" "at_tick" (SD.wake_mode_to_string meta.wake)
+  | Ok _ | Error _ -> Alcotest.fail "feedback commit failed");
+  (* Inline splice of Util_gate onto c1 -> 0-question fast split *)
+  let gs1 =
+    SD.start_drag (SD.Drag_module_bound (FC.Mod_utility gate_slug))
+    |> SD.move_drag ~ctx ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:
+           [
+             {
+               SD.target = SD.Snap_cable_splice { cable_id = "c1" };
+               anchor = { x = 0.0; y = 0.0 };
+             };
+           ]
+  in
+  (match SD.drop_drag ~ctx gs1 with
+  | Ok (SD.Session_idle, SD.Drop_committed commit) ->
+      Alcotest.(check (list string)) "removed c1" [ "c1" ] commit.removed_cable_ids;
+      Alcotest.(check int) "added 2 spliced cables" 2 (List.length commit.added_cables)
+  | Ok _ | Error _ -> Alcotest.fail "expected 0-question Util_gate inline splice");
+  (* Inline splice of Util_switch onto c1 -> asks out_port branch selection *)
+  let sw1 =
+    SD.start_drag (SD.Drag_module_bound (FC.Mod_utility sw_slug))
+    |> SD.move_drag ~ctx ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:
+           [
+             {
+               SD.target = SD.Snap_cable_splice { cable_id = "c1" };
+               anchor = { x = 0.0; y = 0.0 };
+             };
+           ]
+  in
+  match SD.drop_drag ~ctx sw1 with
+  | Ok (st, SD.Drop_awaiting_intake { questions; _ }) -> (
+      Alcotest.(check (list string))
+        "switch splice asks out_port" [ "out_port" ] (question_ids questions);
+      match
+        SD.submit_intake ~ctx
+          ~answers:[ ("out_port", SD.Ans_string "branch:fix") ]
+          st
+      with
+      | Ok (SD.Session_idle, commit) ->
+          let c_out = List.nth commit.added_cables 1 in
+          Alcotest.(check string)
+            "downstream wired from branch:fix"
+            "utility:verdict-sw.out.branch:fix"
+            (FC.out_jack_to_string c_out.cable.BL.from_jack)
+      | Ok _ -> Alcotest.fail "expected Session_idle after switch splice commit"
+      | Error (_, err) ->
+          Alcotest.failf "switch splice commit failed: %s"
+            (SD.intake_error_to_string err))
+  | Ok _ | Error _ -> Alcotest.fail "expected branch selection on Util_switch splice"
+
+(* ------------------------------------------------------------------------- *)
+(* 8. Splice feedback safety, port defaults, & template splice out_port      *)
+(* ------------------------------------------------------------------------- *)
+
+let test_splice_feedback_defaults_and_templates () =
+  let base_ctx =
+    empty_ctx
+      ~cables:
+        [
+          cable "c1" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+          cable "bc" "keeper:a.out.turn_closed" "group:reviewers.in.broadcast";
+        ]
+      ()
+  in
+  (* P2-1: Splicing bound keeper:a onto a->b closes self-loop a->a -> asks feedback! *)
+  let self_drag =
+    SD.start_drag (SD.Drag_module_bound (FC.Mod_keeper "a"))
+    |> SD.move_drag ~ctx:base_ctx ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:
+           [
+             {
+               SD.target = SD.Snap_cable_splice { cable_id = "c1" };
+               anchor = { x = 0.0; y = 0.0 };
+             };
+           ]
+  in
+  (match SD.drop_drag ~ctx:base_ctx self_drag with
+  | Ok (st, SD.Drop_awaiting_intake { questions; _ }) -> (
+      Alcotest.(check (list string))
+        "self-loop bound splice asks exclude_actor and wake_mode"
+        [ "exclude_actor"; "wake_mode" ]
+        (question_ids questions);
+      match
+        SD.submit_intake ~ctx:base_ctx
+          ~answers:[ ("wake_mode", SD.Ans_string "at_tick") ]
+          st
+      with
+      | Ok (SD.Session_idle, commit) ->
+          let m_in = List.nth commit.added_cables 0 in
+          let m_out = List.nth commit.added_cables 1 in
+          Alcotest.(check bool)
+            "c_in self-loop defaults exclude_actor = true" true
+            m_in.exclude_actor;
+          Alcotest.(check string)
+            "c_in uses answered wake at_tick" "at_tick"
+            (SD.wake_mode_to_string m_in.wake);
+          Alcotest.(check bool)
+            "c_out non-loop keeps exclude_actor = false" false
+            m_out.exclude_actor;
+          Alcotest.(check string)
+            "c_out non-loop keeps wake = now" "now"
+            (SD.wake_mode_to_string m_out.wake)
+      | Ok _ -> Alcotest.fail "expected Session_idle after self-loop splice"
+      | Error (_, err) ->
+          Alcotest.failf "self-loop splice commit failed: %s"
+            (SD.intake_error_to_string err))
+  | Ok _ | Error _ ->
+      Alcotest.fail "splicing keeper:a onto a->b must ask feedback questions");
+  (* P2-1: Template splice Tpl_keeper answering "a" dynamically asks feedback before commit *)
+  let tpl_k_drag =
+    SD.start_drag (SD.Drag_module_template SD.Tpl_keeper)
+    |> SD.move_drag ~ctx:base_ctx ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:
+           [
+             {
+               SD.target = SD.Snap_cable_splice { cable_id = "c1" };
+               anchor = { x = 0.0; y = 0.0 };
+             };
+           ]
+  in
+  (match SD.drop_drag ~ctx:base_ctx tpl_k_drag with
+  | Ok (st, SD.Drop_awaiting_intake _) -> (
+      match
+        SD.submit_intake ~ctx:base_ctx
+          ~answers:[ ("keeper_name", SD.Ans_string "a") ]
+          st
+      with
+      | Error (st_fb, SD.Missing_required_answer "exclude_actor") -> (
+          (match st_fb with
+          | SD.Session_awaiting_intake { questions; _ } ->
+              Alcotest.(check bool)
+                "exclude_actor appended to questions" true
+                (List.mem "exclude_actor" (question_ids questions))
+          | SD.Session_idle | SD.Session_dragging _ ->
+              Alcotest.fail "expected Session_awaiting_intake with feedback qs");
+          match SD.submit_intake ~ctx:base_ctx ~answers:[] st_fb with
+          | Ok (SD.Session_idle, commit) ->
+              let m_in = List.nth commit.added_cables 0 in
+              Alcotest.(check bool)
+                "tpl self-loop c_in exclude_actor = true" true
+                m_in.exclude_actor
+          | Ok _ -> Alcotest.fail "expected Session_idle on second submit"
+          | Error (_, err) ->
+              Alcotest.failf "second submit failed: %s"
+                (SD.intake_error_to_string err))
+      | Ok _ ->
+          Alcotest.fail
+            "Tpl_keeper splice with keeper_name=a must prompt feedback first"
+      | Error (_, err) ->
+          Alcotest.failf "expected Missing_required_answer exclude_actor, got %s"
+            (SD.intake_error_to_string err))
+  | Ok _ | Error _ -> Alcotest.fail "expected intake for Tpl_keeper splice");
+  (* P2-1: Acyclic splice applies per-port defaults (dispatch_one -> exclude_actor=true, broadcast -> at_tick) *)
+  let grp_drag =
+    SD.start_drag (SD.Drag_module_bound (FC.Mod_group (slug_exn "builders")))
+    |> SD.move_drag ~ctx:base_ctx ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:
+           [
+             {
+               SD.target = SD.Snap_cable_splice { cable_id = "bc" };
+               anchor = { x = 0.0; y = 0.0 };
+             };
+           ]
+  in
+  (match SD.drop_drag ~ctx:base_ctx grp_drag with
+  | Ok (st, SD.Drop_awaiting_intake _) -> (
+      match
+        SD.submit_intake ~ctx:base_ctx
+          ~answers:
+            [
+              ("in_port", SD.Ans_string "dispatch_one");
+              ("out_port", SD.Ans_string "task_submitted");
+            ]
+          st
+      with
+      | Ok (SD.Session_idle, commit) ->
+          let m_in = List.nth commit.added_cables 0 in
+          let m_out = List.nth commit.added_cables 1 in
+          Alcotest.(check bool)
+            "dispatch_one c_in defaults exclude_actor = true" true
+            m_in.exclude_actor;
+          Alcotest.(check string)
+            "dispatch_one c_in defaults wake = now" "now"
+            (SD.wake_mode_to_string m_in.wake);
+          Alcotest.(check bool)
+            "broadcast c_out defaults exclude_actor = false" false
+            m_out.exclude_actor;
+          Alcotest.(check string)
+            "broadcast c_out defaults wake = at_tick" "at_tick"
+            (SD.wake_mode_to_string m_out.wake)
+      | Ok _ -> Alcotest.fail "expected Session_idle for group splice"
+      | Error (_, err) ->
+          Alcotest.failf "group splice commit failed: %s"
+            (SD.intake_error_to_string err))
+  | Ok _ | Error _ -> Alcotest.fail "expected intake for bound group splice");
+  (* P2-2: Tpl_utility_switch splice requires out_port, rejects bad branch, honors "fix" *)
+  let tpl_sw_drag =
+    SD.start_drag (SD.Drag_module_template SD.Tpl_utility_switch)
+    |> SD.move_drag ~ctx:base_ctx ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:
+           [
+             {
+               SD.target = SD.Snap_cable_splice { cable_id = "c1" };
+               anchor = { x = 0.0; y = 0.0 };
+             };
+           ]
+  in
+  (match SD.drop_drag ~ctx:base_ctx tpl_sw_drag with
+  | Ok (st, SD.Drop_awaiting_intake { questions; _ }) -> (
+      Alcotest.(check (list string))
+        "Tpl_utility_switch splice asks utility_id, branches, out_port"
+        [ "utility_id"; "branches"; "out_port" ]
+        (question_ids questions);
+      let st_missing =
+        match
+          SD.submit_intake ~ctx:base_ctx
+            ~answers:
+              [
+                ("utility_id", SD.Ans_string "new-sw");
+                ("branches", SD.Ans_string_list [ "ok"; "fix" ]);
+              ]
+            st
+        with
+        | Error (s, SD.Missing_required_answer "out_port") -> s
+        | Ok _ ->
+            Alcotest.fail "omitting out_port on Tpl_utility_switch must fail"
+        | Error (_, err) ->
+            Alcotest.failf "expected Missing_required_answer out_port, got %s"
+              (SD.intake_error_to_string err)
+      in
+      let st_bad =
+        match
+          SD.submit_intake ~ctx:base_ctx
+            ~answers:[ ("out_port", SD.Ans_string "unknown") ]
+            st_missing
+        with
+        | Error (s, SD.Invalid_answer { field_id = "out_port"; _ }) -> s
+        | Ok _ -> Alcotest.fail "undeclared branch must fail"
+        | Error (_, err) ->
+            Alcotest.failf "expected Invalid_answer out_port, got %s"
+              (SD.intake_error_to_string err)
+      in
+      match
+        SD.submit_intake ~ctx:base_ctx
+          ~answers:[ ("out_port", SD.Ans_string "fix") ]
+          st_bad
+      with
+      | Ok (SD.Session_idle, commit) ->
+          let c_out = List.nth commit.added_cables 1 in
+          Alcotest.(check string)
+            "Tpl_utility_switch wires chosen branch:fix"
+            "utility:new-sw.out.branch:fix"
+            (FC.out_jack_to_string c_out.cable.BL.from_jack)
+      | Ok _ -> Alcotest.fail "expected Session_idle for Tpl_utility_switch"
+      | Error (_, err) ->
+          Alcotest.failf "Tpl_utility_switch commit failed: %s"
+            (SD.intake_error_to_string err))
+  | Ok _ | Error _ -> Alcotest.fail "expected intake for Tpl_utility_switch");
+  (* P2-2: Tpl_group splice asks out_port and wires chosen artifact_published *)
+  let tpl_grp_drag =
+    SD.start_drag (SD.Drag_module_template SD.Tpl_group)
+    |> SD.move_drag ~ctx:base_ctx ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:
+           [
+             {
+               SD.target = SD.Snap_cable_splice { cable_id = "c1" };
+               anchor = { x = 0.0; y = 0.0 };
+             };
+           ]
+  in
+  (match SD.drop_drag ~ctx:base_ctx tpl_grp_drag with
+  | Ok (st, SD.Drop_awaiting_intake { questions; _ }) -> (
+      Alcotest.(check (list string))
+        "Tpl_group splice asks group_id, in_port, quorum_k, out_port"
+        [ "group_id"; "in_port"; "quorum_k"; "out_port" ]
+        (question_ids questions);
+      match
+        SD.submit_intake ~ctx:base_ctx
+          ~answers:
+            [
+              ("group_id", SD.Ans_string "triage");
+              ("in_port", SD.Ans_string "dispatch_one");
+              ("out_port", SD.Ans_string "artifact_published");
+            ]
+          st
+      with
+      | Ok (SD.Session_idle, commit) ->
+          let c_out = List.nth commit.added_cables 1 in
+          Alcotest.(check string)
+            "Tpl_group wires chosen out.artifact_published"
+            "group:triage.out.artifact_published"
+            (FC.out_jack_to_string c_out.cable.BL.from_jack)
+      | Ok _ -> Alcotest.fail "expected Session_idle for Tpl_group splice"
+      | Error (_, err) ->
+          Alcotest.failf "Tpl_group splice commit failed: %s"
+            (SD.intake_error_to_string err))
+  | Ok _ | Error _ -> Alcotest.fail "expected intake for Tpl_group splice");
+  (* P2-4 (CR 6233448260): splice payload-ref compatibility refusals *)
+  let ref_ctx =
+    empty_ctx
+      ~cables:
+        [
+          cable "idle-c" "group:builders.out.all_idle" "keeper:b.in.inbox";
+          cable "tick-c" "schedule:hourly.out.tick" "keeper:b.in.inbox";
+        ]
+      ()
+  in
+  (match
+     SD.evaluate_target_compatibility ~ctx:ref_ctx
+       ~subject:(SD.Drag_module_bound (FC.Mod_fusion (slug_exn "joj")))
+       (SD.Snap_cable_splice { cable_id = "idle-c" })
+   with
+  | Error (SD.Refuse_incompatible_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "fusion splice onto all_idle cable must be refused"
+  | Error r ->
+      Alcotest.failf "expected Refuse_incompatible_payload_refs, got %s"
+        (SD.refusal_reason_to_string r));
+  let bad_grp_drag =
+    SD.start_drag (SD.Drag_module_template SD.Tpl_group)
+    |> SD.move_drag ~ctx:ref_ctx ~thresholds:default_thresholds
+         ~pointer:{ x = 0.0; y = 0.0 }
+         ~candidates:
+           [
+             {
+               SD.target = SD.Snap_cable_splice { cable_id = "tick-c" };
+               anchor = { x = 0.0; y = 0.0 };
+             };
+           ]
+  in
+  match SD.drop_drag ~ctx:ref_ctx bad_grp_drag with
+  | Ok (st, SD.Drop_awaiting_intake _) -> (
+      match
+        SD.submit_intake ~ctx:ref_ctx
+          ~answers:
+            [
+              ("group_id", SD.Ans_string "triage");
+              ("in_port", SD.Ans_string "route_owner");
+              ("out_port", SD.Ans_string "task_submitted");
+            ]
+          st
+      with
+      | Error (_, SD.Commit_refused (SD.Refuse_incompatible_payload_refs _)) ->
+          ()
+      | Ok _ ->
+          Alcotest.fail
+            "Tpl_group splice with route_owner onto schedule.tick must be refused"
+      | Error (_, err) ->
+          Alcotest.failf
+            "expected Commit_refused Refuse_incompatible_payload_refs, got %s"
+            (SD.intake_error_to_string err))
+  | Ok _ | Error _ ->
+      Alcotest.fail "expected intake for Tpl_group splice onto tick-c"
+
+let () =
+  Alcotest.run "patchbay_sticky_dock"
+    [
+      ( "sticky_snap",
+        [
+          Alcotest.test_case "Schmitt-trigger hysteresis & refusals" `Quick
+            test_hysteresis_and_refusals;
+        ] );
+      ( "fast_path",
+        [
+          Alcotest.test_case "module drag gap & vertical bay slot" `Quick
+            test_fast_path_module_drag;
+          Alcotest.test_case "unambiguous cable drag" `Quick
+            test_fast_path_cable_drag;
+        ] );
+      ( "sticky_intake",
+        [
+          Alcotest.test_case "template drop freezes latch & keeps draft" `Quick
+            test_template_sticky_intake_and_preservation;
+          Alcotest.test_case "multi-port card drop (Group quorum & Join slot)"
+            `Quick test_multi_port_card_drop;
+          Alcotest.test_case "operator authority promotion (in.act & fusion)"
+            `Quick test_operator_authority_promotion;
+          Alcotest.test_case "feedback safety prompt & inline cable splice"
+            `Quick test_feedback_prompt_and_inline_splice;
+          Alcotest.test_case
+            "splice feedback safety, port defaults, & template out_port" `Quick
+            test_splice_feedback_defaults_and_templates;
+        ] );
+    ]

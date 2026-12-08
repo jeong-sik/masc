@@ -5,5 +5,5 @@
  (public_name masc.patchbay_stage)
  (wrapped false)
  (flags (:standard -w +4 -w +27 -w +32 -w +33 -w +37 -w +69))
- (modules patchbay_first_class patchbay_bay_layout)
+ (modules patchbay_first_class patchbay_bay_layout patchbay_sticky_dock)
  (libraries yojson otoml masc.otoml_strings))

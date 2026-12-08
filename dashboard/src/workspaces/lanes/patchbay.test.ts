@@ -83,6 +83,7 @@ import {
   WALKTHROUGH_AI_COVER_NOTE,
   walkthroughKeepBlockedCopy,
 } from './patchbay-walkthrough'
+import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
 import { PatchbayRack } from './patchbay-rack'
 import {
   PATCHBAY_PRESETS,
@@ -1574,6 +1575,209 @@ describe('PatchbayRack DOM integration', () => {
     expect(writerTransport.saveGroup).not.toHaveBeenCalled()
     expect(writerTransport.setKeeperGroup).not.toHaveBeenCalled()
     expect(writerSaved[0]!.id).toBe('preset-music-studio')
+  })
+
+  /* ── Picking up a cable: drag, no patch yet, read-only, Keeper 받은함 ── */
+
+  const blankRackSnapshot = (): PatchbaySnapshot => ({
+    ...makeFixtureSnapshot(),
+    patches: [{
+      id: 'blank-rack',
+      name: 'blank-rack',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      toml: '',
+      utilities: [],
+      cables: [],
+      inserts: [],
+    }],
+  })
+  const OUT_JACK = 'domain:tasks.out.task_submitted'
+  const IN_JACK = 'group:builders.in.dispatch_one'
+  const jackEl = (jack: string) =>
+    container.querySelector(`[data-testid="pb-jack-${jack}"]`) as HTMLButtonElement | null
+  const chassisEl = () => container.querySelector('[data-testid="patchbay-chassis"]') as HTMLDivElement
+  const armedStrip = () => container.querySelector('[data-testid="patchbay-armed-strip"]')
+  const cableCount = () => container.querySelectorAll('[data-cable-id]').length
+  const pointerAt = (clientX: number, clientY: number) => ({
+    pointerId: 1,
+    isPrimary: true,
+    button: 0,
+    clientX,
+    clientY,
+  })
+
+  async function mountRack(
+    snapshot: PatchbaySnapshot,
+    options: { readonly canWrite?: boolean; readonly savedCalls?: Array<{ id: string; toml: string }> } = {},
+  ): Promise<void> {
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: options.canWrite ?? true,
+          initialSnapshot: snapshot,
+          transport: makeMockTransport(options.savedCalls ?? []),
+        }),
+        { container },
+      )
+    })
+  }
+
+  /** Presses the 내보냄 jack and moves just far enough for the press to be a drag. */
+  async function dragCableOutOf(jack: string): Promise<void> {
+    await act(async () => {
+      fireEvent.pointerDown(jackEl(jack)!, pointerAt(100, 200))
+    })
+    await act(async () => {
+      fireEvent.pointerMove(chassisEl(), pointerAt(100, 200 + JACK_DRAG_START_DISTANCE_PX))
+    })
+  }
+
+  it('connects two jacks when a cable is dragged out of 내보냄 and released over 받음', async () => {
+    await mountRack(blankRackSnapshot())
+    expect(cableCount()).toBe(0)
+
+    await dragCableOutOf(OUT_JACK)
+    expect(armedStrip()).not.toBeNull()
+
+    // The release renders before the click the browser sends after it, and
+    // that click goes to the rack around both jacks. No timer runs in between.
+    act(() => {
+      fireEvent.pointerUp(jackEl(IN_JACK)!, pointerAt(320, 350))
+    })
+    expect(cableCount()).toBe(1)
+    expect(armedStrip()).toBeNull()
+    act(() => {
+      fireEvent.click(chassisEl())
+    })
+    // That click belonged to the drag: the new cable is still the selected one.
+    expect(container.querySelector('[data-testid="patchbay-cable-strip"]')).not.toBeNull()
+
+    // A later click on the empty rack is a click again.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    await act(async () => {
+      fireEvent.click(chassisEl())
+    })
+    expect(container.querySelector('[data-testid="patchbay-cable-strip"]')).toBeNull()
+    expect(cableCount()).toBe(1)
+  })
+
+  it('leaves a press that does not move as the click that picks the cable up', async () => {
+    await mountRack(blankRackSnapshot())
+    const out = jackEl(OUT_JACK)!
+    await act(async () => {
+      fireEvent.pointerDown(out, pointerAt(100, 200))
+      fireEvent.pointerMove(chassisEl(), pointerAt(100, 200 + JACK_DRAG_START_DISTANCE_PX - 1))
+      fireEvent.pointerUp(out, pointerAt(100, 200))
+      fireEvent.click(out)
+    })
+    expect(armedStrip()).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(jackEl(IN_JACK)!)
+    })
+    expect(cableCount()).toBe(1)
+  })
+
+  it('puts the cable down when the drag is released over nothing or cancelled', async () => {
+    await mountRack(blankRackSnapshot())
+
+    await dragCableOutOf(OUT_JACK)
+    await act(async () => {
+      fireEvent.pointerUp(chassisEl(), pointerAt(500, 280))
+    })
+    expect(armedStrip()).toBeNull()
+    expect(cableCount()).toBe(0)
+
+    await dragCableOutOf(OUT_JACK)
+    expect(armedStrip()).not.toBeNull()
+    await act(async () => {
+      fireEvent.pointerCancel(chassisEl(), pointerAt(500, 280))
+    })
+    expect(armedStrip()).toBeNull()
+
+    // Escape ends the drag; the release that follows plugs nothing in.
+    await dragCableOutOf(OUT_JACK)
+    const target = jackEl(IN_JACK)!
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' })
+    })
+    expect(armedStrip()).toBeNull()
+    await act(async () => {
+      fireEvent.pointerUp(target, pointerAt(320, 350))
+    })
+    expect(cableCount()).toBe(0)
+  })
+
+  it('says why a jack refuses the cable and puts the cable down', async () => {
+    await mountRack(blankRackSnapshot())
+    await dragCableOutOf(OUT_JACK)
+    await act(async () => {
+      fireEvent.pointerUp(jackEl(IN_JACK)!, pointerAt(320, 350))
+    })
+    expect(cableCount()).toBe(1)
+
+    // The same pair again is a duplicate.
+    await dragCableOutOf(OUT_JACK)
+    await act(async () => {
+      fireEvent.pointerUp(jackEl(IN_JACK)!, pointerAt(320, 350))
+    })
+    expect(cableCount()).toBe(1)
+    expect(armedStrip()).toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('→')
+  })
+
+  it('starts an unsaved patch for the first cable when the workspace has none', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...makeFixtureSnapshot(), patches: [] }, { savedCalls })
+    const select = () => container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
+    expect(select().value).toBe('')
+    expect(container.querySelector('[data-testid="pb-corridor-hint"]')?.textContent).toContain('끌어다 놓거나')
+    expect(jackEl(OUT_JACK)!.getAttribute('aria-disabled')).toBeNull()
+
+    await dragCableOutOf(OUT_JACK)
+    expect(select().value).toBe('patch-1')
+    expect(armedStrip()).not.toBeNull()
+    await act(async () => {
+      fireEvent.pointerUp(jackEl(IN_JACK)!, pointerAt(320, 350))
+    })
+    expect(cableCount()).toBe(1)
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.id).toBe('patch-1')
+    expect(savedCalls[0]!.toml).toContain(`from = "${OUT_JACK}"`)
+    expect(savedCalls[0]!.toml).toContain(`to = "${IN_JACK}"`)
+  })
+
+  it('tells a reader why no cable can be picked up', async () => {
+    await mountRack(blankRackSnapshot(), { canWrite: false })
+    expect(container.querySelector('[data-testid="pb-corridor-hint"]')?.textContent).toContain('읽기 전용')
+    expect(jackEl(OUT_JACK)!.getAttribute('aria-disabled')).toBe('true')
+
+    await act(async () => {
+      fireEvent.click(jackEl(OUT_JACK)!)
+    })
+    expect(armedStrip()).toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('읽기 전용')
+
+    await dragCableOutOf(OUT_JACK)
+    expect(armedStrip()).toBeNull()
+  })
+
+  it('shows every Keeper 받은함 jack before a cable is picked up', async () => {
+    await mountRack(blankRackSnapshot())
+    expect(container.querySelector('[data-testid="pb-mod-keepers"]')).not.toBeNull()
+    for (const keeper of ['b-1', 'b-2', 'r-1', 'r-2']) {
+      expect(jackEl(`keeper:${keeper}.in.inbox`)).not.toBeNull()
+    }
   })
 })
 

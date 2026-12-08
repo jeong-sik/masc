@@ -1836,6 +1836,8 @@
   border-radius: 50%;
   border: 1.75px solid var(--pb-ring-idle);
   background: var(--pb-surface);
+  /* A touch that starts on this jack drags a cable out; it does not scroll the shelf. */
+  touch-action: none;
 }
 
 .pb-sock-emitter {

@@ -3084,6 +3084,59 @@ let finished_turn_images_go_as_handles () =
     (List.length (fst (carried_pixels_and_texts no_reader)))
 ;;
 
+(* An image the request already carries as pixels goes as a handle where it
+   comes again, naming the tool result of its first pixels; an image of a
+   turn that ended goes as pixels where it first comes back; an image in a
+   message body is named by no result; a message appended later leaves the
+   ones before it as they were. *)
+let a_repeated_image_goes_once () =
+  let x, y, z = image_stored 11, image_stored 12, image_stored 13 in
+  let ended =
+    [ message_of Types.User [ Types.Text "Show the screen." ]
+    ; screen_call "s1"; screen_result "s1" x
+    ; assistant "Read."
+    ]
+  in
+  let running =
+    [ message_of Types.User [ Types.Text "Again."; image_block z ]
+    ; screen_call "s2"; screen_result "s2" x
+    ; screen_call "s3"; screen_result "s3" y
+    ; screen_call "s4"; screen_result "s4" y
+    ; screen_call "s5"; screen_result "s5" z
+    ]
+  in
+  let turn_end = snd (Window.annotate ended) in
+  let compose messages =
+    compose_from_the_oldest_atom ~images:Image_handle.Images_as_handles ~base_path:""
+      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~turn_boundary:(finished_turns_through turn_end) messages
+  in
+  let composed = compose (ended @ running) in
+  let pixels, texts = carried_pixels_and_texts composed in
+  Alcotest.(check (list string)) "each image goes as pixels once, the ended turn's again on its first return"
+    [ z.sha256; x.sha256; y.sha256 ]
+    (List.map (fun (stored : Agent_core.History.stored) -> stored.sha256) pixels);
+  let handle reason stored = Image_handle.handle_text reason ~media_type:"image/png" stored in
+  let expected =
+    [ handle Image_handle.Ended_turn x
+    ; handle (Image_handle.Same_as { tool_use_id = Some "s3" }) y
+    ; handle (Image_handle.Same_as { tool_use_id = None }) z
+    ]
+  in
+  Alcotest.(check (list string)) "the repeats name the result, or no result for a message body"
+    expected (List.filter (fun text -> List.mem text expected) texts);
+  let carried (composed : Try_provider.composed) = composed.Try_provider.projection.Window.messages in
+  let next = compose (ended @ running @ [ screen_call "s6"; screen_result "s6" y ]) in
+  Alcotest.(check bool) "a repeat appended later leaves the messages before it" true
+    (List.filteri (fun index _ -> index < List.length (carried composed)) (carried next)
+     = carried composed);
+  Alcotest.(check int) "and goes as a handle itself" 3
+    (List.length (fst (carried_pixels_and_texts next)));
+  let repeated = [ message_of Types.User [ image_block y ]; message_of Types.User [ image_block y ] ] in
+  Alcotest.(check bool) "pixels the request does not transmit name nothing" true
+    (Image_handle.repeats ~is_transmitted:(fun index -> index > 0) repeated == repeated)
+;;
+
 (* A turn boundary at the end of the history names the newest atom as ended.
    That atom is what the request has to answer, so it keeps its results. *)
 let the_newest_atom_keeps_its_results () =
@@ -3435,6 +3488,10 @@ let () =
             "finished-turn images go as handles"
             `Quick
             finished_turn_images_go_as_handles
+        ; Alcotest.test_case
+            "a repeated image goes once"
+            `Quick
+            a_repeated_image_goes_once
         ; Alcotest.test_case
             "the newest atom keeps its results"
             `Quick

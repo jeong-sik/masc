@@ -12,7 +12,7 @@ description: "jeong-sik/masc 의 PR 을 리뷰할 때 쓴다. 무엇을 위주�
 
 ## 무엇을 위주로 보나
 
-PR 하나를 한 사람만 보는 경우가 많다. 맡은 관점이 따로 있어도 아래 세 가지는 모두 본다.
+PR 하나를 리뷰어 한 명만 보는 경우가 많다. 맡은 관점이 따로 있어도 아래 네 가지는 모두 본다.
 그다음에 맡은 관점을 더 깊게 판다.
 
 ### 1. 한다고 한 일을 실제로 하는가
@@ -40,13 +40,26 @@ PR 하나를 한 사람만 보는 경우가 많다. 맡은 관점이 따로 있�
 - 포트, 주소, 한도 같은 운영 값을 코드에 박는다.
 - 원인은 두고 증상만 가린다. cap, cooldown, 로그 숨기기, 읽을 때 고쳐 주기가 그렇다.
 
+### 4. 시험이 고장을 잡는가
+
+시험마다 "무엇이 고장 나면 이 시험이 실패하는가"를 댄다. 답이 없으면 빼라고 한다.
+아래 시험을 더한 PR 은 P2 다.
+
+- 화면 문구, 배치, 행 순서, snapshot 을 확인한다. TUI 시험은 보낸 요청, 저장한 상태, 결정만 본다.
+- 근거 없는 숫자나 휴리스틱을 확인한다. 실제 API, 프로토콜, 보안, 자원 경계의 제한값은 확인할 값이다.
+- 구현을 그대로 옮겨 적어서 코드가 틀려도 같이 틀린다.
+- 검사기 자체를 시험하거나, 변경과 무관한 무거운 fixture 를 매 PR 에 돌린다.
+- 시험만을 위해 production 코드에 함수를 연다(`set_X_for_test`, `reset_for_test`).
+
+리뷰어도 시험을 위한 시험을 요구하지 않는다. 시험을 더하라고 할 때는 그 시험이 잡을 고장을 적는다.
+
 ## 심각도
 
 | 등급 | 뜻 | 판정 |
 |---|---|---|
 | P0 | 데이터를 잃거나 망가뜨린다. 비밀 값이 새거나 권한이 뚫린다. 서버가 뜨지 않거나 멈춘다 | 변경 요청 |
 | P1 | PR 이 한다고 한 일이나 쓰던 기능이 보통의 사용에서 깨진다 | 변경 요청 |
-| P2 | 특정 순서·실패·재시작·동시 실행에서 틀린 결과나 유실이 생긴다. 위 3번 목록도 여기다 | 변경 요청 |
+| P2 | 특정 순서·실패·재시작·동시 실행에서 틀린 결과나 유실이 생긴다. 위 3번·4번 목록도 여기다 | 변경 요청 |
 | P3 | 동작은 맞다. 이름, 주석, 정리, 시험 보강 | 승인하고 판정문에 모아 적는다. 고치는 것은 나중에 모아서 한다 |
 
 ## 어떻게 리뷰하나
@@ -54,7 +67,8 @@ PR 하나를 한 사람만 보는 경우가 많다. 맡은 관점이 따로 있�
 ### 1. 대상을 고른다
 
 직접 받은 요청과 맡은 Task 의 PR, `requested_reviewers` 에 내 계정이 있는 Ready PR, 나머지 열린 PR(오래된 것부터) 순서로 본다.
-Draft 는 작업 중이라는 뜻이다. 병합됐거나 닫힌 PR 은 더 리뷰하지 않는다.
+Draft 도 리뷰하고 판정한다. Draft 에 낸 판정은 남고, head 가 그대로면 Ready 로 바꿀 때 승인으로 센다.
+병합됐거나 닫힌 PR 은 더 리뷰하지 않는다.
 맡은 릴리스 작업에 후보 검증이 남아 있으면 아래 Release/Tag 절차를 따른다.
 
 ```sh
@@ -67,6 +81,7 @@ gh api --paginate 'repos/jeong-sik/masc/pulls?state=open&per_page=100' \
 아직 리뷰가 없는 PR 을 나눠 맡을 때는 `python3 scripts/review/review-worklist.py --repo OWNER/REPO --reviewer LOGIN` 을 쓴다.
 `--reviewer` 를 반복해 독립 계정을 여럿 적고, 빠진 리뷰 요청을 올리려면 `--request` 를 붙인다.
 출력의 `current_head_submissions` 는 같은 head 에 실제로 올라온 리뷰다. 승인이 없어도 누가 보고 있을 수 있으니 본문을 연다.
+이 스크립트는 Draft 를 배정하지 않는다. Draft 는 직접 골라 본다.
 GitHub 사용자·팀의 기존 리뷰 요청은 지우지 않는다.
 
 ### 2. 읽는다
@@ -113,7 +128,7 @@ gh pr diff <N> --repo jeong-sik/masc
 판정문은 이 모양으로 쓴다.
 
 ```markdown
-**변경 요청** · code-reviewer-sister · head `<40자 SHA>` · stack #<번호> 2/2
+**변경 요청** · <리뷰어 이름> · head `<40자 SHA>` · stack #<번호> 2/2
 
 본 것: <확인한 질문과 읽은 파일>
 안 본 것: <읽지 않은 파일, 안 돌아간 시험, 다른 층>
@@ -129,7 +144,7 @@ gh pr diff <N> --repo jeong-sik/masc
 - <한 줄씩>
 ```
 
-승인에도 첫 줄, "본 것", "안 본 것"을 적는다. 여러 Keeper 가 GitHub 계정 하나를 같이 쓰므로 첫 줄에 이름을 적는다.
+승인에도 첫 줄, "본 것", "안 본 것"을 적는다. 여러 리뷰어가 GitHub 계정 하나를 같이 쓸 수 있으므로 첫 줄에 이름을 적는다.
 
 ```sh
 # head 는 리뷰를 시작할 때 적어 둔 SHA 다. 게시할 때 다시 읽어 넣지 않는다.
@@ -146,8 +161,8 @@ gh api --method POST "repos/jeong-sik/masc/pulls/$pr/reviews" \
 
 - PR 을 연 GitHub 계정은 승인하지 못한다. 그 계정의 리뷰는 의견으로 남기고 사정을 적는다. 커밋 author·committer 계정은 상관없다.
 - 그 PR 의 내용(코드, 시험, 워크플로, 문서)을 고친 커밋을 넣은 세션은 승인하지 않는다. 바꾼 내용과 새 head 를 댓글로 남기고 다른 세션에 맡긴다.
-- 같은 계정의 새 승인은 그 계정의 이전 변경 요청을 지운다. 다른 Keeper 가 남긴 지적도 풀린 것을 확인한 뒤 승인한다.
-- 계정 하나를 쓰는 Keeper 여럿의 승인은 하나로 센다.
+- 같은 계정의 새 승인은 그 계정의 이전 변경 요청을 지운다. 다른 리뷰어가 남긴 지적도 풀린 것을 확인한 뒤 승인한다.
+- 계정 하나를 같이 쓰는 리뷰어 여럿의 승인은 하나로 센다.
 
 ### 다시 리뷰한다
 
@@ -159,18 +174,22 @@ diff 가 바뀐 push 를 하면 GitHub 이 이전 승인을 지운다.
 
 ## 스택
 
-Native Stack 은 아래층 브랜치를 base 로 쌓은 PR 묶음이다. **맨 위 PR 로 통째로 한 번에** main 에 들어간다. 한 층씩 병합하지 않는다.
+Native Stack 은 GitHub 서버에 등록된 PR 묶음이다. `gh stack submit` 이나 `gh stack link` 가 GitHub API 로 만든다.
+base 를 아래층 브랜치로 잡기만 해서는 스택이 되지 않는다. 그건 그냥 브랜치 체인이고, 부모부터 한 층씩 병합된다.
+스택은 **맨 위 PR 로 통째로 한 번에** main 에 들어간다. 한 층씩 병합하지 않는다.
 
-### 스택인지 확인한다
+### GitHub API 로 확인한다
+
+브랜치 이름이나 base 로 짐작하지 않는다.
 
 ```sh
-gh api repos/jeong-sik/masc/pulls/<N> --jq '{head: .head.sha, base: .base.ref, stack}'
-gh api repos/jeong-sik/masc/stacks/<stack.number>   # 맨 아래층부터 나온다. stack.id 가 아니라 stack.number 다
+gh api repos/jeong-sik/masc/pulls/<N> --jq .stack            # null 이면 스택이 아니다. 있으면 number, position, size, base
+gh api repos/jeong-sik/masc/stacks/<stack.number>             # 층 목록. 맨 아래층부터 나온다. stack.id 가 아니다
+gh api 'repos/jeong-sik/masc/stacks?pull_request=<N>'         # PR 번호로 스택 찾기
 ```
 
 - base 가 main 이 아닌 것은 정상이다. 부모를 먼저 병합하라고 하거나 base 를 main 으로 바꾸라고 하지 않는다.
 - API 오류는 "스택이 아니다"가 아니라 "모른다"다.
-- `stack` 이 없는 브랜치 체인은 스택이 아니다. 부모부터 한 층씩 병합된다.
 - 더 자세한 경우는 `docs/guides/NATIVE-GITHUB-STACKS.md` 에 있다.
 
 ### 읽는다
@@ -187,13 +206,29 @@ gh api repos/jeong-sik/masc/stacks/<stack.number>   # 맨 아래층부터 나온
 - 본 층은 바로 승인한다. 다른 층에 승인이 없으면 병합되지 않는다.
 - 모든 층이 Ready 이고 현재 head 에 승인이 있으면 자동화가 스택 전체를 병합한다. 그래서 마지막 층을 승인하기 전에 "읽는다" 3번을 끝낸다.
 
-### 다시 올린 스택
+### rebase 한다
 
-아래층을 고치면 작성자가 `gh stack rebase` 로 스택 전체를 다시 올려 한 번에 push 한다.
+스택이 main 과 충돌하거나 아래층을 고쳤으면 스택 전체를 다시 올린다. 그 스택의 작성자가 한다.
+
+```sh
+gh stack checkout <스택 번호 또는 PR 번호>   # GitHub 의 스택을 로컬로 가져온다
+gh stack rebase                              # 아래층부터 차례로 다시 올린다. 충돌을 풀면 --continue, 그만두면 --abort
+gh stack push                                # 층마다 --force-with-lease 로 push 한다
+```
+
+- 모든 층을 한 번에 올린다. 아래층만 먼저 push 하지 않는다.
+- `gh stack push` 는 atomic 이 아니다. 거절된 브랜치가 있으면 고친 뒤 다시 실행하고, 모든 층의 head 를 확인한다.
+- main 이나 다른 PR 을 스택 브랜치에 merge 하지 않는다. 필수 검사 `changes` 가 merge 커밋을 거절한다.
+- `--force` 를 쓰지 않는다. `main`, `release/*`, 남의 브랜치에는 force-push 하지 않는다.
+- 충돌은 맨 아래 PR 이 아니라 "stack #N 이 main 과 충돌, 전체 rebase 필요"처럼 스택 단위로 알린다.
+
+### rebase 뒤에 다시 승인한다
+
 모든 층의 head 가 바뀌고, 자동화는 현재 head 에 단 승인만 센다.
 
 ```sh
-# 옛 SHA 는 이전 리뷰의 commit_id 에서 얻는다. 옛 base 는 아래층의 옛 head 다.
+# 옛 SHA 는 이전 리뷰의 commit_id 에서 얻는다.
+# 옛 base 는 아래층의 옛 head 다. 맨 아래층은 git merge-base origin/main <옛 head> 다.
 git fetch origin <옛 head> <새 head>
 git range-diff <옛 base>..<옛 head> <새 base>..<새 head>
 ```
@@ -204,10 +239,18 @@ git range-diff <옛 base>..<옛 head> <새 base>..<새 head>
 
 병합은 자동화가 한다. `release/*` 는 자동 병합 대상이 아니다. 손으로 병합할 때는 `docs/guides/NATIVE-GITHUB-STACKS.md` 를 따른다.
 
-- Native Stack 은 `PUT repos/{owner}/{repo}/pulls/{맨 위 PR 번호}/merge-async` 에 맨 위 head 를 `sha` 로 보낸다.
-- 일반 PR 은 `gh pr merge --squash --match-head-commit <SHA>` 를 쓴다. `--auto`·`--admin` 을 쓰지 않는다.
-- 스택이 main 과 충돌하면 `gh stack rebase` 로 스택 전체를 다시 올린다. 아래층만 push 하거나 main 을 merge 하지 않는다.
-- 병합 직전에 스택 구성과 모든 head·리뷰를 다시 읽는다. 비동기 접수는 완료가 아니다. `merged` 상태와 병합 커밋을 읽는다.
+스택 PR 은 `merge-async` API 로 병합한다. 일반 merge API 는 스택 PR 을 받지 않는다.
+
+```sh
+# 맨 위 PR 하나를 병합하면 아래층이 모두 함께 들어간다.
+gh api --method PUT repos/jeong-sik/masc/pulls/<맨 위 PR>/merge-async -f merge_method=squash -f sha=<맨 위 head>
+gh api repos/jeong-sik/masc/pulls/<맨 위 PR>/merge-async/<details.uuid>   # 접수 결과를 읽는다
+```
+
+- 병합 직전에 스택 구성과 모든 head·리뷰를 다시 읽는다.
+- 접수는 완료가 아니다. `merged` 상태와 병합 커밋을 읽는다. 결과를 읽기 전에는 다시 보내지 않는다.
+- 스택이 아닌 PR 은 `gh pr merge --squash --match-head-commit <SHA>` 를 쓴다.
+- `--auto`·`--admin` 을 쓰지 않는다.
 
 ## Release/Tag 검증
 

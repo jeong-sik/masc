@@ -12,14 +12,33 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
-import { graphql } from 'relay-runtime'
+import {
+  Component,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react'
+import {
+  RelayEnvironmentProvider,
+  loadQuery,
+  useFragment,
+  usePreloadedQuery,
+  type PreloadedQuery,
+} from 'react-relay'
+import { fetchQuery, graphql, type Environment } from 'relay-runtime'
 import type { ToolsTabMcpClientsQuery } from '../../__generated__/ToolsTabMcpClientsQuery.graphql'
+import type { ToolsTabMcpClients_snapshot$key } from '../../__generated__/ToolsTabMcpClients_snapshot.graphql'
+import type { ToolsTabMcpClientRow_client$key } from '../../__generated__/ToolsTabMcpClientRow_client.graphql'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { fetchRelayQuery } from '../../core/relay-environment'
-import type { ApiError } from '../../core/transport'
-import { err, ok, type Result } from '../../lib/result'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { getRelayEnvironment } from '../../core/relay-environment'
 import type uPlot from 'uplot'
 import {
   acquireViewStream,
@@ -67,51 +86,515 @@ import {
   snapshotUnavailableReason,
   toObservedNumber,
   type DashboardToolRow,
-  type McpClientRow,
   type ToolMetricsSeriesPayload,
   type WorkspaceViewProps,
 } from './types'
-import { mapRelayMcpClientsSnapshot, type McpClientsSnapshotView } from './runtime-relay'
+import { mapRelayAgentStatus } from './runtime-relay'
 
 type ToolsSubSection = 'catalog' | 'skills' | 'connectors' | 'oauth' | 'clients'
 
 const toolsTabMcpClientsQuery = graphql`
   query ToolsTabMcpClientsQuery {
     mcpClients {
-      generatedAt
-      readFailures
-      clients {
-        id
-        name
-        agentType
-        keeperName
-        keeperId
-        status
-        source
-        currentTask
-        sessionBoundAt
-        lastSeen
-        capabilities
-      }
+      ...ToolsTabMcpClients_snapshot
     }
   }
 `
 
-async function fetchMcpClients(signal: AbortSignal): Promise<Result<McpClientsSnapshotView, ApiError>> {
-  const res = await fetchRelayQuery<ToolsTabMcpClientsQuery>(toolsTabMcpClientsQuery, {}, { signal })
-  if (!res.ok) return res
-  try {
-    return ok(mapRelayMcpClientsSnapshot(res.value.mcpClients))
-  } catch (error: unknown) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'mcp_clients_decode_error',
-      message: error instanceof Error ? error.message : String(error),
-      retryable: false,
-      cause: error,
-    })
+const toolsTabMcpClientsSnapshotFragment = graphql`
+  fragment ToolsTabMcpClients_snapshot on McpClientsSnapshot {
+    generatedAt
+    readFailures
+    clients {
+      id
+      name
+      ...ToolsTabMcpClientRow_client
+    }
   }
+`
+
+const toolsTabMcpClientRowFragment = graphql`
+  fragment ToolsTabMcpClientRow_client on McpClient {
+    id
+    name
+    agentType
+    keeperName
+    keeperId
+    status
+    source
+    currentTask
+    sessionBoundAt
+    lastSeen
+    capabilities
+  }
+`
+
+const preloadedMcpClientsByEnvironment = new WeakMap<
+  Environment,
+  PreloadedQuery<ToolsTabMcpClientsQuery>
+>()
+
+/**
+ * Starts (or reuses) the Relay `loadQuery` for `Query.mcpClients` on the active
+ * epoch's `Environment`. Keyed by `Environment` identity in a `WeakMap` so
+ * `sessionEpoch` changes and `resetRelayEnvironmentForTest()` drop stale refs.
+ */
+export function preloadToolsTabMcpClients(
+  environment: Environment = getRelayEnvironment(),
+  options: { readonly force?: boolean } = {},
+): PreloadedQuery<ToolsTabMcpClientsQuery> {
+  const existing = preloadedMcpClientsByEnvironment.get(environment)
+  if (!options.force && existing && !existing.isDisposed) {
+    return existing
+  }
+  if (existing && !existing.isDisposed) {
+    existing.dispose()
+  }
+  const next = loadQuery<ToolsTabMcpClientsQuery>(
+    environment,
+    toolsTabMcpClientsQuery,
+    {},
+    {
+      fetchPolicy: 'network-only',
+      networkCacheConfig: {
+        metadata: { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+      },
+    },
+  )
+  preloadedMcpClientsByEnvironment.set(environment, next)
+  return next
+}
+
+function validateMcpClientSource(source: string): void {
+  switch (source) {
+    case 'AGENT_RECORD':
+    case 'WORKSPACE_STATE':
+    case 'KEEPER_REGISTRY':
+      return
+    default:
+      throw new Error(`알 수 없는 McpClientSource 값: ${source}`)
+  }
+}
+
+interface ToolsMcpClientsErrorBoundaryProps {
+  readonly onError: (reason: string) => void
+  readonly children: ReactNode
+}
+
+interface ToolsMcpClientsErrorBoundaryState {
+  readonly errorReason: string | null
+}
+
+class ToolsMcpClientsErrorBoundary extends Component<
+  ToolsMcpClientsErrorBoundaryProps,
+  ToolsMcpClientsErrorBoundaryState
+> {
+  override state: ToolsMcpClientsErrorBoundaryState = { errorReason: null }
+
+  static getDerivedStateFromError(error: unknown): ToolsMcpClientsErrorBoundaryState {
+    const reason = error instanceof Error && error.message.trim().length > 0
+      ? error.message
+      : 'MCP 클라이언트 조회 실패'
+    return { errorReason: reason }
+  }
+
+  override componentDidCatch(error: unknown) {
+    const reason = error instanceof Error && error.message.trim().length > 0
+      ? error.message
+      : 'MCP 클라이언트 조회 실패'
+    this.props.onError(reason)
+  }
+
+  override render() {
+    if (this.state.errorReason !== null) {
+      return html`
+        <div className="ap-error" role="alert" data-testid="mcp-clients-error">
+          MCP 클라이언트 조회 실패: ${this.state.errorReason}
+        </div>
+      `
+    }
+    return this.props.children
+  }
+}
+
+function ToolsTabMcpClientRow(props: {
+  readonly clientRef: ToolsTabMcpClientRow_client$key
+}) {
+  const client = useFragment(toolsTabMcpClientRowFragment, props.clientRef)
+  validateMcpClientSource(client.source)
+  const status = mapRelayAgentStatus(client.status)
+
+  return html`
+    <tr data-testid="mcp-client-row" data-client-id=${client.id}>
+      <td className="mono" title=${client.agentType ? `${client.name} (${client.agentType})` : client.name}>
+        ${client.name}
+      </td>
+      <td>
+        ${client.keeperName
+          ? html`<${KeeperBadge} id=${client.keeperName} size="sm" />`
+          : html`<span className="dtable-absent">없음</span>`}
+      </td>
+      <td>${status}</td>
+      <td className="dtable-num">
+        <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+          ${formatIsoTime(client.lastSeen)}
+        </span>
+      </td>
+    </tr>
+  `
+}
+
+function ToolsTabMcpClientsBody(props: {
+  readonly snapshotRef: ToolsTabMcpClients_snapshot$key
+  readonly refreshError: string | null
+  readonly refreshing: boolean
+  readonly onRefresh: () => void
+  readonly onReady: () => void
+}) {
+  const snapshot = useFragment(toolsTabMcpClientsSnapshotFragment, props.snapshotRef)
+  const [sortDir, setSortDir] = useState<'none' | 'asc' | 'desc'>('none')
+
+  const { onReady } = props
+  useEffect(() => {
+    onReady()
+  }, [onReady, snapshot])
+
+  const orderedClients = useMemo(() => {
+    if (sortDir === 'none') return snapshot.clients
+    const copy = [...snapshot.clients]
+    copy.sort((a, b) => {
+      const cmp = a.name.localeCompare(b.name)
+      return sortDir === 'asc' ? cmp : -cmp
+    })
+    return copy
+  }, [snapshot.clients, sortDir])
+
+  const toggleSort = () => {
+    setSortDir((prev) => (prev === 'none' ? 'asc' : prev === 'asc' ? 'desc' : 'none'))
+  }
+
+  return html`
+    <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }} data-testid="mcp-clients-body">
+      <div className="wka-h">
+        <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+          MCP 클라이언트 (${snapshot.clients.length}) · 갱신 ${formatIsoTime(snapshot.generatedAt)}
+        </span>
+        <button
+          type="button"
+          className="btn-ghost btn-compact"
+          data-testid="mcp-clients-refresh-btn"
+          disabled=${props.refreshing}
+          onClick=${props.onRefresh}
+        >
+          ${props.refreshing ? '새로고침 중…' : '새로고침'}
+        </button>
+      </div>
+      ${props.refreshError !== null && html`
+        <div className="ap-error" role="status" data-testid="mcp-clients-refresh-error">
+          MCP 클라이언트 새로고침 실패: ${props.refreshError}
+        </div>
+      `}
+      ${snapshot.readFailures.length > 0 && html`
+        <div className="ap-error" role="alert" data-testid="mcp-clients-read-failures">
+          일부 클라이언트 소스를 읽지 못했습니다: ${snapshot.readFailures.join('; ')}
+        </div>
+      `}
+      ${orderedClients.length === 0
+        ? html`<div className="wka-card dtable-absent" data-testid="mcp-clients-empty">연결된 MCP 클라이언트가 없습니다.</div>`
+        : html`
+            <div className="dtable-scroll ap-scroll-shadow" style=${{ maxHeight: '400px' }}>
+              <table className="dtable" aria-label="MCP 클라이언트 목록" data-testid="mcp-clients-table">
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      <button type="button" className="dtable-sort-btn" onClick=${toggleSort}>
+                        <span className="dtable-sort-label">클라이언트</span>
+                        <span aria-hidden="true">${sortDir === 'asc' ? '▴' : sortDir === 'desc' ? '▾' : ''}</span>
+                      </button>
+                    </th>
+                    <th scope="col">바인딩 Keeper</th>
+                    <th scope="col">상태</th>
+                    <th scope="col" className="dtable-num">최근 관측</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${orderedClients.map((client) => html`
+                    <${ToolsTabMcpClientRow} key=${client.id} clientRef=${client} />
+                  `)}
+                </tbody>
+              </table>
+            </div>
+          `}
+    </div>
+  `
+}
+
+function ToolsTabMcpClientsReader(props: {
+  readonly queryRef: PreloadedQuery<ToolsTabMcpClientsQuery>
+  readonly refreshError: string | null
+  readonly refreshing: boolean
+  readonly onRefresh: () => void
+  readonly onReady: () => void
+}) {
+  const data = usePreloadedQuery<ToolsTabMcpClientsQuery>(toolsTabMcpClientsQuery, props.queryRef)
+  return html`
+    <${ToolsTabMcpClientsBody}
+      snapshotRef=${data.mcpClients}
+      refreshError=${props.refreshError}
+      refreshing=${props.refreshing}
+      onRefresh=${props.onRefresh}
+      onReady=${props.onReady}
+    />
+  `
+}
+
+function ToolsMcpClientsLoadingFallback() {
+  return html`
+    <div className="wka-card dtable-absent" data-testid="mcp-clients-loading">
+      불러오는 중…
+    </div>
+  `
+}
+
+type McpClientsRefreshMode = 'manual' | 'observer'
+
+function ToolsMcpClientsSection(props: {
+  readonly refreshHandleRef: MutableRefObject<((mode?: McpClientsRefreshMode) => void) | null>
+}) {
+  const epoch = sessionEpoch.value
+  const env = getRelayEnvironment()
+
+  const [refreshState, setRefreshState] = useState<{
+    readonly env: Environment
+    readonly refreshing: boolean
+    readonly error: string | null
+  }>(() => ({ env, refreshing: false, error: null }))
+  const [boundaryState, setBoundaryState] = useState<{
+    readonly env: Environment
+    readonly failed: boolean
+  }>(() => ({ env, failed: false }))
+  const [boundaryVersion, setBoundaryVersion] = useState(0)
+  const [activeQuery, setActiveQuery] = useState<{
+    readonly env: Environment
+    readonly ref: PreloadedQuery<ToolsTabMcpClientsQuery>
+  } | null>(() => {
+    const existing = preloadedMcpClientsByEnvironment.get(env)
+    return existing && !existing.isDisposed ? { env, ref: existing } : null
+  })
+
+  const mountedRef = useRef(true)
+  const refreshSubRef = useRef<{ unsubscribe: () => void } | null>(null)
+  const refreshingRef = useRef(false)
+  const inFlightInitialRef = useRef(true)
+  const pendingRefreshRef = useRef(false)
+  const boundaryFailedRef = useRef(false)
+  const currentQueryRef = useRef<PreloadedQuery<ToolsTabMcpClientsQuery> | null>(
+    activeQuery?.ref ?? null,
+  )
+
+  const effectiveRefreshing = refreshState.env === env ? refreshState.refreshing : false
+  const effectiveRefreshError = refreshState.env === env ? refreshState.error : null
+  const effectiveBoundaryFailed = boundaryState.env === env ? boundaryState.failed : false
+  boundaryFailedRef.current = effectiveBoundaryFailed
+
+  const effectiveQueryRef: PreloadedQuery<ToolsTabMcpClientsQuery> | null = (() => {
+    if (activeQuery && activeQuery.env === env && !activeQuery.ref.isDisposed) {
+      return activeQuery.ref
+    }
+    const existing = preloadedMcpClientsByEnvironment.get(env)
+    return existing && !existing.isDisposed ? existing : null
+  })()
+
+  useEffect(() => {
+    mountedRef.current = true
+    refreshingRef.current = false
+    inFlightInitialRef.current = true
+    pendingRefreshRef.current = false
+    boundaryFailedRef.current = false
+    setRefreshState({ env, refreshing: false, error: null })
+    setBoundaryState({ env, failed: false })
+    const existing = preloadedMcpClientsByEnvironment.get(env)
+    const ref = existing && !existing.isDisposed
+      ? existing
+      : preloadToolsTabMcpClients(env)
+    currentQueryRef.current = ref
+    setActiveQuery({ env, ref })
+    return () => {
+      mountedRef.current = false
+      refreshingRef.current = false
+      inFlightInitialRef.current = false
+      pendingRefreshRef.current = false
+      refreshSubRef.current?.unsubscribe()
+      refreshSubRef.current = null
+      const cached = preloadedMcpClientsByEnvironment.get(env)
+      if (cached) {
+        preloadedMcpClientsByEnvironment.delete(env)
+        if (!cached.isDisposed) {
+          cached.dispose()
+        }
+      }
+      const current = currentQueryRef.current
+      currentQueryRef.current = null
+      if (current && !current.isDisposed) {
+        current.dispose()
+      }
+    }
+  }, [env])
+
+  const startRefreshFetch = useCallback((targetEnv: Environment) => {
+    refreshSubRef.current?.unsubscribe()
+    refreshSubRef.current = null
+    const startEpoch = currentSessionEpoch()
+    refreshingRef.current = true
+    setRefreshState({ env: targetEnv, refreshing: true, error: null })
+
+    const settle = (errorReason: string | null) => {
+      refreshSubRef.current = null
+      refreshingRef.current = false
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (pendingRefreshRef.current) {
+        pendingRefreshRef.current = false
+        // Defer past Relay's synchronous complete/error -> finally() requestCache cleanup
+        // so the follow-up fetchQuery starts a brand-new network request instead of
+        // replaying the just-settled cachedRequest.
+        queueMicrotask(() => {
+          if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+          startRefreshFetch(getRelayEnvironment())
+        })
+        return
+      }
+      setRefreshState({ env: targetEnv, refreshing: false, error: errorReason })
+    }
+
+    const observable = fetchQuery<ToolsTabMcpClientsQuery>(
+      targetEnv,
+      toolsTabMcpClientsQuery,
+      {},
+      {
+        fetchPolicy: 'network-only',
+        networkCacheConfig: {
+          force: true,
+          metadata: { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+        },
+      },
+    )
+    refreshSubRef.current = observable.subscribe({
+      error: (err: unknown) => {
+        const reason = err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'MCP 클라이언트 조회 실패'
+        settle(reason)
+      },
+      complete: () => {
+        settle(null)
+      },
+    })
+  }, [])
+
+  const handleRefresh = useCallback((mode: McpClientsRefreshMode = 'manual') => {
+    const targetEnv = getRelayEnvironment()
+
+    if (boundaryFailedRef.current || currentQueryRef.current === null || currentQueryRef.current.isDisposed) {
+      pendingRefreshRef.current = false
+      refreshingRef.current = false
+      inFlightInitialRef.current = true
+      boundaryFailedRef.current = false
+      setRefreshState({ env: targetEnv, refreshing: false, error: null })
+      setBoundaryState({ env: targetEnv, failed: false })
+      const nextRef = preloadToolsTabMcpClients(targetEnv, { force: true })
+      currentQueryRef.current = nextRef
+      setActiveQuery({ env: targetEnv, ref: nextRef })
+      setBoundaryVersion((v) => v + 1)
+      return
+    }
+
+    if (inFlightInitialRef.current) {
+      pendingRefreshRef.current = true
+      return
+    }
+
+    if (refreshingRef.current) {
+      if (mode === 'observer') {
+        pendingRefreshRef.current = true
+        return
+      }
+      pendingRefreshRef.current = false
+    }
+
+    startRefreshFetch(targetEnv)
+  }, [startRefreshFetch])
+
+  const handleBoundaryError = useCallback(() => {
+    inFlightInitialRef.current = false
+    boundaryFailedRef.current = true
+    if (pendingRefreshRef.current) {
+      pendingRefreshRef.current = false
+      handleRefresh('observer')
+      return
+    }
+    setBoundaryState({ env, failed: true })
+  }, [env, handleRefresh])
+
+  const handleReady = useCallback(() => {
+    const wasInitial = inFlightInitialRef.current
+    inFlightInitialRef.current = false
+    boundaryFailedRef.current = false
+    setBoundaryState((prev) => (prev.env === env && !prev.failed ? prev : { env, failed: false }))
+    if (wasInitial && pendingRefreshRef.current) {
+      pendingRefreshRef.current = false
+      handleRefresh('observer')
+    }
+  }, [env, handleRefresh])
+
+  useEffect(() => {
+    props.refreshHandleRef.current = handleRefresh
+    return () => {
+      if (props.refreshHandleRef.current === handleRefresh) {
+        props.refreshHandleRef.current = null
+      }
+    }
+  }, [handleRefresh, props.refreshHandleRef])
+
+  const handleManualRefresh = useCallback(() => {
+    handleRefresh('manual')
+  }, [handleRefresh])
+
+  return html`
+    <${RelayEnvironmentProvider} environment=${env}>
+      <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+        ${effectiveBoundaryFailed && html`
+          <div style=${{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="btn-ghost btn-compact"
+              data-testid="mcp-clients-retry-btn"
+              onClick=${handleManualRefresh}
+            >
+              다시 시도
+            </button>
+          </div>
+        `}
+        <${ToolsMcpClientsErrorBoundary}
+          key=${`${epoch}:${boundaryVersion}`}
+          onError=${handleBoundaryError}
+        >
+          <${Suspense} fallback=${html`<${ToolsMcpClientsLoadingFallback} />`}>
+            ${effectiveQueryRef !== null
+              ? html`
+                  <${ToolsTabMcpClientsReader}
+                    queryRef=${effectiveQueryRef}
+                    refreshError=${effectiveRefreshError}
+                    refreshing=${effectiveRefreshing}
+                    onRefresh=${handleManualRefresh}
+                    onReady=${handleReady}
+                  />
+                `
+              : html`<${ToolsMcpClientsLoadingFallback} />`}
+          <//>
+        <//>
+      </div>
+    <//>
+  `
 }
 
 const fetchGateConnectors = (signal: AbortSignal) =>
@@ -375,6 +858,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const selectedOAuthTarget = useRef<OAuthTarget | null>(null)
   const oauthRead = useRef<AbortController | null>(null)
   const skillReadRef = useRef<AbortController | null>(null)
+  const mcpClientsRefreshRef = useRef<((mode?: McpClientsRefreshMode) => void) | null>(null)
   const mountedRef = useRef(true)
   const selectedSkillKeyRef = useRef('')
 
@@ -446,7 +930,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const toolsObs = resourceCache.observe<unknown>('runtime:dashboard-tools').value
   const skillsObs = resourceCache.observe<SkillsApiPayload>('runtime:skills').value
   const connectorsObs = resourceCache.observe<GateConnectorsResponse>('runtime:gate-connectors').value
-  const clientsObs = resourceCache.observe<McpClientsSnapshotView>('runtime:mcp-clients').value
 
   const utcOffsetMin = localUtcOffsetMin()
 
@@ -487,11 +970,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       )
     }
     if (targetSection === 'clients') {
-      return resourceCache.fetch<McpClientsSnapshotView>(
-        'runtime:mcp-clients',
-        fetchMcpClients,
-        { ttlMs: 15_000, topics: ['clients', 'ide_presence'], reason },
-      )
+      if (reason === 'sse') {
+        mcpClientsRefreshRef.current?.('observer')
+      } else if (reason === 'manual') {
+        mcpClientsRefreshRef.current?.('manual')
+      }
+      return Promise.resolve(null)
     }
     return Promise.resolve(null)
   }
@@ -560,27 +1044,37 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       'clients',
       'dataset_invalidation',
     ])
+    const mcpClientTopics = new Set(['clients', 'ide_presence', 'dataset_invalidation'])
     let timer: ReturnType<typeof setTimeout> | null = null
-    const refreshActive = () => {
+    let pendingTopics = new Set<string>()
+    const refreshActive = (source: 'sse' | 'reconnect' | 'resync', topics?: ReadonlySet<string>) => {
       if (!mountedRef.current || !isEpochCurrent(epoch)) return
+      const shouldRefreshSubSection =
+        section !== 'clients'
+        || source !== 'sse'
+        || (topics !== undefined && Array.from(topics).some((topic) => mcpClientTopics.has(topic)))
       void Promise.all([
         loadSeriesSnapshot('sse'),
-        loadSubSection(section, 'sse'),
+        shouldRefreshSubSection ? loadSubSection(section, 'sse') : Promise.resolve(null),
       ]).then(() => {
         if (mountedRef.current && isEpochCurrent(epoch)) markViewSynced()
       })
     }
     const unsubFrames = subscribeObserverFrames((frame) => {
-      if (extractObserverTopics(frame).some((topic) => watchedTopics.has(topic))) {
+      const matched = extractObserverTopics(frame).filter((topic) => watchedTopics.has(topic))
+      if (matched.length > 0) {
+        for (const topic of matched) pendingTopics.add(topic)
         if (timer !== null) clearTimeout(timer)
         timer = setTimeout(() => {
           timer = null
-          refreshActive()
+          const topics = pendingTopics
+          pendingTopics = new Set<string>()
+          refreshActive('sse', topics)
         }, 400)
       }
     })
-    const unsubReconnect = subscribeObserverReconnect(refreshActive)
-    const unsubResync = subscribeObserverResync(refreshActive)
+    const unsubReconnect = subscribeObserverReconnect(() => refreshActive('reconnect'))
+    const unsubResync = subscribeObserverResync(() => refreshActive('resync'))
     return () => {
       if (timer !== null) clearTimeout(timer)
       unsubFrames()
@@ -768,24 +1262,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1])
   }, [decodedCatalog.rows])
-
-  const clientColumns = useMemo<readonly DataTableColumn<McpClientRow>[]>(() => [
-    { id: 'name', header: '클라이언트', sortable: true, accessor: (r) => r.name },
-    {
-      id: 'keeper',
-      header: '바인딩 Keeper',
-      cell: (r) => r.keeper_name
-        ? html`<${KeeperBadge} id=${r.keeper_name} size="sm" />`
-        : html`<span className="dtable-absent">없음</span>`,
-    },
-    { id: 'status', header: '상태', accessor: (r) => r.status },
-    {
-      id: 'lastSeen',
-      header: '최근 관측',
-      numeric: true,
-      cell: (r) => html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${formatIsoTime(r.last_seen)}</span>`,
-    },
-  ], [])
 
   // Skills editor handlers
   const skillKey = (s: SkillSummaryItem | null): string =>
@@ -1032,8 +1508,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
   const skillsList = skillsObs.kind === 'value' ? (skillsObs.data.snapshot?.skills ?? []) : []
   const connectorsList = connectorsObs.kind === 'value' ? connectorsObs.data.connectors : []
-  const clientsList = clientsObs.kind === 'value' ? clientsObs.data.clients : []
-  const clientReadFailures = clientsObs.kind === 'value' ? clientsObs.data.readFailures : []
 
   return html`
     <div className="ov" data-testid="runtime-tools-tab">
@@ -1103,7 +1577,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             role="tab"
             aria-selected=${section === id}
             className=${`ap-viewbtn ${section === id ? 'on' : ''}`}
-            onClick=${() => setSection(id)}
+            onClick=${() => {
+              if (id === 'clients' && section !== 'clients' && canReadMember) {
+                preloadToolsTabMcpClients(getRelayEnvironment())
+              }
+              setSection(id)
+            }}
           >
             ${label}
           </button>
@@ -1515,29 +1994,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       `}
 
       ${section === 'clients' && canReadMember && html`
-        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
-          ${clientsObs.kind === 'failed' && html`
-            <div className="ap-error" role="alert">MCP 클라이언트 조회 실패: ${clientsObs.error.message}</div>
-          `}
-          ${clientReadFailures.length > 0 && html`
-            <div className="ap-error" role="alert" data-testid="mcp-clients-read-failures">
-              일부 클라이언트 소스를 읽지 못했습니다: ${clientReadFailures.join('; ')}
-            </div>
-          `}
-          <${DataTable}
-            data=${clientsList}
-            columns=${clientColumns}
-            getRowId=${(r: McpClientRow, i: number) => `${r.name}-${i}`}
-            virtualizeThreshold=${30}
-            maxHeight=${400}
-            caption="MCP 클라이언트 목록"
-            emptyLabel=${clientsObs.kind === 'failed'
-              ? `MCP 클라이언트 조회 실패: ${clientsObs.error.message}`
-              : clientsObs.kind === 'loading'
-                ? '불러오는 중…'
-                : '연결된 MCP 클라이언트가 없습니다.'}
-          />
-        </div>
+        <${ToolsMcpClientsSection} refreshHandleRef=${mcpClientsRefreshRef} />
       `}
     </div>
   `

@@ -1,41 +1,14 @@
 /**
- * Typed mappers from Relay-generated GraphQL runtime types (`Query.mcpClients`,
- * `Query.cacheStats`) into Runtime workspace domain types.
+ * Typed mappers from Relay-generated GraphQL runtime types (`Query.cacheStats`,
+ * `AgentStatus`) into Runtime workspace domain types.
  *
  * Every wire shape is validated at compile time by `relay-compiler` against
  * `schema.graphql`, and enum/union mappers fail closed on unexpected values.
  */
 
-import type { CacheStatsPayload, McpClientRow } from './types'
+import type { CacheStatsPayload } from './types'
 
 export type MappedAgentStatus = 'active' | 'busy' | 'listening' | 'inactive'
-export type MappedMcpClientSource = 'agent_record' | 'workspace_state' | 'keeper_registry'
-
-export interface McpClientsSnapshotView {
-  readonly generatedAt: string
-  readonly clients: readonly McpClientRow[]
-  readonly readFailures: readonly string[]
-}
-
-export interface RelayMcpClientShape {
-  readonly id: string
-  readonly name: string
-  readonly agentType: string
-  readonly keeperName: string | null | undefined
-  readonly keeperId: string | null | undefined
-  readonly status: string
-  readonly source: string
-  readonly currentTask: string | null | undefined
-  readonly sessionBoundAt: string | null | undefined
-  readonly lastSeen: string | null | undefined
-  readonly capabilities: readonly string[]
-}
-
-export interface RelayMcpClientsSnapshotShape {
-  readonly generatedAt: string
-  readonly readFailures: readonly string[]
-  readonly clients: readonly RelayMcpClientShape[]
-}
 
 export type RelayCacheEntryShape =
   | {
@@ -83,42 +56,6 @@ export function mapRelayAgentStatus(status: string): MappedAgentStatus {
       return 'inactive'
     default:
       throw new Error(`알 수 없는 AgentStatus 값: ${status}`)
-  }
-}
-
-export function mapRelayMcpClientSource(source: string): MappedMcpClientSource {
-  switch (source) {
-    case 'AGENT_RECORD':
-      return 'agent_record'
-    case 'WORKSPACE_STATE':
-      return 'workspace_state'
-    case 'KEEPER_REGISTRY':
-      return 'keeper_registry'
-    default:
-      throw new Error(`알 수 없는 McpClientSource 값: ${source}`)
-  }
-}
-
-export function mapRelayMcpClientsSnapshot(
-  raw: RelayMcpClientsSnapshotShape,
-): McpClientsSnapshotView {
-  const clients: McpClientRow[] = raw.clients.map((row) => {
-    // Validate closed-sum source enum even when the compact table does not render a column for it.
-    mapRelayMcpClientSource(row.source)
-    return {
-      name: row.name,
-      agent_type: row.agentType,
-      keeper_name: row.keeperName ?? null,
-      status: mapRelayAgentStatus(row.status),
-      current_task: row.currentTask ?? null,
-      last_seen: row.lastSeen ?? null,
-      capabilities: row.capabilities,
-    }
-  })
-  return {
-    generatedAt: raw.generatedAt,
-    clients,
-    readFailures: raw.readFailures,
   }
 }
 

@@ -10,7 +10,7 @@
  * - Automatically clears cached entries & aborts in-flight loaders on `sessionEpoch` advance.
  */
 
-import { batch, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
+import { batch, computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import type { Result } from '../lib/result'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from './auth'
 import type { ApiError } from './transport'
@@ -80,8 +80,17 @@ export interface CacheFetchOptions {
   readonly retainOnRetryableError?: boolean
 }
 
+/** The last value an entry held, and the failure a later read of it met when
+ *  that failure may pass. `observeKeepingLastValue` shows them together. */
+interface KeptValue<T> {
+  readonly last: Extract<Observed<T>, { readonly kind: 'value' }>
+  readonly failure: ApiError | null
+}
+
 interface CacheEntry<T> {
   readonly state: Signal<Observed<T>>
+  readonly kept: Signal<KeptValue<T> | null>
+  keptView: ReadonlySignal<Observed<T>> | null
   readonly topics: Set<string>
   ttlMs: number
   updatedAt: number
@@ -132,6 +141,8 @@ export class ResourceCache {
       const topicSet = new Set<string>(topics)
       entry = {
         state: signal<Observed<T>>(observedLoading<T>()),
+        kept: signal<KeptValue<T> | null>(null),
+        keptView: null,
         topics: topicSet,
         ttlMs,
         updatedAt: 0,
@@ -163,6 +174,38 @@ export class ResourceCache {
 
   observe<T>(key: string): ReadonlySignal<Observed<T>> {
     return this.getOrCreate<T>(key, DEFAULT_TTL_MS, []).state
+  }
+
+  /**
+   * The entry as a view reads it when it keeps drawing what it read while a
+   * newer read fails for a reason that may pass (HTTP 5xx, a network error):
+   * the last value, stale, with that failure as `refreshError`, through the
+   * failure and the read that retries it. Anything else is the entry's own
+   * state: a failure that will not pass, an absent answer, a cleared entry
+   * and an entry that never held a value show as they are.
+   *
+   * The entry itself still says `failed`, so each reader of a shared entry
+   * chooses for itself. `retainOnRetryableError` makes that choice in the
+   * entry, for every reader, by whichever read was started first.
+   */
+  observeKeepingLastValue<T>(key: string): ReadonlySignal<Observed<T>> {
+    const entry = this.getOrCreate<T>(key, DEFAULT_TTL_MS, [])
+    if (entry.keptView === null) {
+      entry.keptView = computed((): Observed<T> => {
+        const cur = entry.state.value
+        const kept = entry.kept.value
+        if (kept === null) return cur
+        if (cur.kind === 'failed' && cur.retryable) {
+          return { ...kept.last, stale: true, refreshError: cur.error }
+        }
+        // The read that retries such a failure: the entry shows `loading`.
+        if (cur.kind === 'loading' && kept.failure !== null) {
+          return { ...kept.last, stale: true, refreshError: kept.failure }
+        }
+        return cur
+      })
+    }
+    return entry.keptView
   }
 
   isFetching(key: string): boolean {
@@ -248,7 +291,12 @@ export class ResourceCache {
         return next
       }
       const next = observedFailed<T>(error)
-      entry.state.value = next
+      const kept = entry.kept.peek()
+      batch(() => {
+        // A failure that will not pass ends what was kept.
+        entry.kept.value = error.retryable && kept !== null ? { last: kept.last, failure: error } : null
+        entry.state.value = next
+      })
       return next
     }
 
@@ -299,7 +347,10 @@ export class ResourceCache {
             entry.updatedAt = ts
             entry.invalidated = false
           }
-          entry.state.value = next
+          batch(() => {
+            entry.kept.value = next.kind === 'value' ? { last: next, failure: null } : null
+            entry.state.value = next
+          })
           return next
         }
         if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') {
@@ -319,7 +370,10 @@ export class ResourceCache {
             entry.updatedAt = this.now()
             entry.invalidated = false
           }
-          entry.state.value = next
+          batch(() => {
+            entry.kept.value = null
+            entry.state.value = next
+          })
           return next
         }
         return publishFailure(result.error)
@@ -409,7 +463,10 @@ export class ResourceCache {
     entry.updatedAt = 0
     entry.invalidated = true
     entry.invalidationGen += 1
-    if (entry.state.peek().kind !== 'loading') entry.state.value = observedLoading()
+    batch(() => {
+      entry.kept.value = null
+      if (entry.state.peek().kind !== 'loading') entry.state.value = observedLoading()
+    })
   }
 
   clearKey(key: string): void {

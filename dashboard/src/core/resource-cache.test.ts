@@ -103,6 +103,90 @@ describe('core/resource-cache & Observed<T>', () => {
     expect(rejected).toEqual(observedFailed(forbidden))
   })
 
+  it('shows a reader the last value through a failure that may pass, and leaves the entry saying what its read answered', async () => {
+    const unavailable: ApiError = { kind: 'server', status: 502, code: null, message: 'HTTP 502', retryable: true }
+    const forbidden: ApiError = { kind: 'forbidden', status: 403, code: null, message: 'forbidden', retryable: false }
+    let next: Result<string | null, ApiError> = ok('first')
+    const read = (reason: 'sse' | 'manual' = 'manual') => cache.fetch<string>('status', async () => next, { ttlMs: 10_000, reason })
+    const entry = cache.observe<string>('status')
+    const kept = cache.observeKeepingLastValue<string>('status')
+
+    // An entry that never held a value has nothing to keep.
+    next = err(unavailable)
+    await read()
+    expect(kept.value).toEqual(observedFailed(unavailable))
+
+    next = ok('first')
+    await read()
+    expect(kept.value).toEqual(entry.value)
+    expect(kept.value).toMatchObject({ kind: 'value', data: 'first', stale: false })
+
+    // The failure, and the read that retries it while the entry shows `loading`.
+    next = err(unavailable)
+    await read()
+    expect(entry.value).toEqual(observedFailed(unavailable))
+    expect(kept.value).toMatchObject({ kind: 'value', data: 'first', stale: true, refreshError: unavailable })
+    let release: (result: Result<string | null, ApiError>) => void = () => {}
+    const retry = cache.fetch<string>('status', () => new Promise((resolve) => { release = resolve }), { reason: 'sse' })
+    expect(entry.value).toEqual(observedLoading())
+    expect(kept.value).toMatchObject({ kind: 'value', data: 'first', stale: true, refreshError: unavailable })
+    release(ok('second'))
+    await retry
+    expect(kept.value).toMatchObject({ kind: 'value', data: 'second', stale: false })
+    expect(kept.value).not.toHaveProperty('refreshError')
+
+    // A failure that will not pass ends what was kept, and so does the retry after it.
+    next = err(forbidden)
+    await read()
+    expect(kept.value).toEqual(observedFailed(forbidden))
+    next = err(unavailable)
+    await read()
+    expect(kept.value).toEqual(observedFailed(unavailable))
+
+    // An absent answer ends it too.
+    next = ok('third')
+    await read()
+    next = ok(null)
+    await read()
+    next = err(unavailable)
+    await read()
+    expect(kept.value).toEqual(observedFailed(unavailable))
+
+    // So does an answer that the resource is not there.
+    next = ok('third again')
+    await read()
+    next = err({ kind: 'not_found', status: 404, code: null, message: 'gone', retryable: false })
+    await read()
+    expect(kept.value).toEqual(observedAbsent('gone'))
+    next = err(unavailable)
+    await read()
+    expect(kept.value).toEqual(observedFailed(unavailable))
+
+    // A read that keeps the value in the entry (`retainOnRetryableError`) shows the same through the view,
+    // and a later read without it falls back on the last value a read answered.
+    next = ok('held')
+    await read()
+    next = err(unavailable)
+    await cache.fetch<string>('status', async () => next, { ttlMs: 10_000, reason: 'manual', retainOnRetryableError: true })
+    expect(entry.value).toMatchObject({ kind: 'value', data: 'held', stale: true, refreshError: unavailable })
+    expect(kept.value).toEqual(entry.value)
+    await read()
+    expect(entry.value).toEqual(observedFailed(unavailable))
+    expect(kept.value).toMatchObject({ kind: 'value', data: 'held', stale: true, refreshError: unavailable })
+
+    // A cleared entry keeps nothing, also while a retry is out.
+    next = ok('fourth')
+    await read()
+    next = err(unavailable)
+    await read()
+    const pending = cache.fetch<string>('status', () => new Promise(() => {}), { reason: 'sse' })
+    void pending
+    expect(kept.value).toMatchObject({ kind: 'value', data: 'fourth', refreshError: unavailable })
+    bumpSessionEpoch()
+    expect(entry.value).toEqual(observedLoading())
+    expect(kept.value).toEqual(observedLoading())
+  })
+
   it('starts a manual read over instead of joining the read in flight, and drops the answer of the one it replaced', async () => {
     const signals: AbortSignal[] = []
     const answers: Array<(total: number) => void> = []

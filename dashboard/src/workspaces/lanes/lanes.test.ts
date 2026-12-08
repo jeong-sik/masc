@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
+import { markViewSnapshot, resetObserverStateForTests, viewProvenance } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { observedAbsent } from '../../core/resource-cache'
@@ -2149,6 +2150,227 @@ describe('WorkflowsTab DOM integration', () => {
       expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('Goal 목록:')
       expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('goals.json')
     })
+  })
+
+  it('keeps the lanes it drew and names each source when a refresh fails for a reason that may pass', async () => {
+    // What a gateway in front of the server answers while the server restarts.
+    let gatewayDown = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (gatewayDown) return new Response('Bad Gateway', { status: 502 })
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({
+          configuration: {
+            directory: '/cfg',
+            complete: true,
+            issues: [],
+            declarations: [{
+              id: 'docs',
+              source_path: '/cfg/docs.toml',
+              enabled: true,
+              instance_id: 'w-docs',
+              source_revision: 's1',
+              desired_revision: 'r1',
+              application: { kind: 'applied', instance_id: 'w-docs' },
+              title: 'Docs Watcher',
+              ui_category: 'analysis',
+            }],
+          },
+          instances: [{
+            instance_id: 'w-docs',
+            addon_id: 'docs',
+            title: 'Docs Watcher',
+            revision: '1',
+            incarnation: 'i1',
+            run_id: 'study',
+            runtime_presence: 'live',
+            phase: { kind: 'attached' },
+            observation_seq: 3,
+            rows_count: 5,
+            action_schema: null,
+            configuration: { id: 'docs', source_path: '/cfg/docs.toml', revision: 'r1' },
+            binding: { sources: [] },
+            visibility: { kind: 'shared' },
+            package: {
+              outputs: { changes: {} },
+              exported_tools: [],
+              contributions: ['observe'],
+              refresh_policy: 'every_hint',
+              model_access: 'disabled',
+            },
+          }],
+          rows: [],
+          coverage: [],
+        })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        const subscription = { keeper_name: 'researcher', run_id: 'study', installation_id: 'docs', output_id: 'changes', wake: false }
+        return jsonResponse({
+          source_path: '/cfg/lane-subscriptions.toml',
+          source_revision: 'rev-sub-1',
+          subscriptions: [subscription],
+          reader_states: [{ subscription, instance_id: 'w-docs', after_sequence: 1, latest_sequence: 3, new_observations: true, replaced: false }],
+        })
+      }
+      if (url.startsWith('/graphql')) {
+        return planningResponse({
+          __typename: 'PlanningSnapshot',
+          goals: [jsonGoal('g-1', '문서 검증 완료', 'AWAITING_CONFIRMATION')],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [{ id: 't-1', title: '변경 사항 요약', status: 'InProgress', priority: 2, assignee: 'researcher', goal_id: 'g-1' }],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [{
+            name: 'researcher',
+            status: 'active',
+            phase: 'ready',
+            health: 'ok',
+            paused: false,
+            keepalive_running: true,
+            activation_mode: 'always',
+            runtime_id: 'rt-1',
+          }],
+        })
+      }
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
+      return jsonResponse({})
+    })
+    // The entries the tab shares with the Add-ons and Tasks views, and its own two.
+    const sourceKeys = [
+      'runtime:lane-addons',
+      'runtime:lane-addons-asks',
+      'runtime:lane-subscriptions',
+      'lanes:schedules',
+      'lanes:goals',
+      'work:tasks:execution',
+    ]
+    const pressRefresh = () => act(async () => {
+      fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
+    })
+    const retained = () => container.querySelector('[data-testid="lanes-source-retained"]')
+    const unread = () => container.querySelector('[data-testid="lanes-source-warnings"]')
+    const wakeToggle = () => container.querySelector('[data-testid="lane-wake-toggle-researcher-docs-changes"]')
+    const goalCard = () => container.querySelector('[data-testid="lane-goal-g-1"]')
+    const keeperCard = () => container.querySelector('[data-testid="lane-keeper-researcher"]')
+    // The refresh button stays busy until the load its press started has run to its end.
+    const refreshSettled = () => waitFor(() => {
+      expect(container.querySelector('.refresh-btn')?.getAttribute('aria-busy')).not.toBe('true')
+    }, { timeout: 4000 })
+
+    // The page's mark starts at SNAPSHOT, whatever an earlier test left.
+    resetObserverStateForTests()
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      for (const key of sourceKeys) expect(resourceCache.peek(key)?.kind).toBe('value')
+      expect(goalCard()).not.toBeNull()
+      expect(keeperCard()).not.toBeNull()
+      expect(wakeToggle()).not.toBeNull()
+      // No stream is connected here, so the load that opened the tab marks the page SYNCED when it ends.
+      expect(viewProvenance.peek()).toBe('SYNCED')
+    })
+    expect(retained()).toBeNull()
+    expect(unread()).toBeNull()
+
+    gatewayDown = true
+    markViewSnapshot()
+    await pressRefresh()
+    await waitFor(() => {
+      for (const source of ['Add-on 목록', 'Add-on 질문', '구독 설정', '예약 원장', 'Goal 목록', 'Task 목록', 'Keeper 목록']) {
+        expect(retained()?.textContent).toContain(`${source}: HTTP 502`)
+      }
+      // Who is working or connected right now is not kept.
+      expect(unread()?.textContent).toContain('Keeper 실행 상태: HTTP 502')
+      expect(unread()?.textContent).toContain('접속 에이전트 목록: HTTP 502')
+    })
+    expect(unread()?.textContent).not.toContain('Task 목록')
+    // The lanes drawn from the earlier reads are still on the page.
+    expect(goalCard()?.textContent).toContain('문서 검증 완료')
+    expect(keeperCard()).not.toBeNull()
+    // The entries say what their reads answered, for the views that show a failure instead.
+    for (const key of sourceKeys) expect(resourceCache.peek(key)?.kind).toBe('failed')
+    // A kept configuration is drawn and not offered for editing.
+    expect(wakeToggle()).toBeNull()
+    // The load has ended, and a page that draws values it could not read again is not marked caught up.
+    await refreshSettled()
+    expect(viewProvenance.peek()).toBe('SNAPSHOT')
+
+    gatewayDown = false
+    await pressRefresh()
+    await waitFor(() => {
+      expect(retained()).toBeNull()
+      expect(unread()).toBeNull()
+      expect(wakeToggle()).not.toBeNull()
+      expect(goalCard()).not.toBeNull()
+      expect(viewProvenance.peek()).toBe('SYNCED')
+    })
+  })
+
+  it('reports a source it never read as unread, with nothing to keep', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('Bad Gateway', { status: 502 }))
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      const unread = container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent
+      for (const source of ['Add-on 목록', 'Add-on 질문', '구독 설정', '예약 원장', 'Goal 목록', 'Task 목록', 'Keeper 목록']) {
+        expect(unread).toContain(`${source}: HTTP 502`)
+      }
+      expect(container.querySelector('[data-testid="lanes-source-retained"]')).toBeNull()
+    })
+  })
+
+  it('lists the schedule ledger once when its last answer was that it could not be read', async () => {
+    let gatewayDown = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (gatewayDown) return new Response('Bad Gateway', { status: 502 })
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: null, subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ schedule_store_read_error: 'ledger locked' })
+      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
+      return jsonResponse({})
+    })
+    const retained = () => container.querySelector('[data-testid="lanes-source-retained"]')?.textContent
+    const unread = () => container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(unread()).toContain('예약 원장: ledger locked')
+      expect(resourceCache.peek('work:tasks:execution')?.kind).toBe('value')
+    })
+
+    gatewayDown = true
+    await act(async () => {
+      fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(resourceCache.peek('lanes:schedules')?.kind).toBe('failed')
+      expect(retained()).toContain('Task 목록: HTTP 502')
+    })
+    // The ledger had no rows to keep: it stays under what could not be read, with the reason it gave.
+    expect(retained()).not.toContain('예약 원장')
+    expect(unread()).toContain('예약 원장: ledger locked')
   })
 
   it('renders Live Spotlight, external agent chip, task links, and filters by lens and search without portrait fetches', async () => {

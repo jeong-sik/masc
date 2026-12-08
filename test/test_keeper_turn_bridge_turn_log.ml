@@ -332,6 +332,41 @@ let test_session_without_a_ledger_line =
   | Ok (_ : string option) -> fail "a session whose turn is not in the turn log must be refused"
 ;;
 
+(* (f) A turn the log closes twice is handed over once, where it first
+   closed, and a turn the history already holds is not handed over. The
+   others keep the order they closed in; each turn's lines keep the order
+   they were written in, though the turns' lines interleave. *)
+let test_each_turn_once_in_closing_order =
+  with_workspace
+  @@ fun base_path ->
+  let history = history base_path in
+  start base_path;
+  ask history 1;
+  ask history 2;
+  ask history 3;
+  reply history 2;
+  reply history 1;
+  reply history 3;
+  ask history 4;
+  List.iter (answered base_path) [ 1; 2; 3; 4 ];
+  close_turn base_path 2 Turn_log.Completed;
+  close_turn base_path 1 Turn_log.Completed;
+  close_turn base_path 3 Turn_log.Completed;
+  close_turn base_path 2 Turn_log.Completed;
+  close_turn base_path 4 Turn_log.Errored;
+  let holds_turn_3 text =
+    { (Agent_core.Types.assistant_msg text) with
+      Agent_core.Types.metadata =
+        [ Bridge.bridged_turn_ref_metadata_key, `String (Ids.Turn_ref.to_string (turn 3)) ]
+    }
+  in
+  check
+    (list string)
+    "turns 2, 1 and 4 once each, in the order they first closed"
+    [ "ask 2"; "reply 2"; "ask 1"; "reply 1"; "ask 4" ]
+    (bridged_texts base_path ~existing_messages:[ holds_turn_3 "ask 3"; holds_turn_3 "reply 3" ])
+;;
+
 let () =
   run
     "keeper_turn_bridge_turn_log"
@@ -342,6 +377,8 @@ let () =
         ; test_case "a counted reset drops earlier turns" `Quick test_counted_reset
         ; test_case "an undecodable turn log line refuses" `Quick test_undecodable_line
         ; test_case "a session without a ledger line" `Quick test_session_without_a_ledger_line
+        ; test_case "each turn once, in the order it first closed" `Quick
+            test_each_turn_once_in_closing_order
         ] )
     ]
 ;;

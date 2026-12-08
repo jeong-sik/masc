@@ -219,14 +219,30 @@ let read_recent_messages ~session_dir ~roles ~limit file =
            Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
 ;;
 
-let of_turn turn_ref lines =
-  List.filter_map
+(* Keyed by [Ids.Turn_ref.to_string]. Two refs print the same text exactly
+   when [Ids.Turn_ref.equal] holds: the turn number prints with no '#', so
+   the last '#' always ends the trace id. *)
+type by_turn = (string, fragment list) Hashtbl.t
+
+let initial_turn_slots = 16
+
+let group_by_turn lines =
+  let grouped = Hashtbl.create initial_turn_slots in
+  List.iter
     (fun (_, read) ->
        match read with
-       | Ok (Fragment fragment) when Ids.Turn_ref.equal (fragment_turn_ref fragment) turn_ref ->
-         Some fragment
-       | Ok (Fragment _) | Ok Untagged | Error _ -> None)
-    lines
+       | Ok (Fragment fragment) ->
+         let key = Ids.Turn_ref.to_string (fragment_turn_ref fragment) in
+         let earlier_rev = Option.value (Hashtbl.find_opt grouped key) ~default:[] in
+         Hashtbl.replace grouped key (fragment :: earlier_rev)
+       | Ok Untagged | Error _ -> ())
+    lines;
+  Hashtbl.filter_map_inplace (fun _ fragments_rev -> Some (List.rev fragments_rev)) grouped;
+  grouped
+;;
+
+let fragments_of_turn grouped turn_ref =
+  Option.value (Hashtbl.find_opt grouped (Ids.Turn_ref.to_string turn_ref)) ~default:[]
 ;;
 
 let first_refused lines =

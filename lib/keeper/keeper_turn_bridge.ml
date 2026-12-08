@@ -475,7 +475,7 @@ let read_trace_fragments ~trace_id ~session_dir =
   in
   let* main = read_file Keeper_turn_fragments.Main in
   let* internal = read_file Keeper_turn_fragments.Internal in
-  Ok (main, internal)
+  Ok (Keeper_turn_fragments.group_by_turn (main @ internal))
 ;;
 
 let outcome_label = function
@@ -571,14 +571,15 @@ let uncheckpointed_official_turns
   let already_bridged =
     List.filter_map bridged_turn_ref_of_message existing_messages
     |> List.map Ids.Turn_ref.to_string
+    |> Turn_ref_set.of_list
   in
   let _, remaining =
     List.fold_left
       (fun (seen, acc) turn_ref ->
          let key = Ids.Turn_ref.to_string turn_ref in
-         if List.exists (String.equal key) seen
+         if Turn_ref_set.mem key seen
          then seen, acc
-         else key :: seen, turn_ref :: acc)
+         else Turn_ref_set.add key seen, turn_ref :: acc)
       (already_bridged, [])
       pending
   in
@@ -586,15 +587,13 @@ let uncheckpointed_official_turns
   match remaining with
   | [] -> Ok []
   | _ :: _ ->
-    let* main, internal = read_trace_fragments ~trace_id ~session_dir in
+    let* fragments = read_trace_fragments ~trace_id ~session_dir in
     let bridged =
       List.concat_map
         (fun turn_ref ->
-           let fragments =
-             Keeper_turn_fragments.of_turn turn_ref main
-             @ Keeper_turn_fragments.of_turn turn_ref internal
-           in
-           messages_for_turn turn_ref fragments)
+           messages_for_turn
+             turn_ref
+             (Keeper_turn_fragments.fragments_of_turn fragments turn_ref))
         remaining
     in
     Ok bridged
@@ -666,15 +665,13 @@ let intervening_context_for_official_resume
        let session_dir =
          Filename.concat (Keeper_fs.session_store_path_for_base_path base_path) trace_id
        in
-       let* main, internal = read_trace_fragments ~trace_id ~session_dir in
+       let* fragments = read_trace_fragments ~trace_id ~session_dir in
        let blocks =
          List.filter_map
            (fun turn_ref ->
-              let fragments =
-                Keeper_turn_fragments.of_turn turn_ref main
-                @ Keeper_turn_fragments.of_turn turn_ref internal
-              in
-              render_turn_block turn_ref fragments)
+              render_turn_block
+                turn_ref
+                (Keeper_turn_fragments.fragments_of_turn fragments turn_ref))
            intervening
        in
        (match blocks with

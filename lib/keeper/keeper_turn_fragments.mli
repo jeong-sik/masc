@@ -79,11 +79,17 @@ val read_recent_messages
     incomplete or unavailable sources are errors. Whole included messages keep
     their provenance. This excerpt must not advance durable cursors. *)
 
-(** The fragments of [turn_ref] among [lines], in file order. *)
-val of_turn
-  :  Ids.Turn_ref.t
-  -> (int * (line, read_error) result) list
-  -> fragment list
+(** The fragments of history lines, grouped by the turn each names. *)
+type by_turn
+
+(** One pass over [lines]: each turn keeps its fragments in the order of
+    [lines]. Untagged and refused lines belong to no turn. A reader of both
+    files passes the main file's lines first, then the internal file's. *)
+val group_by_turn : (int * (line, read_error) result) list -> by_turn
+
+(** The fragments of [turn_ref], in the order {!group_by_turn} met them.
+    Empty when no line names the turn. *)
+val fragments_of_turn : by_turn -> Ids.Turn_ref.t -> fragment list
 
 (** The first refused line that follows the first line naming a turn, if
     any. A round that meets one stops (RFC §4.4 row 2c) rather than read past

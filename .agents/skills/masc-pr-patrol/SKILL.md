@@ -72,17 +72,28 @@ Draft 도 리뷰하고 판정한다. Draft 에 낸 판정은 남고, head 가 �
 맡은 릴리스 작업에 후보 검증이 남아 있으면 아래 Release/Tag 절차를 따른다.
 
 ```sh
-gh api --paginate 'repos/jeong-sik/masc/pulls?state=open&per_page=100' \
-  --jq '.[] | {number,title,headRefName:.head.ref,baseRefName:.base.ref,isDraft:.draft,stack}'
+gh api graphql --paginate -f query='
+query($endCursor: String) {
+  repository(owner: "jeong-sik", name: "masc") {
+    pullRequests(states: OPEN, first: 50, after: $endCursor, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title isDraft headRefOid author { login } stack { number }
+        reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
+        reviews(last: 30) { nodes { state author { login } commit { oid } } }
+      }
+    }
+  }
+}' --jq '.data.repository.pullRequests.nodes[] | .headRefOid as $h
+  | "#\(.number) \(if .isDraft then "Draft" else "Ready" end) stack=\(.stack.number // "-") by=\(.author.login)"
+    + " asked=\([.reviewRequests.nodes[].requestedReviewer | .login // .slug] | join(","))"
+    + " head=\([.reviews.nodes[] | select(.commit.oid == $h) | "\(.state):\(.author.login)"] | join(","))"
+    + " | \(.title[0:40])"'
 ```
 
-이 명령은 모든 페이지의 PR 을 JSON 객체 스트림으로 출력한다. 조회가 실패하면 전체 목록을 본 것이 아니다.
-
-아직 리뷰가 없는 PR 을 나눠 맡을 때는 `python3 scripts/review/review-worklist.py --repo OWNER/REPO --reviewer LOGIN` 을 쓴다.
-`--reviewer` 를 반복해 독립 계정을 여럿 적고, 빠진 리뷰 요청을 올리려면 `--request` 를 붙인다.
-출력의 `current_head_submissions` 는 같은 head 에 실제로 올라온 리뷰다. 승인이 없어도 누가 보고 있을 수 있으니 본문을 연다.
-이 스크립트는 Draft 를 배정하지 않는다. Draft 는 직접 골라 본다.
-GitHub 사용자·팀의 기존 리뷰 요청은 지우지 않는다.
+한 줄이 PR 하나다. `asked` 는 리뷰를 요청받은 계정이고 `head` 는 현재 head 에 올라온 리뷰다.
+승인이 없어도 `head` 에 `COMMENTED` 가 있으면 누가 보고 있을 수 있으니 본문을 연다.
+조회가 실패하면 전체 목록을 본 것이 아니다. GitHub 사용자·팀의 기존 리뷰 요청은 지우지 않는다.
 
 ### 2. 읽는다
 

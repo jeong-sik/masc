@@ -271,9 +271,7 @@ Broadcast는 구조화된 응답의 `request_id`, `seq`, `mention`, `mention_del
 요청을 다시 보내기 전에는 기존 효과부터 확인하세요.
 
 GitHub 사용자·팀 리뷰 요청도 계정 배정 기록으로 쓰지만 Keeper 내부 전달이나 실행·리뷰·승인
-완료를 대신하지 않습니다. `scripts/review/review-worklist.py`에 `--reviewer LOGIN`을
-반복해 누락된 계정 요청을 계획하고 `--request`를 명시한 실행만 게시합니다. 직접 메시지로
-받은 PR도 아직 열려 있는지 먼저 확인합니다. head가 바뀐 CR은 실제 작성 Keeper가 확인되면
+완료를 대신하지 않습니다. 직접 메시지로 받은 PR도 아직 열려 있는지 먼저 확인합니다. head가 바뀐 CR은 실제 작성 Keeper가 확인되면
 그 Keeper에게 재검토를 요청합니다. 공유 계정에서 작성 세션을 확인하지 못하면 미확인으로 남깁니다.
 
 리뷰어는 계약과 현재 head의 diff를 기능·논리·코드 청결도 관점에서 독립적으로 검토합니다.

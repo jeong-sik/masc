@@ -62,23 +62,9 @@ before integration.
 
 ## Assigning and integrating reviews
 
-`review-worklist.py` reads open PRs and review history to plan missing requests
-across explicitly supplied GitHub logins. Its default is read-only; `--request`
-publishes missing requests and reads the resulting state back:
-
-```sh
-python3 scripts/review/review-worklist.py --repo OWNER/REPO \
-  --reviewer LOGIN_A --reviewer LOGIN_B
-python3 scripts/review/review-worklist.py --repo OWNER/REPO \
-  --reviewer LOGIN_A --reviewer LOGIN_B --request
-```
-
-An assignment is not an active or completed review. Preserve existing requests,
-read the entire history and distinguish an unreadable snapshot from no work.
-Each action's `current_head_submissions` preserves submitted reviews on that
-exact head, including COMMENTED and DISMISSED, in API order. These are observations,
-not approvals or proof of a completed source review. Missing comment identity or
-submission time remains null; formal review decisions keep their existing rules.
+The [PR patrol skill](../../.agents/skills/masc-pr-patrol/SKILL.md) lists open
+pull requests with the reviews already on each current head. A review request is
+not an active or completed review. Preserve existing requests.
 Repository prompt changes do not themselves update a running Keeper's instructions.
 
 Inspect REST `stack` metadata and ordered stack membership before selecting merge
@@ -102,7 +88,7 @@ from the named repository. On a failed candidate publication, its incomplete
 receipt and only a candidate ref still pointing to its own commit are removed.
 
 Offline unit tests cover `approval-auto-merge.py`, `approval-merge-sweep.py`,
-`linked-issues.py`, `github-reviews.py`, and `review-worklist.py` with fake
+`linked-issues.py`, and `github-reviews.py` with fake
 GitHub boundaries (no API calls):
 
 ```sh

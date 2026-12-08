@@ -43,9 +43,21 @@ val make_fields :
     ('ctx -> (Workspace_utils.config, string) result) ->
   authorize_cover_generate:
     ('ctx -> (Workspace_utils.config, string) result) ->
-  ('ctx, unit) Graphql.Schema.field * ('ctx, unit) Graphql.Schema.field list
-(** Construct the [Query.patchbay] field and the six [Mutation] fields
-    ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
-    [setKeeperGroup], [generateLaneCover]).
+  authorize_dock:
+    ('ctx ->
+    ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
+      string )
+    result) ->
+  authorize_dock_targets:
+    ('ctx ->
+    ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
+      string )
+    result) ->
+  ('ctx, unit) Graphql.Schema.field list * ('ctx, unit) Graphql.Schema.field list
+(** Construct the [Query] fields ([patchbay], [patchbayDock],
+    [patchbayDockTargets]) and the six [Mutation] fields ([savePatch],
+    [deletePatch], [saveKeeperGroup], [deleteKeeperGroup], [setKeeperGroup],
+    [generateLaneCover]). The two dock fields store nothing; see
+    {!Graphql_patchbay_dock}.
     Must be invoked exactly once at top level when constructing the schema so
     every [Graphql.Schema.add_type] union registration executes once. *)

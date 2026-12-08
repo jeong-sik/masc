@@ -1,0 +1,352 @@
+module FC = Patchbay_first_class
+module SD = Patchbay_sticky_dock
+module Dock = Patchbay_dock
+
+let unwrap = function Ok value -> value | Error detail -> Alcotest.fail detail
+
+let patch_of body =
+  let toml =
+    "[patch]\nname = \"Dock\"\ndescription = \"\"\nenabled = true\n" ^ body
+  in
+  match Patchbay_toml.parse_toml ~id:"dock" toml with
+  | Ok doc -> doc
+  | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error)
+
+let plain body = patch_of ("operator_authority = false\n" ^ body)
+let addr raw = unwrap (FC.parse_module_addr raw)
+let out_jack raw = unwrap (FC.parse_out_jack raw)
+let in_jack raw = unwrap (FC.parse_in_jack raw)
+let slug raw = unwrap (FC.validate_slug raw)
+
+let catalog : Dock.catalog =
+  { addons =
+      [ { run_id = "desk"
+        ; installation_id = "composer"
+        ; outputs = [ "rows" ]
+        ; actions = [ "compose" ]
+        }
+      ]
+  ; keepers = [ "scout"; "reader"; "writer" ]
+  ; groups = [ slug "reviewers" ]
+  ; goals = []
+  ; fusions = []
+  ; sub_boards = []
+  ; schedules = []
+  ; tools = [ "masc_transition" ]
+  }
+
+let dock ?(is_admin = false) ?(answers = []) doc subject target =
+  unwrap (Dock.dock ~is_admin ~catalog ~peers:[] ~subject ~target ~answers doc)
+
+let docked = function
+  | Dock.Docked { doc; focus = _ } -> doc
+  | Dock.Needs_answers { questions; rejected } ->
+      Alcotest.failf "expected a docked patch, got %d question(s)%s"
+        (List.length questions)
+        (match rejected with
+         | None -> ""
+         | Some rejection -> ": " ^ Dock.rejection_to_string rejection)
+  | Dock.Refused reason ->
+      Alcotest.failf "expected a docked patch, refused: %s"
+        (SD.refusal_reason_to_string reason)
+
+let asked = function
+  | Dock.Needs_answers { questions; rejected } ->
+      ( List.map (fun (question : SD.intake_question) -> question.field_id) questions
+      , Option.is_some rejected )
+  | Dock.Docked _ -> Alcotest.fail "expected questions, got a docked patch"
+  | Dock.Refused reason ->
+      Alcotest.failf "expected questions, refused: %s"
+        (SD.refusal_reason_to_string reason)
+
+(* The cables of a document as its TOML would name them. *)
+let wires (doc : Patchbay_toml.patch_doc) =
+  List.map
+    (fun (cable : Patchbay_signal.cable) ->
+      ( FC.out_jack_to_string cable.from_jack ^ " -> "
+        ^ FC.in_jack_to_string cable.to_jack
+      , Patchbay_toml.filter_to_string cable.filter ))
+    doc.cables
+
+let stored (doc : Patchbay_toml.patch_doc) =
+  match Patchbay_toml.parse_toml ~id:doc.id (Patchbay_toml.to_toml_string doc) with
+  | Ok again -> again
+  | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error)
+
+let unwrap_checks checks = List.map Result.is_ok checks
+let strings = Alcotest.(list string)
+let wire_list = Alcotest.(list (pair string string))
+
+let test_a_cable_dropped_on_a_jack_is_added_with_its_default_wake () =
+  let doc =
+    docked
+      (dock (plain "")
+         (SD.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
+         (SD.Snap_in_jack (in_jack "keeper:reader.in.inbox")))
+  in
+  Alcotest.check wire_list "one cable, firing on any signal"
+    [ ("keeper:scout.out.turn_closed -> keeper:reader.in.inbox", "any") ]
+    (wires doc);
+  Alcotest.check wire_list "and the document reads back the same" (wires doc)
+    (wires (stored doc))
+
+let test_a_module_dropped_on_a_gap_is_mounted_in_its_own_bay () =
+  let doc =
+    docked
+      (dock (plain "")
+         (SD.Drag_module_bound (addr "keeper:scout"))
+         (SD.Snap_bay_gap { insert_index = 0 }))
+  in
+  Alcotest.check strings "the card is kept on the rack" [ "keeper:scout" ]
+    (List.map FC.module_addr_to_string doc.mounted);
+  Alcotest.check
+    Alcotest.(list (list string))
+    "in a pinned bay of its own"
+    [ [ "keeper:scout" ] ]
+    (List.map
+       (fun (bay : Patchbay_bay_layout.bay_pin) ->
+         List.map FC.module_addr_to_string bay.modules)
+       doc.bays)
+
+let test_a_template_waits_for_its_name_and_then_docks () =
+  let subject = SD.Drag_module_template SD.Tpl_keeper in
+  let target = SD.Snap_bay_gap { insert_index = 0 } in
+  Alcotest.check
+    Alcotest.(pair strings bool)
+    "with no answer it asks which keeper"
+    ([ "keeper_name" ], false)
+    (asked (dock (plain "") subject target));
+  let doc =
+    docked
+      (dock (plain "") subject target
+         ~answers:[ ("keeper_name", SD.Ans_string "writer") ])
+  in
+  Alcotest.check strings "the named keeper is mounted" [ "keeper:writer" ]
+    (List.map FC.module_addr_to_string doc.mounted)
+
+let test_a_new_join_keeps_the_slots_it_was_given () =
+  let subject = SD.Drag_module_template SD.Tpl_utility_join in
+  let target = SD.Snap_bay_gap { insert_index = 0 } in
+  Alcotest.check
+    Alcotest.(pair strings bool)
+    "one slot is not a join, and the popover stays open"
+    ([ "utility_id"; "slots" ], true)
+    (asked
+       (dock (plain "") subject target
+          ~answers:
+            [ ("utility_id", SD.Ans_string "both")
+            ; ("slots", SD.Ans_string_list [ "only" ])
+            ]));
+  let doc =
+    docked
+      (dock (plain "") subject target
+         ~answers:
+           [ ("utility_id", SD.Ans_string "both")
+           ; ("slots", SD.Ans_string_list [ "code"; "review" ])
+           ])
+  in
+  Alcotest.check
+    Alcotest.(list (pair string strings))
+    "the patch declares the join with both slots"
+    [ ("both", [ "code"; "review" ]) ]
+    (List.filter_map
+       (fun (id, spec) ->
+         match spec with
+         | `Join slots -> Some (FC.slug_to_string id, slots)
+         | `Gate _ | `Switch _ -> None)
+       (stored doc).utilities)
+
+let test_a_card_that_only_sends_refuses_a_cable () =
+  match
+    dock (plain "")
+      (SD.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
+      (SD.Snap_in_card (addr "tool:masc_transition"))
+  with
+  | Dock.Refused (SD.Refuse_output_only_target _) -> ()
+  | Dock.Refused reason ->
+      Alcotest.failf "refused for another reason: %s"
+        (SD.refusal_reason_to_string reason)
+  | Dock.Docked _ | Dock.Needs_answers _ ->
+      Alcotest.fail "a tool card took a cable"
+
+let test_a_drag_is_told_which_targets_take_it () =
+  let taken =
+    unwrap_checks
+      (Dock.check_targets ~is_admin:false ~catalog ~peers:[]
+         ~subject:
+           (SD.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
+         ~targets:
+           [ SD.Snap_in_jack (in_jack "keeper:reader.in.inbox")
+           ; SD.Snap_in_card (addr "tool:masc_transition")
+           ; SD.Snap_bay_gap { insert_index = 0 }
+           ]
+         (plain ""))
+  in
+  Alcotest.check
+    Alcotest.(list bool)
+    "a jack takes the cable; a tool card and a stage gap do not"
+    [ true; false; false ] taken
+
+let spliced_patch =
+  {|
+[[utilities]]
+id = "hold"
+kind = "gate"
+gate = "true"
+
+[[cables]]
+id = "task-to-reader"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:reader.in.inbox"
+wake = "carry"
+when = "has_ref:task"
+exclude_actor = false
+|}
+
+let test_a_splice_keeps_the_old_filter_on_the_half_that_leaves_the_same_jack ()
+    =
+  let doc =
+    docked
+      (dock (plain spliced_patch)
+         (SD.Drag_module_bound (addr "utility:hold"))
+         (SD.Snap_cable_splice { cable_id = "task-to-reader" }))
+  in
+  Alcotest.check wire_list
+    "the task filter stays where the task leaves; the new half fires on any \
+     signal"
+    [ ("domain:tasks.out.task_submitted -> utility:hold.in.trigger", "has_ref:task")
+    ; ("utility:hold.out.fire -> keeper:reader.in.inbox", "any")
+    ]
+    (List.sort compare (wires doc))
+
+let looped_patch =
+  {|
+[[cables]]
+id = "scout-to-reader"
+from = "keeper:scout.out.turn_closed"
+to = "keeper:reader.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+|}
+
+let wake_of (doc : Patchbay_toml.patch_doc) wire =
+  List.filter_map
+    (fun (cable : Patchbay_signal.cable) ->
+      if
+        String.equal wire
+          (FC.out_jack_to_string cable.from_jack ^ " -> "
+          ^ FC.in_jack_to_string cable.to_jack)
+      then Some (FC.wake_mode_to_string cable.wake, cable.exclude_actor)
+      else None)
+    doc.cables
+
+let test_a_cable_that_closes_a_loop_asks_how_the_loop_wakes () =
+  let subject =
+    SD.Drag_cable_from_jack (out_jack "keeper:reader.out.turn_closed")
+  in
+  let target = SD.Snap_in_jack (in_jack "keeper:scout.in.inbox") in
+  Alcotest.check
+    Alcotest.(pair strings bool)
+    "the drop waits on the loop's questions"
+    ([ "exclude_actor"; "wake_mode" ], false)
+    (asked (dock (plain looped_patch) subject target));
+  let doc =
+    docked
+      (dock (plain looped_patch) subject target
+         ~answers:
+           [ ("exclude_actor", SD.Ans_bool true)
+           ; ("wake_mode", SD.Ans_string "at_tick")
+           ])
+  in
+  Alcotest.check
+    Alcotest.(list (pair string bool))
+    "the new cable wakes as answered"
+    [ ("at_tick", true) ]
+    (wake_of doc "keeper:reader.out.turn_closed -> keeper:scout.in.inbox")
+
+let test_a_name_that_closes_a_loop_adds_the_loop_questions () =
+  let subject = SD.Drag_module_template SD.Tpl_keeper in
+  let target = SD.Snap_cable_splice { cable_id = "scout-to-reader" } in
+  let questions, rejected =
+    asked
+      (dock (plain looped_patch) subject target
+         ~answers:[ ("keeper_name", SD.Ans_string "scout") ])
+  in
+  Alcotest.check Alcotest.bool
+    "naming the keeper the cable leaves from is answered with more questions"
+    true
+    (rejected
+    && List.mem "keeper_name" questions
+    && List.mem "exclude_actor" questions
+    && List.mem "wake_mode" questions);
+  let doc =
+    docked
+      (dock (plain looped_patch) subject target
+         ~answers:
+           [ ("keeper_name", SD.Ans_string "scout")
+           ; ("exclude_actor", SD.Ans_bool true)
+           ; ("wake_mode", SD.Ans_string "at_tick")
+           ])
+  in
+  Alcotest.check Alcotest.int "the cable is cut in two around the keeper" 2
+    (List.length doc.cables)
+
+let test_an_act_cable_asks_an_admin_to_promote_and_refuses_anyone_else () =
+  let subject =
+    SD.Drag_cable_from_jack (out_jack "domain:tasks.out.task_submitted")
+  in
+  let target = SD.Snap_in_jack (in_jack "addon:desk/composer.in.act:compose") in
+  (match dock (plain "") subject target with
+   | Dock.Refused (SD.Refuse_operator_authority_required _) -> ()
+   | Dock.Refused reason ->
+       Alcotest.failf "refused for another reason: %s"
+         (SD.refusal_reason_to_string reason)
+   | Dock.Docked _ | Dock.Needs_answers _ ->
+       Alcotest.fail "a caller who is not an admin wired in.act");
+  Alcotest.check
+    Alcotest.(pair strings bool)
+    "an admin is asked to confirm"
+    ([ "confirm_operator_authority" ], false)
+    (asked (dock ~is_admin:true (plain "") subject target));
+  let doc =
+    docked
+      (dock ~is_admin:true (plain "") subject target
+         ~answers:[ ("confirm_operator_authority", SD.Ans_bool true) ])
+  in
+  Alcotest.check Alcotest.bool "and the patch is promoted with the cable" true
+    ((stored doc).operator_authority && List.length doc.cables = 1)
+
+let () =
+  Alcotest.run "patchbay_dock"
+    [ ( "dock",
+        [ Alcotest.test_case
+            "a cable dropped on a jack is added with its default wake" `Quick
+            test_a_cable_dropped_on_a_jack_is_added_with_its_default_wake
+        ; Alcotest.test_case
+            "a module dropped on a gap is mounted in its own bay" `Quick
+            test_a_module_dropped_on_a_gap_is_mounted_in_its_own_bay
+        ; Alcotest.test_case "a template waits for its name and then docks"
+            `Quick test_a_template_waits_for_its_name_and_then_docks
+        ; Alcotest.test_case "a new join keeps the slots it was given" `Quick
+            test_a_new_join_keeps_the_slots_it_was_given
+        ; Alcotest.test_case "a card that only sends refuses a cable" `Quick
+            test_a_card_that_only_sends_refuses_a_cable
+        ; Alcotest.test_case "a drag is told which targets take it" `Quick
+            test_a_drag_is_told_which_targets_take_it
+        ; Alcotest.test_case
+            "a splice keeps the old filter on the half that leaves the same \
+             jack"
+            `Quick
+            test_a_splice_keeps_the_old_filter_on_the_half_that_leaves_the_same_jack
+        ; Alcotest.test_case "a cable that closes a loop asks how the loop wakes"
+            `Quick test_a_cable_that_closes_a_loop_asks_how_the_loop_wakes
+        ; Alcotest.test_case
+            "a name that closes a loop adds the loop questions" `Quick
+            test_a_name_that_closes_a_loop_adds_the_loop_questions
+        ; Alcotest.test_case
+            "an act cable asks an admin to promote and refuses anyone else"
+            `Quick
+            test_an_act_cable_asks_an_admin_to_promote_and_refuses_anyone_else
+        ] )
+    ]

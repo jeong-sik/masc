@@ -16,6 +16,19 @@ type 'a private_jsonl_recovered =
 
 type private_file_locking = Wait_for_lock | Try_lock
 
+type private_jsonl_rows_end =
+  { device : int
+  ; inode : int
+  ; end_offset : int
+  }
+
+type private_jsonl_locked_file =
+  { locked_device : int
+  ; locked_inode : int
+  ; locked_length : int
+  ; read_locked : offset:int -> length:int -> string
+  }
+
 type 'kept private_jsonl_rows_read =
   | Rows_after_cursor of 'kept
   | Rows_from_start
@@ -23,7 +36,7 @@ type 'kept private_jsonl_rows_read =
 type 'kept private_jsonl_rows_from_cursor =
   { read : 'kept private_jsonl_rows_read
   ; rows : string
-  ; rows_end : Private_jsonl_cursor.t
+  ; rows_end : private_jsonl_rows_end
   }
 
 (* Where a suffix goes. A JSONL plan writes after the last row: bytes after
@@ -43,7 +56,7 @@ type 'a private_file_read_plan =
       ; decide : string -> string option * 'a
       }
   | Read_after_cursor :
-      (Private_jsonl_cursor.t * 'kept) option
+      (private_jsonl_locked_file -> (private_jsonl_rows_end * 'kept) option)
       * ('kept private_jsonl_rows_from_cursor -> string option * 'a)
       -> 'a private_file_read_plan
 
@@ -158,24 +171,46 @@ let update_private_file_durable_locked_with_io ?(create=true) ?(locking=Wait_for
                in
                from, starts_at_row, After_every_byte, decide
              | Read_after_cursor (after, decide) ->
-               (* A cursor of another file, one past this file's end, or one
+               (* The caller names its end here, under the lock, so an end
+                  that another holder of the lock moved since the caller last
+                  looked is the end it gets. Its reads of the bytes before
+                  that end end with [after]: the descriptor is closed later. *)
+               let locked_reads_open = ref true in
+               let read_locked ~offset ~length =
+                 if not !locked_reads_open
+                 then invalid_arg "private JSONL locked read after its update chose a start";
+                 if offset < 0 || length < 0 || offset > before_read.Unix.st_size - length
+                 then invalid_arg "private JSONL locked read outside the locked file";
+                 let buffer = Bytes.create length in
+                 private_jsonl_read_at fd ~offset buffer ~length;
+                 Bytes.unsafe_to_string buffer
+               in
+               let chosen =
+                 Fun.protect
+                   ~finally:(fun () -> locked_reads_open := false)
+                   (fun () ->
+                      after
+                        { locked_device = before_read.Unix.st_dev
+                        ; locked_inode = before_read.Unix.st_ino
+                        ; locked_length = before_read.Unix.st_size
+                        ; read_locked
+                        })
+               in
+               (* An end of another file, one past this file's end, or one
                   where no row of this file starts is not the end of rows read
                   from it: the read starts at the first byte, and what the
-                  caller kept with that cursor is not handed back. *)
+                  caller kept with that end is not handed back. *)
                let read, from =
-                 match after with
+                 match chosen with
                  | None -> Rows_from_start, 0
-                 | Some (cursor, kept) ->
-                   (match
-                      Private_jsonl_cursor.prefix_end_offset
-                        cursor
-                        ~device:before_read.Unix.st_dev
-                        ~inode:before_read.Unix.st_ino
-                        ~file_length:before_read.Unix.st_size
-                    with
-                    | Some end_offset when row_starts_at end_offset ->
-                      Rows_after_cursor kept, end_offset
-                    | Some _ | None -> Rows_from_start, 0)
+                 | Some ({ device; inode; end_offset }, kept) ->
+                   if Int.equal device before_read.Unix.st_dev
+                      && Int.equal inode before_read.Unix.st_ino
+                      && end_offset >= 0
+                      && end_offset <= before_read.Unix.st_size
+                      && row_starts_at end_offset
+                   then Rows_after_cursor kept, end_offset
+                   else Rows_from_start, 0
                in
                ( from
                , true
@@ -191,11 +226,10 @@ let update_private_file_durable_locked_with_io ?(create=true) ?(locking=Wait_for
                      { read
                      ; rows
                      ; rows_end =
-                         Private_jsonl_cursor.Present
-                           { device = before_read.Unix.st_dev
-                           ; inode = before_read.Unix.st_ino
-                           ; end_offset = from + rows_length
-                           }
+                         { device = before_read.Unix.st_dev
+                         ; inode = before_read.Unix.st_ino
+                         ; end_offset = from + rows_length
+                         }
                      } )
            in
            ignore (Unix.lseek fd from Unix.SEEK_SET : int);

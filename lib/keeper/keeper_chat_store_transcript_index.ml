@@ -16,7 +16,7 @@ let default_max_rows_per_keeper = 10_000
 let default_max_total_rows = 64_000
 
 type folded =
-  { rows_end : Fs_compat.Private_jsonl_cursor.t
+  { rows_end : Fs_compat.private_jsonl_rows_end
     (* file identity and the end of the last row in [index] *)
   ; row_count : int
     (* newlines before [rows_end]; the next row is line [row_count + 1] *)
@@ -174,7 +174,8 @@ let update_indexed_transcript path decide =
       (fun () ->
          Fs_compat.update_private_jsonl_after_cursor_durable_locked_result
            path
-           ~after:(Option.map (fun folded -> folded.rows_end, folded) initial_folded)
+           ~after:(fun (_ : Fs_compat.private_jsonl_locked_file) ->
+             Option.map (fun folded -> folded.rows_end, folded) initial_folded)
            (fun file -> decide (index_of_file ~next_folded file))))
 ;;
 

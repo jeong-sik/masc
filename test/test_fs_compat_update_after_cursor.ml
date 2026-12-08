@@ -1,8 +1,8 @@
 (** [Fs_compat.update_private_jsonl_after_cursor_durable_locked_result]: a
-    locked durable update of an append-only JSONL file. Its caller passes a
-    cursor with what it kept from the rows before it. The decision receives the
-    rows after the cursor and what was kept, or every row and nothing kept when
-    the cursor is not the end of rows of the file. *)
+    locked durable update of an append-only JSONL file. Its caller names, under
+    the lock, an end with what it kept from the rows before it. The decision
+    receives the rows after that end and what was kept, or every row and
+    nothing kept when the end is not the end of rows of the file. *)
 
 open Alcotest
 
@@ -43,7 +43,7 @@ type read = string Fs_compat.private_jsonl_rows_from_cursor
 let update ?append path ~after =
   Fs_compat.update_private_jsonl_after_cursor_durable_locked_result
     path
-    ~after
+    ~after:(fun (_ : Fs_compat.private_jsonl_locked_file) -> after)
     (fun (file : read) -> append, file)
   |> committed
 ;;
@@ -199,6 +199,136 @@ let test_a_missing_file_is_created_empty () =
       ~rows:"a\n")
 ;;
 
+(* The rows of [text], one per newline. *)
+let rows_in text = List.filter (fun row -> row <> "") (String.split_on_char '\n' text)
+
+(* Waits until [flag] is set, for a few seconds at most. *)
+let until flag =
+  let deadline = Unix.gettimeofday () +. 10.0 in
+  let rec wait () =
+    if not (Atomic.get flag)
+    then
+      if Unix.gettimeofday () > deadline
+      then fail "the other holder never got there"
+      else (
+        Unix.sleepf 0.001;
+        wait ())
+  in
+  wait ()
+;;
+
+(* Two holders keep one end and one fold between them, as two processes keep
+   the end of a file and what they derived from it in a store beside it. Each
+   names that end under the lock. Holder [b] holds the lock while holder [a]
+   starts its update and waits for the lock; [b] then moves the end. [a] reads
+   only the rows after the end [b] left, so no row goes into the fold twice. *)
+let test_an_end_moved_while_waiting_for_the_lock_is_the_end_read () =
+  with_store (fun path ->
+    append_raw path "a\nb\n";
+    (* Both are read and written only under the lock. *)
+    let kept_end = ref None in
+    let fold = ref [] in
+    let update ~kept ?append ~on_lock () =
+      Fs_compat.update_private_jsonl_after_cursor_durable_locked_result
+        path
+        ~after:(fun (_ : Fs_compat.private_jsonl_locked_file) ->
+          on_lock ();
+          Option.map (fun rows_end -> rows_end, kept) !kept_end)
+        (fun (file : read) ->
+           (match file.Fs_compat.read with
+            | Fs_compat.Rows_from_start -> fold := []
+            | Fs_compat.Rows_after_cursor (_ : string) -> ());
+           fold := !fold @ rows_in file.Fs_compat.rows;
+           kept_end := Some file.Fs_compat.rows_end;
+           append, file)
+      |> committed
+    in
+    let first = update ~kept:"first" ~append:"c\n" ~on_lock:ignore () in
+    check_read "the first update" first ~read:Fs_compat.Rows_from_start ~rows:"a\nb\n";
+    let b_holds_the_lock = Atomic.make false in
+    let a_is_waiting = Atomic.make false in
+    let b_read = ref None in
+    let b =
+      Thread.create
+        (fun () ->
+           b_read
+           := Some
+                (update
+                   ~kept:"b"
+                   ~append:"d\n"
+                   ~on_lock:(fun () ->
+                     Atomic.set b_holds_the_lock true;
+                     until a_is_waiting;
+                     (* [a] has started its update and waits for the lock. *)
+                     Unix.sleepf 0.05)
+                   ()))
+        ()
+    in
+    until b_holds_the_lock;
+    Atomic.set a_is_waiting true;
+    let a_read = update ~kept:"a" ~on_lock:ignore () in
+    Thread.join b;
+    (match !b_read with
+     | Some b_read ->
+       check_read "b, after the first update" b_read ~read:(Fs_compat.Rows_after_cursor "b")
+         ~rows:"c\n"
+     | None -> fail "b did not finish its update");
+    check_read "a, after the end b moved" a_read ~read:(Fs_compat.Rows_after_cursor "a")
+      ~rows:"d\n";
+    check (list string) "every row folded once, in file order" [ "a"; "b"; "c"; "d" ] !fold;
+    check string "the file" "a\nb\nc\nd\n" (read_all path))
+;;
+
+(* [after] reads the bytes before its end under the lock. A rewrite that keeps
+   the inode, the length and a row start at the end is seen only by those
+   bytes, so a caller that compares them reads every row again. *)
+let test_after_reads_the_bytes_before_its_end () =
+  with_store (fun path ->
+    append_raw path "a\nb\n";
+    let first = update path ~after:None in
+    let prefix = read_all path in
+    (* Written through the path: the same inode, other bytes before the end, a
+       row start at it, and a row after it. *)
+    Out_channel.with_open_bin path (fun channel ->
+      Out_channel.output_string channel "x\ny\nc\n");
+    let seen = ref [] in
+    let compare_prefix (file : Fs_compat.private_jsonl_locked_file) =
+      let rows_end = first.Fs_compat.rows_end in
+      let before = file.Fs_compat.read_locked ~offset:0 ~length:rows_end.Fs_compat.end_offset in
+      seen := before :: !seen;
+      (match file.Fs_compat.read_locked ~offset:1 ~length:file.Fs_compat.locked_length with
+       | (_ : string) -> fail "a read past the locked length was answered"
+       | exception Invalid_argument (_ : string) -> ());
+      if String.equal before prefix then Some (rows_end, "first") else None
+    in
+    let second =
+      Fs_compat.update_private_jsonl_after_cursor_durable_locked_result
+        path
+        ~after:compare_prefix
+        (fun (file : read) -> None, file)
+      |> committed
+    in
+    check (list string) "the bytes before the end" [ "x\ny\n" ] !seen;
+    check_read "a changed prefix" second ~read:Fs_compat.Rows_from_start ~rows:"x\ny\nc\n";
+    let kept_reader = ref None in
+    let third =
+      Fs_compat.update_private_jsonl_after_cursor_durable_locked_result
+        path
+        ~after:(fun file ->
+          kept_reader := Some file.Fs_compat.read_locked;
+          Some (second.Fs_compat.rows_end, "second"))
+        (fun (file : read) -> None, file)
+      |> committed
+    in
+    check_read "an unchanged prefix" third ~read:(Fs_compat.Rows_after_cursor "second") ~rows:"";
+    match !kept_reader with
+    | None -> fail "after did not run"
+    | Some read_locked ->
+      (match read_locked ~offset:0 ~length:1 with
+       | (_ : string) -> fail "a read after the update chose its start was answered"
+       | exception Invalid_argument (_ : string) -> ()))
+;;
+
 let () =
   run
     "fs_compat_update_after_cursor"
@@ -212,6 +342,16 @@ let () =
         ; test_case "an incomplete tail is not a row" `Quick test_an_incomplete_tail_is_not_a_row
         ; test_case "an append cuts the incomplete tail" `Quick test_an_append_cuts_the_incomplete_tail
         ; test_case "a missing file is created empty" `Quick test_a_missing_file_is_created_empty
+        ] )
+    ; ( "the end is named under the lock"
+      , [ test_case
+            "an end moved while waiting for the lock is the end read"
+            `Quick
+            test_an_end_moved_while_waiting_for_the_lock_is_the_end_read
+        ; test_case
+            "after reads the bytes before its end"
+            `Quick
+            test_after_reads_the_bytes_before_its_end
         ] )
     ; ( "a cursor that is not the end of rows of the file"
       , [ test_case

@@ -71,6 +71,7 @@ let outcome_text : Log.outcome -> string = function
   | Stale_save -> "stale_save"
   | Close_missing -> "close_missing"
   | Process_exited -> "process_exited"
+  | Rolled_over -> "rolled_over"
 ;;
 
 let slices_text slices =
@@ -618,7 +619,7 @@ let apply_line ~dropping ~now state (line : Log.line) =
     (match outcome with
      | Close_missing -> seen.close_missing <- seen.close_missing + 1
      | Process_exited -> seen.process_exited <- seen.process_exited + 1
-     | Completed | Errored | Cancelled | Save_failed | Stale_save -> ());
+     | Completed | Errored | Cancelled | Save_failed | Stale_save | Rolled_over -> ());
     (match open_turn with
      | Some { opened; _ } -> expect "the line closes the open turn" (Int.equal opened turn)
      | None -> fail "a Closed with no turn open");

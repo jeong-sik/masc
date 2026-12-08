@@ -146,6 +146,7 @@ let outcome_text : Log.outcome -> string = function
   | Stale_save -> "stale save"
   | Close_missing -> "close missing"
   | Process_exited -> "process exited"
+  | Rolled_over -> "rolled over"
 ;;
 
 let cause_text : Log.reset_cause -> string = function
@@ -208,7 +209,8 @@ let open_save place turn n history =
 ;;
 
 let every_exit = [ Turn.Returned_ok; Returned_error; Raised; Cancelled ]
-let every_save = [ None; Some Turn.Saved; Some Stale; Some Failed ]
+let every_save =
+  [ None; Some Turn.Saved; Some Saved_leaving_last_round_open; Some Stale; Some Failed ]
 
 let ending_text : Writer.ending -> string = function
   | Completed -> "completed"
@@ -216,15 +218,16 @@ let ending_text : Writer.ending -> string = function
   | Cancelled -> "cancelled"
   | Save_failed -> "save failed"
   | Stale_save -> "stale save"
+  | Rolled_over -> "rolled over"
 ;;
 
 let test_the_label_of_an_end () =
   let row exit = String.concat ", " (List.map (fun save -> ending_text (Turn.ending exit save)) every_save) in
-  check (list string) "by exit, for no closing save, saved, stale, failed"
-    [ "completed, completed, stale save, save failed"
-    ; "errored, errored, stale save, save failed"
-    ; "errored, errored, stale save, save failed"
-    ; "cancelled, cancelled, cancelled, cancelled"
+  check (list string) "by exit, for no closing save, saved, saved leaving the last round open, stale, failed"
+    [ "completed, completed, rolled over, stale save, save failed"
+    ; "errored, errored, errored, stale save, save failed"
+    ; "errored, errored, errored, stale save, save failed"
+    ; "cancelled, cancelled, cancelled, cancelled, cancelled"
     ]
     (List.map row every_exit)
 ;;
@@ -695,6 +698,73 @@ let test_the_next_request_starts_after_the_failed_turns =
   check int "after three failed turns" (atoms history) (boundary_after history)
 ;;
 
+(* RFC turn-rolls-over-when-one-turn-overflows-the-window, D3 and D4. The
+   turn that rolled over closes its messages up to its last round and its
+   [Closed] says rolled over. The next request's boundary is that round's
+   first atom, so the round goes as the next turn's own. The turn that
+   continues the work opens on it, closes it with its own messages, and the
+   boundary moves past it. *)
+let test_a_turn_that_rolled_over_leaves_its_last_round_to_the_next_turn =
+  in_workspace
+  @@ fun place ->
+  let config = Masc.Workspace.default_config place.base_path in
+  let place : Recorder.place =
+    { place with keepers_dir = Masc.Workspace.keepers_runtime_dir config }
+  in
+  let boundary_of messages =
+    match (Driver.turn_starts ~config ~keeper_name ~trace_id:session_id ~messages).Driver.boundary with
+    | Masc.Keeper_carried_front.Turn_boundary { end_atom } -> end_atom
+    | Masc.Keeper_carried_front.Turn_boundary_unknown { reason } ->
+      failf "the boundary is unknown: %s" reason
+  in
+  let atoms messages = snd (Runtime_model_input_tail_window.annotate messages) in
+  let history =
+    ok_or_fail "turn 1"
+      (turn place 1 (fun turn ->
+         let history = save_turns place ~first:1 ~last:1 [] in
+         Turn.note_closing_save turn Saved;
+         Ok history))
+  in
+  let asked = history @ [ message User "a asks 2" ] in
+  let last_round = [ message Assistant "a calls 2"; message User "a reads 2" ] in
+  let rolled = asked @ [ message Assistant "a calls 1"; message User "a reads 1" ] @ last_round in
+  let open_from = List.length rolled - List.length last_round in
+  ok_or_fail "turn 2"
+    (turn place 2 (fun turn ->
+       save place ~boundary:Objects.Turn_continues ~turn_count:2 asked;
+       Turn.note_open_save turn;
+       save place ~boundary:(Objects.Turn_closes_before { open_from }) ~turn_count:2 rolled;
+       Turn.note_closing_save turn Saved_leaving_last_round_open;
+       Ok ()));
+  check int "the last round stays open" (List.length last_round) (open_messages place);
+  (match List.rev (log_lines place) with
+   | Log.Closed { outcome = Rolled_over; after; _ } :: (_ : Log.line list) ->
+     check int "the rolled-over turn closes before its last round" open_from
+       after.closed_messages
+   | (_ : Log.line list) -> failf "the turn's end is not a rolled-over Closed:\n%s" (log_text place));
+  let boundary = boundary_of rolled in
+  check int "the next request's boundary is the last round's first atom"
+    (Runtime_model_input_tail_window.first_atom_at_or_after rolled ~message_index:open_from)
+    boundary;
+  check bool "the last round lies past the boundary" true (boundary < atoms rolled);
+  let continued = rolled @ [ message Assistant "a answers 2" ] in
+  ok_or_fail "turn 3"
+    (turn place 3 (fun turn ->
+       save place ~boundary:Objects.Turn_closes ~turn_count:3 continued;
+       Turn.note_closing_save turn Saved;
+       Ok ()));
+  check int "the continuing turn closes the last round" 0 (open_messages place);
+  (match List.rev (log_lines place) with
+   | Log.Closed { outcome = Completed; after; _ }
+     :: Log.Opened { baseline; _ }
+     :: (_ : Log.line list) ->
+     check int "the continuing turn opens on the last round" open_from baseline.closed_messages;
+     check int "and closes every message" (List.length continued) after.closed_messages
+   | (_ : Log.line list) -> failf "the continuing turn's lines:\n%s" (log_text place));
+  check int "the boundary moves past the last round" (atoms continued)
+    (boundary_of (continued @ [ message User "a asks 3" ]))
+;;
+
 (* The log cannot take the turn's lines. The turn runs, and its answer and
    its saves are what they would have been. *)
 let test_a_turn_the_log_cannot_take =
@@ -779,6 +849,8 @@ let () =
             test_a_turn_not_in_the_log_closes_what_it_saved
         ; test_case "the next request starts after the failed turns" `Quick
             test_the_next_request_starts_after_the_failed_turns
+        ; test_case "a turn that rolled over leaves its last round to the next turn" `Quick
+            test_a_turn_that_rolled_over_leaves_its_last_round_to_the_next_turn
         ; test_case "a turn the log cannot take" `Quick test_a_turn_the_log_cannot_take
         ; test_case "a Keeper directory that was removed" `Quick
             test_a_keeper_directory_that_was_removed

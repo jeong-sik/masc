@@ -160,6 +160,7 @@ let every_line =
       ; Stale_save
       ; Close_missing
       ; Process_exited
+      ; Rolled_over
       ]
 ;;
 

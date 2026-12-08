@@ -421,6 +421,7 @@ let bundle_bytes entries =
 type boundary =
   | Turn_continues
   | Turn_closes
+  | Turn_closes_before of { open_from : int }
 
 (* What a load or a save knows about the head it read or wrote: that head's
    content digest, and the messages the caller holds for it, one per
@@ -641,21 +642,31 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
        | Some _ -> None, 0, [], previous_open)
   in
   let kept, restored, covered = kept_turns ~absent ~from entries chains previous_turns in
-  let rest = Array.to_list (Array.sub entries covered (length - covered)) in
-  let closed, open_messages, written =
-    match boundary, rest with
-    | Turn_closes, [] -> kept, [], []
-    | Turn_closes, (_ :: _ as closing) ->
-      let bytes = bundle_bytes closing in
-      let bundle = digest_of_bytes bytes in
-      ( kept @ [ { bundle; messages = List.length closing; chain = chains.(length) } ]
-      , []
-      , [ bundle, bytes ] )
-    | Turn_continues, open_entries ->
-      ( kept
-      , List.map (fun entry -> entry.digest) open_entries
-      , unwritten_open_objects ~previous_open
+  (* The messages after the kept turns and before [upto] close as one
+     bundle; the rest stay open. *)
+  let close_before upto =
+    let closing = Array.to_list (Array.sub entries covered (upto - covered)) in
+    let open_entries = Array.to_list (Array.sub entries upto (length - upto)) in
+    let closed, bundle_written =
+      match closing with
+      | [] -> kept, []
+      | _ :: _ ->
+        let bytes = bundle_bytes closing in
+        let bundle = digest_of_bytes bytes in
+        ( kept @ [ { bundle; messages = List.length closing; chain = chains.(upto) } ]
+        , [ bundle, bytes ] )
+    in
+    ( closed
+    , List.map (fun entry -> entry.digest) open_entries
+    , bundle_written
+      @ unwritten_open_objects ~previous_open
           (List.map (fun entry -> entry.digest, entry.bytes) open_entries) )
+  in
+  let closed, open_messages, written =
+    match boundary with
+    | Turn_closes -> close_before length
+    | Turn_closes_before { open_from } -> close_before (Int.max covered (Int.min open_from length))
+    | Turn_continues -> close_before covered
   in
   let segment, turns, segments = pack kept_segment closed [] in
   remember_plan memo entries chains;
@@ -1560,10 +1571,10 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
         match start, boundary with
         | After_closed_turns kept_open, Turn_continues ->
           Ok (history.turns, closed_chain history.segment history.turns, kept_open, [])
-        | After_closed_turns kept_open, Turn_closes ->
+        | After_closed_turns kept_open, (Turn_closes | Turn_closes_before _) ->
           let+ objects = unreadable (open_objects ~read_object kept_open) in
           history.turns, closed_chain history.segment history.turns, kept_open, objects
-        | Inside_last_turn { earlier; last; kept }, (Turn_continues | Turn_closes) ->
+        | Inside_last_turn { earlier; last; kept }, (Turn_continues | Turn_closes | Turn_closes_before _) ->
           let before = closed_chain history.segment earlier in
           let+ objects = unreadable (turn_objects ~read_object ~before last) in
           let objects = take kept objects in
@@ -1601,6 +1612,31 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
              ( kept_turns @ [ { bundle; messages = List.length closing; chain } ]
              , []
              , [ bundle, bytes ] ))
+        | Turn_closes_before { open_from } ->
+          (* The carried messages start where the kept turns end. *)
+          let objects = carried_objects @ new_objects in
+          let kept_end = proven - List.length carried_digests in
+          let closing_count =
+            Int.max 0 (Int.min (open_from - kept_end) (List.length objects))
+          in
+          let closing = List.filteri (fun index _ -> index < closing_count) objects in
+          let opening = List.filteri (fun index _ -> index >= closing_count) objects in
+          let closed, bundle_written =
+            match closing with
+            | [] -> kept_turns, []
+            | _ :: _ ->
+              let bytes = bundle_bytes_of_objects closing in
+              let bundle = digest_of_bytes bytes in
+              let closing_chain =
+                List.fold_left (fun chain (digest, _) -> chain_step chain digest) kept_chain closing
+              in
+              ( kept_turns @ [ { bundle; messages = closing_count; chain = closing_chain } ]
+              , [ bundle, bytes ] )
+          in
+          ( closed
+          , List.map fst opening
+          , bundle_written
+            @ unwritten_open_objects ~previous_open:history.open_messages opening )
         | Turn_continues ->
           ( kept_turns
           , carried_digests @ List.map fst new_objects

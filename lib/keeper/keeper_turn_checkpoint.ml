@@ -76,8 +76,37 @@ let write t ~boundary ~stage_label checkpoint =
     started_at finished_at duration_ms (Keeper_checkpoint_store.save_result_log_fields result);
   result
 
-let save_closing t checkpoint =
-  write t ~boundary:Agent_core.Checkpoint_objects.Turn_closes ~stage_label:"finalize" checkpoint
+type closing =
+  | Closes_the_turn
+  | Leaves_the_last_round_open
+
+let closing_of_stop_reason : Runtime_agent.stop_reason -> closing = function
+  | Rolled_over _ -> Leaves_the_last_round_open
+  | Completed _ | Yielded_to_durable_stimulus _ | InputRequired _ -> Closes_the_turn
+
+(* The last assistant message opens the round the model has not read: its
+   tool calls, then their results. With none, there is no such round and
+   every message closes. *)
+let last_round_start (messages : Agent_core.Types.message list) =
+  let count, last_assistant =
+    List.fold_left
+      (fun (index, last) (message : Agent_core.Types.message) ->
+         match message.role with
+         | Agent_core.Types.Assistant -> index + 1, Some index
+         | Agent_core.Types.System | Agent_core.Types.User | Agent_core.Types.Tool ->
+           index + 1, last)
+      (0, None) messages
+  in
+  Option.value last_assistant ~default:count
+
+let save_closing t closing (checkpoint : Agent_core.Checkpoint.t) =
+  let boundary : Agent_core.Checkpoint_objects.boundary =
+    match closing with
+    | Closes_the_turn -> Turn_closes
+    | Leaves_the_last_round_open ->
+      Turn_closes_before { open_from = last_round_start checkpoint.messages }
+  in
+  write t ~boundary ~stage_label:"finalize" checkpoint
 
 let persist t ~stage ~stage_label checkpoint =
   match write t ~boundary:Agent_core.Checkpoint_objects.Turn_continues ~stage_label checkpoint with

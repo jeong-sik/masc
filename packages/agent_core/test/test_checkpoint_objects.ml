@@ -1238,6 +1238,7 @@ let load_proven_ok store head =
 let boundary_name = function
   | O.Turn_continues -> "continues"
   | O.Turn_closes -> "closes"
+  | O.Turn_closes_before { open_from } -> Printf.sprintf "closes before %d" open_from
 ;;
 
 (* [plan_onto] plans what a save with a fresh memo plans over the same
@@ -1345,7 +1346,14 @@ let test_onto_plans_what_a_save_plans () =
                      (check_onto_is_a_save ~label:(label ^ ", then onto it") ~store
                         ~onto:planned.head planned.written O.Turn_closes (checkpoint more)
                       : O.plan))
-                [ O.Turn_continues; O.Turn_closes ])
+                (* A turn that rolled over leaves its last message open; a
+                   position the kept turns already closed closes nothing
+                   new. *)
+                [ O.Turn_continues
+                ; O.Turn_closes
+                ; O.Turn_closes_before { open_from = List.length changed - 1 }
+                ; O.Turn_closes_before { open_from = 0 }
+                ])
          changes;
        if closed > 1
        then
@@ -1356,6 +1364,59 @@ let test_onto_plans_what_a_save_plans () =
     (List.concat_map
        (fun closed -> List.map (fun open_count -> closed, open_count) [ 0; 1; 3 ])
        [ 0; 1; 3; O.turns_per_segment - 1; O.turns_per_segment; (2 * O.turns_per_segment) - 1 ])
+;;
+
+let closed_message_count (plan : O.plan) =
+  O.message_count plan.head.history - List.length plan.head.history.open_messages
+;;
+
+let turn_sizes (plan : O.plan) =
+  List.map (fun (closed : O.turn) -> closed.messages) plan.head.history.turns
+;;
+
+(* RFC turn-rolls-over-when-one-turn-overflows-the-window, D3: a turn that
+   rolled over closes its messages up to its last round, and that round stays
+   open. The turn that continues the work closes it with its own messages.
+   The content is the same however the messages are split. *)
+let test_a_turn_closes_before_its_last_round () =
+  let store = store () in
+  let memo = O.create_memo () in
+  let first = plan_ok memo O.Turn_closes (checkpoint (turn 1)) in
+  write store first;
+  let last_round = [ assistant "call 2"; user "result 2" ] in
+  let rolled = turn 1 @ [ user "ask 2"; assistant "call 1"; user "result 1" ] @ last_round in
+  let open_from = List.length rolled - List.length last_round in
+  let plan =
+    plan_ok ~previous:first.head memo (O.Turn_closes_before { open_from }) (checkpoint rolled)
+  in
+  write store plan;
+  Alcotest.(check int) "the messages before the last round are closed" open_from
+    (closed_message_count plan);
+  Alcotest.(check int) "the last round stays open" (List.length last_round)
+    (List.length plan.head.history.open_messages);
+  Alcotest.(check (list int)) "the first turn is kept and the rolled turn closes up to its round"
+    [ 2; open_from - 2 ] (turn_sizes plan);
+  same_messages "the head loads back every message" rolled (load_ok store plan);
+  let whole = plan_ok (O.create_memo ()) O.Turn_closes (checkpoint rolled) in
+  Alcotest.(check string) "the content is that of the same messages closed whole"
+    (whole.content :> string) (plan.content :> string);
+  let planned_over_first boundary =
+    plan_ok ~previous:first.head (O.create_memo ()) boundary (checkpoint rolled)
+  in
+  Alcotest.(check string) "a position past the last message closes them all"
+    (planned_over_first O.Turn_closes).head_bytes
+    (planned_over_first (O.Turn_closes_before { open_from = List.length rolled + 1 })).head_bytes;
+  Alcotest.(check string) "a position inside a kept turn leaves the messages after it open"
+    (planned_over_first O.Turn_continues).head_bytes
+    (planned_over_first (O.Turn_closes_before { open_from = 1 })).head_bytes;
+  let continued = rolled @ [ assistant "done" ] in
+  let next = plan_ok ~previous:plan.head memo O.Turn_closes (checkpoint continued) in
+  write store next;
+  Alcotest.(check int) "the next closing save leaves nothing open" 0
+    (List.length next.head.history.open_messages);
+  Alcotest.(check (list int)) "and closes the last round with its own messages"
+    [ 2; open_from - 2; List.length last_round + 1 ] (turn_sizes next);
+  same_messages "the continued head loads back every message" continued (load_ok store next)
 ;;
 
 let test_onto_refuses_what_its_proof_does_not_name () =
@@ -1752,6 +1813,8 @@ let () =
         ] )
     ; ( "saving onto the stored head"
       , [ Alcotest.test_case "it plans what a save plans" `Quick test_onto_plans_what_a_save_plans
+        ; Alcotest.test_case "a turn closes before its last round" `Quick
+            test_a_turn_closes_before_its_last_round
         ; Alcotest.test_case "it refuses what its proof does not name" `Quick
             test_onto_refuses_what_its_proof_does_not_name
         ; Alcotest.test_case "it reads only the open turn or the last bundle" `Quick

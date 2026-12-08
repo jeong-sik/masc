@@ -174,6 +174,7 @@ let outcome_text : Log.outcome -> string = function
   | Stale_save -> "stale save"
   | Close_missing -> "close missing"
   | Process_exited -> "process exited"
+  | Rolled_over -> "rolled over"
 ;;
 
 (* Messages are written as counts, and a run as skip+take of each bundle. *)
@@ -304,6 +305,110 @@ let test_open_messages_with_no_open_turn_are_left =
     (String.concat "\n"
        (List.filteri (fun index (_ : string) -> index >= 3)
           (List.map line_text (log_lines place))))
+;;
+
+(* RFC turn-rolls-over-when-one-turn-overflows-the-window §3.2. A turn that
+   rolled over ends with W1, the closing save that leaves its last round
+   open, then W2, its rolled-over [Closed]. Whatever stops between them, the
+   next process start or admission leaves the head and the log as the table
+   says. *)
+let rolled_turn =
+  turn_one
+  @ [ message User "a asks 2"
+    ; message Assistant "a calls 1"
+    ; message User "a reads 1"
+    ; message Assistant "a calls 2"
+    ; message User "a reads 2"
+    ]
+;;
+
+let last_round_size = 2
+let rolled_open_from = List.length rolled_turn - last_round_size
+
+let rolled_save place =
+  save place ~boundary:(Objects.Turn_closes_before { open_from = rolled_open_from }) ~turn_count:2
+    rolled_turn
+;;
+
+(* Each [Closed] as its outcome and the closed messages it ends at. *)
+let closed_lines place =
+  List.filter_map
+    (function
+      | Log.Closed { outcome; after; _ } -> Some (outcome_text outcome, after.closed_messages)
+      | Log.Log_started _ | Log.Opened _ | Log.Reset _ -> None)
+    (log_lines place)
+;;
+
+let opened_baselines place =
+  List.filter_map
+    (function
+      | Log.Opened { turn_ref; baseline; _ } ->
+        Some (Ids.Turn_ref.absolute_turn turn_ref, baseline.closed_messages)
+      | Log.Log_started _ | Log.Closed _ | Log.Reset _ -> None)
+    (log_lines place)
+;;
+
+(* Killed after W2: the start leaves the head, the last round stays open and
+   the log ends rolled over. The turn that continues opens on the round. *)
+let test_a_rolled_over_turn_killed_after_its_closed =
+  with_workspace
+  @@ fun config ->
+  let place = persisted_keeper config "rolled-after-closed" in
+  run_turn_one place;
+  let second = admitted place 2 in
+  rolled_save place;
+  finish place second Writer.Rolled_over;
+  start "the start after the rolled-over Closed" config "no open turn; nothing to append";
+  check int "the last round stays open" last_round_size (open_messages place);
+  check (list (pair string int)) "the log ends rolled over before the last round"
+    [ "completed", 2; "rolled over", rolled_open_from ]
+    (closed_lines place);
+  let (_ : Writer.admitted) = admitted place 3 in
+  check (list (pair int int)) "the continuing turn opens on the last round"
+    [ 1, 0; 2, 2; 3, rolled_open_from ]
+    (opened_baselines place)
+;;
+
+(* Killed after W1 and before W2: the start closes the last round and the
+   turn ends process exited. The marker is lost and the round is the
+   finished turn's. *)
+let test_a_rolled_over_turn_killed_before_its_closed =
+  with_workspace
+  @@ fun config ->
+  let place = persisted_keeper config "rolled-before-closed" in
+  run_turn_one place;
+  let (_ : Writer.admitted) = admitted place 2 in
+  rolled_save place;
+  let report = Start.run config in
+  check int "the start closes what the Keeper left open" 1 report.closed_open;
+  check int "nothing is open" 0 (open_messages place);
+  check (list (pair string int)) "the turn ends process exited after every message"
+    [ "completed", 2; "process exited", List.length rolled_turn ]
+    (closed_lines place)
+;;
+
+(* W2 not written while the process lives: the next admission closes the
+   turn as missing and leaves the last round open to the turn it admits,
+   whose closing save closes it. *)
+let test_a_rolled_over_turn_whose_closed_was_not_written =
+  with_workspace
+  @@ fun config ->
+  let place = persisted_keeper config "rolled-closed-missing" in
+  run_turn_one place;
+  let (_ : Writer.admitted) = admitted place 2 in
+  rolled_save place;
+  let third = admitted place 3 in
+  check int "the admission leaves the last round open" last_round_size (open_messages place);
+  check (list (pair string int)) "the admission closes the turn as missing before the last round"
+    [ "completed", 2; "close missing", rolled_open_from ]
+    (closed_lines place);
+  let continued = rolled_turn @ [ message Assistant "a answers 2" ] in
+  save place ~boundary:Objects.Turn_closes ~turn_count:3 continued;
+  finish place third Writer.Completed;
+  check int "the admitted turn closes the last round" 0 (open_messages place);
+  check (list (pair string int)) "and ends after every message"
+    [ "completed", 2; "close missing", rolled_open_from; "completed", List.length continued ]
+    (closed_lines place)
 ;;
 
 let open_close_failures (place : Recorder.place) =
@@ -560,6 +665,12 @@ let () =
             test_an_open_turn_that_saved_nothing
         ; test_case "open messages with no open turn are left" `Quick
             test_open_messages_with_no_open_turn_are_left
+        ; test_case "a rolled-over turn killed after its Closed" `Quick
+            test_a_rolled_over_turn_killed_after_its_closed
+        ; test_case "a rolled-over turn killed before its Closed" `Quick
+            test_a_rolled_over_turn_killed_before_its_closed
+        ; test_case "a rolled-over turn whose Closed was not written" `Quick
+            test_a_rolled_over_turn_whose_closed_was_not_written
         ; test_case "a closing save that fails" `Quick test_a_closing_save_that_fails
         ; test_case "closing reads only the open turn" `Quick test_closing_reads_only_the_open_turn
         ; test_case "closing keeps the rest unchecked" `Quick test_closing_keeps_the_rest_unchecked

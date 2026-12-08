@@ -33,7 +33,9 @@ let save_outcome_after_write
    | Save_for_keeper keeper_name -> keep_turn_proof ~canonical_path ~keeper_name plan.written
    | Save_unowned -> ());
   (match boundary with
-   | Objects.Turn_closes ->
+   (* A turn that rolled over ends here too; its last round stays open for
+      the turn that continues it. *)
+   | Objects.Turn_closes | Objects.Turn_closes_before _ ->
      archive_agent_core_history_best_effort
        ~payload_writer ~session_dir ~retained:history_retained ~head_bytes:plan.head_bytes ckpt
    | Objects.Turn_continues -> ());

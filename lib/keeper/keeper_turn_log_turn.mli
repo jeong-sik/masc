@@ -27,6 +27,10 @@ type t
 (** What the store answered to the save that closes the turn. *)
 type closing_save =
   | Saved
+  | Saved_leaving_last_round_open
+      (** The turn rolled over: the save closed its messages up to its last
+          round, which stays open for the turn that continues it (RFC
+          turn-rolls-over-when-one-turn-overflows-the-window, D3). *)
   | Stale (** The history already held a later turn: nothing was written. *)
   | Failed
 
@@ -70,7 +74,9 @@ type exit =
 
 (** The label of the turn's [Closed]. A cancelled turn is [Cancelled] whatever
     its save did. Otherwise a closing save that failed or was stale names the
-    turn, and only then the way the body ended. *)
+    turn, and only then the way the body ended. A body that returned ok after
+    a save that left its last round open is [Rolled_over]; one that returned
+    an error or raised after it is [Errored]. *)
 val ending : exit -> closing_save option -> Keeper_turn_log_writer.ending
 
 (** Capture the Task a turn ran for, as the turn log keeps it. A Goal is kept as

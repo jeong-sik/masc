@@ -393,13 +393,14 @@ let read_turn_events ~base_path ~keeper_name =
 let of_trace ~trace_id turn_ref = String.equal (Ids.Turn_ref.trace_id turn_ref) trace_id
 
 (* An Agent Core turn whose save wrote the head: it completed, which an Agent
-   Core turn does only after its closing save was [Saved], or its [own] names
+   Core turn does only after its closing save was [Saved], it rolled over,
+   whose closing save wrote the head up to its last round, or its [own] names
    messages that save closed. *)
 let saved_the_head ~(outcome : Keeper_turn_log.outcome) ~owns_messages =
   owns_messages
   ||
   match outcome with
-  | Completed -> true
+  | Completed | Rolled_over -> true
   | Errored | Cancelled | Save_failed | Stale_save | Close_missing | Process_exited -> false
 ;;
 
@@ -432,7 +433,7 @@ let carried_to_a_resume ~(outcome : Keeper_turn_log.outcome) ~owns_messages =
   owns_messages
   ||
   match outcome with
-  | Completed | Stale_save -> true
+  | Completed | Stale_save | Rolled_over -> true
   | Errored | Cancelled | Save_failed | Close_missing | Process_exited -> false
 ;;
 

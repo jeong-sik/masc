@@ -21,9 +21,26 @@ val last_persisted : t -> Agent_core.Checkpoint.t option
 (** The checkpoint returned by the latest successful mid-turn write.
     A stale or failed write leaves the previous value in place. *)
 
+(** How the save that ends a turn closes its messages. *)
+type closing =
+  | Closes_the_turn
+  | Leaves_the_last_round_open
+      (** The turn rolled over (RFC
+          turn-rolls-over-when-one-turn-overflows-the-window, D3). Its messages
+          close up to its last assistant message; that message and the tool
+          results after it, which the model has not read, stay open for the
+          turn that continues the work. *)
+
+val closing_of_stop_reason : Runtime_agent.stop_reason -> closing
+(** [Leaves_the_last_round_open] for {!Runtime_agent.Rolled_over}, else
+    [Closes_the_turn]. *)
+
 val save_closing :
-  t -> Agent_core.Checkpoint.t -> (Keeper_checkpoint_store.save_agent_core_outcome, string) result
-(** Write the final replay checkpoint and close the turn's message bundle. *)
+  t -> closing -> Agent_core.Checkpoint.t ->
+  (Keeper_checkpoint_store.save_agent_core_outcome, string) result
+(** Write the final replay checkpoint and close the turn's message bundle,
+    whole or up to the last assistant message. A checkpoint with no
+    assistant message closes whole. *)
 
 val observe_stop_reason : t -> Agent_core.Hooks.hooks -> Agent_core.Hooks.hooks
 (** Observe the assistant's stop reason before the supplied hooks run. *)

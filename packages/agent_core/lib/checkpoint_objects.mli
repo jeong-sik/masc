@@ -110,10 +110,17 @@ val head_content_digest : head -> digest
 (** {1 Saving} *)
 
 (** Whether the save ends a Keeper turn. [Turn_closes] writes the messages
-    after the last kept turn as one bundle and leaves no open message. *)
+    after the last kept turn as one bundle and leaves no open message.
+    [Turn_closes_before { open_from }] writes the messages after the last
+    kept turn and before position [open_from] as one bundle, and leaves the
+    message at [open_from] and those after it open, as [Turn_continues]
+    does. A kept turn stays closed: when it ends past [open_from], the
+    messages after it are open. A position past the last message closes
+    them all. *)
 type boundary =
   | Turn_continues
   | Turn_closes
+  | Turn_closes_before of { open_from : int }
 
 (** The written messages of the last save or load with their chain values.
     A save whose messages begin with those values ([==]), or with the still
@@ -175,7 +182,8 @@ type plan =
     (their chain values match) are kept as they are; the segments are kept
     whole or not at all, and turns after segments that are not kept are not
     kept either. Every message after the kept turns is open, or one new
-    bundle when [boundary] is [Turn_closes]; then closed turns past
+    bundle when [boundary] is [Turn_closes], or one new bundle up to the
+    position [Turn_closes_before] names and open after it; then closed turns past
     {!turns_per_segment} - 1 become a new segment. An open message or header
     object that [previous] already names is not written again. [absent] names
     objects of [previous] that are not stored: an absent last segment is not

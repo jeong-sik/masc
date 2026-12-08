@@ -43,6 +43,7 @@ type outcome =
   | Stale_save
   | Close_missing
   | Process_exited
+  | Rolled_over
 
 type announced =
   | Cleared

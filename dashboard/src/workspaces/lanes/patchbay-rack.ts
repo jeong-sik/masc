@@ -48,6 +48,7 @@ import {
   type JackShelf,
   type Point2D,
 } from './patchbay-cables-svg'
+import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
 import { useJackDrag } from './patchbay-jack-drag'
 import {
   buildFlowSummaryChips,
@@ -561,16 +562,20 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [loading, setLoading] = useState(props.initialSnapshot === undefined)
   const [loadError, setLoadError] = useState<string | null>(null)
 
+  // The patch that was being edited when the rack was last left, read once per mount.
+  const [restored] = useState(unsavedPatch)
   const [selectedPatchId, setSelectedPatchId] = useState<string | null>(
-    props.initialSnapshot?.patches[0]?.id ?? null,
+    restored?.patch.id ?? props.initialSnapshot?.patches[0]?.id ?? null,
   )
-  const [draft, setDraft] = useState<PatchbayPatch | null>(
-    props.initialSnapshot?.patches[0] ? clonePatch(props.initialSnapshot.patches[0]) : null,
-  )
+  const [draft, setDraft] = useState<PatchbayPatch | null>(() => {
+    if (restored !== undefined) return clonePatch(restored.patch)
+    const first = props.initialSnapshot?.patches[0]
+    return first ? clonePatch(first) : null
+  })
   const currentDraftIdRef = useRef<string | null>(draft?.id ?? null)
   currentDraftIdRef.current = draft?.id ?? null
-  const [isNewPatch, setIsNewPatch] = useState(false)
-  const [dirty, setDirty] = useState(false)
+  const [isNewPatch, setIsNewPatch] = useState(restored?.isNew ?? false)
+  const [dirty, setDirty] = useState(restored !== undefined)
   const [saving, setSaving] = useState(false)
   const [opError, setOpError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -669,7 +674,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setCreatingHook(false)
   }, [])
 
+  // The load that follows a mount fills in the rack around a restored patch; it
+  // does not replace it. A refresh after that reads the saved patches again.
+  const restoredAwaitsFirstLoadRef = useRef(restored !== undefined && props.initialSnapshot === undefined)
   const syncFromSnapshot = useCallback((next: PatchbaySnapshot, preferredPatchId?: string | null) => {
+    if (restoredAwaitsFirstLoadRef.current) {
+      restoredAwaitsFirstLoadRef.current = false
+      setSnapshot(next)
+      setLoadError(null)
+      return
+    }
     const priorBeforePreset = savedBeforePresetRef.current
     const priorBeforeWalkthrough = savedBeforeWalkthroughRef.current
     savedBeforePresetRef.current = null
@@ -719,6 +733,21 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return () => controller.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional refresh trigger on token/transport change
   }, [props.refreshToken, transport])
+
+  useEffect(() => {
+    // A preset preview or a walkthrough shows a sandbox. The patch it set aside stays the one kept.
+    if (activePresetId !== null || activeWalkthroughId !== null) return
+    if (draft !== null && dirty) keepUnsavedPatch(draft, isNewPatch)
+    else forgetUnsavedPatch()
+  }, [draft, dirty, isNewPatch, activePresetId, activeWalkthroughId])
+
+  useEffect(() => {
+    if (restored === undefined) return
+    pushShellToast(
+      `저장하지 않은 패치 ${restored.patch.name || restored.patch.id} 을 다시 열었습니다. 저장 버튼으로 반영할 수 있습니다.`,
+      'info',
+    )
+  }, [restored])
 
   const exitPresetPreview = useCallback(() => {
     const prev = savedBeforePresetRef.current

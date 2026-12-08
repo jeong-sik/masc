@@ -502,6 +502,16 @@ module Dashboard = struct
       ~default:(Shipped_runtime_toml.float keeper_action_stale_toml_key)
       keeper_action_stale_env
 
+  let access_change_ring_entries_env = "MASC_DASHBOARD_ACCESS_CHANGE_RING_ENTRIES"
+  let access_change_ring_entries_toml_key = "dashboard.access_change_ring_entries"
+
+  (** How many access changes the server keeps for the Account activity tab. *)
+  let access_change_ring_entries () =
+    get_int
+      ~default:(Shipped_runtime_toml.int access_change_ring_entries_toml_key)
+      access_change_ring_entries_env
+  ;;
+
   (** Dashboard shell-cache pre-warm timeouts.
 
       The pre-warm fires once on server bootstrap. It is wrapped in two

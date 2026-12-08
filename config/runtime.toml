@@ -365,6 +365,11 @@ shell_light_timeout_sec = 8.0
 # above the inner one so a slow render ends as a render timeout.
 shell_prewarm_inner_timeout_sec = 30.0
 shell_prewarm_outer_timeout_sec = 35.0
+# How many of the newest access changes (who changed whose access: invites,
+# Admin grants, disabling, deleting, permission sets) the server keeps in
+# memory for the Account activity tab, at least 1. Older changes stay in the
+# authorization log file and the tab says so.
+access_change_ring_entries = 500
 
 [web_search]
 # Use an HTTP(S) base with an optional port and path prefix. Omit queries and

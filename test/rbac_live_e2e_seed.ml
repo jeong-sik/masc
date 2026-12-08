@@ -172,7 +172,7 @@ let seed_ma ~root =
     ok_or_fail
       ~ctx:"open_at_start"
       ~show:Authz_zone.open_error_to_string
-      (Authz_zone.open_at_start ~now_ms ~log_path ~store_path:store)
+      (Authz_zone.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store)
   in
   let admin1 =
     admit_via_invite

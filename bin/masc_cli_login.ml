@@ -329,7 +329,7 @@ let issue_pat_offline ~base_path ~expires_at_ms =
       let* zone =
         Result.map_error
           Authz_zone.open_error_to_string
-          (Authz_zone.open_at_start
+          (Authz_zone.open_at_start ~changes:None
              ~now_ms
              ~log_path:(Authz_log.path_of_base_path ~base_path)
              ~store_path:(Authz_boot_mode_read.multi_account_external_store booted))

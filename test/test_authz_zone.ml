@@ -192,7 +192,7 @@ let open_files dirs =
       Alcotest.failf "store not opened: %s" (S.open_error_to_string S.violation_to_string error)
   in
   match
-    L.open_at_start ~path:(log_file dirs) ~init:(Z.Replay.init store_state) ~step:Z.Replay.step
+    L.open_at_start ~path:(log_file dirs) ~init:(Z.Replay.init ~changes:None store_state) ~step:Z.Replay.step
   with
   | Ok (log, replay, _recovered) -> { store; store_state; log; replay = Z.Replay.finish replay }
   | Error error ->
@@ -209,7 +209,7 @@ let open_error_name : Z.open_error -> string = function
 ;;
 
 let open_zone dirs =
-  match Z.open_at_start ~now_ms ~log_path:(log_file dirs) ~store_path:dirs.store_file with
+  match Z.open_at_start ~changes:None ~now_ms ~log_path:(log_file dirs) ~store_path:dirs.store_file with
   | Ok zone -> zone
   | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
 ;;
@@ -597,7 +597,7 @@ let refused_records_write_nothing () =
 let the_zone_opens_only_a_bootstrapped_log () =
   with_dirs (fun dirs ->
     let check_refused label expected =
-      match Z.open_at_start ~now_ms ~log_path:(log_file dirs) ~store_path:dirs.store_file with
+      match Z.open_at_start ~changes:None ~now_ms ~log_path:(log_file dirs) ~store_path:dirs.store_file with
       | Ok (_ : Z.t) -> Alcotest.failf "%s: a zone was opened" label
       | Error error ->
         Alcotest.(check string) (label ^ ": the refusal") expected (open_error_name error)
@@ -630,7 +630,7 @@ let the_zone_opens_only_a_bootstrapped_log () =
    there. *)
 let a_log_that_cannot_be_checked_is_not_opened () =
   with_dirs (fun dirs ->
-    (match Z.open_at_start ~now_ms ~log_path:(log_file dirs ^ "\000") ~store_path:dirs.store_file with
+    (match Z.open_at_start ~changes:None ~now_ms ~log_path:(log_file dirs ^ "\000") ~store_path:dirs.store_file with
      | Ok (_ : Z.t) -> Alcotest.fail "a zone was opened"
      | Error error ->
        Alcotest.(check string) "the refusal" "Log_not_checked" (open_error_name error));
@@ -675,7 +675,7 @@ let a_store_that_is_not_there_is_not_opened () =
         in
         let before = where_the_store_was () in
         let log_before = read_file (log_file dirs) in
-        (match Z.open_at_start ~now_ms ~log_path:(log_file dirs) ~store_path:dirs.store_file with
+        (match Z.open_at_start ~changes:None ~now_ms ~log_path:(log_file dirs) ~store_path:dirs.store_file with
          | Ok (_ : Z.t) -> Alcotest.failf "%s: a zone was opened" label
          | Error error ->
            Alcotest.(check string) (label ^ ": the refusal") "Store_not_there" (open_error_name error));
@@ -694,7 +694,7 @@ let a_store_that_is_not_there_is_not_opened () =
 let a_store_that_cannot_be_checked_is_not_opened () =
   with_dirs (fun dirs ->
     ignore (bootstrap dirs : B.completed);
-    match Z.open_at_start ~now_ms ~log_path:(log_file dirs) ~store_path:(dirs.store_file ^ "\000") with
+    match Z.open_at_start ~changes:None ~now_ms ~log_path:(log_file dirs) ~store_path:(dirs.store_file ^ "\000") with
     | Ok (_ : Z.t) -> Alcotest.fail "a zone was opened"
     | Error error ->
       Alcotest.(check string) "the refusal" "Store_not_checked" (open_error_name error))
@@ -976,7 +976,10 @@ let an_invite_is_appended_with_no_intent () =
     let opened = check_restart "a restart" dirs ~mode:on ~head:invite.Z.record_hash in
     check_invitation_open
       "the replay"
-      { Z.state = opened.replay.Z.Replay.state; head = opened.replay.Z.Replay.head };
+      { Z.state = opened.replay.Z.Replay.state
+      ; head = opened.replay.Z.Replay.head
+      ; changes = opened.replay.Z.Replay.changes
+      };
     check_store
       "the store after the invitation"
       opened
@@ -1270,6 +1273,103 @@ let a_retried_revocation_closes_its_blocks () =
     check_gate "the invitation once the retry is in the log" "clear" zone invitation;
     let opened = check_restart "a restart" dirs ~mode:on ~head:retried.Z.record_hash in
     check_blocked "the replay closes both" [] opened.replay.Z.Replay.state)
+;;
+
+(* The zone with a ring of the access changes, as the account server opens it. *)
+let open_zone_keeping dirs =
+  match Authz_change_view.create ~capacity:50 with
+  | Error `Capacity_not_positive -> Alcotest.fail "the ring was refused"
+  | Ok ring ->
+    (match
+       Z.open_at_start
+         ~now_ms
+         ~changes:(Some ring)
+         ~log_path:(log_file dirs)
+         ~store_path:dirs.store_file
+     with
+     | Ok zone -> zone
+     | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error))
+;;
+
+let change_name : Authz_change_view.change -> string = function
+  | Authz_change_view.Mode_changed _ -> "mode changed"
+  | Authz_change_view.Invite_issued _ -> "invite issued"
+  | Authz_change_view.Invite_revoked _ -> "invite revoked"
+  | _ -> "other"
+  [@@warning "-4"]
+;;
+
+(* What the ring of a snapshot shows, newest first. *)
+let shown (snapshot : Z.snapshot) =
+  match snapshot.Z.changes with
+  | None -> Alcotest.fail "the zone keeps no ring"
+  | Some ring ->
+    List.map
+      (fun (entry : Authz_change_view.entry) ->
+        entry.Authz_change_view.seq, change_name entry.Authz_change_view.change)
+      (Authz_change_view.page ring ~before:None ~limit:100).Authz_change_view.entries
+;;
+
+let shown_names snapshot = List.map snd (shown snapshot)
+
+(* A change reaches the ring when its record is in the log. The ring of a zone
+   that is started holds the changes of the log, a commit adds its own to the
+   snapshot it answers with, and a restart reads the same ones again. A zone
+   opened without a ring keeps none. *)
+let the_ring_holds_the_changes_of_the_log_and_of_a_commit () =
+  with_dirs (fun dirs ->
+    let (_ : B.completed) = bootstrap dirs in
+    let plain = open_zone dirs in
+    Alcotest.(check bool) "a zone without a ring keeps none" true (Option.is_none (Z.snapshot plain).Z.changes);
+    let zone = open_zone_keeping dirs in
+    Alcotest.(check (list string)) "a start shows the bootstrap" [ "mode changed" ] (shown_names (Z.snapshot zone));
+    let invite = commit_ok zone (invite_draft ()) in
+    Alcotest.(check (list string))
+      "the answer of a commit shows its change"
+      [ "invite issued"; "mode changed" ]
+      (shown_names invite.Z.snapshot);
+    Alcotest.(check (list (pair int string)))
+      "the published state is the answer"
+      (shown invite.Z.snapshot)
+      (shown (Z.snapshot zone));
+    let restarted = open_zone_keeping dirs in
+    Alcotest.(check (list (pair int string)))
+      "a restart reads the same changes from the log"
+      (shown invite.Z.snapshot)
+      (shown (Z.snapshot restarted)))
+;;
+
+(* [Authz_state.apply] accepts a record before it is appended, and the append
+   can fail: the revocation that found the log locked is not in the log, so it
+   is not a change, before or after a restart. Its retry closes the block of
+   that try, which builds the record again and applies it a second time: the
+   change is one. *)
+let a_record_is_a_change_only_when_it_is_in_the_log () =
+  with_dirs (fun dirs ->
+    let (_ : B.completed) = bootstrap dirs in
+    let zone = open_zone_keeping dirs in
+    let (_ : Z.committed) = commit_ok zone (invite_draft ()) in
+    let before = shown (Z.snapshot zone) in
+    fail_append zone dirs (revoke_draft ~at_ms:(at_ms + 2));
+    Alcotest.(check (list (pair int string)))
+      "a revocation that was not appended is not a change"
+      before
+      (shown (Z.snapshot zone));
+    let zone = open_zone_keeping dirs in
+    Alcotest.(check (list (pair int string)))
+      "the log of a restart never held it"
+      before
+      (shown (Z.snapshot zone));
+    let retried = commit_ok zone (revoke_draft ~at_ms:(at_ms + 3)) in
+    Alcotest.(check (list string))
+      "the retry, which closes the block of the first try, is one change"
+      ("invite revoked" :: List.map snd before)
+      (shown_names retried.Z.snapshot);
+    let restarted = open_zone_keeping dirs in
+    Alcotest.(check (list (pair int string)))
+      "a restart reads the same changes from the log"
+      (shown retried.Z.snapshot)
+      (shown (Z.snapshot restarted)))
 ;;
 
 (* A start that finds the intent of a failed revocation still pending blocks
@@ -1789,7 +1889,7 @@ let a_locked_file_is_not_opened () =
     List.iter
       (fun (label, lock_path, expected) ->
         with_foreign_lock ~lock_path (fun release ->
-          (match Z.open_at_start ~now_ms ~log_path:(log_file dirs) ~store_path:dirs.store_file with
+          (match Z.open_at_start ~changes:None ~now_ms ~log_path:(log_file dirs) ~store_path:dirs.store_file with
            | Ok (_ : Z.t) -> Alcotest.failf "%s: a zone was opened" label
            | Error error -> Alcotest.(check string) label expected (open_error_name error));
           release ()))
@@ -2174,6 +2274,14 @@ let () =
             "a retried revocation closes its blocks"
             `Quick
             a_retried_revocation_closes_its_blocks
+        ; Alcotest.test_case
+            "the ring holds the changes of the log and of a commit"
+            `Quick
+            the_ring_holds_the_changes_of_the_log_and_of_a_commit
+        ; Alcotest.test_case
+            "a record is a change only when it is in the log"
+            `Quick
+            a_record_is_a_change_only_when_it_is_in_the_log
         ; Alcotest.test_case
             "a reduction of another subject leaves the block"
             `Quick

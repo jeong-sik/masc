@@ -445,7 +445,7 @@ let register_operator_keepers ~base_path ~names =
       let* zone =
         Result.map_error
           Authz_zone.open_error_to_string
-          (Authz_zone.open_at_start
+          (Authz_zone.open_at_start ~changes:None
              ~now_ms
              ~log_path:(Authz_log.path_of_base_path ~base_path)
              ~store_path)
@@ -508,7 +508,7 @@ let serve_preview ~base_path ~store ~port github =
       let* zone =
         Result.map_error
           (fun error -> "the authorization zone is not opened: " ^ Authz_zone.open_error_to_string error)
-          (Authz_zone.open_at_start ~now_ms ~log_path ~store_path:store)
+          (Authz_zone.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store)
       in
       (* A login check and a verification start an official client only on a
          home of the person who asked (plan D2-4). *)

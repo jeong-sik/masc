@@ -36,7 +36,7 @@ let open_zone ~base_path ~config_dir ~anonymous_mutations ~now_ms =
   in
   Result.map_error
     (fun error -> Zone_not_opened error)
-    (Authz_zone.open_at_start
+    (Authz_zone.open_at_start ~changes:None
        ~now_ms
        ~log_path:(Authz_log.path_of_base_path ~base_path)
        ~store_path)

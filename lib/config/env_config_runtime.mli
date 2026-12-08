@@ -261,6 +261,14 @@ module Dashboard : sig
   (** [dashboard.keeper_action_stale_sec]: seconds without a Keeper action
       before the execution surface reports it stale. *)
 
+  val access_change_ring_entries_env : string
+  val access_change_ring_entries_toml_key : string
+
+  val access_change_ring_entries : unit -> int
+  (** [dashboard.access_change_ring_entries]: how many of the newest access
+      changes the server keeps for the Account activity tab, at least 1. The
+      value is not clamped: a value below 1 is refused where the ring is made. *)
+
   val shell_prewarm_inner_timeout_env : string
   val shell_prewarm_inner_timeout_toml_key : string
 

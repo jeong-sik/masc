@@ -601,7 +601,7 @@ let test_turn () =
          | Error error -> Alcotest.failf "bootstrap refused: %s" (B.error_to_string error));
         let zone =
           match
-            Z.open_at_start ~now_ms ~log_path:(Authz_log.path_of_base_path ~base_path) ~store_path:store
+            Z.open_at_start ~changes:None ~now_ms ~log_path:(Authz_log.path_of_base_path ~base_path) ~store_path:store
           with
           | Ok zone -> zone
           | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)

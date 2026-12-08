@@ -1470,6 +1470,18 @@ let all =
       ~category:Dashboard
       "Seconds after a live Keeper's last action at which the execution surface warns"
   ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_int (Env_config_runtime.Dashboard.access_change_ring_entries ())))
+      ~env_name:Env_config_runtime.Dashboard.access_change_ring_entries_env
+      ~toml_key:Env_config_runtime.Dashboard.access_change_ring_entries_toml_key
+      ~value_kind:Integer
+      ~consumers:[ "Server_accounts.run access change ring" ]
+      ~category:Dashboard
+      "How many of the newest access changes the server keeps for the Account activity tab"
+  ; shipped_file_setting
       ~range:(float_range ~min:5.0 ())
       ~effective:
         (Reader

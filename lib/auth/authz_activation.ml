@@ -102,7 +102,7 @@ let write_invitation ~base_path ~external_store ~now_ms =
   let* zone =
     Result.map_error
       (fun error -> Zone_not_opened error)
-      (Z.open_at_start
+      (Z.open_at_start ~changes:None
          ~now_ms
          ~log_path:(Authz_log.path_of_base_path ~base_path)
          ~store_path:external_store)

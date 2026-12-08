@@ -212,7 +212,7 @@ let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keep
               (Authz_bootstrap.error_to_string err)));
       let log_path = Authz_log.path_of_base_path ~base_path in
       let zone =
-        match Authz_zone.open_at_start ~now_ms ~log_path ~store_path with
+        match Authz_zone.open_at_start ~changes:None ~now_ms ~log_path ~store_path with
         | Ok zone -> zone
         | Error err ->
           failwith

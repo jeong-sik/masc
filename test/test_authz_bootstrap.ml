@@ -347,7 +347,7 @@ let probe_of dirs =
   match
     L.open_at_start
       ~path:(log_file dirs)
-      ~init:(Z.Replay.init (store_state dirs.store))
+      ~init:(Z.Replay.init ~changes:None (store_state dirs.store))
       ~step:Z.Replay.step
   with
   | Ok (_log, replay, _recovered) -> replay.Z.Replay.probe

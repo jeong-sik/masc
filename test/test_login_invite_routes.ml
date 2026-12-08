@@ -91,7 +91,7 @@ let with_installation f =
          | Ok (_ : B.completed) -> ()
          | Error error -> Alcotest.failf "bootstrap refused: %s" (B.error_to_string error));
         let log_path = Authz_log.path_of_base_path ~base_path:base in
-        match Z.open_at_start ~now_ms ~log_path ~store_path:store with
+        match Z.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store with
         | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
         | Ok zone ->
           (match
@@ -438,7 +438,7 @@ let a_clock_set_back_does_not_reopen_an_invitation () =
     let admin = Some t.admin in
     let lost = issued ~role:"member" (I.issue t.routes (request admin) ~body:(body "member")) in
     let reopen ms =
-      match Z.open_at_start ~now_ms:(fun () -> ms) ~log_path:t.log_path ~store_path:t.store_path with
+      match Z.open_at_start ~changes:None ~now_ms:(fun () -> ms) ~log_path:t.log_path ~store_path:t.store_path with
       | Ok zone -> zone
       | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
     in
@@ -484,7 +484,7 @@ let a_held_revocation_is_not_listed_as_open () =
         let answer = I.revoke t.routes (request admin) ~invite_id:held.invite_id in
         Alcotest.(check int) ("a revocation the log does not take: " ^ answer.R.body) 503 (code answer));
     let zone =
-      match Z.open_at_start ~now_ms:(fun () -> start_ms) ~log_path:t.log_path ~store_path:t.store_path with
+      match Z.open_at_start ~changes:None ~now_ms:(fun () -> start_ms) ~log_path:t.log_path ~store_path:t.store_path with
       | Ok zone -> zone
       | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
     in

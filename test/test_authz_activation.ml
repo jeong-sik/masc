@@ -139,7 +139,7 @@ let an_activation_writes_the_bootstrap_and_one_admin_invitation () =
       "the token is not on disk"
       false
       (contains ~sub:token (read_file (log_path dirs) ^ read_file dirs.store));
-    match Z.open_at_start ~now_ms ~log_path:(log_path dirs) ~store_path:dirs.store with
+    match Z.open_at_start ~changes:None ~now_ms ~log_path:(log_path dirs) ~store_path:dirs.store with
     | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
     | Ok zone ->
       let state = (Z.snapshot zone).Z.state in
@@ -246,7 +246,7 @@ let an_invite_adds_one_open_admin_invitation () =
         "another token"
         false
         (String.equal (token_of first) (token_of second));
-      (match Z.open_at_start ~now_ms ~log_path:(log_path dirs) ~store_path:dirs.store with
+      (match Z.open_at_start ~changes:None ~now_ms ~log_path:(log_path dirs) ~store_path:dirs.store with
        | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
        | Ok zone ->
          let invites = (Z.snapshot zone).Z.state.Authz_state.invites in
@@ -279,7 +279,7 @@ let an_invite_needs_an_active_installation () =
 
 (* Simulate a historical Off mode event written by an older release. *)
 let commit_historical_off dirs workspace_id =
-  match Z.open_at_start ~now_ms:(fun () -> at_ms + 1) ~log_path:(log_path dirs) ~store_path:dirs.store with
+  match Z.open_at_start ~changes:None ~now_ms:(fun () -> at_ms + 1) ~log_path:(log_path dirs) ~store_path:dirs.store with
   | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
   | Ok zone ->
     let body =
@@ -379,7 +379,7 @@ let auto_bootstrap_bootstraps_fresh_workspace_with_local_operator () =
         | Error err ->
           Alcotest.failf "session file unreadable: %s" (Authz_local_operator.session_read_error_to_string err)
       in
-      (match Z.open_at_start ~now_ms ~log_path:(log_path dirs) ~store_path:result.A.external_store with
+      (match Z.open_at_start ~changes:None ~now_ms ~log_path:(log_path dirs) ~store_path:result.A.external_store with
        | Error err -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string err)
        | Ok zone ->
          (match Z.read zone with
@@ -501,7 +501,7 @@ let with_pending_initial_invite dirs f =
   let open_zone now_ms =
     must
       Z.open_error_to_string
-      (Z.open_at_start ~now_ms ~log_path:(log_path dirs) ~store_path:dirs.store)
+      (Z.open_at_start ~changes:None ~now_ms ~log_path:(log_path dirs) ~store_path:dirs.store)
   in
   let records = must Fun.id (Plan.records p) in
   let initial = List.nth records 1 in
@@ -705,7 +705,7 @@ let local_operator_pat_persistence_and_mcp_scope_config () =
     | Error error ->
       Alcotest.failf "auto_bootstrap refused: %s" (A.auto_bootstrap_error_to_string error)
     | Ok result ->
-      (match Z.open_at_start ~now_ms ~log_path:(log_path dirs) ~store_path:result.A.external_store with
+      (match Z.open_at_start ~changes:None ~now_ms ~log_path:(log_path dirs) ~store_path:result.A.external_store with
        | Error err -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string err)
        | Ok zone ->
          let pat =

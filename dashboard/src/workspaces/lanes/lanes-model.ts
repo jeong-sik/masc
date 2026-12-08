@@ -42,7 +42,7 @@ export interface LaneAddonToolLink {
   readonly toolNames: readonly string[]
 }
 
-/** Non-roster, non-target assignee absent from live `GET /api/v1/agents`
+/** Non-roster, non-target assignee absent from live GraphQL `Query.mcpClients`
  *  (covering both disconnected historical external sessions and retired/removed former Keeper names)
  *  holding only goalless or closed-Goal open tasks. */
 export interface DisconnectedExternalSession {
@@ -517,7 +517,7 @@ function summarizeKeeperTurn(
       activeReachLabel: null,
       whereSummary:
         actorKind === 'external_agent'
-          ? [externalConnection === 'disconnected' ? '외부 세션 · 옛 Keeper' : '외부 세션']
+          ? [externalConnection === 'disconnected' ? '외부 세션 또는 옛 Keeper' : '외부 세션']
           : [],
       activeTurnStartedAtMs: null,
       turnStartReasons: [],
@@ -1183,7 +1183,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
 
   // 4. Open Tasks -> assigned Keeper (or external agent) and/or open Goal.
   // Exclude historical Done tasks and closed goals from bridging Keepers across lanes.
-  // When live connected agent names are observed via `GET /api/v1/agents`, separate
+  // When live connected agent names are observed via GraphQL `Query.mcpClients`, separate
   // disconnected external sessions atomically (never splitting one session across the
   // main board and the dock) when none of their open tasks belong to an open/unknown Goal,
   // await verification, or carry an unanswered rejection.

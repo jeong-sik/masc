@@ -5,6 +5,7 @@ import { MUSIC_STUDIO_SEGMENT } from '../../routes/paths'
 import { WorkspaceLoading } from '../workspace-loading'
 import type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 import { WorkflowsTab } from './workflows-tab'
+import { preloadWorkflowsTabReads } from './workflows-tab-reads'
 
 const AddonsView = createPreloadableLazy<WorkspaceViewProps>(
   async () => (await import('../runtime/addons-tab')).AddonsTab,
@@ -24,7 +25,9 @@ export function normalizeLanesSubroute(raw: string): LanesSubroute {
 export async function preloadLanesSubroute(subroute: string): Promise<void> {
   if (normalizeLanesSubroute(subroute) === 'addons') {
     await AddonsView.preload()
+    return
   }
+  preloadWorkflowsTabReads()
 }
 
 export function LanesWorkspace(props: WorkspaceViewProps) {

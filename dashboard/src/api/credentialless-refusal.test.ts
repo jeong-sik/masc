@@ -151,8 +151,8 @@ describe('a request without a credential that the server refused', () => {
     const fetchMock = vi.fn().mockImplementation(async () => ok())
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(get('/api/v1/agents')).resolves.toEqual({ status: 'ok' })
-    await expect(get('/api/v1/agents')).resolves.toEqual({ status: 'ok' })
+    await expect(get('/api/v1/status')).resolves.toEqual({ status: 'ok' })
+    await expect(get('/api/v1/status')).resolves.toEqual({ status: 'ok' })
 
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })

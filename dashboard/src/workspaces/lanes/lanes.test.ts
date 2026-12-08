@@ -2,8 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
+import { commitLocalUpdate } from 'relay-runtime'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
+import * as observer from '../../core/observer'
 import { markViewSnapshot, resetObserverStateForTests, viewProvenance } from '../../core/observer'
+import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { observedAbsent } from '../../core/resource-cache'
@@ -20,7 +23,15 @@ import {
   matchesLaneQuery,
   shortRuntimeLabel,
 } from './lanes-model'
+import { preloadLanesSubroute } from './index'
 import { WorkflowsTab } from './workflows-tab'
+import {
+  WORKFLOWS_GRAPHQL_KEY,
+  WORKFLOWS_GRAPHQL_TOPICS,
+  resetWorkflowsTabReadsForTest,
+  workflowsQueryPreparation,
+  workflowsTabOperation,
+} from './workflows-tab-reads'
 
 const AUTH_METHODS = { google: false, github: false, local_operator: true } as const
 
@@ -47,8 +58,26 @@ function jsonGoal(id: string, title: string, phase: 'EXECUTING' | 'AWAITING_CONF
   }
 }
 
-function planningResponse(planning: unknown): Response {
-  return jsonResponse({ data: { planning } })
+function planningResponse(
+  planning: unknown,
+  mcpClients: {
+    readonly readFailures?: readonly string[]
+    readonly clients?: ReadonlyArray<{ readonly id?: string; readonly name: string; readonly status: string }>
+  } = {},
+): Response {
+  return jsonResponse({
+    data: {
+      planning,
+      mcpClients: {
+        readFailures: mcpClients.readFailures ?? [],
+        clients: (mcpClients.clients ?? []).map((c) => ({
+          id: c.id ?? btoa(`McpClient:${c.name}`),
+          name: c.name,
+          status: c.status,
+        })),
+      },
+    },
+  })
 }
 
 function makeKeeper(name: string, over: Partial<KeeperRosterItem> = {}): KeeperRosterItem {
@@ -1175,7 +1204,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     const goalLane = snap.lanes.find((l) => l.id === 'lane:goal:g-ext')!
     expect(goalLane.taskCounts.inProgress).toBe(1)
     expect(goalLane.keepers[0]!.externalConnection).toBe('disconnected')
-    expect(goalLane.keepers[0]!.whereSummary).toEqual(['외부 세션 · 옛 Keeper'])
+    expect(goalLane.keepers[0]!.whereSummary).toEqual(['외부 세션 또는 옛 Keeper'])
     expect(classifyNonUrgentKeeperActivity(goalLane.keepers[0]!)).toBeNull()
     expect(goalLane.flowPulse).toBe('standby')
     expect(snap.spotlight.some((s) => s.name === 'claude-dead-goal')).toBe(false)
@@ -1819,6 +1848,8 @@ describe('WorkflowsTab DOM integration', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     resetAuthStateForTests()
+    resetWorkflowsTabReadsForTest()
+    resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     sessionEpoch.value += 1
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-1' })
@@ -1826,6 +1857,8 @@ describe('WorkflowsTab DOM integration', () => {
 
   afterEach(() => {
     render(null, { container })
+    resetWorkflowsTabReadsForTest()
+    resetRelayEnvironmentForTest()
     container.remove()
     vi.restoreAllMocks()
   })
@@ -1839,7 +1872,6 @@ describe('WorkflowsTab DOM integration', () => {
       const method = (init?.method ?? 'GET').toUpperCase()
       const parsedBody = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
 
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({
           configuration: {
@@ -2049,7 +2081,6 @@ describe('WorkflowsTab DOM integration', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       requestedUrls.push(url)
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({
           configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] },
@@ -2117,7 +2148,6 @@ describe('WorkflowsTab DOM integration', () => {
   it('surfaces the goal store reason when planning reports the store unavailable', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -2241,7 +2271,6 @@ describe('WorkflowsTab DOM integration', () => {
         })
       }
       if (url.includes('/turns')) return jsonResponse({ keepers: [] })
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       return jsonResponse({})
     })
     // The entries the tab shares with the Add-ons and Tasks views, and its own two.
@@ -2250,7 +2279,7 @@ describe('WorkflowsTab DOM integration', () => {
       'runtime:lane-addons-asks',
       'runtime:lane-subscriptions',
       'lanes:schedules',
-      'lanes:goals',
+      WORKFLOWS_GRAPHQL_KEY,
       'work:tasks:execution',
     ]
     const pressRefresh = () => act(async () => {
@@ -2346,7 +2375,6 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ schedule_store_read_error: 'ledger locked' })
       if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
       if (url.includes('/turns')) return jsonResponse({ keepers: [] })
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       return jsonResponse({})
     })
     const retained = () => container.querySelector('[data-testid="lanes-source-retained"]')?.textContent
@@ -2380,18 +2408,6 @@ describe('WorkflowsTab DOM integration', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       requestedUrls.push(url)
-      if (url === '/api/v1/agents') {
-        return jsonResponse({
-          ok: true,
-          data: {
-            agents: [
-              { name: 'researcher', status: 'active', current_task: 'task-101', model: null },
-              { name: 'standby-bot', status: 'active', current_task: null, model: null },
-              { name: 'claude-069f6a65', status: 'active', current_task: 'task-202', model: null },
-            ],
-          },
-        })
-      }
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -2399,10 +2415,19 @@ describe('WorkflowsTab DOM integration', () => {
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
       }
       if (url.startsWith('/graphql')) {
-        return planningResponse({
-          __typename: 'PlanningSnapshot',
-          goals: [jsonGoal('g-live', '실시간 API 점검', 'EXECUTING')],
-        })
+        return planningResponse(
+          {
+            __typename: 'PlanningSnapshot',
+            goals: [jsonGoal('g-live', '실시간 API 점검', 'EXECUTING')],
+          },
+          {
+            clients: [
+              { name: 'researcher', status: 'ACTIVE' },
+              { name: 'standby-bot', status: 'ACTIVE' },
+              { name: 'claude-069f6a65', status: 'ACTIVE' },
+            ],
+          },
+        )
       }
       if (url.startsWith('/api/v1/dashboard/execution')) {
         return jsonResponse({
@@ -2605,7 +2630,6 @@ describe('WorkflowsTab DOM integration', () => {
   it('keeps standby lanes searchable during autoShowingAll fallback and surfaces waiting_errors + empty-head queues', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -2691,7 +2715,6 @@ describe('WorkflowsTab DOM integration', () => {
   it('renders queue box count even when waiting_heads is empty', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -2735,7 +2758,6 @@ describe('WorkflowsTab DOM integration', () => {
     const teamNames = ['k-run', 'k-fail', 'k-idle-1', 'k-idle-2', 'k-idle-3', 'k-idle-4', 'k-idle-5']
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -2894,7 +2916,6 @@ describe('WorkflowsTab DOM integration', () => {
     ]
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -3033,7 +3054,6 @@ describe('WorkflowsTab DOM integration', () => {
     const names = ['w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6']
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -3097,7 +3117,6 @@ describe('WorkflowsTab DOM integration', () => {
   it('renders interactive team filter chips for multi-card groups and filters strictly by exact group without substring collisions', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -3299,7 +3318,6 @@ describe('WorkflowsTab DOM integration', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -3418,7 +3436,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(spotToggle.className).not.toContain('tnum')
   })
 
-  it('renders addon services strip, recovering_turn without false-red blocker, active tool links, and focus-retaining disconnected sessions dock from /api/v1/agents', async () => {
+  it('renders addon services strip, recovering_turn without false-red blocker, active tool links, and focus-retaining disconnected sessions dock from GraphQL Query.mcpClients', async () => {
     const onNavigate = vi.fn()
     const deadTasks = [
       ...Array.from({ length: 6 }, (_, i) => ({
@@ -3438,18 +3456,6 @@ describe('WorkflowsTab DOM integration', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') {
-        return jsonResponse({
-          ok: true,
-          data: {
-            agents: [
-              { name: 'msx-bot', status: 'active', current_task: 't-msx', model: null },
-              { name: 'codex-live', status: 'busy', current_task: 't-live', model: null },
-              { name: 'claude-dead-0', status: 'inactive', current_task: null, model: null },
-            ],
-          },
-        })
-      }
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({
           configuration: {
@@ -3517,7 +3523,16 @@ describe('WorkflowsTab DOM integration', () => {
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
       }
       if (url.startsWith('/graphql')) {
-        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+        return planningResponse(
+          { __typename: 'PlanningSnapshot', goals: [] },
+          {
+            clients: [
+              { name: 'msx-bot', status: 'ACTIVE' },
+              { name: 'codex-live', status: 'BUSY' },
+              { name: 'claude-dead-0', status: 'INACTIVE' },
+            ],
+          },
+        )
       }
       if (url.startsWith('/api/v1/dashboard/execution')) {
         return jsonResponse({
@@ -3683,20 +3698,26 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelectorAll('button button')).toHaveLength(0)
   })
 
-  it('surfaces source warnings for malformed /api/v1/agents payloads and keeps search bar visible when only disconnected sessions exist', async () => {
+  it('surfaces source warnings and fails closed for Query.mcpClients readFailures or unknown AgentStatus, and keeps search bar visible when only disconnected sessions exist', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') {
-        return jsonResponse({ ok: true, data: { agents: [{ name: 'bad-agent', status: 'bogus_state' }] } })
-      }
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
       if (url === SUBSCRIPTIONS_PATH) {
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
       }
-      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/graphql')) {
+        return planningResponse(
+          { __typename: 'PlanningSnapshot', goals: [] },
+          { clients: [{ name: 'bad-agent', status: 'BOGUS_STATE' }] },
+        )
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [{ id: 't-keep-board', title: 'kept on board', status: 'InProgress', priority: 2, assignee: 'claude-maybe', goal_id: null }],
+        })
+      }
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
       }
@@ -3711,25 +3732,40 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       const warn = container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent ?? ''
       expect(warn).toContain('접속 에이전트 목록:')
-      expect(warn).toContain('bogus_state')
+      expect(warn).toContain('BOGUS_STATE')
     })
+    // Fail-closed: unknown AgentStatus keeps task on main board instead of moving to dock.
+    expect(container.querySelector('[data-testid="lane-keeper-claude-maybe"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).toBeNull()
 
-    // Missing `agents` inside OkData envelope also produces an explicit warning (never silent null).
-    render(null, { container })
+    // Non-empty `mcpClients.readFailures` surfaces explicit partial-read warning and fails closed.
+    await act(async () => {
+      render(null, { container })
+    })
+    resetWorkflowsTabReadsForTest()
+    resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     sessionEpoch.value += 1
     vi.restoreAllMocks()
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: {} })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
       if (url === SUBSCRIPTIONS_PATH) {
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
       }
-      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/graphql')) {
+        return planningResponse(
+          { __typename: 'PlanningSnapshot', goals: [] },
+          { readFailures: ['agents/corrupt.json: parse error'], clients: [] },
+        )
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [{ id: 't-keep-readfail', title: 'kept on read failure', status: 'InProgress', priority: 2, assignee: 'claude-orphan', goal_id: null }],
+        })
+      }
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
       }
@@ -3741,17 +3777,24 @@ describe('WorkflowsTab DOM integration', () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => {
-      expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('agents 배열이 누락')
+      expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain(
+        '접속 에이전트 목록 일부 읽기 실패: agents/corrupt.json: parse error',
+      )
     })
+    expect(container.querySelector('[data-testid="lane-keeper-claude-orphan"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).toBeNull()
 
     // When `lanes.length === 0` and only disconnected sessions exist, filter bar & empty-state guidance remain rendered.
-    render(null, { container })
+    await act(async () => {
+      render(null, { container })
+    })
+    resetWorkflowsTabReadsForTest()
+    resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     sessionEpoch.value += 1
     vi.restoreAllMocks()
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
@@ -3808,26 +3851,25 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('미접속 세션 · 옛 Keeper 보유 Task 2세션(2건)')
   })
 
-  it('renders KPIs and workflow cards without waiting for /api/v1/agents, then separates disconnected sessions and retired Keepers once resolved', async () => {
-    let resolveAgents!: (res: Response) => void
-    const pendingAgents = new Promise<Response>((resolve) => {
-      resolveAgents = resolve
+  it('shows provisional hint and preserves search focus while WorkflowsTabQuery is pending, then reads & reacts directly from Relay store without calling /api/v1/agents', async () => {
+    const requestedUrls: string[] = []
+    let resolveGraphql!: (res: Response) => void
+    const pendingGraphql = new Promise<Response>((resolve) => {
+      resolveGraphql = resolve
     })
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return pendingAgents
+      requestedUrls.push(url)
+      if (url.startsWith('/graphql') && url.includes('WorkflowsTabQuery')) return pendingGraphql
+      if (url.startsWith('/graphql')) {
+        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      }
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
       if (url === SUBSCRIPTIONS_PATH) {
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
-      }
-      if (url.startsWith('/graphql')) {
-        return planningResponse({
-          __typename: 'PlanningSnapshot',
-          goals: [jsonGoal('g-open', '열린 목표', 'EXECUTING')],
-        })
       }
       if (url.startsWith('/api/v1/dashboard/execution')) {
         return jsonResponse({
@@ -3856,53 +3898,241 @@ describe('WorkflowsTab DOM integration', () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
-    // While /api/v1/agents is still pending, KPIs and cards render immediately (fail-closed on main board).
+    // While /graphql (`WorkflowsTabQuery`) is still pending, REST KPIs and cards render immediately
+    // with a polite provisional hint, and zero `/api/v1/agents` requests are made.
     await waitFor(() => {
       expect(container.querySelector('[data-testid="lane-keeper-k-fast"]')).not.toBeNull()
       expect(container.querySelector('[data-testid="lane-keeper-old-keeper-orphan"]')).not.toBeNull()
+      const kpiTexts = [...container.querySelectorAll('.ln-kpi dd')].map((el) => el.textContent?.trim())
+      expect(kpiTexts.slice(0, 4)).not.toContain('…')
+      expect(kpiTexts[4]).toBe('…')
     })
-    const kpiTexts = [...container.querySelectorAll('.ln-kpi dd')].map((el) => el.textContent?.trim())
-    expect(kpiTexts).not.toContain('…')
-    expect(container.querySelector('[data-testid="lanes-empty-state"]')).toBeNull()
+    const hint = container.querySelector('[data-testid="lanes-agents-provisional-hint"]')
+    expect(hint).not.toBeNull()
+    expect(hint?.getAttribute('role')).toBe('status')
+    expect(hint?.textContent).toContain('접속 에이전트 확인 중')
     expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).toBeNull()
+    expect(requestedUrls.some((u) => u.includes('/api/v1/agents'))).toBe(false)
 
-    // Once /api/v1/agents resolves, goalless retired/external assignee moves to the dock with former-Keeper copy,
-    // while open-Goal retired/external assignee stays on the Goal card labeled `미접속 · 미등록` / `외부 세션 · 옛 Keeper`.
+    // Filtering out every provisional lane hides the polite hint (`visibleLanes`-scoped).
+    const searchInput = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
     await act(async () => {
-      resolveAgents(jsonResponse({ ok: true, data: { agents: [] } }))
+      searchInput.focus()
+      fireEvent.change(searchInput, { target: { value: 'no-such-lane' } })
+    })
+    expect(container.querySelector('[data-testid="lanes-filter-empty"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lanes-agents-provisional-hint"]')).toBeNull()
+
+    // Typing a matching query restores the hint, and focus + value survive the awaiting_answer -> answered transition.
+    await act(async () => {
+      searchInput.focus()
+      fireEvent.change(searchInput, { target: { value: 'old-keeper' } })
+    })
+    expect(container.querySelector('[data-testid="lanes-agents-provisional-hint"]')).not.toBeNull()
+    expect(document.activeElement).toBe(searchInput)
+
+    await act(async () => {
+      resolveGraphql(
+        planningResponse(
+          { __typename: 'PlanningSnapshot', goals: [jsonGoal('g-open', '열린 목표', 'EXECUTING')] },
+          { clients: [] },
+        ),
+      )
     })
     await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-agents-provisional-hint"]')).toBeNull()
       expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="lane-keeper-old-keeper-orphan"]')).toBeNull()
     })
+    const searchInputAfter = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
+    expect(searchInputAfter).not.toBeNull()
+    expect(document.activeElement).toBe(searchInputAfter)
+    expect(searchInputAfter.value).toBe('old-keeper')
+
+    // Clear search and verify exact copy (`외부 세션 또는 옛 Keeper`, `미접속 · 미등록`) and zero-domain-data resourceCache receipt.
+    await act(async () => {
+      fireEvent.change(searchInputAfter, { target: { value: '' } })
+    })
+    expect(container.querySelector('[data-testid="lane-keeper-old-keeper-orphan"]')).toBeNull()
     const dock = container.querySelector('[data-testid="lanes-disconnected-sessions"]')!
     expect(dock.textContent).toContain('미접속 세션 · 옛 Keeper 보유 Task (1세션 · 1건)')
     expect(dock.textContent).toContain('목록에서 빠진 옛 Keeper')
     const oldGoalActor = container.querySelector('[data-testid="lane-keeper-old-keeper-goal"]')!
     expect(oldGoalActor.textContent).toContain('미접속 · 미등록')
-    expect(oldGoalActor.textContent).toContain('외부 세션 · 옛 Keeper')
+    expect(oldGoalActor.textContent).toContain('외부 세션 또는 옛 Keeper')
+    const oldGoalRow = oldGoalActor.closest('.ln-flow-row')!
+    expect(oldGoalRow.querySelector('.ln-cell--in')?.textContent).toContain('외부 세션 또는 옛 Keeper')
+    const receipt = resourceCache.peek<{ readonly environment: unknown }>(WORKFLOWS_GRAPHQL_KEY)
+    expect(receipt?.kind).toBe('value')
+    if (receipt?.kind === 'value') {
+      expect(Object.keys(receipt.data)).toEqual(['environment'])
+    }
+    expect(requestedUrls.filter((u) => u.includes('WorkflowsTabQuery'))).toHaveLength(1)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/agents'))).toBe(false)
 
-    // Truly empty workspace also finishes initial loading immediately while /api/v1/agents stays pending.
+    // Relay store reactivity (RFC §3.7): committing a reconnected McpClient into the store updates UI
+    // in place with exact search input DOM identity and 0 extra fetches.
+    const fetchCountBeforeCommit = requestedUrls.length
     await act(async () => {
-      render(null, { container })
+      getRelayEnvironment().commitPayload(workflowsTabOperation, {
+        planning: {
+          __typename: 'PlanningSnapshot',
+          goals: [jsonGoal('g-open', '열린 목표', 'EXECUTING')],
+        },
+        mcpClients: {
+          readFailures: [],
+          clients: [
+            { id: btoa('McpClient:old-keeper-orphan'), name: 'old-keeper-orphan', status: 'ACTIVE' },
+          ],
+        },
+      })
     })
-    resourceCache.clearAll()
-    sessionEpoch.value += 1
-    vi.restoreAllMocks()
-    let resolveEmptyAgents!: (res: Response) => void
-    const pendingEmptyAgents = new Promise<Response>((resolve) => {
-      resolveEmptyAgents = resolve
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-keeper-old-keeper-orphan"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lanes-disconnected-sessions"]')).toBeNull()
     })
+    expect(container.querySelector('[data-testid="lanes-search-input"]')).toBe(searchInputAfter)
+    expect(requestedUrls).toHaveLength(fetchCountBeforeCommit)
+  })
+
+  it('invalidates & refreshes WorkflowsTabQuery on clients/ide_presence SSE frames without refetch storms on unrelated ticks during partial store failures', async () => {
+    const listeners: Array<(frame: observer.ObserverFrame) => void> = []
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.push(listener)
+      return () => {
+        const idx = listeners.indexOf(listener)
+        if (idx >= 0) listeners.splice(idx, 1)
+      }
+    })
+
+    let workflowsQueryCalls = 0
+    let recovered = false
+    const unavailablePlanning = {
+      __typename: 'GoalStoreUnavailable',
+      reason: 'UNREADABLE',
+      field: null,
+      file: 'goals.json',
+      mirror: { status: 'MIRROR_ABSENT', goalCount: null },
+      resetStep: 'RESTORE_PERMISSION',
+    }
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/api/v1/agents') return pendingEmptyAgents
+      if (url.startsWith('/graphql') && url.includes('WorkflowsTabQuery')) {
+        workflowsQueryCalls += 1
+        if (!recovered) {
+          return planningResponse(
+            unavailablePlanning,
+            { readFailures: ['agents/corrupt.json: parse error'], clients: [] },
+          )
+        }
+        return planningResponse(
+          { __typename: 'PlanningSnapshot', goals: [] },
+          { readFailures: [], clients: [{ name: 'ext-live', status: 'ACTIVE' }] },
+        )
+      }
+      if (url.startsWith('/graphql')) {
+        // `TaskSourcesPlanningQuery` shares Relay's normalized `ROOT.planning` field.
+        return planningResponse(recovered ? { __typename: 'PlanningSnapshot', goals: [] } : unavailablePlanning)
+      }
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
       }
       if (url === SUBSCRIPTIONS_PATH) {
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
       }
-      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [{ id: 't-ext', title: 'ext work', status: 'InProgress', priority: 2, assignee: 'ext-live', goal_id: null }],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+
+    expect(WORKFLOWS_GRAPHQL_TOPICS).toContain('clients')
+    expect(WORKFLOWS_GRAPHQL_TOPICS).toContain('ide_presence')
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      const warn = container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent ?? ''
+      expect(warn).toContain('Goal 목록:')
+      expect(warn).toContain('접속 에이전트 목록 일부 읽기 실패: agents/corrupt.json: parse error')
+      expect(warn).not.toContain('Goal · 접속 에이전트 갱신:')
+      expect(warn).not.toContain('일부 GraphQL 상태를 읽지 못했습니다.')
+    })
+    expect(workflowsQueryCalls).toBe(1)
+    expect(resourceCache.peek(WORKFLOWS_GRAPHQL_KEY)?.kind).toBe('value')
+
+    // Unrelated SSE frame within TTL must NOT refetch `WorkflowsTabQuery` during persistent partial failures.
+    await act(async () => {
+      const taskFrame = observer.observerFrame('task_updated', '{"type":"task_updated"}')
+      for (const listener of listeners) listener(taskFrame)
+    })
+    await new Promise((r) => setTimeout(r, 320))
+    expect(workflowsQueryCalls).toBe(1)
+
+    // `clients` dataset frame extracts & marks receipt stale, and `ide_presence` triggers a live refresh.
+    const clientsFrame = observer.observerFrame(
+      'workspace_dataset_changed',
+      '{"datasets":["clients"]}',
+    )
+    const clientTopics = observer.extractObserverTopics(clientsFrame)
+    expect(clientTopics).toContain('clients')
+    for (const topic of clientTopics) resourceCache.invalidateTopic(topic)
+    const staleAfterClients = resourceCache.peek(WORKFLOWS_GRAPHQL_KEY)
+    expect(staleAfterClients?.kind === 'value' && staleAfterClients.stale).toBe(true)
+
+    recovered = true
+    await act(async () => {
+      const presenceFrame = observer.observerFrame(
+        'workspace_dataset_changed',
+        '{"datasets":["ide_presence"]}',
+      )
+      for (const topic of observer.extractObserverTopics(presenceFrame)) {
+        resourceCache.invalidateTopic(topic)
+      }
+      for (const listener of listeners) listener(presenceFrame)
+    })
+    await waitFor(() => {
+      expect(workflowsQueryCalls).toBe(2)
+      expect(container.querySelector('[data-testid="lanes-source-warnings"]')).toBeNull()
+    })
+    expect(container.querySelector('[data-testid="lane-keeper-ext-live"]')).not.toBeNull()
+  })
+
+  it('recovers from missing Relay store data once (bypassing fresh TTL) without entering a refetch loop', async () => {
+    let workflowsQueryCalls = 0
+    let mode: 'ok' | 'http_500' | 'incomplete_200' = 'ok'
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql') && url.includes('WorkflowsTabQuery')) {
+        workflowsQueryCalls += 1
+        if (mode === 'http_500') {
+          return new Response(JSON.stringify({ error: 'boom' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (mode === 'incomplete_200') {
+          return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+        }
+        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] }, { clients: [] })
+      }
+      if (url.startsWith('/graphql')) {
+        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      }
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
       if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
@@ -3911,18 +4141,355 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.includes('/turns')) return jsonResponse({ keepers: [] })
       return jsonResponse({})
     })
+
     await act(async () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
     await waitFor(() => {
-      expect(container.querySelector('[data-testid="lanes-empty-state"]')?.textContent).toContain('아직 연결된 작업 흐름이 없습니다.')
+      expect(workflowsQueryCalls).toBe(1)
+      expect(resourceCache.peek(WORKFLOWS_GRAPHQL_KEY)?.kind).toBe('value')
     })
-    const emptyKpiTexts = [...container.querySelectorAll('.ln-kpi dd')].map((el) => el.textContent?.trim())
-    expect(emptyKpiTexts[0]).toBe('0 / 0')
-    expect(emptyKpiTexts).not.toContain('…')
-    // Settle pending mock cleanly before unmount/afterEach.
+
+    // Evict `mcpClients` while receipt TTL is still fresh; failed reread must happen once and stop.
+    mode = 'http_500'
     await act(async () => {
-      resolveEmptyAgents(jsonResponse({ ok: true, data: { agents: [] } }))
+      commitLocalUpdate(getRelayEnvironment(), (store) => {
+        store.getRoot().setValue(undefined, 'mcpClients')
+      })
     })
+    await waitFor(() => {
+      expect(workflowsQueryCalls).toBe(2)
+      const warn = container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent ?? ''
+      expect(warn).toContain('Goal 목록:')
+      expect(warn).toContain('접속 에이전트 목록:')
+    })
+    await new Promise((r) => setTimeout(r, 80))
+    expect(workflowsQueryCalls).toBe(2)
+
+    // Manual refresh recovers cleanly and resets the missing-data recovery guard.
+    mode = 'ok'
+    const refreshBtn = container.querySelector('button[aria-label="새로고침"], .ln-hero-actions button:last-child') as HTMLButtonElement
+    await act(async () => {
+      fireEvent.click(refreshBtn)
+    })
+    await waitFor(() => {
+      expect(workflowsQueryCalls).toBe(3)
+      expect(container.querySelector('[data-testid="lanes-source-warnings"]')).toBeNull()
+    })
+
+    // A second eviction whose HTTP 200 payload still omits `mcpClients` tries once and surfaces incomplete warning without looping.
+    mode = 'incomplete_200'
+    await act(async () => {
+      commitLocalUpdate(getRelayEnvironment(), (store) => {
+        store.getRoot().setValue(undefined, 'mcpClients')
+      })
+    })
+    await waitFor(() => {
+      expect(workflowsQueryCalls).toBe(4)
+      expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain(
+        'Goal 목록: Relay 스토어 응답이 불완전합니다.',
+      )
+    })
+    await new Promise((r) => setTimeout(r, 80))
+    expect(workflowsQueryCalls).toBe(4)
+  })
+
+  it('gates preloadLanesSubroute(workflows) on member access and suppresses preload while WorkflowsTab is open', async () => {
+    const requestedUrls: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      requestedUrls.push(url)
+      if (url.startsWith('/graphql')) {
+        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] }, { clients: [] })
+      }
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+
+    // Non-member session does not preload `WorkflowsTabQuery`.
+    authSession.value = { kind: 'signed_out', authMethods: AUTH_METHODS }
+    await preloadLanesSubroute('workflows')
+    expect(requestedUrls.filter((u) => u.includes('WorkflowsTabQuery'))).toHaveLength(0)
+    expect(workflowsQueryPreparation.peek().kind).toBe('unprepared')
+
+    // Signed-in member preloads `WorkflowsTabQuery` before mount.
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-preload' })
+    await preloadLanesSubroute('workflows')
+    await waitFor(() => {
+      expect(workflowsQueryPreparation.peek().kind).toBe('answered')
+    })
+    expect(requestedUrls.filter((u) => u.includes('WorkflowsTabQuery'))).toHaveLength(1)
+
+    // Mounting an open tab suppresses subsequent route preload even after cache invalidation.
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    resourceCache.invalidateKey(WORKFLOWS_GRAPHQL_KEY)
+    await preloadLanesSubroute('workflows')
+    expect(requestedUrls.filter((u) => u.includes('WorkflowsTabQuery'))).toHaveLength(1)
+
+    // Advancing `sessionEpoch` disposes preparation cleanly.
+    await act(async () => {
+      render(null, { container })
+      sessionEpoch.value += 1
+    })
+    expect(workflowsQueryPreparation.peek().kind).toBe('unprepared')
+  })
+
+  it('settles already-answered incomplete mounts in one recovery attempt without wiping missingRecoveryTokenRef', async () => {
+    let workflowsQueryCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql') && url.includes('WorkflowsTabQuery')) {
+        workflowsQueryCalls += 1
+        return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+      }
+      if (url.startsWith('/graphql')) {
+        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      }
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+
+    // Preload completes with an incomplete HTTP 200 (omitting `mcpClients`), leaving `isAnswered === true` and `isMissing === true`.
+    await preloadLanesSubroute('workflows')
+    await waitFor(() => {
+      expect(workflowsQueryPreparation.peek().kind).toBe('answered')
+      expect(workflowsQueryCalls).toBe(1)
+    })
+
+    // Mounting on top of that preloaded incomplete store runs child recovery before parent effect;
+    // the single recovery attempt must settle into the explicit incomplete error instead of hanging at `…`.
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(workflowsQueryCalls).toBe(2)
+      expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain(
+        'Relay 스토어 응답이 불완전합니다.',
+      )
+    })
+    const kpiTexts = [...container.querySelectorAll('.ln-kpi dd')].map((el) => el.textContent?.trim())
+    expect(kpiTexts[4]).toBe('—')
+    await new Promise((r) => setTimeout(r, 80))
+    expect(workflowsQueryCalls).toBe(2)
+  })
+
+  it('preserves LanesComposer DOM identity and unsaved draft across awaiting_answer -> answered and populates newly resolved goals', async () => {
+    let resolveGraphql!: (res: Response) => void
+    const pendingGraphql = new Promise<Response>((resolve) => {
+      resolveGraphql = resolve
+    })
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql') && url.includes('WorkflowsTabQuery')) return pendingGraphql
+      if (url.startsWith('/graphql')) {
+        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      }
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [
+            { name: 'k-draft', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
+          ],
+        })
+      }
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-create-workflow-btn"]')).not.toBeNull()
+    })
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-create-workflow-btn"]') as HTMLButtonElement)
+    })
+    const formBefore = container.querySelector('[data-testid="lanes-composer-form"]')
+    const titleInputBefore = container.querySelector('[data-testid="lanes-composer-task-title"]') as HTMLInputElement
+    expect(formBefore).not.toBeNull()
+    await act(async () => {
+      titleInputBefore.focus()
+      fireEvent.input(titleInputBefore, { target: { value: '초안 작업 제목 유지' } })
+    })
+    expect(titleInputBefore.value).toBe('초안 작업 제목 유지')
+
+    await act(async () => {
+      resolveGraphql(
+        planningResponse(
+          { __typename: 'PlanningSnapshot', goals: [jsonGoal('g-loaded', '뒤늦게 도착한 목표', 'EXECUTING')] },
+          { clients: [] },
+        ),
+      )
+    })
+    await waitFor(() => {
+      const goalSelect = container.querySelector('[data-testid="lanes-composer-goal"]')
+      expect(goalSelect?.textContent).toContain('뒤늦게 도착한 목표')
+    })
+    expect(container.querySelectorAll('[data-testid="lanes-composer-form"]')).toHaveLength(1)
+    expect(container.querySelector('[data-testid="lanes-composer-form"]')).toBe(formBefore)
+    expect(container.querySelector('[data-testid="lanes-composer-task-title"]')).toBe(titleInputBefore)
+    expect(titleInputBefore.value).toBe('초안 작업 제목 유지')
+    expect(document.activeElement).toBe(titleInputBefore)
+  })
+
+  it('keeps goals dropped on board and LanesComposer while retrying after a non-retryable HTTP 403 refresh failure', async () => {
+    let phase: 'ok_initial' | 'forbidden' | 'retry_pending' | 'ok_recovered' = 'ok_initial'
+    let resolveRetry!: (res: Response) => void
+    const pendingRetry = new Promise<Response>((resolve) => {
+      resolveRetry = resolve
+    })
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql') && url.includes('WorkflowsTabQuery')) {
+        if (phase === 'forbidden') return new Response('Forbidden', { status: 403 })
+        if (phase === 'retry_pending') return pendingRetry
+        return planningResponse(
+          {
+            __typename: 'PlanningSnapshot',
+            goals: [
+              jsonGoal(
+                phase === 'ok_recovered' ? 'g-fresh' : 'g-drop',
+                phase === 'ok_recovered' ? '복구된 목표' : '이전 권한 목표',
+                'AWAITING_CONFIRMATION',
+              ),
+            ],
+          },
+          { clients: [] },
+        )
+      }
+      if (url.startsWith('/graphql')) {
+        // Keep Relay's shared `ROOT.planning` holding `g-drop` across `forbidden` and `retry_pending`.
+        if (phase === 'forbidden' || phase === 'retry_pending') {
+          return new Response('Forbidden', { status: 403 })
+        }
+        return planningResponse({
+          __typename: 'PlanningSnapshot',
+          goals: [
+            jsonGoal(
+              phase === 'ok_recovered' ? 'g-fresh' : 'g-drop',
+              phase === 'ok_recovered' ? '복구된 목표' : '이전 권한 목표',
+              'AWAITING_CONFIRMATION',
+            ),
+          ],
+        })
+      }
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [{ id: 't-drop', title: 'goal linked work', status: 'InProgress', priority: 1, assignee: 'k-drop', goal_id: 'g-drop' }],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [
+            { name: 'k-drop', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
+          ],
+        })
+      }
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-goal-g-drop"]')).not.toBeNull()
+    })
+
+    // Open LanesComposer so we also verify its Relay store goal lookup drops on HTTP 403 and during retry.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-create-workflow-btn"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lanes-composer-goal"]')?.textContent).toContain('이전 권한 목표')
+
+    // Non-retryable HTTP 403 clears kept goals (not listed in `lanes-source-retained`).
+    phase = 'forbidden'
+    await act(async () => {
+      fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      const warn = container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent ?? ''
+      expect(warn).toContain('Goal 목록: HTTP 403')
+      expect(warn).toContain('접속 에이전트 목록: HTTP 403')
+      expect(container.querySelector('.refresh-btn')?.getAttribute('aria-busy')).not.toBe('true')
+    })
+    expect(container.querySelector('[data-testid="lanes-source-retained"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-goal-g-drop"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lanes-composer-goal"]')?.textContent).not.toContain('이전 권한 목표')
+
+    // Pending manual retry must keep dropped goals absent (not resurrected from Relay store) with KPI 5 showing `…`.
+    phase = 'retry_pending'
+    await act(async () => {
+      fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      const kpiTexts = [...container.querySelectorAll('.ln-kpi dd')].map((el) => el.textContent?.trim())
+      expect(kpiTexts[4]).toBe('…')
+    })
+    expect(container.querySelector('[data-testid="lane-goal-g-drop"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lanes-composer-goal"]')?.textContent).not.toContain('이전 권한 목표')
+
+    // Resolving the retry restores fresh goals cleanly.
+    phase = 'ok_recovered'
+    await act(async () => {
+      resolveRetry(
+        planningResponse(
+          { __typename: 'PlanningSnapshot', goals: [jsonGoal('g-fresh', '복구된 목표', 'AWAITING_CONFIRMATION')] },
+          { clients: [] },
+        ),
+      )
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-composer-goal"]')?.textContent).toContain('복구된 목표')
+      expect(container.querySelector('[data-testid="lanes-source-warnings"]')).toBeNull()
+    })
+    const kpiAfter = [...container.querySelectorAll('.ln-kpi dd')].map((el) => el.textContent?.trim())
+    expect(kpiAfter[4]).toBe('1')
   })
 })

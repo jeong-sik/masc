@@ -39,6 +39,15 @@
   gap: var(--sp-2);
 }
 
+.ln-provisional-note {
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  padding: var(--sp-2) var(--sp-3);
+}
+
 .ln-kpi-strip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));

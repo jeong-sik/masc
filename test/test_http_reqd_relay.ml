@@ -109,6 +109,46 @@ let contains haystack needle =
   at 0
 ;;
 
+(* The payload of a chunked response that ended with its last chunk, or the
+   reason it did not. Where one chunk ends and the next begins is the
+   transport's choice: httpun's [Body.Writer.write_string] only buffers, and
+   the bytes buffered by the time the connection's writer next polls leave as
+   one chunk. *)
+let dechunk response =
+  match
+    let rec header_end i =
+      if i + 4 > String.length response
+      then None
+      else if String.sub response i 4 = "\r\n\r\n"
+      then Some (i + 4)
+      else header_end (i + 1)
+    in
+    header_end 0
+  with
+  | None -> Error "no end of headers"
+  | Some start ->
+    let payload = Buffer.create 16 in
+    let rec chunk at =
+      match String.index_from_opt response at '\r' with
+      | None -> Error (Printf.sprintf "no chunk size line at %d" at)
+      | Some cr ->
+        (match int_of_string_opt ("0x" ^ String.sub response at (cr - at)) with
+         | None -> Error (Printf.sprintf "bad chunk size at %d" at)
+         | Some size ->
+           let data = cr + 2 in
+           if data + size + 2 > String.length response
+           then Error (Printf.sprintf "chunk at %d cut short" at)
+           else if String.sub response (data + size) 2 <> "\r\n"
+           then Error (Printf.sprintf "chunk at %d not ended by CRLF" at)
+           else if size = 0
+           then Ok (Buffer.contents payload)
+           else (
+             Buffer.add_string payload (String.sub response data size);
+             chunk (data + size + 2)))
+    in
+    chunk start
+;;
+
 let check_ran_on_owner name (exchange : _ exchange) domains =
   Alcotest.(check bool)
     (name ^ ": the connection ran on another domain than the owner")
@@ -322,10 +362,13 @@ let test_rejected_response_leaves_the_stream_open () =
     "the second response was rejected"
     true
     (Atomic.get rejected = [ Http_reqd.Rejected_by_writer ]);
-  Alcotest.(check bool)
+  (* Nothing waits for a flush between the two writes, so they may leave as
+     one chunk or two; the bytes and the last chunk are what the case is
+     about. *)
+  Alcotest.(check (result string string))
     "the body went on and ended"
-    true
-    (contains exchange.result "5\r\nfirst\r\n6\r\nsecond\r\n0\r\n\r\n")
+    (Ok "firstsecond")
+    (dechunk exchange.result)
 ;;
 
 let post_request body =

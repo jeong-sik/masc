@@ -331,6 +331,12 @@ let test_a_settled_request_is_announced_once_its_receipt_is_terminal () = with_f
     ignore (act fixture id "queued-behind" (`Int 1) |> unwrap);
     check int "a request that is running or queued is not announced" 1 (List.length !announced);
     detach clock fixture id;
+    (* The worker settles what it still held after the instance already reads
+       as detached, storing one receipt at a time, so the last announcement
+       can follow [detach]. Wait for it, then give a repeat the chance to
+       arrive and require its absence. *)
+    await clock (fun () -> List.length !announced >= 3);
+    Eio.Time.sleep clock 0.05;
     check (list string) "each request once, with the state its receipt already shows"
       ["finished authenticated-tester confirmed";
        "held authenticated-tester outcome_unknown";

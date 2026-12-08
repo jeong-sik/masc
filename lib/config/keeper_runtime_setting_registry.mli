@@ -51,6 +51,7 @@ type category =
   | Supervisor
   | Metrics
   | Memory
+  | Maintenance
   | Media
   | Board
   | Transport

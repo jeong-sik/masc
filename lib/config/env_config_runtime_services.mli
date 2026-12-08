@@ -60,6 +60,17 @@ module ScheduleRunner : sig
 
 end
 
+(** {1 Maintenance} *)
+
+module Maintenance : sig
+  val jsonl_retention_days_env : string
+  val jsonl_retention_days_toml_key : string
+
+  val jsonl_retention_days : unit -> int
+  (** [maintenance.jsonl_retention_days]: days of dated JSONL day files kept
+      under [.masc], 1 or more. One window for every prune. *)
+end
+
 (** {1 Operator snapshot cache} *)
 
 module Operator : sig

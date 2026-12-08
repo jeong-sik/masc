@@ -710,17 +710,3 @@ let telemetry_enabled_env_key = "MASC_TELEMETRY_ENABLED"
 (** Whether telemetry tracking is enabled. Default: true. *)
 let telemetry_enabled () =
   get_bool ~default:true telemetry_enabled_env_key
-
-(** Day-file retention for the JSONL stores under [.masc]. Default: 30.
-
-    Read by the startup prune and the periodic maintenance prune. Both decide
-    which day files are deleted; a default that differed between them would
-    let one prune delete files the other still expects to keep.
-
-    @category Policies @ops_class operator *)
-let default_jsonl_retention_days = 30
-
-let jsonl_retention_days_env_key = "MASC_JSONL_RETENTION_DAYS"
-
-let jsonl_retention_days () =
-  get_int ~default:default_jsonl_retention_days jsonl_retention_days_env_key

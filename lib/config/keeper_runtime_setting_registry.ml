@@ -44,6 +44,7 @@ type category =
   | Supervisor
   | Metrics
   | Memory
+  | Maintenance
   | Media
   | Board
   | Transport
@@ -937,6 +938,22 @@ let all =
       ~range:(int_range ~min:1 ())
       ~effective:
         (Reader
+           (fun () ->
+              display_int (Env_config_runtime_services.Maintenance.jsonl_retention_days ())))
+      ~env_name:Env_config_runtime_services.Maintenance.jsonl_retention_days_env
+      ~toml_key:Env_config_runtime_services.Maintenance.jsonl_retention_days_toml_key
+      ~value_kind:Integer
+      ~consumers:
+        [ "Server_runtime_startup_maintenance.prune_jsonl_at_resolved_window"
+        ; "Server_runtime_startup_maintenance.startup_sweep_orphan_hygiene"
+        ; "Tool_metrics_persist.hydrate"
+        ]
+      ~category:Maintenance
+      "Days of dated JSONL day files kept under .masc"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader
            (fun () -> display_int (Env_config_runtime_services.RateLimit.max_entries ())))
       ~env_name:Env_config_runtime_services.RateLimit.max_entries_env
       ~toml_key:Env_config_runtime_services.RateLimit.max_entries_toml_key
@@ -1550,6 +1567,7 @@ let category_label = function
   | Supervisor -> "supervisor"
   | Metrics -> "metrics"
   | Memory -> "memory"
+  | Maintenance -> "maintenance"
   | Media -> "media"
   | Board -> "board"
   | Transport -> "transport"

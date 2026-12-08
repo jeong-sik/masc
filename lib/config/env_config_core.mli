@@ -88,11 +88,6 @@ val get_float_clamped : default:float -> min_v:float -> max_v:float -> string ->
 val get_int_nonneg : default:int -> string -> int
 (** Like {!get_int} but raises {!Config_error} on negative parses. *)
 
-val jsonl_retention_days : unit -> int
-(** [MASC_JSONL_RETENTION_DAYS], default 30.  Day-file retention for the
-    JSONL stores under [.masc], shared by the startup prune and the periodic
-    maintenance prune. *)
-
 val get_float_nonneg : default:float -> string -> float
 (** Like {!get_float} but raises {!Config_error} on negative or non-finite
     ([NaN], [+∞], [-∞]) parses. *)
@@ -277,10 +272,6 @@ val resolve_against_base_path : string -> string
 val config_dir_env_key : string
 
 (** {1 Auth} *)
-
-val jsonl_retention_days_env_key : string
-(** Named so [Env_config_snapshot] reports the knob without restating its
-    spelling. *)
 
 val client_token_env_key : string
 

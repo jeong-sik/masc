@@ -605,8 +605,9 @@ let parse_current_day_events_cached cache config path : event list =
      | None | Some _ -> full_reparse fingerprint)
 
 (* P0-4 item (2): [past_day_cache] never removed an entry once inserted, so
-   a file pruned from disk by the existing 24h [MASC_JSONL_RETENTION_DAYS]
-   maintenance sweep (server_bootstrap_maintenance.ml, same
+   a file pruned from disk by the existing 24h
+   [maintenance.jsonl_retention_days] maintenance sweep
+   (server_bootstrap_maintenance.ml, same
    activity-events directory, default 30 days) stayed cached forever —
    unbounded growth over the process lifetime (report item (6)).
    Reconcile both caches against the live file set on every
@@ -619,7 +620,7 @@ let parse_current_day_events_cached cache config path : event list =
    scan itself, which would change [total_matching_events] /
    [events_store_total] output for stores with low daily event volume (a
    real behavior change, out of scope here), or (b) a second retention
-   constant parallel to [MASC_JSONL_RETENTION_DAYS] that could drift from
+   constant parallel to [maintenance.jsonl_retention_days] that could drift from
    it — the "Scattered Hardcoded Defaults" anti-pattern
    software-development.md warns against. Mirroring the existing knob
    instead of introducing a new one keeps a single retention SSOT. *)

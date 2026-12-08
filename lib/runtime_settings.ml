@@ -334,7 +334,7 @@ let schedule_terminal_retention_days =
    deliberately has no default retention policy — the caller owns the
    horizon — so the default lives here at the composition root, next to the
    schedule retention surface the same maintenance block already reads.
-   Aligned with MASC_JSONL_RETENTION_DAYS (30d). *)
+   Aligned with maintenance.jsonl_retention_days (30d as shipped). *)
 let task_archive_retention_days =
   register_int
     ~key:"task.archive_retention_days"

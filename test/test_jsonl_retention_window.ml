@@ -1,140 +1,53 @@
 (** One retention window decides which JSONL day files get deleted.
 
-    Two readers act on it: the startup prune and the periodic maintenance
-    prune. They used to spell [MASC_JSONL_RETENTION_DAYS] and its default
-    separately, so a default changed in one place would have let one prune
-    delete files the other still expected to keep.
+    The startup prune, the periodic prune, the orphan hygiene sweep and the
+    tool metrics hydration all act on it. They used to read it through two
+    readers with their own precedence and default, so one could delete files
+    another still expected to keep.
 
-    They now share {!Server_maintenance_toml_config.resolve_retention_days}:
-    process env, then runtime.toml [maintenance], then the documented
-    default. This suite pins the getter's contract (the documented default,
-    an honoured override, malformed input falling back instead of
-    overriding) and the TOML table's contract (absent means default,
-    unknown keys and bad values fail the table, never guess). *)
+    They now share {!Env_config_runtime_services.Maintenance.jsonl_retention_days},
+    a file-owned registry row: the workspace runtime.toml, through the boot
+    store its load fills, then the runtime.toml this build carries. This
+    suite pins the reader (the shipped window, a stored value winning, the
+    process environment ignored, malformed input failing closed), what the
+    runtime.toml load accepts for [maintenance], and the prune pass reading
+    the same window. *)
 
 open Alcotest
 
-module Maintenance = Server_maintenance_toml_config
+module Maintenance = Env_config_runtime_services.Maintenance
 
-let env_name = "MASC_JSONL_RETENTION_DAYS"
+let store_name = Maintenance.jsonl_retention_days_env
 
-(* The value the .mli documents as the default. Spelled here rather than read
-   back from the module so a changed default fails this suite instead of
-   passing through it. *)
-let documented_default = 30
+let shipped_window () = Shipped_runtime_toml.int Maintenance.jsonl_retention_days_toml_key
 
-let with_env value f =
-  let prev = Sys.getenv_opt env_name in
-  (match value with Some v -> Unix.putenv env_name v | None -> Unix.putenv env_name "");
-  Fun.protect
-    ~finally:(fun () ->
-      match prev with Some v -> Unix.putenv env_name v | None -> Unix.putenv env_name "")
-    f
+let with_env = Masc_test_deps.with_process_env
 
-let test_unset_yields_the_documented_default () =
-  with_env None @@ fun () ->
-  check int "unset falls back to the documented default" documented_default
-    (Env_config_core.jsonl_retention_days ())
+(* The window as the runtime.toml load leaves it: [values] in the boot store,
+   every registry row declared file-owned. *)
+let with_stored values f = Masc_test_deps.with_file_owned_values values f
 
-let test_override_is_honoured () =
-  with_env (Some "7") @@ fun () ->
-  check int "override wins" 7 (Env_config_core.jsonl_retention_days ())
+let test_nothing_stored_yields_the_shipped_window () =
+  with_stored [] @@ fun () ->
+  check int "the window this build's runtime.toml ships" (shipped_window ())
+    (Maintenance.jsonl_retention_days ())
+
+let test_a_stored_window_wins () =
+  with_stored [ store_name, "7" ] @@ fun () ->
+  check int "the stored window" 7 (Maintenance.jsonl_retention_days ())
+
+let test_the_environment_does_not_reach_the_window () =
+  with_env store_name (Some "9") @@ fun () ->
+  with_stored [] @@ fun () ->
+  check int "the environment is not read" (shipped_window ())
+    (Maintenance.jsonl_retention_days ())
 
 (* Malformed input fails closed instead of silently substituting the default. *)
 let test_unparseable_fails_closed () =
-  with_env (Some "thirty") @@ fun () ->
-  match Env_config_core.jsonl_retention_days () with
+  with_stored [ store_name, "thirty" ] @@ fun () ->
+  match Maintenance.jsonl_retention_days () with
   | _ -> fail "non-numeric retention days must raise Config_error"
   | exception Env_config_core.Config_error _ -> ()
-
-let check_days_opt = option int
-
-let test_parse_absent_table_yields_none () =
-  check check_days_opt "no table means no window" None
-    (match Maintenance.parse_string "[wiki_contents]\nenabled = true\n" with
-     | Ok days -> days
-     | Error _ -> fail "absent table must parse")
-
-let test_parse_present_key_yields_window () =
-  check check_days_opt "key parses" (Some 7)
-    (match Maintenance.parse_string "[maintenance]\njsonl_retention_days = 7\n" with
-     | Ok days -> days
-     | Error _ -> fail "valid table must parse")
-
-let test_parse_unknown_key_fails_table () =
-  match Maintenance.parse_string "[maintenance]\nretention_dayz = 7\n" with
-  | Error [ Maintenance.Unexpected_field key ] ->
-    check string "offending key is named" "retention_dayz" key
-  | Error _ -> fail "expected one Unexpected_field diagnostic"
-  | Ok _ -> fail "unknown key must fail the table"
-
-let test_parse_non_integer_fails_table () =
-  match Maintenance.parse_string "[maintenance]\njsonl_retention_days = \"seven\"\n" with
-  | Error [ Maintenance.Retention_days_not_an_integer _ ] -> ()
-  | Error _ -> fail "expected Retention_days_not_an_integer"
-  | Ok _ -> fail "string value must fail the table"
-
-let test_parse_non_positive_fails_table () =
-  match Maintenance.parse_string "[maintenance]\njsonl_retention_days = 0\n" with
-  | Error [ Maintenance.Retention_days_not_positive value ] ->
-    check int "offending value is named" 0 value
-  | Error _ -> fail "expected Retention_days_not_positive"
-  | Ok _ -> fail "zero must fail the table"
-
-let write_temp_toml name content =
-  let path =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "%s_%d_%.0f.toml" name (Unix.getpid ()) (Unix.gettimeofday ()))
-  in
-  let oc = open_out path in
-  Fun.protect
-    ~finally:(fun () -> close_out_noerr oc)
-    (fun () -> output_string oc content);
-  path
-
-let check_source label expected actual =
-  check bool label true
-    (match (expected, actual) with
-     | Maintenance.Env, Maintenance.Env
-     | Maintenance.Toml, Maintenance.Toml
-     | Maintenance.Default, Maintenance.Default -> true
-     | (Maintenance.Env | Maintenance.Toml | Maintenance.Default), _ -> false)
-
-let test_resolve_env_wins_over_toml () =
-  let path = write_temp_toml "masc_retention_env_wins" "[maintenance]\njsonl_retention_days = 7\n" in
-  with_env (Some "9") @@ fun () ->
-  let days, source, diagnostics = Maintenance.resolve_retention_days ~config_path:path in
-  check int "env wins" 9 days;
-  check_source "source is env" Maintenance.Env source;
-  check int "no diagnostics" 0 (List.length diagnostics)
-
-let test_resolve_blank_env_falls_through_to_toml () =
-  let path = write_temp_toml "masc_retention_blank_env" "[maintenance]\njsonl_retention_days = 7\n" in
-  with_env None @@ fun () ->
-  let days, source, diagnostics = Maintenance.resolve_retention_days ~config_path:path in
-  check int "toml wins over blank env" 7 days;
-  check_source "source is toml" Maintenance.Toml source;
-  check int "no diagnostics" 0 (List.length diagnostics)
-
-let test_resolve_missing_file_yields_default_quietly () =
-  with_env None @@ fun () ->
-  let days, source, diagnostics =
-    Maintenance.resolve_retention_days ~config_path:"/nonexistent/masc-runtime.toml"
-  in
-  check int "missing file falls back to the default" documented_default days;
-  check_source "source is default" Maintenance.Default source;
-  check int "no diagnostics" 0 (List.length diagnostics)
-
-let test_resolve_broken_toml_yields_default_with_diagnostics () =
-  let path = write_temp_toml "masc_retention_broken" "[maintenance]\njsonl_retention_days = \n" in
-  with_env None @@ fun () ->
-  let days, source, diagnostics = Maintenance.resolve_retention_days ~config_path:path in
-  check int "broken toml falls back to the default" documented_default days;
-  check_source "source is default" Maintenance.Default source;
-  check bool "diagnostics explain the fallback" true (diagnostics <> [])
-
-module Prune = Server_runtime_startup_maintenance
 
 let rec mkdir_p dir =
   if not (Sys.file_exists dir) then begin
@@ -149,6 +62,54 @@ let rec remove_tree path =
   end
   else Sys.remove path
 
+(* A base path whose runtime.toml holds [toml]. [toml] = None leaves the
+   file out. *)
+let with_base_path ~toml f =
+  let base_path =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc_retention_pass_%d_%.0f" (Unix.getpid ()) (Unix.gettimeofday ()))
+  in
+  mkdir_p base_path;
+  with_env "MASC_CONFIG_DIR" None @@ fun () ->
+  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  (match toml with
+   | None -> ()
+   | Some content ->
+     let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+     mkdir_p (Filename.dirname path);
+     let oc = open_out path in
+     Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content));
+  f base_path
+
+let load ~toml =
+  Config_boot_overrides.reset_for_tests ();
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests @@ fun () ->
+  with_base_path ~toml:(Some toml) @@ fun base_path ->
+  match Keeper_runtime_config.load_and_apply ~base_path with
+  | Ok _ -> Ok (Maintenance.jsonl_retention_days ())
+  | Error failure -> Error (Keeper_runtime_config.load_failure_to_string failure)
+
+let test_the_load_applies_a_positive_window () =
+  match load ~toml:"[maintenance]\njsonl_retention_days = 7\n" with
+  | Ok days -> check int "the loaded window reaches the reader" 7 days
+  | Error message -> failf "a positive window was refused: %s" message
+
+let refused label toml =
+  match load ~toml with
+  | Ok days -> failf "%s was applied as %d" label days
+  | Error message ->
+    check bool (label ^ " names the key") true
+      (Astring.String.is_infix ~affix:"maintenance." message)
+
+let test_the_load_refuses_zero () = refused "zero" "[maintenance]\njsonl_retention_days = 0\n"
+
+let test_the_load_refuses_a_string () =
+  refused "a string" "[maintenance]\njsonl_retention_days = \"seven\"\n"
+
+let test_the_load_refuses_an_unknown_key () =
+  refused "an unknown key" "[maintenance]\nretention_dayz = 7\n"
+
 (* A day file [age_days] old, named by the module that owns the writer's
    day-file layout. *)
 let write_day_file location ~age_days =
@@ -159,23 +120,12 @@ let write_day_file location ~age_days =
   Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc "{}\n");
   dated.path
 
-(* The pass both prunes call, run against a workspace whose runtime.toml
-   names a window. [toml] = None leaves the file out. *)
-let with_workspace ~toml f =
-  let base_path =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "masc_retention_pass_%d_%.0f" (Unix.getpid ()) (Unix.gettimeofday ()))
-  in
-  mkdir_p base_path;
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
-  (match toml with
-   | None -> ()
-   | Some content ->
-     let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-     mkdir_p (Filename.dirname path);
-     let oc = open_out path in
-     Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content));
+module Prune = Server_runtime_startup_maintenance
+
+(* The pass both prunes call, run with [values] in the boot store. *)
+let with_prune_pass values f =
+  with_stored values @@ fun () ->
+  with_base_path ~toml:None @@ fun base_path ->
   let masc_root = Filename.concat base_path ".masc" in
   let audit = Dated_jsonl.Store.(at (root_of_masc_dir masc_root) Root.Audit) in
   let ten_days_old = write_day_file audit ~age_days:10 in
@@ -183,53 +133,43 @@ let with_workspace ~toml f =
   Eio_main.run @@ fun _env ->
   f (Prune.prune_jsonl_at_resolved_window ~base_path) ~ten_days_old ~three_days_old
 
-let test_the_shared_pass_prunes_at_the_workspace_toml_window () =
-  with_env None @@ fun () ->
-  with_workspace ~toml:(Some "[maintenance]\njsonl_retention_days = 7\n")
-  @@ fun outcome ~ten_days_old ~three_days_old ->
-  check int "the pass uses the runtime.toml window" 7 outcome.Prune.days;
-  check_source "and says it came from runtime.toml" Maintenance.Toml outcome.Prune.source;
-  check int "no diagnostics" 0 (List.length outcome.Prune.diagnostics);
+let test_the_shared_pass_prunes_at_the_stored_window () =
+  with_prune_pass [ store_name, "7" ] @@ fun outcome ~ten_days_old ~three_days_old ->
+  check int "the pass uses the stored window" 7 outcome.Prune.days;
   check bool "a day file older than the window is gone" false (Sys.file_exists ten_days_old);
   check bool "a day file inside the window stays" true (Sys.file_exists three_days_old)
 
-let test_the_shared_pass_keeps_the_default_window_without_toml () =
-  with_env None @@ fun () ->
-  with_workspace ~toml:None @@ fun outcome ~ten_days_old ~three_days_old ->
-  check int "the pass uses the documented default" documented_default outcome.Prune.days;
-  check_source "and says it is the default" Maintenance.Default outcome.Prune.source;
-  check bool "a ten-day-old file stays under the default" true (Sys.file_exists ten_days_old);
-  check bool "a three-day-old file stays under the default" true (Sys.file_exists three_days_old)
+let test_the_shared_pass_keeps_the_shipped_window_without_a_value () =
+  with_prune_pass [] @@ fun outcome ~ten_days_old ~three_days_old ->
+  check int "the pass uses the shipped window" (shipped_window ()) outcome.Prune.days;
+  check bool "a ten-day-old file stays under the shipped window" true
+    (Sys.file_exists ten_days_old);
+  check bool "a three-day-old file stays under the shipped window" true
+    (Sys.file_exists three_days_old)
 
 let () =
   run
     "jsonl_retention_window"
-    [ ( "getter"
-      , [ test_case "unset yields the documented default" `Quick
-            test_unset_yields_the_documented_default
-        ; test_case "override is honoured" `Quick test_override_is_honoured
+    [ ( "reader"
+      , [ test_case "nothing stored yields the shipped window" `Quick
+            test_nothing_stored_yields_the_shipped_window
+        ; test_case "a stored window wins" `Quick test_a_stored_window_wins
+        ; test_case "the environment does not reach the window" `Quick
+            test_the_environment_does_not_reach_the_window
         ; test_case "unparseable fails closed" `Quick test_unparseable_fails_closed
         ] )
-    ; ( "parse"
-      , [ test_case "absent table yields none" `Quick test_parse_absent_table_yields_none
-        ; test_case "present key yields window" `Quick test_parse_present_key_yields_window
-        ; test_case "unknown key fails table" `Quick test_parse_unknown_key_fails_table
-        ; test_case "non-integer fails table" `Quick test_parse_non_integer_fails_table
-        ; test_case "non-positive fails table" `Quick test_parse_non_positive_fails_table
-        ] )
-    ; ( "resolve"
-      , [ test_case "env wins over toml" `Quick test_resolve_env_wins_over_toml
-        ; test_case "blank env falls through to toml" `Quick
-            test_resolve_blank_env_falls_through_to_toml
-        ; test_case "missing file yields default quietly" `Quick
-            test_resolve_missing_file_yields_default_quietly
-        ; test_case "broken toml yields default with diagnostics" `Quick
-            test_resolve_broken_toml_yields_default_with_diagnostics
+    ; ( "load"
+      , [ test_case "the load applies a positive window" `Quick
+            test_the_load_applies_a_positive_window
+        ; test_case "the load refuses zero" `Quick test_the_load_refuses_zero
+        ; test_case "the load refuses a string" `Quick test_the_load_refuses_a_string
+        ; test_case "the load refuses an unknown key" `Quick
+            test_the_load_refuses_an_unknown_key
         ] )
     ; ( "prune pass"
-      , [ test_case "the shared pass prunes at the workspace toml window" `Quick
-            test_the_shared_pass_prunes_at_the_workspace_toml_window
-        ; test_case "the shared pass keeps the default window without toml" `Quick
-            test_the_shared_pass_keeps_the_default_window_without_toml
+      , [ test_case "the shared pass prunes at the stored window" `Quick
+            test_the_shared_pass_prunes_at_the_stored_window
+        ; test_case "the shared pass keeps the shipped window without a value" `Quick
+            test_the_shared_pass_keeps_the_shipped_window_without_a_value
         ] )
     ]

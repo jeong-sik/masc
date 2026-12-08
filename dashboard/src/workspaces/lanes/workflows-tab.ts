@@ -104,14 +104,22 @@ import {
   buildWorkflowLanes,
   classifyNonUrgentKeeperActivity,
   collapseSingleLine,
+  countTaskDrives,
+  keeperActivity,
+  laneActivity,
+  taskDrive,
+  taskDriveSummary,
+  turnViewOf,
   matchesLaneLens,
   matchesLaneQuery,
+  scheduleDrive,
   type LaneAddonServiceItem,
   type LaneFilterLens,
   type LaneFlowPulse,
   type LaneKeeperNode,
   type LaneModuleEdge,
   type SpotlightActor,
+  type TaskDrive,
   type WorkflowLaneCard,
 } from './lanes-model'
 import {
@@ -126,6 +134,7 @@ import {
   type WorkflowsTabQueryData,
   type WorkflowsTabQueryRef,
 } from './workflows-tab-reads'
+import { AddonLamps, GateLed, keeperFaultLight, ModuleLamps, ScheduleLed, ScheduleUntil, subscriptionLamp } from './module-lamps'
 import './lanes.css'
 
 const SCHEDULES_CACHE_KEY = 'lanes:schedules'
@@ -256,13 +265,6 @@ interface WorkflowsTabBoardState {
   readonly loadAll: (reason: FetchReason, subscriptionsReason?: FetchReason | null) => Promise<void>
 }
 
-const LAMP_TEXT: Readonly<Record<RackLamp, string>> = {
-  on: '켜짐',
-  busy: '바뀌는 중',
-  off: '꺼짐',
-  trouble: '문제',
-}
-
 const LAMP_TONE: Readonly<Record<RackLamp, 'ok' | 'info' | 'idle' | 'err'>> = {
   on: 'ok',
   busy: 'info',
@@ -285,6 +287,11 @@ const TASK_STATUS_META: Readonly<Record<TaskItem['status'], { readonly label: st
   Todo: { label: '대기', tone: 'idle' },
   Done: { label: '완료', tone: 'ok' },
   Cancelled: { label: '취소', tone: 'idle' },
+}
+
+const TASK_DRIVE_LABEL: Readonly<Record<Exclude<TaskDrive, 'unknown'>, string>> = {
+  this_turn: '이 턴이 잡은 Task',
+  not_now: '지금 안 돎',
 }
 
 function decodeLaneAddonAsksPayload(raw: unknown): LaneAddonAsksResponse {
@@ -600,11 +607,6 @@ function scheduleRepeatText(row: ScheduleRow): string {
   }
 }
 
-function isRowScheduleLive(row: ScheduleRow): boolean {
-  const s = row.status?.toLowerCase()
-  return s === 'due' || s === 'running' || row.queueStatus === 'matched_pending'
-}
-
 function prefersReducedMotion(): boolean {
   return (
     typeof window !== 'undefined'
@@ -636,21 +638,18 @@ function keeperTone(node: LaneKeeperNode): 'info' | 'bad' | 'warn' | 'idle' {
   return 'idle'
 }
 
-function keeperStatusText(node: LaneKeeperNode): string {
-  if (node.running && node.failing) return '실행 중 · 오류'
-  if (node.failing) return '오류'
-  if (node.running) return '실행 중'
-  if (node.needsOperatorStart) return '기동 필요'
-  if (node.resting) return '휴식'
+/** What the ACT and ERR lamps leave unsaid: why a stopped Keeper stays stopped, what kind of actor it is, or its queue. */
+function keeperDetail(node: LaneKeeperNode): { readonly text: string; readonly tone: 'warn' | 'idle' } | null {
+  if (node.needsOperatorStart) return { text: '기동 필요', tone: 'warn' }
   if (node.actorKind === 'external_agent') {
-    return node.externalConnection === 'disconnected' ? '미접속 · 미등록' : '외부 에이전트'
+    return { text: node.externalConnection === 'disconnected' ? '미접속 · 미등록' : '외부 에이전트', tone: 'idle' }
   }
-  if (node.actorKind === 'unlisted_keeper') return '미등록 Keeper'
-  if (node.actorKind === 'unknown') return '확인 중'
-  if (node.paused) return '일시정지'
-  if (node.offline) return '오프라인'
-  if (node.queuedHoldingCount > 0) return `대기 ${node.queuedHoldingCount}`
-  return '대기'
+  if (node.actorKind === 'unlisted_keeper') return { text: '미등록 Keeper', tone: 'warn' }
+  if (node.actorKind === 'unknown') return { text: '확인 중', tone: 'idle' }
+  if (node.paused) return { text: '일시정지', tone: 'warn' }
+  if (node.offline) return { text: '오프라인', tone: 'warn' }
+  if (node.queuedHoldingCount > 0) return { text: `대기 ${node.queuedHoldingCount}`, tone: 'warn' }
+  return null
 }
 
 /** Order Add-on modules with upstream producers placed left of their consumers. */
@@ -1159,6 +1158,7 @@ function WorkflowsTabBoard(
     () => (turnsObs.kind === 'value' ? { observedAt: turnsObs.updatedAt, live: !turnsObs.stale } : null),
     [turnsObs],
   )
+  const turnView = turnViewOf(turnsObs)
 
   const mergedKeepers = useMemo(() => {
     if (listingObs.kind !== 'value') return []
@@ -1254,8 +1254,9 @@ function WorkflowsTabBoard(
         activeAgentNames,
         goals,
         tasks,
+        turns: turnView,
       }),
-    [schedules, rack, subConfig, mergedKeepers, rosterKnown, goalsKnown, activeAgentNames, goals, tasks],
+    [schedules, rack, subConfig, mergedKeepers, rosterKnown, goalsKnown, activeAgentNames, goals, tasks, turnView],
   )
 
   // Invariant: `buildWorkflowLanes` partitions Keepers via a single DisjointSet key (`keeper:<name>`),
@@ -1480,7 +1481,7 @@ function WorkflowsTabBoard(
     })
   }
 
-  const renderTaskChip = (task: TaskItem) => {
+  const renderTaskChip = (task: TaskItem, drive: TaskDrive | null = null) => {
     const meta = TASK_STATUS_META[task.status]
     const rejected = task.unansweredRejection !== null
     return html`
@@ -1490,12 +1491,19 @@ function WorkflowsTabBoard(
         className="ln-task-chip"
         data-testid=${`lane-task-${task.id}`}
         data-tone=${rejected ? 'bad' : meta.tone}
+        data-drive=${drive ?? undefined}
         onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, task.id))}
       >
         <span className="ln-task-chip-top">
           <span className="ln-pill" data-tone=${meta.tone}>${meta.label}</span>
           <span className="ln-task-id mono">${task.id}</span>
           ${rejected && html`<span className="ln-pill" data-tone="bad">반려됨</span>`}
+          ${drive !== null && drive !== 'unknown' && html`
+            <span className="ln-task-drive" data-drive=${drive}>
+              <span className="ln-task-drive-lamp" aria-hidden="true"></span>
+              ${TASK_DRIVE_LABEL[drive]}
+            </span>
+          `}
         </span>
         <span className="ln-task-title">${task.title}</span>
       </button>
@@ -1523,7 +1531,10 @@ function WorkflowsTabBoard(
             <span className="ln-spot-name">${item.name}</span>
           </span>
           <span className="ln-spot-status">
-            <span className="ln-pill" data-tone=${item.tone}>${item.statusLabel}</span>
+            <${ModuleLamps} activity=${item.activity} fault=${keeperFaultLight(item.faultState)} />
+            ${item.statusKind !== 'running' && html`
+              <span className="ln-pill" data-tone=${item.tone}>${item.statusLabel}</span>
+            `}
             ${item.startedAtMs !== null && turnsObservation !== null && html`
               <${KeeperTurnElapsed}
                 startedAt=${item.startedAtMs}
@@ -1584,12 +1595,14 @@ function WorkflowsTabBoard(
                   data-tone=${stTone}
                   onClick=${() => inspectSchedule(row)}
                 >
+                  <${ScheduleLed} drive=${scheduleDrive(row)} />
                   <span>${scheduleTitle(row)}</span>
+                  ${scheduleDrive(row) === 'waiting' && row.nextDueUnix !== null && html`<${ScheduleUntil} dueUnix=${row.nextDueUnix} />`}
                   <span className="ln-pill" data-tone=${stTone}>${stText}</span>
                   <span className="ln-mod-chip-sub tnum">${scheduleRepeatText(row)}</span>
                 </button>
                 ${ordered.length > 0 && html`
-                  <span className="ln-chain-arrow" data-live=${isRowScheduleLive(row) ? 'true' : 'false'} aria-hidden="true">→</span>
+                  <span className="ln-chain-arrow" data-live=${scheduleDrive(row) === 'live' ? 'true' : 'false'} aria-hidden="true">→</span>
                 `}
               </span>
             `
@@ -1622,7 +1635,7 @@ function WorkflowsTabBoard(
                       : inspectModule(mod)}
                 >
                   <span className="ln-mod-chip-title">${mod.title}</span>
-                  <span className="ln-pill" data-tone=${LAMP_TONE[mod.lamp]}>${LAMP_TEXT[mod.lamp]}</span>
+                  <${AddonLamps} module=${mod} />
                   <span className="ln-mod-chip-sub mono">
                     ${mod.live && mod.instance !== null
                       ? `seq ${mod.instance.observation_seq} · ${mod.instance.rows_count}건`
@@ -1650,8 +1663,9 @@ function WorkflowsTabBoard(
 
   const renderSwimlaneRow = (card: WorkflowLaneCard, k: LaneKeeperNode) => {
     const tone = keeperTone(k)
+    const detail = keeperDetail(k)
     const hasUnreadSub = k.subscriptions.some((p) => subscriptionState(p) === 'unread')
-    const hasLiveInbound = k.inboundSchedules.some((item) => isRowScheduleLive(item.row))
+    const hasLiveInbound = k.inboundSchedules.some((item) => scheduleDrive(item.row) === 'live')
     const inLive = hasLiveInbound || hasUnreadSub || (k.running && k.turnStartReasons.length > 0)
     const outLive =
       (k.running && (k.assignedTasks.length > 0 || k.turnTaskId !== null))
@@ -1659,7 +1673,12 @@ function WorkflowsTabBoard(
 
     const taskBucketKey = `keeper:${card.id}::${k.name}`
     const tasksExpanded = Boolean(expandedTaskBuckets[taskBucketKey])
-    const visibleTasks = tasksExpanded ? k.assignedTasks : k.assignedTasks.slice(0, TASKS_COLLAPSED_LIMIT)
+    // The Task the running turn works on leads, so a collapsed list never hides the work that moves now.
+    const orderedTasks = [
+      ...k.assignedTasks.filter((task) => taskDrive(task, k, turnView) === 'this_turn'),
+      ...k.assignedTasks.filter((task) => taskDrive(task, k, turnView) !== 'this_turn'),
+    ]
+    const visibleTasks = tasksExpanded ? orderedTasks : orderedTasks.slice(0, TASKS_COLLAPSED_LIMIT)
     const hiddenTaskCount = k.assignedTasks.length - visibleTasks.length
     const defaultGoalId = k.assignedTasks.find((t) => t.goalId !== null)?.goalId ?? card.goals[0]?.id
 
@@ -1729,8 +1748,11 @@ function WorkflowsTabBoard(
                           <span className="ln-directive-tag mono">지령 · ${directedByKeeper} →</span>
                         `}
                         <span className="ln-node-top">
-                          <span className="ln-node-title">${scheduleTitle(row)}</span>
-                          <span className="ln-pill" data-tone=${stTone}>${stText}</span>
+                          <span className="ln-node-title"><${ScheduleLed} drive=${scheduleDrive(row)} />${scheduleTitle(row)}</span>
+                          <span className="ln-sched-tail">
+                            ${scheduleDrive(row) === 'waiting' && row.nextDueUnix !== null && html`<${ScheduleUntil} dueUnix=${row.nextDueUnix} />`}
+                            <span className="ln-pill" data-tone=${stTone}>${stText}</span>
+                          </span>
                         </span>
                         <span className="ln-node-sub tnum">
                           ${scheduleRepeatText(row)}${row.nextDueAt ? ` · 다음 ${scheduleTime(row.nextDueAt)}` : ''} · ${runText}
@@ -1742,6 +1764,7 @@ function WorkflowsTabBoard(
 
                 ${k.subscriptions.map((patch) => {
                   const state = subscriptionState(patch)
+                  const subscriptionLampOf = subscriptionLamp(state)
                   const sub = patch.subscription
                   const unread = state === 'unread' && patch.reading?.kind === 'reading'
                     ? patch.reading.latestSequence - patch.reading.afterSequence
@@ -1759,7 +1782,7 @@ function WorkflowsTabBoard(
                       data-tone=${unread > 0 ? 'warn' : brokenNote ? 'bad' : 'idle'}
                     >
                       <span className="mono ln-sub-label">
-                        구독 ${sub.installationId}/${sub.outputId}${unread > 0 ? ` (+${unread})` : brokenNote}
+                        <${GateLed} light=${subscriptionLampOf.light} label=${subscriptionLampOf.label} />구독 ${sub.installationId}/${sub.outputId}${unread > 0 ? ` (+${unread})` : brokenNote}
                       </span>
                       ${isAdmin && editableSubConfig !== null
                         ? html`
@@ -1842,10 +1865,8 @@ function WorkflowsTabBoard(
                 : html`<span className="ln-actor-name mono">${k.name}</span>`}
             </div>
             <div className="ln-actor-badges">
-              <span className="ln-pill" data-tone=${tone}>${keeperStatusText(k)}</span>
-              ${k.faultState === 'recovering_turn' && html`
-                <span className="ln-pill" data-tone="warn">재시도 중</span>
-              `}
+              <${ModuleLamps} activity=${keeperActivity(k, turnView)} fault=${keeperFaultLight(k.faultState)} />
+              ${detail !== null && html`<span className="ln-pill" data-tone=${detail.tone}>${detail.text}</span>`}
               ${k.activeTurnStartedAtMs !== null && turnsObservation !== null && html`
                 <${KeeperTurnElapsed}
                   startedAt=${k.activeTurnStartedAtMs}
@@ -1943,6 +1964,7 @@ function WorkflowsTabBoard(
                       className="ln-outbound-chip"
                       onClick=${() => inspectSchedule(row)}
                     >
+                      <${ScheduleLed} drive=${scheduleDrive(row)} />
                       <span className="ln-truncate mono">지령 → ${toKeeper}</span>
                       <span className="ln-truncate">${scheduleTitle(row)}</span>
                     </button>
@@ -1988,7 +2010,7 @@ function WorkflowsTabBoard(
               `
             : html`
                 <div className="ln-task-list">
-                  ${visibleTasks.map(renderTaskChip)}
+                  ${visibleTasks.map((task) => renderTaskChip(task, taskDrive(task, k, turnView)))}
                   ${(hiddenTaskCount > 0 || (tasksExpanded && k.assignedTasks.length > TASKS_COLLAPSED_LIMIT)) && html`
                     <button
                       key="tasks-toggle"
@@ -2011,7 +2033,12 @@ function WorkflowsTabBoard(
 
   const renderLaneCard = (card: WorkflowLaneCard) => {
     const pulse = PULSE_META[card.flowPulse]
+    // The lamps carry `running` and `blocked`; the pulse pill stays for what they do not say (attention, standby, dormant).
+    const flowActivity = laneActivity(card.keepers, turnView)
     const isLive = card.flowPulse === 'running' || card.stageActivity.triggerActive || card.stageActivity.addonActive
+    const drives = countTaskDrives(card.keepers, turnView)
+    const driveSummary = taskDriveSummary(drives)
+    const keepersSeen = card.keepers.filter((k) => keeperActivity(k, turnView) !== 'unobserved').length
     const donePct = card.taskCounts.total > 0
       ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
       : 0
@@ -2082,9 +2109,16 @@ function WorkflowsTabBoard(
       >
         <header className="ln-card-head">
           <div className="ln-card-head-left">
-            <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
-            ${card.flowPulse === 'running' && card.hasBlocker && html`
-              <span className="ln-pill" data-tone="bad">차단 · 오류 동반</span>
+            ${flowActivity !== null && html`
+              <${ModuleLamps}
+                activity=${flowActivity}
+                fault=${card.hasBlocker ? 'err' : 'none'}
+                turning=${{ count: card.keepers.filter((k) => keeperActivity(k, turnView) === 'turning').length, of: keepersSeen }}
+                faultLabel="막힘"
+              />
+            `}
+            ${(flowActivity === null || (card.flowPulse !== 'running' && card.flowPulse !== 'blocked')) && html`
+              <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
             `}
             <h2 className="ln-card-title">${card.title}</h2>
             <div className="ln-card-meta">
@@ -2191,7 +2225,7 @@ function WorkflowsTabBoard(
           <div className="ln-unassigned-strip" aria-label="미할당 대기 Task">
             <span className="ln-unassigned-label tnum">미할당 대기 Task (${card.unassignedTasks.length})</span>
             <div className="ln-unassigned-list">
-              ${visibleUnassigned.map(renderTaskChip)}
+              ${visibleUnassigned.map((task) => renderTaskChip(task))}
               ${(hiddenUnassigned > 0 || (unassignedExpanded && card.unassignedTasks.length > UNASSIGNED_TASKS_LIMIT)) && html`
                 <button
                   key="unassigned-toggle"
@@ -2261,6 +2295,12 @@ function WorkflowsTabBoard(
                 <div className="ln-progress" aria-hidden="true">
                   <div className="ln-progress-bar" style=${{ width: `${donePct}%` }}></div>
                 </div>
+                ${(card.taskCounts.inProgress > 0 || drives.moving > 0 || drives.unknown > 0) && html`
+                  <span className="ln-goal-moving tnum" data-moving=${driveSummary.light === 'pulse' ? 'true' : 'false'}>
+                    <${GateLed} light=${driveSummary.light} />
+                    ${driveSummary.text}
+                  </span>
+                `}
                 <span className="ln-node-sub tnum">
                   대기 ${card.taskCounts.todo} · 진행 ${card.taskCounts.inProgress} · 검증대기 ${card.taskCounts.awaitingVerification} · 완료 ${card.taskCounts.done}
                 </span>
@@ -2456,7 +2496,7 @@ function WorkflowsTabBoard(
                   >
                     <span className="ln-addon-svc-top">
                       <span className="ln-addon-svc-title">${svc.title}</span>
-                      <span className="ln-pill" data-tone=${LAMP_TONE[svc.lamp]}>${LAMP_TEXT[svc.lamp]}</span>
+                      <${AddonLamps} module=${svc} />
                     </span>
                     <span className=${`ln-addon-svc-meta${svc.exportedToolCount > 0 || svc.observationSeq !== null || svc.openAsks > 0 || svc.unreadableSubscriberCount > 0 ? ' tnum' : ''}`}>
                       ${describeAddonServiceRole(svc)}

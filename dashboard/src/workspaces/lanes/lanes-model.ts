@@ -11,6 +11,7 @@
  */
 
 import { isKeeperHealthFailing } from '../../api/keeper-diagnostics'
+import type { Observed } from '../../core/resource-cache'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isKeeperPathResting, needsRosterAttention } from '../keepers/keepers-api'
 import { isWaitingUnavailable, startReasonLabel } from '../keepers/turn-context'
@@ -189,6 +190,163 @@ export interface WorkflowLaneCard {
   readonly goals: readonly GoalItem[]
 }
 
+/**
+ * Whether the turns behind the Keepers are read and current.
+ *   live   — a turns read is held and no refresh failed after it.
+ *   unseen — there is no read (loading, failed, absent) or the last refresh failed, so the value may be out of
+ *            date. Keeper rows then carry no turn, which means "not read", not "no turn runs".
+ */
+export type TurnView = 'live' | 'unseen'
+
+/**
+ * The turn view of a turns read. `stale` on the cache entry is not what it keys on: an event that invalidates a
+ * read marks it stale before anyone refetches it, which is routine and the value is still the latest read.
+ */
+export function turnViewOf(turns: Observed<unknown>): TurnView {
+  return turns.kind === 'value' && turns.refreshError === undefined ? 'live' : 'unseen'
+}
+
+type ActivityFields = Pick<LaneKeeperNode, 'roster' | 'running' | 'resting' | 'offline' | 'paused' | 'needsOperatorStart'>
+
+/**
+ * Whether a Keeper takes a turn now. It is read apart from `failing`: a Keeper whose last turns failed
+ * can be in a new turn, and one that never failed can be stopped.
+ *   turning    — a turn is in flight.
+ *   idle       — up, and no turn runs now (input may be queued for it).
+ *   resting    — its runtime path waits for the provider's stated reset.
+ *   down       — not taking turns: offline, paused, or waiting for an operator to start it. The detail pill says which.
+ *   unobserved — its turns are not seen: no roster row (an external agent, or the roster is not read yet),
+ *                or the turns are not read now (`TurnView` `unseen`).
+ */
+export type LaneActivity = 'turning' | 'idle' | 'resting' | 'down' | 'unobserved'
+
+export function keeperActivity(k: ActivityFields, turns: TurnView): LaneActivity {
+  if (k.roster === null) return 'unobserved'
+  // Without a turns read a row has no turn, and `running` and `offline` (which reads the turn) say nothing. What the
+  // listing says by itself still holds: a paused Keeper, or one that waits for an operator, takes no turn.
+  if (turns === 'unseen') return k.paused || k.needsOperatorStart ? 'down' : 'unobserved'
+  if (k.running) return 'turning'
+  if (k.needsOperatorStart || k.offline || k.paused) return 'down'
+  if (k.resting) return 'resting'
+  return 'idle'
+}
+
+/**
+ * Where a schedule row stands against the clock:
+ *   live    — its time came and a delivery runs or waits to run now.
+ *   waiting — set for a later time; nothing moves yet.
+ *   ended   — settled (delivered, failed, cancelled or expired).
+ *   unknown — the status is missing or one this dashboard does not know.
+ */
+export type ScheduleDrive = 'live' | 'waiting' | 'ended' | 'unknown'
+
+export function scheduleDrive(row: Pick<ScheduleRow, 'status' | 'queueStatus'>): ScheduleDrive {
+  if (row.queueStatus === 'matched_pending') return 'live'
+  switch (row.status?.toLowerCase()) {
+    case 'due':
+    case 'running':
+      return 'live'
+    case 'scheduled':
+      return 'waiting'
+    case 'succeeded':
+    case 'failed':
+    case 'cancelled':
+    case 'expired':
+      return 'ended'
+    default:
+      return 'unknown'
+  }
+}
+
+/**
+ * Whether a held Task is attached to the running turn. A Claimed or InProgress Task keeps that status while its
+ * Keeper is stopped or busy with another Task, so the status alone does not say the work moves. The turn carries
+ * the Keeper's current Task from the turn's start, so `this_turn` says which Task the turn holds, not that it
+ * has touched it.
+ *   this_turn — its Keeper's running turn holds this Task.
+ *   not_now   — its Keeper takes no turn, or the running turn holds another Task.
+ *   unknown   — the running turn holds no Task, or the Keeper's turns are not seen.
+ * null for a Task that is not held (Todo, AwaitingVerification, Done, Cancelled).
+ */
+export type TaskDrive = 'this_turn' | 'not_now' | 'unknown'
+
+export function taskDrive(
+  task: Pick<TaskItem, 'id' | 'status'>,
+  k: ActivityFields & Pick<LaneKeeperNode, 'turnTaskId'>,
+  turns: TurnView,
+): TaskDrive | null {
+  if (task.status !== 'Claimed' && task.status !== 'InProgress') return null
+  switch (keeperActivity(k, turns)) {
+    case 'turning':
+      return k.turnTaskId === null ? 'unknown' : k.turnTaskId === task.id ? 'this_turn' : 'not_now'
+    case 'unobserved':
+      return 'unknown'
+    case 'idle':
+    case 'resting':
+    case 'down':
+      return 'not_now'
+  }
+}
+
+export interface TaskDriveCounts {
+  /** Distinct held Tasks that a running turn holds (`this_turn`). */
+  readonly moving: number
+  /** Distinct held Tasks whose turn is not seen or names no Task (`unknown`). */
+  readonly unknown: number
+}
+
+/** What a flow's Keepers do with the Tasks they hold, counted once per Task. */
+export function countTaskDrives(keepers: readonly LaneKeeperNode[], turns: TurnView): TaskDriveCounts {
+  const moving = new Set<string>()
+  const unknown = new Set<string>()
+  for (const k of keepers) {
+    for (const task of k.assignedTasks) {
+      switch (taskDrive(task, k, turns)) {
+        case 'this_turn':
+          moving.add(task.id)
+          break
+        case 'unknown':
+          unknown.add(task.id)
+          break
+        case 'not_now':
+        case null:
+          break
+      }
+    }
+  }
+  for (const id of moving) unknown.delete(id)
+  return { moving: moving.size, unknown: unknown.size }
+}
+
+/** The Goal footer's line about the Tasks a flow's turns hold: its LED light and its words. */
+export function taskDriveSummary(counts: TaskDriveCounts): { readonly light: 'pulse' | 'dim' | 'unseen'; readonly text: string } {
+  const { moving, unknown } = counts
+  if (moving > 0) {
+    return { light: 'pulse', text: `지금 턴이 잡은 Task ${moving}건${unknown > 0 ? ` · 확인 안 됨 ${unknown}건` : ''}` }
+  }
+  if (unknown > 0) return { light: 'unseen', text: `확인 안 됨 ${unknown}건` }
+  return { light: 'dim', text: '지금 턴이 잡은 Task 없음' }
+}
+
+/** The order a flow's ACT lamp takes from its Keepers: one turning Keeper makes the flow turn. */
+const LANE_ACTIVITY_RANK: Readonly<Record<LaneActivity, number>> = {
+  turning: 0,
+  idle: 1,
+  resting: 2,
+  down: 3,
+  unobserved: 4,
+}
+
+/** A flow's ACT lamp: the most active of its Keepers' activities. null when the flow has no Keeper. */
+export function laneActivity(keepers: readonly ActivityFields[], turns: TurnView): LaneActivity | null {
+  let best: LaneActivity | null = null
+  for (const k of keepers) {
+    const activity = keeperActivity(k, turns)
+    if (best === null || LANE_ACTIVITY_RANK[activity] < LANE_ACTIVITY_RANK[best]) best = activity
+  }
+  return best
+}
+
 export type SpotlightStatusKind =
   | 'running'
   | 'failing'
@@ -208,6 +366,7 @@ export interface SpotlightActor {
   readonly faultState: LaneKeeperFaultState
   readonly statusLabel: string
   readonly tone: 'info' | 'bad' | 'warn' | 'ok'
+  readonly activity: LaneActivity
   readonly startedAtMs: number | null
   readonly whereText: string
   readonly whatText: string
@@ -253,6 +412,8 @@ export interface BuildWorkflowLanesInput {
   readonly activeAgentNames?: ReadonlySet<string> | null
   readonly goals: readonly GoalItem[]
   readonly tasks: readonly TaskItem[]
+  /** Whether the turns behind `keepers` are current; `live` when omitted. */
+  readonly turns?: TurnView
 }
 
 class DisjointSet {
@@ -380,8 +541,7 @@ function isGoalNeedsAttention(goal: GoalItem): boolean {
 }
 
 function isScheduleActiveNow(row: ScheduleRow): boolean {
-  const s = row.status?.toLowerCase()
-  return s === 'due' || s === 'running' || row.queueStatus === 'matched_pending'
+  return scheduleDrive(row) === 'live'
 }
 
 function isKeeperOffline(roster: KeeperRosterItem): boolean {
@@ -850,6 +1010,7 @@ function buildSpotlightActor(
   card: WorkflowLaneCard,
   k: LaneKeeperNode,
   taskById: ReadonlyMap<string, TaskItem>,
+  turns: TurnView,
 ): SpotlightActor | null {
   let statusKind: SpotlightStatusKind | null = null
   let statusLabel = ''
@@ -865,7 +1026,7 @@ function buildSpotlightActor(
     tone = k.failing ? 'bad' : 'info'
   } else if (k.failing) {
     statusKind = 'failing'
-    statusLabel = '오류 · 차단'
+    statusLabel = '차단'
     tone = 'bad'
   } else if (k.needsOperatorStart) {
     statusKind = 'needs_start'
@@ -883,21 +1044,26 @@ function buildSpotlightActor(
         statusLabel = `대기 ${k.queuedHoldingCount}건`
         tone = 'warn'
         break
-      case 'working':
+      case 'working': {
         statusKind = 'working'
+        // A paused or offline Keeper keeps its Tasks InProgress, but nothing works them.
+        const stopped = keeperActivity(k, turns) === 'down'
         statusLabel =
           k.actorKind === 'external_agent'
             ? '외부 에이전트'
             : k.actorKind === 'unlisted_keeper'
               ? '미등록 Keeper'
-              : '작업 진행'
+              : stopped
+                ? '멈춘 채 Task 보유'
+                : '작업 진행'
         tone =
           k.actorKind === 'external_agent'
             ? 'info'
-            : k.actorKind === 'unlisted_keeper'
+            : k.actorKind === 'unlisted_keeper' || stopped
               ? 'warn'
               : 'ok'
         break
+      }
       case 'waiting_error':
       case 'resting':
       case null:
@@ -988,6 +1154,7 @@ function buildSpotlightActor(
     faultState: k.faultState,
     statusLabel,
     tone,
+    activity: keeperActivity(k, turns),
     startedAtMs: k.activeTurnStartedAtMs,
     whereText,
     whatText,
@@ -1002,6 +1169,7 @@ function buildSpotlightActor(
 export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLanesSnapshot {
   const rosterKnown = input.rosterKnown ?? true
   const goalsKnown = input.goalsKnown ?? true
+  const turns = input.turns ?? 'live'
   const ds = new DisjointSet()
   const activeSchedules = input.schedules.filter((row) => !isTerminalSchedule(row.status))
   const allModules = input.rack ? modulesOf(input.rack) : []
@@ -1678,7 +1846,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   const spotlight: SpotlightActor[] = []
   for (const card of lanes) {
     for (const k of card.keepers) {
-      const entry = buildSpotlightActor(card, k, taskById)
+      const entry = buildSpotlightActor(card, k, taskById, turns)
       if (entry !== null) spotlight.push(entry)
     }
   }

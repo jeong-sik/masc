@@ -1,7 +1,7 @@
 defer_loading = true
 name = "keeper_artifact_publish"
 description = """
-Publish a standalone report, document or self-contained interactive HTML result \
+Publish a standalone report, document or self-contained HTML result \
 to the dashboard Artifacts library. Saves exact content and returns a durable \
 open link. Include that link when reporting the result. An artifact is one \
 document with a revision history. A later version of the same document (a v2, a \
@@ -13,11 +13,34 @@ subject is a new artifact without id. Previous revisions remain readable. When \
 the id is not at hand, keeper_artifact_draft find lists candidate ids and current \
 revisions by title, summary, author, Task and Goal. When the revision has moved, \
 the error reports the current revision. HTML renders inside a strict sandbox="" \
-iframe (inline CSS works; scripts, dashboard credentials, and external subresource \
-fetches are blocked). Workspace images referenced via /api/v1/attachments/att_<sha256> \
-(or legacy /api/v1/media/<sha256>, or ![[media:att_<sha256>|caption]] in Markdown) \
-are pre-hydrated cleanly by the dashboard without putting raw base64 into context. Author \
-is the current Keeper. This tool does not post another chat or Board message."""
+iframe (inline CSS, CSS variables, Grid/Flexbox, <details>/<summary>, pure-CSS \
+:checked tabs, and inline <svg viewBox> work; scripts, forms, <canvas> JS \
+rendering, and same-origin dashboard credentials are blocked by sandbox=""). \
+Do not use intra-document <a href="#..."> anchor links because srcdoc iframes \
+resolve fragment URLs against the parent dashboard URL and clear the preview \
+(use <details>/<summary> accordions or pure-CSS :checked tabs instead). \
+Note that sandbox="" alone does not block <img>, <link rel="stylesheet">, or \
+external webfont requests unless a reverse proxy attaches CSP, so never include \
+external CDN URLs, stylesheets, or webfonts so viewer browsers never make \
+third-party requests. For HTML previews, the dashboard automatically injects \
+the @layer masc-foundation design system (Pretendard/JetBrains Mono stacks, \
+.masc-* layout/KPI/badge/callout/timeline/diagram primitives, and live OKLCH \
+dark/light/preset theme token tracking for unstyled HTML and MASC-opted-in HTML \
+via data-masc-foundation="on", .masc-* classes, @layer masc-fallback, or \
+undeclared exact MASC color tokens; custom color-styled HTML without opt-in \
+stays in color-preserving mode with light fallback tokens for paired chart \
+cards) and synthesizes accessible inline SVG previews for \
+figure[data-masc-chart="column|bar|line|pie"] tables (Dashboard preview only) \
+while preserving stored bytes untouched. Setting data-masc-foundation="off" on \
+<html> returns the raw HTML unmodified, disabling both foundation CSS injection \
+and data-masc-chart SVG synthesis. Structure HTML reports visually for their \
+subject using KPI grids, splits, timelines, inline <svg>, and data-masc-chart \
+rather than walls of plain text (see the html-artifact-design skill). Workspace \
+images referenced via \
+/api/v1/attachments/att_<sha256> (or legacy /api/v1/media/<sha256>, or \
+![[media:att_<sha256>|caption]] in Markdown) are pre-hydrated cleanly by the \
+dashboard without putting raw base64 into context. Author is the current Keeper. \
+This tool does not post another chat or Board message."""
 
 [[params]]
 name = "title"
@@ -43,11 +66,17 @@ type = "string"
 required = true
 description = """
 Complete Markdown or self-contained HTML source text, preserved exactly. The text itself, not a file path. \
-For editable charts in Word/HWPX exports, publish HTML with figure data-masc-chart set to column, bar, line or pie. \
+For HTML artifacts, prefer visual structuring matched to the subject: use @layer masc-foundation tokens and \
+semantic primitives (.masc-doc, .masc-hero, .masc-grid, .masc-split, .masc-kpi, .masc-badge, .masc-callout, \
+.masc-bar, .masc-timeline/.masc-step, .masc-kv, .masc-diagram), inline <svg viewBox> diagrams, and <details> \
+for drill-down evidence (see html-artifact-design skill). \
+For automatic zero-JS SVG chart previews in the dashboard (Dashboard preview only; \
+Word/HWPX exports apply to Markdown drafts, not HTML publications), \
+publish HTML with figure data-masc-chart set to column, bar, line or pie. \
 Use a plain-text figcaption and one data table: <figure data-masc-chart="column"><figcaption>실적</figcaption><table><tr><th>항목</th><th>건수</th></tr><tr><td>서울</td><td>12</td></tr></table></figure>. \
-Keep the first header 항목, use the remaining headers for series names, and use the first cell in each data row for the category. \
+Use any non-empty category label for the first header (e.g., 항목 or a domain label), use the remaining headers for series names, and use the first cell in each data row for the category. \
 Numeric cells contain plain numbers or are empty for missing values; zero is a value. Pie charts require one series with no negative values. Do not merge cells or use nested formatting in a chart table. \
-Ordinary document tables can use rowspan/colspan. Canvas/SVG alone does not supply editable chart data."""
+Ordinary document tables can use rowspan/colspan. Putting a custom <svg> inside the same <figure> or setting data-masc-foundation="off" on <html> skips automatic data-masc-chart synthesis."""
 
 [[params]]
 name = "id"

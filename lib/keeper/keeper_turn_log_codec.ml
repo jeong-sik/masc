@@ -45,10 +45,19 @@ let outcome_token = function
   | Stale_save -> "stale_save"
   | Close_missing -> "close_missing"
   | Process_exited -> "process_exited"
+  | Rolled_over -> "rolled_over"
 ;;
 
 let outcomes =
-  [ Completed; Errored; Cancelled; Save_failed; Stale_save; Close_missing; Process_exited ]
+  [ Completed
+  ; Errored
+  ; Cancelled
+  ; Save_failed
+  ; Stale_save
+  ; Close_missing
+  ; Process_exited
+  ; Rolled_over
+  ]
 ;;
 
 let cause_token = function

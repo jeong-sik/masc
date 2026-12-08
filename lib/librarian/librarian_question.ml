@@ -147,12 +147,13 @@ let outcome_token : Turn_log.outcome -> string = function
   | Stale_save -> "stale_save"
   | Close_missing -> "close_missing"
   | Process_exited -> "process_exited"
+  | Rolled_over -> "rolled_over"
 ;;
 
 (* RFC §5.3: a turn the next admission or the next process closed did not
    close its own items. They were closed after it was admitted. *)
 let own_field : Turn_log.outcome -> string = function
-  | Completed | Errored | Cancelled | Save_failed | Stale_save -> f_own
+  | Completed | Errored | Cancelled | Save_failed | Stale_save | Rolled_over -> f_own
   | Close_missing | Process_exited -> f_closed_after_admission
 ;;
 

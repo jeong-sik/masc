@@ -62,6 +62,11 @@ type outcome =
   | Stale_save (** The history does not hold this turn's messages. *)
   | Close_missing (** Closed by the next admission, not by the turn. *)
   | Process_exited (** Closed when the next process started. *)
+  | Rolled_over
+      (** The turn closed at the input limit and left its last round open:
+          the turn that takes the work up continues it (RFC
+          turn-rolls-over-when-one-turn-overflows-the-window, D4). Its
+          closing save closed its messages up to that round. *)
 
 type announced =
   | Cleared

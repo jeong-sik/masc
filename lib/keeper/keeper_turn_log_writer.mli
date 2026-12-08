@@ -28,6 +28,9 @@ type ending =
   | Cancelled
   | Save_failed
   | Stale_save
+  | Rolled_over
+      (** The closing save left the last round open (RFC
+          turn-rolls-over-when-one-turn-overflows-the-window, D4). *)
 
 (** What a turn's admission left in the log. The turn carries it to its end. *)
 type admitted =

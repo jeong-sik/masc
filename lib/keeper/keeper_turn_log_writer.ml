@@ -8,6 +8,7 @@ type ending =
   | Cancelled
   | Save_failed
   | Stale_save
+  | Rolled_over
 
 type admitted =
   | Recorded of { opened : int }
@@ -36,6 +37,7 @@ let outcome_of_ending : ending -> Log.outcome = function
   | Cancelled -> Cancelled
   | Save_failed -> Save_failed
   | Stale_save -> Stale_save
+  | Rolled_over -> Rolled_over
 ;;
 
 (* Only the history decides: the head's trace and how many closed messages

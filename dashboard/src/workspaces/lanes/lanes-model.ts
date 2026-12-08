@@ -42,6 +42,9 @@ export interface LaneAddonToolLink {
   readonly toolNames: readonly string[]
 }
 
+/** Non-roster, non-target assignee absent from live `GET /api/v1/agents`
+ *  (covering both disconnected historical external sessions and retired/removed former Keeper names)
+ *  holding only goalless or closed-Goal open tasks. */
 export interface DisconnectedExternalSession {
   readonly name: string
   readonly tasks: readonly TaskItem[]
@@ -514,7 +517,7 @@ function summarizeKeeperTurn(
       activeReachLabel: null,
       whereSummary:
         actorKind === 'external_agent'
-          ? [externalConnection === 'disconnected' ? '외부 세션 · 미접속' : '외부 세션']
+          ? [externalConnection === 'disconnected' ? '외부 세션 · 옛 Keeper' : '외부 세션']
           : [],
       activeTurnStartedAtMs: null,
       turnStartReasons: [],

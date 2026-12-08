@@ -445,7 +445,7 @@ function keeperStatusText(node: LaneKeeperNode): string {
   if (node.needsOperatorStart) return '기동 필요'
   if (node.resting) return '휴식'
   if (node.actorKind === 'external_agent') {
-    return node.externalConnection === 'disconnected' ? '외부 세션 · 미접속' : '외부 에이전트'
+    return node.externalConnection === 'disconnected' ? '미접속 · 미등록' : '외부 에이전트'
   }
   if (node.actorKind === 'unlisted_keeper') return '미등록 Keeper'
   if (node.actorKind === 'unknown') return '확인 중'
@@ -692,12 +692,14 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const goals = goalsObs.kind === 'value' ? goalsObs.data : EMPTY_GOALS
   const tasks: readonly TaskItem[] = execTasksObs.kind === 'value' ? execTasksObs.data.tasks : EMPTY_TASKS
 
+  // `activeAgentsObs` only refines disconnected-session separation (fail-closed to board
+  // while `activeAgentNames === null`), so a slow `/api/v1/agents` response must not block
+  // initial KPI or workflow-card rendering.
   const anyInitialLoading =
     addonsObs.kind === 'loading'
     || schedObs.kind === 'loading'
     || goalsObs.kind === 'loading'
     || execTasksObs.kind === 'loading'
-    || activeAgentsObs.kind === 'loading'
     || listingObs.kind === 'loading'
   const goalsKnown = goalsObs.kind === 'value'
 
@@ -2011,10 +2013,10 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                       ? '일부 원본 데이터를 읽지 못해 작업 흐름을 완전히 표시할 수 없습니다. 새로고침으로 다시 시도하세요.'
                       : searchQuery.trim() !== ''
                         ? visibleDisconnectedSessions.length > 0
-                          ? `연결된 활성 작업 흐름은 없으며, 검색 조건에 일치하는 미접속 외부 세션 보유 Task ${visibleDisconnectedSessions.length}세션(${visibleDisconnectedTaskCount}건)이 아래에 표시됩니다.`
-                          : '현재 검색 조건에 맞는 작업 흐름이나 미접속 외부 세션 보유 Task가 없습니다.'
+                          ? `연결된 활성 작업 흐름은 없으며, 검색 조건에 일치하는 미접속 세션 · 옛 Keeper 보유 Task ${visibleDisconnectedSessions.length}세션(${visibleDisconnectedTaskCount}건)이 아래에 표시됩니다.`
+                          : '현재 검색 조건에 맞는 작업 흐름이나 미접속 세션 · 옛 Keeper 보유 Task가 없습니다.'
                         : snapshot.disconnectedSessions.length > 0
-                          ? `연결된 활성 작업 흐름은 없으며, 아래 미접속 외부 세션 보유 Task ${snapshot.disconnectedSessions.length}세션(${snapshot.summary.disconnectedSessionTaskCount}건)이 유지되고 있습니다.`
+                          ? `연결된 활성 작업 흐름은 없으며, 아래 미접속 세션 · 옛 Keeper 보유 Task ${snapshot.disconnectedSessions.length}세션(${snapshot.summary.disconnectedSessionTaskCount}건)이 유지되고 있습니다.`
                           : '아직 연결된 작업 흐름이 없습니다. Keeper를 배치하거나 Schedule·Add-on 모듈을 연결해 시작하세요.'}
                 </p>
                 <div className="ap-placeholder-actions">
@@ -2052,7 +2054,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                 <div className="ap-card ln-filter-empty" data-testid="lanes-filter-empty">
                   <p className="ap-muted">
                     ${visibleDisconnectedSessions.length > 0 && searchQuery.trim() !== ''
-                      ? `플로우 카드 0건 · 아래 미접속 외부 세션 보유 Task ${visibleDisconnectedSessions.length}세션(${visibleDisconnectedTaskCount}건)이 일치합니다.`
+                      ? `플로우 카드 0건 · 아래 미접속 세션 · 옛 Keeper 보유 Task ${visibleDisconnectedSessions.length}세션(${visibleDisconnectedTaskCount}건)이 일치합니다.`
                       : '현재 필터 조건에 맞는 작업 흐름이 없습니다.'}
                   </p>
                   <button
@@ -2124,7 +2126,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             <section className="ln-dock-panel" data-testid="lanes-disconnected-sessions">
               <div className="ln-dock-head">
                 <h3 className="tnum">
-                  미접속 외부 세션 보유 Task (${visibleDisconnectedSessions.length}세션 · ${visibleDisconnectedTaskCount}건)
+                  미접속 세션 · 옛 Keeper 보유 Task (${visibleDisconnectedSessions.length}세션 · ${visibleDisconnectedTaskCount}건)
                 </h3>
                 ${(hiddenDisconnectedCount > 0 || (showAllDisconnected && searchQuery.trim() === '' && visibleDisconnectedSessions.length > DISCONNECTED_SESSIONS_COLLAPSED_LIMIT)) && html`
                   <button
@@ -2134,8 +2136,8 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                     data-testid="lanes-disconnected-toggle"
                     aria-expanded=${hiddenDisconnectedCount === 0}
                     aria-label=${hiddenDisconnectedCount > 0
-                      ? `미접속 외부 세션 +${hiddenDisconnectedCount}세션 더 보기`
-                      : '미접속 외부 세션 접기'}
+                      ? `미접속 세션 · 옛 Keeper +${hiddenDisconnectedCount}세션 더 보기`
+                      : '미접속 세션 · 옛 Keeper 접기'}
                     onClick=${() => setShowAllDisconnected((v) => !v)}
                   >
                     ${hiddenDisconnectedCount > 0 ? `+${hiddenDisconnectedCount}세션 더 보기` : '접기'}
@@ -2143,31 +2145,56 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
                 `}
               </div>
               <p className="ln-dock-hint">
-                현재 서버에 접속하지 않은 과거 외부 세션에 할당된 독립·종료 Goal Task입니다. 만료되지 않고 유지되며 각 Task로 바로 이동할 수 있습니다.
+                현재 서버에 접속하지 않은 과거 외부 세션이나 목록에서 빠진 옛 Keeper에 할당된 독립·종료 Goal Task입니다. 만료되지 않고 유지되며 각 Task로 바로 이동할 수 있습니다.
               </p>
               <div className="ln-dock-list">
-                ${shownDisconnectedSessions.map((session) => html`
-                  <div key=${session.name} className="ln-dock-row" data-testid=${`lanes-disconnected-session-${session.name}`}>
-                    <span className="ln-dock-label">
-                      <span className="ln-truncate mono">${session.name}</span>
-                      <span className="ln-pill tnum">${session.tasks.length}건</span>
-                    </span>
-                    <div className="ln-dock-tasks">
-                      ${session.tasks.map((task) => html`
-                        <button
-                          key=${task.id}
-                          type="button"
-                          className="btn-ghost ln-wake-btn ln-dock-task-btn mono"
-                          data-testid=${`lanes-disconnected-task-${task.id}`}
-                          title=${`${task.id} · ${task.title}`}
-                          onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, task.id))}
-                        >
-                          ${task.id}
-                        </button>
-                      `)}
+                ${shownDisconnectedSessions.map((session) => {
+                  const discTaskBucketKey = `disconnected-tasks:${session.name}`
+                  const sessionTasksExpanded = Boolean(expandedTaskBuckets[discTaskBucketKey])
+                  const visibleSessionTasks = sessionTasksExpanded
+                    ? session.tasks
+                    : session.tasks.slice(0, TASKS_COLLAPSED_LIMIT)
+                  const hiddenSessionTaskCount = session.tasks.length - visibleSessionTasks.length
+                  return html`
+                    <div key=${session.name} className="ln-dock-row" data-testid=${`lanes-disconnected-session-${session.name}`}>
+                      <span className="ln-dock-label">
+                        <span className="ln-truncate mono">${session.name}</span>
+                        <span className="ln-pill tnum">${session.tasks.length}건</span>
+                      </span>
+                      <div className="ln-dock-tasks">
+                        ${visibleSessionTasks.map((task) => html`
+                          <button
+                            key=${`task:${task.id}`}
+                            type="button"
+                            className="btn-ghost ln-wake-btn ln-dock-task-btn mono"
+                            data-testid=${`lanes-disconnected-task-${task.id}`}
+                            title=${`${task.id} · ${task.title}`}
+                            onClick=${() => props.onNavigate(entityPath(ROUTE.workTasks, task.id))}
+                          >
+                            ${task.id}
+                          </button>
+                        `)}
+                        ${(hiddenSessionTaskCount > 0 || (sessionTasksExpanded && session.tasks.length > TASKS_COLLAPSED_LIMIT)) && html`
+                          <button
+                            key="toggle"
+                            type="button"
+                            className=${`btn-ghost ln-wake-btn ln-dock-task-btn${hiddenSessionTaskCount > 0 ? ' tnum' : ''}`}
+                            data-testid=${hiddenSessionTaskCount > 0
+                              ? `lanes-disconnected-tasks-more-${session.name}`
+                              : `lanes-disconnected-tasks-less-${session.name}`}
+                            aria-expanded=${hiddenSessionTaskCount === 0}
+                            aria-label=${hiddenSessionTaskCount > 0
+                              ? `${session.name} 보유 Task +${hiddenSessionTaskCount}건 더 보기`
+                              : `${session.name} 보유 Task 접기`}
+                            onClick=${() => toggleTaskBucket(discTaskBucketKey)}
+                          >
+                            ${hiddenSessionTaskCount > 0 ? `+${hiddenSessionTaskCount}건 더 보기` : '접기'}
+                          </button>
+                        `}
+                      </div>
                     </div>
-                  </div>
-                `)}
+                  `
+                })}
               </div>
             </section>
           `}

@@ -231,12 +231,6 @@ let acp_error_to_core_error = function
          ; detail =
              "ACP client spawn refused: " ^ Process_eio.spawn_refusal_to_string refusal
          })
-  (* Only the host's local preparation failed and nothing reached the
-     vendor, so the candidate walk may try the next runtime. *)
-  | Acp.Preparation_failed _ as failed ->
-    Agent_core.Error.Provider
-      (Llm_provider.Error.ProviderUnavailable
-         { provider = "acp"; detail = Acp.error_to_string failed })
   | Acp.Protocol_error { stage; detail } ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ParseError
@@ -328,7 +322,6 @@ let should_evict_persistent_child_on_error = function
      | None -> true)
   | Acp.Invalid_config _
   | Acp.Spawn_refused _
-  | Acp.Preparation_failed _
   | Acp.Protocol_error _
   | Acp.Timeout _
   | Acp.Process_exited _
@@ -340,7 +333,6 @@ let should_evict_persistent_child_on_error = function
 let recovery_failure_of_acp_error = function
   | Acp.Invalid_config _ -> Session_store.Pre_dispatch_failed
   | Acp.Spawn_refused refusal -> Session_store.recovery_failure_of_spawn_refusal refusal
-  | Acp.Preparation_failed _ -> Session_store.Pre_dispatch_failed
   | Acp.Protocol_error _ -> Session_store.Protocol_failed
   | Acp.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
   | Acp.Host_turn_failed
@@ -450,7 +442,6 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
       ~before_activity_error:(acp_error_to_core_error failed)
   | ( Acp.Invalid_config _
     | Acp.Spawn_refused _
-    | Acp.Preparation_failed _
     | Acp.Protocol_error _
     | Acp.Rpc_error
         { refusal =
@@ -487,7 +478,6 @@ let should_evict_on_session_setup_error = function
   | Acp.Timeout _ | Acp.Protocol_error _ | Acp.Process_exited _ | Acp.Client_closed -> true
   | Acp.Invalid_config _
   | Acp.Spawn_refused _
-  | Acp.Preparation_failed _
   | Acp.Rpc_error _
   | Acp.Host_turn_failed _
   | Acp.Message_over_client_limit _ -> false
@@ -3347,7 +3337,6 @@ let run_without_lifecycle
                 | Error
                     (( Acp.Invalid_config _
                      | Acp.Spawn_refused _
-                     | Acp.Preparation_failed _
                      | Acp.Protocol_error _
                      | Acp.Rpc_error _
                      | Acp.Host_turn_failed _
@@ -3569,7 +3558,6 @@ let run_without_lifecycle
                  | Error
                      ( Acp.Invalid_config _
                      | Acp.Spawn_refused _
-                     | Acp.Preparation_failed _
                      | Acp.Protocol_error _
                      | Acp.Timeout _
                      | Acp.Process_exited _
@@ -3721,7 +3709,6 @@ let run_without_lifecycle
            observe_effect_quiet ()
          | Acp.Invalid_config _
          | Acp.Spawn_refused _
-         | Acp.Preparation_failed _
          | Acp.Protocol_error _
          | Acp.Rpc_error
              { refusal =

@@ -524,10 +524,6 @@ let activity_trace_to_string { last; age_s; masc_tools_in_flight } =
 type error =
   | Invalid_config of string
   | Spawn_refused of Process_eio.spawn_refusal
-  | Preparation_failed of
-      { argv : string list
-      ; detail : string
-      }
   | Protocol_error of
       { stage : string
       ; detail : string
@@ -601,11 +597,6 @@ let error_to_string = function
   | Invalid_config detail -> "invalid ACP config: " ^ detail
   | Spawn_refused refusal ->
     "failed to start ACP client: " ^ Process_eio.spawn_refusal_to_string refusal
-  | Preparation_failed { argv; detail } ->
-    Printf.sprintf
-      "ACP host not started; its preparation failed (%s): %s"
-      (String.concat " " argv)
-      detail
   | Protocol_error { stage; detail } ->
     Printf.sprintf "ACP protocol error (%s): %s" stage detail
   | Rpc_error { method_name; code; message; data; refusal = _ } ->
@@ -3234,7 +3225,7 @@ let rpc_call_with_wait
       (match err with
        | Process_exited { detail; stderr_tail; last_activity = _ } ->
          ended_without_answer ~detail ~stderr_tail
-       | Invalid_config _ | Spawn_refused _ | Preparation_failed _ | Protocol_error _
+       | Invalid_config _ | Spawn_refused _ | Protocol_error _
        | Rpc_error _ | Timeout _ | Host_turn_failed _ | Client_closed
        | Message_over_client_limit _ -> Error err)
     | Ok () ->

@@ -203,7 +203,7 @@ let claude (error : Runtime_claude_code.error) : 'rejection Outcome.unanswered =
 let acp (error : Runtime_acp_client.error) : 'rejection Outcome.unanswered =
   match error with
   | Message_over_client_limit _ -> Refused (Sized Input_too_large)
-  | Invalid_config _ | Spawn_refused _ | Preparation_failed _ -> Silent Unavailable
+  | Invalid_config _ | Spawn_refused _ -> Silent Unavailable
   | Protocol_error _ | Rpc_error _ | Host_turn_failed _ | Timeout _ | Process_exited _
   | Client_closed -> Silent Lost
 

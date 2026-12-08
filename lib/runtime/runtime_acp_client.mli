@@ -765,13 +765,6 @@ val activity_trace_to_string : activity_trace -> string
 type error =
   | Invalid_config of string
   | Spawn_refused of Process_eio.spawn_refusal
-  | Preparation_failed of
-      { argv : string list  (** The command masc ran before the spawn. *)
-      ; detail : string
-      }
-      (** A command masc runs to prepare the host ran and failed, or printed
-          output masc cannot read. The host was not started and nothing
-          reached the vendor. *)
   | Protocol_error of
       { stage : string
       ; detail : string

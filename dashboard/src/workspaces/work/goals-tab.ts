@@ -29,6 +29,8 @@ import { err, ok, type Result } from '../../lib/result'
 import type { GoalsTabCoreGoal_goal$key } from '../../__generated__/GoalsTabCoreGoal_goal.graphql'
 import type { GoalsTabWorkGoal_goal$key } from '../../__generated__/GoalsTabWorkGoal_goal.graphql'
 import type { GoalsTabGoalsQuery } from '../../__generated__/GoalsTabGoalsQuery.graphql'
+import type { GoalEvidenceMeasurement_goal$key } from '../../__generated__/GoalEvidenceMeasurement_goal.graphql'
+import { GoalLatestMeasurement } from './goal-evidence'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem } from './planning-relay'
 import {
   fetchGoalVerificationRuns,
@@ -101,6 +103,8 @@ interface GoalListRead {
   readonly goals: readonly GoalItem[]
   readonly rejectedCount: number
   readonly incompleteTaskLinks: ReadonlySet<string>
+  /** Each Goal's reference for its latest measurement, by Goal id. */
+  readonly measurementRefs: ReadonlyMap<string, GoalEvidenceMeasurement_goal$key>
 }
 
 type ConfirmationRead = {
@@ -401,11 +405,13 @@ const goalsTabGoalsQuery = graphql`
         goals {
           ...GoalsTabCoreGoal_goal
           ...GoalsTabWorkGoal_goal
+          ...GoalEvidenceMeasurement_goal
         }
       }
       ... on GoalTaskLinksUnavailable {
         goals {
           ...GoalsTabCoreGoal_goal
+          ...GoalEvidenceMeasurement_goal
         }
       }
       ... on GoalStoreUnavailable {
@@ -426,6 +432,12 @@ const goalsTabGoalsQuery = graphql`
   }
 `
 
+function measurementRefsOf(
+  rows: readonly { readonly goal: GoalItem; readonly ref: GoalEvidenceMeasurement_goal$key }[],
+): ReadonlyMap<string, GoalEvidenceMeasurement_goal$key> {
+  return new Map(rows.map((row) => [row.goal.id, row.ref] as const))
+}
+
 /** The answer in the Relay store, as the list this tab shows. */
 function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError> {
   // The schema makes the answer non-null. One that breaks it is caught below
@@ -434,27 +446,31 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
     if (!goalsAnswerHoldsList(answer)) return err(goalsAnswerWithoutListError(answer))
     switch (answer.__typename) {
       case 'GoalTaskLinksUnavailable': {
-        const goals = answer.goals.map((ref) =>
-          mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
-        )
+        const rows = answer.goals.map((ref) => ({
+          goal: mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
+          ref,
+        }))
+        const goals = rows.map((row) => row.goal)
         return ok({
           goals,
           rejectedCount: 0,
           incompleteTaskLinks: new Set(goals.map((goal) => goal.id)),
+          measurementRefs: measurementRefsOf(rows),
         })
       }
       case 'GoalsSnapshot': {
-        const goals = answer.goals.map((ref) => {
+        const rows = answer.goals.map((ref) => {
           const coreRow = readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)
           const workRow = readInlineData<GoalsTabWorkGoal_goal$key>(goalsTabWorkGoalFragment, ref)
-          return mapRelayWorkGoalToItem(coreRow, workRow)
+          return { goal: mapRelayWorkGoalToItem(coreRow, workRow), ref }
         })
+        const goals = rows.map((row) => row.goal)
         const incompleteTaskLinks = new Set(
           goals
             .filter((g) => g.linkedTaskCount.kind !== 'value' || g.linkedTaskCount.data !== g.linkedTasks.length)
             .map((g) => g.id),
         )
-        return ok({ goals, rejectedCount: 0, incompleteTaskLinks })
+        return ok({ goals, rejectedCount: 0, incompleteTaskLinks, measurementRefs: measurementRefsOf(rows) })
       }
     }
   } catch (cause) {
@@ -836,8 +852,15 @@ export function GoalsTab(props: GoalsTabProps) {
     (selectedGoal?.phase === 'Completed' && timing?.stage === 'confirmed')
     || (selectedGoal?.phase === 'Awaiting_confirmation' && timing?.stage === 'awaiting_operator')
   ) ? timing : undefined
+  const currentCompletion = verification?.state === 'current' ? verification.completion : null
+  const confirmation = selectedGoal?.phase === 'Completed' && currentCompletion?.state === 'proven'
+    ? currentCompletion.confirmation ?? null : null
+  const selectedMeasurementRef = selectedGoal ? goalRead?.measurementRefs.get(selectedGoal.id) ?? null : null
+  // While a Goal awaits confirmation, an admin reads the evidence from the
+  // confirmation read below, which the confirm action is locked to. Everyone
+  // else reads the same verdict here.
   const proof = verification?.state === 'stale' ? verification.historical
-    : verification?.state === 'current' && selectedGoal?.phase !== 'Awaiting_confirmation'
+    : verification?.state === 'current' && (selectedGoal?.phase !== 'Awaiting_confirmation' || !canAdminGoal)
       ? verification.completion : null
   const isStaleProof = verification?.state === 'stale'
   const proofHeading = isStaleProof
@@ -1415,6 +1438,12 @@ export function GoalsTab(props: GoalsTabProps) {
                     : html`<${TimeAgo} timestamp=${observedTiming.provenAt} mode="both" />`}</span>
               </div>
             `}
+            ${confirmation && html`
+              <div className="wk-kv" data-testid="goal-confirmed-by">
+                <span className="wk-kv-k">완료 확인</span>
+                <span className="wk-kv-v">${confirmation.operatorId} · <${TimeAgo} timestamp=${confirmation.confirmedAt} mode="both" /></span>
+              </div>
+            `}
             <div className="wk-kv">
               <span className="wk-kv-k">승인 대기</span>
               <span className="wk-kv-v tnum">${selectedGoal.pendingApprovalCount === null ? '확인 불가' : `${selectedGoal.pendingApprovalCount}건`}</span>
@@ -1453,6 +1482,9 @@ export function GoalsTab(props: GoalsTabProps) {
             } />
             ${selectedGoal.lastReviewNote && html`
               <div className="wk-notice">최근 전환 메모<${MarkdownContent} text=${selectedGoal.lastReviewNote} /></div>
+            `}
+            ${selectedMeasurementRef && html`
+              <${GoalLatestMeasurement} goal=${selectedMeasurementRef} onNavigate=${props.onNavigate} />
             `}
           </section>
 
@@ -1510,7 +1542,7 @@ export function GoalsTab(props: GoalsTabProps) {
               </div>
               ${!canAdminGoal && html`
                 <div className="wk-notice wk-notice--info" data-testid="goal-confirm-admin-locked">
-                  목표 완료 확인 증거 조회 및 확정은 관리자 전용입니다.
+                  최종 완료 확정은 관리자만 할 수 있습니다.
                 </div>
               `}
               ${!currentConfirmation && selectedConfirmationRead?.kind === 'loading' && html`
@@ -1569,6 +1601,7 @@ export function GoalsTab(props: GoalsTabProps) {
                 <div className="wk-section-head">
                   <div className="wk-muted-sm">
                     ${proof.state === 'proven' ? '증명됨' : '반증됨'} · ${proof.actor} · ${formatRelativeTime(proof.recordedAt)}
+                    · 검증 실행 <span className="mono" data-testid="goal-verification-run-id">${proof.runId}</span>
                   </div>
                   <button
                     type="button"

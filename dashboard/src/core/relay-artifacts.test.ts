@@ -414,6 +414,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
                       goalId: 'goal-degraded-1',
                       completion: { __typename: 'GoalCompletionIdle', idle: true },
                     },
+                    measurement: { __typename: 'GoalMeasurementNotRecorded', criterionRevision: 'rev-deg-1' },
                   },
                 ],
               },

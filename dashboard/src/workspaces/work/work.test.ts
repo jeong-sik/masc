@@ -73,12 +73,14 @@ function gqlGoal(opts: {
   pendingApprovalCount?: number
   activity?: Record<string, unknown>
   verification?: Record<string, unknown>
+  measurement?: Record<string, unknown>
 }) {
   const linkedTasks = opts.linkedTasks ?? []
+  const criterionRevision = opts.criterionRevision ?? `rev-${opts.id}`
   return {
     id: btoa(`Goal:${opts.id}`),
     goalId: opts.id,
-    criterionRevision: opts.criterionRevision ?? `rev-${opts.id}`,
+    criterionRevision,
     title: opts.title,
     measure: { __typename: 'GoalDoneWhenMeasure', condition: opts.condition ?? 'Ready' },
     procedure: opts.procedure ?? 'Check',
@@ -98,6 +100,7 @@ function gqlGoal(opts: {
     linkedTasks,
     pendingApprovalCount: opts.pendingApprovalCount ?? 0,
     activity: opts.activity ?? { __typename: 'GoalActivityUnavailable', unavailable: true },
+    measurement: opts.measurement ?? { __typename: 'GoalMeasurementNotRecorded', criterionRevision },
   }
 }
 
@@ -1262,7 +1265,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[aria-label="목표 단계 전환"]')).not.toBeNull()
     expect(container.textContent).toContain('+ 새 목표')
     expect(container.textContent).toContain('Unified RBAC Goal')
-    expect(container.textContent).not.toContain('최종 완료 확정')
+    expect([...container.querySelectorAll('button')].some((b) => b.textContent?.includes('최종 완료 확정'))).toBe(false)
 
     // Player cannot write or fetch admin goal confirmation
     fetchedUrls.length = 0
@@ -4139,7 +4142,7 @@ describe('workspaces/work', () => {
     render(html`<${WorkWorkspace} subroute="goals" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(seenUrls.some((u) => u.includes('/api/v1/goals/confirmation'))).toBe(false)
-    expect(container.textContent).not.toContain('최종 완료 확정')
+    expect([...container.querySelectorAll('button')].some((b) => b.textContent?.includes('최종 완료 확정'))).toBe(false)
 
     seenUrls.length = 0
     render(null, { container })

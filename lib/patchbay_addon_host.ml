@@ -139,6 +139,67 @@ let settle ~(config : Workspace.config) ~emit ~request_id =
       conclude ~masc_dir ~emit ~request_id
         (advance ~config ~masc_dir ~request_id))
 
+(* Length-prefixed, so two different lists of parts never give the same bytes. *)
+let digest_of_parts parts =
+  AC.sha256_hex
+    (String.concat ""
+       (List.map (fun part -> Printf.sprintf "%d:%s" (String.length part) part) parts))
+
+(* One commit of one instance is one revision, and one commit of one output is
+   one event. An output whose name no jack can hold gives [None]: no cable
+   listens to it by name. *)
+let output_envelope ~run_id ~installation_id ~instance_id ~seq ~output_id =
+  let owner = Patchbay_first_class.Mod_addon { run_id; installation_id } in
+  let jack =
+    { Patchbay_first_class.owner
+    ; port = Patchbay_first_class.Out_addon_output output_id
+    }
+  in
+  let sequence = string_of_int seq in
+  match Patchbay_first_class.validate_out_jack jack with
+  | Error _ -> None
+  | Ok () -> (
+      match
+        AC.make_observation_output_ref ~run_id ~installation_id ~output_id
+          ~revision_digest:(digest_of_parts [ instance_id; sequence ])
+      with
+      | Error _ -> None
+      | Ok output_ref ->
+          Some
+            { Patchbay_signal.event_id =
+                "pb-addon-out-"
+                ^ digest_of_parts [ instance_id; sequence; output_id ]
+            ; source = owner
+            ; subject_key = output_ref.id
+            ; fact = Patchbay_signal.Addon_output_committed { output_id }
+            ; refs = [ output_ref ]
+            ; actor = None
+            })
+
+let publish_outputs ~(emit : emit) ~run_id ~installation_id ~instance_id ~seq
+    ~output_ids =
+  guarded
+    ~what:
+      (Printf.sprintf "addon output publish %s/%s seq=%d" run_id installation_id
+         seq)
+    (fun () ->
+      List.iter
+        (fun output_id ->
+          match
+            output_envelope ~run_id ~installation_id ~instance_id ~seq
+              ~output_id
+          with
+          | None -> ()
+          | Some envelope -> (
+              match emit envelope with
+              | Ok () -> ()
+              | Error detail ->
+                  Log.Keeper.warn
+                    "patchbay_addon_host: addon output %s/%s.out.%s seq=%d \
+                     not published: %s"
+                    run_id installation_id output_id seq detail))
+        output_ids)
+
 let recover ~(config : Workspace.config) ~emit =
   let masc_dir = Workspace.masc_dir config in
   guarded ~what:"addon act recovery" (fun () ->

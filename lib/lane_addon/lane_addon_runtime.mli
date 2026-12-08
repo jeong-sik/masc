@@ -690,6 +690,17 @@ val install_action_settled_observer :
     fiber and with no mutex held, so it must return quickly. A terminal that
     could not be saved is not announced; {!retained_action} reads it later. *)
 
+val install_observation_committed_observer :
+  (base_path:string -> run_id:string -> installation_id:string -> instance_id:string ->
+   seq:int -> output_ids:string list -> unit) -> unit
+(** Install the one observer told when a declared installation commits an
+    observation: the binding that names sequence [seq] of [instance_id] is
+    written. It is called on the committing fiber after the write's mutex is
+    released, so it must return quickly. [output_ids] are the package's
+    declared outputs. An instance attached with no declaration is not
+    announced, and a commit whose fiber is cancelled in the write is not
+    announced either. *)
+
 val installation_questions :
   config:Workspace.config -> ((string * Lane_addon_asks.row list) list, string) result
 (** Every declaration's questions, by declaration id, in the order asked. *)

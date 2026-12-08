@@ -1,5 +1,6 @@
 (** Runs a patch cable's [in.act:<action_id>] on the Lane add-on runtime and
-    publishes the [out.action_completed:<action_id>] it owes.
+    publishes the [out.action_completed:<action_id>] it owes, and publishes
+    [out.<output_id>] when an add-on commits an observation.
 
     {!Patchbay_addon_driver} walks the receipt ledger. This module gives it
     the three real Lane calls, runs every ledger call one after another, and
@@ -29,6 +30,22 @@ val settle : config:Workspace.config -> emit:emit -> request_id:string -> unit
     as far as that answer allows. A confirmed action publishes its completed
     signal once and closes the receipt. A request with no receipt is left
     alone. *)
+
+val publish_outputs :
+  emit:emit ->
+  run_id:string ->
+  installation_id:string ->
+  instance_id:string ->
+  seq:int ->
+  output_ids:string list ->
+  unit
+(** Publishes [addon:<run_id>/<installation_id>.out.<output_id>] for each of
+    [output_ids] of one committed observation. Each carries one [addon_output]
+    pointer whose revision names the commit: the digest of [instance_id] and
+    [seq], so every output of one commit shares it and the next commit is a
+    new revision. An output whose name no jack can hold is skipped. The signal
+    is sent once, with no receipt: one lost to a stopped server is not sent
+    again. *)
 
 val recover : config:Workspace.config -> emit:emit -> unit
 (** {!settle} for every receipt a stopped server left open. A request the

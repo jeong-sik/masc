@@ -8240,6 +8240,7 @@ let official_client_lines_in_units ~session_dir file ~bytes units =
     | Ok lines -> lines
     | Error detail -> fail detail
   in
+  let by_turn = Keeper_turn_fragments.group_by_turn lines in
   (match List.rev units with
    | (_, _, last) :: _ ->
      check int "the last unit ends where the file ends" (String.length raw) (bytes last)
@@ -8268,7 +8269,7 @@ let official_client_lines_in_units ~session_dir file ~bytes units =
          in_unit;
        check int
          (Printf.sprintf "the unit of %s holds every line that names it" named)
-         (List.length (Keeper_turn_fragments.of_turn turn_ref lines))
+         (List.length (Keeper_turn_fragments.fragments_of_turn by_turn turn_ref))
          (List.length in_unit);
        List.length in_unit)
     units

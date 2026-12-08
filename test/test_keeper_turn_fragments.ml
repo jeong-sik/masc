@@ -63,14 +63,77 @@ let test_a_turns_fragments_come_back_by_its_turn_ref () =
     ~tool_name:"masc_tasks" ~outcome:Tool_result.Error;
   let main = read session Fragments.Main in
   let internal = read session Fragments.Internal in
+  let both = Fragments.group_by_turn (main @ internal) in
   check (list string) "turn 1, main file then internal, in file order"
     [ "q1"; "a1"; "tool:masc_tasks" ]
-    (List.map text_of (Fragments.of_turn (turn 1) (main @ internal)));
+    (List.map text_of (Fragments.fragments_of_turn both (turn 1)));
   check (list string) "turn 2 alone" [ "q2" ]
-    (List.map text_of (Fragments.of_turn (turn 2) (main @ internal)));
-  (match Fragments.of_turn (turn 1) internal with
+    (List.map text_of (Fragments.fragments_of_turn both (turn 2)));
+  (match Fragments.fragments_of_turn (Fragments.group_by_turn internal) (turn 1) with
    | [ Fragments.Tool_observation { observation = { outcome = Masc.Keeper_librarian.Failed; _ }; _ } ] -> ()
    | _ -> fail "the observation's outcome is not the one written")
+;;
+
+(* The reading before grouping: every line scanned again for each turn. *)
+let scan_of_turn turn_ref lines =
+  List.filter_map
+    (fun (_, read) ->
+       match read with
+       | Ok (Fragments.Fragment fragment)
+         when Ids.Turn_ref.equal (Fragments.fragment_turn_ref fragment) turn_ref -> Some fragment
+       | Ok (Fragments.Fragment _) | Ok Fragments.Untagged | Error _ -> None)
+    lines
+;;
+
+(* Turns interleave in both files, after an untagged line and a refused
+   one. Grouping the lines once hands each turn the very fragments a scan of
+   every line hands it, in the same order: the main file's first, then the
+   internal file's. A turn no line names has none. *)
+let test_grouping_once_hands_each_turn_what_a_scan_per_turn_does () =
+  with_session
+  @@ fun session ->
+  append_raw session Fragments.Main
+    {|{"ts_unix":1.0,"role":"user","content_blocks":[{"type":"text","text":"old"}]}
+not json at all
+|};
+  let persist ~source ~role n text =
+    History.persist_message ~keeper_name ~turn_ref:(turn n) ~source session (message ~role text)
+  in
+  let ask = persist ~source:Masc.Keeper_types_support.Direct_user ~role:Types.User in
+  let reply = persist ~source:Masc.Keeper_types_support.Direct_assistant ~role:Types.Assistant in
+  let think = persist ~source:Masc.Keeper_types_support.Internal_assistant ~role:Types.Assistant in
+  let tool n tool_name =
+    History.persist_tool_observation ~keeper_name ~turn_ref:(turn n) session ~tool_name
+      ~outcome:Tool_result.Ok
+  in
+  ask 1 "q1";
+  ask 2 "q2";
+  tool 2 "t2a";
+  reply 1 "a1";
+  think 3 "i3";
+  reply 2 "a2";
+  tool 1 "t1";
+  ask 3 "q3";
+  think 2 "i2";
+  ask 1 "q1b";
+  tool 2 "t2b";
+  let main = read session Fragments.Main in
+  let internal = read session Fragments.Internal in
+  let grouped = Fragments.group_by_turn (main @ internal) in
+  List.iter
+    (fun n ->
+       let scanned = scan_of_turn (turn n) main @ scan_of_turn (turn n) internal in
+       let fragments = Fragments.fragments_of_turn grouped (turn n) in
+       check (list string) (Printf.sprintf "turn %d reads as the scan" n)
+         (List.map text_of scanned) (List.map text_of fragments);
+       check bool (Printf.sprintf "turn %d holds the scan's own fragments" n) true
+         (List.equal ( == ) scanned fragments))
+    [ 1; 2; 3; 4 ];
+  check (list string) "turn 2: main in file order, then internal in file order"
+    [ "q2"; "a2"; "tool:t2a"; "i2"; "tool:t2b" ]
+    (List.map text_of (Fragments.fragments_of_turn grouped (turn 2)));
+  check (list string) "a turn no line names" []
+    (List.map text_of (Fragments.fragments_of_turn grouped (turn 4)))
 ;;
 
 (* A line from before lines named their turn belongs to no turn; a refused
@@ -238,6 +301,8 @@ let () =
             test_recent_messages_report_a_tool_only_window
         ; test_case "a turn's fragments come back by its turn_ref" `Quick
             test_a_turns_fragments_come_back_by_its_turn_ref
+        ; test_case "grouping once hands each turn what a scan per turn does" `Quick
+            test_grouping_once_hands_each_turn_what_a_scan_per_turn_does
         ; test_case "untagged lines belong to no turn; refusals count from the first named" `Quick
             test_untagged_lines_belong_to_no_turn_and_refusals_count_from_the_first_named
         ; test_case "a tagged line that cannot be named is refused" `Quick

@@ -66,7 +66,9 @@ type t =
   ; removed : (fact * removal) list
   ; not_applied : (int * why_not * Librarian_answer.new_fact option) list
   (** Op number in the answer counted from 0, the reason, and the claim it
-      carried. Ascending by op number. *)
+      carried. A refusal at a source boundary ([Promotion_refused],
+      [Source_reserved_for_personal_memory]) carries no claim. Ascending by op
+      number. *)
   ; sources : (string * int list) list
   (** For a fact an op stated or saw again: the turn log offsets of the units
       it named. *)

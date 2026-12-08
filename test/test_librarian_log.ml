@@ -543,12 +543,93 @@ let test_rejections () =
     (replace_once ~old:{|"lines":[0,256]|} ~by:{|"lines":[0,-1]|} full)
 ;;
 
+(* A synthesize op or a personal proposal that is left out is stored with the
+   basis it would have had. The line that stores it must read back, or the
+   Keeper's Memory store stops at boot on it. *)
+let stated_derived : Answer.new_fact =
+  { claim = "requests go to 8935"
+  ; category = Types.Lesson
+  ; basis = rests.Types.basis
+  ; from_units = []
+  }
+;;
+
+let stated_personal : Answer.new_fact =
+  let scope_json =
+    `Assoc
+      [ ( "account"
+        , `Assoc
+            [ "kind", `String "discord_user"
+            ; "user_id", `String "900000000000000001"
+            ; "version", `Int 1
+            ] )
+      ; ( "destination"
+        , `Assoc
+            [ "channel_id", `String "900000000000000002"
+            ; "guild_id", `String "900000000000000003"
+            ; "kind", `String "discord"
+            ] )
+      ]
+  in
+  let scope =
+    match Masc.Connector_memory_scope.of_json scope_json with
+    | Ok scope -> scope
+    | Error detail -> fail detail
+  in
+  match Types.personal_observation ~scope ~message_ids:[ "900000000000000004" ] with
+  | Some observation ->
+    { claim = "reply in Korean"
+    ; category = Types.Preference
+    ; basis = Types.Observed (Types.Personal observation)
+    ; from_units = [ "u1" ]
+    }
+  | None -> fail "invalid personal observation fixture"
+;;
+
+let test_left_out_ops_keep_their_basis () =
+  let line =
+    committed
+      ~effects:
+        { Effects.empty with
+          not_applied =
+            [ 0, Effects.Successor_unsupported, Some stated_derived
+            ; 1, Effects.Source_reserved_for_personal_memory, Some stated_personal
+            ]
+        }
+      ()
+  in
+  let written = text line in
+  let read = decoded "a line with derived and personal stated facts" written in
+  check bool "the line reads back as the same value" true (read = line);
+  check string "the line writes the same text again" written (text read)
+;;
+
+(* The same facts are still refused when an answer states them: an answer's
+   add, merge and revise may only state a transcript or Board observation. *)
+let test_an_answer_may_not_state_a_reserved_basis () =
+  let refused label (fact : Answer.new_fact) reserved =
+    let answer : Answer.t =
+      { question; working_state = Answer.Keep; ops = [ Answer.Add fact ] }
+    in
+    match Answer.of_json ~asked:question (Answer.to_json answer) with
+    | Error (Answer.Schema_violation { Types.reason = Types.Basis_not_answerable got; _ }) ->
+      check bool (label ^ " names the reserved basis") true (got = reserved)
+    | Error rejection -> failf "%s: refused as %s" label (Answer.rejection_kind rejection)
+    | Ok _ -> failf "%s: an answer stated it" label
+  in
+  refused "a derived basis" stated_derived Types.Reserved_derived;
+  refused "a personal observation" stated_personal Types.Reserved_personal
+;;
+
 let () =
   run "librarian_log"
     [ ( "codec"
       , [ test_case "every line reads back" `Quick test_round_trip
         ; test_case "the shape as text" `Quick test_pinned_text
         ; test_case "what is refused" `Quick test_rejections
+        ; test_case "a left-out op keeps its basis" `Quick test_left_out_ops_keep_their_basis
+        ; test_case "an answer may not state a reserved basis" `Quick
+            test_an_answer_may_not_state_a_reserved_basis
         ] )
     ]
 ;;

@@ -29,6 +29,13 @@ type wire_step =
   | Wire_field of string
   | Wire_index of int
 
+(** A basis an answer's add, merge or revise may not state. masc writes a
+    derived basis for a synthesize op, and a personal observation comes in
+    through the remember_personal op. A stored line may carry either. *)
+type answer_reserved_basis =
+  | Reserved_derived
+  | Reserved_personal
+
 (** Why one node did not decode. Closed, so a new rejection has to name itself
     here before a decoder can make it. [Not_ascending] is produced only by the
     snapshot codec in {!Keeper_memory_os_current}, [Not_a_turn_ref] by
@@ -60,6 +67,8 @@ type wire_reason =
   | Empty_list
   | Not_ascending
   | Duplicate_entry of string
+  | Basis_not_answerable of answer_reserved_basis
+      (** An answer stated a basis that only masc writes. *)
 
 type wire_error =
   { path : wire_step list

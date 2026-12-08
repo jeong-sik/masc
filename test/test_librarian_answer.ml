@@ -208,10 +208,11 @@ let test_op_rejections () =
     (document (add_with ~category:{|"dropped"|} ()));
   (* Derived provenance is emitted exclusively via [op: "synthesize"] (which
      maps short [mN] refs to canonical premise IDs). [add]/[merge]/[revise]
-     accept observed basis ONLY so models never emit [premise_ids: ["m1"]]. *)
+     accept observed basis ONLY so models never emit [premise_ids: ["m1"]].
+     The basis itself parses, so the refusal names the reserved kind. *)
   expect_schema "derived basis rejected on add"
     ~path:(at_op 0 [ Wire_field "basis"; Wire_field "kind" ])
-    ~reason:(Unknown_token "derived")
+    ~reason:(Basis_not_answerable Types.Reserved_derived)
     (document
        (add_with
           ~basis:

@@ -36,10 +36,15 @@ type wire_step =
   | Wire_field of string
   | Wire_index of int
 
+type answer_reserved_basis =
+  | Reserved_derived
+  | Reserved_personal
+
 (** Why one node did not decode. Closed, so a new rejection has to name itself
     here before a decoder can make it. Every constructor is produced by at
-    least one site in this module, in {!Keeper_memory_os_current} or in
-    {!Keeper_turn_boundaries}. *)
+    least one site in this module, in {!Keeper_memory_os_current}, in
+    {!Keeper_turn_boundaries} or, for [Basis_not_answerable], in
+    {!Librarian_answer}. *)
 type wire_reason =
   | Expected_object
   | Expected_array
@@ -66,6 +71,7 @@ type wire_reason =
   | Empty_list
   | Not_ascending
   | Duplicate_entry of string
+  | Basis_not_answerable of answer_reserved_basis
 
 type wire_error =
   { path : wire_step list
@@ -119,6 +125,10 @@ let wire_reason_to_string = function
   | Empty_list -> "expected a non-empty array"
   | Not_ascending -> "expected entries in strictly ascending order"
   | Duplicate_entry identity -> Printf.sprintf "identity %s appears more than once" identity
+  | Basis_not_answerable Reserved_derived ->
+    "an answer may not state a derived basis: masc writes one for a synthesize op"
+  | Basis_not_answerable Reserved_personal ->
+    "an answer may not state a personal observation: the remember_personal op writes one"
 ;;
 
 let wire_error_to_string { path; reason } =

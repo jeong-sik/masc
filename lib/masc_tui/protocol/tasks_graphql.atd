@@ -74,9 +74,10 @@ type task_node = {
   unanswered_rejection <json name="unansweredRejection"> : task_unanswered_rejection nullable;
 }
 
+(* No [generatedAt] here: the reply's ETag is a hash of its body, so a clock
+   field would turn every revalidation into a full reply. *)
 type tasks_snapshot = {
-  generated_at <json name="generatedAt"> : string;
-  tasks : task_node list;
+  current_tasks <json name="currentTasks"> : task_node list;
 }
 
 type tasks_backlog_unavailable = {

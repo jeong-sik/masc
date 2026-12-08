@@ -1523,18 +1523,6 @@ let apply_http_reply ~now (m : Model.t) reply =
        | Msg.Workspace_mismatch _ -> (next, cmds)
        | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _ ->
            (next, Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keepers_roster } :: cmds))
-  | Msg.Reply_execution_enrichments enrichments ->
-      let next =
-        {
-          m with
-          fleet =
-            Fleet_store.apply_execution_enrichments ~observed_at:now enrichments
-              m.fleet;
-        }
-        |> refresh_sandboxes_fallback ~now
-        |> Model.sync_effective_scorecard ~now
-      in
-      (next, [])
   | Msg.Reply_keeper_turns { started_at; _ }
       when not (Fleet_store.current_turns_scope ~started_at m.fleet) -> (m, [])
   | Msg.Reply_keeper_turns { result = Ok (rows, observer_instance_id); _ } ->

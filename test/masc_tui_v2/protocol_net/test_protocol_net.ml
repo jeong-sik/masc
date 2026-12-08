@@ -2577,8 +2577,7 @@ let test_live_round1_wire_payloads () =
         "data": {
           "tasks": {
             "__typename": "TasksSnapshot",
-            "generatedAt": "2026-11-22T06:00:00Z",
-            "tasks": [
+            "currentTasks": [
               {
                 "taskId": "task-101",
                 "title": "Fix PTY EAGAIN",
@@ -3424,14 +3423,6 @@ let test_v25_data_pipeline_decoders () =
     (match extras.candle_summary with
      | Some (Wire_fleet.Candle_ready c) -> Some c.circulating_milli
      | Some (Wire_fleet.Candle_off | Wire_fleet.Candle_disabled _) | None -> None);
-  let enrichments, _ =
-    expect_ok "decode_execution_keeper_enrichments"
-      (Wire_fleet.decode_execution_keeper_enrichments
-         (parse_json
-            {|{ "keepers": [{ "name": "alpha-builder", "sandbox_profile": "remote_ssh" }] }|}))
-  in
-  Alcotest.(check bool) "execution enrichment sandbox_profile" true
-    ((List.hd enrichments).sandbox_profile = Some Wire_fleet.Profile_remote_ssh);
   let companies =
     Wire_fleet.group_by_company ~sandbox_profiles:extras.sandbox_profiles
       ~keeper_costs_24h:[ ("alpha-builder", 0.35) ]

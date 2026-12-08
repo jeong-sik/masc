@@ -3518,6 +3518,15 @@ let tasks_snapshot_typ =
           ~typ:(Schema.non_null (Schema.list (Schema.non_null task_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (s : tasks_snapshot) -> s.ts_tasks)
+      ; Schema.field "currentTasks"
+          ~doc:
+            "The tasks a screen lists: those that have not ended, in backlog \
+             order, then the latest ones that ended in the last day."
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null task_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : tasks_snapshot) ->
+            Task_visibility.listed
+              (Task_visibility.current ~now:(Time_compat.now ()) s.ts_tasks))
       ; Schema.field "backlog"
           ~typ:(Schema.non_null task_backlog_counts_typ)
           ~args:Arg.[]

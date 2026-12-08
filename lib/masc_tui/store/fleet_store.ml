@@ -1552,42 +1552,6 @@ let path_rest_for ~(keeper : Wire_fleet.keeper_summary) t =
 
 let turn_pulse t name = String_map.find_opt name t.turn_pulses
 
-let apply_execution_enrichments ~observed_at (enrichments, candle_opt) t =
-  let by_name = Hashtbl.create (max 8 (List.length enrichments)) in
-  let sandbox_profiles =
-    List.fold_left
-      (fun acc (e : Wire_fleet.execution_keeper_enrichment) ->
-        Hashtbl.replace by_name e.keeper_name e;
-        match e.sandbox_profile with
-        | Some p -> String_map.add e.keeper_name p acc
-        | None -> acc)
-      t.sandbox_profiles enrichments
-  in
-  let keepers =
-    Observed.map
-      (List.map (fun (k : Wire_fleet.keeper_summary) ->
-           match Hashtbl.find_opt by_name k.name with
-           | None -> k
-           | Some e ->
-               let total_turns =
-                 if Observed.is_value k.total_turns then k.total_turns
-                 else
-                   match e.total_turns with
-                   | Some tt -> Observed.known ~observed_at tt
-                   | None -> k.total_turns
-               in
-               { k with total_turns }))
-      t.keepers
-  in
-  let candle_summary_fallback =
-    (* Execution is a fallback until the scoped Gate reports its projection,
-       including a Gate that has withheld Candle for this reader. *)
-    match t.roster_read_order.observer_instance_id, candle_opt with
-    | None, (Some _ as supplied) -> supplied
-    | Some _, _ | None, None -> t.candle_summary_fallback
-  in
-  { t with keepers; sandbox_profiles; candle_summary_fallback }
-
 let enrich_scorecard f t =
   let raw_shell_scorecard =
     match t.raw_shell_scorecard with

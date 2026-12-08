@@ -1255,7 +1255,8 @@ let decode_tasks_graphql json =
   | Tasks_graphql_t.TasksBacklogUnavailable u ->
       Error ("tasks backlog unavailable: " ^ u.Tasks_graphql_t.detail)
   | Tasks_graphql_t.TasksSnapshot snap ->
-      decode_list "tasks.tasks" map_graphql_task snap.Tasks_graphql_t.tasks
+      decode_list "tasks.currentTasks" map_graphql_task
+        snap.Tasks_graphql_t.current_tasks
 
 type review_observation_state =
   | Review_unobserved

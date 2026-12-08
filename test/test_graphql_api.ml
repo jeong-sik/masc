@@ -2427,9 +2427,7 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
       current_backlog with
       tasks;
       pending_completion_rejections =
-        [ mk_rejection ~task_id:"t-claimed" ~committed_at:"2026-01-01T00:01:30Z"
-        ; mk_rejection ~task_id:"t-inprog" ~committed_at:"2026-01-01T00:02:10Z"
-        ];
+        [ mk_rejection ~task_id:"t-claimed" ~committed_at:"2026-01-01T00:01:30Z" ];
       delivered_completion_rejections =
         [ mk_rejection ~task_id:"t-inprog" ~committed_at:"2026-01-01T00:02:45Z" ];
     };
@@ -2443,6 +2441,7 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
           ... on TasksSnapshot {
             generatedAt
             backlog { todo claimed inProgress awaitingVerification done cancelled }
+            currentTasks { taskId }
             tasks {
               id
               taskId
@@ -2495,6 +2494,11 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     (backlog |> member "cancelled" |> to_int);
   let rows = snap |> member "tasks" |> to_list in
   Alcotest.(check int) "6 tasks returned" 6 (List.length rows);
+  Alcotest.(check (list string))
+    "currentTasks leaves out the two that ended long ago"
+    [ "t-todo"; "t-claimed"; "t-inprog"; "t-await" ]
+    (snap |> member "currentTasks" |> to_list
+     |> List.map (fun r -> r |> member "taskId" |> to_string));
   let find_row tid =
     List.find (fun r -> r |> member "taskId" |> to_string = tid) rows
   in
@@ -2545,9 +2549,9 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
   Alcotest.(check string) "t-claimed rejection delivery"
     "AWAITING_DELIVERY" (r_claim_rej |> member "delivery" |> to_string);
   let r_prog_rej = find_row "t-inprog" |> member "unansweredRejection" in
-  Alcotest.(check string) "t-inprog delivered overrides pending committedAt"
+  Alcotest.(check string) "t-inprog rejection committedAt"
     "2026-01-01T00:02:45Z" (r_prog_rej |> member "committedAt" |> to_string);
-  Alcotest.(check string) "t-inprog delivered overrides pending delivery"
+  Alcotest.(check string) "t-inprog rejection delivery"
     "DELIVERED" (r_prog_rej |> member "delivery" |> to_string);
   (* Corrupt primary & recovery backlog -> TasksBacklogUnavailable *)
   let recovery_path = Workspace_backlog.backlog_recovery_path config in

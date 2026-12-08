@@ -875,6 +875,7 @@ union TasksResult = TasksBacklogUnavailable | TasksSnapshot
 type TasksSnapshot {
   generatedAt: String!
   tasks: [Task!]!
+  currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
 }

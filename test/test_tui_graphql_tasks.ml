@@ -103,7 +103,7 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
     [ "tasks"
     ; "TasksSnapshot"
     ; "TasksBacklogUnavailable"
-    ; "generatedAt"
+    ; "currentTasks"
     ; "taskId"
     ; "title"
     ; "description"
@@ -141,7 +141,10 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
       Alcotest.(check bool)
         ("generated query selects " ^ tok) true
         (contains_substring ~needle:tok Tasks_query.query))
-    required_wire_tokens
+    required_wire_tokens;
+  Alcotest.(check bool)
+    "no clock field, so an unchanged list keeps its ETag" false
+    (contains_substring ~needle:"generatedAt" Tasks_query.query)
 
 let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   with_workspace @@ fun ~config ->
@@ -168,8 +171,20 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
       committed_at;
     }
   in
+  (* [currentTasks] drops a Task that ended more than a day ago, so the two
+     that must be listed end just before this run. *)
+  let seconds_ago s =
+    Masc_domain.iso8601_of_unix_seconds (Unix.gettimeofday () -. s)
+  in
+  let done_at = seconds_ago 120.0 in
+  let cancelled_at = seconds_ago 60.0 in
+  let long_ago = seconds_ago (3.0 *. 86_400.0) in
   let seeded =
-    [ make_task ~id:"t-todo" ~title:"Todo item" ~description:"" ~priority:1
+    [ make_task ~id:"t-old" ~title:"Ended days ago" ~priority:3
+        ~created_at:"2026-12-01T00:00:00Z"
+        (Masc_domain.Done
+           { assignee = "keeper-d"; completed_at = long_ago; notes = None })
+    ; make_task ~id:"t-todo" ~title:"Todo item" ~description:"" ~priority:1
         ~created_at:"2026-12-01T00:00:01Z" Masc_domain.Todo
     ; make_task ~id:"t-claim" ~title:"Claimed item" ~description:"Details here"
         ~priority:2 ~created_at:"2026-12-01T00:00:02Z"
@@ -193,7 +208,7 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
         (Masc_domain.Done
            {
              assignee = "keeper-d";
-             completed_at = "2026-12-01T00:04:00Z";
+             completed_at = done_at;
              notes = Some "verified";
            })
     ; make_task ~id:"t-cancel" ~title:"Cancelled item" ~priority:4
@@ -201,7 +216,7 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
         (Masc_domain.Cancelled
            {
              cancelled_by = "operator";
-             cancelled_at = "2026-12-01T00:05:00Z";
+             cancelled_at;
              reason = Some "superseded";
            })
     ]
@@ -212,9 +227,7 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
       current with
       tasks = seeded;
       pending_completion_rejections =
-        [ mk_rejection ~task_id:"t-claim" ~committed_at:"2026-12-01T00:01:15Z"
-        ; mk_rejection ~task_id:"t-prog" ~committed_at:"2026-12-01T00:02:10Z"
-        ];
+        [ mk_rejection ~task_id:"t-claim" ~committed_at:"2026-12-01T00:01:15Z" ];
       delivered_completion_rejections =
         [ mk_rejection ~task_id:"t-prog" ~committed_at:"2026-12-01T00:02:40Z" ];
     };
@@ -236,7 +249,10 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
     ok_or_fail "decode_tasks_graphql"
       (Wire_work.decode_tasks_graphql (run_query ()))
   in
-  Alcotest.(check int) "6 decoded tasks" 6 (List.length decoded);
+  Alcotest.(check (list string))
+    "not ended in backlog order, then recently ended newest first"
+    [ "t-todo"; "t-claim"; "t-prog"; "t-verify"; "t-cancel"; "t-done" ]
+    (List.map (fun (t : Wire_work.task) -> t.id) decoded);
   let find tid =
     List.find (fun (t : Wire_work.task) -> String.equal t.id tid) decoded
   in
@@ -277,7 +293,7 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   let r_prog = find "t-prog" in
   (match r_prog.unanswered_rejection with
    | Some { committed_at; delivery = Wire_work.Delivered } ->
-       Alcotest.(check string) "delivered overrides pending"
+       Alcotest.(check string) "delivered rej at"
          "2026-12-01T00:02:40Z" committed_at
    | Some { delivery = Wire_work.Awaiting_delivery; _ } | None ->
        Alcotest.fail "expected Delivered for t-prog");
@@ -296,15 +312,15 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   (match (find "t-done").status with
    | Wire_work.Done { assignee; completed_at; notes } ->
        Alcotest.(check string) "done assignee" "keeper-d" assignee;
-       Alcotest.(check string) "completed_at" "2026-12-01T00:04:00Z" completed_at;
+       Alcotest.(check string) "completed_at" done_at completed_at;
        Alcotest.(check (option string)) "notes" (Some "verified") notes
    | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
    | Wire_work.AwaitingVerification _ | Wire_work.Cancelled _ ->
        Alcotest.fail "expected Done");
   (match (find "t-cancel").status with
-   | Wire_work.Cancelled { cancelled_by; cancelled_at; reason } ->
+   | Wire_work.Cancelled { cancelled_by; cancelled_at = decoded_at; reason } ->
        Alcotest.(check string) "cancelled_by" "operator" cancelled_by;
-       Alcotest.(check string) "cancelled_at" "2026-12-01T00:05:00Z" cancelled_at;
+       Alcotest.(check string) "cancelled_at" cancelled_at decoded_at;
        Alcotest.(check (option string)) "reason" (Some "superseded") reason
    | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
    | Wire_work.AwaitingVerification _ | Wire_work.Done _ ->

@@ -2742,8 +2742,7 @@ let test_planning_retains_completed_tasks_across_refresh () =
             Tg_t.tasks =
               Tg_t.TasksSnapshot
                 {
-                  Tg_t.generated_at = "2026-11-20T00:00:00Z";
-                  tasks =
+                  Tg_t.current_tasks =
                     [
                       {
                         Tg_t.task_id = "t-1";

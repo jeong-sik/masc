@@ -8,52 +8,6 @@ type observation = Dashboard_projection_read.observation = {
   completeness : Dashboard_projection_read.completeness;
 }
 
-(* How many tasks that reached a terminal status inside the recency window the
-   execution payload carries. The window itself is the filter; this bounds the
-   payload when a burst of tasks ends at once. *)
-let recent_terminal_limit = 20
-
-(* Tasks that reached a terminal status within [cutoff], newest first, bounded
-   by [recent_terminal_limit].
-
-   Ordering is part of the contract, not a presentation detail: the previous
-   implementation truncated in backlog order, which is insertion order, so once
-   more than the limit ended inside the window the surfaced rows were the
-   *oldest* of them — new tasks append — and a panel labelled "recent" omitted
-   the most recent entries.
-
-   Pure and separately exported so the ordering is testable without booting a
-   workspace; the payload builder holds no second copy of this rule. *)
-let task_terminal_timestamp (t : Masc_domain.task) =
-  (* Exhaustive on [task_status]: a new terminal status must name its own
-     recency field here rather than silently never appearing. *)
-  match t.task_status with
-  | Masc_domain.Done { completed_at; _ } -> Some completed_at
-  | Masc_domain.Cancelled { cancelled_at; _ } -> Some cancelled_at
-  | Masc_domain.Todo
-  | Masc_domain.Claimed _
-  | Masc_domain.InProgress _
-  | Masc_domain.AwaitingVerification _ -> None
-;;
-
-let recent_terminal_tasks ~cutoff (tasks : Masc_domain.task list) : Masc_domain.task list =
-  tasks
-  |> List.filter_map (fun (t : Masc_domain.task) ->
-    let terminal_at = task_terminal_timestamp t in
-    match terminal_at with
-    | None -> None
-    | Some timestamp ->
-      (* An unparseable timestamp places the row in neither the window nor the
-         ordering, so it is left out of this panel rather than pinned to an
-         invented time. The task still counts toward [total]. *)
-      (match Masc_domain.parse_iso8601_opt timestamp with
-       | Some ts when ts >= cutoff -> Some (ts, t)
-       | Some _ | None -> None))
-  |> List.sort (fun (left, _) (right, _) -> Float.compare right left)
-  |> take recent_terminal_limit
-  |> List.map snd
-;;
-
 let canonical_workspace_root (config : Workspace.config) =
   let paths = Server_base_path_diagnostics.detect
     ~effective_base_path:config.base_path ~effective_masc_root:(Workspace.masc_dir config) () in
@@ -922,18 +876,12 @@ let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
       ]
     in
     let now = Time_compat.now () in
-    let recent_cutoff = now -. Masc_time_constants.day in
-    (* 24 hours *)
-    let active_tasks =
-      List.filter
-        (fun (t : Masc_domain.task) ->
-           not (Masc_domain.task_status_is_terminal t.task_status))
-        tasks
-    in
-    let recent_done = recent_terminal_tasks ~cutoff:recent_cutoff tasks in
+    let listed_tasks = Task_visibility.current ~now tasks in
+    let active_tasks = listed_tasks.active in
+    let recent_done = listed_tasks.recent in
     let next_deadline_unix =
       let deadlines = List.filter_map (fun task ->
-        Option.bind (task_terminal_timestamp task) Masc_domain.parse_iso8601_opt
+        Option.bind (Task_visibility.terminal_timestamp task) Masc_domain.parse_iso8601_opt
         |> Option.map (fun at -> Float.next_after (at +. Masc_time_constants.day) infinity))
           recent_done in
       let policy_deadline = match policy_deadline, snapshot_observation.next_deadline_unix with
@@ -943,13 +891,9 @@ let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
         match earliest with None -> Some at | Some earlier -> Some (Float.min earlier at))
         policy_deadline deadlines
     in
-    (* Cap removed (2026-04-16): active_tasks is already bounded by
-         how many tasks exist in state, and recent_done is capped at 20
-         above. The previous [take 50] silently truncated the backlog in
-         the dashboard planning view at exactly 50 entries, which surfaced
-         as a "total tasks = 50" bug once the real backlog exceeded that
-         number. The raw list is surfaced instead; frontend paginates. *)
-    let all_visible = active_tasks @ recent_done in
+    (* No cap on the active Tasks: a former [take 50] truncated the backlog and
+       read as "total tasks = 50". The frontend paginates. *)
+    let all_visible = Task_visibility.listed listed_tasks in
     let task_fields =
       [ ( "tasks"
         , `List (task_list_rows ~goal_task_index ~unanswered_rejections all_visible) )

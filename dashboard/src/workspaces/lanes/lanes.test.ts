@@ -9,6 +9,8 @@ import { markViewSnapshot, resetObserverStateForTests, viewProvenance } from '..
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { ROUTE } from '../../routes/paths'
+import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { observedAbsent, observedValue } from '../../core/resource-cache'
 import type { KeeperRosterItem } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
@@ -2045,6 +2047,7 @@ describe('WorkflowsTab DOM integration', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     resetAuthStateForTests()
+    resetRouterForTests()
     resetWorkflowsTabReadsForTest()
     resetRelayEnvironmentForTest()
     resourceCache.clearAll()
@@ -4834,7 +4837,7 @@ describe('WorkflowsTab DOM integration', () => {
     })
 
     await act(async () => {
-      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
     })
     await waitFor(() => {
       expect(container.querySelector('[data-testid^="lane-head-btn-"]')).not.toBeNull()
@@ -4966,7 +4969,7 @@ describe('WorkflowsTab DOM integration', () => {
     const goalTags = () => [...container.querySelectorAll('.pb-goal-tag')].map((el) => el.textContent?.trim())
 
     await act(async () => {
-      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
     })
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="lanes-view-patchbay"]') as HTMLButtonElement)
@@ -5003,6 +5006,109 @@ describe('WorkflowsTab DOM integration', () => {
       expect(goalTags()).toEqual(['뒤늦게 도착한 목표', '새로 읽어 온 목표'])
     })
     expect(container.querySelector('[data-testid="patchbay-rack-root"]')).toBe(rackBefore)
+  })
+
+  it('reads the Lanes view from the address and writes it back when the view switch is pressed', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql')) {
+        const bodyText = typeof init?.body === 'string' ? init.body : ''
+        if (`${url} ${bodyText}`.includes('PatchbayRelayQuery')) {
+          return jsonResponse({
+            data: {
+              patchbay: {
+                groups: [],
+                refusedGroups: [],
+                unresolvedKeepers: [],
+                patches: [],
+                refusedPatches: [],
+                availableTools: [],
+                availableAddons: [],
+                goalThroughput: {
+                  activeGoalCount: 0,
+                  patchedGroupCount: 0,
+                  idleVoiceCount: 0,
+                  busyVoiceCount: 0,
+                  queuedInboxCount: 0,
+                  stalledDigestCount: 0,
+                  activeCableCount: 0,
+                  linkedGoalIds: [],
+                },
+                stateError: null,
+                configuredKeeperNames: [],
+                aiCoverAvailable: false,
+              },
+            },
+          })
+        }
+        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] }, { clients: [] })
+      }
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+    const rack = () => container.querySelector('[data-testid="patchbay-rack-root"]')
+    const pressed = (view: 'patchbay' | 'flows') =>
+      container.querySelector(`[data-testid="lanes-view-${view}"]`)?.getAttribute('aria-pressed')
+
+    // A reload or a shared link: the address already names the Patchbay when the page is drawn.
+    navigate(`${ROUTE.lanes}?view=patchbay`)
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(rack()).not.toBeNull()
+    })
+    expect(pressed('patchbay')).toBe('true')
+    expect(pressed('flows')).toBe('false')
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-view-flows"]') as HTMLButtonElement)
+    })
+    expect(currentRoute.value.query.view).toBeUndefined()
+    expect(window.location.hash).toBe('#/lanes')
+    expect(rack()).toBeNull()
+    expect(pressed('flows')).toBe('true')
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-view-patchbay"]') as HTMLButtonElement)
+    })
+    expect(window.location.hash).toBe('#/lanes?view=patchbay')
+    await waitFor(() => {
+      expect(rack()).not.toBeNull()
+    })
+
+    // The browser's back and forward buttons change the address and tell the router's listener, nothing else.
+    const stopRouter = initAPlusRouter()
+    try {
+      await act(async () => {
+        window.location.hash = '#/lanes'
+        window.dispatchEvent(new Event('hashchange'))
+      })
+      expect(rack()).toBeNull()
+      expect(pressed('flows')).toBe('true')
+
+      await act(async () => {
+        window.location.hash = '#/lanes?view=patchbay'
+        window.dispatchEvent(new Event('hashchange'))
+      })
+      await waitFor(() => {
+        expect(rack()).not.toBeNull()
+      })
+      expect(pressed('patchbay')).toBe('true')
+    } finally {
+      stopRouter()
+    }
   })
 })
 

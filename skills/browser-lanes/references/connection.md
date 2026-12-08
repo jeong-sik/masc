@@ -37,8 +37,7 @@ browser_binding_required는 tabId가 어느 브라우저의 것인지 빠졌다�
     풀린 것으로 본다.
     프레임은 snapshot 으로
     다룬다: snapshot 이 iframe 내용을 ref 와 함께 담고, 그 ref 나 role·글 `target` 으로
-    프레임 안을 누르고 채운다. 터치·`set_viewport`·`activate_tab` 은 하지
-    않는다. `press_key` 는
+    프레임 안을 누르고 채운다. `press_key` 는
     이름 있는 키와 ASCII 문자만 누르고, 다른 글자는 `type_text` 로 친다. 이동·닫기·
     입력은 그 공간에서 에이전트가 연 페이지만 한다(첫 페이지 `p1` 포함). 그 공간에서
     운영자가 연 탭은 목록에는 나오지만 읽거나 옮기거나 누르면 거절된다. 로그인이
@@ -97,6 +96,13 @@ Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다
    완료 답변 자체를 로그인 성공으로 기록하지 않는다. 원래 페이지가 없거나 연결이
    끊겼다면 관측한 상태를 알리고, 다른 공간으로 재개 권한을 옮겨 해석하지 않는다.
 
+`masc_ask`는 질문을 저장하고 반환하며, 기록된 답변은 원래 질문·context·Task/Goal
+결속과 함께 Keeper를 다시 깨운다. BrowserAct가 Ask를 자동 생성하거나 답변을
+검사하지는 않으므로, Keeper가 두 도구를 위 순서로 사용해야 한다.
+
+근거: [Ego Space 협업](https://www.egolite.app/document/en/docs/space),
+설치된 `ego-browser skill`의 “User control and completion”.
+
 ## Profile과 Space 구분하기
 
 Profile은 로그인 묶음이고, Space는 한 Profile 안에 있는 탭 묶음이다. 운영자가 부르는 이름은
@@ -121,7 +127,7 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
 - 다른 Profile의 로그인이 필요하면 `profile`에 그 Profile의 id를 준다(예: `Default`). 표시 이름이 아니다.
   id는 `list_spaces`의 `profiles`에서 읽는다.
   같은 Profile의 Space는 로그인을 같이 쓴다.
-- Profile을 대신 골라 줄 수 없으면 거절하면서 운영자가 선언한 Profile을 알려 준다. 그중에서 골라 다시 부른다.
+- Profile을 대신 골라 줄 수 없으면 거절한다. `list_spaces`의 `profiles`에서 골라 다시 부른다.
 - 이름 하나가 Space 하나다. 이미 열린 이름이면 그 연결을 `alreadyOpen: true`로 답한다.
 - 이름은 Keeper 사이에 공유된다. 다른 Keeper가 연 이름을 부르면 그 Space의 연결을 받는다. 내가 쓸 수 없는 설치가 맡은 이름은 거절되니 다른 이름을 고른다.
   혼자 쓸 Space는 이름에 자기 Keeper 이름을 넣는다. `alreadyOpen: true`로 받은 Space가
@@ -137,13 +143,6 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
 - Page를 남기고(`keep`) 끝냈거나 내가 열지 않은 탭이 남아 있으면 Space가 닫히지 않는다.
   그 Space는 운영자 것이 되고 이름을 계속 쥔다. 그 이름은 열리지 않으니 다른 이름을 고른다.
 
-`masc_ask`는 질문을 저장하고 반환하며, 기록된 답변은 원래 질문·context·Task/Goal
-결속과 함께 Keeper를 다시 깨운다. BrowserAct가 Ask를 자동 생성하거나 답변을
-검사하지는 않으므로, Keeper가 두 도구를 위 순서로 사용해야 한다.
-
-근거: [Ego Space 협업](https://www.egolite.app/document/en/docs/space),
-설치된 `ego-browser skill`의 “User control and completion”.
-
 ## 사용자 소유로 남은 Space 회수
 
 인계(Take over)와 소유 확정은 다르다. 인계만 하면 Space는
@@ -157,8 +156,8 @@ task가 끝나 사용자 소유로 남으면 live lane은 그 Space를 열지 �
 목록이 비고, `inventoryIssues`에 `ego_user_owned_space`(Space 이름, 관찰
 시각)가 올라온다. 이유 없이 비어 있는 게 아니라 거부 중이다.
 
-운영자가 그 Space에서 계속하겠다고 말한 뒤에만 BrowserAct `take_over`를
-`lane: "live"`로, clientId 없이 부른다. worker가 `claimTaskSpace`로 소유권을
+운영자가 `operator_space_id`로 선언한 Space는 BrowserAct `take_over`를
+`lane: "live"`로, clientId 없이 불러 되찾는다. worker가 `claimTaskSpace`로 소유권을
 돌려받고 스스로 다시 연결하므로 worker를 재시작하지 않는다. 영수증은
 `reclaimed: true`와 Space 이름을 싣고 탭은 싣지 않는다. 이후 탭 목록부터
 다시 읽는다. `claimTaskSpace` 없이 `takeOverTaskSpace`를 쓰면 안전하게

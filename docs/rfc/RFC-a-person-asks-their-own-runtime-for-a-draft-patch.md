@@ -3,7 +3,7 @@ rfc: "a-person-asks-their-own-runtime-for-a-draft-patch"
 title: "사람이 고른 자기 런타임에게 말로 물어 패치 초안을 받는다"
 status: Draft
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-09
 author: jeong-sik
 related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays"]
 ---
@@ -30,6 +30,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
 - 사람이 자기 런타임에게 무언가를 묻는 길은 지금 개인 Keeper 턴 하나다(`lib/server/server_preview_keeper_turn.ml:486-573`).
   - Keeper 가 있어야 돈다.
   - 도구 없이 돈다. 런타임 자체 도구도 꺼져 있고(`Native_none`) MASC MCP 도 붙지 않는다.
+  - Codex 런타임의 턴은 시작 전에 거절된다. Codex 는 자체 도구를 끌 수 없다(`lib/runtime/runtime_codex_app_server.mli:45`). multi-account 프로세스는 자체 도구가 있는 턴을 거절한다(`lib/server/server_preview_keeper_turn.ml:278`, `:446-449`).
 
 ## 2. 결정
 
@@ -53,10 +54,12 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
   - 개인 Keeper 화면의 런타임 선택(`dashboard/src/workspaces/keepers/personal-keepers-workspace.ts:479-500`)과 같은 값을 보인다.
 - 설치 런타임(운영자가 값을 내는 runtime.toml 의 런타임)은 목록에 넣지 않는다. 운영자도 자기 계정에 이은 런타임으로 묻는다.
   - 이유: 이 도우미는 사람이 자기 계정으로 쓰는 기능이다. 설치 런타임을 열면 그 비용을 누가 허락했는지 새로 정해야 한다.
-- 도구를 단 턴을 돌릴 수 있는 종류만 고를 수 있다.
-  - 지금은 Claude Code 와 Codex app server 다. 두 `run_turn` 이 `?dynamic_tools` 를 받는다(`lib/runtime/runtime_claude_code.mli:672`, `lib/runtime/runtime_codex_app_server.mli:538`).
-  - 다른 종류는 목록에 보이되 고를 수 없고, 이유를 같이 보인다.
-  - 서버가 런타임 종류를 `match` 해서 정한다. 종류 이름 문자열을 견주지 않는다.
+- 고를 수 있는 종류는 두 조건을 다 채운다. 서버가 단 도구(`?dynamic_tools`)를 받고, 자체 도구를 끈 채(`Native_none`) 돈다.
+  - 지금은 Claude Code 하나다(`lib/runtime/runtime_claude_code.mli:672`).
+  - Codex app server 는 `?dynamic_tools` 를 받지만(`lib/runtime/runtime_codex_app_server.mli:538`) 자체 도구를 끌 수 없다. 목록에 보이되 고를 수 없고, 그 이유를 같이 보인다.
+  - 그 밖의 종류도 목록에 보이되 고를 수 없고, 이유를 같이 보인다.
+  - 서버가 런타임 종류와 자체 도구 설정(posture)을 `match` 해서 정한다. 판정은 개인 Keeper 턴과 같은 `Runtime_account_access.authorize_native` 를 쓴다. 종류 이름 문자열을 견주지 않는다.
+  - Codex 가 자체 도구를 끌 수 있게 되면, 도우미 코드를 고치지 않아도 같은 판정으로 고를 수 있게 된다.
 
 ### 2.3 서버가 다는 도구 둘
 
@@ -68,7 +71,11 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
 | `patchbay_propose` | 초안 TOML 하나와 짧은 설명을 낸다. 서버가 §2.4 검사를 돌린다. 통과하면 이 턴의 답으로 받고, 아니면 문제 목록을 도구 결과로 돌려준다 |
 
 - 도우미 검사는 저장 검사에 하나를 더한다. 출발 잭이 울리지 않으면(`produced = false`) 거절한다. 그럴듯하지만 아무 일도 하지 않는 초안을 막는다.
+  - 이 검사는 P 스택이 `produced` 를 정한 뒤에야 뜻이 있다. 그 전에는 울리는 잭이 적어서 거의 모든 초안이 거절된다. 그래서 도우미는 P 스택 뒤에 만든다(§5).
 - 런타임은 거절 이유를 읽고 고쳐서 다시 낼 수 있다. 한 턴에서 마지막으로 받은 초안이 답이다.
+- 한 턴 안의 `patchbay_propose` 횟수에 상한을 두지 않는다. 턴은 런타임이 끝내고, 비용은 고른 사람의 계정이 낸다.
+  - 평가 보고(§3)에 경우마다 제안 횟수와 턴 시간을 같이 적는다.
+  - 긴 턴이 프록시에서 끊기는 일(§6)이 평가에서 보이면, 그 수치를 보고 다시 정한다.
 - 런타임은 초안 없이 글로만 답할 수 있다. 질문이 모호하면 되묻는다. 이때 편집 중 초안은 바뀌지 않는다.
 - 런타임에게는 TOML 을 보인다. 서버가 편집 중 초안을 엄격하게 읽고 `to_toml_string` 으로 다시 써서 프롬프트에 넣는다.
 - 프롬프트 본문은 `config/prompts/patch-assistant.md` 에 둔다. 코드에 넣지 않는다.
@@ -104,7 +111,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
 |---|---|---|
 | `PatchAssistantProposed` | 받은 초안이 있다 | 초안(`PatchbayPatch` 모양), 그래프 차이, 런타임의 답글 |
 | `PatchAssistantReplied` | 초안 없이 답했다 | 런타임의 답글 |
-| `PatchAssistantRefused` | 턴을 시작하지 않았다 | 이유 enum: 사람이 아님, 그 사람의 런타임이 아님, 도구 턴을 못 도는 종류, 패치베이를 읽을 권한 없음, 편집 중 초안을 읽지 못함 |
+| `PatchAssistantRefused` | 턴을 시작하지 않았다 | 이유 enum: 사람이 아님, 그 사람의 런타임이 아님, 서버 도구를 달 수 없는 종류, 자체 도구를 끌 수 없는 종류, 패치베이를 읽을 권한 없음, 편집 중 초안을 읽지 못함 |
 | `PatchAssistantFailed` | 턴이 실패했다 | 런타임이 낸 오류 |
 
 - 새 타입은 Node 가 아니다. `id` 라는 이름의 칸을 두지 않는다(task-4486 권고).
@@ -114,7 +121,9 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
      - `Runtime_account_access.request` 에 생성자 `Patch_assistant_turn { owner; pat; runtime_id }` 를 더한다.
      - PAT 이면 그 범위에 그 런타임, `Direct` 채널, `Effect.Invoke_model` 이 있어야 한다.
      - 사람이 아닌 caller(서비스, player)는 거절한다.
-  2. 역할이 `CanReadState` 를 가진다. `patchbay_catalog` 가 패치베이를 읽기 때문이다.
+  2. 패치베이를 읽을 수 있다. `patchbay_catalog` 가 패치베이를 읽기 때문이다.
+     - mutation 을 GraphQL 권한 표(`authorize_entry`, `lib/graphql_api.ml:1502`)에 `CanReadState` 로 올린다.
+     - 그래서 역할과 권한 좁힘(`narrowing`)을 다른 필드와 같은 길로 본다.
 - 두 도구에는 `Effect.Use_tool` 을 묻지 않는다. 둘 다 패치베이를 읽기만 하고, 그 읽기는 2번이 이미 본다.
 - 저장 권한은 묻지 않는다. 도우미는 초안만 낸다. 저장은 지금 저장 경로의 권한을 따른다.
 - 비용은 고른 런타임의 계정이 낸다. 서버는 새 한도를 두지 않는다.
@@ -176,3 +185,4 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
 
 - 운영자 계정의 자기 런타임 목록이 비어 있지 않은지. 비어 있으면 운영자는 계정을 먼저 이어야 도우미를 쓸 수 있다. S2 를 시작할 때 `masc_my_runtimes` 로 확인한다. 이 RFC 를 쓰면서는 확인하지 못했다.
 - 턴이 길면 앞단 프록시가 응답을 먼저 끊을 수 있다. S2 에서 개인 Keeper 턴이 같은 문제를 어떻게 다루는지 보고 같은 방식을 따른다.
+- 지금 고를 수 있는 런타임은 Claude Code 하나다(§2.2). 그래서 §3 기준은 Claude Code 로 닿아야 한다. 닿지 않으면 프롬프트와 도구를 고친다. 기준은 낮추지 않는다.

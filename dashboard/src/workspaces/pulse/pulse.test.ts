@@ -11,6 +11,7 @@ import {
   resourceCache,
 } from '../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../core/time-window'
+import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetAuthStateForTests, authSession } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
@@ -1878,5 +1879,82 @@ describe('PulseWorkspace DOM Integration', () => {
       (el) => !el.closest('.uplot-mount'),
     )
     expect(inlineStyled).toHaveLength(0)
+  })
+
+  it('refetches taskLoop on task SSE topic while ignoring unrelated board/keeper_turn/candle SSE topics', async () => {
+    const observerListeners = new Set<(frame: observer.ObserverFrame) => void>()
+    const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      observerListeners.add(listener)
+      return () => {
+        observerListeners.delete(listener)
+      }
+    })
+    const emitObserverFrame = (frame: observer.ObserverFrame) => {
+      for (const listener of observerListeners) listener(frame)
+    }
+
+    let taskLoopCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/graphql') && url.includes('pulseTaskLoopQuery')) {
+        taskLoopCalls += 1
+        return json({
+          data: {
+            taskLoop: {
+              __typename: 'TaskLoopSnapshot',
+              windowDays: 1,
+              generatedAt: '2026-12-06T00:00:00Z',
+              windowStart: '2026-12-05T00:00:00Z',
+              windowEnd: '2026-12-06T00:00:00Z',
+              approved: taskLoopCalls === 1 ? 2 : 7,
+              rejected: 0,
+              submitToVerdict: null,
+              verdictsWithoutSubmission: 0,
+              rejectionToNextMove: null,
+              rejectionToResubmission: null,
+              afterRejection: { resubmitted: 0, released: 0, cancelled: 0, completed: 0, unanswered: 0 },
+              unreadableRows: 0,
+            },
+          },
+        })
+      }
+      if (url.includes('/graphql')) {
+        return json({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] },
+          },
+        })
+      }
+      return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [], data: {} })
+    }))
+
+    try {
+      const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+          .toBe('승인 2 · 반려 0 (반려 0%)')
+      })
+      expect(taskLoopCalls).toBe(1)
+
+      // Unrelated SSE topics: board, keeper_turn, candle -> 0 taskLoop refetches
+      emitObserverFrame({ id: 'b1', event: 'board', data: { topic: 'board' }, raw: '{}' })
+      emitObserverFrame({ id: 'k1', event: 'keeper_turn', data: { topic: 'keeper_turn' }, raw: '{}' })
+      emitObserverFrame({ id: 'c1', event: 'candle', data: { topic: 'candle' }, raw: '{}' })
+      await new Promise((r) => setTimeout(r, 550))
+      expect(taskLoopCalls).toBe(1)
+
+      // Task SSE topic -> exactly 1 taskLoop refetch
+      emitObserverFrame({ id: 't1', event: 'task', data: { topic: 'task' }, raw: '{}' })
+      await waitFor(() => {
+        expect(taskLoopCalls).toBe(2)
+        expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+          .toBe('승인 7 · 반려 0 (반려 0%)')
+      })
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

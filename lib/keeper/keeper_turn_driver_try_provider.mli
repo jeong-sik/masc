@@ -81,6 +81,12 @@ type turn_starts =
             never past this turn's input. [None] with no open turn,
             a [Reset] after its [Opened], a baseline of another trace, or a
             history shorter than the baseline. *)
+  ; continues : Keeper_turn_log_store.continuation
+        (** Whether the last unit on this trace ended with a turn that
+            rolled over (RFC turn-rolls-over-when-one-turn-overflows-the-window,
+            D4). An [Opened] ends no unit, so the answer is the same before
+            and after this turn's admission. A log this process cannot read
+            says [No_rolled_over_turn]. *)
   }
 
 val turn_starts :
@@ -374,22 +380,57 @@ type request_input =
     program-owned review carries original evidence, without a fabricated trace
     or read end and without history eviction or result-marker retries. *)
 
+(** What a turn does once a request it sent passes the input limit (RFC
+    turn-rolls-over-when-one-turn-overflows-the-window, D8). *)
+type past_input_limit =
+  | Rolls_over
+      (** The heartbeat lane: its next cycle is a new turn, which takes the
+          work up. *)
+  | Runs_to_size_refusal
+      (** A chat operation, whose stream would end with no answer, or a run
+          with no next cycle. The provider's size refusal moves its window. *)
+
+(** What one attempt has seen for the rollover (R2, R3, R7): the provider's
+    count of the request the next tool boundary follows, and how this turn's
+    opening request was composed and answered. *)
+type rollover_watch
+
+val rollover_watch : unit -> rollover_watch
+
+val watch_invocation_started : rollover_watch -> unit
+(** A new Agent Core invocation of the attempt. Until its own first answer, a
+    tool boundary follows a restored response and closes nothing. *)
+
+val watch_composed : rollover_watch -> opens_turn:bool -> on_ledger:bool -> unit
+(** The attempt composed a request. The first that opens the turn says
+    whether it read a ledger ([on_ledger]). *)
+
+val watch_answered : rollover_watch -> input_tokens:int option -> unit
+(** The provider answered the request last composed, with its count when it
+    reported one. The first answer after the opening request is that
+    request's. Said by the AfterTurn hook, before the answer's tools run. *)
+
 val closing_at_input_limit :
   keeper_name:string ->
   runtime_id:string ->
   request_input:request_input ->
+  past_input_limit:past_input_limit ->
+  continues:Keeper_turn_log_store.continuation ->
   input_limit:Llm_provider.Input_budget.t option Lazy.t ->
-  answered_input_tokens:(unit -> int option) ->
+  watch:rollover_watch ->
   Runtime_agent.cooperative_yield_probe option ->
   Runtime_agent.cooperative_yield_probe option
 (** The rollover (RFC turn-rolls-over-when-one-turn-overflows-the-window, R1-R3,
-    D1). The returned probe asks [probe] first; any yield or error it gives
-    stands. When it continues, the turn closes with
-    {!Runtime_agent.Input_limit_passed} if [answered_input_tokens] (the
-    provider's count of the request the boundary follows) passes
-    [input_limit], and logs [turn rolled over at input limit]. A count equal
-    to the limit, no count, or no limit continues: nothing is guessed. A
-    [Completion_review] and a run with no probe are returned unwrapped. *)
+    R7, D1, D8). The returned probe asks [probe] first; any yield or error it
+    gives stands. When it continues, the turn closes with
+    {!Runtime_agent.Input_limit_passed} if the count [watch] holds for this
+    invocation passes [input_limit], and logs [turn rolled over at input
+    limit]. A count equal to the limit, no count, or no limit continues:
+    nothing is guessed. A turn that [continues] a rolled-over one and whose
+    opening request read a ledger and passed the limit does not roll over
+    again; it logs [turn did not roll over again at input limit] once. A
+    [Completion_review], [Runs_to_size_refusal], and a run with no probe are
+    returned unwrapped. *)
 
 type try_provider_ctx =
   { runtime_id : string
@@ -494,6 +535,11 @@ type try_provider_ctx =
   ; enable_thinking : bool option
   ; preserve_thinking : bool option
   ; cooperative_yield_probe : Runtime_agent.cooperative_yield_probe option
+  ; past_input_limit : past_input_limit
+        (** Whether this run closes at the input limit
+            ({!closing_at_input_limit}). *)
+  ; continues : Keeper_turn_log_store.continuation
+        (** Read with the turn's starts ({!turn_starts}). *)
   ; agent_core_checkpoint : Agent_core.Checkpoint.t option
   ; on_request_evidence : (Request_observation.evidence -> unit) option
   ; on_request_execution_ready : (runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result) option

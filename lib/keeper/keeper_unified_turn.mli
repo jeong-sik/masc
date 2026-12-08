@@ -71,6 +71,10 @@ type turn_success =
   | Turn_checkpointed of { meta : Keeper_meta_contract.keeper_meta }
       (** A newer durable stimulus arrived; the turn yielded so the next
           turn carries it. *)
+  | Turn_rolled_over of { meta : Keeper_meta_contract.keeper_meta }
+      (** A request passed the input limit and the turn closed at a tool
+          boundary; the next turn takes the work up with the same inputs (RFC
+          turn-rolls-over-when-one-turn-overflows-the-window, R4, R6). *)
   | Turn_input_required of Keeper_meta_contract.keeper_meta
   | Turn_cancelled of Keeper_meta_contract.keeper_meta
   | Turn_skipped of Keeper_meta_contract.keeper_meta

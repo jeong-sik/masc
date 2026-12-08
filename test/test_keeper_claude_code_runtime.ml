@@ -686,8 +686,8 @@ let run_unified_autonomous_read_cycles ~base_path ~cli_path =
                     let completed meta = match run meta with
                       | Error failure -> fail (Agent_core.Error.to_string failure.error)
                       | Ok (Keeper_unified_turn.Turn_completed {meta; _}) -> meta
-                      | Ok (Turn_checkpointed _ | Turn_input_required _ | Turn_cancelled _ | Turn_skipped _
-                           | Turn_rested _) ->
+                      | Ok (Turn_checkpointed _ | Turn_rolled_over _ | Turn_input_required _
+                           | Turn_cancelled _ | Turn_skipped _ | Turn_rested _) ->
                         fail "provider terminal did not complete the autonomous cycle" in
                     let next_meta = completed meta in
                     check bool "first official cycle writes no AGENT_CORE checkpoint" false
@@ -3101,6 +3101,7 @@ let test_dated_quota_refusal_rests_the_keeper () =
         | Ok
             ( Keeper_unified_turn.Turn_completed _
             | Keeper_unified_turn.Turn_checkpointed _
+            | Keeper_unified_turn.Turn_rolled_over _
             | Keeper_unified_turn.Turn_input_required _
             | Keeper_unified_turn.Turn_cancelled _
             | Keeper_unified_turn.Turn_skipped _ ) ->
@@ -3140,6 +3141,7 @@ let expect_turn_failure label ~check_route ~base_path ~keeper_name = function
   | Ok
       ( Keeper_unified_turn.Turn_completed _
       | Keeper_unified_turn.Turn_checkpointed _
+      | Keeper_unified_turn.Turn_rolled_over _
       | Keeper_unified_turn.Turn_input_required _
       | Keeper_unified_turn.Turn_cancelled _
       | Keeper_unified_turn.Turn_skipped _ ) ->

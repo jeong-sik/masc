@@ -183,6 +183,7 @@ let test_a_serving_deferred_suffix_starts_the_next_cycle_without_a_stimulus () =
     true
     (Loop.For_testing.next_cycle_starts_now
        ~after_failure:continued
+       ~rollover:Loop.No_rollover
        ~stimuli_acked:false
        ~pending_stimulus:(fun () ->
          incr pending_calls;
@@ -195,6 +196,7 @@ let test_a_serving_deferred_suffix_starts_the_next_cycle_without_a_stimulus () =
          false
          (Loop.For_testing.next_cycle_starts_now
             ~after_failure
+            ~rollover:Loop.No_rollover
             ~stimuli_acked:false
             ~pending_stimulus:(fun () ->
               incr pending_calls;
@@ -210,6 +212,7 @@ let test_a_serving_deferred_suffix_starts_the_next_cycle_without_a_stimulus () =
          expected
          (Loop.For_testing.next_cycle_starts_now
             ~after_failure
+            ~rollover:Loop.No_rollover
             ~stimuli_acked
             ~pending_stimulus:(fun () -> pending_stimulus)))
     [ "deferred unfinished input starts without a stimulus", continued, false, false, true
@@ -479,6 +482,35 @@ let test_durable_stimulus_checkpoint_acks_admitted_batch () =
     fail "a newer durable stimulus left the already-admitted batch pending"
 ;;
 
+(* RFC turn-rolls-over-when-one-turn-overflows-the-window, R4 and R6. A
+   turn that rolled over acknowledges nothing it was handed, Board attention
+   and HITL resolutions included, and leaves the HITL continuation unsettled:
+   the turn that takes the work up receives the same batch and settles it when
+   it ends. That turn starts at once, without a stimulus and without waiting
+   for the cadence. *)
+let test_a_rolled_over_turn_leaves_its_batch_to_the_next_turn () =
+  let meta = test_meta () in
+  let rolled_over = Some (Cycle.Rolled_over { meta }) in
+  (match Loop.batch_disposition_of_cycle_outcome rolled_over with
+   | Loop.Batch_no_action -> ()
+   | Loop.Batch_ack_completed | Loop.Batch_ack_attention_only ->
+     fail "a rolled-over turn acknowledged input the next turn has to receive");
+  (match Loop.continuation_settlement_of_cycle_outcome rolled_over with
+   | Loop.Continuation_unsettled -> ()
+   | Loop.Continuation_settled_recorded | Loop.Continuation_settled_failed _ ->
+     fail "a rolled-over turn settled the continuation");
+  check bool "a rolled-over turn leaves no wait" true
+    (Option.is_none (Loop.after_failure_of_cycle_outcome ~now rolled_over));
+  let pending_calls = ref 0 in
+  check bool "the next turn starts at once, with nothing acknowledged" true
+    (Loop.For_testing.next_cycle_starts_now ~after_failure:None
+       ~rollover:Loop.Turn_was_rolled_over ~stimuli_acked:false
+       ~pending_stimulus:(fun () ->
+         incr pending_calls;
+         false));
+  check int "the rollover does not inspect the Event Queue" 0 !pending_calls
+;;
+
 let () =
   run
     "keeper_failed_selection_disposition"
@@ -503,6 +535,10 @@ let () =
             "a checkpoint projects HITL continuation"
             `Quick
             test_checkpoint_records_hitl_continuation
+        ; test_case
+            "a rolled-over turn leaves its batch to the next turn"
+            `Quick
+            test_a_rolled_over_turn_leaves_its_batch_to_the_next_turn
         ] )
     ; ( "failed turn settles the continuation only after an answer"
       , [ test_case

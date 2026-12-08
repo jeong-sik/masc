@@ -87,10 +87,23 @@ type turn_seen =
 (* What a walk back from the end has found. The window reader hands over one
    row at a time, newest first, through a callback that can only answer "stop
    here", so the findings are kept beside it. *)
+type unit_end =
+  | Log_began
+  | Turn_closed of Log.outcome
+  | History_reset
+
+let unit_end_of_line : Log.line -> unit_end option = function
+  | Log_started _ -> Some Log_began
+  | Closed { outcome; _ } -> Some (Turn_closed outcome)
+  | Reset _ -> Some History_reset
+  | Opened _ -> None
+;;
+
 type walk =
   { mutable row_end : int (* Where the row before the one last visited ends. *)
   ; mutable last : Log.line option
   ; mutable point : Log.mark option
+  ; mutable unit_end : unit_end option (* The line [point] came from. *)
   ; mutable reset_seen : bool (* A reset newer than the row being visited. *)
   ; mutable turn : turn_seen
   ; mutable failure : read_error option
@@ -109,7 +122,8 @@ let visit walk row =
      | Some (_ : Log.line) -> ());
     (match walk.point, Log.boundary line with
      | None, (Starts_at mark | Ends_unit { next = mark; through = (_ : Log.mark) }) ->
-       walk.point <- Some mark
+       walk.point <- Some mark;
+       walk.unit_end <- unit_end_of_line line
      | None, Moves_nothing | Some (_ : Log.mark), (Starts_at _ | Ends_unit _ | Moves_nothing) -> ());
     (match walk.turn, line with
      | Not_yet, Opened { baseline; _ } ->
@@ -133,17 +147,18 @@ let window path ~from ~previous_row_wanted =
     Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
 ;;
 
-let read_tail path =
+let read_tail_and_unit_end path =
   let ( let* ) = Result.bind in
   let* first = window path ~from:0 ~previous_row_wanted:No_previous_row in
   match first with
-  | Fs_compat.Private_jsonl_window.Window_missing -> Ok Nothing_written
-  | Window_present { rows_end = 0; _ } -> Ok Nothing_written
+  | Fs_compat.Private_jsonl_window.Window_missing -> Ok (Nothing_written, None)
+  | Window_present { rows_end = 0; _ } -> Ok (Nothing_written, None)
   | Window_present { rows_end; _ } ->
     let walk =
       { row_end = rows_end
       ; last = None
       ; point = None
+      ; unit_end = None
       ; reset_seen = false
       ; turn = Not_yet
       ; failure = None
@@ -151,7 +166,7 @@ let read_tail path =
     in
     let* second = window path ~from:rows_end ~previous_row_wanted:(Nearest_accepted (visit walk)) in
     (match second with
-     | Window_missing -> Ok Nothing_written
+     | Window_missing -> Ok (Nothing_written, None)
      | Window_present { from_starts_row = false; _ } -> Error Moved_while_reading
      | Window_present { from_starts_row = true; previous_row; _ } ->
        (* The walk counted its own offsets down from the end. The reader says
@@ -168,11 +183,32 @@ let read_tail path =
          match walk.failure, walk.last, walk.point, walk.turn with
          | Some failure, _, _, _ -> Error failure
          | None, Some last, Some point, No_open_turn ->
-           Ok (Written { rows_end; point; open_turn = None; last })
+           Ok (Written { rows_end; point; open_turn = None; last }, walk.unit_end)
          | None, Some last, Some point, Open_turn open_turn ->
-           Ok (Written { rows_end; point; open_turn = Some open_turn; last })
+           Ok (Written { rows_end; point; open_turn = Some open_turn; last }, walk.unit_end)
          | None, None, _, _ | None, Some _, None, _ | None, Some _, Some _, Not_yet ->
            Error Log_start_missing))
+;;
+
+let read_tail path = Result.map fst (read_tail_and_unit_end path)
+
+type continuation =
+  | Continues_a_rolled_over_turn
+  | No_rolled_over_turn
+
+let continuation ~trace_id tail unit_end =
+  match tail, unit_end with
+  | Written { point; _ }, Some (Turn_closed Rolled_over) when String.equal point.trace trace_id ->
+    Continues_a_rolled_over_turn
+  | Written _, Some (Turn_closed Rolled_over)
+  | ( Written _
+    , Some
+        ( Turn_closed
+            ( Completed | Errored | Cancelled | Save_failed | Stale_save | Close_missing
+            | Process_exited )
+        | Log_began | History_reset ) )
+  | Written _, None
+  | Nothing_written, (Some _ | None) -> No_rolled_over_turn
 ;;
 
 type append_error =

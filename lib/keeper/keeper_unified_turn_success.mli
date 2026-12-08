@@ -3,6 +3,15 @@
     Keeper lifecycle failure. *)
 
 module For_testing : sig
+  val acknowledge_pending_messages
+    :  stop_reason:Runtime_agent.stop_reason
+    -> Keeper_meta_contract.keeper_meta
+    -> Keeper_world_observation_message_scope.pending_message list
+    -> Keeper_meta_contract.keeper_meta
+  (** The message lane's cursor after an autonomous turn: past the last row
+      it was shown, or where it was when the turn rolled over (RFC
+      turn-rolls-over-when-one-turn-overflows-the-window, R6). *)
+
   val persist_terminal_turn_meta
     :  config:Workspace.config
     -> original_meta:Keeper_meta_contract.keeper_meta

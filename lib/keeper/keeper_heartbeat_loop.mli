@@ -183,6 +183,14 @@ val batch_has_due_schedule : Keeper_event_queue_state.pending_selection list -> 
     ({!Keeper_event_queue.scheduled_wake} answers [Some]). The loop passes it
     to {!due_schedule_service_of_cycle}. *)
 
+(** Whether the cycle's turn rolled over at the input limit (RFC
+    turn-rolls-over-when-one-turn-overflows-the-window, R4). *)
+type turn_rollover =
+  | Turn_was_rolled_over
+      (** The next cycle starts at once, and the cadence boundary the turn was
+          serving stays as it was for the turn that takes the work up. *)
+  | No_rollover
+
 type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
@@ -203,6 +211,7 @@ type keepalive_turn_outcome = {
   wake : Keeper_world_observation.cycle_wake;
       (** Why the cycle ran: read when its turn started, or when the cycle
           ended without one. The loop's next self-wake follows from it. *)
+  rollover : turn_rollover;
 }
 
 (** Record a swallowed keepalive-cycle exception as a turn failure:
@@ -432,11 +441,13 @@ module For_testing : sig
     after_failure option
 
   (** Whether the loop starts another cycle without sleeping. A serving
-      deferred suffix is itself unfinished input and starts immediately. A
-      path wait and the plain cadence start one only when the cycle acked its
-      batch and more stimuli are pending. *)
+      deferred suffix is itself unfinished input and starts immediately, and
+      so does the turn that takes up a rolled-over one. A path wait and the
+      plain cadence start one only when the cycle acked its batch and more
+      stimuli are pending. *)
   val next_cycle_starts_now :
     after_failure:after_failure option ->
+    rollover:turn_rollover ->
     stimuli_acked:bool ->
     pending_stimulus:(unit -> bool) ->
     bool

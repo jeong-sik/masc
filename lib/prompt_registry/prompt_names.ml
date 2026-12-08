@@ -190,6 +190,11 @@ let keeper_context_approval_authority_footer = "keeper.context.approval_authorit
    historical dashboard name only — never a prompt key. *)
 let keeper_world_frame_frame = "keeper.world.frame.frame"
 
+(* The line a turn that takes up a rolled-over turn gets after the frame
+   preamble (RFC turn-rolls-over-when-one-turn-overflows-the-window, D4). *)
+let keeper_world_frame_continues_rolled_over_turn =
+  "keeper.world.frame.continues_rolled_over_turn"
+
 (* The line a resumed official-client session gets in place of the World State
    sections it already holds unchanged. *)
 let keeper_world_frame_unchanged_sections = "keeper.world.frame.unchanged_sections"

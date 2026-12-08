@@ -13,13 +13,13 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-reaction-
 12-09 운영자가 패치베이를 두고 말했다. 강제 하드코딩이 아니어야 하고, 결정론과 비결정론 판단이 명확하게 드러나야 한다. 코드를 읽어 보니 그런 자리가 하나 있다. `wake = "at_tick"` 케이블이 기다리는 틱 간격이 코드에 300초로 적혀 있다. 이 RFC 는 그 값을 설정으로 옮긴다. 그리고 패치베이의 어느 판단이 결정론이고 어느 입력이 밖에서 오는지 표로 남긴다.
 
 - 코드 기준: `origin/main` `60b583c2b7c1`. 실측 시각은 1.4 에 있다.
-- 4 의 세 가지는 운영자가 정한다. 정해지면 구현을 시작한다.
+- 운영자가 2026-12-09 에 4 의 세 가지를 정했다.
 
 ## 0. 요약
 
 - 틱 간격 300초가 `lib/patchbay_runtime.ml` 에 상수로 있다. 운영자는 TOML 에서 바꿀 수 없다.
 - 케이블 RFC 는 `at_tick` 이 Keeper 의 틱을 그대로 쓴다고 적었다. Keeper 반응 RFC 는 그 틱을 typed 설정 `Off | Every of seconds` 으로 두자고 했다. 코드에는 그 설정이 없다.
-- 제안: 그 설정을 Keeper 반응 RFC 대로 등록하고 기본값은 TOML 에서 읽는다. 패치베이와 heartbeat loop 가 같은 값을 읽는다. 상수 둘은 지운다.
+- 제안: 그 설정을 Keeper 반응 RFC 대로 등록하고 기본값은 TOML 에서 읽는다. 출하값은 300초다. 패치베이와 heartbeat loop 가 같은 값을 읽는다. 상수 둘은 지운다.
 - `dispatch_one` 이 누구를 깨울지 정하는 규칙은 바꾸지 않는다(3). 그 규칙과 나머지 판단을 결정론 지도(1.3)에 적는다.
 
 ## 1. 지금
@@ -86,7 +86,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-reaction-
 ## 2. 제안: 틱 간격을 설정으로
 
 - 값의 타입은 `Off | Every of float` 다. Keeper 반응 RFC §4.3 대로 `Runtime_params` 에 `keeper.turn_tick_sec` 로 등록한다. 길은 `keeper.keepalive_interval_sec`(`lib/runtime_settings.ml:200`)과 같다.
-- 기본값은 TOML 에서 읽는다. 출하 `config/runtime.toml` 의 `[heartbeat]`(`:38`)에 키를 두고 설정 등록부에 그 행을 둔다. 값은 출하 파일이 정하고 workspace 파일이 덮어쓴다.
+- 기본값은 TOML 에서 읽는다. 출하 `config/runtime.toml` 의 `[heartbeat]`(`:38`)에 키 `heartbeat.turn_tick_sec` 를 두고 설정 등록부에 그 행을 둔다. 출하 파일의 값은 `"300"` 이고 workspace 파일이 덮어쓴다.
 - 판독은 엄격하다. `"off"` 와 양수 초 밖의 입력은 설정 오류로 거절한다. 0, 음수, `nan`, `inf` 도 거절한다(헌법 `strict_parse_no_default`). 근거: `next_staggered_tick` 은 0 이하거나 유한하지 않은 간격에 지금 시각을 돌려준다(`lib/keeper/keeper_keepalive_signal.ml:221`). 그런 값이 새면 `Off` 인 척한다.
 - 바꾸는 길은 둘이다. TOML 은 서버를 다시 켜야 적용된다. 실행 중 설정 API 로 바꾸면 소비자가 다음에 읽을 때부터 적용된다. `Runtime_params.get` 은 잠금 없이 현재 값을 돌려준다.
 - 경계를 계산하는 함수는 `next_staggered_tick` 하나다. `Off` 면 지금 시각을 돌려준다. `Every t` 면 그 Keeper 의 다음 경계 `n × t + offset(k)` 를 돌려준다.
@@ -96,7 +96,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-reaction-
 | | 바뀐다 | 안 바뀐다 |
 |---|---|---|
 | 출하값 300 | 경계가 Keeper 이름에서 정한 초가 된다. 간격을 TOML 과 실행 중 설정으로 바꿀 수 있다 | 깨우기 간격 300초. heartbeat loop 의 주기 |
-| 출하값 `"off"` | `at_tick` 케이블은 `now` 처럼 도착 즉시 예약한다. Keeper `At_tick` 입력은 틱을 기다리지 않는다 | `At_tick` 입력이 실행 중이 아닌 Keeper 를 깨우지 않는다. 지금도 `Now` 만 깨운다(`lib/keeper/keeper_task_outcome_wake.ml:36`) |
+| 값이 `"off"` 일 때 | `at_tick` 케이블은 `now` 처럼 도착 즉시 예약한다. Keeper `At_tick` 입력은 틱을 기다리지 않는다 | `At_tick` 입력이 실행 중이 아닌 Keeper 를 깨우지 않는다. 지금도 `Now` 만 깨운다(`lib/keeper/keeper_task_outcome_wake.ml:36`) |
 
 - 엔진 상태 파일의 형식은 바뀌지 않는다. 이미 만들어진 일회 예약은 제 `due_at` 대로 실행된다. Fresh state 는 필요 없다.
 
@@ -114,24 +114,24 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-reaction-
 - 닫힌 합타입이다. TOML 문자열은 경계에서 한 번만 읽고 모르는 값은 거절한다.
 - 적지 않으면 라운드 로빈이다. 오늘 행동이 그대로 남는다. 선언이 없다고 기동을 거부하지 않는다(헌법 `<gates>`).
 
-## 4. 정하지 않은 것
+## 4. 정한 것
 
-### 4.1 출하값
+운영자가 2026-12-09 에 세 가지를 정했다.
 
-- 300 (추천). 오늘과 같은 주기고 Keeper 반응 RFC §1.1-4 의 값이다. 케이블 RFC 는 `broadcast` 에 `at_tick` 을 권장한다(`:282`). 틱이 꺼지면 `at_tick` 이 `now` 와 같아서 그 권장이 뜻을 잃는다.
-- `"off"`. §4.3 이 적은 기본값이다. 고르면 Keeper 반응 RFC §8-6 의 켜는 순서를 그대로 지킨다.
+### 4.1 출하값은 300 이다
 
-### 4.2 heartbeat loop 까지 이 스택에서 고칠까
+- 오늘과 같은 주기고 Keeper 반응 RFC §1.1-4 의 값이다.
+- 케이블 RFC 는 `broadcast` 에 `at_tick` 을 권장한다(`:282`). 틱이 꺼지면 `at_tick` 이 `now` 와 같아서 그 권장이 뜻을 잃는다.
+- Keeper 반응 RFC §4.3 은 기본값을 `Off` 로 적었고 §8-6(`:442`)은 그 설정을 300초로 켜게 했다. 코드는 이미 300초 틱으로 돌고 있다. 그래서 이 스택은 상수를 설정으로 옮기고 §4.3 의 기본값 문장을 고친다(6 의 4).
 
-- 같이 (추천). 상수가 하나 남으면 같은 말이 다시 두 갈래가 된다. 바꾸는 곳은 `lib/keeper/keeper_heartbeat_loop.ml:2276` 과 `notify_at_tick_pending` 의 기본 인자(`lib/keeper/keeper_keepalive_signal.ml:246`) 두 곳이다. 코드는 이미 300초 틱으로 돌고 있다. 출하값 300 은 §8-6 이 켜려는 값이 이미 상수로 켜져 있으니 그 상수를 설정으로 옮기는 일이다.
-- 패치베이만. Keeper 반응 RFC §8-6 이 틱을 켜는 일을 맡는다. 그때까지 두 갈래의 간격은 출하값이 바뀌면 달라진다.
+### 4.2 heartbeat loop 까지 같이 고친다
+
+- 상수가 하나 남으면 같은 말이 다시 두 갈래가 된다. 바꾸는 곳은 `lib/keeper/keeper_heartbeat_loop.ml:2276` 과 `notify_at_tick_pending` 의 기본 인자(`lib/keeper/keeper_keepalive_signal.ml:246`) 두 곳이다.
 
 ### 4.3 키 이름과 값 꼴
 
-- `Runtime_params` 키는 `keeper.turn_tick_sec` 다(Keeper 반응 RFC 그대로). TOML 키는 `heartbeat.turn_tick_sec` (추천). `[heartbeat]` 에 깨우기 주기 값(`interval_sec`, `snapshot_sec`)이 모여 있다.
-- 값 꼴은 후보 둘이다.
-  - (가, 추천) 문자열 `"off"` 또는 초를 뜻하는 숫자 글자(예: `"300"`). 등록부의 String 행이고 `sandbox.microvm_memory = "2048m"` 과 같은 꼴이다.
-  - (나) 숫자 `300` 또는 문자열 `"off"`. 형제 키(`interval_sec = 300`)와 같아 보인다. 등록부에는 「정수 또는 `off`」에 해당하는 값 종류가 없어서 등록부부터 고쳐야 한다.
+- `Runtime_params` 키는 `keeper.turn_tick_sec` 다(Keeper 반응 RFC 그대로). TOML 키는 `heartbeat.turn_tick_sec` 다. `[heartbeat]` 에 깨우기 주기 값(`interval_sec`, `snapshot_sec`)이 모여 있다.
+- 값은 문자열이다. `"off"` 또는 초를 뜻하는 숫자 글자(예: `"300"`). 등록부의 String 행이고 `sandbox.microvm_memory = "2048m"` 과 같은 꼴이다.
 
 ## 5. 받지 않은 것
 
@@ -144,7 +144,7 @@ Native stack 하나다. 다른 세션의 패치베이 스택이 `lib/patchbay/pa
 
 1. TOML 판독(`lib/config`), 등록부 행, 출하 `config/runtime.toml`, `Runtime_params` 등록(`lib/runtime_settings.ml`). 확인: `test_setting_registry_default_parity`, `test_runtime_setting_set`, `test_file_owned_settings_ignore_env`, `test_runtime_toml_overrides`, `test_runtime_params` 를 hosted 로 돌린다.
 2. 경계 함수가 `Runtime_params.get` 으로 간격을 얻는다. 패치베이가 그 함수를 쓴다. `tick_grid_sec` 과 `tick_due_at` 을 지운다. 확인: `test/test_patchbay_runtime.ml:79` 의 그리드 시험을 경계 함수 시험으로 바꾼다. `Off` 는 지금 시각, `Every t` 는 그 Keeper 의 다음 경계를 돌려주는지 본다.
-3. heartbeat loop 와 `notify_at_tick_pending` 이 같은 값을 읽는다. `default_stagger_tick_sec` 을 지운다(4.2 가 같이이면). 확인: `test_keeper_keepalive_helpers`.
+3. heartbeat loop 와 `notify_at_tick_pending` 이 같은 값을 읽는다. `default_stagger_tick_sec` 을 지운다. 확인: `test_keeper_keepalive_helpers`.
 4. 문서: 케이블 RFC 의 깨우기 행과 Keeper 반응 RFC §4.3(`:270`), §8-6(`:442`)의 문장을 4.1 의 결정에 맞춘다. 1.3 의 표를 케이블 RFC 로 옮기고 이 RFC 는 지운다.
 
 ## 7. 확인하지 않은 것

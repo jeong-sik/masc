@@ -15,6 +15,8 @@ import {
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
+import { ShortId } from '../../components/common/short-id'
+import { shortIdentifier } from '../../lib/short-id'
 import {
   issueInvite,
   listInvites,
@@ -26,7 +28,7 @@ import {
 
 function formatInviteStatus(status: InviteRecord['status']): string {
   switch (status.kind) {
-    case 'consumed': return `consumed (${status.joined})`
+    case 'consumed': return `consumed (${shortIdentifier(status.joined)})`
     default: return status.kind
   }
 }
@@ -201,7 +203,7 @@ export function InvitesTab(): ReactElement {
                       <li key=${inv.id} className="ap-acct-row" data-invite-id=${inv.id}>
                         <div>
                           <div className="ap-acct-row-top">
-                            <code className="mono">${inv.id}</code>
+                            <${ShortId} value=${inv.id} what="초대 ID" />
                             <span className=${`ap-badge ap-badge--${inv.role === 'admin' ? 'brass' : 'muted'}`}>
                               ${inv.role}
                             </span>
@@ -210,7 +212,7 @@ export function InvitesTab(): ReactElement {
                             </span>
                           </div>
                           <div className="ap-muted mono">
-                            issuer: ${inv.issuer.kind === 'local_operator' ? 'local_operator' : inv.issuer.userId} ·
+                            issuer: ${inv.issuer.kind === 'local_operator' ? 'local_operator' : shortIdentifier(inv.issuer.userId)} ·
                             expires ${new Date(inv.expiresAtMs).toISOString().slice(0, 16).replace('T', ' ')}
                           </div>
                         </div>

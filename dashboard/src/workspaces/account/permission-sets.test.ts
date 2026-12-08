@@ -274,6 +274,9 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     const heldDel = container.querySelector('[data-permission-set-id="ps-held"] [data-action="open-delete-permission-set"]') as HTMLButtonElement
     expect(heldDel.disabled).toBe(true)
 
+    // The form is a column, so it takes the column variant: the row variant aligns a column's children to the right.
+    expect(container.querySelector('[data-testid="permission-set-form"]')!.classList.contains('ap-inline-panel--col')).toBe(true)
+
     // Create a new read-only set via preset.
     const nameInput = container.querySelector('[data-field="permission-set-name"]') as HTMLInputElement
     fireEvent.click(container.querySelector('[data-action="preset-read-only"]')!)

@@ -299,9 +299,9 @@ export function PermissionSetsTab(): ReactElement {
       ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
 
       <form
-        className="ap-inline-panel"
+        className="ap-inline-panel ap-inline-panel--col"
         data-testid="permission-set-form"
-        style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', marginBottom: 'var(--sp-4)' }}
+        style=${{ marginBottom: 'var(--sp-4)' }}
         onSubmit=${(e: SyntheticEvent) => { void handleSubmit(e) }}
       >
         <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>

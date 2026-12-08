@@ -21,6 +21,7 @@ import {
 } from '../../core/auth'
 import { startObserverStream } from '../../core/observer'
 import { pushShellToast } from '../../shell/shell-state'
+import { ShortId } from '../../components/common/short-id'
 import { AppearancePanel } from '../settings/appearance-panel'
 import { MicrophonePrefsPanel } from '../settings/microphone-prefs-panel'
 import { fetchWhoami, formatIdentityProviderName, postLogout, type WhoamiInfo } from './wire'
@@ -70,6 +71,7 @@ export function ProfileSessionsTab({
   }, [session.accountId, epoch])
 
   const verifiedWhoami = whoami !== null && whoami.id === session.accountId ? whoami : null
+  const accountId = verifiedWhoami?.id ?? session.accountId
 
   const handleSignOut = async () => {
     if (signingOut) return
@@ -165,14 +167,20 @@ export function ProfileSessionsTab({
         </header>
 
         <dl className="ap-kv-grid mono">
-          <div><dt>Principal</dt><dd>${session.displayName}</dd></div>
-          <div><dt>Account ID</dt><dd>${verifiedWhoami?.id ?? session.accountId}</dd></div>
+          ${session.displayName !== accountId && html`<div><dt>Principal</dt><dd>${session.displayName}</dd></div>`}
+          <div><dt>Account ID</dt><dd><${ShortId} value=${accountId} what="계정 ID" /></dd></div>
           <div><dt>Role</dt><dd>${session.role === 'admin' ? 'Admin' : session.role === 'worker' ? 'Worker (Member)' : 'Player'}</dd></div>
           <div><dt>Email</dt><dd>${session.email ?? '없음'}</dd></div>
           <div><dt>Sign-in</dt><dd data-testid="profile-sign-in">${formatIdentityProviderName(verifiedWhoami?.identityProvider ?? null)}</dd></div>
-          <div><dt>Session Epoch</dt><dd className="tnum">${String(epoch)}</dd></div>
-          <div><dt>CSRF Guard</dt><dd>${session.csrfToken ? 'Active' : 'Missing'}</dd></div>
         </dl>
+
+        <details className="ap-advanced">
+          <summary>세션 기술 정보</summary>
+          <dl className="ap-kv-grid mono">
+            <div><dt>Session Epoch</dt><dd className="tnum">${String(epoch)}</dd></div>
+            <div><dt>CSRF Guard</dt><dd>${session.csrfToken ? 'Active' : 'Missing'}</dd></div>
+          </dl>
+        </details>
 
         ${whoamiError && html`
           <div className="ap-inline-alert ap-inline-alert--warn" role="alert">

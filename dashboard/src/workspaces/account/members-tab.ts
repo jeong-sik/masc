@@ -22,6 +22,7 @@ import {
 } from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
+import { ShortId } from '../../components/common/short-id'
 import { MemberAccessPanel } from './member-access'
 import {
   REVOKE_ADMIN_CAUSES,
@@ -223,7 +224,7 @@ export function MembersTab(): ReactElement {
                       <div className="ap-acct-row-split">
                         <div>
                           <div className="ap-acct-row-top">
-                            <code className="mono">${member.userId}</code>
+                            <${ShortId} value=${member.userId} what="구성원 ID" />
                             <span className=${`ap-badge ap-badge--${member.role === 'admin' ? 'brass' : 'muted'}`} data-role=${member.role}>
                               ${ROLE_WORDS[member.role]}
                             </span>

@@ -591,6 +591,40 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
   })
 
+  it('shows the account ID once and short when the display name is the account ID, and keeps session internals folded', async () => {
+    const opaque = '8bde65590d1f3ac2ea13b73cc9346265ae90d2711f3fe5206ffcd1ff13231de9'
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.endsWith('/api/v1/auth/events')) {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      return jsonResp({})
+    })
+    authSession.value = makeSignedInSession({
+      accountId: opaque,
+      displayName: opaque,
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
+
+    await act(async () => {
+      render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    const tab = container.querySelector('[data-testid="account-profile-tab"]')!
+    const labels = [...tab.querySelectorAll('dl > div > dt')].map((dt) => dt.textContent)
+    // The same 64 characters were drawn twice, as Principal and as Account ID.
+    expect(labels).not.toContain('Principal')
+    expect(labels.filter((label) => label === 'Account ID')).toHaveLength(1)
+    expect(tab.querySelector('.ap-short-id code')!.textContent).toBe('8bde6559…')
+    // Session internals sit in a folded section.
+    const advanced = tab.querySelector('details.ap-advanced')!
+    expect(advanced.hasAttribute('open')).toBe(false)
+    expect(advanced.textContent).toContain('Session Epoch')
+    expect(advanced.textContent).toContain('CSRF Guard')
+  })
+
   it('manages Multi-Workspace Targets in ProfileSessionsTab (rejects cross-origin, adds/switches same-origin)', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url

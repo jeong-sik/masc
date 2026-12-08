@@ -223,8 +223,9 @@ let test_keeper_paused_work_route_is_admin_exact () =
     (Server_dashboard_http_keeper_get_route.of_path (path ^ "/extra") = None)
 
 (* RFC board-attention-failure-reaches-the-keeper D6: one Keeper's
-   Board-attention counts under the operator snapshot's public read, and no
-   write route beside it (R6). *)
+   Board-attention counts as a read-only route, and no write route beside it
+   (R6). The route passes the Keeper subpath's Private_read access check like
+   the Keeper's other reads. *)
 let test_keeper_board_attention_status_route_is_read_only () =
   let path = "/api/v1/keepers/fixture-keeper/board-attention/status" in
   check bool
@@ -238,10 +239,6 @@ let test_keeper_board_attention_status_route_is_read_only () =
     "status route rejects trailing segment"
     true
     (Server_dashboard_http_keeper_get_route.of_path (path ^ "/extra") = None);
-  check bool
-    "status shares the operator snapshot's read gate"
-    true
-    (Server_dashboard_http_keeper_api.keeper_get_permission path = None);
   check bool
     "no recovery POST beside the status"
     true

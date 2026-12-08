@@ -158,14 +158,28 @@ let of_ledgers ~keeper_name ~partitions ~candidates =
 (* A Keeper whose ledger could not be read is left out of [keepers]: an absent
    section there means "none", and an unread ledger is not none. *)
 let read_keeper ~base_path keeper_name =
-  let unavailable ledger = { keeper_name; ledger; problem = Ledger_unavailable } in
+  (* The answer names the ledger; the log keeps why it could not be read. *)
+  let unavailable ledger detail =
+    Log.Keeper.warn
+      ~keeper_name
+      "Board attention status: %s ledger unreadable: %s"
+      (match ledger with
+       | Candidate_ledger -> "candidate"
+       | Partition_ledger -> "partition")
+      detail;
+    { keeper_name; ledger; problem = Ledger_unavailable }
+  in
   match
     ( Partition.load ~base_path ~keeper_name
     , Candidate.load_candidates_with_rejections ~base_path ~keeper_name )
   with
-  | Error _, Error _ -> None, [ unavailable Candidate_ledger; unavailable Partition_ledger ]
-  | Error _, Ok _ -> None, [ unavailable Partition_ledger ]
-  | Ok _, Error _ -> None, [ unavailable Candidate_ledger ]
+  | Error partition_detail, Error candidate_detail ->
+    ( None
+    , [ unavailable Candidate_ledger candidate_detail
+      ; unavailable Partition_ledger partition_detail
+      ] )
+  | Error detail, Ok _ -> None, [ unavailable Partition_ledger detail ]
+  | Ok _, Error detail -> None, [ unavailable Candidate_ledger detail ]
   | Ok partitions, Ok (candidates, rejected) ->
     let errors =
       match rejected with

@@ -170,8 +170,10 @@ let permission ?(include_thinking = false) =
      | Config
      | Tool_stats
      | Waiting_inventory
-     (* The same counts the operator snapshot serves for the fleet, under
-        the snapshot's public read: same data, same gate. *)
+     (* One Keeper's row of the counts the operator snapshot serves for the
+        fleet. Like every Keeper subpath GET it passes the Private_read
+        Keeper access check in [Server_routes_http_routes_keepers]; [None]
+        here adds no permission beyond that check. *)
      | Board_attention_status
      | Operator_note
      | Turn_transcript

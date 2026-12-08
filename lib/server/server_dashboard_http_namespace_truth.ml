@@ -15,9 +15,8 @@ let namespace_truth_shell_refreshing : bool Atomic.t = Atomic.make false
    timeout fallback can log the active projection labels (#16287). *)
 let namespace_truth_cold_safety_margin_s = 4.0
 
-let namespace_truth_shell_refresh_timeout_s =
-  Env_config_runtime.Dashboard.shell_timeout_sec
-  +. namespace_truth_cold_safety_margin_s
+let namespace_truth_shell_refresh_timeout_s ~shell_timeout_s =
+  shell_timeout_s +. namespace_truth_cold_safety_margin_s
 
 let namespace_truth_warm_escape_s = 90.0
 let namespace_truth_warm_timeout_s = 8.0
@@ -78,7 +77,8 @@ let schedule_namespace_truth_shell_refresh ~state ~scope ~sw ~clock config =
           ~finally:clear_refreshing
           (fun () ->
              Pool_lane.with_background @@ fun () ->
-             let timeout_s = namespace_truth_shell_refresh_timeout_s in
+             let shell_timeout_s = Env_config_runtime.Dashboard.shell_timeout_sec () in
+             let timeout_s = namespace_truth_shell_refresh_timeout_s ~shell_timeout_s in
              let t0 = Time_compat.now () in
              try
                let result =
@@ -95,7 +95,7 @@ let schedule_namespace_truth_shell_refresh ~state ~scope ~sw ~clock config =
                      "project-snapshot async shell refresh timed out \
                       (outer=%.1fs shell=%.1fs)"
                      timeout_s
-                     Env_config_runtime.Dashboard.shell_timeout_sec;
+                     shell_timeout_s;
                    `Assoc []
                in
                if result <> `Assoc [] && not (Dashboard_cache.is_timeout_envelope result)

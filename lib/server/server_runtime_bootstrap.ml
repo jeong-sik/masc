@@ -1908,7 +1908,7 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
           Eio.Fiber.fork ~sw (fun () ->
             Eio.Switch.run ~name:"dashboard-shell-prewarm" @@ fun _ ->
             let outer_timeout_sec =
-              Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec
+              Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ()
             in
             try
                match

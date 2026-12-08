@@ -35,8 +35,8 @@ val require_persisted_snapshot_readable :
 
 (** Re-export of [Env_config.Board.flush_interval_sec].  How
     often the board flusher actor consumes a [Flush] message
-    from {!store.flusher_inbox}. *)
-val flush_interval_sec : float
+    from {!store.flusher_inbox}, read on each call. *)
+val flush_interval_sec : unit -> float
 
 (** {1 Store lifecycle} *)
 

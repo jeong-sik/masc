@@ -57,6 +57,8 @@ type category =
   | Transport
   | Sandbox
   | Web_search
+  | Operator
+  | Host_pressure
   | Otel
   | Lane_addons
   | Session

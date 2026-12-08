@@ -17,6 +17,7 @@ type registry_section =
   | Session_section
   | Storage_section
   | Dashboard_section
+  | Operations_section
   | Runtime_section
 
 let registry_section : Keeper_runtime_setting_registry.category -> registry_section =
@@ -30,7 +31,8 @@ let registry_section : Keeper_runtime_setting_registry.category -> registry_sect
   | Board -> Storage_section
   | Dashboard -> Dashboard_section
   | Maintenance -> Storage_section
-  | Otel | Lane_addons | Voice -> Runtime_section
+  | Operator -> Operations_section
+  | Otel | Lane_addons | Voice | Host_pressure -> Runtime_section
 ;;
 
 let registry_entries section =
@@ -83,8 +85,6 @@ let host_pressure_entries =
       "Host fd-pressure state file the poller reads";
     entry ~default:"false" Env_config_core.host_fd_pressure_poller_disabled_env_key
       "Disable the host fd-pressure poller";
-    entry ~default:"1" Env_config_core.host_fd_pressure_poll_interval_sec_env_key
-      "Host fd-pressure poll interval (seconds)";
   ]
 
 let runtime_entries =
@@ -153,12 +153,6 @@ let local_runtime_entries =
       "MASC MCP endpoint URL (derived from base URL when unset)";
   ]
 
-let operator_entries =
-  [
-    entry ~default:"30.0" "MASC_OPERATOR_CACHE_TTL"
-      "Operator snapshot cache TTL (seconds)";
-  ]
-
 let path_entries =
   [
     entry ~default:"(none)" "MASC_ASSETS_DIR"
@@ -218,7 +212,7 @@ let category_specs () =
     , registry_entries Keeper_section @ keeper_sandbox_entries );
     "keeper_execution", decision_entries;
     "dashboard", dashboard_entries @ registry_entries Dashboard_section;
-    "operations", operator_entries;
+    "operations", registry_entries Operations_section;
     "channel", channel_gate_entries;
     "process", shutdown_entries;
     "web_search", registry_entries Web_search_section;

@@ -6030,7 +6030,7 @@ let start_fleet_service ~config ~sw ~clock =
       let should_act _ = !active
       let on_beat _ = recover_fleet ~config ~sw
     end) in
-    let interval=Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec in
+    let interval=Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec () in
     let pulse=Pulse.create ~clock
       ~rhythm:{Pulse.base_s=interval;min_s=interval;max_s=interval;quiet=(0,0)}
       ~consumers:[consumer] in
@@ -6087,7 +6087,7 @@ let start_configuration_service ~config ~sw ~clock =
     end) in
     (* Configuration is maintenance work. Reuse the existing maintenance
        cadence on an independent Pulse, outside Keeper sweeps and turns. *)
-    let interval = Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec in
+    let interval = Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec () in
     let pulse = Pulse.create ~clock
       ~rhythm:{Pulse.base_s=interval; min_s=interval; max_s=interval; quiet=(0,0)}
       ~consumers:[consumer] in

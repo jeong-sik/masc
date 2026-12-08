@@ -174,7 +174,7 @@ let start ~sw ~clock ~config =
       (* One maintenance pulse, as the volume report waits, so the payloads
          do not start while the server is still starting. *)
       run_passes ~clock
-        ~first_delay_sec:Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec
+        ~first_delay_sec:(Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ())
         (fun () ->
           let interval_sec =
             Runtime_params.get Runtime_settings.keeper_build_cleanup_interval_sec

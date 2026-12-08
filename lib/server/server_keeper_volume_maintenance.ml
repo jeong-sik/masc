@@ -370,7 +370,7 @@ let start ~sw ~clock ~config =
          let batch_inspect = inspect_from_list ~list_volumes ~fallback_inspect:inspect in
          sweep ~notices ~now:Time_compat.now ~inspect:batch_inspect ~read_image ~post ~warn_uncertain
            ~volumes:(workspace_volumes ~config);
-         Eio.Time.sleep clock Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec;
+         Eio.Time.sleep clock (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ());
          tick ()
        in
        tick ())

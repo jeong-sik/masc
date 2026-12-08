@@ -1,3 +1,4 @@
+import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { WorkspaceViewProps } from '../types'
 import type { GoalsTabProps } from './goals-tab-reads'
@@ -25,18 +26,20 @@ export function preloadWorkSubroute(subroute: string): Promise<void> {
   const code = workTabs[tab].preload()
   if (tab !== 'goals') return code
   // The Goals tab's reads start with its code, so neither waits for the
-  // other. A session that may not read the member workspace starts no read,
-  // and that includes a page load, where this runs while the session is still
-  // being probed: the tab then reads when it mounts. Starting earlier there
-  // would read before the Observer stream's first handshake, which
-  // invalidates every read that preceded it.
-  //
-  // The module that starts them holds the query's compiled document. The
+  // other. Whether the session may read is judged here, at the event, and not
+  // when the read module has arrived. A page load calls this while the
+  // session is still being probed, so it starts no read and the tab reads
+  // when it mounts. Starting earlier there would read before the Observer
+  // stream's first handshake, which invalidates every read that preceded it.
+  if (!canAccessMemberWorkspace(authSession.peek())) return code
+  const epoch = currentSessionEpoch()
+  // The module that starts the reads holds the query's compiled document. The
   // entry bundle imports this table, so the module is loaded on demand here
   // and not imported: it travels with the Work workspace, which is loaded by
-  // the time a pointer can reach the Goals link.
+  // the time a pointer can reach the Goals link. A session that changed
+  // while it was on its way is not read for.
   const reads = import('./goals-tab-reads').then((module) => {
-    module.preloadGoalsTabReads()
+    if (isEpochCurrent(epoch)) module.preloadGoalsTabReads()
   })
   return Promise.all([reads, code]).then(() => undefined)
 }

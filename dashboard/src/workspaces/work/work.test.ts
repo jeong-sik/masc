@@ -846,6 +846,41 @@ describe('workspaces/work', () => {
       expect(container.querySelector('[role="alert"]')).toBeNull()
     })
 
+    it('reads again on the next opening when the list holds a Goal this build cannot draw', async () => {
+      // A newer server can give a Goal a measure this bundle's mapping does not know.
+      goalsReply = () => gqlGoals([{ ...gqlGoal({ id: 'g', title: 'Read once' }), measure: { __typename: 'GoalFutureMeasure' } }])
+      openTab()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain('목표 목록 조회 불가')
+      })
+      expect(reads.goals).toBe(1)
+      render(null, { container })
+
+      // Within the time an answer is kept: an answer that could be drawn would not be read again.
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      expect(reads.goals).toBe(2)
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+    })
+
+    it('reads again on the next opening when a reread brought the same list that cannot be drawn', async () => {
+      goalsReply = () => gqlGoals([{ ...gqlGoal({ id: 'g', title: 'Read once' }), measure: { __typename: 'GoalFutureMeasure' } }])
+      openTab()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain('목표 목록 조회 불가')
+      })
+      // The same answer again: Relay hands the tab the same object, and the read records it as current once more.
+      pressReread()
+      await vi.waitFor(() => expect(reads.goals).toBe(2))
+      await vi.waitFor(() => expect(resourceCache.isFetching('work:goals:list')).toBe(false))
+      await flushUi()
+      render(null, { container })
+
+      openTab()
+      await vi.waitFor(() => expect(reads.goals).toBe(3))
+    })
+
     it('waits for the read of the reopening when the store was left without this tab\'s fields', async () => {
       openTab()
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
@@ -882,6 +917,25 @@ describe('workspaces/work', () => {
       await flushUi()
       expect(reads).toEqual({ goals: 0, verification: 0 })
       expect(container.textContent).toContain('워크스페이스 불러오는 중')
+    })
+
+    it('judges the session when the link is reached, not when the read module has arrived', async () => {
+      // A page load reaches this while the session is still being probed.
+      authSession.value = { kind: 'probing' }
+      const preloaded = preloadWorkSubroute('goals')
+      // The session is known before the module's import has resolved.
+      authSession.value = makeSignedInSession({ role: 'worker' })
+      await preloaded
+      await flushUi()
+      expect(reads).toEqual({ goals: 0, verification: 0 })
+    })
+
+    it('reads nothing for a session that changed while the read module was on its way', async () => {
+      const preloaded = preloadWorkSubroute('goals')
+      bumpSessionEpoch()
+      await preloaded
+      await flushUi()
+      expect(reads).toEqual({ goals: 0, verification: 0 })
     })
 
     it('shows a Goal as the Relay store holds it, without a read of its own', async () => {

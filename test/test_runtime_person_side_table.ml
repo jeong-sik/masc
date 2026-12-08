@@ -100,19 +100,21 @@ let make_keeper_with_optional_runtime zone ~user_id ~keeper_name ~policy ~engine
     runtime
 ;;
 
+(* "operator" is a reserved top-level runtime.toml name since #57928, so the
+   operator's CLI runtime is declared under [providers.operator_cli]. *)
 let write_runtime_toml path ~operator_home ~max_context =
   let text =
     Printf.sprintf
       {|
 [runtime]
-default = "operator.first"
+default = "operator_cli.first"
 
 [runtime.assignments]
-kp-alice = "operator.first"
-kp-unassigned = "operator.first"
-kp-ghost = "operator.first"
+kp-alice = "operator_cli.first"
+kp-unassigned = "operator_cli.first"
+kp-ghost = "operator_cli.first"
 
-[providers.operator]
+[providers.operator_cli]
 display-name = "Operator"
 protocol = "claude-code"
 command = "/usr/bin/true"
@@ -136,7 +138,7 @@ max-context = %d
 tools-support = true
 streaming = true
 
-[operator.first]
+[operator_cli.first]
 
 [claude_code."claude-sonnet-5"]
 |}
@@ -259,7 +261,7 @@ let test_person_side_table () =
             Alcotest.(check bool)
               "host get_runtime_by_id finds the operator runtime"
               true
-              (Option.is_some (Runtime.get_runtime_by_id "operator.first"));
+              (Option.is_some (Runtime.get_runtime_by_id "operator_cli.first"));
             let rt1 =
               match Runtime.get_runtime_by_id runtime_id_str with
               | Some rt -> rt
@@ -292,11 +294,11 @@ let test_person_side_table () =
                  (Runtime_lane.ordered_candidates lane)
              | `Unavailable _ | `Missing ->
                Alcotest.fail "resolve_assignment failed for person runtime");
-            (match Runtime.resolve_assignment "operator.first" with
+            (match Runtime.resolve_assignment "operator_cli.first" with
              | `Lane lane ->
                Alcotest.(check (list string))
                  "operator runtime resolves as a host assignment"
-                 [ "operator.first" ]
+                 [ "operator_cli.first" ]
                  (Runtime_lane.ordered_candidates lane)
              | `Unavailable _ | `Missing ->
                Alcotest.fail "operator runtime must resolve as a host assignment");
@@ -517,7 +519,7 @@ default = "metered.selected"
                 (fun runtime_id -> String.equal (Yojson.Safe.Util.to_string runtime_id) id)
                 Yojson.Safe.Util.(row |> member "runtime_ids" |> to_list)
             in
-            (match List.find_opt (lists_runtime "operator.first") accounts with
+            (match List.find_opt (lists_runtime "operator_cli.first") accounts with
              | None -> Alcotest.fail "the accounts read lists the operator runtime"
              | Some row ->
                Alcotest.(check string)

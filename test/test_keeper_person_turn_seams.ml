@@ -135,14 +135,17 @@ let setup_person zone ~name ~hex =
   { user_id; namespace; account; runtime_id; keeper_id; engine_name }
 ;;
 
+(* "operator" is a reserved top-level runtime.toml name since #57928, so the
+   operator's CLI runtime is declared under [providers.operator_cli]. The
+   HTTP block below this function keeps the same provider id. *)
 let write_runtime_toml path ~cli_script ~operator_home =
   let text =
     Printf.sprintf
       {|
 [runtime]
-default = "operator.first"
+default = "operator_cli.first"
 
-[providers.operator]
+[providers.operator_cli]
 display-name = "Operator"
 protocol = "claude-code"
 command = %S
@@ -166,7 +169,7 @@ max-context = 200000
 tools-support = true
 streaming = true
 
-[operator.first]
+[operator_cli.first]
 
 [claude_code."claude-sonnet-5"]
 |}
@@ -1045,9 +1048,9 @@ let test_a2_2_person_turn_seams () =
                 Printf.sprintf
                   {|
 [runtime]
-default = "operator.first"
+default = "operator_cli.first"
 
-[providers.operator]
+[providers.operator_cli]
 display-name = "Operator"
 protocol = "claude-code"
 command = %S
@@ -1077,7 +1080,7 @@ max-context = 200000
 tools-support = true
 streaming = true
 
-[operator.first]
+[operator_cli.first]
 [http_401.first]
 [http_403.first]
 |}

@@ -312,18 +312,20 @@ let own (who : person) ?(account = who.account) () =
 ;;
 
 (* An API runtime as the runtime table materializes it: an OpenAI-compatible
-   endpoint on [port] with the credential its operator declared. *)
+   endpoint on [port] with the credential its operator declared. "operator" is
+   a reserved top-level runtime.toml name since #57928, so the endpoint is
+   declared under [providers.operator_api]. *)
 let api_runtime ~port =
   let toml =
     Printf.sprintf
       {|
 [runtime]
-default = "operator.first"
-[providers.operator]
+default = "operator_api.first"
+[providers.operator_api]
 display-name = "Operator endpoint"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d/v1"
-[providers.operator.credentials]
+[providers.operator_api.credentials]
 type = "inline"
 value = "operator-key"
 [models.first]
@@ -335,7 +337,7 @@ streaming = true
 [models.first.capabilities]
 supports-tool-choice = true
 
-[operator.first]
+[operator_api.first]
 |}
       port
   in
@@ -766,7 +768,7 @@ let test_multi_account () =
          | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
         let op_turn =
           Access.Operator_keeper_turn
-            { keeper_name = op_keeper_name; runtime_id = Some "operator.first" }
+            { keeper_name = op_keeper_name; runtime_id = Some "operator_api.first" }
         in
         let op_home = Filename.concat root "operator-claude-home" in
         Fs_compat.mkdir_p op_home;
@@ -838,7 +840,7 @@ let test_multi_account () =
             (match
                Access.authorize_host_for
                  (Access.Operator_keeper_turn
-                    { keeper_name = alice.keeper; runtime_id = Some "operator.first" })
+                    { keeper_name = alice.keeper; runtime_id = Some "operator_api.first" })
                  client
              with
              | Error (Access.No_operator_keeper name) when String.equal name alice.keeper -> ()
@@ -881,7 +883,7 @@ let test_multi_account () =
           ; "Person Own_account", own alice ()
           ; ( "unregistered Operator Keeper"
             , Access.Operator_keeper_turn
-                { keeper_name = alice.keeper; runtime_id = Some "operator.first" } )
+                { keeper_name = alice.keeper; runtime_id = Some "operator_api.first" } )
           ];
         List.iter
           (fun (label, req) ->
@@ -2374,19 +2376,21 @@ default = "claude_code.sonnet"
             | `Tcp (_, port) -> port
             | `Unix _ -> Alcotest.fail "expected TCP listening socket"
           in
+          (* The template provider of the person HTTP fixture. It is
+             [providers.operator_api] for the reserved-name reason at [api_runtime]. *)
           let http_toml =
             Printf.sprintf
               {|
 [runtime]
-default = "operator.first"
-[providers.operator]
+default = "operator_api.first"
+[providers.operator_api]
 display-name = "Operator endpoint"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d/v1"
-[providers.operator.credentials]
+[providers.operator_api.credentials]
 type = "inline"
 value = "sk-operator-must-not-leak"
-[providers.operator.headers]
+[providers.operator_api.headers]
 x-operator-secret = "op-header-must-not-leak"
 [models.first]
 api-name = "first-model"
@@ -2395,7 +2399,7 @@ tools-support = true
 streaming = true
 [models.first.capabilities]
 supports-tool-choice = true
-[operator.first]
+[operator_api.first]
 |}
               port
           in
@@ -2409,7 +2413,7 @@ supports-tool-choice = true
             match
               Runtime_account_runtime.of_person_template
                 http_config
-                ~template:"operator"
+                ~template:"operator_api"
                 ~provider_account_id:frank_key.account
                 ~integration_id:operator_integration
                 ~account_home:None

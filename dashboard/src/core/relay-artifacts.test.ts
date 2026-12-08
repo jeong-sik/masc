@@ -23,8 +23,8 @@ import {
   relayGoalStoreUnavailableError,
 } from '../workspaces/work/planning-relay'
 import {
+  mapRelayAgentStatus,
   mapRelayCacheStats,
-  mapRelayMcpClientsSnapshot,
 } from '../workspaces/runtime/runtime-relay'
 import testAwaitingGoalFragment, {
   type ShellAwaitingGoal_goal$key,
@@ -452,50 +452,10 @@ describe('Relay schema, artifacts, and transport contract', () => {
     view.unmount()
   })
 
-  it('maps Relay Runtime mcpClients & cacheStats snapshots and fails closed on unknown enums/unions', () => {
-    const clients = mapRelayMcpClientsSnapshot({
-      generatedAt: '2026-12-07T11:00:00Z',
-      readFailures: ['registry-err'],
-      clients: [
-        {
-          id: 'TWNwQ2xpZW50OmFscGhh',
-          name: 'alpha',
-          agentType: 'mcp',
-          keeperName: null,
-          keeperId: null,
-          status: 'LISTENING',
-          source: 'WORKSPACE_STATE',
-          currentTask: null,
-          sessionBoundAt: null,
-          lastSeen: null,
-          capabilities: ['read'],
-        },
-      ],
-    })
-    expect(clients.readFailures).toEqual(['registry-err'])
-    expect(clients.clients[0]).toMatchObject({ name: 'alpha', status: 'listening', last_seen: null })
-
-    expect(() =>
-      mapRelayMcpClientsSnapshot({
-        generatedAt: '2026-12-07T11:00:00Z',
-        readFailures: [],
-        clients: [
-          {
-            id: 'x',
-            name: 'bad',
-            agentType: 'mcp',
-            keeperName: null,
-            keeperId: null,
-            status: 'BOGUS',
-            source: 'AGENT_RECORD',
-            currentTask: null,
-            sessionBoundAt: null,
-            lastSeen: null,
-            capabilities: [],
-          },
-        ],
-      }),
-    ).toThrow(/AgentStatus/)
+  it('maps Relay Runtime AgentStatus & cacheStats snapshots and fails closed on unknown enums/unions', () => {
+    expect(mapRelayAgentStatus('LISTENING')).toBe('listening')
+    expect(mapRelayAgentStatus('BUSY')).toBe('busy')
+    expect(() => mapRelayAgentStatus('BOGUS')).toThrow(/AgentStatus/)
 
     const cache = mapRelayCacheStats({
       entries: 2,

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c29eb9ba8029b40132b307330c8c56b4>>
+ * @generated SignedSource<<54aeeeb7395d5681fab4d852c71d31b9>>
  * @lightSyntaxTransform
  */
 
@@ -8,26 +8,11 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
-export type AgentStatus = "ACTIVE" | "BUSY" | "INACTIVE" | "LISTENING" | "%future added value";
-export type McpClientSource = "AGENT_RECORD" | "KEEPER_REGISTRY" | "WORKSPACE_STATE" | "%future added value";
+import { FragmentRefs } from "relay-runtime";
 export type ToolsTabMcpClientsQuery$variables = Record<PropertyKey, never>;
 export type ToolsTabMcpClientsQuery$data = {
   readonly mcpClients: {
-    readonly clients: ReadonlyArray<{
-      readonly agentType: string;
-      readonly capabilities: ReadonlyArray<string>;
-      readonly currentTask: string | null | undefined;
-      readonly id: string;
-      readonly keeperId: string | null | undefined;
-      readonly keeperName: string | null | undefined;
-      readonly lastSeen: string | null | undefined;
-      readonly name: string;
-      readonly sessionBoundAt: string | null | undefined;
-      readonly source: McpClientSource;
-      readonly status: AgentStatus;
-    }>;
-    readonly generatedAt: string;
-    readonly readFailures: ReadonlyArray<string>;
+    readonly " $fragmentSpreads": FragmentRefs<"ToolsTabMcpClients_snapshot">;
   };
 };
 export type ToolsTabMcpClientsQuery = {
@@ -35,129 +20,30 @@ export type ToolsTabMcpClientsQuery = {
   variables: ToolsTabMcpClientsQuery$variables;
 };
 
-const node: ConcreteRequest = (function(){
-var v0 = [
-  {
-    "alias": null,
-    "args": null,
-    "concreteType": "McpClientsSnapshot",
-    "kind": "LinkedField",
-    "name": "mcpClients",
-    "plural": false,
-    "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "generatedAt",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "readFailures",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": "McpClient",
-        "kind": "LinkedField",
-        "name": "clients",
-        "plural": true,
-        "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "id",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "name",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "agentType",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "keeperName",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "keeperId",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "status",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "source",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "currentTask",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "sessionBoundAt",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "lastSeen",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "capabilities",
-            "storageKey": null
-          }
-        ],
-        "storageKey": null
-      }
-    ],
-    "storageKey": null
-  }
-];
-return {
+const node: ConcreteRequest = {
   "fragment": {
     "argumentDefinitions": [],
     "kind": "Fragment",
     "metadata": null,
     "name": "ToolsTabMcpClientsQuery",
-    "selections": (v0/*:: as any*/),
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "McpClientsSnapshot",
+        "kind": "LinkedField",
+        "name": "mcpClients",
+        "plural": false,
+        "selections": [
+          {
+            "args": null,
+            "kind": "FragmentSpread",
+            "name": "ToolsTabMcpClients_snapshot"
+          }
+        ],
+        "storageKey": null
+      }
+    ],
     "type": "Query",
     "abstractKey": null
   },
@@ -166,19 +52,132 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "ToolsTabMcpClientsQuery",
-    "selections": (v0/*:: as any*/)
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "McpClientsSnapshot",
+        "kind": "LinkedField",
+        "name": "mcpClients",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "generatedAt",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "readFailures",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "McpClient",
+            "kind": "LinkedField",
+            "name": "clients",
+            "plural": true,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "id",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "name",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "agentType",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "keeperName",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "keeperId",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "status",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "source",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "currentTask",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "sessionBoundAt",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "lastSeen",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "capabilities",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
+      }
+    ]
   },
   "params": {
-    "cacheID": "ccacd5bb6e8ad416540cb25716a194aa",
+    "cacheID": "27749be37edaac2613755283d947a49b",
     "id": null,
     "metadata": {},
     "name": "ToolsTabMcpClientsQuery",
     "operationKind": "query",
-    "text": "query ToolsTabMcpClientsQuery {\n  mcpClients {\n    generatedAt\n    readFailures\n    clients {\n      id\n      name\n      agentType\n      keeperName\n      keeperId\n      status\n      source\n      currentTask\n      sessionBoundAt\n      lastSeen\n      capabilities\n    }\n  }\n}\n"
+    "text": "query ToolsTabMcpClientsQuery {\n  mcpClients {\n    ...ToolsTabMcpClients_snapshot\n  }\n}\n\nfragment ToolsTabMcpClientRow_client on McpClient {\n  id\n  name\n  agentType\n  keeperName\n  keeperId\n  status\n  source\n  currentTask\n  sessionBoundAt\n  lastSeen\n  capabilities\n}\n\nfragment ToolsTabMcpClients_snapshot on McpClientsSnapshot {\n  generatedAt\n  readFailures\n  clients {\n    id\n    name\n    ...ToolsTabMcpClientRow_client\n  }\n}\n"
   }
 };
-})();
 
-(node as any).hash = "0ad62b76a86df2405b3aeea84ee60fe4";
+(node as any).hash = "bc9254271843511a70ca1663195b3a52";
 
 export default node;

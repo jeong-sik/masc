@@ -615,16 +615,6 @@ export interface DashboardToolRow {
   readonly family?: string
 }
 
-export interface McpClientRow {
-  readonly name: string
-  readonly agent_type?: string
-  readonly keeper_name?: string | null
-  readonly status: string
-  readonly current_task?: string | null
-  readonly last_seen?: string | null
-  readonly capabilities?: readonly string[]
-}
-
 export interface LaneAddonReadingSpec {
   readonly lane_id: string
   readonly path: readonly string[]

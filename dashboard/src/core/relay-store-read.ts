@@ -72,8 +72,9 @@ export interface StoreReadAnswers {
    * The view cannot draw the answer the store holds. The read records an answer
    * as current, so one that is refused is marked stale and the next opening
    * reads again instead of showing the refusal for the rest of the TTL. A
-   * read that is out is left alone, and the mark is made when it has ended:
-   * replacing it would only start the same read again.
+   * read that is out is left alone: replacing it would only start the same
+   * read again, and the view refuses the answer once more each time it is
+   * opened, which is when the mark counts.
    */
   refuse(): void
 }
@@ -94,8 +95,6 @@ export interface StoreRead<Q extends OperationType> extends StoreReadAnswers {
 export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>): StoreRead<Q> {
   const preparation = signal<StoreReadPreparation<Q>>({ kind: 'unprepared' })
   const answers = signal(0)
-  // The answer, by its count, that a view last refused to draw.
-  let refused: number | null = null
 
   // A reference belongs to one session epoch's Relay store. Once the epoch has
   // moved on nothing reads that store again, so the reference lets it go.
@@ -148,24 +147,16 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
     if (recorded !== undefined && recorded.kind === 'value' && recorded.data.environment !== prepared.environment) {
       resourceCache.clearKey(spec.key)
     }
-    return resourceCache
-      .fetch<StoreReadReceipt>(
-        spec.key,
-        (abort) => readIntoStore(prepared.environment, abort),
-        {
-          ttlMs: spec.ttlMs,
-          topics: spec.topics,
-          reason,
-          retainOnRetryableError: spec.retainOnRetryableError === true,
-        },
-      )
-      .then((observed) => {
-        // The answer was refused while this read was out, or this read brought
-        // the same answer again: either way the cache has just recorded it as
-        // current.
-        if (refused === answers.peek()) resourceCache.invalidateKey(spec.key)
-        return observed
-      })
+    return resourceCache.fetch<StoreReadReceipt>(
+      spec.key,
+      (abort) => readIntoStore(prepared.environment, abort),
+      {
+        ttlMs: spec.ttlMs,
+        topics: spec.topics,
+        reason,
+        retainOnRetryableError: spec.retainOnRetryableError === true,
+      },
+    )
   }
 
   function invalidate(): void {
@@ -173,7 +164,6 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
   }
 
   function refuse(): void {
-    refused = answers.peek()
     if (!resourceCache.isFetching(spec.key)) resourceCache.invalidateKey(spec.key)
   }
 
@@ -325,8 +315,8 @@ class RefusalBoundary extends Component<RefusalBoundaryProps, RefusalBoundarySta
  * opening would read nothing and show the refusal again. A refused answer
  * is therefore marked stale (`StoreReadAnswers.refuse`). A read that brings
  * the same answer records it as current once more and Relay hands the view
- * the same object, so the mark is made each time the view refuses it, not
- * each time the answer changes.
+ * the same object, so the mark is made each time the view refuses it, which
+ * is each time it is opened on the answer, not each time the answer changes.
  */
 export function StoreReadBoundary(props: {
   readonly read: StoreReadAnswers

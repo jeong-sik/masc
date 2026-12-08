@@ -138,7 +138,7 @@ let test_settled_evidence_roundtrip () =
       ES.
         { record with
           run_id = "keeper-fusion:01"
-        ; target = Keeper_chat_lane "sangsu"
+        ; target = Keeper_chat_lane "fusion-fixture-keeper"
         }
     in
     let (k_stored : ES.stored_evidence) =

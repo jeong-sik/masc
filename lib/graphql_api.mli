@@ -76,11 +76,11 @@ val field_permissions : (string * string * Masc_domain.permission) list
 
 (** {1 Global Relay Node identifiers} *)
 
+(** The object types that implement [Node]. [node(id:)] matches on this type,
+    so a new constructor needs its refetch branch before it compiles. *)
 type node_type =
   | Goal_node
   | Mcp_client_node
-(** The object types that implement [Node]. [node(id:)] matches on this type,
-    so a new constructor needs its refetch branch before it compiles. *)
 
 val all_node_types : node_type list
 

@@ -139,6 +139,9 @@ let test_global_id_round_trips_every_node_type () =
     ; ("no separator", Base64.encode_string "Goal")
     ; ("a type that is not a Node", Base64.encode_string "Query:root")
     ; ("empty domain id", Base64.encode_string "Goal:")
+    ; ("empty type name", Base64.encode_string ":abc")
+    ; ("type name with a suffix", Base64.encode_string "Goalx:abc")
+    ; ("type name in another case", Base64.encode_string "goal:abc")
     ]
 
 (* 2. Every enum type exposes every expected uppercase variant via __type. *)

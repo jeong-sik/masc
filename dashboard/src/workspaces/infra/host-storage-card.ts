@@ -4,18 +4,42 @@
  * - Decodes `host_storage` / `disk_observation` (filesystem probe + ENOSPC observations)
  * - Threshold-colored capacity bar: ok (<80%), warn (80-90% or status=warning),
  *   bad (>=90% or status=degraded|error or ENOSPC > 0)
- * - Shows complete, partial, missing, and unavailable runtime store observations.
+ * - Renders runtime store observations via strict Relay 21 Client Hooks
+ *   (`loadQuery` + `usePreloadedQuery` + nested `useFragment` data masking +
+ *   non-suspending `fetchQuery` refresh) with the Relay Store as SSOT.
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { graphql } from 'relay-runtime'
+import {
+  Component,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import {
+  RelayEnvironmentProvider,
+  loadQuery,
+  useFragment,
+  usePreloadedQuery,
+  type PreloadedQuery,
+} from 'react-relay'
+import { fetchQuery, graphql, type Environment } from 'relay-runtime'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { fetchRelayQuery, RelayTransportError } from '../../core/relay-environment'
+import { getRelayEnvironment, RelayTransportError } from '../../core/relay-environment'
+import type { HostStorageCardRuntimeObservablesQuery } from '../../__generated__/HostStorageCardRuntimeObservablesQuery.graphql'
 import type {
-  HostStorageCardRuntimeObservablesQuery,
-  HostStorageCardRuntimeObservablesQuery$data,
-} from '../../__generated__/HostStorageCardRuntimeObservablesQuery.graphql'
+  HostStorageCardStores_observables$data,
+  HostStorageCardStores_observables$key,
+} from '../../__generated__/HostStorageCardStores_observables.graphql'
+import type {
+  HostStorageCardStoreRow_store$data,
+  HostStorageCardStoreRow_store$key,
+} from '../../__generated__/HostStorageCardStoreRow_store.graphql'
 import {
   classifyDiskPressure,
   decodeDiskObservation,
@@ -52,34 +76,97 @@ export type RuntimeObservablesStoreEntry = StoreObservation & (
 const hostStorageCardRuntimeObservablesQuery = graphql`
   query HostStorageCardRuntimeObservablesQuery {
     runtimeObservables {
-      stores {
-        store
-        observedAt
-        read {
-          __typename
-          ... on RuntimeStoreComplete {
-            bytes
-            files
-          }
-          ... on RuntimeStorePartial {
-            observedBytes
-            observedFiles
-            reasons
-          }
-          ... on RuntimeStoreMissing {
-            missing
-          }
-          ... on RuntimeStoreUnavailable {
-            reason
-          }
+      ...HostStorageCardStores_observables
+    }
+  }
+`
+
+const hostStorageCardStoresFragment = graphql`
+  fragment HostStorageCardStores_observables on RuntimeObservablesSnapshot {
+    stores {
+      store
+      read {
+        __typename
+        ... on RuntimeStoreComplete {
+          bytes
         }
+        ... on RuntimeStorePartial {
+          observedBytes
+        }
+        ... on RuntimeStoreMissing {
+          __typename
+        }
+        ... on RuntimeStoreUnavailable {
+          __typename
+        }
+      }
+      ...HostStorageCardStoreRow_store
+    }
+  }
+`
+
+const hostStorageCardStoreRowFragment = graphql`
+  fragment HostStorageCardStoreRow_store on RuntimeStoreObservation {
+    store
+    observedAt
+    read {
+      __typename
+      ... on RuntimeStoreComplete {
+        bytes
+        files
+      }
+      ... on RuntimeStorePartial {
+        observedBytes
+        observedFiles
+        reasons
+      }
+      ... on RuntimeStoreMissing {
+        missing
+      }
+      ... on RuntimeStoreUnavailable {
+        reason
       }
     }
   }
 `
 
-type RelayStoreObservation =
-  HostStorageCardRuntimeObservablesQuery$data['runtimeObservables']['stores'][number]
+type RelayStoreObservation = {
+  readonly store: HostStorageCardStoreRow_store$data['store']
+  readonly observedAt: HostStorageCardStoreRow_store$data['observedAt']
+  readonly read: HostStorageCardStoreRow_store$data['read']
+}
+
+const preloadedByEnvironment = new WeakMap<
+  Environment,
+  PreloadedQuery<HostStorageCardRuntimeObservablesQuery>
+>()
+
+/**
+ * Starts (or reuses) the Relay `loadQuery` for runtime store observations on
+ * the active epoch's `Environment`. Keyed by `Environment` identity in a
+ * `WeakMap` so `sessionEpoch` changes and `resetRelayEnvironmentForTest()`
+ * automatically drop stale references with zero leaks.
+ */
+export function preloadHostStorageObservables(
+  environment: Environment = getRelayEnvironment(),
+  options: { readonly force?: boolean } = {},
+): PreloadedQuery<HostStorageCardRuntimeObservablesQuery> {
+  const existing = preloadedByEnvironment.get(environment)
+  if (!options.force && existing && !existing.isDisposed) {
+    return existing
+  }
+  if (existing && !existing.isDisposed) {
+    existing.dispose()
+  }
+  const next = loadQuery<HostStorageCardRuntimeObservablesQuery>(
+    environment,
+    hostStorageCardRuntimeObservablesQuery,
+    {},
+    { fetchPolicy: 'network-only' },
+  )
+  preloadedByEnvironment.set(environment, next)
+  return next
+}
 
 function storeDecodeError(message: string): never {
   throw new RelayTransportError({
@@ -139,53 +226,57 @@ function mapUnavailableReason(
   }
 }
 
+function mapRelayRuntimeObservablesStore(
+  entry: RelayStoreObservation,
+  context: string,
+): RuntimeObservablesStoreEntry {
+  if (typeof entry.store !== 'string' || entry.store.length === 0) {
+    storeDecodeError(`${context}.store must be a non-empty string`)
+  }
+  if (typeof entry.observedAt !== 'number' || !Number.isFinite(entry.observedAt)) {
+    storeDecodeError(`${context}.observedAt must be a finite number`)
+  }
+  const base = { store: entry.store, observed_at: entry.observedAt }
+  const read = entry.read
+  switch (read.__typename) {
+    case 'RuntimeStoreComplete':
+      return {
+        ...base,
+        status: 'complete',
+        bytes: parseUnsignedByteString(read.bytes, `${context}.read.bytes`),
+        files: requireNonNegativeCount(read.files, `${context}.read.files`),
+      }
+    case 'RuntimeStorePartial': {
+      if (read.reasons.length === 0) {
+        storeDecodeError(`${context}.read.reasons must be non-empty`)
+      }
+      return {
+        ...base,
+        status: 'partial',
+        observed_bytes: parseUnsignedByteString(read.observedBytes, `${context}.read.observedBytes`),
+        observed_files: requireNonNegativeCount(read.observedFiles, `${context}.read.observedFiles`),
+        reasons: read.reasons.map((reason, reasonIndex) =>
+          mapPartialReason(reason, `${context}.read.reasons[${reasonIndex}]`),
+        ),
+      }
+    }
+    case 'RuntimeStoreMissing':
+      return { ...base, status: 'missing' }
+    case 'RuntimeStoreUnavailable':
+      return {
+        ...base,
+        status: 'unavailable',
+        reason: mapUnavailableReason(read.reason, `${context}.read.reason`),
+      }
+    default:
+      storeDecodeError(`${context}.read has unknown typename ${JSON.stringify(read.__typename)}`)
+  }
+}
+
 export function mapRelayRuntimeObservablesStores(
   stores: readonly RelayStoreObservation[],
 ): RuntimeObservablesStoreEntry[] {
-  return stores.map((entry, index) => {
-    const context = `stores[${index}]`
-    if (typeof entry.store !== 'string' || entry.store.length === 0) {
-      storeDecodeError(`${context}.store must be a non-empty string`)
-    }
-    if (typeof entry.observedAt !== 'number' || !Number.isFinite(entry.observedAt)) {
-      storeDecodeError(`${context}.observedAt must be a finite number`)
-    }
-    const base = { store: entry.store, observed_at: entry.observedAt }
-    const read = entry.read
-    switch (read.__typename) {
-      case 'RuntimeStoreComplete':
-        return {
-          ...base,
-          status: 'complete',
-          bytes: parseUnsignedByteString(read.bytes, `${context}.read.bytes`),
-          files: requireNonNegativeCount(read.files, `${context}.read.files`),
-        }
-      case 'RuntimeStorePartial': {
-        if (read.reasons.length === 0) {
-          storeDecodeError(`${context}.read.reasons must be non-empty`)
-        }
-        return {
-          ...base,
-          status: 'partial',
-          observed_bytes: parseUnsignedByteString(read.observedBytes, `${context}.read.observedBytes`),
-          observed_files: requireNonNegativeCount(read.observedFiles, `${context}.read.observedFiles`),
-          reasons: read.reasons.map((reason, reasonIndex) =>
-            mapPartialReason(reason, `${context}.read.reasons[${reasonIndex}]`),
-          ),
-        }
-      }
-      case 'RuntimeStoreMissing':
-        return { ...base, status: 'missing' }
-      case 'RuntimeStoreUnavailable':
-        return {
-          ...base,
-          status: 'unavailable',
-          reason: mapUnavailableReason(read.reason, `${context}.read.reason`),
-        }
-      default:
-        storeDecodeError(`${context}.read has unknown typename ${JSON.stringify(read.__typename)}`)
-    }
-  })
+  return stores.map((entry, index) => mapRelayRuntimeObservablesStore(entry, `stores[${index}]`))
 }
 
 const GIB = 1024 * 1024 * 1024
@@ -217,13 +308,43 @@ function filesystemTitle(fs: HostDiskFilesystem, mascRoot: string | null): strin
   return lines.length > 0 ? lines.join('\n') : undefined
 }
 
-type StoresLoadState =
-  | { readonly kind: 'idle' }
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly stores: readonly RuntimeObservablesStoreEntry[] }
-  | { readonly kind: 'unavailable'; readonly reason: string }
+type StoreSummary =
+  | { readonly store: string; readonly status: 'complete'; readonly bytes: number }
+  | { readonly store: string; readonly status: 'partial'; readonly observed_bytes: number }
+  | { readonly store: string; readonly status: 'missing' }
+  | { readonly store: string; readonly status: 'unavailable' }
 
-function measuredBytes(entry: RuntimeObservablesStoreEntry): number | null {
+function decodeStoreSummary(
+  item: HostStorageCardStores_observables$data['stores'][number],
+  context: string,
+): StoreSummary {
+  if (typeof item.store !== 'string' || item.store.length === 0) {
+    storeDecodeError(`${context}.store must be a non-empty string`)
+  }
+  const read = item.read
+  switch (read.__typename) {
+    case 'RuntimeStoreComplete':
+      return {
+        store: item.store,
+        status: 'complete',
+        bytes: parseUnsignedByteString(read.bytes, `${context}.read.bytes`),
+      }
+    case 'RuntimeStorePartial':
+      return {
+        store: item.store,
+        status: 'partial',
+        observed_bytes: parseUnsignedByteString(read.observedBytes, `${context}.read.observedBytes`),
+      }
+    case 'RuntimeStoreMissing':
+      return { store: item.store, status: 'missing' }
+    case 'RuntimeStoreUnavailable':
+      return { store: item.store, status: 'unavailable' }
+    default:
+      storeDecodeError(`${context}.read has unknown typename ${JSON.stringify(read.__typename)}`)
+  }
+}
+
+function measuredBytes(entry: StoreSummary): number | null {
   switch (entry.status) {
     case 'complete': return entry.bytes
     case 'partial': return entry.observed_bytes
@@ -252,7 +373,7 @@ function storeSize(entry: RuntimeObservablesStoreEntry): string {
   }
 }
 
-function completeStoreTotal(stores: readonly RuntimeObservablesStoreEntry[]): number | null {
+function completeStoreTotal(stores: readonly StoreSummary[]): number | null {
   let total: number | null = null
   for (const store of stores) {
     switch (store.status) {
@@ -265,9 +386,200 @@ function completeStoreTotal(stores: readonly RuntimeObservablesStoreEntry[]): nu
   return total
 }
 
+interface StoresHeaderSnapshot {
+  readonly kind: 'loading' | 'ready' | 'unavailable'
+  readonly summary: string
+  readonly count: number
+}
+
+interface StoresErrorBoundaryProps {
+  readonly expanded: boolean
+  readonly onError: (reason: string) => void
+  readonly children: ReactNode
+}
+
+interface StoresErrorBoundaryState {
+  readonly errorReason: string | null
+}
+
+class StoresErrorBoundary extends Component<StoresErrorBoundaryProps, StoresErrorBoundaryState> {
+  override state: StoresErrorBoundaryState = { errorReason: null }
+
+  static getDerivedStateFromError(error: unknown): StoresErrorBoundaryState {
+    const reason = error instanceof Error && error.message.trim().length > 0
+      ? error.message
+      : 'runtime-observables 미보고'
+    return { errorReason: reason }
+  }
+
+  override componentDidCatch(error: unknown) {
+    const reason = error instanceof Error && error.message.trim().length > 0
+      ? error.message
+      : 'runtime-observables 미보고'
+    this.props.onError(reason)
+  }
+
+  override render() {
+    if (this.state.errorReason !== null) {
+      if (!this.props.expanded) return null
+      return html`
+        <div className="hst-stores-body" data-testid="host-storage-stores-body">
+          <div className="hst-empty">
+            스토어 통계를 불러오지 못했습니다 (${this.state.errorReason})
+          </div>
+        </div>
+      `
+    }
+    return this.props.children
+  }
+}
+
+function HostStorageCardStoreRow(props: {
+  readonly storeRef: HostStorageCardStoreRow_store$key
+  readonly totalStoreBytes: number | null
+  readonly rowIndex: number
+}) {
+  const raw = useFragment(hostStorageCardStoreRowFragment, props.storeRef)
+  const entry = mapRelayRuntimeObservablesStore(raw, `stores[${props.rowIndex}]`)
+  const share = entry.status === 'complete' && props.totalStoreBytes !== null && props.totalStoreBytes > 0
+    ? (entry.bytes / props.totalStoreBytes) * 100
+    : null
+  const files = entry.status === 'complete'
+    ? entry.files
+    : entry.status === 'partial' ? entry.observed_files : null
+
+  return html`
+    <tr>
+      <td className="mono hst-store-name" title=${entry.store}>${entry.store}</td>
+      <td className="mono tnum hst-num">
+        ${storeSize(entry)}
+        ${entry.status === 'partial' && html`
+          <div className="hst-meta">${entry.reasons.map((reason) => partialReasonLabels[reason]).join(' · ')}</div>
+        `}
+      </td>
+      <td className="mono tnum hst-num">${files !== null ? files.toLocaleString() : '—'}</td>
+      <td className="hst-store-bar-cell">
+        ${share === null ? '—' : html`
+          <div className="hst-store-bar-track">
+            <div className="hst-store-bar-fill" style=${{ width: `${share.toFixed(1)}%` }} />
+          </div>
+          <span className="mono tnum hst-store-share">${share.toFixed(0)}%</span>
+        `}
+      </td>
+      <td className="mono tnum">${formatUnixTs(entry.observed_at)}</td>
+    </tr>
+  `
+}
+
+function HostStorageCardStoresBody(props: {
+  readonly observablesRef: HostStorageCardStores_observables$key
+  readonly expanded: boolean
+  readonly refreshError: string | null
+  readonly onSnapshot: (snapshot: StoresHeaderSnapshot) => void
+}) {
+  const data = useFragment(hostStorageCardStoresFragment, props.observablesRef)
+
+  const sortedItems = useMemo(() => {
+    if (data == null || !Array.isArray(data.stores)) {
+      storeDecodeError('runtimeObservables.stores must be an array')
+    }
+    return data.stores
+      .map((storeRef, index) => ({
+        storeRef,
+        summary: decodeStoreSummary(storeRef, `stores[${index}]`),
+      }))
+      .sort((a, b) => (measuredBytes(b.summary) ?? -1) - (measuredBytes(a.summary) ?? -1))
+  }, [data])
+
+  const summaries = useMemo(() => sortedItems.map((item) => item.summary), [sortedItems])
+  const totalStoreBytes = completeStoreTotal(summaries)
+  const hasIncompleteStores = summaries.some((entry) => entry.status === 'partial' || entry.status === 'unavailable')
+  const summary = totalStoreBytes !== null
+    ? `${formatBinaryBytes(totalStoreBytes)} · ${summaries.length}개 스토어`
+    : hasIncompleteStores
+      ? `전체 크기 미확인 · ${summaries.length}개 스토어`
+      : summaries.length === 0 ? '관측 대기' : '관측한 저장소 경로 없음'
+
+  const { onSnapshot } = props
+  useLayoutEffect(() => {
+    onSnapshot({ kind: 'ready', summary, count: summaries.length })
+  }, [onSnapshot, summaries.length, summary])
+
+  if (!props.expanded) return null
+
+  return html`
+    <div className="hst-stores-body" data-testid="host-storage-stores-body">
+      ${props.refreshError !== null && html`
+        <div className="hst-meta" role="status" data-testid="host-storage-refresh-error">
+          새로고침 실패: ${props.refreshError}
+        </div>
+      `}
+      ${sortedItems.length > 0
+        ? html`
+            <table className="hst-store-table">
+              <thead>
+                <tr>
+                  <th>스토어</th>
+                  <th className="hst-num">크기</th>
+                  <th className="hst-num">파일</th>
+                  <th>비중</th>
+                  <th>관측 시각</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${sortedItems.map((item, idx) => html`
+                  <${HostStorageCardStoreRow}
+                    key=${item.summary.store}
+                    storeRef=${item.storeRef}
+                    totalStoreBytes=${totalStoreBytes}
+                    rowIndex=${idx}
+                  />
+                `)}
+              </tbody>
+            </table>
+          `
+        : html`
+            <div className="hst-empty">관측 대기</div>
+          `}
+    </div>
+  `
+}
+
+function HostStorageCardStoresReader(props: {
+  readonly queryRef: PreloadedQuery<HostStorageCardRuntimeObservablesQuery>
+  readonly expanded: boolean
+  readonly refreshError: string | null
+  readonly onSnapshot: (snapshot: StoresHeaderSnapshot) => void
+}) {
+  const data = usePreloadedQuery<HostStorageCardRuntimeObservablesQuery>(
+    hostStorageCardRuntimeObservablesQuery,
+    props.queryRef,
+  )
+  return html`
+    <${HostStorageCardStoresBody}
+      observablesRef=${data.runtimeObservables}
+      expanded=${props.expanded}
+      refreshError=${props.refreshError}
+      onSnapshot=${props.onSnapshot}
+    />
+  `
+}
+
+function StoresLoadingFallback(props: { readonly expanded: boolean }) {
+  if (!props.expanded) return null
+  return html`
+    <div className="hst-stores-body" data-testid="host-storage-stores-body">
+      <div className="hst-empty">런타임 스토어 통계 수집 중…</div>
+    </div>
+  `
+}
+
 export function HostStorageCard(props: HostStorageCardProps) {
   const { hostStorage, onInspect, fetchObservables = true } = props
+  // Subscribe to sessionEpoch so account/workspace switches recreate the Relay Environment.
   const epoch = sessionEpoch.value
+  const env = getRelayEnvironment()
+
   const decoded: HostDiskObservation | null = useMemo(
     () => decodeDiskObservation(hostStorage),
     [hostStorage],
@@ -278,48 +590,149 @@ export function HostStorageCard(props: HostStorageCardProps) {
 
   const [rawOpen, setRawOpen] = useState(false)
   const [storesOpenPref, setStoresOpenPref] = useState<boolean | null>(null)
-  const [storesState, setStoresState] = useState<StoresLoadState>({ kind: 'idle' })
-  const abortRef = useRef<AbortController | null>(null)
+  const [refreshState, setRefreshState] = useState<{
+    readonly env: Environment
+    readonly refreshing: boolean
+    readonly error: string | null
+  }>(() => ({ env, refreshing: false, error: null }))
+  const [boundaryVersion, setBoundaryVersion] = useState(0)
+  const [headerState, setHeaderState] = useState<{
+    readonly env: Environment
+    readonly snapshot: StoresHeaderSnapshot
+  }>(() => ({
+    env,
+    snapshot: { kind: 'loading', summary: '불러오는 중…', count: 0 },
+  }))
 
-  const loadStores = useCallback(async () => {
-    if (!fetchObservables) return
-    abortRef.current?.abort()
-    const ctrl = new AbortController()
-    abortRef.current = ctrl
-    const startEpoch = currentSessionEpoch()
-    setStoresState({ kind: 'loading' })
-    const res = await fetchRelayQuery<HostStorageCardRuntimeObservablesQuery>(
-      hostStorageCardRuntimeObservablesQuery,
-      {},
-      { signal: ctrl.signal },
-    )
-    if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setStoresState({ kind: 'unavailable', reason: res.error.message })
-      return
+  const [activeQuery, setActiveQuery] = useState<{
+    readonly env: Environment
+    readonly ref: PreloadedQuery<HostStorageCardRuntimeObservablesQuery>
+  } | null>(() => {
+    if (!fetchObservables) return null
+    const existing = preloadedByEnvironment.get(env)
+    return existing && !existing.isDisposed ? { env, ref: existing } : null
+  })
+
+  const refreshSubRef = useRef<{ unsubscribe: () => void } | null>(null)
+  const currentQueryRef = useRef<PreloadedQuery<HostStorageCardRuntimeObservablesQuery> | null>(
+    activeQuery?.ref ?? null,
+  )
+
+  const effectiveRefreshing = refreshState.env === env ? refreshState.refreshing : false
+  const effectiveRefreshError = refreshState.env === env ? refreshState.error : null
+
+  const effectiveHeader: StoresHeaderSnapshot = headerState.env === env
+    ? headerState.snapshot
+    : { kind: 'loading', summary: '불러오는 중…', count: 0 }
+
+  const effectiveQueryRef: PreloadedQuery<HostStorageCardRuntimeObservablesQuery> | null = (() => {
+    if (!fetchObservables) return null
+    if (activeQuery && activeQuery.env === env && !activeQuery.ref.isDisposed) {
+      return activeQuery.ref
     }
-    let parsed: RuntimeObservablesStoreEntry[]
-    try {
-      parsed = mapRelayRuntimeObservablesStores(res.value.runtimeObservables.stores)
-    } catch (error) {
-      setStoresState({
-        kind: 'unavailable',
-        reason: error instanceof Error ? error.message : 'runtime-observables 미보고',
-      })
-      return
-    }
-    const sorted = parsed.sort((a, b) => (measuredBytes(b) ?? -1) - (measuredBytes(a) ?? -1))
-    setStoresState({ kind: 'ready', stores: sorted })
-  }, [fetchObservables])
+    const existing = preloadedByEnvironment.get(env)
+    return existing && !existing.isDisposed ? existing : null
+  })()
 
   useEffect(() => {
-    if (!fetchObservables) return
-    void loadStores()
-    return () => {
-      abortRef.current?.abort()
-      abortRef.current = null
+    setRefreshState({ env, refreshing: false, error: null })
+    if (!fetchObservables) {
+      currentQueryRef.current = null
+      setActiveQuery(null)
+      return
     }
-  }, [epoch, fetchObservables, loadStores])
+    const existing = preloadedByEnvironment.get(env)
+    const ref = existing && !existing.isDisposed
+      ? existing
+      : preloadHostStorageObservables(env)
+    currentQueryRef.current = ref
+    setActiveQuery({ env, ref })
+    return () => {
+      refreshSubRef.current?.unsubscribe()
+      refreshSubRef.current = null
+      const cached = preloadedByEnvironment.get(env)
+      if (cached) {
+        preloadedByEnvironment.delete(env)
+        if (!cached.isDisposed) {
+          cached.dispose()
+        }
+      }
+      const current = currentQueryRef.current
+      currentQueryRef.current = null
+      if (current && !current.isDisposed) {
+        current.dispose()
+      }
+    }
+  }, [env, fetchObservables])
+
+  const handleSnapshot = useCallback((snapshot: StoresHeaderSnapshot) => {
+    setHeaderState((prev) => {
+      if (
+        prev.env === env
+        && prev.snapshot.kind === snapshot.kind
+        && prev.snapshot.summary === snapshot.summary
+        && prev.snapshot.count === snapshot.count
+      ) {
+        return prev
+      }
+      return { env, snapshot }
+    })
+  }, [env])
+
+  const handleBoundaryError = useCallback((reason: string) => {
+    setHeaderState({
+      env,
+      snapshot: { kind: 'unavailable', summary: reason, count: 0 },
+    })
+  }, [env])
+
+  const handleRefresh = useCallback(() => {
+    if (!fetchObservables || effectiveRefreshing) return
+    const targetEnv = getRelayEnvironment()
+
+    if (effectiveHeader.kind === 'unavailable' || effectiveQueryRef === null) {
+      setRefreshState({ env: targetEnv, refreshing: false, error: null })
+      setHeaderState({
+        env: targetEnv,
+        snapshot: { kind: 'loading', summary: '불러오는 중…', count: 0 },
+      })
+      const nextRef = preloadHostStorageObservables(targetEnv, { force: true })
+      currentQueryRef.current = nextRef
+      setActiveQuery({ env: targetEnv, ref: nextRef })
+      setBoundaryVersion((v) => v + 1)
+      return
+    }
+
+    // Non-suspending in-place refresh: keeps visible rows mounted while Relay
+    // updates the normalized store on completion.
+    refreshSubRef.current?.unsubscribe()
+    const startEpoch = currentSessionEpoch()
+    setRefreshState({ env: targetEnv, refreshing: true, error: null })
+    const observable = fetchQuery<HostStorageCardRuntimeObservablesQuery>(
+      targetEnv,
+      hostStorageCardRuntimeObservablesQuery,
+      {},
+      {
+        fetchPolicy: 'network-only',
+        networkCacheConfig: { force: true },
+      },
+    )
+    refreshSubRef.current = observable.subscribe({
+      error: (err: unknown) => {
+        refreshSubRef.current = null
+        if (!isEpochCurrent(startEpoch)) return
+        const reason = err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'runtime-observables 미보고'
+        setRefreshState({ env: targetEnv, refreshing: false, error: reason })
+      },
+      complete: () => {
+        refreshSubRef.current = null
+        if (!isEpochCurrent(startEpoch)) return
+        setRefreshState({ env: targetEnv, refreshing: false, error: null })
+      },
+    })
+  }, [effectiveHeader.kind, effectiveQueryRef, effectiveRefreshing, fetchObservables])
 
   const fs = decoded?.filesystem ?? null
   const capacityPct = fs?.capacityPercent ?? null
@@ -327,15 +740,9 @@ export function HostStorageCard(props: HostStorageCardProps) {
   const exhaustionTotal = decoded?.exhaustionTotal ?? 0
   const recentEnospc = isEnospcExhausted(decoded)
 
-  const storesList = storesState.kind === 'ready' ? storesState.stores : []
-  const totalStoreBytes = completeStoreTotal(storesList)
-  const hasIncompleteStores = storesList.some((entry) => entry.status === 'partial' || entry.status === 'unavailable')
-  const storesSummary = totalStoreBytes !== null
-    ? `${formatBinaryBytes(totalStoreBytes)} · ${storesList.length}개 스토어`
-    : hasIncompleteStores
-      ? `전체 크기 미확인 · ${storesList.length}개 스토어`
-      : storesList.length === 0 ? '관측 대기' : '관측한 저장소 경로 없음'
-  const storesExpanded = storesOpenPref ?? (storesList.length > 0 && storesList.length <= 5)
+  const storesExpanded = storesOpenPref ?? (
+    effectiveHeader.kind === 'ready' && effectiveHeader.count > 0 && effectiveHeader.count <= 5
+  )
 
   return html`
     <section className="hst-card" data-testid="sandbox-host-storage" aria-label="호스트 스토리지">
@@ -351,8 +758,8 @@ export function HostStorageCard(props: HostStorageCardProps) {
             <button
               type="button"
               className="btn-ghost hst-btn-sm"
-              disabled=${storesState.kind === 'loading'}
-              onClick=${() => void loadStores()}
+              disabled=${effectiveRefreshing}
+              onClick=${handleRefresh}
             >
               저장소 새로고침
             </button>
@@ -448,7 +855,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
               </div>
             `}
 
-      <!-- Runtime store observations -->
+      <!-- Runtime store observations (Relay 21 Hooks + Suspense + ErrorBoundary) -->
       ${fetchObservables && html`
         <div className="hst-stores" data-testid="host-storage-masc-stores">
           <button
@@ -461,76 +868,34 @@ export function HostStorageCard(props: HostStorageCardProps) {
             <span className="hst-stores-summary">
               <span>런타임 저장소 관측</span>
               <span className="mono tnum hst-meta">
-                ${storesState.kind === 'loading'
-                  ? '불러오는 중…'
-                  : storesState.kind === 'ready'
-                    ? storesSummary
-                    : storesState.kind === 'unavailable'
-                      ? storesState.reason
-                      : '대기 중'}
+                ${effectiveRefreshError !== null && effectiveHeader.kind === 'ready'
+                  ? `${effectiveHeader.summary} · ${effectiveRefreshError}`
+                  : effectiveHeader.summary}
               </span>
             </span>
             <span aria-hidden="true">${storesExpanded ? '▾' : '▸'}</span>
           </button>
 
-          ${storesExpanded && html`
-            <div className="hst-stores-body" data-testid="host-storage-stores-body">
-              ${storesState.kind === 'ready' && storesList.length > 0
-                ? html`
-                    <table className="hst-store-table">
-                      <thead>
-                        <tr>
-                          <th>스토어</th>
-                          <th className="hst-num">크기</th>
-                          <th className="hst-num">파일</th>
-                          <th>비중</th>
-                          <th>관측 시각</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${storesList.map((entry) => {
-                          const share = entry.status === 'complete' && totalStoreBytes !== null && totalStoreBytes > 0
-                            ? (entry.bytes / totalStoreBytes) * 100
-                            : null
-                          const files = entry.status === 'complete'
-                            ? entry.files
-                            : entry.status === 'partial' ? entry.observed_files : null
-                          return html`
-                            <tr key=${entry.store}>
-                              <td className="mono hst-store-name" title=${entry.store}>${entry.store}</td>
-                              <td className="mono tnum hst-num">
-                                ${storeSize(entry)}
-                                ${entry.status === 'partial' && html`
-                                  <div className="hst-meta">${entry.reasons.map((reason) => partialReasonLabels[reason]).join(' · ')}</div>
-                                `}
-                              </td>
-                              <td className="mono tnum hst-num">${files !== null ? files.toLocaleString() : '—'}</td>
-                              <td className="hst-store-bar-cell">
-                                ${share === null ? '—' : html`
-                                  <div className="hst-store-bar-track">
-                                    <div className="hst-store-bar-fill" style=${{ width: `${share.toFixed(1)}%` }} />
-                                  </div>
-                                  <span className="mono tnum hst-store-share">${share.toFixed(0)}%</span>
-                                `}
-                              </td>
-                              <td className="mono tnum">${formatUnixTs(entry.observed_at)}</td>
-                            </tr>
-                          `
-                        })}
-                      </tbody>
-                    </table>
-                  `
-                : html`
-                    <div className="hst-empty">
-                      ${storesState.kind === 'loading'
-                        ? '런타임 스토어 통계 수집 중…'
-                        : storesState.kind === 'unavailable'
-                          ? `스토어 통계를 불러오지 못했습니다 (${storesState.reason})`
-                          : '관측 대기'}
-                    </div>
-                  `}
-            </div>
-          `}
+          <${RelayEnvironmentProvider} environment=${env}>
+            <${StoresErrorBoundary}
+              key=${`${epoch}:${boundaryVersion}`}
+              expanded=${storesExpanded}
+              onError=${handleBoundaryError}
+            >
+              <${Suspense} fallback=${html`<${StoresLoadingFallback} expanded=${storesExpanded} />`}>
+                ${effectiveQueryRef !== null
+                  ? html`
+                      <${HostStorageCardStoresReader}
+                        queryRef=${effectiveQueryRef}
+                        expanded=${storesExpanded}
+                        refreshError=${effectiveRefreshError}
+                        onSnapshot=${handleSnapshot}
+                      />
+                    `
+                  : html`<${StoresLoadingFallback} expanded=${storesExpanded} />`}
+              <//>
+            <//>
+          <//>
         </div>
       `}
 

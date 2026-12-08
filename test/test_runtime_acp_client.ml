@@ -8557,7 +8557,9 @@ for line in sys.stdin:
 (* ── The Muse host's token counts, read from its session journal ───────────
 
    The mock host does what muse acp 1.4.25 does. At session/new it creates its
-   session journal under $XDG_DATA_HOME/muse/sessions. While a prompt runs it
+   session journal under its data home ($XDG_DATA_HOME, else
+   $HOME/.local/share) in muse/sessions. MASC gives a Muse host its own HOME
+   and no XDG_DATA_HOME, so the journal lands under that HOME. While a prompt runs it
    appends the first run of the fixture to the journal, and it answers the
    prompt with a stopReason and no token counts. The fixture is a journal
    muse acp wrote: two model requests and one approval review. *)
@@ -8816,8 +8818,10 @@ for line in sys.stdin:
         }})
     elif method == "session/new":
         if WRITES_JOURNAL:
+            data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(
+                os.environ["HOME"], ".local", "share")
             directory = os.path.join(
-                os.environ["XDG_DATA_HOME"], "muse", "sessions", "2026", "11", "25", SESSION)
+                data_home, "muse", "sessions", "2026", "11", "25", SESSION)
             os.makedirs(directory)
             journal = os.path.join(directory, "session.jsonl")
             with open(journal, "w", encoding="utf-8") as f:
@@ -8858,15 +8862,20 @@ let with_xdg_data_home dir f =
 ;;
 
 (* One prompt to the mock host. Returns the prompt result and the sessions
-   directory the host was told to use. *)
+   directory under the Keeper HOME the host was given. The server's own
+   XDG_DATA_HOME names another folder, which the host must not use. *)
 let run_muse_prompt ?prior_context_used ~writes_journal ~sends_occupancy () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-muse-usage-" "" in
   let mock_script = Filename.concat tmp "mock_muse.py" in
-  let data_home = Filename.concat tmp "data" in
+  let data_home = Filename.concat tmp "server-data" in
   Unix.mkdir data_home 0o700;
+  let muse_home = Filename.concat tmp "keeper-home" in
+  Unix.mkdir muse_home 0o700;
   Out_channel.with_open_text mock_script (fun oc ->
     output_string oc (muse_mock_host_script ~writes_journal ~sends_occupancy));
-  let sessions_directory = Filename.concat (Filename.concat data_home "muse") "sessions" in
+  let sessions_directory =
+    List.fold_left Filename.concat muse_home [ ".local"; "share"; "muse"; "sessions" ]
+  in
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     with_xdg_data_home data_home (fun () ->
       Eio_main.run (fun env ->
@@ -8884,7 +8893,7 @@ let run_muse_prompt ?prior_context_used ~writes_journal ~sends_occupancy () =
           let client =
             match
               Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env)
-                ~config:cfg ()
+                ~config:cfg ~muse_home ()
             with
             | Ok c -> c
             | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)

@@ -1,5 +1,36 @@
 ## [Unreleased]
 
+## [0.83.54] - 2026-12-08
+
+### Added
+
+- `[dashboard] access_change_ring_entries` in `runtime.toml` (500, at least 1) sets how many of the newest access changes the account server keeps in memory. The server refuses to start when it is below 1 (#57959).
+- `GET /api/v1/auth/changes` lists the access changes of the authorization log for an Admin, newest first, with `before` and `limit` paging. A process that opened its zone without a ring answers 503 (#57961).
+- Account has an Admin-only "활동 기록" tab (`/account/changes`) that shows who changed whose access, with the author, the time in UTC and a copyable short ID (#57962).
+
+### Changed
+
+- A patch cable from `addon:<run_id>/<installation_id>.out.<output_id>` fires when that add-on commits an observation. An earlier build published no such signal, so the cable never fired. One signal is sent for each declared output that an enabled patch draws a cable from, carrying one `addon_output` pointer whose revision names the commit. An instance attached with no declaration publishes nothing. A signal lost to a stopped server is not sent again (#57955).
+- The ACT lamp of a Keeper in Lanes reads "경로 휴식" while its runtime path rests, as Pulse does, and so do the lamps of the flow head and the spotlight, which share its table. A rest ends at a release time that the provider states or that MASC bounds. The lamp read "한도 대기" (#57970).
+- Dashboard dependency bump: `dompurify` 3.4.17 → 3.5.0 in `/dashboard` (dependabot `npm_and_yarn` group) (#57993).
+
+### Fixed
+
+- When the Librarian refuses an op at a source boundary (a Personal fact merged under a Board basis, a promotion with non-public Board provenance, or an input reserved for a personal fact), the refusal it records no longer carries the claim the op wrote, so that claim does not reach the Librarian log (#57974).
+- A Librarian Revise or Merge into a Personal basis names the fact by the id it is kept under, so refining a personal memory is no longer withdrawn as unsupported and its removal record points at the fact that replaced it (#57974).
+- Lanes patchbay: a patch that was edited and not saved is still open after the rack is left and reopened (the Add-ons button, the list view, another page, the browser's Back). It was lost whenever the screen changed. A patch that was never saved comes back as a new one (#57983).
+- Lanes patchbay: while a patch is unsaved, the browser asks before the tab closes or reloads (#57983).
+- Dashboard `Lanes → 패치베이` no longer offers a `tool:<name>` scope for a hook, which the server refuses. The walkthrough, guide, one preset and the example patches no longer describe `carry`, `[[inserts]]` and `at_tick` refresh behaviour that the server does not have, the six example patches ship with `enabled = false`, and keeping a practice patch yields a switched-off draft (#57984).
+- A Muse Code host no longer starts with the server's `HOME`, so the operator's muse settings (hooks, permission profile, MCP servers), installed plugins, personal skills and rules stop loading into Keeper sessions. A Keeper's host gets its own `HOME` under `official-clients/<base path SHA-256>/muse-homes/` in the MASC config directory, kept across starts; any other Muse host gets an empty one removed with it. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `TBH_USER_SKILLS_HOME` are removed from the host's environment. The sign-in carries over through links to the operator's `auth.json`, `.auth.json.lock` and login keychain, so every host refreshes the token under the operator's one lock. A Keeper's first Muse turn after the upgrade opens a fresh session, since its earlier session lives in the old `HOME` (#57985).
+- Lanes 패치베이: 케이블을 잡기만 해서는 새 초안이 생기지 않아요. 케이블이 꽂힐 때 생겨요. 더블클릭으로 신호를 흘려 봐도 저장할 것이 남지 않아요 (#57999).
+- Lanes 패치베이: 잭 위에서 손이 조금 흔들려도 클릭이 사라지지 않아요. 끄는 중 Escape 를 누르면 그 끌기가 끝나고, 빠르게 튕겨 놓아도 케이블이 손에 남지 않아요 (#57999).
+- Lanes 패치베이: 편집이 막힌 사람이 잭을 누르면 이유를 토스트로 보여요. 랙 위 오류 줄이 잭을 밀지 않아요 (#57999).
+- A dashboard screen that fails with the same error again is drawn once and listed as one incident, such as `Lanes` after pressing `Lanes로 이동` on the error card of a failed `Lanes` query. The error card now belongs to the address it was raised under (#58000).
+
+### Internal
+
+- `Lane_addon_runtime.install_observation_committed_observer` tells one observer when a declared installation commits an observation (#57955).
+
 ## [0.83.53] - 2026-12-08
 
 ### Upgrade notes

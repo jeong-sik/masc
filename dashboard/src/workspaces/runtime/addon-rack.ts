@@ -295,13 +295,14 @@ export function configurationOf(instance: LaneAddonInstanceRow): { readonly id: 
 const isLive = (instance: LaneAddonInstanceRow): boolean => instance.runtime_presence === 'live'
 
 function lampOf(line: DeclarationLine | null, live: LaneAddonInstanceRow | null, workerHidden: boolean): RackLamp {
-  if (live !== null) {
+  // `detached` is where a cleanup ends, so no worker runs. It reads as a module without a live record: the
+  // declaration says whether a start or a cleanup is under way, and a bare `detached` row is `off`.
+  if (live !== null && live.phase.kind !== 'detached') {
     switch (live.phase.kind) {
       case 'attached':
       case 'observing':
         return 'on'
       case 'detaching':
-      case 'detached':
         return 'busy'
       default:
         return 'trouble'

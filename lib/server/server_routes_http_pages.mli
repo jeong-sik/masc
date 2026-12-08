@@ -62,8 +62,12 @@ val serve_playground_asset :
 val handle_graphql :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
 (** Dispatches [GET /graphql] (read query execution with weak ETag / 304 when
-    [?query=...] is present, or Playground HTML otherwise) and
-    [POST /graphql] (query execution) under {!Server_route.Ready_read_signed_in}. *)
+    [?query=...] is present, JSON 400 when [?query=] is absent and [Accept]
+    selects JSON without HTML/wildcard, or Playground HTML otherwise) and
+    [POST /graphql] (query execution with [cache-control: no-store]),
+    negotiating [application/graphql-response+json; charset=utf-8] vs.
+    [application/json; charset=utf-8] per GraphQL-over-HTTP under
+    {!Server_route.Ready_read_signed_in}. *)
 
 val handle_post_graphql :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit

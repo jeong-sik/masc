@@ -44,7 +44,7 @@ type cache_stats_snapshot = Cache_stats_types.cache_stats_snapshot = {
   entry_details : cache_entry_stat list;
 }
 
-let max_query_depth = 16
+let max_query_depth = Graphql_schema_meta.max_query_depth
 let planning_cache_ttl_s = 60.0
 let harness_health_cache_ttl_s = 60.0
 let harness_health_cache_max_entries = 64
@@ -5078,718 +5078,29 @@ let schema : ctx Schema.schema =
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)
 (* ------------------------------------------------------------------------- *)
 
-type type_ref =
-  | Ref_named of string
-  | Ref_list of type_ref
-  | Ref_non_null of type_ref
-
-type arg_meta = {
-  arg_name : string;
-  arg_type : type_ref;
-  arg_default : string option;
-}
-
-type field_meta = {
-  field_name : string;
-  field_args : arg_meta list;
-  field_type : type_ref;
-}
-
-type type_kind =
-  | Kind_scalar
-  | Kind_object
-  | Kind_interface
-  | Kind_union
-  | Kind_enum
-  | Kind_input_object
-
-type type_meta = {
-  type_name : string;
-  type_kind : type_kind;
-  type_fields : field_meta list;
-  type_interfaces : string list;
-  type_possible : string list;
-  type_enum_values : string list;
-  type_input_fields : arg_meta list;
-}
-
-let builtin_scalars =
-  StringSet.of_list [ "Boolean"; "Float"; "ID"; "Int"; "String" ]
-
-let introspection_query =
-  {|
-    {
-      __schema {
-        types {
-          kind
-          name
-          fields {
-            name
-            args {
-              name
-              defaultValue
-              type {
-                kind
-                name
-                ofType {
-                  kind
-                  name
-                  ofType {
-                    kind
-                    name
-                    ofType {
-                      kind
-                      name
-                      ofType {
-                        kind
-                        name
-                        ofType {
-                          kind
-                          name
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            type {
-              kind
-              name
-              ofType {
-                kind
-                name
-                ofType {
-                  kind
-                  name
-                  ofType {
-                    kind
-                    name
-                    ofType {
-                      kind
-                      name
-                      ofType {
-                        kind
-                        name
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-          interfaces {
-            name
-          }
-          possibleTypes {
-            name
-          }
-          enumValues {
-            name
-          }
-          inputFields {
-            name
-            defaultValue
-            type {
-              kind
-              name
-              ofType {
-                kind
-                name
-                ofType {
-                  kind
-                  name
-                  ofType {
-                    kind
-                    name
-                    ofType {
-                      kind
-                      name
-                      ofType {
-                        kind
-                        name
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  |}
-
-let basic_member key = function
-  | `Assoc fields -> List.assoc_opt key fields
-  | _ -> None
-
-let basic_string key json =
-  match basic_member key json with
-  | Some (`String s) -> Some s
-  | _ -> None
-
-let basic_list key json =
-  match basic_member key json with
-  | Some (`List items) -> items
-  | _ -> []
-
-let rec parse_type_ref json =
-  match basic_string "kind" json with
-  | Some "NON_NULL" ->
-      (match basic_member "ofType" json with
-       | Some inner -> Ref_non_null (parse_type_ref inner)
-       | None -> failwith "introspection NON_NULL missing ofType")
-  | Some "LIST" ->
-      (match basic_member "ofType" json with
-       | Some inner -> Ref_list (parse_type_ref inner)
-       | None -> failwith "introspection LIST missing ofType")
-  | Some _ ->
-      (match basic_string "name" json with
-       | Some name -> Ref_named name
-       | None -> failwith "introspection named type missing name")
-  | None -> failwith "introspection type missing kind"
-
-let rec named_type_of_ref = function
-  | Ref_named name -> name
-  | Ref_list inner | Ref_non_null inner -> named_type_of_ref inner
-
-let rec format_type_ref = function
-  | Ref_named name -> name
-  | Ref_list inner -> "[" ^ format_type_ref inner ^ "]"
-  | Ref_non_null inner -> format_type_ref inner ^ "!"
-
-let parse_arg_meta json =
-  let arg_name = Option.value ~default:"" (basic_string "name" json) in
-  let arg_type =
-    match basic_member "type" json with
-    | Some t -> parse_type_ref t
-    | None -> failwith ("introspection arg missing type: " ^ arg_name)
-  in
-  let arg_default = basic_string "defaultValue" json in
-  { arg_name; arg_type; arg_default }
-
-let parse_field_meta json =
-  let field_name = Option.value ~default:"" (basic_string "name" json) in
-  (* graphql 0.14.0's Introspection.args_to_list accumulates arguments without
-     List.rev, reversing multi-arg fields in __schema. Sorting by arg_name keeps
-     canonical SDL output independent of introspection list order. *)
-  let field_args =
-    List.map parse_arg_meta (basic_list "args" json)
-    |> List.sort (fun (a : arg_meta) (b : arg_meta) ->
-           String.compare a.arg_name b.arg_name)
-  in
-  let field_type =
-    match basic_member "type" json with
-    | Some t -> parse_type_ref t
-    | None -> failwith ("introspection field missing type: " ^ field_name)
-  in
-  { field_name; field_args; field_type }
-
-let parse_type_meta json =
-  match basic_string "name" json, basic_string "kind" json with
-  | Some type_name, Some kind_str ->
-      let type_kind =
-        match kind_str with
-        | "SCALAR" -> Some Kind_scalar
-        | "OBJECT" -> Some Kind_object
-        | "INTERFACE" -> Some Kind_interface
-        | "UNION" -> Some Kind_union
-        | "ENUM" -> Some Kind_enum
-        | "INPUT_OBJECT" -> Some Kind_input_object
-        | _ -> None
-      in
-      Option.map
-        (fun type_kind ->
-          let sorted_names key =
-            basic_list key json
-            |> List.filter_map (basic_string "name")
-            |> List.sort_uniq String.compare
-          in
-          {
-            type_name;
-            type_kind;
-            type_fields = List.map parse_field_meta (basic_list "fields" json);
-            type_interfaces = sorted_names "interfaces";
-            type_possible = sorted_names "possibleTypes";
-            type_enum_values =
-              basic_list "enumValues" json
-              |> List.filter_map (basic_string "name");
-            type_input_fields =
-              List.map parse_arg_meta (basic_list "inputFields" json);
-          })
-        type_kind
-  | _ -> None
-
 (* Eagerly built at module initialization (zero disk I/O) so OCaml 5 domains
    never race on Stdlib.Lazy.force. *)
-let schema_index : type_meta StringMap.t =
-  match Graphql_parser.parse introspection_query with
-  | Error err -> failwith ("internal introspection parse failed: " ^ err)
+let schema_meta : Graphql_schema_meta.t =
+  match Graphql_parser.parse Graphql_schema_meta.introspection_query with
+  | Error err -> invalid_arg ("internal introspection parse failed: " ^ err)
   | Ok doc ->
       (match Schema.execute schema Introspection_only doc with
        | Ok (`Response json) ->
-           let types_json =
-             match basic_member "data" json with
-             | Some data ->
-                 (match basic_member "__schema" data with
-                  | Some s -> basic_list "types" s
-                  | None -> [])
-             | None -> []
-           in
-           List.fold_left
-             (fun acc item ->
-               match parse_type_meta item with
-               | Some meta -> StringMap.add meta.type_name meta acc
-               | None -> acc)
-             StringMap.empty types_json
-       | Ok (`Stream _) -> failwith "internal introspection returned stream"
+           Graphql_schema_meta.of_introspection_response json
+       | Ok (`Stream _) -> invalid_arg "internal introspection returned stream"
        | Error err ->
-           failwith
-             ("internal introspection failed: "
-              ^ Yojson.Basic.to_string err))
+           invalid_arg
+             ("internal introspection failed: " ^ Yojson.Basic.to_string err))
 
-let format_arg (a : arg_meta) =
-  let base = a.arg_name ^ ": " ^ format_type_ref a.arg_type in
-  match a.arg_default with
-  | None -> base
-  | Some default -> base ^ " = " ^ default
-
-let format_field (f : field_meta) =
-  let args =
-    match f.field_args with
-    | [] -> ""
-    | list -> "(" ^ String.concat ", " (List.map format_arg list) ^ ")"
-  in
-  "  " ^ f.field_name ^ args ^ ": " ^ format_type_ref f.field_type
-
-let format_type_sdl (t : type_meta) =
-  match t.type_kind with
-  | Kind_scalar -> "scalar " ^ t.type_name
-  | Kind_enum ->
-      let body =
-        t.type_enum_values
-        |> List.map (fun v -> "  " ^ v)
-        |> String.concat "\n"
-      in
-      Printf.sprintf "enum %s {\n%s\n}" t.type_name body
-  | Kind_union ->
-      Printf.sprintf "union %s = %s" t.type_name
-        (String.concat " | " t.type_possible)
-  | Kind_interface ->
-      let body =
-        t.type_fields |> List.map format_field |> String.concat "\n"
-      in
-      Printf.sprintf "interface %s {\n%s\n}" t.type_name body
-  | Kind_object ->
-      let impl =
-        match t.type_interfaces with
-        | [] -> ""
-        | ifaces -> " implements " ^ String.concat " & " ifaces
-      in
-      let body =
-        t.type_fields |> List.map format_field |> String.concat "\n"
-      in
-      Printf.sprintf "type %s%s {\n%s\n}" t.type_name impl body
-  | Kind_input_object ->
-      let body =
-        t.type_input_fields
-        |> List.map (fun a -> "  " ^ format_arg a)
-        |> String.concat "\n"
-      in
-      Printf.sprintf "input %s {\n%s\n}" t.type_name body
-
-let cached_sdl : string =
-  let is_user_type name =
-    (not (String.starts_with ~prefix:"__" name))
-    && not (StringSet.mem name builtin_scalars)
-  in
-  StringMap.bindings schema_index
-  |> List.filter_map (fun (name, meta) ->
-         if is_user_type name then Some (format_type_sdl meta) else None)
-  |> String.concat "\n\n"
-  |> fun s -> s ^ "\n"
+let cached_sdl : string = Graphql_schema_meta.sdl schema_meta
 
 let sdl () = cached_sdl
 
-(* ------------------------------------------------------------------------- *)
-(* Pre-execution document validation                                         *)
-(* ------------------------------------------------------------------------- *)
-
-let is_composite = function
-  | Kind_object | Kind_interface | Kind_union -> true
-  | Kind_scalar | Kind_enum | Kind_input_object -> false
-
-let concrete_types_of (index : type_meta StringMap.t) (t : type_meta) =
-  match t.type_kind with
-  | Kind_object -> StringSet.singleton t.type_name
-  | Kind_interface | Kind_union -> StringSet.of_list t.type_possible
-  | Kind_scalar | Kind_enum | Kind_input_object ->
-      let _ = index in
-      StringSet.empty
-
-let type_condition_compatible index ~(parent : type_meta) ~(cond : type_meta) =
-  is_composite cond.type_kind
-  && not
-       (StringSet.disjoint
-          (concrete_types_of index parent)
-          (concrete_types_of index cond))
-
-let validate_directives (directives : Graphql_parser.directive list) =
-  let rec loop = function
-    | [] -> Ok ()
-    | (d : Graphql_parser.directive) :: rest ->
-        (match d.name with
-         | "include" | "skip" ->
-             let bad_arg =
-               List.find_opt (fun (k, _) -> not (String.equal k "if")) d.arguments
-             in
-             (match bad_arg with
-              | Some (k, _) ->
-                  Error
-                    (Printf.sprintf "Unknown argument %S on directive @%s" k
-                       d.name)
-              | None ->
-                  if List.mem_assoc "if" d.arguments then loop rest
-                  else
-                    Error
-                      (Printf.sprintf "Directive @%s requires argument \"if\""
-                         d.name))
-         | other -> Error (Printf.sprintf "Unknown directive @%s" other))
-  in
-  loop directives
-
-let max_selection_visits = 1024
-
 let validate_document ?(allow_mutations = true) ?operation_name
     (doc : Graphql_parser.document) =
-  let index = schema_index in
-  let visits = ref 0 in
-  let consume_visit () =
-    incr visits;
-    if !visits > max_selection_visits then
-      Error
-        (Printf.sprintf "Query selection count exceeds maximum (%d)"
-           max_selection_visits)
-    else Ok ()
-  in
-  let ops, frags =
-    List.fold_left
-      (fun (ops, frags) def ->
-        match def with
-        | Graphql_parser.Operation op -> (op :: ops, frags)
-        | Graphql_parser.Fragment frag -> (ops, frag :: frags))
-      ([], []) doc
-  in
-  let ops = List.rev ops in
-  let frag_map_res =
-    List.fold_left
-      (fun acc (frag : Graphql_parser.fragment) ->
-        match acc with
-        | Error _ as e -> e
-        | Ok m ->
-            if StringMap.mem frag.name m then
-              Error (Printf.sprintf "Duplicate fragment %S" frag.name)
-            else
-              Ok (StringMap.add frag.name frag m))
-      (Ok StringMap.empty) frags
-  in
-  let select_op () =
-    match operation_name, ops with
-    | _, [] -> Error "Document contains no operation"
-    | None, [ op ] -> Ok op
-    | None, _ -> Error "Operation name is required for multi-operation document"
-    | Some wanted, list ->
-        (match
-           List.find_opt
-             (fun (op : Graphql_parser.operation) ->
-               Option.equal String.equal op.name (Some wanted))
-             list
-         with
-         | Some op -> Ok op
-         | None -> Error (Printf.sprintf "Unknown operation %S" wanted))
-  in
-  let rec validate_introspection_set
-      ~(frag_map : Graphql_parser.fragment StringMap.t) ~visiting ~depth
-      (selections : Graphql_parser.selection list) =
-    if depth > max_query_depth then
-      Error (Printf.sprintf "Query depth exceeds maximum (%d)" max_query_depth)
-    else
-      List.fold_left
-        (fun acc sel ->
-          match acc with
-          | Error _ as e -> e
-          | Ok () ->
-              (match consume_visit () with
-               | Error _ as e -> e
-               | Ok () ->
-                   (match sel with
-                    | Graphql_parser.Field f ->
-                        (match validate_directives f.directives with
-                         | Error _ as e -> e
-                         | Ok () ->
-                             if f.selection_set = [] then Ok ()
-                             else
-                               validate_introspection_set ~frag_map ~visiting
-                                 ~depth:(depth + 1) f.selection_set)
-                    | Graphql_parser.InlineFragment inf ->
-                        (match validate_directives inf.directives with
-                         | Error _ as e -> e
-                         | Ok () ->
-                             validate_introspection_set ~frag_map ~visiting
-                               ~depth:(depth + 1) inf.selection_set)
-                    | Graphql_parser.FragmentSpread spread ->
-                        (match validate_directives spread.directives with
-                         | Error _ as e -> e
-                         | Ok () ->
-                             if StringSet.mem spread.name visiting then
-                               Error
-                                 (Printf.sprintf "Cyclic fragment spread %S"
-                                    spread.name)
-                             else
-                               (match StringMap.find_opt spread.name frag_map with
-                                | None ->
-                                    Error
-                                      (Printf.sprintf "Unknown fragment %S"
-                                         spread.name)
-                                | Some (frag : Graphql_parser.fragment) ->
-                                    (match validate_directives frag.directives with
-                                     | Error _ as e -> e
-                                     | Ok () ->
-                                         validate_introspection_set ~frag_map
-                                           ~visiting:
-                                             (StringSet.add spread.name visiting)
-                                           ~depth:(depth + 1) frag.selection_set))))))
-        (Ok ()) selections
-  in
-  let rec validate_selection_set
-      ~(frag_map : Graphql_parser.fragment StringMap.t) ~visiting ~depth
-      ~(parent : type_meta) (selections : Graphql_parser.selection list) =
-    if depth > max_query_depth then
-      Error (Printf.sprintf "Query depth exceeds maximum (%d)" max_query_depth)
-    else
-      List.fold_left
-        (fun acc sel ->
-          match acc with
-          | Error _ as e -> e
-          | Ok () ->
-              (match consume_visit () with
-               | Error _ as e -> e
-               | Ok () ->
-                   validate_selection ~frag_map ~visiting ~depth ~parent sel))
-        (Ok ()) selections
-  and validate_selection ~(frag_map : Graphql_parser.fragment StringMap.t)
-      ~visiting ~depth ~(parent : type_meta) =
-    function
-    | Graphql_parser.Field f ->
-        (match validate_directives f.directives with
-         | Error _ as e -> e
-         | Ok () ->
-             if String.equal f.name "__typename" then
-               if f.arguments <> [] then
-                 Error "Field \"__typename\" does not accept arguments"
-               else if f.selection_set <> [] then
-                 Error "Field \"__typename\" must not have a selection set"
-               else
-                 Ok ()
-             else if
-               String.equal parent.type_name "Query"
-               && (String.equal f.name "__schema"
-                   || String.equal f.name "__type")
-             then
-               (* Introspection subtrees are still bounded by max_query_depth and
-                  the total selection-visit budget to block recursive __Type DoS. *)
-               validate_introspection_set ~frag_map ~visiting
-                 ~depth:(depth + 1) f.selection_set
-             else
-               (match parent.type_kind with
-                | Kind_union ->
-                    Error
-                      (Printf.sprintf
-                         "Cannot select field %S directly on union type %s; \
-                          use an inline fragment"
-                         f.name parent.type_name)
-                | Kind_scalar | Kind_enum | Kind_input_object ->
-                    Error
-                      (Printf.sprintf "Cannot select field %S on leaf type %s"
-                         f.name parent.type_name)
-                | Kind_object | Kind_interface ->
-                    (match
-                       List.find_opt
-                         (fun (fm : field_meta) ->
-                           String.equal fm.field_name f.name)
-                         parent.type_fields
-                     with
-                     | None ->
-                         Error
-                           (Printf.sprintf "Unknown field %S on type %s" f.name
-                              parent.type_name)
-                     | Some fm ->
-                         let bad_arg =
-                           List.find_opt
-                             (fun (arg_name, _) ->
-                               not
-                                 (List.exists
-                                    (fun (am : arg_meta) ->
-                                      String.equal am.arg_name arg_name)
-                                    fm.field_args))
-                             f.arguments
-                         in
-                         (match bad_arg with
-                          | Some (arg_name, _) ->
-                              Error
-                                (Printf.sprintf
-                                   "Unknown argument %S on field %s.%s" arg_name
-                                   parent.type_name f.name)
-                          | None ->
-                              let target_name =
-                                named_type_of_ref fm.field_type
-                              in
-                              (match StringMap.find_opt target_name index with
-                               | None ->
-                                   if f.selection_set <> [] then
-                                     Error
-                                       (Printf.sprintf
-                                          "Field %s.%s returns scalar %s and \
-                                           must not have a selection set"
-                                          parent.type_name f.name target_name)
-                                   else
-                                     Ok ()
-                               | Some target ->
-                                   if is_composite target.type_kind then
-                                     if f.selection_set = [] then
-                                       Error
-                                         (Printf.sprintf
-                                            "Field %s.%s of type %s must have \
-                                             a selection set"
-                                            parent.type_name f.name target_name)
-                                     else
-                                       validate_selection_set ~frag_map
-                                         ~visiting ~depth:(depth + 1)
-                                         ~parent:target f.selection_set
-                                   else if f.selection_set <> [] then
-                                     Error
-                                       (Printf.sprintf
-                                          "Field %s.%s of leaf type %s must \
-                                           not have a selection set"
-                                          parent.type_name f.name target_name)
-                                   else
-                                     Ok ())))))
-    | Graphql_parser.InlineFragment inf ->
-        (match validate_directives inf.directives with
-         | Error _ as e -> e
-         | Ok () ->
-             let next_parent_res =
-               match inf.type_condition with
-               | None -> Ok parent
-               | Some cond_name ->
-                   (match StringMap.find_opt cond_name index with
-                    | None ->
-                        Error
-                          (Printf.sprintf "Unknown type condition %S" cond_name)
-                    | Some cond ->
-                        if type_condition_compatible index ~parent ~cond then
-                          Ok cond
-                        else
-                          Error
-                            (Printf.sprintf
-                               "Fragment condition %s is incompatible with \
-                                parent type %s"
-                               cond_name parent.type_name))
-             in
-             (match next_parent_res with
-              | Error _ as e -> e
-              | Ok next_parent ->
-                  validate_selection_set ~frag_map ~visiting ~depth:(depth + 1)
-                    ~parent:next_parent inf.selection_set))
-    | Graphql_parser.FragmentSpread spread ->
-        (match validate_directives spread.directives with
-         | Error _ as e -> e
-         | Ok () ->
-             if StringSet.mem spread.name visiting then
-               Error (Printf.sprintf "Cyclic fragment spread %S" spread.name)
-             else
-               (match StringMap.find_opt spread.name frag_map with
-                | None ->
-                    Error (Printf.sprintf "Unknown fragment %S" spread.name)
-                | Some (frag : Graphql_parser.fragment) ->
-                    (match validate_directives frag.directives with
-                     | Error _ as e -> e
-                     | Ok () ->
-                         (match StringMap.find_opt frag.type_condition index with
-                          | None ->
-                              Error
-                                (Printf.sprintf "Unknown type %S on fragment %S"
-                                   frag.type_condition frag.name)
-                          | Some cond ->
-                              if type_condition_compatible index ~parent ~cond then
-                                validate_selection_set ~frag_map
-                                  ~visiting:(StringSet.add spread.name visiting)
-                                  ~depth:(depth + 1) ~parent:cond
-                                  frag.selection_set
-                              else
-                                Error
-                                  (Printf.sprintf
-                                     "Fragment %S on %s cannot be spread on %s"
-                                     frag.name frag.type_condition
-                                     parent.type_name)))))
-  in
-  let validate_all_fragments (frag_map : Graphql_parser.fragment StringMap.t) =
-    StringMap.fold
-      (fun _ (frag : Graphql_parser.fragment) acc ->
-        match acc with
-        | Error _ as e -> e
-        | Ok () ->
-            if frag.directives <> [] then
-              validate_directives frag.directives
-            else
-              Ok ()
-            |> fun dir_res ->
-            (match dir_res with
-             | Error _ as e -> e
-             | Ok () ->
-                 if String.starts_with ~prefix:"__" frag.type_condition then
-                   validate_introspection_set ~frag_map
-                     ~visiting:(StringSet.singleton frag.name) ~depth:1
-                     frag.selection_set
-                 else
-                   (match StringMap.find_opt frag.type_condition index with
-                    | None ->
-                        Error
-                          (Printf.sprintf "Unknown type %S on fragment %S"
-                             frag.type_condition frag.name)
-                    | Some cond ->
-                        validate_selection_set ~frag_map
-                          ~visiting:(StringSet.singleton frag.name) ~depth:1
-                          ~parent:cond frag.selection_set)))
-      frag_map (Ok ())
-  in
-  match frag_map_res, select_op () with
-  | Error _ as e, _ | _, (Error _ as e) -> e
-  | Ok frag_map, Ok (op : Graphql_parser.operation) ->
-      (match op.optype with
-       | Graphql_parser.Subscription ->
-           Error "Subscriptions are not supported"
-       | Graphql_parser.Mutation ->
-           if allow_mutations then Error "Mutations are not supported"
-           else Error "Mutations are not permitted over GET"
-       | Graphql_parser.Query ->
-           if op.directives <> [] then
-             Error "Directives are not supported on operation definitions"
-           else
-             (match StringMap.find_opt "Query" index with
-              | None -> Error "Query root type missing from schema"
-              | Some query_meta ->
-                  if op.selection_set = [] then
-                    Error "Query must select at least one field"
-                  else
-                    (match
-                       validate_selection_set ~frag_map
-                         ~visiting:StringSet.empty ~depth:0 ~parent:query_meta
-                         op.selection_set
-                     with
-                     | Error _ as e -> e
-                     | Ok () -> validate_all_fragments frag_map)))
+  Result.map ignore
+    (Graphql_schema_meta.validate_document schema_meta ~allow_mutations
+       ?operation_name doc)
 
 (* ------------------------------------------------------------------------- *)
 (* Request execution                                                         *)
@@ -5799,25 +5110,9 @@ let graphql_error message =
   Yojson.Basic.to_string
     (`Assoc [ ("errors", `List [ `Assoc [ ("message", `String message) ] ]) ])
 
-let rec const_value_of_yojson : Yojson.Safe.t -> Graphql_parser.const_value =
-  function
-  | `Null -> `Null
-  | `Bool b -> `Bool b
-  | `Int i -> `Int i
-  | `Intlit s ->
-      (match int_of_string_opt s with
-       | Some i -> `Int i
-       | None -> `String s)
-  | `Float f -> `Float f
-  | `String s -> `String s
-  | `Assoc fields ->
-      `Assoc (List.map (fun (k, v) -> (k, const_value_of_yojson v)) fields)
-  | `List items -> `List (List.map const_value_of_yojson items)
-
-let parse_variables_json = function
+let parse_raw_variables = function
   | None | Some `Null -> Ok []
-  | Some (`Assoc fields) ->
-      Ok (List.map (fun (k, v) -> (k, const_value_of_yojson v)) fields)
+  | Some (`Assoc fields) -> Ok fields
   | Some _ -> Error "variables must be a JSON object"
 
 let normalize_operation_name = function
@@ -5831,43 +5126,85 @@ let parse_query_safe query =
 let handle_query ~config ?caller ?read_cache_stats ?(allow_mutations = true)
     ?variables_json ?operation_name ~query () : response =
   let operation_name = normalize_operation_name operation_name in
-  match parse_variables_json variables_json with
+  match parse_raw_variables variables_json with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
-  | Ok variables ->
+  | Ok raw_vars ->
       (match parse_query_safe query with
        | Error err -> { status = `Bad_request; body = graphql_error err }
        | Ok doc ->
-           (match validate_document ~allow_mutations ?operation_name doc with
+           (match
+              Graphql_schema_meta.validate_document schema_meta ~allow_mutations
+                ?operation_name doc
+            with
             | Error err -> { status = `Bad_request; body = graphql_error err }
-            | Ok () ->
-                let ctx = make_live_ctx ~config ?caller ?read_cache_stats () in
-                let result =
-                  match variables with
-                  | [] -> Schema.execute schema ctx ?operation_name doc
-                  | vars ->
-                      Schema.execute schema ctx ~variables:vars ?operation_name
-                        doc
-                in
-                (match result with
-                 | Ok (`Response json) ->
-                     { status = `OK; body = Yojson.Basic.to_string json }
-                 | Ok (`Stream _) ->
-                     {
-                       status = `Bad_request;
-                       body = graphql_error "Subscriptions are not supported";
-                     }
-                 | Error err_json ->
-                     { status = `OK; body = Yojson.Basic.to_string err_json })))
+            | Ok op ->
+                (match
+                   Graphql_schema_meta.validate_variables schema_meta op
+                     raw_vars
+                 with
+                 | Error err -> { status = `OK; body = graphql_error err }
+                 | Ok variables ->
+                     let ctx =
+                       make_live_ctx ~config ?caller ?read_cache_stats ()
+                     in
+                     let result =
+                       match variables with
+                       | [] -> Schema.execute schema ctx ?operation_name doc
+                       | vars ->
+                           Schema.execute schema ctx ~variables:vars
+                             ?operation_name doc
+                     in
+                     (match result with
+                      | Ok (`Response json) ->
+                          { status = `OK; body = Yojson.Basic.to_string json }
+                      | Ok (`Stream _) ->
+                          {
+                            status = `Bad_request;
+                            body =
+                              graphql_error "Subscriptions are not supported";
+                          }
+                      | Error err_json ->
+                          {
+                            status = `OK;
+                            body = Yojson.Basic.to_string err_json;
+                          }))))
 
 let handle_request ~config ?caller ?read_cache_stats body_str : response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
-  | Ok payload ->
-      (match Json_util.get_string payload "query" with
-       | None ->
+  | Ok (`Assoc fields) ->
+      (match List.assoc_opt "query" fields with
+       | None | Some `Null ->
            { status = `Bad_request; body = graphql_error "Missing query field" }
-       | Some query ->
-           let variables_json = Json_util.assoc_member_opt "variables" payload in
-           let operation_name = Json_util.get_string payload "operationName" in
-           handle_query ~config ?caller ?read_cache_stats ~allow_mutations:true
-             ?variables_json ?operation_name ~query ())
+       | Some (`String query) ->
+           let op_name_res =
+             match List.assoc_opt "operationName" fields with
+             | None | Some `Null -> Ok None
+             | Some (`String s) -> Ok (Some s)
+             | Some _ ->
+                 Error "Field \"operationName\" must be a string or null"
+           in
+           let ext_res =
+             match List.assoc_opt "extensions" fields with
+             | None | Some `Null | Some (`Assoc _) -> Ok ()
+             | Some _ ->
+                 Error "Field \"extensions\" must be a JSON object or null"
+           in
+           (match op_name_res, ext_res with
+            | Error msg, (Ok () | Error _) | Ok _, Error msg ->
+                { status = `Bad_request; body = graphql_error msg }
+            | Ok operation_name, Ok () ->
+                let variables_json = List.assoc_opt "variables" fields in
+                handle_query ~config ?caller ?read_cache_stats
+                  ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ())
+       | Some _ ->
+           {
+             status = `Bad_request;
+             body = graphql_error "Field \"query\" must be a string";
+           })
+  | Ok _ ->
+      {
+        status = `Bad_request;
+        body = graphql_error "Request body must be a JSON object";
+      }

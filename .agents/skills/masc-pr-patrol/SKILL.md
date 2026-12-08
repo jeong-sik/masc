@@ -114,6 +114,7 @@ gh pr diff <N> --repo jeong-sik/masc
 - CI 가 없다는 이유로 PR 을 Draft 로 되돌리거나 승인을 미루지 않는다.
 - 필수 검사 `changes` 와 `type-check` 는 병합할 때 GitHub 이 확인한다.
 - `dashboard` 검사는 필수가 아니라서 실패해도 병합된다. `dashboard/` 를 바꾼 PR 은 `gh pr checks <N>` 을 한 번 읽고, 실패면 변경 요청을 낸다.
+- 그때 `dashboard` 검사가 아직 돌고 있으면 기다리지 않는다. "안 본 것"에 적고 판정한다. 승인하면 결과가 나오기 전에 병합될 수 있다.
 
 ## 판정을 남긴다
 
@@ -145,6 +146,17 @@ gh pr diff <N> --repo jeong-sik/masc
 ```
 
 승인에도 첫 줄, "본 것", "안 본 것"을 적는다. 여러 리뷰어가 GitHub 계정 하나를 같이 쓸 수 있으므로 첫 줄에 이름을 적는다.
+
+게시 직전에 head 와 리뷰 목록을 다시 읽는다. 리뷰하는 동안 둘 다 바뀔 수 있다.
+
+```sh
+gh api "repos/jeong-sik/masc/pulls/$pr" --jq .head.sha
+gh api --paginate "repos/jeong-sik/masc/pulls/$pr/reviews" \
+  --jq '.[] | "\(.submitted_at) \(.state) \(.user.login) \(.commit_id[0:11]) \(.body | split("\n")[0])"'
+```
+
+- head 가 바뀌었으면 게시하지 않고 다시 리뷰한다.
+- 내 계정의 변경 요청이 새로 올라와 있으면, 그 지적이 풀린 것을 확인하기 전에는 승인하지 않는다. 내 승인이 그 변경 요청을 덮는다.
 
 ```sh
 # head 는 리뷰를 시작할 때 적어 둔 SHA 다. 게시할 때 다시 읽어 넣지 않는다.
@@ -203,8 +215,19 @@ gh api 'repos/jeong-sik/masc/stacks?pull_request=<N>'         # PR 번호로 스
 
 - 층마다 따로 판정한다. 승인은 그 PR 의 현재 head 에 단다.
 - 어느 층의 변경 요청이든 스택 전체를 막는다. 지적은 고쳐야 할 층에 남긴다.
-- 본 층은 바로 승인한다. 다른 층에 승인이 없으면 병합되지 않는다.
-- 모든 층이 Ready 이고 현재 head 에 승인이 있으면 자동화가 스택 전체를 병합한다. 그래서 마지막 층을 승인하기 전에 "읽는다" 3번을 끝낸다.
+- 모든 층이 Ready 이고, 층마다 현재 head 에 승인이 있고, 열린 변경 요청이 없으면 자동화가 스택 전체를 병합한다.
+
+승인하기 전에 모든 층의 상태를 읽는다.
+
+```sh
+for pr in $(gh api repos/jeong-sik/masc/stacks/<stack.number> --jq '.pull_requests[].number'); do
+  gh pr view "$pr" --repo jeong-sik/masc --json number,state,isDraft,headRefOid,reviewDecision,reviews \
+    --jq '.headRefOid as $h | "#\(.number) \(.state) draft=\(.isDraft) \(.reviewDecision) head=\([.reviews[] | select(.commit.oid == $h) | "\(.state):\(.author.login)"] | join(","))"'
+done
+```
+
+- 내 승인으로 위 조건이 다 차면 그 승인이 곧 스택 병합이다. "읽는다" 3번을 끝낸 뒤에만 승인한다.
+- 조건이 아직 안 차면 본 층을 바로 승인한다.
 
 ### rebase 한다
 
@@ -237,7 +260,9 @@ git range-diff <옛 base>..<옛 head> <새 base>..<새 head>
 
 ## 병합
 
-병합은 자동화가 한다. `release/*` 는 자동 병합 대상이 아니다. 손으로 병합할 때는 `docs/guides/NATIVE-GITHUB-STACKS.md` 를 따른다.
+병합은 자동화가 한다. `release/*` 는 자동 병합 대상이 아니다.
+`.github/workflows` 를 바꾼 PR 도 자동으로 병합되지 않는다. 스택은 어느 층이 바꿔도 같다. 결과가 `workflow_merge_needs_human` 이면 사람이 병합한다.
+손으로 병합할 때는 `docs/guides/NATIVE-GITHUB-STACKS.md` 를 따른다.
 
 스택 PR 은 `merge-async` API 로 병합한다. 일반 merge API 는 스택 PR 을 받지 않는다.
 

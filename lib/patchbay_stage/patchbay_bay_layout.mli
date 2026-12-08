@@ -95,4 +95,24 @@ val parse_bays_from_patch_toml : string -> (bay_pin list, layout_error) result
     {!parse_bays_from_table}. *)
 
 val render_bays_toml : bay_pin list -> string
+(** Render [\[\[bays\]\]] entries, normalizing blank titles to each bay's [id]
+    slug so {!parse_bays_toml} round-trips losslessly. *)
+
+val parse_mounted_from_table :
+  Otoml.t -> (Patchbay_first_class.module_addr list, layout_error) result
+(** Extract optional [\[patch\].mounted] entries from a full patch TOML table,
+    allowing standard top-level sections ([patch], [utilities], [cables],
+    [inserts], [bays]) and standard [\[patch\]] keys ([name], [description],
+    [enabled], [operator_authority], [mounted]). Rejects unknown keys, invalid
+    module addresses, and duplicate addresses. *)
+
+val parse_mounted_from_patch_toml :
+  string -> (Patchbay_first_class.module_addr list, layout_error) result
+(** Parse a full patch TOML string via {!Otoml_strings.parse} and delegate to
+    {!parse_mounted_from_table}. *)
+
+val render_mounted_toml : Patchbay_first_class.module_addr list -> string
+(** Render a standalone [\[patch\]] snippet with [mounted = [...]] (or empty
+    string when empty) that round-trips with {!parse_mounted_from_patch_toml}. *)
+
 val layout_to_yojson : rack_layout -> Yojson.Safe.t

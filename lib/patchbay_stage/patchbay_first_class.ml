@@ -437,6 +437,122 @@ let compare_out_port a b =
 
 let equal_out_port a b = Int.equal (compare_out_port a b) 0
 
+type payload_ref_kind =
+  | Task_ref
+  | Goal_ref
+  | Verification_ref
+  | Artifact_ref
+  | Addon_output_ref
+  | Board_post_ref
+  | Turn_receipt_ref
+  | Fusion_run_ref
+  | Schedule_occurrence_ref
+  | Connector_message_ref
+  | Candle_event_ref
+
+let all_payload_ref_kinds =
+  [
+    Task_ref;
+    Goal_ref;
+    Verification_ref;
+    Artifact_ref;
+    Addon_output_ref;
+    Board_post_ref;
+    Turn_receipt_ref;
+    Fusion_run_ref;
+    Schedule_occurrence_ref;
+    Connector_message_ref;
+    Candle_event_ref;
+  ]
+
+let payload_ref_kind_to_string = function
+  | Task_ref -> "task"
+  | Goal_ref -> "goal"
+  | Verification_ref -> "verification"
+  | Artifact_ref -> "artifact"
+  | Addon_output_ref -> "addon_output"
+  | Board_post_ref -> "board_post"
+  | Turn_receipt_ref -> "turn_receipt"
+  | Fusion_run_ref -> "fusion_run"
+  | Schedule_occurrence_ref -> "schedule_occurrence"
+  | Connector_message_ref -> "connector_message"
+  | Candle_event_ref -> "candle_event"
+
+let payload_ref_kind_of_string = function
+  | "task" -> Some Task_ref
+  | "goal" -> Some Goal_ref
+  | "verification" -> Some Verification_ref
+  | "artifact" -> Some Artifact_ref
+  | "addon_output" -> Some Addon_output_ref
+  | "board_post" -> Some Board_post_ref
+  | "turn_receipt" -> Some Turn_receipt_ref
+  | "fusion_run" -> Some Fusion_run_ref
+  | "schedule_occurrence" -> Some Schedule_occurrence_ref
+  | "connector_message" -> Some Connector_message_ref
+  | "candle_event" -> Some Candle_event_ref
+  | _ -> None
+
+let payload_ref_kind_rank = function
+  | Task_ref -> 0
+  | Goal_ref -> 1
+  | Verification_ref -> 2
+  | Artifact_ref -> 3
+  | Addon_output_ref -> 4
+  | Board_post_ref -> 5
+  | Turn_receipt_ref -> 6
+  | Fusion_run_ref -> 7
+  | Schedule_occurrence_ref -> 8
+  | Connector_message_ref -> 9
+  | Candle_event_ref -> 10
+
+let compare_payload_ref_kind a b =
+  Int.compare (payload_ref_kind_rank a) (payload_ref_kind_rank b)
+
+let equal_payload_ref_kind a b = Int.equal (compare_payload_ref_kind a b) 0
+
+let produced_ref_kinds = function
+  | Out_group_all_idle | Out_stalled -> []
+  | Out_all
+  | Out_tool_called
+  | Out_tool_succeeded
+  | Out_tool_failed
+  | Out_utility_fire
+  | Out_switch_branch _ ->
+      all_payload_ref_kinds
+  | Out_turn_closed -> [ Turn_receipt_ref ]
+  | Out_task_submitted
+  | Out_task_claimed
+  | Out_task_started
+  | Out_task_done
+  | Out_task_cancelled ->
+      [ Task_ref ]
+  | Out_verdict_approved | Out_verdict_rejected ->
+      [ Verification_ref; Task_ref; Goal_ref ]
+  | Out_artifact_published -> [ Artifact_ref ]
+  | Out_goal_phase_changed
+  | Out_goal_verifying
+  | Out_goal_awaiting_confirmation
+  | Out_goal_completed
+  | Out_goal_blocked
+  | Out_goal_paused
+  | Out_goal_dropped
+  | Out_goal_criterion_reviewed ->
+      [ Goal_ref ]
+  | Out_fusion_settled | Out_fusion_degraded -> [ Fusion_run_ref ]
+  | Out_board_post_published | Out_board_comment_published | Out_board_upvoted ->
+      [ Board_post_ref ]
+  | Out_schedule_tick | Out_schedule_completed | Out_schedule_failed ->
+      [ Schedule_occurrence_ref ]
+  | Out_connector_message_received | Out_connector_mention_received ->
+      [ Connector_message_ref ]
+  | Out_addon_output _ | Out_addon_action_completed _ -> [ Addon_output_ref ]
+  | Out_candle_payout_recorded -> [ Candle_event_ref; Goal_ref ]
+
+type ref_requirement =
+  | Req_any
+  | Req_all_of of payload_ref_kind list
+  | Req_at_least_one_of of payload_ref_kind list
+
 type in_port =
   | In_keeper_inbox
   | In_group_dispatch_one
@@ -489,6 +605,19 @@ let requires_operator_authority_in_port = function
   | In_utility_slot _
   | In_utility_trigger ->
       false
+
+let required_refs_of_in_port = function
+  | In_group_route_owner -> Req_all_of [ Task_ref ]
+  | In_fusion_deliberate -> Req_at_least_one_of all_payload_ref_kinds
+  | In_keeper_inbox
+  | In_group_dispatch_one
+  | In_group_broadcast
+  | In_group_quorum _
+  | In_addon_refresh
+  | In_addon_act _
+  | In_utility_slot _
+  | In_utility_trigger ->
+      Req_any
 
 type out_jack = {
   owner : module_addr;
@@ -773,6 +902,11 @@ type jack_error =
   | Undeclared_utility of { utility_id : string }
   | Undeclared_join_slot of { utility_id : string; slot : string }
   | Undeclared_switch_branch of { utility_id : string; branch : string }
+  | Disjoint_payload_refs of {
+      out_jack : string;
+      in_jack : string;
+      detail : string;
+    }
 
 let jack_error_to_string = function
   | Empty_identifier { context } ->
@@ -789,6 +923,9 @@ let jack_error_to_string = function
       Printf.sprintf "utility '%s' has no join slot '%s'" utility_id slot
   | Undeclared_switch_branch { utility_id; branch } ->
       Printf.sprintf "utility '%s' has no switch branch '%s'" utility_id branch
+  | Disjoint_payload_refs { out_jack; in_jack; detail } ->
+      Printf.sprintf "disjoint payload refs for %s -> %s: %s" out_jack in_jack
+        detail
 
 let validate_plain_ident_err ~context ?(forbid_slash = false) raw =
   if is_blank raw then
@@ -1691,6 +1828,48 @@ let validate_in_jack ?utilities (j : in_jack) =
   match addr_errs @ port_errs with
   | [] -> Ok ()
   | errs -> Error errs
+
+let format_ref_kinds = function
+  | [] -> "none"
+  | kinds ->
+      kinds |> List.map payload_ref_kind_to_string |> String.concat ", "
+
+let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
+  let produced = produced_ref_kinds from_jack.port in
+  let has_kind k = List.exists (equal_payload_ref_kind k) produced in
+  match required_refs_of_in_port to_jack.port with
+  | Req_any -> Ok ()
+  | Req_all_of required -> (
+      let missing = List.filter (fun k -> not (has_kind k)) required in
+      match missing with
+      | [] -> Ok ()
+      | _ :: _ ->
+          Error
+            (Disjoint_payload_refs
+               {
+                 out_jack = out_jack_to_string from_jack;
+                 in_jack = in_jack_to_string to_jack;
+                 detail =
+                   Printf.sprintf
+                     "missing required ref kind(s) [%s] (produced: [%s])"
+                     (format_ref_kinds missing)
+                     (format_ref_kinds produced);
+               }))
+  | Req_at_least_one_of allowed ->
+      if List.exists has_kind allowed then
+        Ok ()
+      else
+        Error
+          (Disjoint_payload_refs
+             {
+               out_jack = out_jack_to_string from_jack;
+               in_jack = in_jack_to_string to_jack;
+               detail =
+                 Printf.sprintf
+                   "target requires at least one payload ref from [%s] (produced: [%s])"
+                   (format_ref_kinds allowed)
+                   (format_ref_kinds produced);
+             })
 
 (* ------------------------------------------------------------------------- *)
 (* Deterministic Tarjan SCC turnless-cycle validator                         *)

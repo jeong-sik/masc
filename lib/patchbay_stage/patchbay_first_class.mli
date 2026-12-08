@@ -108,6 +108,31 @@ val out_port_to_string : out_port -> string
 val equal_out_port : out_port -> out_port -> bool
 val compare_out_port : out_port -> out_port -> int
 
+type payload_ref_kind =
+  | Task_ref
+  | Goal_ref
+  | Verification_ref
+  | Artifact_ref
+  | Addon_output_ref
+  | Board_post_ref
+  | Turn_receipt_ref
+  | Fusion_run_ref
+  | Schedule_occurrence_ref
+  | Connector_message_ref
+  | Candle_event_ref
+
+val all_payload_ref_kinds : payload_ref_kind list
+val payload_ref_kind_to_string : payload_ref_kind -> string
+val payload_ref_kind_of_string : string -> payload_ref_kind option
+val equal_payload_ref_kind : payload_ref_kind -> payload_ref_kind -> bool
+val compare_payload_ref_kind : payload_ref_kind -> payload_ref_kind -> int
+val produced_ref_kinds : out_port -> payload_ref_kind list
+
+type ref_requirement =
+  | Req_any
+  | Req_all_of of payload_ref_kind list
+  | Req_at_least_one_of of payload_ref_kind list
+
 type in_port =
   | In_keeper_inbox
   | In_group_dispatch_one
@@ -124,6 +149,7 @@ val in_port_to_string : in_port -> string
 val equal_in_port : in_port -> in_port -> bool
 val compare_in_port : in_port -> in_port -> int
 val requires_operator_authority_in_port : in_port -> bool
+val required_refs_of_in_port : in_port -> ref_requirement
 
 type out_jack = {
   owner : module_addr;
@@ -148,6 +174,11 @@ type jack_error =
   | Undeclared_utility of { utility_id : string }
   | Undeclared_join_slot of { utility_id : string; slot : string }
   | Undeclared_switch_branch of { utility_id : string; branch : string }
+  | Disjoint_payload_refs of {
+      out_jack : string;
+      in_jack : string;
+      detail : string;
+    }
 
 val jack_error_to_string : jack_error -> string
 
@@ -156,6 +187,9 @@ val validate_out_jack :
 
 val validate_in_jack :
   ?utilities:(slug * utility_kind) list -> in_jack -> (unit, jack_error list) result
+
+val validate_cable_payload_refs :
+  out_jack -> in_jack -> (unit, jack_error) result
 
 type cycle_error =
   | Combinational_utility_cycle of string list

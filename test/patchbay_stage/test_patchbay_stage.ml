@@ -619,6 +619,368 @@ modules = ["keeper:a"]
         (List.mem_assoc "cables" fields)
   | _ -> Alcotest.fail "expected JSON object from layout_to_yojson"
 
+(* ------------------------------------------------------------------------- *)
+(* 8. 11-kind payload_ref_kind & validate_cable_payload_refs                 *)
+(* ------------------------------------------------------------------------- *)
+
+let test_payload_ref_kinds_and_cable_validation () =
+  Alcotest.(check int)
+    "11 closed payload_ref_kind variants" 11
+    (List.length FC.all_payload_ref_kinds);
+  List.iter
+    (fun k ->
+      let tag = FC.payload_ref_kind_to_string k in
+      match FC.payload_ref_kind_of_string tag with
+      | Some k' ->
+          Alcotest.(check bool)
+            ("payload_ref_kind roundtrip " ^ tag)
+            true
+            (FC.equal_payload_ref_kind k k');
+          Alcotest.(check int)
+            ("payload_ref_kind compare eq " ^ tag)
+            0
+            (FC.compare_payload_ref_kind k k')
+      | None -> Alcotest.failf "failed to reparse payload_ref_kind '%s'" tag)
+    FC.all_payload_ref_kinds;
+  Alcotest.(check bool)
+    "unknown payload_ref_kind rejected" true
+    (Option.is_none (FC.payload_ref_kind_of_string "raw_prose"));
+  Alcotest.(check (list string))
+    "all_idle produces no refs" []
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_group_all_idle));
+  Alcotest.(check (list string))
+    "stalled produces no refs" []
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_stalled));
+  Alcotest.(check (list string))
+    "candle payout produces candle_event + goal"
+    [ "candle_event"; "goal" ]
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_candle_payout_recorded));
+  (* Pure pulse -> fusion in.deliberate rejected *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "group:x.out.all_idle")
+       (in_exn "fusion:joj.in.deliberate")
+   with
+  | Error (FC.Disjoint_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "all_idle -> fusion.in.deliberate must be rejected"
+  | Error err ->
+      Alcotest.failf "expected Disjoint_payload_refs, got %s"
+        (FC.jack_error_to_string err));
+  (* turn_closed -> group route_owner rejected (no Task_ref) *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "keeper:a.out.turn_closed")
+       (in_exn "group:builders.in.route_owner")
+   with
+  | Error (FC.Disjoint_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "turn_closed -> route_owner must be rejected"
+  | Error err ->
+      Alcotest.failf "expected Disjoint_payload_refs, got %s"
+        (FC.jack_error_to_string err));
+  (* connector mention -> fusion in.deliberate accepted *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "connector:slack.out.mention_received")
+       (in_exn "fusion:joj.in.deliberate")
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "mention_received -> fusion.in.deliberate should pass: %s"
+        (FC.jack_error_to_string err));
+  (* task_submitted -> group route_owner accepted *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "domain:tasks.out.task_submitted")
+       (in_exn "group:builders.in.route_owner")
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "task_submitted -> route_owner should pass: %s"
+        (FC.jack_error_to_string err));
+  (* verdict_rejected -> group route_owner accepted (produces Task_ref) *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "group:reviewers.out.verdict_rejected")
+       (in_exn "group:builders.in.route_owner")
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "verdict_rejected -> route_owner should pass: %s"
+        (FC.jack_error_to_string err))
+
+(* ------------------------------------------------------------------------- *)
+(* 9. ?utilities jack validation                                             *)
+(* ------------------------------------------------------------------------- *)
+
+let test_utilities_validation () =
+  let join_id = slug_exn "join-2" in
+  let gate_id = slug_exn "gate-1" in
+  let sw_id = slug_exn "router" in
+  let utilities =
+    [
+      (join_id, FC.Util_join [ "a"; "b" ]);
+      (gate_id, FC.Util_gate);
+      (sw_id, FC.Util_switch [ "fast"; "slow" ]);
+    ]
+  in
+  (match
+     FC.validate_in_jack ~utilities (in_exn "utility:join-2.in.slot:a")
+   with
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "declared join slot should pass: %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_in_jack ~utilities (in_exn "utility:missing.in.trigger")
+   with
+  | Error [ FC.Undeclared_utility { utility_id = "missing" } ] -> ()
+  | Ok () -> Alcotest.fail "undeclared utility must fail"
+  | Error errs ->
+      Alcotest.failf "expected Undeclared_utility, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_in_jack ~utilities (in_exn "utility:join-2.in.slot:z")
+   with
+  | Error [ FC.Undeclared_join_slot { utility_id = "join-2"; slot = "z" } ] -> ()
+  | Ok () -> Alcotest.fail "undeclared join slot must fail"
+  | Error errs ->
+      Alcotest.failf "expected Undeclared_join_slot, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_in_jack ~utilities (in_exn "utility:join-2.in.trigger")
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () -> Alcotest.fail "join utility must reject in.trigger"
+  | Error errs ->
+      Alcotest.failf "expected Incompatible_module_port, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_in_jack ~utilities (in_exn "utility:gate-1.in.slot:a")
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () -> Alcotest.fail "gate utility must reject in.slot"
+  | Error errs ->
+      Alcotest.failf "expected Incompatible_module_port, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_out_jack ~utilities (out_exn "utility:router.out.branch:fast")
+   with
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "declared switch branch should pass: %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_out_jack ~utilities (out_exn "utility:router.out.branch:nope")
+   with
+  | Error [ FC.Undeclared_switch_branch { utility_id = "router"; branch = "nope" } ]
+    ->
+      ()
+  | Ok () -> Alcotest.fail "undeclared switch branch must fail"
+  | Error errs ->
+      Alcotest.failf "expected Undeclared_switch_branch, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_out_jack ~utilities (out_exn "utility:router.out.fire")
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () -> Alcotest.fail "switch utility must reject out.fire"
+  | Error errs ->
+      Alcotest.failf "expected Incompatible_module_port, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_out_jack ~utilities (out_exn "utility:gate-1.out.branch:fast")
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () -> Alcotest.fail "gate utility must reject out.branch"
+  | Error errs ->
+      Alcotest.failf "expected Incompatible_module_port, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)))
+
+(* ------------------------------------------------------------------------- *)
+(* 10. Boundary layouts, blank title round-trip, & [patch].mounted TOML      *)
+(* ------------------------------------------------------------------------- *)
+
+let test_layout_boundaries_and_mounted_toml () =
+  (* Empty compute *)
+  let empty = layout_ok ~ctx:"empty" (BL.compute ~cables:[] ()) in
+  Alcotest.(check int) "empty bays" 0 (List.length empty.bays);
+  Alcotest.(check int) "empty placements" 0 (List.length empty.placements);
+  Alcotest.(check int) "empty cables" 0 (List.length empty.cables);
+  (* Duplicate_bay_id *)
+  (match
+     BL.compute
+       ~bays:
+         [
+           { id = slug_exn "b1"; title = "One"; modules = [ addr_exn "keeper:a" ] };
+           { id = slug_exn "b1"; title = "Two"; modules = [ addr_exn "keeper:b" ] };
+         ]
+       ~cables:[] ()
+   with
+  | Error (BL.Duplicate_bay_id "b1") -> ()
+  | Ok _ -> Alcotest.fail "Duplicate_bay_id must fail"
+  | Error err ->
+      Alcotest.failf "expected Duplicate_bay_id, got %s"
+        (BL.layout_error_to_string err));
+  (* Empty_bay_modules *)
+  (match
+     BL.compute
+       ~bays:[ { id = slug_exn "empty"; title = "Empty"; modules = [] } ]
+       ~cables:[] ()
+   with
+  | Error (BL.Empty_bay_modules "empty") -> ()
+  | Ok _ -> Alcotest.fail "Empty_bay_modules must fail"
+  | Error err ->
+      Alcotest.failf "expected Empty_bay_modules, got %s"
+        (BL.layout_error_to_string err));
+  (* Duplicate_cable_id *)
+  (match
+     BL.compute
+       ~cables:
+         [
+           cable "dup" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+           cable "dup" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
+         ]
+       ()
+   with
+  | Error (BL.Duplicate_cable_id "dup") -> ()
+  | Ok _ -> Alcotest.fail "Duplicate_cable_id must fail"
+  | Error err ->
+      Alcotest.failf "expected Duplicate_cable_id, got %s"
+        (BL.layout_error_to_string err));
+  (* Empty_cable_id *)
+  (match
+     BL.compute
+       ~cables:[ cable "   " "keeper:a.out.turn_closed" "keeper:b.in.inbox" ]
+       ()
+   with
+  | Error BL.Empty_cable_id -> ()
+  | Ok _ -> Alcotest.fail "Empty_cable_id must fail"
+  | Error err ->
+      Alcotest.failf "expected Empty_cable_id, got %s"
+        (BL.layout_error_to_string err));
+  (* Self-loop cable -> Intra_bay_vertical with slot_delta = 0 *)
+  let self_layout =
+    layout_ok ~ctx:"self-loop"
+      (BL.compute
+         ~cables:[ cable "self" "keeper:a.out.turn_closed" "keeper:a.in.inbox" ]
+         ())
+  in
+  Alcotest.(check string)
+    "self-loop geometry" "vert(bay=0,0->0,delta=0)"
+    (geometry_label (find_cable_geometry self_layout "self"));
+  (* Lossless blank-title normalization in render_bays_toml & compute *)
+  let blank_pin : BL.bay_pin =
+    { id = slug_exn "intake"; title = "   "; modules = [ addr_exn "keeper:a" ] }
+  in
+  let blank_rendered = BL.render_bays_toml [ blank_pin ] in
+  let blank_reparsed =
+    layout_ok ~ctx:"blank title reparse" (BL.parse_bays_toml blank_rendered)
+  in
+  (match blank_reparsed with
+  | [ b ] ->
+      Alcotest.(check string) "normalized reparsed title" "intake" b.title
+  | [] | _ :: _ :: _ -> Alcotest.fail "expected single reparsed bay");
+  Alcotest.(check string)
+    "render_bays_toml idempotent on blank title" blank_rendered
+    (BL.render_bays_toml blank_reparsed);
+  let blank_layout =
+    layout_ok ~ctx:"blank title compute"
+      (BL.compute ~bays:[ blank_pin ] ~cables:[] ())
+  in
+  (match blank_layout.bays with
+  | [ b ] -> Alcotest.(check string) "normalized stage_bay title" "intake" b.title
+  | [] | _ :: _ :: _ -> Alcotest.fail "expected single computed bay");
+  (* [patch].mounted TOML round-trip & strict rejections *)
+  let mounted_addrs =
+    [ addr_exn "schedule:hourly"; addr_exn "goal:g-42"; addr_exn "fusion:joj" ]
+  in
+  let rendered_m = BL.render_mounted_toml mounted_addrs in
+  let reparsed_m =
+    layout_ok ~ctx:"mounted roundtrip"
+      (BL.parse_mounted_from_patch_toml rendered_m)
+  in
+  Alcotest.(check (list string))
+    "mounted roundtrip addrs"
+    [ "schedule:hourly"; "goal:g-42"; "fusion:joj" ]
+    (List.map FC.module_addr_to_string reparsed_m);
+  let full_m =
+    layout_ok ~ctx:"mounted in full patch toml"
+      (BL.parse_mounted_from_patch_toml
+         {|
+[patch]
+name = "demo"
+description = "mounted card test"
+enabled = true
+operator_authority = false
+mounted = ["schedule:hourly", "board:rfc"]
+
+[[bays]]
+id = "intake"
+modules = ["keeper:a"]
+|})
+  in
+  Alcotest.(check (list string))
+    "mounted parsed alongside standard keys"
+    [ "schedule:hourly"; "board:rfc" ]
+    (List.map FC.module_addr_to_string full_m);
+  let empty_m =
+    layout_ok ~ctx:"empty mounted"
+      (BL.parse_mounted_from_patch_toml (BL.render_mounted_toml []))
+  in
+  Alcotest.(check int) "empty mounted list" 0 (List.length empty_m);
+  (match
+     BL.parse_mounted_from_patch_toml
+       {|
+[patch]
+mounted = ["keeper:a", "keeper:a"]
+|}
+   with
+  | Error (BL.Toml_error _) -> ()
+  | Ok _ -> Alcotest.fail "duplicate [patch].mounted must fail"
+  | Error err ->
+      Alcotest.failf "expected Toml_error on duplicate mounted, got %s"
+        (BL.layout_error_to_string err));
+  (match
+     BL.parse_mounted_from_patch_toml
+       {|
+[patch]
+mounted = ["unknown:foo"]
+|}
+   with
+  | Error (BL.Toml_error _) -> ()
+  | Ok _ -> Alcotest.fail "invalid address in [patch].mounted must fail"
+  | Error err ->
+      Alcotest.failf "expected Toml_error on invalid mounted addr, got %s"
+        (BL.layout_error_to_string err));
+  (match
+     BL.parse_mounted_from_patch_toml
+       {|
+[patch]
+extra_key = 1
+mounted = ["keeper:a"]
+|}
+   with
+  | Error (BL.Toml_error _) -> ()
+  | Ok _ -> Alcotest.fail "unknown key in [patch] must fail"
+  | Error err ->
+      Alcotest.failf "expected Toml_error on unknown [patch] key, got %s"
+        (BL.layout_error_to_string err));
+  (match
+     BL.parse_mounted_from_patch_toml
+       {|
+[patch]
+mounted = "keeper:a"
+|}
+   with
+  | Error (BL.Toml_error _) -> ()
+  | Ok _ -> Alcotest.fail "non-array [patch].mounted must fail"
+  | Error err ->
+      Alcotest.failf "expected Toml_error on non-array mounted, got %s"
+        (BL.layout_error_to_string err))
+
 let () =
   Alcotest.run "patchbay_stage"
     [
@@ -630,6 +992,10 @@ let () =
             test_strict_rejection_and_authority;
           Alcotest.test_case "Tarjan SCC turnless-cycle guard" `Quick
             test_turnless_cycles;
+          Alcotest.test_case "11-kind payload_ref_kind & cable validation" `Quick
+            test_payload_ref_kinds_and_cable_validation;
+          Alcotest.test_case "?utilities jack validation" `Quick
+            test_utilities_validation;
         ] );
       ( "bay_layout",
         [
@@ -643,5 +1009,8 @@ let () =
             test_skip_edge_and_feedback_loop;
           Alcotest.test_case "[[bays]] TOML round-trip & hybrid pinning" `Quick
             test_bays_toml_and_hybrid_pinning;
+          Alcotest.test_case
+            "boundary errors, blank title, & [patch].mounted TOML" `Quick
+            test_layout_boundaries_and_mounted_toml;
         ] );
     ]

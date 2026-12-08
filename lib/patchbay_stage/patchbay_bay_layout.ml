@@ -76,7 +76,7 @@ let layout_error_to_string = function
           module_addr first_bay second_bay
   | Duplicate_cable_id id -> Printf.sprintf "duplicate cable id '%s'" id
   | Empty_cable_id -> "cable id must not be blank"
-  | Toml_error msg -> "invalid [[bays]] TOML: " ^ msg
+  | Toml_error msg -> "invalid patchbay TOML: " ^ msg
 
 module Addr_key = struct
   type t = Patchbay_first_class.module_addr
@@ -89,6 +89,10 @@ module Int_set = Set.Make (Int)
 module String_set = Set.Make (String)
 
 let is_blank s = String.equal (String.trim s) ""
+
+let normalize_bay_title ~id_s title =
+  let trimmed = String.trim title in
+  if String.equal trimmed "" then id_s else trimmed
 
 let validate_cables (cables : cable_edge list) =
   let rec loop seen = function
@@ -660,10 +664,11 @@ let compute ?(mounted = []) ?(bays = []) ~(cables : cable_edge list) () =
                     (fun bay_index (_coord, kind) ->
                       match kind with
                       | `Pinned (b : bay_pin) ->
+                          let id_s = Patchbay_first_class.slug_to_string b.id in
                           {
                             bay_index;
-                            id = Patchbay_first_class.slug_to_string b.id;
-                            title = b.title;
+                            id = id_s;
+                            title = normalize_bay_title ~id_s b.title;
                             origin = Bay_pinned b.id;
                             modules = b.modules;
                           }
@@ -804,15 +809,11 @@ let parse_one_bay ~idx entries =
                  (fun e -> Toml_error (Printf.sprintf "%s.id: %s" ctx e))
                  (Patchbay_first_class.validate_slug raw_id))
               (fun slug_id ->
+                let id_s = Patchbay_first_class.slug_to_string slug_id in
                 let resolved_title =
                   match title with
-                  | None -> Patchbay_first_class.slug_to_string slug_id
-                  | Some t ->
-                      let trimmed = String.trim t in
-                      if String.equal trimmed "" then
-                        Patchbay_first_class.slug_to_string slug_id
-                      else
-                        trimmed
+                  | None -> id_s
+                  | Some t -> normalize_bay_title ~id_s t
                 in
                 let rec parse_mods m_idx acc = function
                   | [] -> Ok (List.rev acc)
@@ -970,6 +971,7 @@ let render_bays_toml (bays : bay_pin list) =
   bays
   |> List.map (fun (b : bay_pin) ->
          let id_s = Patchbay_first_class.slug_to_string b.id in
+         let title_s = normalize_bay_title ~id_s b.title in
          let mods_s =
            b.modules
            |> List.map (fun m ->
@@ -979,9 +981,124 @@ let render_bays_toml (bays : bay_pin list) =
          in
          Printf.sprintf "[[bays]]\nid = %s\ntitle = %s\nmodules = [%s]\n"
            (escape_toml_string id_s)
-           (escape_toml_string b.title)
+           (escape_toml_string title_s)
            mods_s)
   |> String.concat "\n"
+
+let parse_mounted_addrs ~ctx raw_list =
+  let rec loop idx seen acc = function
+    | [] -> Ok (List.rev acc)
+    | raw_m :: rest ->
+        Result.bind
+          (Result.map_error
+             (fun e -> Toml_error (Printf.sprintf "%s[%d]: %s" ctx idx e))
+             (Patchbay_first_class.parse_module_addr raw_m))
+          (fun addr ->
+            if Addr_map.mem addr seen then
+              Error
+                (Toml_error
+                   (Printf.sprintf "duplicate module '%s' in %s"
+                      (Patchbay_first_class.module_addr_to_string addr)
+                      ctx))
+            else
+              loop (idx + 1) (Addr_map.add addr () seen) (addr :: acc) rest)
+  in
+  loop 0 Addr_map.empty [] raw_list
+
+let extract_mounted_value = function
+  | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
+      let rec walk mounted_val = function
+        | [] -> (
+            match mounted_val with
+            | None -> Ok []
+            | Some v ->
+                Result.bind
+                  (expect_string_list ~ctx:"[patch].mounted" v)
+                  (parse_mounted_addrs ~ctx:"[patch].mounted"))
+        | (key, value) :: rest -> (
+            match key with
+            | "mounted" ->
+                if Option.is_some mounted_val then
+                  Error (Toml_error "duplicate key [patch].mounted")
+                else
+                  walk (Some value) rest
+            | "name" | "description" | "enabled" | "operator_authority" ->
+                walk mounted_val rest
+            | unknown ->
+                Error
+                  (Toml_error
+                     (Printf.sprintf "unknown key '%s' in [patch]" unknown)))
+      in
+      walk None entries
+  | ( Otoml.TomlString _
+    | Otoml.TomlInteger _
+    | Otoml.TomlFloat _
+    | Otoml.TomlBoolean _
+    | Otoml.TomlOffsetDateTime _
+    | Otoml.TomlLocalDateTime _
+    | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _
+    | Otoml.TomlArray _
+    | Otoml.TomlTableArray _ ) as other ->
+      Error
+        (Toml_error
+           (Printf.sprintf "[patch] must be a table, got %s"
+              (toml_value_kind other)))
+
+let parse_mounted_from_table = function
+  | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
+      let rec walk patch_val = function
+        | [] -> (
+            match patch_val with
+            | None -> Ok []
+            | Some v -> extract_mounted_value v)
+        | (key, value) :: rest -> (
+            match key with
+            | "patch" ->
+                if Option.is_some patch_val then
+                  Error (Toml_error "duplicate top-level key 'patch'")
+                else
+                  walk (Some value) rest
+            | "utilities" | "cables" | "inserts" | "bays" ->
+                walk patch_val rest
+            | unknown ->
+                Error
+                  (Toml_error
+                     (Printf.sprintf "unknown top-level key '%s'" unknown)))
+      in
+      walk None entries
+  | ( Otoml.TomlString _
+    | Otoml.TomlInteger _
+    | Otoml.TomlFloat _
+    | Otoml.TomlBoolean _
+    | Otoml.TomlOffsetDateTime _
+    | Otoml.TomlLocalDateTime _
+    | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _
+    | Otoml.TomlArray _
+    | Otoml.TomlTableArray _ ) as other ->
+      Error
+        (Toml_error
+           (Printf.sprintf "expected root TOML table, got %s"
+              (toml_value_kind other)))
+
+let parse_mounted_from_patch_toml raw =
+  match Otoml_strings.parse raw with
+  | Error msg -> Error (Toml_error msg)
+  | Ok doc -> parse_mounted_from_table doc
+
+let render_mounted_toml (mounted : Patchbay_first_class.module_addr list) =
+  match mounted with
+  | [] -> ""
+  | _ :: _ ->
+      let mods_s =
+        mounted
+        |> List.map (fun m ->
+               escape_toml_string
+                 (Patchbay_first_class.module_addr_to_string m))
+        |> String.concat ", "
+      in
+      Printf.sprintf "[patch]\nmounted = [%s]\n" mods_s
 
 let geometry_to_yojson = function
   | Forward_span { from_bay; to_bay; span } ->

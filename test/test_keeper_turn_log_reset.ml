@@ -163,6 +163,7 @@ let outcome_text : Log.outcome -> string = function
   | Stale_save -> "stale save"
   | Close_missing -> "close missing"
   | Process_exited -> "process exited"
+  | Rolled_over -> "rolled over"
 ;;
 
 (* Messages are written as counts, and a run as skip+take of each bundle. *)

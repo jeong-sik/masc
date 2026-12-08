@@ -221,6 +221,14 @@ val acting_reading
     Admin. *)
 val admin_reading : t -> Authz_browser_request.request -> (Authz_state.t, answer) result
 
+(** {!admin_reading} with the whole snapshot that judged the session, for a
+    route that answers from more than the state: the head and the access
+    changes of the same snapshot. The error is the same. *)
+val admin_reading_snapshot
+  :  t
+  -> Authz_browser_request.request
+  -> (Authz_zone.snapshot, answer) result
+
 (** A JSON object answer with [cache-control: no-store]. *)
 val json : status -> (string * Yojson.Safe.t) list -> answer
 

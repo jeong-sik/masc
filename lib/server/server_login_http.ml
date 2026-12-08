@@ -137,6 +137,7 @@ let invites_path = Login_invite_routes.path
 let invite_entry_prefix = invites_path ^ "/"
 let members_path = Login_member_routes.path
 let member_entry_prefix = members_path ^ "/"
+let changes_path = Login_change_routes.path
 let permission_sets_path = Login_permission_set_routes.path
 let permission_set_entry_prefix = permission_sets_path ^ "/"
 let runtime_entry_prefix = Login_runtime_grant_routes.entry_prefix
@@ -189,6 +190,13 @@ let list_invites t request reqd =
 
 let list_members t request reqd =
   with_browser request reqd (fun browser -> respond reqd (Login_member_routes.list t browser))
+;;
+
+(* [GET /api/v1/auth/changes]: a read like the member list. The query keys are
+   [before] and [limit]; the route refuses any other. *)
+let list_changes t request reqd =
+  with_browser request reqd (fun browser ->
+    respond reqd (Login_change_routes.list t browser ~query:(query_of request)))
 ;;
 
 type member_post_action =
@@ -402,6 +410,7 @@ let add_routes t router =
   |> Server_route.get access invites_path (list_invites t)
   |> Server_route.prefix_delete access invite_entry_prefix (revoke_invite t)
   |> Server_route.get access members_path (list_members t)
+  |> Server_route.get access changes_path (list_changes t)
   |> Server_route.prefix_post access member_entry_prefix (member_post_action t)
   |> Server_route.prefix_get access member_entry_prefix (member_access t)
   |> Server_route.prefix_delete access member_entry_prefix (delete_member t)

@@ -24,7 +24,8 @@ type self_authenticated_reason =
   | Browser_session
       (** The multi-account login routes and the routes a browser session calls
           ([/auth/...], [/api/v1/auth/allowlist], [/api/v1/auth/invites],
-          [/api/v1/auth/members] and [/api/v1/auth/pats]): the
+          [/api/v1/auth/members], [/api/v1/auth/changes] and
+          [/api/v1/auth/pats]): the
           start and the callback of a login run before the browser has a
           session, and the others check the session cookie, the origin and,
           for a request that changes something, the CSRF token in their own

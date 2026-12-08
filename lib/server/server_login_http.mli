@@ -43,6 +43,7 @@ val max_request_bytes : int
       [POST /api/v1/auth/members/<id>/permission-set],
       [DELETE /api/v1/auth/members/<id>/permission-set], and
       [DELETE /api/v1/auth/members/<id>]
+    - [GET /api/v1/auth/changes] ({!Login_change_routes.list})
     - [GET] and [POST /api/v1/auth/permission-sets],
       [PUT /api/v1/auth/permission-sets/<id>], and
       [DELETE /api/v1/auth/permission-sets/<id>]

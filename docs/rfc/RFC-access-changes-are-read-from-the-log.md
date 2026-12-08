@@ -121,7 +121,7 @@ val of_record : Authz_record.t -> (entry option, error) result
 
 ### 3.1 `GET /api/v1/auth/changes`
 
-구성원 목록과 같은 모양이다. 같은 관리자 읽기 게이트(`Login_routes.admin_reading`)를 쓰고, 읽기라서 CSRF 토큰은 필요 없다. 답은 `cache-control: no-store` 다.
+구성원 목록과 같은 모양이다. 같은 관리자 읽기 게이트를 쓰되, 머리와 항목이 한 스냅숏에서 나오도록 스냅숏 전체를 돌려주는 `Login_routes.admin_reading_snapshot` 을 쓴다. 읽기라서 CSRF 토큰은 필요 없다. 답은 `cache-control: no-store` 다.
 
 | 쿼리 | 뜻 |
 |---|---|
@@ -131,17 +131,21 @@ val of_record : Authz_record.t -> (entry option, error) result
 ```json
 {
   "changes": [
-    { "seq": 412, "at_ms": 1765000000000, "author": { "kind": "principal", "user_id": "…" },
-      "change": { "kind": "person_deleted", "user_id": "…" } }
+    { "seq": 412, "at_ms": 1765000000000, "author": { "kind": "human", "user_id": "…" },
+      "change": { "kind": "person_deleted", "user_id": "…", "identity": { … } } }
   ],
   "head": { "seq": 412, "hash": "8bde6559" },
+  "more": false,
   "older": true
 }
 ```
 
+작성자 `kind` 는 `human`(`user_id`), `service`(`service_id`), `local_operator`, `system_cron`, `system_maintenance` 다. 변경 `kind` 는 2.1 의 합타입 경우마다 하나이고(`mode_changed`, `invite_issued`, `person_joined`, `permission_revoked` …), 주체(`subject`)는 `{ "kind": "invite", "id": "…" }` 꼴이다.
+
 - `head.hash` 는 체인 머리의 앞 여덟 자다. 운영자가 "이 시점까지 읽었다"를 적어 둘 수 있다.
-- `older` 는 고리 밖에 더 오래된 기록이 있는가다.
-- 관리자가 아니면 403. 로그가 멈춰 있으면(`Authz_log.stopped`) 체인 머리를 믿을 수 없으므로 503 이다. 이 경우는 이 RFC 가 정한 것이고, 구성원 목록의 동작을 따른 것이 아니다.
+- `more` 는 고리에 이 쪽의 마지막 항목보다 오래된 항목이 더 있는가다. 「더 보기」가 `before=<마지막 seq>` 로 다시 읽을지 정한다.
+- `older` 는 고리 밖에 더 오래된 기록이 있는가다. 고리가 한 번이라도 항목을 놓았으면 참이다.
+- 관리자가 아니면 403. 로그가 멈춰 있으면(`Authz_log.stopped`) 체인 머리를 믿을 수 없으므로 503 이다. 이 경우는 구성원 목록의 동작을 따른 것이다(`Authz_zone.read` 가 `Error` 를 내면 `Login_routes` 가 503 으로 답한다). 고리 없이 zone 을 연 프로세스도 빈 목록 대신 503 으로 답한다.
 - 알 수 없는 쿼리 값은 400 이다. 기본값으로 바꾸어 읽지 않는다.
 
 ### 3.2 무엇을 보이지 않는가

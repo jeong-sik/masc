@@ -91,7 +91,7 @@ let with_installation f =
          | Ok (_ : B.completed) -> ()
          | Error error -> Alcotest.failf "bootstrap refused: %s" (B.error_to_string error));
         let log_path = Authz_log.path_of_base_path ~base_path:base in
-        match Z.open_at_start ~now_ms ~log_path ~store_path:store with
+        match Z.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store with
         | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
         | Ok zone ->
           (match
@@ -340,7 +340,7 @@ let a_held_removal_is_not_listed_as_open () =
         let answer = A.remove t.routes (request admin) ~registration_id:held in
         Alcotest.(check int) ("a removal the log does not take: " ^ answer.R.body) 503 (code answer));
     let zone =
-      match Z.open_at_start ~now_ms:(fun () -> start_ms) ~log_path:t.log_path ~store_path:t.store_path with
+      match Z.open_at_start ~changes:None ~now_ms:(fun () -> start_ms) ~log_path:t.log_path ~store_path:t.store_path with
       | Ok zone -> zone
       | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
     in

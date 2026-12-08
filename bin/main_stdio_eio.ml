@@ -138,7 +138,7 @@ let run_cmd cli_base_path =
   in
   let zone =
     match
-      Authz_zone.open_at_start
+      Authz_zone.open_at_start ~changes:None
         ~now_ms
         ~log_path:(Authz_log.path_of_base_path ~base_path)
         ~store_path:(Authz_boot_mode_read.multi_account_external_store multi_account)

@@ -233,7 +233,7 @@ let test_restored_before_bootstrap () =
 (* Simulate a historical Off mode event written by an older release. *)
 let turn_off dirs =
   match
-    Authz_zone.open_at_start
+    Authz_zone.open_at_start ~changes:None
       ~now_ms:(fun () -> at_ms + 1)
       ~log_path:(L.path_of_base_path ~base_path:dirs.base)
       ~store_path:dirs.store

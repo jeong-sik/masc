@@ -189,7 +189,7 @@ let store_of root = Filename.concat (Filename.concat root "store") "external.jso
 (* The zone of the installation, as a start of the server opens it. *)
 let opened ~root ~base_path =
   match
-    Z.open_at_start
+    Z.open_at_start ~changes:None
       ~now_ms:(fun () -> start_ms)
       ~log_path:(Authz_log.path_of_base_path ~base_path)
       ~store_path:(store_of root)

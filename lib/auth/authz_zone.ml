@@ -17,12 +17,34 @@ let reduction_hold (intent : S.intent) =
 
 let helds holds = List.map snd holds
 
+(* A record that is in the log goes into the ring of the zone that keeps one.
+   [Authz_state.apply] accepted it, and it reads its body with the same decoders,
+   so a shown kind that does not read here is a defect. It is reported where it
+   happens, and the record stays in the log: the ring is a view, and a view that
+   cannot show a record is no reason to refuse it. *)
+let remember changes (record : R.t) =
+  match changes with
+  | None -> None
+  | Some ring ->
+    (match Authz_change_view.of_record record with
+     | Ok None -> changes
+     | Ok (Some entry) -> Some (Authz_change_view.add ring entry)
+     | Error { Authz_change_view.kind; record_seq; what } ->
+       Log.Auth.warn
+         "a record of the authorization log is not shown as a change: kind %s, seq %d: %s"
+         (R.Kind.to_string kind)
+         record_seq
+         what;
+       changes)
+;;
+
 module Replay = struct
   type t =
     { state : Authz_state.t
     ; probe : H.Probe.t
     ; head : R.head
     ; unreached : (R.Hash.t * Authz_state.held) list
+    ; changes : Authz_change_view.t option
     }
 
   (* The blocks of the reductions whose intent began at this head. *)
@@ -33,12 +55,13 @@ module Replay = struct
     { replay with state = Authz_state.hold_revocations replay.state (helds here); unreached }
   ;;
 
-  let init store =
+  let init ~changes store =
     reach
       { state = Authz_state.empty
       ; probe = H.Probe.create store
       ; head = R.genesis
       ; unreached = List.filter_map reduction_hold (S.State.aborted store)
+      ; changes
       }
   ;;
 
@@ -63,6 +86,7 @@ module Replay = struct
            ; unreached
            ; probe = H.Probe.add replay.probe record ~high_water
            ; head = R.head_after record
+           ; changes = remember replay.changes record
            })
     | Error refusal -> Error refusal
   ;;
@@ -88,6 +112,7 @@ end
 type snapshot =
   { state : Authz_state.t
   ; head : R.head
+  ; changes : Authz_change_view.t option
   }
 
 (* [probe] is set only inside the zone of [store], which one fiber holds at a
@@ -130,11 +155,13 @@ let open_error_to_string = function
     Printf.sprintf "whether the external store %s is there cannot be told: %s" path detail
 ;;
 
-let open_files ~now_ms ~log_path ~store_path =
+let open_files ~now_ms ~changes ~log_path ~store_path =
   match S.open_at_start ~path:store_path ~init:S.State.empty ~step:S.apply with
   | Error error -> Error (Store_not_opened error)
   | Ok (store, store_state, (_ : S.recovered)) ->
-    (match L.open_at_start ~path:log_path ~init:(Replay.init store_state) ~step:Replay.step with
+    (match
+       L.open_at_start ~path:log_path ~init:(Replay.init ~changes store_state) ~step:Replay.step
+     with
      | Error error -> Error (Log_not_opened error)
      | Ok (log, (replay : Replay.t), (_ : L.recovered)) ->
        (match replay.state.Authz_state.mode with
@@ -145,14 +172,14 @@ let open_files ~now_ms ~log_path ~store_path =
             { log
             ; store
             ; now_ms
-            ; current = Atomic.make { state = replay.state; head = replay.head }
+            ; current = Atomic.make { state = replay.state; head = replay.head; changes = replay.changes }
             ; probe = Atomic.make replay.probe
             }))
 ;;
 
 (* Opening a file makes its directory and its lock file, so a log or a store
    that is not there is refused before either file is opened. *)
-let open_at_start ~now_ms ~log_path ~store_path =
+let open_at_start ~now_ms ~changes ~log_path ~store_path =
   match P.of_path log_path with
   | P.Not_there -> Error (Not_bootstrapped { path = log_path })
   | P.Cannot_check detail -> Error (Log_not_checked { path = log_path; detail })
@@ -160,7 +187,7 @@ let open_at_start ~now_ms ~log_path ~store_path =
     (match P.of_path store_path with
      | P.Not_there -> Error (Store_not_there { path = store_path })
      | P.Cannot_check detail -> Error (Store_not_checked { path = store_path; detail })
-     | P.There -> open_files ~now_ms ~log_path ~store_path)
+     | P.There -> open_files ~now_ms ~changes ~log_path ~store_path)
 ;;
 
 let snapshot t = Atomic.get t.current
@@ -449,7 +476,9 @@ let in_zone t draft store_writer log_writer head settlement =
       Error (Record_not_appended error)
   in
   Atomic.set t.probe (H.Probe.add (Atomic.get t.probe) record ~high_water);
-  let snapshot = { state; head } in
+  (* The record is in the log from here, so this is where its change joins the
+     ring. [apply] ran before the append, and the append can fail. *)
+  let snapshot = { state; head; changes = remember published.changes record } in
   Atomic.set t.current snapshot;
   let* () =
     match high_water with
@@ -504,12 +533,12 @@ let install ~now_ms ~log ~store draft =
     then (
       let* aborted = Result.map_error uncertain (H.settle_over_empty_log store_state) in
       (* The state a start would read over this store and the empty log. *)
-      let replay = Replay.finish (Replay.init store_state) in
+      let replay = Replay.finish (Replay.init ~changes:None store_state) in
       let t =
         { log
         ; store
         ; now_ms
-        ; current = Atomic.make { state = replay.state; head }
+        ; current = Atomic.make { state = replay.state; head; changes = None }
         ; probe = Atomic.make replay.probe
         }
       in

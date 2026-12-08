@@ -128,7 +128,7 @@ let with_credentials f =
          | Ok (_ : B.completed) -> ()
          | Error error -> Alcotest.failf "bootstrap refused: %s" (B.error_to_string error));
         let log_path = Authz_log.path_of_base_path ~base_path:base in
-        match Z.open_at_start ~now_ms ~log_path ~store_path:store with
+        match Z.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store with
         | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
         | Ok zone ->
           let admin_token = String.make 64 'a' in
@@ -547,7 +547,7 @@ let permission_set_narrows_member_across_paths_and_role_transitions () =
          | Error error -> Alcotest.failf "bootstrap refused: %s" (B.error_to_string error));
         let log_path = Authz_log.path_of_base_path ~base_path:base in
         let zone =
-          match Z.open_at_start ~now_ms ~log_path ~store_path:store with
+          match Z.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store with
           | Ok zone -> zone
           | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
         in

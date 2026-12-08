@@ -317,7 +317,7 @@ let with_installation f =
          | Ok (_ : B.completed) -> ()
          | Error error -> Alcotest.failf "bootstrap refused: %s" (B.error_to_string error));
         let log_path = Authz_log.path_of_base_path ~base_path:base in
-        match Z.open_at_start ~now_ms ~log_path ~store_path:store with
+        match Z.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store with
         | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
         | Ok zone ->
           issue_invitation zone ~invite_id:"invite-admin" ~token:admin_token ~role:E.Admin;

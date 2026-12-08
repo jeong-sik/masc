@@ -108,7 +108,7 @@ let read_log ~base_path ~state =
   | P.Cannot_check detail -> Log_cannot_check (Printf.sprintf "%s: %s" path detail)
   | P.There ->
     (match
-       L.open_at_start ~path ~init:(Authz_zone.Replay.init state) ~step:Authz_zone.Replay.step
+       L.open_at_start ~path ~init:(Authz_zone.Replay.init ~changes:None state) ~step:Authz_zone.Replay.step
      with
      | Error error -> Log_opened (Error (L.open_error_to_string Authz_state.refusal_to_string error))
      | Ok (_log, replay, _recovered) -> Log_opened (Ok replay))

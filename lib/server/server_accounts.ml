@@ -9,6 +9,7 @@ let ms_per_second = 1000.
 
 type refusal =
   | Http_mode_refused of string
+  | Access_change_ring_refused of string
   | Zone_not_opened of Authz_zone.open_error
   | Zone_not_trusted of Authz_zone.uncertain
   | Zone_not_multi_account of Authz_mode_state.t
@@ -38,6 +39,7 @@ type refusal =
 
 let refusal_to_string = function
   | Http_mode_refused reason -> reason
+  | Access_change_ring_refused reason -> reason
   | Zone_not_opened error ->
     "the authorization zone is not opened: " ^ Authz_zone.open_error_to_string error
   | Zone_not_trusted uncertain ->
@@ -194,6 +196,24 @@ let http_mode () =
   match Env_config.Transport.configure_h2_from_env () with
   | mode -> Ok mode
   | exception Env_config_core.Config_error reason -> Error (Http_mode_refused reason)
+;;
+
+(* The ring of access changes that the zone fills for the Account activity tab.
+   A size that the setting does not give, or a size below one, stops the boot
+   here as well. *)
+let access_change_ring () =
+  match Env_config.Dashboard.access_change_ring_entries () with
+  | capacity ->
+    (match Authz_change_view.create ~capacity with
+     | Ok ring -> Ok ring
+     | Error `Capacity_not_positive ->
+       Error
+         (Access_change_ring_refused
+            (Printf.sprintf
+               "%s is %d, and it must be at least 1"
+               Env_config.Dashboard.access_change_ring_entries_toml_key
+               capacity)))
+  | exception Env_config_core.Config_error reason -> Error (Access_change_ring_refused reason)
 ;;
 
 (* The zone that is served is the one the boot judged. The judgment read the
@@ -469,11 +489,13 @@ let run
   let net = Eio.Stdenv.net env in
   let base_path = M.multi_account_base_path multi_account in
   let* http_mode = http_mode () in
+  let* changes = access_change_ring () in
   let* zone =
     Result.map_error
       (fun error -> Zone_not_opened error)
       (Authz_zone.open_at_start
          ~now_ms:(fun () -> int_of_float (Eio.Time.now clock *. ms_per_second))
+         ~changes:(Some changes)
          ~log_path:(Authz_log.path_of_base_path ~base_path)
          ~store_path:(M.multi_account_external_store multi_account))
   in

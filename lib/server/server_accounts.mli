@@ -93,6 +93,10 @@ type refusal =
   | Http_mode_refused of string
       (** The HTTP mode of the environment is not in its vocabulary
           ({!Env_config.Transport.configure_h2_from_env}). *)
+  | Access_change_ring_refused of string
+      (** The size of the ring of access changes is not a number of at least
+          one ([dashboard.access_change_ring_entries]). The boot stops before
+          it opens a file. *)
   | Zone_not_opened of Authz_zone.open_error
   | Zone_not_trusted of Authz_zone.uncertain
       (** The zone that opened cannot be trusted: the store or the log changed

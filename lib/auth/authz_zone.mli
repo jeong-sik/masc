@@ -117,15 +117,21 @@ module Replay : sig
     ; unreached : (Authz_record.Hash.t * Authz_state.held) list
           (** The blocks of given-up reductions, each with the head its intent
               began at, that the replay has not reached yet. *)
+    ; changes : Authz_change_view.t option
+          (** The access changes of the records read so far, when the caller
+              keeps them. *)
     }
 
-  (** Over an empty log, for a store in the given state. *)
-  val init : Authz_external_store.State.t -> t
+  (** Over an empty log, for a store in the given state. [changes] is the ring
+      that the replay fills with the access changes of the log, or [None] for a
+      caller that does not show them. *)
+  val init : changes:Authz_change_view.t option -> Authz_external_store.State.t -> t
 
   (** The fold function for {!Authz_log.open_at_start}. A block that the
       replay has not reached starts before a record that closes or cancels it
       ({!Authz_state.closed_by}): the writer that wrote that record held the
-      block from its start. *)
+      block from its start. A record that {!Authz_state.apply} accepts is in the
+      log, so its change goes into [changes] here. *)
   val step : t -> Authz_record.t -> (t, Authz_state.refusal) result
 
   (** The replay once the log is read: the blocks it has not reached start
@@ -135,9 +141,15 @@ module Replay : sig
   val finish : t -> t
 end
 
+(** [changes] holds the access changes of the log up to [head], in one value
+    with it, so a reader of the head and of the changes sees one moment. A change
+    goes in when its record is in the log, not when {!Authz_state.apply} accepts
+    it: a writer runs [apply] before the append, and the append can fail. [None]
+    for a zone that was opened without a ring. *)
 type snapshot =
   { state : Authz_state.t
   ; head : Authz_record.head
+  ; changes : Authz_change_view.t option
   }
 
 type t
@@ -181,9 +193,15 @@ val open_error_to_string : open_error -> string
     its lock file made. [now_ms] is the wall clock in
     milliseconds. A {!commit} that
     gets past the judgment of the entry reads it once, for the time of its
-    record. *)
+    record.
+
+    [changes] is the empty ring that the zone fills with the access changes of
+    the log and of every record it commits, or [None] for a process that does
+    not show them (a command line tool, a test). The caller makes the ring, so
+    its size comes from the caller's configuration and not from this module. *)
 val open_at_start
   :  now_ms:(unit -> int)
+  -> changes:Authz_change_view.t option
   -> log_path:string
   -> store_path:string
   -> (t, open_error) result

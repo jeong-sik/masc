@@ -288,6 +288,7 @@ let open_error_label : Authz_zone.open_error -> string = function
 
 let refusal_label : Server_accounts.refusal -> string = function
   | Server_accounts.Http_mode_refused _ -> "HTTP mode refused"
+  | Server_accounts.Access_change_ring_refused _ -> "access change ring refused"
   | Server_accounts.Zone_not_opened error -> "zone not opened: " ^ open_error_label error
   | Server_accounts.Zone_not_trusted uncertain -> "zone not trusted: " ^ uncertain_label uncertain
   | Server_accounts.Zone_not_multi_account mode -> "zone not multi-account: " ^ mode_label mode
@@ -446,7 +447,7 @@ let test_stops_when_the_accounts_were_turned_off () =
   with_installation (fun env { base; config = _; store; multi_account } ->
     let zone =
       match
-        Authz_zone.open_at_start
+        Authz_zone.open_at_start ~changes:None
           ~now_ms:(fun () -> at_ms + 1)
           ~log_path:(Authz_log.path_of_base_path ~base_path:base)
           ~store_path:store
@@ -506,7 +507,7 @@ let test_allows_authz_named_keeper_definition_and_stops_on_unnamed () =
     in
     let zone =
       match
-        Authz_zone.open_at_start
+        Authz_zone.open_at_start ~changes:None
           ~now_ms:(fun () -> at_ms + 1)
           ~log_path:(Authz_log.path_of_base_path ~base_path:base)
           ~store_path:store
@@ -679,7 +680,7 @@ let test_operator_keeper_registration () =
   with_installation (fun _env { base; config = _; store; multi_account = _ } ->
     let open_zone () =
       match
-        Authz_zone.open_at_start
+        Authz_zone.open_at_start ~changes:None
           ~now_ms:(fun () -> at_ms + 1)
           ~log_path:(Authz_log.path_of_base_path ~base_path:base)
           ~store_path:store

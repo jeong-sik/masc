@@ -325,7 +325,7 @@ let with_installation f =
          with
          | Ok (_ : B.completed) -> ()
          | Error error -> Alcotest.failf "bootstrap refused: %s" (B.error_to_string error));
-        match Z.open_at_start ~now_ms ~log_path:(Authz_log.path_of_base_path ~base_path:base) ~store_path:store with
+        match Z.open_at_start ~changes:None ~now_ms ~log_path:(Authz_log.path_of_base_path ~base_path:base) ~store_path:store with
         | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
         | Ok zone ->
           (match
@@ -5867,7 +5867,7 @@ let local_operator_setup_resume_imp_directory_authorization () =
           in
           let zone =
             match
-              Z.open_at_start
+              Z.open_at_start ~changes:None
                 ~now_ms
                 ~log_path:(Authz_log.path_of_base_path ~base_path:base)
                 ~store_path:booted.Authz_activation.external_store

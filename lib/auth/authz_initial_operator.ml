@@ -272,7 +272,7 @@ let finish ~base_path ~external_store ~now_ms ~invite_lifetime_ms p =
     let* zone =
       Result.map_error
         Zone.open_error_to_string
-        (Zone.open_at_start
+        (Zone.open_at_start ~changes:None
            ~now_ms
            ~log_path:(Authz_log.path_of_base_path ~base_path)
            ~store_path:external_store)

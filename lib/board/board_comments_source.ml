@@ -1,6 +1,7 @@
 open Board_types
 
 module String_map = Set_util.StringMap
+module Content = Fs_compat.Private_jsonl_content
 
 type comments_index = {
   by_id : comment String_map.t;
@@ -8,15 +9,15 @@ type comments_index = {
   covered_bytes : int;
 }
 
-let comments_cache : comments_index Board_posts_rows.Snapshot_bytes_cache.t =
-  Board_posts_rows.Snapshot_bytes_cache.create 8
+let comments_cache : comments_index Board_posts_rows.Snapshot_content_cache.t =
+  Board_posts_rows.Snapshot_content_cache.create 8
 
-let register_comments_snapshot ~bytes ~by_id ~slices ~covered_bytes =
-  Board_posts_rows.Snapshot_bytes_cache.replace comments_cache bytes
+let register_comments_snapshot ~content ~by_id ~slices ~covered_bytes =
+  Board_posts_rows.Snapshot_content_cache.replace comments_cache content
     { by_id; slices; covered_bytes }
 
-let register_comments_append ~before_bytes ~after_bytes ~offset ~length (comment : comment) =
-  match Board_posts_rows.Snapshot_bytes_cache.find_opt comments_cache before_bytes with
+let register_comments_append ~before ~after ~line (comment : comment) =
+  match Board_posts_rows.Snapshot_content_cache.find_opt comments_cache before with
   | None -> ()
   | Some prev ->
     let id = Comment_id.to_string comment.id in
@@ -26,10 +27,8 @@ let register_comments_append ~before_bytes ~after_bytes ~offset ~length (comment
       | None -> 0
     in
     let by_id = String_map.add id comment prev.by_id in
-    let canonical =
-      Board_posts_rows.is_canonical_slice after_bytes ~start:offset
-        ~stop:(offset + length - 1) ~has_newline:true
-    in
+    let offset = Content.length before and length = String.length line in
+    let canonical = Board_posts_rows.line_is_canonical line in
     let slices =
       if canonical then String_map.add id { Board_posts_rows.offset; length } prev.slices
       else String_map.remove id prev.slices
@@ -38,21 +37,21 @@ let register_comments_append ~before_bytes ~after_bytes ~offset ~length (comment
       if canonical then prev.covered_bytes - prev_len + length
       else prev.covered_bytes - prev_len
     in
-    Board_posts_rows.Snapshot_bytes_cache.replace comments_cache after_bytes
+    Board_posts_rows.Snapshot_content_cache.replace comments_cache after
       { by_id; slices; covered_bytes }
 
-let parse_comments_index bytes =
+let parse_comments_index content =
   let by_id = ref String_map.empty in
   let slices = ref String_map.empty in
   let covered = ref 0 in
   let rejected = ref false in
   let exception Bad_row in
   (try
-     Board_posts_rows.iter_lines_with_offsets bytes
-       (fun ~line_number:_ ~start ~stop ~has_newline ->
-          if Board_posts_rows.slice_has_content bytes ~start ~stop then
-            let text = String.sub bytes start (stop - start) in
-            match Yojson.Safe.from_string text with
+     Board_posts_rows.iter_content_lines content
+       (fun ~line_number:_ ~offset ~text ~start ~stop ~has_newline ->
+          if Board_posts_rows.slice_has_content text ~start ~stop then
+            let line = String.sub text start (stop - start) in
+            match Yojson.Safe.from_string line with
             | json ->
               (match (Board_content_json.comment_of_yojson json).value with
                | None ->
@@ -66,9 +65,9 @@ let parse_comments_index bytes =
                    | Some (s : Board_posts_rows.slice) -> s.length
                    | None -> 0
                  in
-                 if Board_posts_rows.is_canonical_slice bytes ~start ~stop ~has_newline then begin
+                 if Board_posts_rows.is_canonical_slice text ~start ~stop ~has_newline then begin
                    let length = stop - start + 1 in
-                   slices := String_map.add id { Board_posts_rows.offset = start; length } !slices;
+                   slices := String_map.add id { Board_posts_rows.offset; length } !slices;
                    covered := !covered - prev_len + length
                  end else begin
                    slices := String_map.remove id !slices;
@@ -81,13 +80,13 @@ let parse_comments_index bytes =
   if !rejected then Error (Io_error "Board data is unavailable.")
   else
     let index = { by_id = !by_id; slices = !slices; covered_bytes = !covered } in
-    Board_posts_rows.Snapshot_bytes_cache.replace comments_cache bytes index;
+    Board_posts_rows.Snapshot_content_cache.replace comments_cache content index;
     Ok index
 
 let get_comments_index (snapshot : Fs_compat.private_jsonl_snapshot) =
-  match Board_posts_rows.Snapshot_bytes_cache.find_opt comments_cache snapshot.bytes with
+  match Board_posts_rows.Snapshot_content_cache.find_opt comments_cache snapshot.content with
   | Some index -> Ok index
-  | None -> parse_comments_index snapshot.bytes
+  | None -> parse_comments_index snapshot.content
 
 let find_in_snapshot ~comment_id snapshot =
   match get_comments_index snapshot with
@@ -119,14 +118,14 @@ type planned_comment_row =
   | Reuse_comment_slice of { key : string; comment : comment; offset : int; length : int }
   | Fresh_comment_line of { key : string; comment : comment; line : string }
 
-let render_comments_snapshot ~base_bytes (table : (string, comment) Hashtbl.t) =
+let render_comments_snapshot ~base (table : (string, comment) Hashtbl.t) =
   let index_opt =
-    Board_posts_rows.Snapshot_bytes_cache.find_opt comments_cache base_bytes
+    Board_posts_rows.Snapshot_content_cache.find_opt comments_cache base
   in
   let unchanged_fast_path =
     match index_opt with
     | Some idx
-      when idx.covered_bytes = String.length base_bytes
+      when idx.covered_bytes = Content.length base
            && Hashtbl.length table = String_map.cardinal idx.by_id ->
       let all_match = ref true in
       Hashtbl.iter
@@ -139,7 +138,7 @@ let render_comments_snapshot ~base_bytes (table : (string, comment) Hashtbl.t) =
       !all_match
     | Some _ | None -> false
   in
-  if unchanged_fast_path then base_bytes
+  if unchanged_fast_path then Board_posts_rows.Unchanged
   else
     let total_len, rows_rev =
       Hashtbl.fold
@@ -167,8 +166,9 @@ let render_comments_snapshot ~base_bytes (table : (string, comment) Hashtbl.t) =
         (0, [])
     in
     if total_len = 0 then begin
-      register_comments_snapshot ~bytes:"" ~by_id:String_map.empty ~slices:String_map.empty ~covered_bytes:0;
-      ""
+      let content = Content.of_read "" in
+      register_comments_snapshot ~content ~by_id:String_map.empty ~slices:String_map.empty ~covered_bytes:0;
+      Board_posts_rows.Rendered { bytes = ""; content }
     end else begin
       let out = Bytes.create total_len in
       let by_id = ref String_map.empty in
@@ -177,7 +177,7 @@ let render_comments_snapshot ~base_bytes (table : (string, comment) Hashtbl.t) =
         | [] -> ()
         | Reuse_comment_slice { key; comment; offset; length } :: rest ->
           let start = dst - length in
-          Bytes.blit_string base_bytes offset out start length;
+          Content.blit base ~src_offset:offset out ~dst_offset:start ~len:length;
           by_id := String_map.add key comment !by_id;
           slices := String_map.add key { Board_posts_rows.offset = start; length } !slices;
           blit start rest
@@ -191,8 +191,9 @@ let render_comments_snapshot ~base_bytes (table : (string, comment) Hashtbl.t) =
       in
       blit total_len rows_rev;
       let bytes = Bytes.unsafe_to_string out in
-      register_comments_snapshot ~bytes ~by_id:!by_id ~slices:!slices ~covered_bytes:total_len;
-      bytes
+      let content = Content.of_read bytes in
+      register_comments_snapshot ~content ~by_id:!by_id ~slices:!slices ~covered_bytes:total_len;
+      Board_posts_rows.Rendered { bytes; content }
     end
 
 type read =
@@ -215,10 +216,8 @@ type 'a write_outcome =
   | Unknown of { failure : comments_source_failure; diagnostics : comments_source_diagnostic list }
 
 type append_receipt = comments_publication
-type snapshot = {
-  expected : (comments_source_observation, comments_source_failure) result;
-  bytes : string;
-}
+type snapshot =
+  (comments_source_observation * Board_posts_rows.rendered, comments_source_failure) result
 
 let reserved_diagnostics = List.find_map (function
   | Comments_file_diagnostic error -> Board_posts_source.reserved_transaction error
@@ -415,7 +414,7 @@ let read store = match store.comments_source with
       | Error rejection -> diagnostics := [Comments_workspace_diagnostic rejection];
         unavailable (Comments_workspace_refused rejection)
       | Ok before ->
-        match Fs_compat.private_jsonl_snapshot_success_receipt (read_file store path) with
+        match Fs_compat.private_jsonl_read_success_receipt (read_file store path) with
         | Error error ->
           diagnostics := [Comments_file_diagnostic error];
           let failure = Comments_transaction_failed error in
@@ -491,10 +490,11 @@ let read store = match store.comments_source with
                       | exception Yojson.Json_error detail ->
                         errors := Invalid_comments_json { line = line_number; detail } :: !errors);
                 let observation : comments_source_observation =
-                  { source_path = path; snapshot = receipt.value; workspace_observation } in
+                  { source_path = path; snapshot = Fs_compat.snapshot_of_read receipt.value;
+                    workspace_observation } in
                 match List.rev !errors with
                 | [] ->
-                  register_comments_snapshot ~bytes:raw_bytes ~by_id:!by_id
+                  register_comments_snapshot ~content:observation.snapshot.content ~by_id:!by_id
                     ~slices:!slices ~covered_bytes:!covered;
                   Complete { observation; comments = List.rev !comments; diagnostics = !diagnostics; entries }
                 | errors ->
@@ -579,24 +579,25 @@ let observe_guard_refusal store observation failure =
 
 let not_written failure diagnostics = Not_written { failure; diagnostics }
 
-type file_result = (Fs_compat.Private_jsonl_cursor.t, Fs_compat.private_jsonl_transaction_error) result
+type file_result =
+  (Fs_compat.private_jsonl_snapshot Fs_compat.private_jsonl_success_receipt,
+   Fs_compat.private_jsonl_transaction_error) result
 type write_io =
   | Direct_io of file_result
   | Parent_io of posts_source_observation * file_result Fs_compat.private_jsonl_guard_result
   | Parent_policy_io of posts_source_observation * sub_boards_source_observation *
       file_result Fs_compat.private_jsonl_guard_result Fs_compat.private_jsonl_guard_result
 
-let write store ~(before : comments_source_observation) ~kind ~bytes perform =
-  let pending = { expected = before; kind; intended_bytes = bytes } in
+let write store ~(before : comments_source_observation) ~kind ~content perform =
+  let pending = { expected = before; kind; intended_content = content } in
   let unknown failure diagnostics =
     store.comments_source <- Comments_unsettled { pending; failure; diagnostics };
     Unknown { failure; diagnostics } in
-  let classify result guard_diagnostics =
-    match Fs_compat.private_jsonl_cursor_success_receipt result with
+  let classify (result : file_result) guard_diagnostics =
+    match result with
     | Ok receipt ->
       let diagnostics = receipt_diagnostics receipt.settlement_error @ guard_diagnostics in
-      let observation : comments_source_observation = { before with
-        snapshot = { Fs_compat.bytes = bytes; cursor = receipt.value } } in
+      let observation : comments_source_observation = { before with snapshot = receipt.value } in
       let publication = { observation; diagnostics } in
       store.comments_source <- (match kind with
         | Comments_append -> Comments_publishing publication
@@ -680,18 +681,17 @@ let append store ~(admission : Board_comment_admission.t) (comment : comment) = 
         let comments_io = store.comments_source_io in
         let parent_io = store.posts_source_io.posts in
         let policy_io = store.sub_boards_source_io in
-        let before_bytes = before.snapshot.bytes in
-        let after_bytes = before_bytes ^ suffix in
         let outcome =
-          write store ~before ~kind:Comments_append ~bytes:after_bytes
+          write store ~before ~kind:Comments_append
+            ~content:(Content.append before.snapshot.content suffix)
             (fun () ->
               (* Nested callbacks execute in the filesystem worker. Capture every
                  IO/source value above; publish source/model state only on return. *)
-              let append () = match comments_io with
+              let append () = Fs_compat.private_jsonl_snapshot_success_receipt (match comments_io with
                 | None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
                     before.source_path ~expected:before.snapshot suffix
                 | Some io -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-                    ~io before.source_path ~expected:before.snapshot suffix in
+                    ~io before.source_path ~expected:before.snapshot suffix) in
               match admission.policy with
               | None -> Parent_io (admission.parent, guard_with_io parent_io admission.parent.source_path
                   ~expected:admission.parent.snapshot ~f:append)
@@ -700,9 +700,9 @@ let append store ~(admission : Board_comment_admission.t) (comment : comment) = 
                     guard_with_io policy_io policy.policy_path ~expected:policy.policy_snapshot ~f:append)))
         in
         (match outcome with
-         | Written _ ->
-           register_comments_append ~before_bytes ~after_bytes
-             ~offset:(String.length before_bytes) ~length:(String.length suffix) comment
+         | Written { value; _ } ->
+           register_comments_append ~before:before.snapshot.content
+             ~after:value.observation.snapshot.content ~line:suffix comment
          | Not_written _ | Unknown _ -> ());
         outcome
 
@@ -713,31 +713,49 @@ let publish_append store receipt = match store.comments_source with
   | Comments_publishing _ | Comments_unobserved | Comments_readable _
   | Comments_refused _ | Comments_unsettled _ | Comments_recovered _ -> not_written Comments_snapshot_stale []
 
-let capture store =
-  let expected = expected store in
-  let bytes = match expected with
-    | Error _ -> ""
-    | Ok observation ->
-      render_comments_snapshot ~base_bytes:observation.snapshot.bytes store.comments in
-  { expected; bytes }
+let capture store : snapshot =
+  expected store |> Result.map (fun (observation : comments_source_observation) ->
+    observation, render_comments_snapshot ~base:observation.snapshot.content store.comments)
 
-let rewrite store snapshot =
-  let result = match snapshot.expected, expected store with
+(* The table holds exactly the observed rows, so the file already has the
+   bytes a rewrite would publish. Keep the exact-snapshot fence a rewrite
+   checks, without copying the observed content into one string. *)
+let confirm_unchanged store (before : comments_source_observation) =
+  match guard_with_io store.comments_source_io before.source_path
+          ~expected:before.snapshot ~f:ignore with
+  | Fs_compat.Guard_executed { value = (); cleanup_failures } ->
+    let diagnostics = List.map (fun failure -> Comments_guard_diagnostic failure) cleanup_failures in
+    (match store.comments_source with
+     | Comments_readable receipt -> store.comments_source <- Comments_readable {
+         receipt with diagnostics = receipt.diagnostics @ diagnostics }
+     | Comments_unobserved | Comments_publishing _ | Comments_recovered _
+     | Comments_refused _ | Comments_unsettled _ -> ());
+    Written { value = (); diagnostics }
+  | Fs_compat.Guard_refused failure ->
+    observe_guard_refusal store before failure;
+    not_written (Comments_transaction_failed failure.guard_error) [Comments_guard_diagnostic failure]
+
+let rewrite store (snapshot : snapshot) =
+  match snapshot, expected store with
     | Error failure, _ | _, Error failure -> not_written failure []
-    | Ok before, Ok current ->
+    | Ok (before, rendered), Ok current ->
       if not (String.equal before.source_path current.source_path)
       then not_written Comments_source_binding_mismatch []
       else if not (Fs_compat.Private_jsonl_cursor.equal before.snapshot.cursor current.snapshot.cursor
-                   && String.equal before.snapshot.bytes current.snapshot.bytes)
+                   && Content.equal before.snapshot.content current.snapshot.content)
       then not_written Comments_snapshot_stale []
       else match revalidate store before with
         | Error rejection -> workspace_failure store rejection
-        | Ok () -> write store ~before ~kind:Comments_rewrite ~bytes:snapshot.bytes
-            (fun () -> Direct_io (rewrite_file store before.source_path ~expected:before.snapshot snapshot.bytes)) in
-  match result with
-  | Written { diagnostics; _ } -> Written { value = (); diagnostics }
-  | Not_written { failure; diagnostics } -> Not_written { failure; diagnostics }
-  | Unknown { failure; diagnostics } -> Unknown { failure; diagnostics }
+        | Ok () -> match rendered with
+          | Board_posts_rows.Unchanged -> confirm_unchanged store before
+          | Board_posts_rows.Rendered { bytes; content } ->
+            write store ~before ~kind:Comments_rewrite ~content
+              (fun () -> Direct_io (Board_posts_rows.rewrite_snapshot_receipt ~content
+                (rewrite_file store before.source_path ~expected:before.snapshot bytes)))
+            |> (function
+              | Written { diagnostics; _ } -> Written { value = (); diagnostics }
+              | Not_written { failure; diagnostics } -> Not_written { failure; diagnostics }
+              | Unknown { failure; diagnostics } -> Unknown { failure; diagnostics })
 
 let settle store = match store.comments_source with
   | Comments_publishing _ -> not_written Comments_publication_pending []
@@ -759,7 +777,7 @@ let settle store = match store.comments_source with
         let path = Board_paths.comments_path store in
         if not (String.equal path pending.expected.source_path)
         then inconclusive Comments_source_binding_mismatch
-        else match Fs_compat.private_jsonl_snapshot_success_receipt (read_file store path) with
+        else match Fs_compat.private_jsonl_read_success_receipt (read_file store path) with
           | Error error -> transaction_failed error
           | Ok observed ->
             diagnostics := receipt_diagnostics observed.settlement_error;
@@ -769,17 +787,19 @@ let settle store = match store.comments_source with
               if Fs_compat.Private_jsonl_cursor.is_missing observed.value.cursor
                  && not (Fs_compat.Private_jsonl_cursor.is_missing pending.expected.snapshot.cursor)
               then inconclusive Comments_missing
-              else match Fs_compat.private_jsonl_cursor_success_receipt
-                  (rewrite_file store path ~expected:observed.value observed.value.bytes) with
+              else
+                let observed_snapshot = Fs_compat.snapshot_of_read observed.value in
+                match Fs_compat.private_jsonl_cursor_success_receipt
+                  (rewrite_file store path ~expected:observed_snapshot observed.value.bytes) with
                 | Error error -> transaction_failed error
                 | Ok proof ->
                   diagnostics := !diagnostics @ receipt_diagnostics proof.settlement_error;
                   let fence : comments_source_observation = { pending.expected with
-                    snapshot = { Fs_compat.bytes = observed.value.bytes; cursor = proof.value } } in
+                    snapshot = { observed_snapshot with cursor = proof.value } } in
                   (* An inode number can be reused. Do not call the original
                      expectation superseded if its exact snapshot reappears. *)
                   if Fs_compat.Private_jsonl_cursor.equal fence.snapshot.cursor pending.expected.snapshot.cursor
-                     && String.equal fence.snapshot.bytes pending.expected.snapshot.bytes
+                     && Content.equal fence.snapshot.content pending.expected.snapshot.content
                   then inconclusive Comments_snapshot_stale
                   else (
                     let receipt = { interrupted = pending; prior_failure; fence; diagnostics = !diagnostics } in

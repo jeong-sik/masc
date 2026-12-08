@@ -1557,10 +1557,24 @@ module Private_jsonl_cursor : sig
       [st_nlink = 1]). Always [false] for a missing cursor. *)
 end
 
-type private_jsonl_snapshot =
+type private_jsonl_read =
   { bytes : string
   ; cursor : Private_jsonl_cursor.t
   }
+(** What a read returned: the bytes and the cursor at their end. Readers that
+    only parse the store use [bytes]. A write fence is a
+    [private_jsonl_snapshot]. *)
+
+type private_jsonl_snapshot =
+  { content : Private_jsonl_content.t
+  ; cursor : Private_jsonl_cursor.t
+  }
+(** What the file must hold for an at-snapshot write to proceed: its cursor
+    and every byte, kept as pieces. An at-snapshot append returns the next
+    snapshot with the appended rows as one more piece. *)
+
+val snapshot_of_read : private_jsonl_read -> private_jsonl_snapshot
+(** A one-piece snapshot of a read, without copying its bytes. *)
 
 type private_jsonl_transaction_operation =
   | Create_parent_directory
@@ -1798,6 +1812,7 @@ val read_private_jsonl_tail_locked_result :
   private_file_transaction_outcome
 
 type private_jsonl_transaction_success =
+  | Read_succeeded of private_jsonl_read
   | Snapshot_succeeded of private_jsonl_snapshot
   | Cursor_succeeded of Private_jsonl_cursor.t
   | Cursor_precondition_succeeded of Private_jsonl_cursor.t
@@ -1885,6 +1900,12 @@ type 'a private_jsonl_success_receipt =
     settlement remained incomplete. Consumers may advance from [value], but
     must observe [settlement_error]. Primary failures and mismatched success
     kinds are never converted to receipts. *)
+
+val private_jsonl_read_success_receipt :
+  (private_jsonl_read, private_jsonl_transaction_error) result ->
+  ( private_jsonl_read private_jsonl_success_receipt
+  , private_jsonl_transaction_error )
+  result
 
 val private_jsonl_snapshot_success_receipt :
   (private_jsonl_snapshot, private_jsonl_transaction_error) result ->
@@ -1997,13 +2018,13 @@ val purge_private_jsonl_durable_locked_at_snapshot_result :
 val read_private_jsonl_durable_locked_result :
   string ->
   after:Private_jsonl_cursor.t option ->
-  (private_jsonl_snapshot, private_jsonl_transaction_error) result
+  (private_jsonl_read, private_jsonl_transaction_error) result
 
 val read_private_jsonl_durable_locked_chunk_result :
   string ->
   after:Private_jsonl_cursor.t option ->
   max_bytes:int ->
-  (private_jsonl_snapshot, private_jsonl_transaction_error) result
+  (private_jsonl_read, private_jsonl_transaction_error) result
 (** Read at most [max_bytes] of an already committed file using the same stable
     lock, identity and tail checks as the full snapshot. The returned cursor
     marks the end of these bytes and can resume the next chunk. A shorter chunk
@@ -2022,7 +2043,7 @@ val read_owned_private_jsonl_durable_locked_result :
   owner_uid:int -> ownership_root:string ->
   permissions:owned_private_jsonl_permissions -> string ->
   after:Private_jsonl_cursor.t option ->
-  (private_jsonl_snapshot, owned_private_jsonl_read_error) result
+  (private_jsonl_read, owned_private_jsonl_read_error) result
 (** Owned, single-link data and stable-lock admission runs under the canonical
     data-path mutex, before any parent/lock creation or body read. All admission
     descriptors close before the stable lock is acquired. The same mutex then
@@ -2047,7 +2068,7 @@ val read_owned_private_jsonl_durable_locked_result :
     [Incomplete_transaction_tail]. *)
 val recover_private_jsonl_durable_locked_result :
   string ->
-  (private_jsonl_snapshot, private_jsonl_transaction_error) result
+  (private_jsonl_read, private_jsonl_transaction_error) result
 
 type private_jsonl_transaction_io_for_testing =
   { before_sync_parent : string -> unit
@@ -2073,7 +2094,7 @@ val with_private_jsonl_snapshot_guard_with_io_for_testing :
 val append_private_jsonl_durable_locked_at_snapshot_with_dependency_result :
   string -> expected:private_jsonl_snapshot ->
   dependency_path:string -> dependency:private_jsonl_snapshot -> string ->
-  (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
+  (private_jsonl_snapshot, private_jsonl_transaction_error) result
     private_jsonl_dependency_guard_result private_jsonl_guard_result
 (** Target stable lock, then a distinct read-dependency lock, retained through
     the existing exact-snapshot append. Never re-enters the target: a dependency
@@ -2088,7 +2109,7 @@ val append_private_jsonl_durable_locked_at_snapshot_with_dependency_with_io_for_
   ?dependency_io:private_jsonl_transaction_io_for_testing ->
   string -> expected:private_jsonl_snapshot ->
   dependency_path:string -> dependency:private_jsonl_snapshot -> string ->
-  (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
+  (private_jsonl_snapshot, private_jsonl_transaction_error) result
     private_jsonl_dependency_guard_result private_jsonl_guard_result
 
 
@@ -2142,7 +2163,7 @@ module Owned_private_jsonl_for_testing : sig
     owner_uid:int -> ownership_root:string ->
     permissions:owned_private_jsonl_permissions -> string ->
     after:Private_jsonl_cursor.t option ->
-    (private_jsonl_snapshot, owned_private_jsonl_read_error) result
+    (private_jsonl_read, owned_private_jsonl_read_error) result
   val path_mutex_available : string -> bool
   (** Nonblocking probe of the actual canonical transaction mutex. *)
 end
@@ -2153,7 +2174,7 @@ val read_private_jsonl_durable_locked_with_io_for_testing :
   io:private_jsonl_transaction_io_for_testing ->
   string ->
   after:Private_jsonl_cursor.t option ->
-  (private_jsonl_snapshot, private_jsonl_transaction_error) result
+  (private_jsonl_read, private_jsonl_transaction_error) result
 
 (** Append complete rows under the canonical in-process mutex and stable
     sibling lock used by {!recover_private_jsonl_durable_locked_result}.
@@ -2206,17 +2227,20 @@ val append_private_jsonl_durable_locked_at_cursor_with_io_for_testing :
     match [expected] under the same stable sibling lock. This also refuses
     same-cursor content changes and inode-reuse ABA before writing. It reads
     the complete previous bytes on each append; it never recovers torn tails.
-    Append fsync, rollback and descriptor-settlement evidence retain the
-    existing transaction semantics. *)
+    The result is the snapshot after the append: [expected]'s pieces, the
+    appended rows as one more piece, and the committed cursor. A settlement
+    failure carries the same snapshot as [Snapshot_succeeded]. Append fsync,
+    rollback and descriptor-settlement evidence retain the existing transaction
+    semantics. *)
 val append_private_jsonl_durable_locked_at_snapshot_result :
   string -> expected:private_jsonl_snapshot -> string ->
-  (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
+  (private_jsonl_snapshot, private_jsonl_transaction_error) result
 
 (** The same exact-snapshot append with actual descriptor-settlement injection. *)
 val append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing :
   io:private_jsonl_transaction_io_for_testing ->
   string -> expected:private_jsonl_snapshot -> string ->
-  (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
+  (private_jsonl_snapshot, private_jsonl_transaction_error) result
 
 (** Atomically replace a complete private JSONL store iff [expected] still
     names the exact current store. The staged payload and parent directory are

@@ -955,7 +955,7 @@ type posts_unsettled_write_kind =
 type posts_unsettled_write = {
   expected : posts_source_observation;
   kind : posts_unsettled_write_kind;
-  intended_bytes : string;
+  intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type posts_source_state =
@@ -1065,7 +1065,7 @@ type comments_write_kind = Comments_append | Comments_rewrite
 type comments_unsettled_write = {
   expected : comments_source_observation;
   kind : comments_write_kind;
-  intended_bytes : string;
+  intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type comments_recovery_receipt = {
@@ -1147,7 +1147,7 @@ type sub_boards_write_kind = Policy_append | Policy_rewrite
 type sub_boards_pending_write = {
   policy_before : sub_boards_source_observation;
   policy_kind : sub_boards_write_kind;
-  policy_intended_bytes : string;
+  policy_intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type sub_boards_publication = {
@@ -1212,7 +1212,7 @@ type reactions_source_failure =
 
 type reactions_pending_write = {
   reaction_before : reactions_source_observation;
-  reaction_intended_bytes : string;
+  reaction_intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type reactions_publication = {
@@ -1332,7 +1332,7 @@ type deletion_state =
   | Deletion_unsettled of {
       before : deletion_observation;
       attempt : deletion_attempt;
-      intended_bytes : string;
+      intended_content : Fs_compat.Private_jsonl_content.t;
       failure : deletion_failure;
       diagnostics : deletion_diagnostic list;
     }
@@ -1392,7 +1392,7 @@ type votes_write_kind = Vote_append | Vote_rewrite
 type votes_pending_write = {
   vote_before : votes_source_observation;
   vote_kind : votes_write_kind;
-  vote_intended_bytes : string;
+  vote_intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type votes_publication = {

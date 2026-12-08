@@ -570,7 +570,7 @@ let settle root conversation =
   then
     Eio_guard.run_in_systhread ~label:"keeper-conversation-settle" (fun () ->
       Fs_compat.recover_private_jsonl_durable_locked_result path)
-    |> Result.map (fun (_ : Fs_compat.private_jsonl_snapshot) -> ())
+    |> Result.map (fun (_ : Fs_compat.private_jsonl_read) -> ())
     |> Result.map_error (fun error ->
       Not_written (Fs_compat.private_jsonl_transaction_error_to_string error))
   else Ok ()

@@ -123,7 +123,7 @@ let read store = match store.votes_source with
       | Error rejection -> diagnostics := [Vote_workspace_diagnostic rejection];
         unavailable (Votes_workspace_refused rejection)
       | Ok before ->
-        match Fs_compat.private_jsonl_snapshot_success_receipt (read_file store path) with
+        match Fs_compat.private_jsonl_read_success_receipt (read_file store path) with
         | Error error ->
           diagnostics := [Vote_file_diagnostic error];
           saw_present := Fs_compat.private_jsonl_transaction_error_is_incomplete_tail error;
@@ -151,7 +151,8 @@ let read store = match store.votes_source with
                        | None -> errors := Invalid_vote_row { line = index + 1 } :: !errors)
                     | exception Yojson.Json_error detail ->
                       errors := Invalid_vote_json { line = index + 1; detail } :: !errors);
-                let observation = { vote_path = path; vote_snapshot = receipt.value; vote_workspace } in
+                let observation = { vote_path = path;
+                  vote_snapshot = Fs_compat.snapshot_of_read receipt.value; vote_workspace } in
                 match List.rev !errors with
                 | [] -> Complete { observation; rows = List.rev !rows; diagnostics = !diagnostics; entries }
                 | errors ->
@@ -234,25 +235,27 @@ let observe_guard_refusal store observation failure = match store.votes_source w
   | Votes_readable _ | Votes_unobserved | Votes_publishing _
   | Votes_refused _ | Votes_unsettled _ -> ()
 
-type file_result = (Fs_compat.Private_jsonl_cursor.t, Fs_compat.private_jsonl_transaction_error) result
+type file_result =
+  (Fs_compat.private_jsonl_snapshot Fs_compat.private_jsonl_success_receipt,
+   Fs_compat.private_jsonl_transaction_error) result
 type write_io =
   | Direct_io of file_result
   | Admitted_io of Board_target_admission.t * file_result Board_target_admission.guarded
 
 let guard_diagnostics failures = List.map (fun failure -> Vote_guard_diagnostic failure) failures
 
-let write store ~before ~kind ~bytes perform =
-  let pending = { vote_before = before; vote_kind = kind; vote_intended_bytes = bytes } in
+let write store ~before ~kind ~content perform =
+  let pending = { vote_before = before; vote_kind = kind; vote_intended_content = content } in
   let unknown failure diagnostics =
     store.votes_source <- Votes_unsettled {
       vote_pending = pending; vote_failure = failure; vote_diagnostics = diagnostics };
     Unknown { failure; diagnostics } in
-  let classify result parent_diagnostics =
-    match Fs_compat.private_jsonl_cursor_success_receipt result with
+  let classify (result : file_result) parent_diagnostics =
+    match result with
     | Ok receipt ->
       let diagnostics = receipt_diagnostics receipt.settlement_error @ parent_diagnostics in
       let publication = {
-        vote_after = { before with vote_snapshot = { Fs_compat.bytes = bytes; cursor = receipt.value } };
+        vote_after = { before with vote_snapshot = receipt.value };
         vote_cleanup = diagnostics } in
       store.votes_source <- Votes_publishing publication;
       Written { publication; diagnostics }
@@ -309,22 +312,25 @@ let append store ~admission row = before_write store (fun before ->
     | Ok suffix ->
       let io = store.votes_source_io in
       let posts_io = store.posts_source_io.posts and comments_io = store.comments_source_io in
-      write store ~before ~kind:Vote_append ~bytes:(before.vote_snapshot.bytes ^ suffix)
+      write store ~before ~kind:Vote_append
+        ~content:(Fs_compat.Private_jsonl_content.append before.vote_snapshot.content suffix)
         (fun () -> Admitted_io (admission, Board_target_admission.guard admission ~posts_io ~comments_io
-          ~f:(fun () -> match io with
+          ~f:(fun () -> Fs_compat.private_jsonl_snapshot_success_receipt (match io with
             | None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
                 before.vote_path ~expected:before.vote_snapshot suffix
             | Some io -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-                ~io before.vote_path ~expected:before.vote_snapshot suffix))))
+                ~io before.vote_path ~expected:before.vote_snapshot suffix)))))
 
 let rewrite store bytes = before_write store (fun before ->
   let io = store.votes_source_io in
-  write store ~before ~kind:Vote_rewrite ~bytes (fun () -> Direct_io (match io with
+  let content = Fs_compat.Private_jsonl_content.of_read bytes in
+  write store ~before ~kind:Vote_rewrite ~content (fun () -> Direct_io
+    (Board_posts_rows.rewrite_snapshot_receipt ~content (match io with
     | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
         before.vote_path ~expected:before.vote_snapshot bytes
     | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
         ~io ~before_sync_rewrite_parent:io.before_sync_parent
-        before.vote_path ~expected:before.vote_snapshot bytes)))
+        before.vote_path ~expected:before.vote_snapshot bytes))))
 
 type admission_check = {
   check_result : (unit, board_error) result;

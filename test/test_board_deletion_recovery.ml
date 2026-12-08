@@ -5,6 +5,14 @@ module Paths = Masc_board_handlers.Board_paths
 let () = Mirage_crypto_rng_unix.use_default ()
 let () = Printexc.record_backtrace true
 let require = function Ok value -> value | Error error -> Alcotest.fail (Board.show_board_error error)
+
+(* The bytes a snapshot holds, copied out for comparison with the file. *)
+let content_string content =
+  let length = Fs_compat.Private_jsonl_content.length content in
+  let bytes = Bytes.create length in
+  Fs_compat.Private_jsonl_content.blit content ~src_offset:0 bytes ~dst_offset:0 ~len:length;
+  Bytes.unsafe_to_string bytes
+
 let read_post store id = match Board.read_post_for_evidence store ~post_id:id with
   | Ok post -> post | Error error -> Alcotest.fail (Board.show_board_read_error error)
 let marker store = Paths.store_file_path store Paths.Deletion
@@ -97,8 +105,9 @@ let test_unknown_record base_path =
   ignore (read_post store (Board.Post_id.to_string parent.id));
   check_bytes "unknown record changes no data source" before;
   (match store.deletion_state with
-   | Board.Deletion_unsettled { attempt = Board.Recording_decision plan; intended_bytes; _ } ->
-     Alcotest.(check string) "unknown retains its exact intended marker" intended_bytes (Fs_compat.load_file !marker_path);
+   | Board.Deletion_unsettled { attempt = Board.Recording_decision plan; intended_content; _ } ->
+     Alcotest.(check string) "unknown retains its exact intended marker"
+       (content_string intended_content) (Fs_compat.load_file !marker_path);
      Alcotest.(check string) "unknown owns the original post" (Board.Post_id.to_string parent.id)
        (match plan.operation with
         | Board.Delete_post { deleted_post; _ } -> Board.Post_id.to_string deleted_post
@@ -245,7 +254,7 @@ let test_invalid_marker base_path =
   let bad = "{\"version\":1,\"decision_id\":\"unknown\"}\n" in
   let observed = Result.get_ok (Fs_compat.read_private_jsonl_durable_locked_result (marker store) ~after:None) in
   ignore (Result.get_ok (Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
-    (marker store) ~expected:observed bad));
+    (marker store) ~expected:(Fs_compat.snapshot_of_read observed) bad));
   let before = snapshots store in
   let restarted = Board.create_store ~base_path () in
   Alcotest.(check bool) "invalid marker refuses common initialization" true
@@ -271,7 +280,8 @@ let test_changed_comment_parent base_path =
   let path = Board.comments_path store in
   let observed = Result.get_ok (Fs_compat.read_private_jsonl_durable_locked_result path ~after:None) in
   let changed = Yojson.Safe.to_string (Board.comment_to_yojson { reply with post_id = other.id }) ^ "\n" in
-  ignore (Result.get_ok (Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result path ~expected:observed changed));
+  ignore (Result.get_ok (Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result path
+    ~expected:(Fs_compat.snapshot_of_read observed) changed));
   let before = snapshots store in
   let restarted = Board.create_store ~base_path () in
   Alcotest.(check bool) "fresh recovery refuses a captured ID with a different parent" true

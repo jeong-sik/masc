@@ -25,7 +25,7 @@ type 'a private_jsonl_dependency_guard_result =
 val with_private_jsonl_snapshot_guard_result :
   string -> expected:private_jsonl_snapshot ->
   f:(unit -> 'a) -> 'a private_jsonl_guard_result
-(** Validate exact bytes/cursor and retain this path's existing stable lock
+(** Validate exact content/cursor and retain this path's existing stable lock
     through [f]. Refused means [f] never ran; executed preserves its exact value
     separately from later guard descriptor cleanup. The callback runs in the
     blocking worker: filesystem effects only, no Eio effects or model mutation.
@@ -40,7 +40,7 @@ val with_private_jsonl_snapshot_guard_with_io_for_testing :
 val append_private_jsonl_durable_locked_at_snapshot_with_dependency_result :
   string -> expected:private_jsonl_snapshot ->
   dependency_path:string -> dependency:private_jsonl_snapshot -> string ->
-  (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
+  (private_jsonl_snapshot, private_jsonl_transaction_error) result
     private_jsonl_dependency_guard_result private_jsonl_guard_result
 (** Acquire the target stable scope, then the distinct read dependency scope.
     A dependency that is the target file itself, under any spelling, returns
@@ -56,5 +56,5 @@ val append_private_jsonl_durable_locked_at_snapshot_with_dependency_with_io_for_
   ?dependency_io:private_jsonl_transaction_io_for_testing ->
   string -> expected:private_jsonl_snapshot ->
   dependency_path:string -> dependency:private_jsonl_snapshot -> string ->
-  (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
+  (private_jsonl_snapshot, private_jsonl_transaction_error) result
     private_jsonl_dependency_guard_result private_jsonl_guard_result

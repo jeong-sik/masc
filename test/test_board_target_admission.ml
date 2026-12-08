@@ -44,13 +44,20 @@ let expect_io = function
   | Error error -> Alcotest.fail (Board.show_board_error error)
   | Ok _ -> Alcotest.fail "stale parent admitted a new effect"
 
+(* The bytes a snapshot holds, copied out for comparison with the file. *)
+let content_string content =
+  let length = Fs_compat.Private_jsonl_content.length content in
+  let bytes = Bytes.create length in
+  Fs_compat.Private_jsonl_content.blit content ~src_offset:0 bytes ~dst_offset:0 ~len:length;
+  Bytes.unsafe_to_string bytes
+
 let snapshot path =
-  match Fs_compat.private_jsonl_snapshot_success_receipt
+  match Fs_compat.private_jsonl_read_success_receipt
       (Fs_compat.read_private_jsonl_durable_locked_result path ~after:None) with
   | Ok receipt -> receipt.value
   | Error error -> Alcotest.fail (Fs_compat.private_jsonl_transaction_error_to_string error)
 
-let unchanged label (before : Fs_compat.private_jsonl_snapshot) path =
+let unchanged label (before : Fs_compat.private_jsonl_read) path =
   let after = snapshot path in
   Alcotest.(check string) (label ^ " bytes") before.bytes after.bytes;
   Alcotest.(check bool) (label ^ " cursor/absence") true
@@ -248,8 +255,9 @@ let test_unknown_reaction_retained base =
   (match store.reactions_source with
    | Board.Reactions_unsettled { reaction_pending; _ } ->
      Alcotest.(check string) "unknown owns before bytes" accepted.bytes
-       reaction_pending.reaction_before.reaction_snapshot.bytes;
-     Alcotest.(check string) "unknown owns intended removal" "" reaction_pending.reaction_intended_bytes
+       (content_string reaction_pending.reaction_before.reaction_snapshot.content);
+     Alcotest.(check string) "unknown owns intended removal" ""
+       (content_string reaction_pending.reaction_intended_content)
    | Reactions_unobserved | Reactions_readable _ | Reactions_publishing _ | Reactions_refused _ ->
      Alcotest.fail "guarded rewrite lost actual unknown effect");
   let before = !calls in

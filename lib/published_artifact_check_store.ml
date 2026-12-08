@@ -49,7 +49,7 @@ let read_snapshot ~base_path name =
     | Owned_transaction_failed error ->
       Unavailable (Fs_compat.private_jsonl_transaction_error_to_string error))
 
-let decode_snapshot name (snapshot : Fs_compat.private_jsonl_snapshot) =
+let decode_snapshot name (snapshot : Fs_compat.private_jsonl_read) =
   if Fs_compat.Private_jsonl_cursor.is_missing snapshot.cursor then Ok None
   else
     let content = snapshot.bytes in
@@ -115,7 +115,8 @@ let set_with_rewrite ~rewrite ~base_path ~actor (request : Check.request) = prot
       | Transaction_settlement_failed {primary=Transaction_succeeded (Cursor_succeeded _);_} ->
         Error (Commit_uncertain check)
       | Transaction_settlement_failed
-          {primary=Transaction_succeeded (Snapshot_succeeded _ | Cursor_precondition_succeeded _);_} as error ->
+          {primary=Transaction_succeeded
+            (Read_succeeded _ | Snapshot_succeeded _ | Cursor_precondition_succeeded _);_} as error ->
         Error (Unavailable (Fs_compat.private_jsonl_transaction_error_to_string error))
       | Transaction_settlement_failed {primary=Transaction_failed error;_} -> failed error
       | (Stable_lock_contended _ | Unexpected_stable_lock_permissions _

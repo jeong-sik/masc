@@ -117,10 +117,17 @@ let readable_observation store =
   | Board.Posts_unobserved | Board.Posts_refused _ | Board.Posts_unsettled _ ->
     Alcotest.fail "the source is not readable"
 
+(* The bytes a snapshot holds, copied out for comparison with the file. *)
+let content_string content =
+  let length = Fs_compat.Private_jsonl_content.length content in
+  let bytes = Bytes.create length in
+  Fs_compat.Private_jsonl_content.blit content ~src_offset:0 bytes ~dst_offset:0 ~len:length;
+  Bytes.unsafe_to_string bytes
+
 let check_observed_bytes store =
   let observation = readable_observation store in
   Alcotest.(check string) "retained source is the actual complete file"
-    (read_bytes (Board.persist_path store)) observation.snapshot.bytes;
+    (read_bytes (Board.persist_path store)) (content_string observation.snapshot.content);
   Alcotest.(check string) "source owns the captured path"
     (Board.persist_path store) observation.source_path
 
@@ -430,6 +437,49 @@ let test_present_disappearance_is_retained base_path _workspace =
   refuse_load store;
   require_pre_effect (create store "repeated Missing is not fresh authority");
   Alcotest.(check bool) "no payload was recreated" false (Sys.file_exists path)
+
+let pieces content =
+  List.rev (Fs_compat.Private_jsonl_content.fold_pieces content ~init:[]
+    ~f:(fun acc ~offset:_ piece -> piece :: acc))
+
+(* RFC a-board-ledger-snapshot-holds-pieces T3: the file grows by exactly the
+   appended row, and the next snapshot is the previous pieces, as the same
+   strings, plus that row. *)
+let check_one_row_appended ~label ~path (before : Fs_compat.private_jsonl_snapshot)
+    (after : Fs_compat.private_jsonl_snapshot) =
+  let file = read_bytes path in
+  let old = content_string before.content in
+  Alcotest.(check string) (label ^ ": earlier rows are untouched") old
+    (String.sub file 0 (String.length old));
+  let row = String.sub file (String.length old) (String.length file - String.length old) in
+  Alcotest.(check int) (label ^ ": the file grew by one row") 1
+    (List.length (String.split_on_char '\n' row) - 1);
+  Alcotest.(check string) (label ^ ": the snapshot holds the file") file (content_string after.content);
+  let earlier = pieces before.content and now = pieces after.content in
+  Alcotest.(check int) (label ^ ": one more piece") (List.length earlier + 1) (List.length now);
+  Alcotest.(check bool) (label ^ ": earlier pieces are the same strings") true
+    (List.for_all2 ( == ) earlier (List.filteri (fun index _ -> index < List.length earlier) now));
+  Alcotest.(check string) (label ^ ": the new piece is the row") row (List.nth now (List.length earlier))
+
+(* T3 for posts, and T4: a post appended after the read is found in the
+   two-piece snapshot by the comment admission that reads it. *)
+let test_post_append_adds_one_piece base_path _workspace =
+  present_empty_posts base_path;
+  let store = make_store base_path in
+  load_posts store 0;
+  load_comments store 0;
+  let append label =
+    let before = (readable_observation store).snapshot in
+    let post = require_post (create store label) in
+    check_one_row_appended ~label ~path:(Board.persist_path store) before
+      (readable_observation store).snapshot;
+    post in
+  ignore (append "first post");
+  let second = append "second post" in
+  ignore (append "third post");
+  ignore (require_board (Board.add_comment ~reader:Masc_board_handlers.Board_access.Operator store
+    ~lookup:Recipient_lookup.none_declared ~post_id:(Board.Post_id.to_string second.id)
+    ~author:"source-writer" ~content:"the admission finds the appended post" ~ttl_hours:0 ()))
 
 let test_retained_snapshot_is_stale base_path _workspace =
   present_empty_posts base_path;
@@ -744,7 +794,7 @@ let test_flush_cleanup_preserves_later_work base_path _workspace =
   Alcotest.(check int) "posts settlement failed exactly once" 1 !fired;
   check_known_settlement store;
   check_observed_bytes store;
-  let known_posts = (readable_observation store).snapshot.bytes in
+  let known_posts = content_string (readable_observation store).snapshot.content in
   Alcotest.(check string) "reserved posts cleanup stops before the comment snapshot"
     comments_before (read_bytes (Board.comments_path store));
   Alcotest.(check int) "reserved posts cleanup stops before votes compaction" 6
@@ -1386,6 +1436,7 @@ let () =
         ; case "ordinary reads never recover torn tails" test_torn_tail_is_not_recovered
         ; case "Present disappearance is retained" test_present_disappearance_is_retained
         ; case "retained typed snapshot cannot overwrite a newer edit" test_retained_snapshot_is_stale
+        ; case "a post append adds one piece (T3, T4)" test_post_append_adds_one_piece
         ; case "all actual writers preserve one posts source" test_cross_writer_projection
         ; case "a fresh workspace starts empty and accepts every writer"
             test_fresh_workspace_accepts_every_writer

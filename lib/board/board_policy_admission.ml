@@ -21,7 +21,7 @@ let policy_in_snapshot ~slug (snapshot : Fs_compat.private_jsonl_snapshot) =
              rows (String_map.add id board by_id)
                (String_map.add board.slug id by_slug) remaining)
         | exception Yojson.Json_error _ -> unavailable () in
-  rows String_map.empty String_map.empty (String.split_on_char '\n' snapshot.bytes)
+  rows String_map.empty String_map.empty (Board_posts_rows.content_lines snapshot.content)
 
 let capture store ~author_id ~hearth =
   match hearth with

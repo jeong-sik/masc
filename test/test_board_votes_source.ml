@@ -6,6 +6,36 @@ let require = function
   | Ok value -> value
   | Error error -> Alcotest.fail (Board.show_board_error error)
 
+(* The bytes a snapshot holds, copied out for comparison with the file. *)
+let content_string content =
+  let length = Fs_compat.Private_jsonl_content.length content in
+  let bytes = Bytes.create length in
+  Fs_compat.Private_jsonl_content.blit content ~src_offset:0 bytes ~dst_offset:0 ~len:length;
+  Bytes.unsafe_to_string bytes
+
+let pieces content =
+  List.rev (Fs_compat.Private_jsonl_content.fold_pieces content ~init:[]
+    ~f:(fun acc ~offset:_ piece -> piece :: acc))
+
+(* RFC a-board-ledger-snapshot-holds-pieces T3: the file grows by exactly the
+   appended row, and the next snapshot is the previous pieces, as the same
+   strings, plus that row. *)
+let check_one_row_appended ~label ~path (before : Fs_compat.private_jsonl_snapshot)
+    (after : Fs_compat.private_jsonl_snapshot) =
+  let file = Fs_compat.load_file path in
+  let old = content_string before.content in
+  Alcotest.(check string) (label ^ ": earlier rows are untouched") old
+    (String.sub file 0 (String.length old));
+  let row = String.sub file (String.length old) (String.length file - String.length old) in
+  Alcotest.(check int) (label ^ ": the file grew by one row") 1
+    (List.length (String.split_on_char '\n' row) - 1);
+  Alcotest.(check string) (label ^ ": the snapshot holds the file") file (content_string after.content);
+  let earlier = pieces before.content and now = pieces after.content in
+  Alcotest.(check int) (label ^ ": one more piece") (List.length earlier + 1) (List.length now);
+  Alcotest.(check bool) (label ^ ": earlier pieces are the same strings") true
+    (List.for_all2 ( == ) earlier (List.filteri (fun index _ -> index < List.length earlier) now));
+  Alcotest.(check string) (label ^ ": the new piece is the row") row (List.nth now (List.length earlier))
+
 let fresh_store base_path =
   Board_dispatch.reset_for_test ();
   Board.reset_global_for_test ();
@@ -134,7 +164,7 @@ let test_unknown_rewrite_retains_exact_deletion_bytes base_path =
   let check_retained () = match store.Board.votes_source with
     | Board.Votes_unsettled { vote_pending; _ } ->
       Alcotest.(check string) "the exact interrupted deletion bytes remain owned"
-        visible vote_pending.vote_intended_bytes
+        visible (content_string vote_pending.vote_intended_content)
     | Votes_unobserved | Votes_readable _ | Votes_publishing _ | Votes_refused _ ->
       Alcotest.fail "the uncertain rewrite lost its pending source evidence" in
   check_retained ();
@@ -236,10 +266,25 @@ let test_contended_read_is_tried_again base_path =
    | (_, error) :: _ -> Alcotest.fail (Board.show_board_error error));
   ignore (require (cast stale parent "stale-voter"))
 
+let votes_snapshot store = match store.Board.votes_source with
+  | Board.Votes_readable observation -> observation.vote_snapshot
+  | _ -> Alcotest.fail "votes source is not readable"
+
+let test_vote_append_adds_one_piece base_path =
+  let store = fresh_store base_path in
+  let parent = post store "every vote is one more piece" in
+  List.iter (fun voter ->
+    let before = votes_snapshot store in
+    ignore (require (cast store parent voter));
+    check_one_row_appended ~label:voter ~path:(Board.vote_log_path store) before (votes_snapshot store))
+    ["first-voter"; "second-voter"; "third-voter"]
+
 let () =
   Alcotest.run "board_votes_source"
     ["actual writers and fresh loads",
-      [Alcotest.test_case "stale snapshot retains another writer's vote" `Quick
+      [Alcotest.test_case "a vote append adds one piece (T3)" `Quick
+         (with_fixture test_vote_append_adds_one_piece);
+       Alcotest.test_case "stale snapshot retains another writer's vote" `Quick
          (with_fixture test_stale_snapshot_preserves_accepted_vote);
        Alcotest.test_case "stale append cannot adopt a newer ledger" `Quick
          (with_fixture test_stale_append_cannot_adopt_a_foreign_ledger);

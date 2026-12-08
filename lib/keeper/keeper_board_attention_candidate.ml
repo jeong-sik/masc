@@ -399,7 +399,7 @@ let observe_settlement_warning ~path error =
 ;;
 
 let snapshot_result ~path result =
-  match Fs_compat.private_jsonl_snapshot_success_receipt result with
+  match Fs_compat.private_jsonl_read_success_receipt result with
   | Error error -> Error (store_error error)
   | Ok { Fs_compat.value; settlement_error } ->
     Option.iter (observe_settlement_warning ~path) settlement_error;
@@ -414,7 +414,7 @@ let cursor_result ~path result =
     Ok value
 ;;
 
-let apply_snapshot ~path state (snapshot : Fs_compat.private_jsonl_snapshot) =
+let apply_snapshot ~path state (snapshot : Fs_compat.private_jsonl_read) =
   let { rows; rejected } = parse_rows snapshot.Fs_compat.bytes in
   report_rejected_rows ~context:path rejected;
   let state = apply_decoded_rows state rows in
@@ -487,7 +487,7 @@ let recover_for_process_start ~base_path ~keeper_name =
       mark_attempt ();
       Fs_compat.recover_private_jsonl_durable_locked_result path
       |> snapshot_result ~path
-      |> Result.map (fun (snapshot : Fs_compat.private_jsonl_snapshot) ->
+      |> Result.map (fun (snapshot : Fs_compat.private_jsonl_read) ->
         entry.ledger_cache <-
           Some
             (apply_snapshot

@@ -6,6 +6,36 @@ let require = function
   | Ok value -> value
   | Error error -> Alcotest.fail (Board.show_board_error error)
 
+(* The bytes a snapshot holds, copied out for comparison with the file. *)
+let content_string content =
+  let length = Fs_compat.Private_jsonl_content.length content in
+  let bytes = Bytes.create length in
+  Fs_compat.Private_jsonl_content.blit content ~src_offset:0 bytes ~dst_offset:0 ~len:length;
+  Bytes.unsafe_to_string bytes
+
+let pieces content =
+  List.rev (Fs_compat.Private_jsonl_content.fold_pieces content ~init:[]
+    ~f:(fun acc ~offset:_ piece -> piece :: acc))
+
+(* RFC a-board-ledger-snapshot-holds-pieces T3: the file grows by exactly the
+   appended row, and the next snapshot is the previous pieces, as the same
+   strings, plus that row. *)
+let check_one_row_appended ~label ~path (before : Fs_compat.private_jsonl_snapshot)
+    (after : Fs_compat.private_jsonl_snapshot) =
+  let file = Fs_compat.load_file path in
+  let old = content_string before.content in
+  Alcotest.(check string) (label ^ ": earlier rows are untouched") old
+    (String.sub file 0 (String.length old));
+  let row = String.sub file (String.length old) (String.length file - String.length old) in
+  Alcotest.(check int) (label ^ ": the file grew by one row") 1
+    (List.length (String.split_on_char '\n' row) - 1);
+  Alcotest.(check string) (label ^ ": the snapshot holds the file") file (content_string after.content);
+  let earlier = pieces before.content and now = pieces after.content in
+  Alcotest.(check int) (label ^ ": one more piece") (List.length earlier + 1) (List.length now);
+  Alcotest.(check bool) (label ^ ": earlier pieces are the same strings") true
+    (List.for_all2 ( == ) earlier (List.filteri (fun index _ -> index < List.length earlier) now));
+  Alcotest.(check string) (label ^ ": the new piece is the row") row (List.nth now (List.length earlier))
+
 let require_unavailable = function
   | Error (Board.Io_error _) -> ()
   | Error error -> Alcotest.fail (Board.show_board_error error)
@@ -273,7 +303,7 @@ let test_unknown_rewrite_retains_evidence base_path =
   (match store.Board.sub_boards_source with
    | Board.Policy_unsettled { policy_pending; _ } ->
      Alcotest.(check string) "exact interrupted bytes remain retained"
-       visible_bytes policy_pending.policy_intended_bytes
+       visible_bytes (content_string policy_pending.policy_intended_content)
    | Policy_unobserved | Policy_readable _ | Policy_publishing _ | Policy_refused _ ->
      Alcotest.fail "uncertain rewrite lost its source evidence");
   let restarted = new_store base_path in
@@ -317,10 +347,24 @@ let test_reserved_cleanup_publishes_known_write kind base_path =
     (List.length (require (Board.read_sub_boards store)))
     (List.length (require (Board.read_sub_boards restarted)))
 
+let policy_snapshot store = match store.Board.sub_boards_source with
+  | Board.Policy_readable observation -> observation.policy_snapshot
+  | _ -> Alcotest.fail "policy source is not readable"
+
+let test_policy_append_adds_one_piece base_path =
+  let store = new_store base_path in
+  List.iter (fun slug ->
+    let before = policy_snapshot store in
+    ignore (require (create store slug));
+    check_one_row_appended ~label:slug ~path:(Board.sub_boards_path store) before (policy_snapshot store))
+    ["first-room"; "second-room"; "third-room"]
+
 let () =
   Alcotest.run "board_sub_boards_source"
     ["actual writers and restart",
-      [Alcotest.test_case "stale update retains foreign policy" `Quick
+      [Alcotest.test_case "a policy append adds one piece (T3)" `Quick
+         (with_fixture test_policy_append_adds_one_piece);
+       Alcotest.test_case "stale update retains foreign policy" `Quick
          (with_fixture test_stale_update_preserves_foreign_policy);
        Alcotest.test_case "stale update is read again once" `Quick
          (with_fixture test_stale_update_is_reobserved);

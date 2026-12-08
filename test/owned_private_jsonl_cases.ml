@@ -45,8 +45,8 @@ let test_admission_and_cold_reads () = with_root (fun root ->
     (Fs.Owned_private_jsonl_for_testing.path_mutex_available path);
   let cold = Filename.concat root "concurrent" in
   Eio.Fiber.both
-    (fun () -> ignore (read root cold |> require : Fs.private_jsonl_snapshot))
-    (fun () -> ignore (read root (Filename.concat root "./concurrent") |> require : Fs.private_jsonl_snapshot));
+    (fun () -> ignore (read root cold |> require : Fs.private_jsonl_read))
+    (fun () -> ignore (read root (Filename.concat root "./concurrent") |> require : Fs.private_jsonl_read));
   check string "concurrent first reads retain one ready lock" "\xA5"
     (Fs.load_file (Fs.private_jsonl_lock_path cold)))
 
@@ -193,7 +193,7 @@ let test_authoritative_read_errors () = with_root (fun root ->
 exception Cancel_owned_read
 type cancelled_read =
   | Read_cancelled
-  | Read_returned of (Fs.private_jsonl_snapshot, Fs.owned_private_jsonl_read_error) result
+  | Read_returned of (Fs.private_jsonl_read, Fs.owned_private_jsonl_read_error) result
 
 let test_cancellation_settles_before_escape () = with_root (fun root ->
   let path = Filename.concat root "record" in

@@ -225,6 +225,13 @@ val keeper_world_active_goals_review : string
 val keeper_world_active_goals_measurement_not_recorded : string
 val keeper_world_active_goals_measurement_reported : string
 val keeper_world_active_goals_measurement_unavailable : string
+val keeper_world_active_goals_verdict_passed : string
+val keeper_world_active_goals_verdict_refuted : string
+val keeper_world_active_goals_verdict_cannot_be_judged : string
+val keeper_world_active_goals_verdict_unavailable : string
+(** One proof verdict line of a Goal Observations row: passed, refuted with
+    the verifier's reason, a proof row no verifier can judge, or a ledger that
+    could not be read. *)
 val keeper_world_active_goals_row : string
 val keeper_world_active_goals_row_untitled : string
 val keeper_world_active_goals_yours_annotation : string

@@ -1817,6 +1817,7 @@ let test_keeper_keeps_and_sees_a_verifying_goal () =
       ; summary_criterion = None
       ; summary_review_note = None
       ; summary_measurement = Ok None
+      ; summary_verdict = Ok Keeper_unified_prompt.No_verdict_for_current_criterion
       ; summary_phase = Some Goal_phase.Verifying
       ; summary_held_task_link = Keeper_unified_prompt.Not_served_by_held_task
       }

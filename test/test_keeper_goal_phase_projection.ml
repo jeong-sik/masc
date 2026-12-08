@@ -946,6 +946,157 @@ let test_the_system_orders_goals_by_priority_created_at_and_id () =
        [ "goal-a"; "goal-b"; "goal-c"; "goal-d" ])
 ;;
 
+(* A verdict the verifier would commit, written through the ledger's own
+   request and verdict calls. *)
+let record_verdict config (goal : Goal_store.goal) outcome =
+  let criterion = Goal_store.criterion_of_goal goal in
+  let request_id =
+    match Goal_verification.mark_proof_pending config ~goal_id:goal.id ~criterion with
+    | Ok { Goal_verification.completion = Goal_verification.Proof_pending { request_id; _ }; _ } ->
+      request_id
+    | Ok _ -> fail "the proof request is not pending"
+    | Error detail -> fail detail
+  in
+  let verdict : Goal_verification.verdict =
+    { outcome
+    ; request_id
+    ; criterion
+    ; verification_run_id = "fixture-verifier-run-" ^ goal.id
+    ; authority = Masc_domain.System_llm_agent { agent_run_id = "fixture-verifier" }
+    ; evidence = "fixture evidence"
+    ; recorded_at = Masc_domain.now_iso ()
+    }
+  in
+  (match Goal_verification.record_proof_verdict config ~goal_id:goal.id verdict with
+   | Ok _ -> ()
+   | Error detail -> fail detail);
+  verdict
+;;
+
+let proof_verdict_of config goal_id =
+  match
+    List.find_opt
+      (fun (summary : Keeper_unified_prompt.goal_summary) ->
+         String.equal summary.summary_goal_id goal_id)
+      (get_ok (Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name))
+  with
+  | Some summary -> summary.summary_verdict
+  | None -> fail ("the open Goal disappeared: " ^ goal_id)
+;;
+
+(* The lines of [goal_id]'s Goal Observations row: its head line and the lines
+   under it, up to the next Goal's head line or the end of the layer. *)
+let observation_lines config ~goal_ids ~goal_id =
+  let meta = keeper_meta () in
+  let observation =
+    Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta
+  in
+  let { Keeper_unified_prompt.world_partition; _ } =
+    Keeper_unified_prompt.build_prompt ~origin_channel:None
+      ~turn_decision:(Keeper_world_observation.keeper_cycle_decision ~meta observation)
+      ~current_task:Keeper_world_observation_inputs.No_current_task
+      ~active_goal_summaries:(Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name)
+      ~observation ()
+  in
+  let is_head id line =
+    let head = fragment Prompt_names.keeper_world_goal_observations_row [ "goal_id", id ] in
+    String.equal line head || String.starts_with ~prefix:(head ^ " ") line
+  in
+  let rec find = function
+    | [] -> fail ("no Goal Observations row for " ^ goal_id)
+    | line :: rest -> if is_head goal_id line then take [ line ] rest else find rest
+  and take lines = function
+    | line :: rest
+      when not (String.equal line "" || List.exists (fun id -> is_head id line) goal_ids) ->
+      take (line :: lines) rest
+    | [] | _ :: _ -> String.concat "\n" (List.rev lines)
+  in
+  find (String.split_on_char '\n' (goal_observations_of world_partition))
+;;
+
+(* RFC patchbay-stages §7.10-1. Each Active Goal's observation row carries the
+   latest proof verdict the verification ledger holds for its current
+   criterion: passed, or refuted with the verifier's reason. A verdict that
+   judged an earlier criterion revision is not this criterion's verdict. A
+   Verifying Goal whose proof row holds no request says no verifier can judge
+   it. A ledger that cannot be read is stated on every row. *)
+let test_goal_observations_carry_the_current_proof_verdict () =
+  with_workspace @@ fun config ->
+  let refuted_goal = goal_in Goal_phase.Executing "goal-refuted" "refuted once" in
+  let passed_goal = goal_in Goal_phase.Verifying "goal-passed" "proof committed" in
+  let fresh_goal = goal_in Goal_phase.Executing "goal-fresh" "never judged" in
+  let stranded_goal = goal_in Goal_phase.Verifying "goal-stranded" "no proof row" in
+  let goal_ids = [ "goal-refuted"; "goal-passed"; "goal-fresh"; "goal-stranded" ] in
+  write_goals config [ refuted_goal; passed_goal; fresh_goal; stranded_goal ];
+  let reason = "VERDICT_FIXTURE_REASON: 1 of 3 fixture cases observed" in
+  let refuted = record_verdict config refuted_goal (Goal_verification.Refuted { reason }) in
+  let passed = record_verdict config passed_goal Goal_verification.Proven in
+  let lines goal_id = observation_lines config ~goal_ids ~goal_id in
+  (* The whole row of an unmeasured Goal the keeper holds no Task for, when
+     it carries no verdict line. *)
+  let row_without_verdict goal_id =
+    String.concat "\n"
+      [ fragment Prompt_names.keeper_world_goal_observations_row [ "goal_id", goal_id ]
+      ; fragment Prompt_names.keeper_world_active_goals_measurement_not_recorded []
+      ]
+  in
+  (match proof_verdict_of config "goal-refuted" with
+   | Ok (Keeper_unified_prompt.Verdict_for_current_criterion verdict) ->
+     check string "the refutation is the ledger's verdict" refuted.request_id verdict.request_id
+   | Ok _ | Error _ -> fail "the current refutation did not reach the summary");
+  check bool "the refutation and its reason sit on the refuted Goal's row" true
+    (contains_in (lines "goal-refuted")
+       (fragment Prompt_names.keeper_world_active_goals_verdict_refuted
+          [ "recorded_at", refuted.recorded_at
+          ; "reason", Yojson.Safe.to_string (`String reason)
+          ]));
+  (match proof_verdict_of config "goal-passed" with
+   | Ok (Keeper_unified_prompt.Verdict_for_current_criterion verdict) ->
+     check string "the pass is the ledger's verdict" passed.request_id verdict.request_id
+   | Ok _ | Error _ -> fail "the committed pass did not reach the summary");
+  check bool "the pass sits on the passed Goal's row" true
+    (contains_in (lines "goal-passed")
+       (fragment Prompt_names.keeper_world_active_goals_verdict_passed
+          [ "recorded_at", passed.recorded_at ]));
+  (match proof_verdict_of config "goal-fresh" with
+   | Ok Keeper_unified_prompt.No_verdict_for_current_criterion -> ()
+   | Ok _ | Error _ -> fail "a Goal nobody judged has a verdict");
+  check string "a Goal nobody judged has no verdict line" (row_without_verdict "goal-fresh")
+    (lines "goal-fresh");
+  (match proof_verdict_of config "goal-stranded" with
+   | Ok (Keeper_unified_prompt.Proof_cannot_be_judged Goal_verification.Missing_proof_record) -> ()
+   | Ok _ | Error _ -> fail "a Verifying Goal without a proof row read as judgeable");
+  check bool "the stranded Goal's row says no verifier can judge it" true
+    (contains_in (lines "goal-stranded")
+       (fragment Prompt_names.keeper_world_active_goals_verdict_cannot_be_judged
+          [ "issue",
+            Goal_verification.verifying_issue_to_string Goal_verification.Missing_proof_record
+          ]));
+  (* The criterion is edited: the ledger still holds the refutation, but it
+     judged the earlier revision. *)
+  write_goals config
+    [ { refuted_goal with criterion_revision = "fixture-goal-refuted-revised" }
+    ; passed_goal; fresh_goal; stranded_goal ];
+  (match proof_verdict_of config "goal-refuted" with
+   | Ok Keeper_unified_prompt.No_verdict_for_current_criterion -> ()
+   | Ok _ | Error _ -> fail "a verdict on an earlier criterion revision read as current");
+  check string "the earlier revision's verdict and reason are not shown"
+    (row_without_verdict "goal-refuted") (lines "goal-refuted");
+  Fs_compat.save_file (Goal_verification.verifications_path config) "not JSON";
+  let unreadable =
+    match proof_verdict_of config "goal-fresh" with
+    | Error detail -> detail
+    | Ok _ -> fail "an unreadable ledger was read as a verdict"
+  in
+  List.iter
+    (fun goal_id ->
+       check bool ("the row of " ^ goal_id ^ " says the ledger could not be read") true
+         (contains_in (lines goal_id)
+            (fragment Prompt_names.keeper_world_active_goals_verdict_unavailable
+               [ "reason", unreadable ])))
+    goal_ids
+;;
+
 let () =
   run "keeper_goal_phase_projection"
     [ ( "prompt surfaces"
@@ -969,6 +1120,8 @@ let () =
             test_unattributed_proof_text_is_not_system_authority
         ; test_case "the System orders Goals by priority, created_at and id" `Quick
             test_the_system_orders_goals_by_priority_created_at_and_id
+        ; test_case "Goal observations carry the current criterion's proof verdict" `Quick
+            test_goal_observations_carry_the_current_proof_verdict
         ; test_case "world observation drops terminal goals" `Quick
             test_world_observation_drops_terminal_goals
         ; test_case "all-terminal yields no goals at either surface" `Quick

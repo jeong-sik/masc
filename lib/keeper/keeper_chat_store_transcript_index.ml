@@ -1,147 +1,89 @@
 open Keeper_chat_store_provenance_index
+module Sidecar = Keeper_chat_store_index_sidecar
 
-(* One in-process state per transcript path: the provenance index of the rows
-   read so far, and where in which file that reading ended. The file is the
-   durable log and the index is derived from it, so losing the state costs one
-   read of the whole file and nothing else.
-
-   Bounded O(1) LRU eviction keeps memory strictly bounded across 24h+ runs:
-   - Per-Keeper row ceiling ([default_max_rows_per_keeper]) ensures a single
-     31 MiB / 27,000+ row transcript never pins its 5 Hashtbls forever in RAM.
-   - Fleet-wide O(1) doubly-linked LRU ([default_max_retained_indices],
-     [default_max_total_rows]) evicts idle [folded] indices while preserving
-     each path's [entry.mutex] identity so queued deliveries stay serialized. *)
-let default_max_retained_indices = 64
-let default_max_rows_per_keeper = 10_000
-let default_max_total_rows = 64_000
-
-type folded =
-  { rows_end : Fs_compat.private_jsonl_rows_end
-    (* file identity and the end of the last row in [index] *)
-  ; row_count : int
-    (* newlines before [rows_end]; the next row is line [row_count + 1] *)
-  ; index : provenance_index
+(* The sha256 of the first [length] bytes of one file, as this process read
+   them. With it, a process that has read those bytes checks an index's end
+   by hashing only the bytes after them. Its size does not grow with the
+   file. *)
+type hashed_prefix =
+  { file_device : int
+  ; file_inode : int
+  ; length : int
+  ; context : Agent_core_sha256.ctx
   }
 
-type lru_node =
-  { entry_ref : entry
-  ; rows : int
-  ; mutable prev : lru_node option
-  ; mutable next : lru_node option
-  }
+(* Bytes of the transcript one read hands to the hash. *)
+let hash_window_bytes = 1 lsl 20
 
-and entry =
+let digest_hex context = Agent_core_sha256.(to_hex (get context))
+
+(* [context] fed with the bytes [from, until) of the locked [file]. *)
+let feed_locked (file : Fs_compat.private_jsonl_locked_file) context ~from ~until =
+  let rec feed context offset =
+    if offset >= until
+    then context
+    else (
+      let length = Int.min hash_window_bytes (until - offset) in
+      let bytes = file.Fs_compat.read_locked ~offset ~length in
+      feed (Agent_core_sha256.feed_string context bytes) (offset + length))
+  in
+  feed context from
+;;
+
+let check_prefix kept (file : Fs_compat.private_jsonl_locked_file) (stored : Sidecar.transcript_end) =
+  if stored.Sidecar.device <> file.Fs_compat.locked_device
+     || stored.Sidecar.inode <> file.Fs_compat.locked_inode
+  then Error "the transcript is another file than the one the index folded"
+  else if stored.Sidecar.end_offset > file.Fs_compat.locked_length
+  then Error "the transcript is shorter than the rows the index folded"
+  else (
+    let from, context =
+      match kept with
+      | Some kept
+        when kept.file_device = file.Fs_compat.locked_device
+             && kept.file_inode = file.Fs_compat.locked_inode
+             && kept.length <= stored.Sidecar.end_offset -> kept.length, kept.context
+      | Some _ | None -> 0, Agent_core_sha256.init ()
+    in
+    let context = feed_locked file context ~from ~until:stored.Sidecar.end_offset in
+    if String.equal (digest_hex context) stored.Sidecar.prefix_sha256
+    then
+      Ok
+        { file_device = file.Fs_compat.locked_device
+        ; file_inode = file.Fs_compat.locked_inode
+        ; length = stored.Sidecar.end_offset
+        ; context
+        }
+    else Error "the bytes before the index's end are not the bytes it folded")
+;;
+
+(* One per transcript path. [mutex] gives the updates and purges of the path
+   their turns; [hashed] is read and written only while [mutex] is held. *)
+type entry =
   { mutex : Cross_context_mutex.t
-  ; mutable active_count : int
-  ; mutable folded : folded option
-  ; mutable lru : lru_node option
+  ; mutable hashed : hashed_prefix option
   }
 
 let registry : (string, entry) Hashtbl.t = Hashtbl.create 16
 
-(* Guards only table lookups, [active_count], [folded] publication/eviction,
-   and the O(1) doubly-linked LRU; never yields or performs I/O. *)
+(* Guards only the table lookups; never yields or performs I/O. *)
 let registry_mutex = Stdlib.Mutex.create ()
-let lru_head : lru_node option ref = ref None
-let lru_tail : lru_node option ref = ref None
-let lru_count = ref 0
-let lru_total_rows = ref 0
-let max_retained_indices = ref default_max_retained_indices
-let max_rows_per_keeper = ref default_max_rows_per_keeper
-let max_total_rows = ref default_max_total_rows
-
-(* Caller holds [registry_mutex]. *)
-let lru_unlink_locked entry =
-  match entry.lru with
-  | None -> ()
-  | Some node ->
-    (match node.prev with
-     | Some p -> p.next <- node.next
-     | None -> lru_head := node.next);
-    (match node.next with
-     | Some n -> n.prev <- node.prev
-     | None -> lru_tail := node.prev);
-    node.prev <- None;
-    node.next <- None;
-    entry.lru <- None;
-    lru_count := max 0 (!lru_count - 1);
-    lru_total_rows := max 0 (!lru_total_rows - node.rows)
-;;
-
-let lru_push_head_locked entry rows =
-  let rows = max 0 rows in
-  let node = { entry_ref = entry; rows; prev = None; next = !lru_head } in
-  (match !lru_head with
-   | Some h -> h.prev <- Some node
-   | None -> lru_tail := Some node);
-  lru_head := Some node;
-  entry.lru <- Some node;
-  lru_count := !lru_count + 1;
-  lru_total_rows := !lru_total_rows + rows
-;;
-
-let evict_excess_locked () =
-  let rec loop () =
-    if !lru_count > !max_retained_indices || !lru_total_rows > !max_total_rows
-    then (
-      match !lru_tail with
-      | None -> ()
-      | Some victim ->
-        let e = victim.entry_ref in
-        lru_unlink_locked e;
-        if e.active_count = 0 then e.folded <- None;
-        loop ())
-  in
-  loop ()
-;;
 
 let entry_of path =
   Stdlib.Mutex.protect registry_mutex (fun () ->
     match Hashtbl.find_opt registry path with
     | Some entry -> entry
     | None ->
-      let entry =
-        { mutex = Cross_context_mutex.create ()
-        ; active_count = 0
-        ; folded = None
-        ; lru = None
-        }
-      in
+      let entry = { mutex = Cross_context_mutex.create (); hashed = None } in
       Hashtbl.add registry path entry;
       entry)
 ;;
 
-let retained_index_count () =
-  Stdlib.Mutex.protect registry_mutex (fun () ->
-    Hashtbl.fold
-      (fun _path entry acc -> if Option.is_some entry.folded then acc + 1 else acc)
-      registry
-      0)
-;;
-
-(* Under [entry.mutex] and the file lock, in the update's blocking worker.
-   Brings the entry's index up to the rows the update read and answers with
-   the index of every row in the file. *)
-let index_of_file ~next_folded (file : folded Fs_compat.private_jsonl_rows_from_cursor) =
-  let row_count, index =
-    match file.Fs_compat.read with
-    | Fs_compat.Rows_after_cursor folded -> folded.row_count, folded.index
-    | Fs_compat.Rows_from_start ->
-      (* Nothing was kept, or it was kept from another file. *)
-      0, empty_provenance_index ()
-  in
-  next_folded := None;
-  let open Result.Syntax in
-  let* rows = scan_transcript_rows ~first_line:(row_count + 1) file.Fs_compat.rows in
-  let* () = add_scanned_provenances index rows.scanned in
-  next_folded
-  := Some
-       { rows_end = file.Fs_compat.rows_end
-       ; row_count = row_count + rows.newlines
-       ; index
-       };
-  Ok index
-;;
+(* What [after] read and checked of the index, handed back with its rows. *)
+type checked =
+  { stored : Sidecar.transcript_end
+  ; prefix : hashed_prefix
+  }
 
 let update_indexed_transcript path decide =
   let entry = entry_of path in
@@ -149,82 +91,133 @@ let update_indexed_transcript path decide =
      alone would not start. The durable lock does not look. *)
   if Eio_guard.is_eio_fiber () then Eio.Fiber.check ();
   Cross_context_mutex.with_durable_lock entry.mutex (fun () ->
-    let initial_folded =
-      Stdlib.Mutex.protect registry_mutex (fun () ->
-        entry.active_count <- entry.active_count + 1;
-        lru_unlink_locked entry;
-        entry.folded)
+    let index_path = Keeper_chat_store_paths.chat_index_path path in
+    let kept = entry.hashed in
+    (* Set only by an update that ends with the index matching its rows. *)
+    let next_hashed = ref None in
+    let notes = ref [] in
+    let note detail = notes := detail :: !notes in
+    (* Set by [after], read by the decision; [after] always runs first. *)
+    let sidecar = ref (Error "not opened before the rows were read") in
+    let named_end = ref false in
+    let close () =
+      match !sidecar with
+      | Ok sidecar -> Sidecar.close sidecar
+      | Error (_ : string) -> ()
     in
-    let next_folded = ref None in
-    Fun.protect
-      ~finally:(fun () ->
-        Stdlib.Mutex.protect registry_mutex (fun () ->
-          entry.active_count <- max 0 (entry.active_count - 1);
-          (match !next_folded with
-           | Some folded
-             when folded.row_count <= !max_rows_per_keeper
-                  && !max_retained_indices > 0
-                  && !max_total_rows > 0 ->
-             entry.folded <- Some folded;
-             if entry.active_count = 0 then lru_push_head_locked entry folded.row_count
-           | Some _ | None ->
-             entry.folded <- None;
-             lru_unlink_locked entry);
-          evict_excess_locked ()))
-      (fun () ->
-         Fs_compat.update_private_jsonl_after_cursor_durable_locked_result
-           path
-           ~after:(fun (_ : Fs_compat.private_jsonl_locked_file) ->
-             Option.map (fun folded -> folded.rows_end, folded) initial_folded)
-           (fun file -> decide (index_of_file ~next_folded file))))
+    (* Under the lock: the index's end, when the bytes before it are the
+       bytes it folded. *)
+    let after (file : Fs_compat.private_jsonl_locked_file) =
+      match Sidecar.open_index index_path with
+      | Error detail ->
+        sidecar := Error detail;
+        None
+      | Ok { Sidecar.sidecar = opened; remade } ->
+        sidecar := Ok opened;
+        Option.iter (fun reason -> note ("made again empty: " ^ reason)) remade;
+        (match Sidecar.read_end opened with
+         | Error detail ->
+           note ("read again from the first row: " ^ detail);
+           None
+         | Ok None -> None
+         | Ok (Some stored) ->
+           (match check_prefix kept file stored with
+            | Error reason ->
+              note ("read again from the first row: " ^ reason);
+              None
+            | Ok prefix ->
+              named_end := true;
+              Some
+                ( { Fs_compat.device = stored.Sidecar.device
+                  ; inode = stored.Sidecar.inode
+                  ; end_offset = stored.Sidecar.end_offset
+                  }
+                , { stored; prefix } )))
+    in
+    let answer (file : checked Fs_compat.private_jsonl_rows_from_cursor) sidecar =
+      let from_start, row_count, context =
+        match file.Fs_compat.read with
+        | Fs_compat.Rows_after_cursor { stored; prefix } ->
+          false, stored.Sidecar.row_count, prefix.context
+        | Fs_compat.Rows_from_start ->
+          if !named_end
+          then note "read again from the first row: no row starts at the index's end";
+          true, 0, Agent_core_sha256.init ()
+      in
+      match scan_transcript_rows ~first_line:(row_count + 1) file.Fs_compat.rows with
+      | Error _ as unreadable ->
+        (* Nothing of these rows is folded, and the index is forgotten: the
+           next update reads the whole transcript again. *)
+        (match Sidecar.forget sidecar with
+         | Ok () -> ()
+         | Error detail -> note detail);
+        decide unreadable
+      | Ok rows ->
+        let context = Agent_core_sha256.feed_string context file.Fs_compat.rows in
+        let rows_end = file.Fs_compat.rows_end in
+        let transcript_end =
+          { Sidecar.device = rows_end.Fs_compat.device
+          ; inode = rows_end.Fs_compat.inode
+          ; end_offset = rows_end.Fs_compat.end_offset
+          ; row_count = row_count + rows.newlines
+          ; prefix_sha256 = digest_hex context
+          }
+        in
+        (match Sidecar.fold sidecar ~from_start rows.scanned transcript_end with
+         | Error detail ->
+           note detail;
+           decide (Error detail)
+         | Ok () ->
+           next_hashed
+           := Some
+                { file_device = rows_end.Fs_compat.device
+                ; file_inode = rows_end.Fs_compat.inode
+                ; length = rows_end.Fs_compat.end_offset
+                ; context
+                };
+           let answered = decide (Ok (Sidecar.index sidecar)) in
+           if Sidecar.read_failed sidecar
+           then (
+             note "forgotten: a stored value could not be read";
+             next_hashed := None;
+             match Sidecar.forget sidecar with
+             | Ok () -> ()
+             | Error detail -> note detail);
+           answered)
+    in
+    let outcome =
+      Fun.protect
+        ~finally:(fun () ->
+          close ();
+          entry.hashed <- !next_hashed)
+        (fun () ->
+           Fs_compat.update_private_jsonl_after_cursor_durable_locked_result
+             path
+             ~after
+             (fun file ->
+                Fun.protect ~finally:close (fun () ->
+                  match !sidecar with
+                  | Ok sidecar -> answer file sidecar
+                  | Error detail ->
+                    decide (Error ("keeper chat index unavailable: " ^ detail)))))
+    in
+    List.iter
+      (fun detail -> Log.Keeper.warn "keeper_chat_store: index of %s: %s" path detail)
+      (List.rev !notes);
+    outcome)
 ;;
 
 let purge_indexed_transcript path ~remove =
   let entry = entry_of path in
   Cross_context_mutex.with_durable_lock entry.mutex (fun () ->
-    Stdlib.Mutex.protect registry_mutex (fun () ->
-      entry.active_count <- entry.active_count + 1;
-      lru_unlink_locked entry;
-      entry.folded <- None);
     (* Keep the registry entry: a queued delivery must not take a different
        mutex after the purge. Forget the index whatever [remove] answers, since
        a failure may follow the unlink. *)
     Fun.protect
       ~finally:(fun () ->
-        Stdlib.Mutex.protect registry_mutex (fun () ->
-          entry.active_count <- max 0 (entry.active_count - 1);
-          entry.folded <- None;
-          lru_unlink_locked entry))
+        entry.hashed <- None;
+        match Sidecar.remove (Keeper_chat_store_paths.chat_index_path path) with
+        | Ok () -> ()
+        | Error detail -> Log.Keeper.warn "keeper_chat_store: purge of %s: %s" path detail)
       (fun () -> remove path))
-;;
-
-let with_index_cache_limits ~max_entries ~max_rows_per_keeper:per_keeper ~max_total_rows:total f =
-  let prev =
-    Stdlib.Mutex.protect registry_mutex (fun () ->
-      let prev = !max_retained_indices, !max_rows_per_keeper, !max_total_rows in
-      max_retained_indices := max 0 max_entries;
-      max_rows_per_keeper := max 0 per_keeper;
-      max_total_rows := max 0 total;
-      Hashtbl.iter
-        (fun _path entry ->
-           if entry.active_count = 0
-           then
-             match entry.folded with
-             | Some folded when folded.row_count > !max_rows_per_keeper ->
-               lru_unlink_locked entry;
-               entry.folded <- None
-             | Some _ | None -> ())
-        registry;
-      evict_excess_locked ();
-      prev)
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      let prev_entries, prev_per_keeper, prev_total = prev in
-      Stdlib.Mutex.protect registry_mutex (fun () ->
-        max_retained_indices := prev_entries;
-        max_rows_per_keeper := prev_per_keeper;
-        max_total_rows := prev_total;
-        evict_excess_locked ()))
-    f
 ;;

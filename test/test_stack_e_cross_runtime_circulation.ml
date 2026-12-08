@@ -9,8 +9,7 @@
       -> lock-free off-domain reads (read_classified, read_for_keepers_dir, read_retirement_context,
          capture_program_anchor, resume_program_anchor) never stall sibling Keepers!
    3. Bounded RAM & Object GC:
-      -> transcript_caches O(1) LRU caps count and refuses oversized entries
-      -> provenance_index O(1) LRU caps retained indices *)
+      -> transcript_caches O(1) LRU caps count and refuses oversized entries *)
 
 open Alcotest
 module Canonical = Masc.Keeper_canonical_turn_store
@@ -20,7 +19,6 @@ module Memory_types = Masc.Keeper_memory_os_types
 module Render = Masc.Keeper_memory_os_render
 module Lifecycle = Masc.Librarian_lifecycle
 module Transcript_rows = Masc.Keeper_chat_store_transcript_rows
-module Transcript_index = Masc.Keeper_chat_store_transcript_index
 
 let rec rm_rf path =
   if Sys.file_exists path
@@ -445,27 +443,7 @@ let test_bounded_ram_caches () =
        (* Oversized transcript (> max_entry_bytes=512) is never retained in RAM. *)
        Transcript_rows.remember_transcript p_huge (mk_entry ~parsed_end:2048);
        check bool "oversized transcript not pinned in RAM" true
-         (Option.is_none (Transcript_rows.lookup_transcript p_huge)));
-  (* 2. provenance_index O(1) LRU caps retained indices across Keepers. *)
-  Transcript_index.with_index_cache_limits
-    ~max_entries:2
-    ~max_rows_per_keeper:10
-    ~max_total_rows:20
-    (fun () ->
-       let row idx =
-         Printf.sprintf
-           "{\"id\":\"msg-%d\",\"role\":\"user\",\"content\":\"hello\",\"ts\":100.0}\n"
-           idx
-       in
-       List.iter
-         (fun idx ->
-            let path = Filename.concat root (Printf.sprintf "idx-%d.jsonl" idx) in
-            ignore
-              (Transcript_index.update_indexed_transcript path (fun _ -> Some (row idx), ())
-               : (unit, Fs_compat.durable_append_error) Fs_compat.private_file_transaction_outcome))
-         [ 1; 2; 3; 4 ];
-       check bool "retained provenance indices strictly bounded <= 2" true
-         (Transcript_index.retained_index_count () <= 2))
+         (Option.is_none (Transcript_rows.lookup_transcript p_huge)))
 ;;
 
 (* ── Test 4: Live Librarian_writers Molt, Asking-State Latch, Non-Spin & Wire Protocol ── *)
@@ -1164,7 +1142,7 @@ let () =
             `Quick
             test_memory_os_structural_molt_and_lock_free_reads
         ; test_case
-            "bounded transcript/provenance LRU caches"
+            "bounded transcript LRU caches"
             `Quick
             test_bounded_ram_caches
         ; test_case

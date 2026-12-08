@@ -99,24 +99,15 @@ Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다
 
 ## Profile과 Space 구분하기
 
-Profile은 로그인 묶음이다. 어느 계정으로 로그인돼 있는지가 Profile에 달려 있다.
-Space는 한 Profile 안에 있는 탭 묶음이다. 같은 Profile의 Space는 로그인을 같이 쓴다.
-운영자가 부르는 이름은 Profile일 수도 있고 Space일 수도 있다.
+Profile은 로그인 묶음이고, Space는 한 Profile 안에 있는 탭 묶음이다. 운영자가 부르는 이름은
+둘 중 어느 것일 수 있다.
 
-`BrowserTabs mode=connections`는 지금 연결된 Space만 보여 준다. 거기에 없다고 브라우저에
-없는 것이 아니다. 브라우저 전체는 BrowserAct `{"action":"list_spaces","clientId":"<ego 연결>"}`로
-읽는다. 같은 브라우저의 ego 연결이면 어느 것으로 물어도 되고, 운영자가 그 Space를 쥐고 있어도 읽힌다.
+`BrowserTabs mode=connections`는 지금 연결된 Space만 보여 준다. 브라우저 전체는 BrowserAct
+`{"action":"list_spaces","clientId":"<ego 연결>"}`로 읽는다. Profile 목록(`profiles`)과, 연결되지 않은
+것까지 든 Space 목록(`spaces`)이 온다. Space 행의 `profileId`가 그 Space가 든 Profile이다.
+같은 브라우저의 ego 연결이면 어느 것으로 물어도 되고, 운영자가 그 Space를 쥐고 있어도 읽힌다.
 
-- `profiles`: Profile마다 `id`, `name`, `isDefault`.
-- `spaces`: ego가 나열하는 Space마다 `id`, `name`, `ownership`, `profileId`, `profileName`. 연결되지 않은 Space도 나온다.
-  이름이 빈 Space가 있고, ego가 주지 않은 값은 `null`이다.
-- `spaceId`: 물어본 연결이 맡은 Space의 번호다.
-
-이름을 찾을 때는 두 목록을 모두 본다. 찾는 이름이 Profile이면 그 Profile의 로그인을 쓰는
-것이 목적이다. 그때는 내 이름의 Space를 그 Profile의 `id`로 연다(아래 절). 운영자의 Space는
-운영자가 쓰는 대로 둔다. `ownership`이 `user`인 Space는 운영자 것이다. 운영자가 만들었거나,
-Keeper가 끝내면서 탭을 남겨 운영자에게 넘어간 것이다. 그 이름으로는 열리지 않는다.
-목록은 읽은 시점의 사실이고, 허락은 따로다.
+이름이 Profile이면 그 Profile의 `id`로 내 Space를 연다(아래 절).
 
 ## 이름으로 Space 열기
 

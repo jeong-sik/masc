@@ -8,7 +8,7 @@ defer_loading = true
 name = "mode"
 type = "string"
 enum = ["connections"]
-description = "connections: every observed live client with inventoryIssues and inventoryComplete; reads no Page and selects nothing. Give it alone. Not a substitute for BrowserTabs {} in Task work. It lists connections, not the browser: a Profile, or a space nothing is connected to, is listed by BrowserAct/masc_browser_act list_spaces."
+description = "connections: every observed live client with inventoryIssues and inventoryComplete; reads no Page and selects nothing. Give it alone. Not a substitute for BrowserTabs {} in Task work. A Profile, or a space nothing is connected to, is listed by BrowserAct/masc_browser_act list_spaces."
 
 [[params]]
 name = "lane"

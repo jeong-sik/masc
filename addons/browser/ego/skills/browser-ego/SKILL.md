@@ -97,21 +97,15 @@ another Space or automatic takeover replay. Confirm login with a fresh read
 of the intended managed Page. Explicit input/navigation/activation can
 then use an adopted native Page without changing its origin.
 
-A Profile holds the sign-ins; a Space is a set of tabs inside one Profile, and
-Spaces of one Profile share its sign-ins. A name the operator gives may be
-either. The connection list shows only the Spaces that have a connection, so
-a name missing there is not missing from the browser. To read the whole
-browser, send `page.act` with `{"action":"list_spaces"}` on an ego client of
-that browser; it is answered also while the operator holds that client's
-Space. `profiles` lists each Profile's `id`, `name` and `isDefault`; `spaces`
-lists every Space ego lists, connected or not, with `id`, `name`, `ownership`,
-`profileId` and `profileName`. A name can be empty, and a value ego does not
-give is null. A Space whose `ownership` is `user` is the operator's: one they
-made, or one an agent finished with Pages kept. `spaceId` is the Space of the
-client that was asked. The listing opens, makes and claims nothing, and it is an observation,
-not permission to use a listed Space. When the name you were given is a
-Profile, open a Space of your own with that Profile's `id` instead of looking
-for a connection to the operator's Space in it.
+A Profile holds the sign-ins; a Space is a set of tabs inside one Profile. A
+name the operator gives may be either, and the connection list shows only the
+Spaces that have a connection. To read the whole browser, send `page.act` with
+`{"action":"list_spaces"}` on an ego client of that browser; it is answered
+also while the operator holds that client's Space. It answers `profiles`
+(`id`, `name`, `isDefault`) and `spaces` (`id`, `name`, `ownership`,
+`profileId`, `profileName`), connected or not, and `spaceId`, the Space of the
+client that was asked. When the name is a Profile, open a Space of your own
+with that Profile's `id`.
 
 For work of your own, open a Space of your own by name and work there:
 BrowserAct `{"action":"open_space","name":"<name>"}` with no lane, `clientId`

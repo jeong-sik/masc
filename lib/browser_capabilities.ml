@@ -227,8 +227,8 @@ let support backend operation = match backend with
           Unsupported "Only an ego connection has native Space metadata.")
     | List_spaces -> (match backend with
       | Connected Browser_lane.Ego_task_space -> conditional ~action:"list_spaces" Act
-          ["Requires the exact observed clientId of an ego connection. Reads every browser Profile (id, name, isDefault) and every task space ego lists (id, name, ownership, profileId, profileName), connected or not, without opening a Space, Page calls or control changes. A value ego does not give is null.";
-           "A Profile holds the sign-ins; a task space is a set of tabs inside one Profile. A listed space is not a connection: open_space opens one by name, and takes a Profile by its id, never by its name."]
+          ["Requires the exact observed clientId of an ego connection. Reads every browser Profile (id, name, isDefault) and every task space ego lists (id, name, ownership, profileId, profileName), connected or not, without opening a Space, Page calls or control changes.";
+           "A Profile holds the sign-ins; a task space is a set of tabs inside one Profile."]
       | Safari_unavailable ->
           Unsupported "Only an ego connection lists the browser's Profiles and task spaces.")
     | Finish_space -> (match backend with

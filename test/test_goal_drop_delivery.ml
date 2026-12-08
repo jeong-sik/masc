@@ -122,7 +122,7 @@ let test_restart_recovers_after_goal_deletion () = with_workspace @@ fun config 
    | Ok _ -> () | Error error -> fail (Goal_store.delete_goal_error_to_string error));
   restore_audit config;
   Eio.Process.run process_mgr
-    [Sys.executable_name; "--flush-goal-delivery"; config.base_path];
+    [Sys.executable_name; "--flush-goal-audit"; config.base_path];
   check_delivered_once config goal event_id;
   check int "deleted Goal remains deleted" 0 (List.length (saved config).goals)
 
@@ -356,7 +356,7 @@ let test_reopen_with_pending_outbox_assigns_distinct_revisions () =
   check int "verifier cancellation notified once" 1 !abandoned
 
 let () =
-  if Array.length Sys.argv = 3 && Sys.argv.(1) = "--flush-goal-delivery" then (
+  if Array.length Sys.argv = 3 && Sys.argv.(1) = "--flush-goal-audit" then (
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     match Goal_store.flush_pending_events (config_at Sys.argv.(2)) with

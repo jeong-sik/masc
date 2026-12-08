@@ -1253,8 +1253,8 @@ let test_callers_share_a_goal_without_private_delivery () =
         get_string_field payload "phase", get_string_field payload "actor") in
   check (list (pair string string)) "phase events retain each acting identity"
     [ "verifying", "reviewer"; "executing", "verifier_exact" ] phases;
-  (* A proof verdict reaches no workspace message and no Keeper transcript:
-     who hears about a proof is decided by the patch. *)
+  (* A proof verdict posts no workspace message and writes no Keeper
+     transcript; a Keeper reads the refutation reason in its Goal block. *)
   check int "the verdict posts no workspace message about the Goal" 0
     (Workspace.get_all_messages_raw config ~since_seq:0
      |> List.filter (fun (message : Masc_domain.message) ->

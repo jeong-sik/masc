@@ -374,6 +374,23 @@ type request_input =
     program-owned review carries original evidence, without a fabricated trace
     or read end and without history eviction or result-marker retries. *)
 
+val closing_at_input_limit :
+  keeper_name:string ->
+  runtime_id:string ->
+  request_input:request_input ->
+  input_limit:Llm_provider.Input_budget.t option Lazy.t ->
+  answered_input_tokens:(unit -> int option) ->
+  Runtime_agent.cooperative_yield_probe option ->
+  Runtime_agent.cooperative_yield_probe option
+(** The rollover (RFC turn-rolls-over-when-one-turn-overflows-the-window, R1-R3,
+    D1). The returned probe asks [probe] first; any yield or error it gives
+    stands. When it continues, the turn closes with
+    {!Runtime_agent.Input_limit_passed} if [answered_input_tokens] (the
+    provider's count of the request the boundary follows) passes
+    [input_limit], and logs [turn rolled over at input limit]. A count equal
+    to the limit, no count, or no limit continues: nothing is guessed. A
+    [Completion_review] and a run with no probe are returned unwrapped. *)
+
 type try_provider_ctx =
   { runtime_id : string
   ; input_runtime : Runtime_instance.t option

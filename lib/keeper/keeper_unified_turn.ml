@@ -290,21 +290,23 @@ let run_keeper_cycle
   let finish_observation outcome =
     (* The final turn result owns the audit. The registry's token check also
        makes cleanup safe when the main path raised before installing it. *)
-    try
-      Eio.Cancel.protect (fun () ->
-        Keeper_registry.mark_turn_finished
-          ?outcome ~observation_token ~base_path:config.base_path meta.name)
-    with
-    | e -> (* cancel-guard-ok: the file write is protected from ambient cancellation. *)
-      Log.Keeper.warn
-        ~keeper_name:meta.name
-        "%s: mark_turn_finished in turn cleanup raised: %s"
-        meta.name
-        (Printexc.to_string e);
-      Otel_metric_store.inc_counter
-        Keeper_metrics.(to_string TurnCleanupFailures)
-        ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Mark_turn_finished) ]
-        ()
+    (try
+       Eio.Cancel.protect (fun () ->
+         Keeper_registry.mark_turn_finished
+           ?outcome ~observation_token ~base_path:config.base_path meta.name)
+     with
+     | e -> (* cancel-guard-ok: the file write is protected from ambient cancellation. *)
+       Log.Keeper.warn
+         ~keeper_name:meta.name
+         "%s: mark_turn_finished in turn cleanup raised: %s"
+         meta.name
+         (Printexc.to_string e);
+       Otel_metric_store.inc_counter
+         Keeper_metrics.(to_string TurnCleanupFailures)
+         ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Mark_turn_finished) ]
+         ());
+    Patchbay_runtime.on_keeper_turn_finished
+      ~base_path:config.base_path ~keeper_name:meta.name
   in
   let main_path (turn_state : Keeper_unified_turn_execution.turn_state)
     : (turn_success, Agent_core.Error.t) result

@@ -3682,7 +3682,7 @@ let validate_live_connections m candidate =
       Hashtbl.add complete node.instance_id (); Ok () in
   List.fold_left (fun result node -> let* () = result in visit [] node) (Ok ()) nodes
 
-let binding_visibility m ~access ?resolve_visibility binding =
+let binding_visibility_with ~access ~resolve_visibility binding =
   let* sources = Lane_addon_sources.parse binding in
   let merge left right = match left, right with
     | Shared, value | value, Shared -> value
@@ -3693,21 +3693,58 @@ let binding_visibility m ~access ?resolve_visibility binding =
     let* restriction = match source with
       | Lane_addon_sources.Fusion_run {run_id;_} ->
           Lane_addon_sources.fusion_owner ~access ~run_id |> Result.map (fun keeper -> Keeper_only keeper)
-      | Lane_output {installation_id;_} ->
-          let* visibility = match resolve_visibility with
-            | Some resolve -> resolve installation_id
-            | None -> (match entries m |> List.filter (fun e -> match e.configuration with
-                | Some owner -> String.equal owner.id installation_id | None -> false) with
-              | [producer] -> Ok producer.visibility
-              | [] -> (match List.assoc_opt installation_id m.configuration_visibility with
-                  | Some visibility -> Ok visibility
-                  | None -> Error "upstream installation is unavailable to this caller")
-              | _ -> Error "upstream installation identity is ambiguous") in
+      | Lane_addon_sources.Lane_output {installation_id;_} ->
+          let* visibility = resolve_visibility installation_id in
           let* () = require_read access visibility
             |> Result.map_error (fun _ -> "upstream installation is unavailable to this caller") in
           Ok visibility
-      | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> Ok Shared in
+      | Lane_addon_sources.Snapshot_file _ | Lane_addon_sources.Msx_capture _
+      | Lane_addon_sources.Dos_capture _ | Lane_addon_sources.Browser_document _ -> Ok Shared in
     Ok (merge current restriction)) (Ok Shared) sources
+
+let binding_visibility m ~access ?resolve_visibility binding =
+  let resolve_visibility = match resolve_visibility with
+    | Some resolve -> resolve
+    | None -> fun installation_id ->
+        (match entries m |> List.filter (fun e -> match e.configuration with
+            | Some owner -> String.equal owner.id installation_id | None -> false) with
+          | [producer] -> Ok producer.visibility
+          | [] -> (match List.assoc_opt installation_id m.configuration_visibility with
+              | Some visibility -> Ok visibility
+              | None -> Error "upstream installation is unavailable to this caller")
+          | _ -> Error "upstream installation identity is ambiguous") in
+  binding_visibility_with ~access ~resolve_visibility binding
+
+let rec declaration_desired_visibility declarations visiting (d : Lane_addon_config.declaration) =
+  if List.mem d.id visiting
+  (* The members are named for the same reason the missing installation
+     is below: the declaration that reports the cycle may stand outside it. *)
+  then Error ("Lane output connection cycle: " ^ String.concat " -> " (List.rev (d.id :: visiting)))
+  else binding_visibility_with ~access:Lane_addon_sources.Operator_configuration
+    ~resolve_visibility:(fun id ->
+      match List.filter (fun (candidate : Lane_addon_config.declaration) -> String.equal candidate.id id)
+        declarations with
+      | [producer] -> declaration_desired_visibility declarations (d.id :: visiting) producer
+      (* The id is named: the declaration that reports this may read the
+         missing one through another that is off and reports nothing. *)
+      | [] -> Error (Printf.sprintf "upstream installation %s is unavailable" id)
+      | _ -> Error "upstream installation identity is ambiguous") d.binding
+
+let declaration_visibilities declarations =
+  List.filter_map (fun (d : Lane_addon_config.declaration) ->
+    match declaration_desired_visibility declarations [] d with
+    | Ok visibility -> Some (d.id, visibility)
+    | Error _ -> None) declarations
+
+let filter_visible_declarations ~access declarations =
+  match access with
+  | Lane_addon_sources.Operator_configuration -> declarations
+  | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated ->
+      let visibilities = declaration_visibilities declarations in
+      List.filter (fun (d : Lane_addon_config.declaration) ->
+        List.exists (fun (known, visibility) ->
+          String.equal known d.id && can_read access visibility) visibilities)
+        declarations
 let preserve_state_runtime ~configuration ~(package : package) bindings =
   match configuration, package.state_storage with
   | None, _ | Some _, Ephemeral -> Ok ()
@@ -5595,22 +5632,9 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   let m = manager config in
   let* (result,changed),removal=Eio.Mutex.use_ro m.configuration_mutex (fun () ->
     let snapshot = offload (fun () -> Lane_addon_config.load ~packages:(carried_packages m) ~workspace:m.base_path ~directory) in
-    let rec desired_visibility visiting (d : Lane_addon_config.declaration) =
-      if List.mem d.id visiting
-      (* The members are named for the same reason the missing installation
-         is below: the declaration that reports the cycle may stand outside it. *)
-      then Error ("Lane output connection cycle: " ^ String.concat " -> " (List.rev (d.id :: visiting)))
-      else binding_visibility m ~access:Lane_addon_sources.Operator_configuration
-        ~resolve_visibility:(fun id ->
-          match List.filter (fun (candidate : Lane_addon_config.declaration) -> String.equal candidate.id id)
-            snapshot.declarations with
-          | [producer] -> desired_visibility (d.id :: visiting) producer
-          (* The id is named: the declaration that reports this may read the
-             missing one through another that is off and reports nothing. *)
-          | [] -> Error (Printf.sprintf "upstream installation %s is unavailable" id)
-          | _ -> Error "upstream installation identity is ambiguous") d.binding in
-    m.configuration_visibility <- List.filter_map (fun (d : Lane_addon_config.declaration) ->
-      match desired_visibility [] d with Ok visibility -> Some (d.id, visibility) | Error _ -> None) snapshot.declarations;
+    let desired_visibility visiting d =
+      declaration_desired_visibility snapshot.declarations visiting d in
+    m.configuration_visibility <- declaration_visibilities snapshot.declarations;
     let issues = ref snapshot.issues in
     let add_issue ?id source_path message =
       issues :=

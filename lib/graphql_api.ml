@@ -67,11 +67,18 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "tasks", Masc_domain.CanReadState)
+  ; ("Query", "patchbay", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
   ; ("Node", "VerificationRun", Masc_domain.CanReadState)
   ; ("Node", "KeeperGroup", Masc_domain.CanReadState)
+  ; ("Mutation", "savePatch", Masc_domain.CanBroadcast)
+  ; ("Mutation", "deletePatch", Masc_domain.CanBroadcast)
+  ; ("Mutation", "saveKeeperGroup", Masc_domain.CanAdmin)
+  ; ("Mutation", "deleteKeeperGroup", Masc_domain.CanAdmin)
+  ; ("Mutation", "setKeeperGroup", Masc_domain.CanAdmin)
+  ; ("Mutation", "generateLaneCover", Masc_domain.CanAdmin)
   ]
 
 (* ------------------------------------------------------------------------- *)
@@ -5908,8 +5915,73 @@ let harness_health_snapshot_typ =
           ~items:(fun (s : harness_health_snapshot) -> s.hhs_recent_verdicts)
       ]
 
+let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
+  match live.caller with
+  | None -> Lane_addon_sources.Operator_configuration
+  | Some caller -> (
+      match (caller.Auth_gate.role, caller.Auth_gate.pat_binding) with
+      | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat ->
+          if Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin) then
+            Lane_addon_sources.Operator_configuration
+          else
+            Lane_addon_sources.Keeper
+              (Auth_gate.actor_of_principal caller.Auth_gate.principal)
+      | Masc_domain.Admin, Authz_types.Pat_binding.Pat _
+      | ( Masc_domain.Worker,
+          (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ) ->
+          Lane_addon_sources.Keeper
+            (Auth_gate.actor_of_principal caller.Auth_gate.principal)
+      | ( Masc_domain.Player,
+          (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ) ->
+          Lane_addon_sources.Unauthenticated)
+
+let patchbay_caller_of_live (live : live_ctx) : Patchbay_toml.caller =
+  match live.caller with
+  | None -> Patchbay_toml.Operator
+  | Some caller -> (
+      match Auth_gate.holds caller Masc_domain.CanAdmin with
+      | Ok _ -> Patchbay_toml.Operator
+      | Error _ ->
+          Patchbay_toml.Keeper (Auth_gate.actor_of_principal caller.principal))
+
+let patchbay_query_field, patchbay_mutation_fields =
+  Graphql_patchbay.make_fields
+    ~authorize_read:(fun ctx ->
+      Result.map
+        (fun live -> (live.workspace_config, patchbay_read_access_of_live live))
+        (authorize_entry ctx ~parent:"Query" ~field:"patchbay"))
+    ~authorize_patch_write:(fun ctx ->
+      Result.map
+        (fun live -> (live.workspace_config, patchbay_caller_of_live live))
+        (authorize_entry ctx ~parent:"Mutation" ~field:"savePatch"))
+    ~authorize_patch_delete:(fun ctx ->
+      Result.map
+        (fun live -> (live.workspace_config, patchbay_caller_of_live live))
+        (authorize_entry ctx ~parent:"Mutation" ~field:"deletePatch"))
+    ~authorize_group_write:(fun ctx ->
+      Result.map
+        (fun live -> live.workspace_config)
+        (authorize_entry ctx ~parent:"Mutation" ~field:"saveKeeperGroup"))
+    ~authorize_group_delete:(fun ctx ->
+      Result.map
+        (fun live -> live.workspace_config)
+        (authorize_entry ctx ~parent:"Mutation" ~field:"deleteKeeperGroup"))
+    ~authorize_keeper_group_assign:(fun ctx ->
+      Result.map
+        (fun live -> live.workspace_config)
+        (authorize_entry ctx ~parent:"Mutation" ~field:"setKeeperGroup"))
+    ~authorize_cover_generate:(fun ctx ->
+      Result.map
+        (fun live -> live.workspace_config)
+        (authorize_entry ctx ~parent:"Mutation" ~field:"generateLaneCover"))
+
+let with_lane_cover_generator_for_test ~is_available ~generate f =
+  Graphql_patchbay.with_lane_cover_generator_for_test
+    { is_available; generate } f
+
 let schema : ctx Schema.schema =
-  Schema.schema ~query_name:"Query"
+  Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
+    ~mutations:patchbay_mutation_fields
     [ Schema.io_field "node"
         ~typ:node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]
@@ -6208,6 +6280,7 @@ let schema : ctx Schema.schema =
                           ts_tasks = mt.mt_tasks;
                           ts_backlog = compute_task_backlog_counts mt.mt_tasks;
                         })))
+    ; patchbay_query_field
     ]
 
 (* ------------------------------------------------------------------------- *)

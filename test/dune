@@ -3380,7 +3380,7 @@
  (name test_graphql_api)
  (modules test_graphql_api)
  (deps %{workspace_root}/schema.graphql)
- (libraries masc_test_deps masc.goal_measure graphql_parser))
+ (libraries masc_test_deps masc.fusion_core masc.goal_measure graphql_parser))
 
 (test
  (name test_graphql_spec_validation)
@@ -5586,6 +5586,11 @@
  (name test_patchbay_core)
  (modules test_patchbay_core)
  (libraries alcotest yojson masc.patchbay fs_compat unix))
+
+(test
+ (name test_patchbay_runtime)
+ (modules test_patchbay_runtime)
+ (libraries masc_test_deps masc.patchbay masc_schedule))
 
 
 (rule

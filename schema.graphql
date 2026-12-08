@@ -65,6 +65,25 @@ type DashboardCacheStats {
   entriesConnection(after: String, before: String, first: Int, last: Int): DashboardCacheEntryConnection!
 }
 
+union DeleteKeeperGroupResult = DeleteKeeperGroupSuccess | GroupHasMembers | KeeperGroupNotFound | KeeperGroupValidationFailure
+
+type DeleteKeeperGroupSuccess {
+  id: String!
+}
+
+union DeletePatchResult = DeletePatchSuccess | PatchAuthorityDenied | PatchNotFound | PatchValidationFailure
+
+type DeletePatchSuccess {
+  id: String!
+}
+
+union GenerateLaneCoverResult = GenerateLaneCoverSuccess | LaneCoverGeneratorUnavailable | LaneCoverValidationFailure
+
+type GenerateLaneCoverSuccess {
+  coverUrl: String!
+  runtimeId: String!
+}
+
 type Goal implements Node {
   id: ID!
   goalId: String!
@@ -425,6 +444,11 @@ type GoalsSnapshot {
   linkedTasksDone: Int!
 }
 
+type GroupHasMembers {
+  id: String!
+  members: [String!]!
+}
+
 type HarnessCalibrationStats {
   totalVerdicts: Int!
   approveCount: Int!
@@ -533,9 +557,29 @@ type KeeperGroup implements Node {
   keepers: [String!]!
 }
 
+type KeeperGroupNotFound {
+  id: String!
+}
+
+type KeeperGroupValidationFailure {
+  reason: String!
+}
+
 type KeeperGroupsSnapshot {
   groups: [KeeperGroup!]!
   configuredKeeperNames: [String!]!
+}
+
+type KeeperProfileNotFound {
+  keeperName: String!
+}
+
+type LaneCoverGeneratorUnavailable {
+  reason: String!
+}
+
+type LaneCoverValidationFailure {
+  reason: String!
 }
 
 type McpClient implements Node {
@@ -565,6 +609,15 @@ type McpClientsSnapshot {
   readFailures: [String!]!
 }
 
+type Mutation {
+  savePatch(id: String!, toml: String!): SavePatchResult!
+  deletePatch(id: String!): DeletePatchResult!
+  saveKeeperGroup(description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!): SaveKeeperGroupResult!
+  deleteKeeperGroup(id: String!): DeleteKeeperGroupResult!
+  setKeeperGroup(groupId: String, keeperName: String!): SetKeeperGroupResult!
+  generateLaneCover(archetype: PatchbayLaneArchetype, title: String!, topic: String): GenerateLaneCoverResult!
+}
+
 interface Node {
   id: ID!
 }
@@ -574,6 +627,187 @@ type PageInfo {
   hasPreviousPage: Boolean!
   startCursor: String
   endCursor: String
+}
+
+type PatchAuthorityDenied {
+  reason: String!
+}
+
+type PatchNotFound {
+  id: String!
+}
+
+type PatchValidationFailure {
+  reason: String!
+}
+
+type PatchbayAddonPort {
+  runId: String!
+  installationId: String!
+  enabled: Boolean!
+  title: String!
+  outputs: [String!]!
+  actions: [String!]!
+  inPorts: [String!]!
+  outPorts: [String!]!
+}
+
+type PatchbayCable {
+  id: String!
+  fromJack: String!
+  toJack: String!
+  wake: PatchbayWakeMode!
+  whenFilter: String!
+  excludeActor: Boolean!
+  gate: String
+  lastDigest: String
+  lastSubjectKey: String
+  lastFiredAt: Float
+}
+
+type PatchbayGoalThroughput {
+  activeGoalCount: Int!
+  patchedGroupCount: Int!
+  idleVoiceCount: Int!
+  busyVoiceCount: Int!
+  queuedInboxCount: Int!
+  stalledDigestCount: Int!
+  activeCableCount: Int!
+  linkedGoalIds: [String!]!
+}
+
+type PatchbayGroup {
+  id: String!
+  name: String!
+  description: String!
+  instructions: String!
+  goals: [String!]!
+  members: [PatchbayGroupMember!]!
+  inboxDepth: Int!
+  inboxItems: [PatchbayInboxItem!]!
+}
+
+type PatchbayGroupMember {
+  name: String!
+  status: PatchbayMemberStatus!
+}
+
+type PatchbayInboxItem {
+  itemId: String!
+  eventId: String!
+  source: String!
+  subjectKey: String!
+  fact: String!
+  wake: PatchbayWakeMode!
+  excludeActor: String
+  cableId: String!
+  patchId: String!
+}
+
+type PatchbayInsert {
+  id: String!
+  targetScope: String!
+  point: String!
+  handlerAddon: String
+  gate: String
+}
+
+type PatchbayJoinProgress {
+  subjectKey: String!
+  arrived: Int!
+  total: Int!
+  arrivedSlots: [String!]!
+}
+
+enum PatchbayLaneArchetype {
+  GOAL
+  PIPELINE
+  WATCH
+  SOLO
+}
+
+enum PatchbayMemberStatus {
+  IDLE
+  BUSY
+}
+
+type PatchbayPatch {
+  id: String!
+  name: String!
+  description: String!
+  enabled: Boolean!
+  operatorAuthority: Boolean!
+  toml: String!
+  utilities: [PatchbayUtility!]!
+  cables: [PatchbayCable!]!
+  inserts: [PatchbayInsert!]!
+  archetype: PatchbayLaneArchetype
+  cover: String
+}
+
+type PatchbayRefusedFile {
+  idOrFile: String!
+  reason: String!
+  detail: String!
+}
+
+type PatchbaySnapshot {
+  groups: [PatchbayGroup!]!
+  refusedGroups: [PatchbayRefusedFile!]!
+  unresolvedKeepers: [PatchbayUnresolvedKeeper!]!
+  patches: [PatchbayPatch!]!
+  refusedPatches: [PatchbayRefusedFile!]!
+  availableTools: [PatchbayToolPort!]!
+  availableAddons: [PatchbayAddonPort!]!
+  goalThroughput: PatchbayGoalThroughput!
+  stateError: String
+  configuredKeeperNames: [String!]!
+  aiCoverAvailable: Boolean!
+}
+
+type PatchbaySwitchBranch {
+  branch: String!
+  whenFilter: String!
+}
+
+type PatchbayToolPort {
+  toolName: String!
+  category: String!
+  outPorts: [String!]!
+}
+
+type PatchbayUnresolvedKeeper {
+  keeperName: String!
+  rawGroup: String!
+  status: PatchbayUnresolvedStatus!
+  detail: String
+}
+
+enum PatchbayUnresolvedStatus {
+  MISSING_GROUP
+  INVALID_REFERENCE
+  UNREADABLE_GROUP
+}
+
+type PatchbayUtility {
+  id: String!
+  kind: PatchbayUtilityKind!
+  slots: [String!]!
+  gate: String
+  branches: [PatchbaySwitchBranch!]!
+  joinProgress: [PatchbayJoinProgress!]!
+}
+
+enum PatchbayUtilityKind {
+  JOIN
+  GATE
+  SWITCH
+}
+
+enum PatchbayWakeMode {
+  NOW
+  AT_TICK
+  CARRY
 }
 
 union PlanningResult = GoalStoreUnavailable | PlanningSnapshot
@@ -599,6 +833,7 @@ type Query {
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   tasks: TasksResult!
+  patchbay: PatchbaySnapshot!
 }
 
 type RuntimeConsoleSinkMetrics {
@@ -724,6 +959,25 @@ enum RuntimeStoreUnavailableReason {
 
 type RuntimeTransitionAuditMetrics {
   queueDepth: Int
+}
+
+union SaveKeeperGroupResult = KeeperGroupValidationFailure | SaveKeeperGroupSuccess
+
+type SaveKeeperGroupSuccess {
+  group: PatchbayGroup!
+}
+
+union SavePatchResult = PatchAuthorityDenied | PatchValidationFailure | SavePatchSuccess
+
+type SavePatchSuccess {
+  patch: PatchbayPatch!
+}
+
+union SetKeeperGroupResult = KeeperGroupNotFound | KeeperGroupValidationFailure | KeeperProfileNotFound | SetKeeperGroupSuccess
+
+type SetKeeperGroupSuccess {
+  keeperName: String!
+  groupId: String
 }
 
 type Task implements Node {

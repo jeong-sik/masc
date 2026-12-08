@@ -487,6 +487,15 @@ val register_skill_export_handler :
     The directory is explicit for isolated feature tests. *)
 val reconcile_configuration : config:Workspace.config -> directory:string ->
   (Yojson.Safe.t, string) result
+val filter_visible_declarations :
+  access:Lane_addon_sources.access ->
+  Lane_addon_config.declaration list ->
+  Lane_addon_config.declaration list
+(** Filter declarative add-on definitions by caller read visibility, reusing the
+    same desired-visibility resolution and [can_read] gate as
+    {!reconcile_configuration}. [Operator_configuration] sees every declaration;
+    non-operator callers see only declarations whose resolved desired visibility
+    admits them (unresolved upstream dependencies or cycles fail closed). *)
 val configuration_directory : Workspace.config -> string
 type superseded_reading = { root : string; eligible : string list; kept : string list }
 val superseded_reading : config:Workspace.config -> (superseded_reading, string) result

@@ -1,7 +1,7 @@
-(** Graphql_api — GraphQL read endpoint for MASC Dashboard and TUI
+(** Graphql_api — GraphQL endpoint for MASC Dashboard and TUI
     (RFC a-client-asks-by-name-and-the-shape-is-written-once).
 
-    Exposes a single schema rooted at [Query] with Relay [Node] / [node(id:)],
+    Exposes a single schema rooted at [Query] (Relay [Node] / [node(id:)],
     [planning : PlanningResult!], [goals : GoalsResult!],
     [keeperGroups : KeeperGroupsSnapshot!],
     [verificationRuns : VerificationRunsSnapshot!],
@@ -11,10 +11,12 @@
     [cacheStats : DashboardCacheStats!],
     [runtimeDefaults : RuntimeDefaultsSnapshot!],
     [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!],
-    [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!], and
-    [tasks : TasksResult!],
-    built with closed-sum enums and unions (no payload-carrying enum types, no
-    flat status strings).
+    [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
+    [tasks : TasksResult!], and [patchbay : PatchbaySnapshot!]) and [Mutation]
+    ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
+    [setKeeperGroup]), built with closed-sum enums and unions (no
+    payload-carrying enum types, no flat status strings). Mutations are
+    rejected whenever [~allow_mutations:false] (GET requests).
 
     SDL output ({!sdl}) and pre-execution document validation
     ({!validate_document}) derive directly from the schema's own [__schema]
@@ -150,6 +152,14 @@ val validate_document :
     and directives ([@include], [@skip]). *)
 
 (** {1 Request entry points} *)
+
+val with_lane_cover_generator_for_test :
+  is_available:(unit -> bool) ->
+  generate:(base_path:string -> prompt:string -> (string * string, string) result) ->
+  (unit -> 'a) ->
+  'a
+(** Temporarily override the Patchbay lane cover image generator for offline
+    tests, restoring the previous override via [Fun.protect]. *)
 
 val handle_query :
   config:Workspace.config ->

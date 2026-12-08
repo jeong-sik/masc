@@ -1317,12 +1317,13 @@ let run_keeper_invocation_turn_admitted
     let outcome =
       if !continuation_committed then Keeper_transition_audit.Turn_deferred else outcome
     in
-    try
-      Eio.Cancel.protect (fun () ->
-        Keeper_registry.mark_turn_finished ~outcome ~observation_token ~base_path name)
-    with
-    | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
-      Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn
+    (try
+       Eio.Cancel.protect (fun () ->
+         Keeper_registry.mark_turn_finished ~outcome ~observation_token ~base_path name)
+     with
+     | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
+       Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn);
+    Patchbay_runtime.on_keeper_turn_finished ~base_path ~keeper_name:name
   in
   match
     run_keeper_invocation_turn_admitted_inner

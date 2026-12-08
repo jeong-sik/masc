@@ -722,7 +722,7 @@ let persist_generated_images
   in
   loop 1 [] [] images
 
-let handle_with_outcome
+let handle_with_outcome_for_owner
     ?base_path
     ?active_runtime
     ?candidates
@@ -732,7 +732,7 @@ let handle_with_outcome
     ?sw
     ?clock
     ?net
-    ~(meta : Keeper_meta_contract.keeper_meta)
+    ~(owner_name : string)
     ~args
     ()
   =
@@ -799,14 +799,14 @@ let handle_with_outcome
                | Error { kind = Pre_dispatch_failover; detail } ->
                  Log.Keeper.warn
                    "keeper_generate_image pre-dispatch candidate failure keeper=%s target=%s: %s"
-                   meta.name
+                   owner_name
                    label
                    detail;
                  walk (Some (Printf.sprintf "%s: %s" label detail)) rest
                | Error { kind = Terminal_no_failover failure_class; detail } ->
                  Log.Keeper.warn
                    "keeper_generate_image terminal failure (no failover) keeper=%s target=%s: %s"
-                   meta.name
+                   owner_name
                    label
                    detail;
                  failed
@@ -818,7 +818,7 @@ let handle_with_outcome
                  let persisted, persist_errors =
                    persist_generated_images
                      ~store
-                     ~keeper_name:meta.name
+                     ~keeper_name:owner_name
                      ~net
                      ~clock
                      ~fetch_remote_url
@@ -911,6 +911,34 @@ let handle_with_outcome
                     |> Keeper_tool_execution.of_tool_result))
           in
           walk None target_list))
+
+let handle_with_outcome
+    ?base_path
+    ?active_runtime
+    ?candidates
+    ?generate_endpoint
+    ?complete_in_turn
+    ?fetch_remote_url
+    ?sw
+    ?clock
+    ?net
+    ~(meta : Keeper_meta_contract.keeper_meta)
+    ~args
+    ()
+  =
+  handle_with_outcome_for_owner
+    ?base_path
+    ?active_runtime
+    ?candidates
+    ?generate_endpoint
+    ?complete_in_turn
+    ?fetch_remote_url
+    ?sw
+    ?clock
+    ?net
+    ~owner_name:meta.name
+    ~args
+    ()
 
 type postcard_memory_error = Memory_not_found | Memory_unavailable
 type postcard_dispatch_error = Edition_already_completed | Outcome_unknown | Reservation_unavailable

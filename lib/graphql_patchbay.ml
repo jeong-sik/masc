@@ -1,0 +1,2788 @@
+module Schema = Graphql.Schema
+module Arg = Schema.Arg
+module StringMap = Map.Make (String)
+module StringSet = Set.Make (String)
+
+module PairKey = struct
+  type t = string * string
+
+  let compare (a1, a2) (b1, b2) =
+    let cmp = String.compare a1 b1 in
+    if cmp <> 0 then cmp else String.compare a2 b2
+end
+
+module PairMap = Map.Make (PairKey)
+
+(* ------------------------------------------------------------------------- *)
+(* Payload-free enum projections                                             *)
+(*                                                                           *)
+(* graphql 0.14.0 compares enum values with physical equality (==), so every *)
+(* type given to Schema.enum MUST contain only 0-argument constructors.      *)
+(* ------------------------------------------------------------------------- *)
+
+type member_status =
+  | Member_idle
+  | Member_busy
+[@@deriving enumerate]
+
+let member_status_name = function
+  | Member_idle -> "IDLE"
+  | Member_busy -> "BUSY"
+
+type unresolved_status =
+  | Unresolved_missing_group
+  | Unresolved_invalid_reference
+  | Unresolved_unreadable_group
+[@@deriving enumerate]
+
+let unresolved_status_name = function
+  | Unresolved_missing_group -> "MISSING_GROUP"
+  | Unresolved_invalid_reference -> "INVALID_REFERENCE"
+  | Unresolved_unreadable_group -> "UNREADABLE_GROUP"
+
+type utility_kind =
+  | Utility_join
+  | Utility_gate
+  | Utility_switch
+[@@deriving enumerate]
+
+let utility_kind_name = function
+  | Utility_join -> "JOIN"
+  | Utility_gate -> "GATE"
+  | Utility_switch -> "SWITCH"
+
+type wake_mode =
+  | Wake_now
+  | Wake_at_tick
+  | Wake_carry
+[@@deriving enumerate]
+
+let wake_mode_of = function
+  | Patchbay_signal.Wake_now -> Wake_now
+  | Patchbay_signal.Wake_at_tick -> Wake_at_tick
+  | Patchbay_signal.Wake_carry -> Wake_carry
+
+let wake_mode_name = function
+  | Wake_now -> "NOW"
+  | Wake_at_tick -> "AT_TICK"
+  | Wake_carry -> "CARRY"
+
+type lane_archetype =
+  | Lane_goal
+  | Lane_pipeline
+  | Lane_watch
+  | Lane_solo
+[@@deriving enumerate]
+
+let lane_archetype_of = function
+  | Patchbay_toml.Archetype_goal -> Lane_goal
+  | Patchbay_toml.Archetype_pipeline -> Lane_pipeline
+  | Patchbay_toml.Archetype_watch -> Lane_watch
+  | Patchbay_toml.Archetype_solo -> Lane_solo
+
+let lane_archetype_name = function
+  | Lane_goal -> "GOAL"
+  | Lane_pipeline -> "PIPELINE"
+  | Lane_watch -> "WATCH"
+  | Lane_solo -> "SOLO"
+
+(* ------------------------------------------------------------------------- *)
+(* Internal projection records                                               *)
+(* ------------------------------------------------------------------------- *)
+
+type group_member_view = {
+  member_name : string;
+  member_status : member_status;
+}
+
+type inbox_item_view = {
+  item_id : string;
+  event_id : string;
+  source : string;
+  subject_key : string;
+  fact : string;
+  wake : wake_mode;
+  exclude_actor : string option;
+  cable_id : string;
+  inbox_patch_id : string;
+}
+
+type group_view = {
+  group_id : string;
+  group_name : string;
+  group_description : string;
+  group_instructions : string;
+  group_goals : string list;
+  members : group_member_view list;
+  inbox_depth : int;
+  inbox_items : inbox_item_view list;
+}
+
+type refused_file_view = {
+  id_or_file : string;
+  reason : string;
+  detail : string;
+}
+
+type unresolved_keeper_view = {
+  keeper_name : string;
+  raw_group : string;
+  status : unresolved_status;
+  unresolved_detail : string option;
+}
+
+type switch_branch_view = {
+  branch : string;
+  branch_filter : string;
+}
+
+type join_progress_view = {
+  join_subject_key : string;
+  arrived : int;
+  total : int;
+  arrived_slots : string list;
+}
+
+type utility_view = {
+  utility_id : string;
+  utility_kind : utility_kind;
+  slots : string list;
+  utility_gate : string option;
+  branches : switch_branch_view list;
+  join_progress : join_progress_view list;
+}
+
+type cable_view = {
+  cable_view_id : string;
+  from_jack : string;
+  to_jack : string;
+  cable_wake : wake_mode;
+  when_filter : string;
+  cable_exclude_actor : bool;
+  cable_gate : string option;
+  last_digest : string option;
+  last_subject_key : string option;
+  last_fired_at : float option;
+}
+
+type insert_view = {
+  insert_id : string;
+  target_scope : string;
+  point : string;
+  handler_addon : string option;
+  insert_gate : string option;
+}
+
+type patch_view = {
+  patch_id : string;
+  patch_name : string;
+  patch_description : string;
+  patch_enabled : bool;
+  operator_authority : bool;
+  toml : string;
+  utilities : utility_view list;
+  cables : cable_view list;
+  inserts : insert_view list;
+  archetype : lane_archetype option;
+  cover : string option;
+}
+
+type tool_port_view = {
+  tool_name : string;
+  category : string;
+  tool_out_ports : string list;
+}
+
+type addon_port_view = {
+  run_id : string;
+  installation_id : string;
+  addon_enabled : bool;
+  addon_title : string;
+  outputs : string list;
+  actions : string list;
+  addon_in_ports : string list;
+  addon_out_ports : string list;
+}
+
+type goal_throughput_view = {
+  active_goal_count : int;
+  patched_group_count : int;
+  idle_voice_count : int;
+  busy_voice_count : int;
+  queued_inbox_count : int;
+  stalled_digest_count : int;
+  active_cable_count : int;
+  linked_goal_ids : string list;
+}
+
+type snapshot_view = {
+  groups : group_view list;
+  refused_groups : refused_file_view list;
+  unresolved_keepers : unresolved_keeper_view list;
+  patches : patch_view list;
+  refused_patches : refused_file_view list;
+  available_tools : tool_port_view list;
+  available_addons : addon_port_view list;
+  goal_throughput : goal_throughput_view;
+  state_error : string option;
+  configured_keeper_names : string list;
+  ai_cover_available : bool;
+}
+
+type group_has_members_view = {
+  conflict_group_id : string;
+  conflict_members : string list;
+}
+
+type lane_cover_generator = {
+  is_available : unit -> bool;
+  generate :
+    base_path:string -> prompt:string -> (string * string, string) result;
+}
+
+type generate_cover_success_view = {
+  cover_url : string;
+  runtime_id : string;
+}
+
+type generate_cover_outcome =
+  | Generate_cover_ok of generate_cover_success_view
+  | Generate_cover_unavailable of string
+  | Generate_cover_validation_failure of string
+
+type save_patch_outcome =
+  | Save_patch_ok of patch_view
+  | Save_patch_validation_failure of string
+  | Save_patch_authority_denied of string
+
+type delete_patch_outcome =
+  | Delete_patch_ok of string
+  | Delete_patch_not_found of string
+  | Delete_patch_authority_denied of string
+  | Delete_patch_validation_failure of string
+
+type save_group_outcome =
+  | Save_group_ok of group_view
+  | Save_group_validation_failure of string
+
+type delete_group_outcome =
+  | Delete_group_ok of string
+  | Delete_group_not_found of string
+  | Delete_group_has_members of group_has_members_view
+  | Delete_group_validation_failure of string
+
+type set_group_success_view = {
+  assigned_keeper_name : string;
+  assigned_group_id : string option;
+}
+
+type set_group_outcome =
+  | Set_group_ok of set_group_success_view
+  | Set_group_not_found of string
+  | Set_group_profile_not_found of string
+  | Set_group_validation_failure of string
+
+(* ------------------------------------------------------------------------- *)
+(* Formatting helpers (matching Patchbay_toml canonical syntax)              *)
+(* ------------------------------------------------------------------------- *)
+
+let trigger_fact_to_string = function
+  | Patchbay_signal.Turn_opened -> "turn_opened"
+  | Patchbay_signal.Tool_called { tool_name } -> "tool_called:" ^ tool_name
+  | Patchbay_signal.Tool_succeeded { tool_name } ->
+      "tool_succeeded:" ^ tool_name
+  | Patchbay_signal.Tool_failed { tool_name } -> "tool_failed:" ^ tool_name
+  | Patchbay_signal.Turn_closed -> "turn_closed"
+  | Patchbay_signal.Task_submitted -> "task_submitted"
+  | Patchbay_signal.Task_transitioned { to_status } ->
+      "task_transitioned:" ^ to_status
+  | Patchbay_signal.Goal_phase_changed { to_phase } ->
+      "goal_phase_changed:" ^ to_phase
+  | Patchbay_signal.Verification_verdict verdict ->
+      "verification_verdict:" ^ Patchbay_signal.verdict_to_string verdict
+  | Patchbay_signal.Artifact_published -> "artifact_published"
+  | Patchbay_signal.Addon_output_committed { output_id } ->
+      "addon_output_committed:" ^ output_id
+  | Patchbay_signal.Addon_action_completed { action_id } ->
+      "addon_action_completed:" ^ action_id
+  | Patchbay_signal.Group_all_idle -> "group_all_idle"
+  | Patchbay_signal.Patch_stalled -> "patch_stalled"
+  | Patchbay_signal.Barrier_released -> "barrier_released"
+  | Patchbay_signal.Quorum_settled -> "quorum_settled"
+
+let insert_scope_to_string = function
+  | `All_keepers -> "all"
+  | `Group gid -> "group:" ^ Keeper_group_config.id_to_string gid
+  | `Keeper name -> "keeper:" ^ name
+
+let insert_point_to_string = function
+  | Patchbay_signal.Before_turn -> "before_turn"
+  | Patchbay_signal.Before_transition -> "before_transition"
+  | Patchbay_signal.Before_tool { tool_filter = None } -> "before_tool"
+  | Patchbay_signal.Before_tool { tool_filter = Some tool } ->
+      "before_tool:" ^ tool
+  | Patchbay_signal.After_tool { tool_filter = None } -> "after_tool"
+  | Patchbay_signal.After_tool { tool_filter = Some tool } ->
+      "after_tool:" ^ tool
+
+let addon_tool_ref_to_string (ref_ : Patchbay_signal.addon_tool_ref) =
+  Printf.sprintf "%s/%s:%s" ref_.run_id ref_.installation_id ref_.tool_name
+
+let group_read_error_reason = function
+  | Keeper_group_config.Io_error _ -> "io_error"
+  | Keeper_group_config.Invalid_toml _ -> "invalid_toml"
+  | Keeper_group_config.Invalid_schema _ -> "invalid_schema"
+
+(* ------------------------------------------------------------------------- *)
+(* Exhaustive Yojson.Safe.t readers (no open Yojson.Safe.Util)               *)
+(* ------------------------------------------------------------------------- *)
+
+let json_assoc_opt = function
+  | `Assoc fields -> Some fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      None
+
+let json_string_opt = function
+  | `String s -> Some s
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+      None
+
+let json_bool_opt = function
+  | `Bool b -> Some b
+  | `Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _ ->
+      None
+
+let json_list_opt = function
+  | `List items -> Some items
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
+      None
+
+let json_field key fields = List.assoc_opt key fields
+
+(* ------------------------------------------------------------------------- *)
+(* Config root, file loading, and engine state readers                       *)
+(* ------------------------------------------------------------------------- *)
+
+let config_root_of (config : Workspace_utils.config) =
+  (Config_dir_resolver.resolve_for_base_path ~base_path:config.base_path)
+    .config_root
+    .path
+
+let is_enoent_path path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (code, _, _) -> code = Unix.ENOENT
+  | (_ : Unix.stats) -> false
+
+let ensure_dir dir =
+  match Fs_compat.mkdir_p dir with
+  | () -> Ok ()
+  | exception Unix.Unix_error (code, _, _) ->
+      Error (Printf.sprintf "mkdir %s: %s" dir (Unix.error_message code))
+  | exception Sys_error msg -> Error msg
+
+let with_patches_lock ~config_root (f : unit -> 'a) : ('a, string) result =
+  let lock_path =
+    File_lock_eio.lock_file_path (Patchbay_toml.patches_dir ~config_root)
+  in
+  match File_lock_eio.with_durable_lock_observed ~lock_path f with
+  | File_lock_eio.Lock_not_acquired err ->
+      Error (File_lock_eio.durable_lock_error_to_string err)
+  | File_lock_eio.Body_completed { value; release_error } ->
+      (match release_error with
+      | None -> ()
+      | Some err ->
+          Log.Keeper.warn
+            "graphql_patchbay: patches lock release warning lock=%s: %s"
+            lock_path (File_lock_eio.durable_lock_error_to_string err));
+      Ok value
+
+type regular_file_read =
+  | File_absent
+  | File_contents of string
+  | File_read_error of string
+
+let read_regular_file path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (code, _, _) ->
+      if code = Unix.ENOENT then File_absent
+      else
+        File_read_error
+          (Printf.sprintf "stat %s: %s" path (Unix.error_message code))
+  | st ->
+      if st.Unix.st_kind <> Unix.S_REG then
+        File_read_error (Printf.sprintf "%s is not a regular file" path)
+      else (
+        match Fs_compat.load_file path with
+        | content -> File_contents content
+        | exception Unix.Unix_error (code, _, _) ->
+            if code = Unix.ENOENT then File_absent
+            else
+              File_read_error
+                (Printf.sprintf "read %s: %s" path (Unix.error_message code))
+        | exception Sys_error msg ->
+            if is_enoent_path path then File_absent else File_read_error msg)
+
+let state_file_path ~config_root =
+  Filename.concat config_root "patchbay-state.json"
+
+let load_engine_state ~config_root : Patchbay_engine.state * string option =
+  let path = state_file_path ~config_root in
+  match read_regular_file path with
+  | File_absent -> (Patchbay_engine.empty_state, None)
+  | File_read_error detail -> (Patchbay_engine.empty_state, Some detail)
+  | File_contents content -> (
+      match
+        Safe_ops.parse_json_safe ~context:"patchbay-state.json" content
+      with
+      | Error detail -> (Patchbay_engine.empty_state, Some detail)
+      | Ok json -> (
+          match Patchbay_engine.state_of_yojson json with
+          | Ok state -> (state, None)
+          | Error detail -> (Patchbay_engine.empty_state, Some detail)))
+
+type state_index = {
+  joins_by_utility : (string * string list) list PairMap.t;
+  subjects_by_cable : string list PairMap.t;
+  total_digest_count : int;
+}
+
+let index_engine_state (state : Patchbay_engine.state) : state_index =
+  let empty =
+    {
+      joins_by_utility = PairMap.empty;
+      subjects_by_cable = PairMap.empty;
+      total_digest_count = 0;
+    }
+  in
+  match json_assoc_opt (Patchbay_engine.state_to_yojson state) with
+  | None -> empty
+  | Some top ->
+      let join_items =
+        match Option.bind (json_field "join_arrivals" top) json_list_opt with
+        | Some items -> items
+        | None -> []
+      in
+      let joins_by_utility =
+        List.fold_left
+          (fun acc item ->
+            match json_assoc_opt item with
+            | None -> acc
+            | Some fields -> (
+                match
+                  ( Option.bind (json_field "patch_id" fields) json_string_opt
+                  , Option.bind (json_field "utility_id" fields) json_string_opt
+                  , Option.bind (json_field "subject_key" fields)
+                      json_string_opt )
+                with
+                | Some patch_id, Some utility_id, Some subject_key ->
+                    let arrivals =
+                      match
+                        Option.bind (json_field "arrivals" fields) json_list_opt
+                      with
+                      | Some xs -> xs
+                      | None -> []
+                    in
+                    let slots =
+                      arrivals
+                      |> List.filter_map (fun entry ->
+                             Option.bind (json_assoc_opt entry) (fun ef ->
+                                 Option.bind (json_field "slot" ef)
+                                   json_string_opt))
+                      |> List.sort_uniq String.compare
+                    in
+                    PairMap.update (patch_id, utility_id)
+                      (function
+                        | None -> Some [ (subject_key, slots) ]
+                        | Some prev -> Some ((subject_key, slots) :: prev))
+                      acc
+                | ( Some _, Some _, None
+                  | Some _, None, Some _
+                  | Some _, None, None
+                  | None, Some _, Some _
+                  | None, Some _, None
+                  | None, None, Some _
+                  | None, None, None ) ->
+                    acc))
+          PairMap.empty join_items
+        |> PairMap.map
+             (List.sort (fun (a, _) (b, _) -> String.compare a b))
+      in
+      let digest_items =
+        match
+          Option.bind (json_field "sample_hold_digests" top) json_list_opt
+        with
+        | Some items -> items
+        | None -> []
+      in
+      let subjects_by_cable, total_digest_count =
+        List.fold_left
+          (fun (acc, count) item ->
+            match json_assoc_opt item with
+            | None -> (acc, count)
+            | Some fields -> (
+                match
+                  ( Option.bind (json_field "patch_id" fields) json_string_opt
+                  , Option.bind (json_field "cable_id" fields) json_string_opt
+                  , Option.bind (json_field "subject_key" fields)
+                      json_string_opt )
+                with
+                | Some patch_id, Some cable_id, Some subject_key ->
+                    let next =
+                      PairMap.update (patch_id, cable_id)
+                        (function
+                          | None -> Some [ subject_key ]
+                          | Some prev -> Some (subject_key :: prev))
+                        acc
+                    in
+                    (next, count + 1)
+                | ( Some _, Some _, None
+                  | Some _, None, Some _
+                  | Some _, None, None
+                  | None, Some _, Some _
+                  | None, Some _, None
+                  | None, None, Some _
+                  | None, None, None ) ->
+                    (acc, count)))
+          (PairMap.empty, 0) digest_items
+      in
+      let subjects_by_cable =
+        PairMap.map (List.sort_uniq String.compare) subjects_by_cable
+      in
+      { joins_by_utility; subjects_by_cable; total_digest_count }
+
+type patch_read_error =
+  | Patch_io_error of string
+  | Patch_parse_error of Patchbay_toml.parse_error
+
+let load_patch_one ~config_root ~id :
+    (Patchbay_toml.patch_doc option, patch_read_error) result =
+  let path = Patchbay_toml.patch_file_path ~config_root ~id in
+  match read_regular_file path with
+  | File_absent -> Ok None
+  | File_read_error msg -> Error (Patch_io_error msg)
+  | File_contents content -> (
+      match Patchbay_toml.parse_toml ~id content with
+      | Ok doc -> Ok (Some doc)
+      | Error err -> Error (Patch_parse_error err))
+
+let scan_patches_dir ~config_root :
+    Patchbay_toml.patch_doc list * refused_file_view list =
+  let scan = Patchbay_toml.scan_dir ~config_root in
+  let refused =
+    List.map
+      (fun (r : Patchbay_toml.refused_patch) ->
+        {
+          id_or_file = r.id_or_file;
+          reason = Patchbay_toml.refused_reason_to_string r.reason;
+          detail = r.detail;
+        })
+      scan.refused_patches
+  in
+  (scan.active_patches, refused)
+
+(* ------------------------------------------------------------------------- *)
+(* Projection builders                                                       *)
+(* ------------------------------------------------------------------------- *)
+
+let keeper_member_status ~base_path keeper_name : member_status =
+  match Keeper_registry.get ~base_path keeper_name with
+  | None -> Member_idle
+  | Some (entry : Keeper_registry.registry_entry) -> (
+      match
+        (entry.current_turn_observation, Atomic.get entry.current_turn_switch)
+      with
+      | Some _, _ | _, Some _ -> Member_busy
+      | None, None ->
+          if Atomic.get entry.waiting_for_inference then Member_busy
+          else Member_idle)
+
+let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
+    inbox_item_view =
+  {
+    item_id = item.item_id;
+    event_id = item.envelope.event_id;
+    source = Patchbay_signal.module_addr_to_string item.envelope.source;
+    subject_key = item.envelope.subject_key;
+    fact = trigger_fact_to_string item.envelope.fact;
+    wake = wake_mode_of item.wake;
+    exclude_actor = item.exclude_actor;
+    cable_id = item.cable_id;
+    inbox_patch_id = item.patch_id;
+  }
+
+let project_group ~base_path ~state ~member_names
+    (group : Keeper_group_config.t) : group_view =
+  let members =
+    member_names
+    |> List.sort_uniq String.compare
+    |> List.map (fun name ->
+           {
+             member_name = name;
+             member_status = keeper_member_status ~base_path name;
+           })
+  in
+  let inbox_items =
+    Patchbay_engine.group_inbox state ~group_id:group.id
+    |> List.map project_inbox_item
+  in
+  {
+    group_id = Keeper_group_config.id_to_string group.id;
+    group_name = group.name;
+    group_description = group.description;
+    group_instructions = group.instructions;
+    group_goals = group.goals;
+    members;
+    inbox_depth = List.length inbox_items;
+    inbox_items;
+  }
+
+let last_digest_for_cable ~state ~(state_index : state_index) ~patch_id
+    cable_id =
+  match PairMap.find_opt (patch_id, cable_id) state_index.subjects_by_cable with
+  | None -> None
+  | Some subjects -> (
+      match List.rev subjects with
+      | [] -> None
+      | subject_key :: _ ->
+          Patchbay_engine.last_sample_hold_digest state ~patch_id ~cable_id
+            ~subject_key)
+
+let project_patch ~all_patches ~state ~(state_index : state_index)
+    (doc : Patchbay_toml.patch_doc) : patch_view =
+  let utilities =
+    List.map
+      (fun (utility_id, spec) ->
+        match spec with
+        | `Join slots ->
+            let progress_entries =
+              match
+                PairMap.find_opt (doc.id, utility_id)
+                  state_index.joins_by_utility
+              with
+              | None -> []
+              | Some rows ->
+                  List.map
+                    (fun (subject_key, arrived_slots) ->
+                      let arrived, total =
+                        Patchbay_engine.join_progress ~patches:all_patches state
+                          ~patch_id:doc.id ~utility_id ~subject_key
+                      in
+                      {
+                        join_subject_key = subject_key;
+                        arrived;
+                        total;
+                        arrived_slots;
+                      })
+                    rows
+            in
+            {
+              utility_id;
+              utility_kind = Utility_join;
+              slots;
+              utility_gate = None;
+              branches = [];
+              join_progress = progress_entries;
+            }
+        | `Gate cond ->
+            {
+              utility_id;
+              utility_kind = Utility_gate;
+              slots = [];
+              utility_gate = Some (Patchbay_toml.gate_to_string cond);
+              branches = [];
+              join_progress = [];
+            }
+        | `Switch branch_specs ->
+            let branches =
+              List.map
+                (fun (branch, filter) ->
+                  {
+                    branch;
+                    branch_filter = Patchbay_toml.filter_to_string filter;
+                  })
+                branch_specs
+            in
+            {
+              utility_id;
+              utility_kind = Utility_switch;
+              slots = [];
+              utility_gate = None;
+              branches;
+              join_progress = [];
+            })
+      doc.utilities
+  in
+  let cables =
+    List.map
+      (fun (cable : Patchbay_signal.cable) ->
+        let last_digest, last_subject_key, last_fired_at =
+          match
+            Patchbay_engine.cable_last_activity state ~patch_id:doc.id
+              ~cable_id:cable.id
+          with
+          | Some (subject_key, digest, fired_at) ->
+              (Some digest, Some subject_key, fired_at)
+          | None ->
+              ( last_digest_for_cable ~state ~state_index ~patch_id:doc.id
+                  cable.id
+              , None
+              , None )
+        in
+        {
+          cable_view_id = cable.id;
+          from_jack = Patchbay_toml.out_jack_to_string cable.from_jack;
+          to_jack = Patchbay_toml.in_jack_to_string cable.to_jack;
+          cable_wake = wake_mode_of cable.wake;
+          when_filter = Patchbay_toml.filter_to_string cable.filter;
+          cable_exclude_actor = cable.exclude_actor;
+          cable_gate = Option.map Patchbay_toml.gate_to_string cable.gate;
+          last_digest;
+          last_subject_key;
+          last_fired_at;
+        })
+      doc.cables
+  in
+  let inserts =
+    List.map
+      (fun (ins : Patchbay_signal.insert_binding) ->
+        {
+          insert_id = ins.id;
+          target_scope = insert_scope_to_string ins.target_scope;
+          point = insert_point_to_string ins.point;
+          handler_addon = Option.map addon_tool_ref_to_string ins.handler_addon;
+          insert_gate = Option.map Patchbay_toml.gate_to_string ins.gate;
+        })
+      doc.inserts
+  in
+  {
+    patch_id = doc.id;
+    patch_name = doc.name;
+    patch_description = doc.description;
+    patch_enabled = doc.enabled;
+    operator_authority = doc.operator_authority;
+    toml = Patchbay_toml.to_toml_string doc;
+    utilities;
+    cables;
+    inserts;
+    archetype = Option.map lane_archetype_of doc.archetype;
+    cover = doc.cover;
+  }
+
+let category_of_module_tag = function
+  | Tool_dispatch.Mod_plan -> "plan"
+  | Tool_dispatch.Mod_operator -> "operator"
+  | Tool_dispatch.Mod_local_runtime -> "runtime"
+  | Tool_dispatch.Mod_run -> "run"
+  | Tool_dispatch.Mod_agent -> "agent"
+  | Tool_dispatch.Mod_task -> "task"
+  | Tool_dispatch.Mod_state -> "state"
+  | Tool_dispatch.Mod_control -> "control"
+  | Tool_dispatch.Mod_agent_timeline -> "timeline"
+  | Tool_dispatch.Mod_schedule -> "schedule"
+  | Tool_dispatch.Mod_code_query -> "code"
+  | Tool_dispatch.Mod_misc -> "misc"
+  | Tool_dispatch.Mod_wiki -> "wiki"
+  | Tool_dispatch.Mod_external -> "external"
+  | Tool_dispatch.Mod_inline -> "inline"
+  | Tool_dispatch.Mod_keeper_task -> "keeper_task"
+
+let category_of_tool_name name =
+  if Option.is_some (Tool_name.Task_name.of_string name) then "task"
+  else if Option.is_some (Tool_name.Goal_name.of_string name) then "goal"
+  else if Option.is_some (Tool_name.Board_name.of_string name) then "board"
+  else if Option.is_some (Tool_name.Operator_name.of_string name) then "operator"
+  else
+    match Tool_dispatch.lookup_tag name with
+    | Some tag -> category_of_module_tag tag
+    | None -> (
+        match Tool_catalog.keeper_column name with
+        | Some _ -> "keeper"
+        | None -> if Tool_catalog.is_public_mcp name then "mcp" else "tool")
+
+let load_available_tools () : tool_port_view list =
+  let names =
+    List.fold_left
+      (fun acc name ->
+        if String.equal (String.trim name) "" then acc
+        else StringSet.add name acc)
+      StringSet.empty
+      (Config.all_tool_names () @ Tool_dispatch.all_registered_names ())
+    |> StringSet.elements
+  in
+  List.map
+    (fun tool_name ->
+      let owner = Patchbay_signal.Mod_tool tool_name in
+      let fmt_out port =
+        Patchbay_toml.out_jack_to_string { Patchbay_signal.owner; port }
+      in
+      {
+        tool_name;
+        category = category_of_tool_name tool_name;
+        tool_out_ports =
+          [
+            fmt_out Patchbay_signal.Out_tool_called;
+            fmt_out Patchbay_signal.Out_tool_succeeded;
+            fmt_out Patchbay_signal.Out_tool_failed;
+            fmt_out Patchbay_signal.Out_trigger_all;
+          ];
+      })
+    names
+
+let is_reserved_addon_output_name s =
+  String.equal s "all" || String.starts_with ~prefix:"action_completed:" s
+
+let load_available_addons ~base_path ~config_root
+    ~(access : Lane_addon_sources.access) : addon_port_view list =
+  let packages = Config_dir_resolver.packages_dir ~base_path in
+  let directory = Lane_addon_config.directory ~config_root in
+  let snap = Lane_addon_config.load ~packages ~workspace:base_path ~directory in
+  snap.declarations
+  |> Lane_addon_runtime.filter_visible_declarations ~access
+  |> List.map (fun (decl : Lane_addon_config.declaration) ->
+         let outputs =
+           (List.map fst decl.package.outputs
+           @ List.map
+               (fun (eo : Lane_addon_types.exact_output) -> eo.name)
+               decl.package.exact_outputs)
+           |> List.filter (fun s -> not (String.equal (String.trim s) ""))
+           |> List.sort_uniq String.compare
+         in
+         let actions =
+           (Option.to_list decl.package.action_tool
+           @ decl.package.exported_tools)
+           |> List.filter (fun s -> not (String.equal (String.trim s) ""))
+           |> List.sort_uniq String.compare
+         in
+         let owner =
+           Patchbay_signal.Mod_addon
+             { run_id = decl.run_id; installation_id = decl.id }
+         in
+         let fmt_in port =
+           Patchbay_toml.in_jack_to_string
+             { Patchbay_signal.target = owner; port }
+         in
+         let fmt_out port =
+           Patchbay_toml.out_jack_to_string { Patchbay_signal.owner; port }
+         in
+         let addon_in_ports =
+           fmt_in Patchbay_signal.In_addon_refresh
+           :: List.map
+                (fun action_id -> fmt_in (Patchbay_signal.In_addon_act action_id))
+                actions
+         in
+         let addon_out_ports =
+           outputs
+           |> List.filter (fun output_id ->
+                  not (is_reserved_addon_output_name output_id))
+           |> List.map (fun output_id ->
+                  fmt_out (Patchbay_signal.Out_addon_output output_id))
+           |> fun out_jacks ->
+           out_jacks
+           @ List.map
+               (fun action_id ->
+                 fmt_out (Patchbay_signal.Out_addon_action_completed action_id))
+               actions
+           @ [ fmt_out Patchbay_signal.Out_trigger_all ]
+         in
+         {
+           run_id = decl.run_id;
+           installation_id = decl.id;
+           addon_enabled = decl.enabled;
+           addon_title = decl.package.title;
+           outputs;
+           actions;
+           addon_in_ports;
+           addon_out_ports;
+         })
+  |> List.sort (fun (a : addon_port_view) (b : addon_port_view) ->
+         let cmp = String.compare a.run_id b.run_id in
+         if cmp <> 0 then cmp
+         else String.compare a.installation_id b.installation_id)
+
+let rec collect_gate_goal_ids acc = function
+  | Patchbay_signal.Gate_const _
+  | Patchbay_signal.Gate_group_has_idle _
+  | Patchbay_signal.Gate_approval_clear ->
+      acc
+  | Patchbay_signal.Gate_goal_phase_is { goal_id; phase = _ } ->
+      StringSet.add goal_id acc
+  | Patchbay_signal.Gate_all conds ->
+      List.fold_left collect_gate_goal_ids acc conds
+  | Patchbay_signal.Gate_not inner -> collect_gate_goal_ids acc inner
+
+let collect_filter_goal_ids acc = function
+  | Patchbay_signal.Filter_any
+  | Patchbay_signal.Filter_verdict _
+  | Patchbay_signal.Filter_tool_name _
+  | Patchbay_signal.Filter_has_ref _ ->
+      acc
+  | Patchbay_signal.Filter_goal_id goal_id -> StringSet.add goal_id acc
+
+let add_group_addr ~valid_group_ids acc = function
+  | Patchbay_signal.Mod_group gid ->
+      let id_str = Keeper_group_config.id_to_string gid in
+      if StringSet.mem id_str valid_group_ids then StringSet.add id_str acc
+      else acc
+  | Patchbay_signal.Mod_keeper _
+  | Patchbay_signal.Mod_addon _
+  | Patchbay_signal.Mod_tool _
+  | Patchbay_signal.Mod_domain _
+  | Patchbay_signal.Mod_utility _ ->
+      acc
+
+let is_operator_access = function
+  | Lane_addon_sources.Operator_configuration -> true
+  | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated -> false
+
+let replace_substring ~needle ~replacement text =
+  let nlen = String.length needle in
+  let tlen = String.length text in
+  if nlen = 0 || tlen < nlen then text
+  else
+    let buf = Buffer.create tlen in
+    let rec loop i =
+      if i > tlen - nlen then
+        Buffer.add_substring buf text i (tlen - i)
+      else if String.equal (String.sub text i nlen) needle then (
+        Buffer.add_string buf replacement;
+        loop (i + nlen))
+      else (
+        Buffer.add_char buf text.[i];
+        loop (i + 1))
+    in
+    loop 0;
+    Buffer.contents buf
+
+let sanitize_host_paths ~base_path ~config_root ~access text =
+  if is_operator_access access then text
+  else
+    let real_of p = try [ Unix.realpath p ] with Unix.Unix_error _ -> [] in
+    let roots =
+      List.map (fun p -> (p, "<config_root>")) (config_root :: real_of config_root)
+      @ List.map (fun p -> (p, "<workspace>")) (base_path :: real_of base_path)
+      |> List.filter (fun (p, _) -> String.length p > 0)
+      |> List.sort (fun (a, _) (b, _) ->
+             Int.compare (String.length b) (String.length a))
+    in
+    List.fold_left
+      (fun acc (needle, replacement) ->
+        replace_substring ~needle ~replacement acc)
+      text roots
+
+let sanitize_refused ~base_path ~config_root ~access ~dir_label
+    (item : refused_file_view) : refused_file_view =
+  if is_operator_access access then item
+  else
+    let id_or_file =
+      if String.equal item.reason "dir_error" then dir_label
+      else sanitize_host_paths ~base_path ~config_root ~access item.id_or_file
+    in
+    {
+      item with
+      id_or_file;
+      detail = sanitize_host_paths ~base_path ~config_root ~access item.detail;
+    }
+
+(* ------------------------------------------------------------------------- *)
+(* Credit-aware live AI lane cover generator                                 *)
+(* ------------------------------------------------------------------------- *)
+
+let default_has_image_generator () =
+  try Runtime_agent.image_generator_candidates () <> [] with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | _ -> false
+
+let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
+    (string * string, string) result =
+  let ( let* ) = Result.bind in
+  match exec.disposition with
+  | Tool_result.Completed _ ->
+      let* json =
+        Safe_ops.parse_json_safe ~context:"keeper_generate_image"
+          exec.raw_output
+      in
+      let* fields =
+        match json_assoc_opt json with
+        | Some f -> Ok f
+        | None -> Error "image generator returned non-object payload"
+      in
+      let* () =
+        match Option.bind (json_field "ok" fields) json_bool_opt with
+        | Some true -> Ok ()
+        | Some false | None ->
+            let detail =
+              match Option.bind (json_field "detail" fields) json_string_opt with
+              | Some s when not (String.equal (String.trim s) "") -> s
+              | Some _ | None -> (
+                  match
+                    Option.bind (json_field "error" fields) json_string_opt
+                  with
+                  | Some s when not (String.equal (String.trim s) "") -> s
+                  | Some _ | None -> "image_generation_failed")
+            in
+            Error detail
+      in
+      let* raw_att_id =
+        match
+          Option.bind (json_field "attachment_id" fields) json_string_opt
+        with
+        | Some s -> Ok s
+        | None -> Error "image generator payload missing attachment_id"
+      in
+      (* Attachment_store.parse_id strips the "att_" prefix and returns the
+         validated bare 64-hex sha256, whereas url_of_id expects the full
+         "att_<64hex>" attachment id (see keeper_generate_image.ml:861). *)
+      let* _sha256 = Attachment_store.parse_id raw_att_id in
+      let cover_url = Attachment_store.url_of_id raw_att_id in
+      let* () =
+        if String.starts_with ~prefix:"/api/v1/attachments/att_" cover_url then
+          Ok ()
+        else Error "invalid generated attachment url"
+      in
+      let runtime_id =
+        match Option.bind (json_field "runtime_id" fields) json_string_opt with
+        | Some s when not (String.equal (String.trim s) "") -> s
+        | Some _ | None -> "unknown"
+      in
+      Ok (cover_url, runtime_id)
+  | Tool_result.Failed _ ->
+      let detail =
+        match
+          Safe_ops.parse_json_safe ~context:"keeper_generate_image"
+            exec.raw_output
+        with
+        | Ok (`Assoc fields) -> (
+            match Option.bind (json_field "error" fields) json_string_opt with
+            | Some code when not (String.equal (String.trim code) "") -> (
+                match
+                  Option.bind (json_field "detail" fields) json_string_opt
+                with
+                | Some msg when not (String.equal (String.trim msg) "") ->
+                    code ^ ": " ^ msg
+                | Some _ | None -> code)
+            | Some _ | None -> exec.raw_output)
+        | Ok
+            ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
+            | `List _ )
+        | Error _ ->
+            exec.raw_output
+      in
+      let trimmed = String.trim detail in
+      Error
+        (if String.equal trimmed "" then "image_generation_failed" else trimmed)
+  | Tool_result.Deferred _ -> Error "image_generation_deferred"
+
+let default_generate_lane_cover ~base_path ~prompt :
+    (string * string, string) result =
+  match (Eio_context.get_net_opt (), Eio_context.get_clock_opt ()) with
+  | None, _ | _, None -> Error "no_image_generator_available"
+  | Some net, Some clock -> (
+      if not (default_has_image_generator ()) then
+        Error "no_image_generator_available"
+      else
+        match Eio_guard.execution_context () with
+        | Eio_guard.Non_eio -> Error "no_image_generator_available"
+        | Eio_guard.Eio_fiber -> (
+            try
+              let exec =
+                Eio.Switch.run @@ fun sw ->
+                Keeper_generate_image.handle_with_outcome_for_owner ~base_path
+                  ~sw ~clock ~net ~owner_name:"patchbay-cover"
+                  ~args:
+                    (`Assoc
+                      [ ("prompt", `String prompt)
+                      ; ("aspect_ratio", `String "4:3")
+                      ; ("count", `Int 1)
+                      ])
+                  ()
+              in
+              parse_cover_execution_outcome exec
+            with
+            | Eio.Cancel.Cancelled _ as exn -> raise exn
+            | exn -> Error (Printexc.to_string exn)))
+
+let default_lane_cover_generator : lane_cover_generator =
+  {
+    is_available = default_has_image_generator;
+    generate = default_generate_lane_cover;
+  }
+
+let lane_cover_generator_override : lane_cover_generator option Atomic.t =
+  Atomic.make None
+
+let active_lane_cover_generator () =
+  match Atomic.get lane_cover_generator_override with
+  | Some gen -> gen
+  | None -> default_lane_cover_generator
+
+let with_lane_cover_generator_for_test (gen : lane_cover_generator) f =
+  let prev = Atomic.exchange lane_cover_generator_override (Some gen) in
+  Fun.protect
+    ~finally:(fun () -> Atomic.set lane_cover_generator_override prev)
+    f
+
+let load_snapshot ~(config : Workspace_utils.config)
+    ~(access : Lane_addon_sources.access) : snapshot_view =
+  let base_path = config.base_path in
+  let config_root = config_root_of config in
+  let state, state_error = load_engine_state ~config_root in
+  let state_index = index_engine_state state in
+  let group_scan = Keeper_group_config.scan_dir ~config_root in
+  let group_table = Hashtbl.create (max 4 (List.length group_scan.groups)) in
+  let valid_groups, group_errors =
+    List.fold_left
+      (fun (oks, errs) (gid, res) ->
+        Hashtbl.replace group_table gid res;
+        match res with
+        | Ok group -> (group :: oks, errs)
+        | Error err ->
+            let refused =
+              {
+                id_or_file = Keeper_group_config.id_to_string gid;
+                reason = group_read_error_reason err;
+                detail = Keeper_group_config.read_error_to_string err;
+              }
+            in
+            (oks, refused :: errs))
+      ([], []) group_scan.groups
+  in
+  let valid_groups = List.rev valid_groups in
+  let refused_groups =
+    (match group_scan.dir_error with
+    | None -> []
+    | Some detail ->
+        [
+          {
+            id_or_file = Keeper_group_config.groups_dir ~config_root;
+            reason = "dir_error";
+            detail;
+          };
+        ])
+    @ List.map
+        (fun (filename, detail) ->
+          { id_or_file = filename; reason = "invalid_filename"; detail })
+        group_scan.invalid_files
+    @ List.rev group_errors
+  in
+  let keeper_snapshot =
+    Keeper_types_profile.read_keeper_profile_snapshot ~base_path
+  in
+  let configured_keepers =
+    Keeper_types_profile.snapshot_configured_keeper_names keeper_snapshot
+  in
+  let members_by_group, unresolved_rev =
+    List.fold_left
+      (fun (by_group, unresolved) keeper_name ->
+        match
+          Keeper_types_profile.snapshot_keeper_declaration keeper_snapshot
+            keeper_name
+        with
+        | Error _ -> (by_group, unresolved)
+        | Ok decl -> (
+            match
+              Keeper_group_config.resolve_membership ~groups:group_table
+                ~raw_group:decl.declared_group
+            with
+            | Keeper_group_config.No_group -> (by_group, unresolved)
+            | Keeper_group_config.Member group ->
+                let gid_str = Keeper_group_config.id_to_string group.id in
+                let next =
+                  StringMap.update gid_str
+                    (function
+                      | None -> Some [ keeper_name ]
+                      | Some prev -> Some (keeper_name :: prev))
+                    by_group
+                in
+                (next, unresolved)
+            | Keeper_group_config.Missing_group gid ->
+                let row =
+                  {
+                    keeper_name;
+                    raw_group = Keeper_group_config.id_to_string gid;
+                    status = Unresolved_missing_group;
+                    unresolved_detail = None;
+                  }
+                in
+                (by_group, row :: unresolved)
+            | Keeper_group_config.Invalid_group_reference raw ->
+                let row =
+                  {
+                    keeper_name;
+                    raw_group = raw;
+                    status = Unresolved_invalid_reference;
+                    unresolved_detail = None;
+                  }
+                in
+                (by_group, row :: unresolved)
+            | Keeper_group_config.Unreadable_group (gid, err) ->
+                let row =
+                  {
+                    keeper_name;
+                    raw_group = Keeper_group_config.id_to_string gid;
+                    status = Unresolved_unreadable_group;
+                    unresolved_detail =
+                      Some (Keeper_group_config.read_error_to_string err);
+                  }
+                in
+                (by_group, row :: unresolved)))
+      (StringMap.empty, []) configured_keepers
+  in
+  let groups =
+    List.map
+      (fun (group : Keeper_group_config.t) ->
+        let gid_str = Keeper_group_config.id_to_string group.id in
+        let member_names =
+          Option.value ~default:[] (StringMap.find_opt gid_str members_by_group)
+        in
+        project_group ~base_path ~state ~member_names group)
+      valid_groups
+  in
+  let unresolved_keepers =
+    List.sort
+      (fun (a : unresolved_keeper_view) (b : unresolved_keeper_view) ->
+        String.compare a.keeper_name b.keeper_name)
+      unresolved_rev
+  in
+  let patch_docs, refused_patches = scan_patches_dir ~config_root in
+  let patches =
+    List.map
+      (project_patch ~all_patches:patch_docs ~state ~state_index)
+      patch_docs
+  in
+  let valid_group_ids =
+    List.fold_left
+      (fun acc (g : group_view) -> StringSet.add g.group_id acc)
+      StringSet.empty groups
+  in
+  let patched_groups, active_cable_count, patch_goal_ids =
+    List.fold_left
+      (fun (pg, cables_n, gids) (doc : Patchbay_toml.patch_doc) ->
+        if not doc.enabled then (pg, cables_n, gids)
+        else
+          let gids =
+            List.fold_left
+              (fun acc (_, spec) ->
+                match spec with
+                | `Join _ -> acc
+                | `Gate cond -> collect_gate_goal_ids acc cond
+                | `Switch branches ->
+                    List.fold_left
+                      (fun inner (_, filter) ->
+                        collect_filter_goal_ids inner filter)
+                      acc branches)
+              gids doc.utilities
+          in
+          let pg, cables_n, gids =
+            List.fold_left
+              (fun (pg_acc, n_acc, g_acc) (cable : Patchbay_signal.cable) ->
+                let pg_acc =
+                  add_group_addr ~valid_group_ids pg_acc cable.from_jack.owner
+                in
+                let pg_acc =
+                  add_group_addr ~valid_group_ids pg_acc cable.to_jack.target
+                in
+                let g_acc = collect_filter_goal_ids g_acc cable.filter in
+                let g_acc =
+                  match cable.gate with
+                  | None -> g_acc
+                  | Some cond -> collect_gate_goal_ids g_acc cond
+                in
+                (pg_acc, n_acc + 1, g_acc))
+              (pg, cables_n, gids) doc.cables
+          in
+          let gids =
+            List.fold_left
+              (fun acc (ins : Patchbay_signal.insert_binding) ->
+                match ins.gate with
+                | None -> acc
+                | Some cond -> collect_gate_goal_ids acc cond)
+              gids doc.inserts
+          in
+          (pg, cables_n, gids))
+      (StringSet.empty, 0, StringSet.empty)
+      patch_docs
+  in
+  let idle_voice_count, busy_voice_count, queued_inbox_count, linked_goal_ids =
+    List.fold_left
+      (fun (idle_n, busy_n, inbox_n, gids) (g : group_view) ->
+        let idle_n, busy_n =
+          List.fold_left
+            (fun (i, b) (m : group_member_view) ->
+              match m.member_status with
+              | Member_idle -> (i + 1, b)
+              | Member_busy -> (i, b + 1))
+            (idle_n, busy_n) g.members
+        in
+        let gids =
+          List.fold_left (fun acc gid -> StringSet.add gid acc) gids g.group_goals
+        in
+        (idle_n, busy_n, inbox_n + g.inbox_depth, gids))
+      (0, 0, 0, patch_goal_ids) groups
+  in
+  let active_goal_count =
+    match Goal_store.list_goals_result config () with
+    | Error _ -> 0
+    | Ok goals ->
+        let rollup = Goal_store.compute_rollup goals in
+        rollup.active_count
+        + rollup.verifying_count
+        + rollup.awaiting_confirmation_count
+  in
+  let goal_throughput =
+    {
+      active_goal_count;
+      patched_group_count = StringSet.cardinal patched_groups;
+      idle_voice_count;
+      busy_voice_count;
+      queued_inbox_count;
+      stalled_digest_count = state_index.total_digest_count;
+      active_cable_count;
+      linked_goal_ids = StringSet.elements linked_goal_ids;
+    }
+  in
+  {
+    groups;
+    refused_groups =
+      List.map
+        (sanitize_refused ~base_path ~config_root ~access ~dir_label:"groups")
+        refused_groups;
+    unresolved_keepers;
+    patches;
+    refused_patches =
+      List.map
+        (sanitize_refused ~base_path ~config_root ~access ~dir_label:"patches")
+        refused_patches;
+    available_tools = load_available_tools ();
+    available_addons = load_available_addons ~base_path ~config_root ~access;
+    goal_throughput;
+    state_error =
+      Option.map (sanitize_host_paths ~base_path ~config_root ~access) state_error;
+    configured_keeper_names = configured_keepers;
+    ai_cover_available =
+      is_operator_access access
+      &&
+      (try (active_lane_cover_generator ()).is_available () with
+       | Eio.Cancel.Cancelled _ as exn -> raise exn
+       | _ -> false);
+  }
+
+let sanitize_prompt_fragment raw =
+  let buf = Buffer.create (String.length raw) in
+  let prev_space = ref true in
+  String.iter
+    (fun ch ->
+      let code = Char.code ch in
+      if code < 0x20 || code = 0x7f || ch = '`' || ch = '"' || ch = '\'' then (
+        if not !prev_space then begin
+          Buffer.add_char buf ' ';
+          prev_space := true
+        end)
+      else if ch = ' ' then (
+        if not !prev_space then begin
+          Buffer.add_char buf ' ';
+          prev_space := true
+        end)
+      else begin
+        Buffer.add_char buf ch;
+        prev_space := false
+      end)
+    raw;
+  String.trim (Buffer.contents buf)
+
+let archetype_motif_phrase = function
+  | Some Lane_goal -> "concentric target goal campaign"
+  | Some Lane_pipeline -> "modular multi-stage pipeline bus"
+  | Some Lane_watch -> "precision radar telemetry watch"
+  | Some Lane_solo -> "minimal solo craft workbench"
+  | None -> "modular architectural workflow composition"
+
+let build_lane_cover_prompt ~title ~archetype ~topic =
+  let clean_title = sanitize_prompt_fragment title in
+  let motif = archetype_motif_phrase archetype in
+  let focus_clause =
+    match topic with
+    | None -> ""
+    | Some t ->
+        let clean_topic = sanitize_prompt_fragment t in
+        if String.equal clean_topic "" then "" else "; focus: " ^ clean_topic
+  in
+  Printf.sprintf
+    "Minimalist 4:3 isometric architectural product illustration in the style \
+     of Dieter Rams, Braun, Teenage Engineering, and Swiss Bauhaus. Matte \
+     mineral off-white and charcoal paper ground with soft studio ambient \
+     shadow, one restrained vermilion or brass accent, bold silhouette legible \
+     at thumbnail size. Subject motif: %s; theme: %s%s. Strictly zero text, no \
+     letters, no words, no numbers, no labels, no logos, no watermarks."
+    motif clean_title focus_clause
+
+let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype
+    ~topic : generate_cover_outcome =
+  let trimmed_title = String.trim title in
+  if String.equal trimmed_title "" then
+    Generate_cover_validation_failure "title must not be empty"
+  else if String.length trimmed_title > 160 then
+    Generate_cover_validation_failure "title must be at most 160 bytes"
+  else
+    let topic_res =
+      match topic with
+      | None -> Ok None
+      | Some raw ->
+          let t = String.trim raw in
+          if String.length t > 64 then
+            Error "topic must be at most 64 bytes"
+          else if String.equal t "" then Ok None
+          else Ok (Some t)
+    in
+    match topic_res with
+    | Error msg -> Generate_cover_validation_failure msg
+    | Ok valid_topic -> (
+        let gen = active_lane_cover_generator () in
+        let available =
+          try gen.is_available () with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | _ -> false
+        in
+        if not available then
+          Generate_cover_unavailable "no_image_generator_available"
+        else
+          let prompt =
+            build_lane_cover_prompt ~title:trimmed_title ~archetype
+              ~topic:valid_topic
+          in
+          let config_root = config_root_of config in
+          let scrub reason =
+            sanitize_host_paths ~base_path:config.base_path ~config_root
+              ~access:Lane_addon_sources.Unauthenticated reason
+          in
+          match gen.generate ~base_path:config.base_path ~prompt with
+          | Ok (cover_url, runtime_id) ->
+              if
+                String.starts_with ~prefix:"/api/v1/attachments/" cover_url
+                && not (String.equal (String.trim runtime_id) "")
+              then Generate_cover_ok { cover_url; runtime_id }
+              else Generate_cover_unavailable "invalid generated attachment url"
+          | Error reason -> Generate_cover_unavailable (scrub reason)
+          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+          | exception exn ->
+              Generate_cover_unavailable (scrub (Printexc.to_string exn)))
+
+(* ------------------------------------------------------------------------- *)
+(* Mutation handlers                                                         *)
+(* ------------------------------------------------------------------------- *)
+
+let toml_declares_addon_act toml =
+  match Otoml.Parser.from_string_result toml with
+  | Ok (Otoml.TomlTable pairs) -> (
+      match List.assoc_opt "cables" pairs with
+      | Some (Otoml.TomlArray items | Otoml.TomlTableArray items) ->
+          List.exists
+            (function
+              | Otoml.TomlTable fields | Otoml.TomlInlineTable fields -> (
+                  match List.assoc_opt "to" fields with
+                  | Some (Otoml.TomlString raw) -> (
+                      match Patchbay_toml.parse_in_jack raw with
+                      | Ok
+                          {
+                            Patchbay_signal.port =
+                              Patchbay_signal.In_addon_act _;
+                            _;
+                          } ->
+                          true
+                      | Ok
+                          {
+                            Patchbay_signal.port =
+                              ( Patchbay_signal.In_keeper_inbox
+                              | Patchbay_signal.In_group_dispatch_one
+                              | Patchbay_signal.In_group_route_owner
+                              | Patchbay_signal.In_group_broadcast
+                              | Patchbay_signal.In_group_quorum _
+                              | Patchbay_signal.In_addon_refresh
+                              | Patchbay_signal.In_utility_slot _
+                              | Patchbay_signal.In_utility_trigger );
+                            _;
+                          }
+                      | Error _ ->
+                          false)
+                  | Some
+                      ( Otoml.TomlInteger _ | Otoml.TomlFloat _
+                      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+                      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+                      | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+                      | Otoml.TomlTable _ | Otoml.TomlInlineTable _
+                      | Otoml.TomlTableArray _ )
+                  | None ->
+                      false)
+              | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+              | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+              | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+              | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+              | Otoml.TomlTableArray _ ->
+                  false)
+            items
+      | Some
+          ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+          | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+          | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+          | Otoml.TomlLocalTime _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _ )
+      | None ->
+          false)
+  | Ok
+      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
+      | Otoml.TomlTableArray _ )
+  | Error _ ->
+      false
+
+let save_patch ~(config : Workspace_utils.config)
+    ~(caller : Patchbay_toml.caller) ~id ~toml : save_patch_outcome =
+  let config_root = config_root_of config in
+  match Patchbay_toml.validate_patch_id id with
+  | Error reason -> Save_patch_validation_failure reason
+  | Ok valid_id -> (
+      match ensure_dir config_root with
+      | Error reason -> Save_patch_validation_failure reason
+      | Ok () -> (
+          let write_res =
+            with_patches_lock ~config_root (fun () ->
+                let existing_res =
+                  match load_patch_one ~config_root ~id:valid_id with
+                  | Ok existing_opt -> Ok existing_opt
+                  | Error (Patch_io_error detail) -> Error (`Validation detail)
+                  | Error (Patch_parse_error err) -> (
+                      match caller with
+                      | Patchbay_toml.Operator -> Ok None
+                      | Patchbay_toml.Keeper _ ->
+                          Error
+                            (`Authority
+                              (Printf.sprintf
+                                 "cannot overwrite unreadable existing patch \
+                                  '%s' without operator authority: %s"
+                                 valid_id
+                                 (Patchbay_toml.parse_error_to_string err))))
+                in
+                match existing_res with
+                | Error (`Validation reason) ->
+                    Error (Save_patch_validation_failure reason)
+                | Error (`Authority reason) ->
+                    Error (Save_patch_authority_denied reason)
+                | Ok existing -> (
+                    match Patchbay_toml.parse_toml ~id:valid_id toml with
+                    | Error (Patchbay_toml.Invalid_schema _ as err) -> (
+                        match caller with
+                        | Patchbay_toml.Keeper _ when toml_declares_addon_act toml
+                          ->
+                            Error
+                              (Save_patch_authority_denied
+                                 (Patchbay_toml.auth_error_to_string
+                                    (Patchbay_toml.Operator_authority_required
+                                       "wiring in.act:<action_id> cables \
+                                        requires Operator (CanAdmin)")))
+                        | Patchbay_toml.Keeper _ | Patchbay_toml.Operator ->
+                            Error
+                              (Save_patch_validation_failure
+                                 (Patchbay_toml.parse_error_to_string err)))
+                    | Error
+                        (( Patchbay_toml.Invalid_toml _
+                         | Patchbay_toml.Invalid_graph _ ) as err) ->
+                        Error
+                          (Save_patch_validation_failure
+                             (Patchbay_toml.parse_error_to_string err))
+                    | Ok candidate -> (
+                        match
+                          Patchbay_toml.authorize_write ~caller ~existing
+                            ~candidate
+                        with
+                        | Error auth_err ->
+                            Error
+                              (Save_patch_authority_denied
+                                 (Patchbay_toml.auth_error_to_string auth_err))
+                        | Ok () -> (
+                            match
+                              Patchbay_toml.save_atomic ~config_root ~caller
+                                ~existing candidate
+                            with
+                            | Error reason ->
+                                Error (Save_patch_validation_failure reason)
+                            | Ok () -> Ok candidate))))
+          in
+          match write_res with
+          | Error lock_err -> Save_patch_validation_failure lock_err
+          | Ok (Error outcome) -> outcome
+          | Ok (Ok candidate) ->
+              let normalized =
+                {
+                  candidate with
+                  Patchbay_toml.id = valid_id;
+                  name = String.trim candidate.name;
+                }
+              in
+              let state, _ = load_engine_state ~config_root in
+              let state_index = index_engine_state state in
+              let active_patches, _ = scan_patches_dir ~config_root in
+              let all_patches =
+                if
+                  List.exists
+                    (fun (p : Patchbay_toml.patch_doc) ->
+                      String.equal p.id valid_id)
+                    active_patches
+                then active_patches
+                else normalized :: active_patches
+              in
+              let view =
+                project_patch ~all_patches ~state ~state_index normalized
+              in
+              Save_patch_ok view))
+
+let unlink_patch_file ~config_root ~id : delete_patch_outcome =
+  let path = Patchbay_toml.patch_file_path ~config_root ~id in
+  match Unix.unlink path with
+  | () -> Delete_patch_ok id
+  | exception Unix.Unix_error (code, _, _) ->
+      if code = Unix.ENOENT then Delete_patch_not_found id
+      else
+        Delete_patch_validation_failure
+          (Printf.sprintf "unlink %s: %s" path (Unix.error_message code))
+
+let delete_patch ~(config : Workspace_utils.config)
+    ~(caller : Patchbay_toml.caller) ~id : delete_patch_outcome =
+  let config_root = config_root_of config in
+  match Patchbay_toml.validate_patch_id id with
+  | Error reason -> Delete_patch_validation_failure reason
+  | Ok valid_id -> (
+      match Unix.lstat config_root with
+      | exception Unix.Unix_error (code, _, _) ->
+          if code = Unix.ENOENT then Delete_patch_not_found valid_id
+          else
+            Delete_patch_validation_failure
+              (Printf.sprintf "stat %s: %s" config_root
+                 (Unix.error_message code))
+      | st when st.Unix.st_kind <> Unix.S_DIR ->
+          Delete_patch_validation_failure
+            (Printf.sprintf "%s is not a directory" config_root)
+      | (_ : Unix.stats) -> (
+          match
+            with_patches_lock ~config_root (fun () ->
+                match load_patch_one ~config_root ~id:valid_id with
+                | Ok None -> Delete_patch_not_found valid_id
+                | Error (Patch_io_error detail) ->
+                    Delete_patch_validation_failure detail
+                | Error (Patch_parse_error err) -> (
+                    match caller with
+                    | Patchbay_toml.Operator ->
+                        unlink_patch_file ~config_root ~id:valid_id
+                    | Patchbay_toml.Keeper _ ->
+                        Delete_patch_authority_denied
+                          (Printf.sprintf
+                             "cannot delete unreadable patch '%s' without \
+                              operator authority: %s"
+                             valid_id
+                             (Patchbay_toml.parse_error_to_string err)))
+                | Ok (Some existing) -> (
+                    match Patchbay_toml.authorize_delete ~caller ~existing with
+                    | Error auth_err ->
+                        Delete_patch_authority_denied
+                          (Patchbay_toml.auth_error_to_string auth_err)
+                    | Ok () -> unlink_patch_file ~config_root ~id:valid_id))
+          with
+          | Error lock_err -> Delete_patch_validation_failure lock_err
+          | Ok outcome -> outcome))
+
+let keeper_references_for_group ~exact_slug ~base_path
+    (gid : Keeper_group_config.id) =
+  let target = Keeper_group_config.id_to_string gid in
+  let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
+  let matches_group raw =
+    if exact_slug then
+      match Keeper_group_config.validate_id raw with
+      | Ok parsed -> Keeper_group_config.equal_id parsed gid
+      | Error _ -> false
+    else String.equal (String.trim raw) target
+  in
+  List.fold_left
+    (fun (refs_acc, unreadable_acc) keeper_name ->
+      match Keeper_types_profile.snapshot_keeper_declaration snap keeper_name with
+      | Error _ -> (refs_acc, keeper_name :: unreadable_acc)
+      | Ok decl -> (
+          match decl.declared_group with
+          | Some raw when matches_group raw ->
+              (keeper_name :: refs_acc, unreadable_acc)
+          | Some _ | None -> (refs_acc, unreadable_acc)))
+    ([], []) names
+  |> fun (refs, unreadable) ->
+  (List.sort_uniq String.compare refs, List.sort_uniq String.compare unreadable)
+
+let save_keeper_group ~(config : Workspace_utils.config) ~id ~name ~description
+    ~instructions ~goals : save_group_outcome =
+  let base_path = config.base_path in
+  let config_root = config_root_of config in
+  match Keeper_group_config.validate_id id with
+  | Error reason -> Save_group_validation_failure reason
+  | Ok valid_id -> (
+      let group =
+        {
+          Keeper_group_config.id = valid_id;
+          name;
+          description;
+          instructions;
+          goals;
+        }
+      in
+      match Keeper_group_config.save_atomic ~config_root group with
+      | Error reason -> Save_group_validation_failure reason
+      | Ok () ->
+          let normalized =
+            {
+              group with
+              Keeper_group_config.name = String.trim name;
+              goals = List.map String.trim goals;
+            }
+          in
+          let state, _ = load_engine_state ~config_root in
+          let member_names, _ =
+            keeper_references_for_group ~exact_slug:true ~base_path valid_id
+          in
+          Save_group_ok
+            (project_group ~base_path ~state ~member_names normalized))
+
+let delete_keeper_group ~(config : Workspace_utils.config) ~id :
+    delete_group_outcome =
+  let base_path = config.base_path in
+  let config_root = config_root_of config in
+  match Keeper_group_config.validate_id id with
+  | Error reason -> Delete_group_validation_failure reason
+  | Ok valid_id -> (
+      let referenced_by, unreadable =
+        keeper_references_for_group ~exact_slug:false ~base_path valid_id
+      in
+      match (referenced_by, unreadable) with
+      | [], _ :: _ ->
+          Delete_group_validation_failure
+            (Printf.sprintf
+               "cannot verify whether unreadable keeper declarations reference \
+                group '%s': %s"
+               (Keeper_group_config.id_to_string valid_id)
+               (String.concat ", " unreadable))
+      | _ :: _, _ | [], [] -> (
+          match
+            Keeper_group_config.delete_group ~config_root ~referenced_by
+              ~id:valid_id
+          with
+          | Ok () ->
+              Delete_group_ok (Keeper_group_config.id_to_string valid_id)
+          | Error (Keeper_group_config.Group_not_found gid) ->
+              Delete_group_not_found (Keeper_group_config.id_to_string gid)
+          | Error (Keeper_group_config.Group_has_members { id = gid; members })
+            ->
+              Delete_group_has_members
+                {
+                  conflict_group_id = Keeper_group_config.id_to_string gid;
+                  conflict_members = members;
+                }
+          | Error (Keeper_group_config.Delete_io_error msg) ->
+              Delete_group_validation_failure msg))
+
+let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
+    set_group_outcome =
+  let base_path = config.base_path in
+  let config_root = config_root_of config in
+  match Keeper_id.Keeper_name.of_string keeper_name with
+  | Error reason ->
+      Set_group_validation_failure
+        (Printf.sprintf "invalid keeper name %S: %s" keeper_name reason)
+  | Ok valid_keeper -> (
+      let valid_keeper_name = Keeper_id.Keeper_name.to_string valid_keeper in
+      let keeper_path =
+        Config_dir_resolver.keeper_toml_path_for_base_path ~base_path
+          valid_keeper_name
+      in
+      let profile_check =
+        match Unix.lstat keeper_path with
+        | exception Unix.Unix_error (code, _, _) ->
+            if code = Unix.ENOENT then Error `Not_found
+            else
+              Error
+                (`Validation
+                  (Printf.sprintf "cannot inspect keeper profile '%s': %s"
+                     valid_keeper_name (Unix.error_message code)))
+        | st ->
+            if st.Unix.st_kind <> Unix.S_REG then
+              Error
+                (`Validation
+                  (Printf.sprintf "keeper profile '%s' is not a regular file"
+                     valid_keeper_name))
+            else Ok ()
+      in
+      match profile_check with
+      | Error `Not_found -> Set_group_profile_not_found valid_keeper_name
+      | Error (`Validation reason) -> Set_group_validation_failure reason
+      | Ok () -> (
+          let edit_res =
+            match group_id with
+            | None -> Ok (("group", Keeper_toml_loader.Remove), None)
+            | Some raw ->
+                if String.equal (String.trim raw) "" then
+                  Error
+                    (`Validation
+                      "groupId must not be blank; pass null to unassign")
+                else (
+                  match Keeper_group_config.validate_id raw with
+                  | Error reason -> Error (`Validation reason)
+                  | Ok gid -> (
+                      match Keeper_group_config.load_one ~config_root ~id:gid with
+                      | Ok None ->
+                          Error (`Group_not_found (Keeper_group_config.id_to_string gid))
+                      | Error err ->
+                          Error
+                            (`Validation
+                              (Keeper_group_config.read_error_to_string err))
+                      | Ok (Some _) ->
+                          let gid_str = Keeper_group_config.id_to_string gid in
+                          Ok
+                            ( ( "group"
+                              , Keeper_toml_loader.Set
+                                  (Keeper_toml_loader.Toml_string gid_str) )
+                            , Some gid_str )))
+          in
+          match edit_res with
+          | Error (`Group_not_found missing_id) ->
+              Set_group_not_found missing_id
+          | Error (`Validation reason) -> Set_group_validation_failure reason
+          | Ok (field_edit, resolved_group_id) -> (
+              match
+                Keeper_toml_loader.edit_keeper_toml_fields_strict_staged
+                  ~path:keeper_path [ field_edit ]
+              with
+              | Ok () ->
+                  Keeper_types_profile.invalidate_keeper_profile_snapshots ();
+                  Set_group_ok
+                    {
+                      assigned_keeper_name = valid_keeper_name;
+                      assigned_group_id = resolved_group_id;
+                    }
+              | Error failure ->
+                  (match failure.stage with
+                  | Fs_compat.After_rename ->
+                      Keeper_types_profile.invalidate_keeper_profile_snapshots ()
+                  | Fs_compat.Before_rename -> ());
+                  Set_group_validation_failure
+                    (Fs_compat.atomic_replace_failure_to_string failure))))
+
+(* ------------------------------------------------------------------------- *)
+(* GraphQL schema wiring (invoked once at top level by Graphql_api)          *)
+(* ------------------------------------------------------------------------- *)
+
+let make_fields (type ctx)
+    ~(authorize_read :
+       ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
+    ~(authorize_patch_write :
+       ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result)
+    ~(authorize_patch_delete :
+       ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result)
+    ~(authorize_group_write : ctx -> (Workspace_utils.config, string) result)
+    ~(authorize_group_delete : ctx -> (Workspace_utils.config, string) result)
+    ~(authorize_keeper_group_assign :
+       ctx -> (Workspace_utils.config, string) result)
+    ~(authorize_cover_generate :
+       ctx -> (Workspace_utils.config, string) result) :
+    (ctx, unit) Schema.field * (ctx, unit) Schema.field list =
+  let member_status_typ =
+    Schema.enum "PatchbayMemberStatus"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (member_status_name v) ~value:v)
+           all_of_member_status)
+  in
+  let unresolved_status_typ =
+    Schema.enum "PatchbayUnresolvedStatus"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (unresolved_status_name v) ~value:v)
+           all_of_unresolved_status)
+  in
+  let utility_kind_typ =
+    Schema.enum "PatchbayUtilityKind"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (utility_kind_name v) ~value:v)
+           all_of_utility_kind)
+  in
+  let wake_mode_typ =
+    Schema.enum "PatchbayWakeMode"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (wake_mode_name v) ~value:v)
+           all_of_wake_mode)
+  in
+  let lane_archetype_typ =
+    Schema.enum "PatchbayLaneArchetype"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (lane_archetype_name v) ~value:v)
+           all_of_lane_archetype)
+  in
+  let lane_archetype_arg_typ =
+    Arg.enum "PatchbayLaneArchetype"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (lane_archetype_name v) ~value:v)
+           all_of_lane_archetype)
+  in
+  let group_member_typ =
+    Schema.obj "PatchbayGroupMember"
+      ~fields:
+        [ Schema.field "name"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (m : group_member_view) -> m.member_name)
+        ; Schema.field "status"
+            ~typ:(Schema.non_null member_status_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (m : group_member_view) -> m.member_status)
+        ]
+  in
+  let inbox_item_typ =
+    Schema.obj "PatchbayInboxItem"
+      ~fields:
+        [ Schema.field "itemId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : inbox_item_view) -> i.item_id)
+        ; Schema.field "eventId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : inbox_item_view) -> i.event_id)
+        ; Schema.field "source"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : inbox_item_view) -> i.source)
+        ; Schema.field "subjectKey"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : inbox_item_view) -> i.subject_key)
+        ; Schema.field "fact"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : inbox_item_view) -> i.fact)
+        ; Schema.field "wake"
+            ~typ:(Schema.non_null wake_mode_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : inbox_item_view) -> i.wake)
+        ; Schema.field "excludeActor"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : inbox_item_view) -> i.exclude_actor)
+        ; Schema.field "cableId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : inbox_item_view) -> i.cable_id)
+        ; Schema.field "patchId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : inbox_item_view) -> i.inbox_patch_id)
+        ]
+  in
+  let group_typ =
+    Schema.obj "PatchbayGroup"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.group_id)
+        ; Schema.field "name"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.group_name)
+        ; Schema.field "description"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.group_description)
+        ; Schema.field "instructions"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.group_instructions)
+        ; Schema.field "goals"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.group_goals)
+        ; Schema.field "members"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null group_member_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.members)
+        ; Schema.field "inboxDepth"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.inbox_depth)
+        ; Schema.field "inboxItems"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null inbox_item_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.inbox_items)
+        ]
+  in
+  let refused_file_typ =
+    Schema.obj "PatchbayRefusedFile"
+      ~fields:
+        [ Schema.field "idOrFile"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : refused_file_view) -> r.id_or_file)
+        ; Schema.field "reason"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : refused_file_view) -> r.reason)
+        ; Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : refused_file_view) -> r.detail)
+        ]
+  in
+  let unresolved_keeper_typ =
+    Schema.obj "PatchbayUnresolvedKeeper"
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : unresolved_keeper_view) -> u.keeper_name)
+        ; Schema.field "rawGroup"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : unresolved_keeper_view) -> u.raw_group)
+        ; Schema.field "status"
+            ~typ:(Schema.non_null unresolved_status_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : unresolved_keeper_view) -> u.status)
+        ; Schema.field "detail"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : unresolved_keeper_view) -> u.unresolved_detail)
+        ]
+  in
+  let switch_branch_typ =
+    Schema.obj "PatchbaySwitchBranch"
+      ~fields:
+        [ Schema.field "branch"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (b : switch_branch_view) -> b.branch)
+        ; Schema.field "whenFilter"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (b : switch_branch_view) -> b.branch_filter)
+        ]
+  in
+  let join_progress_typ =
+    Schema.obj "PatchbayJoinProgress"
+      ~fields:
+        [ Schema.field "subjectKey"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (j : join_progress_view) -> j.join_subject_key)
+        ; Schema.field "arrived"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (j : join_progress_view) -> j.arrived)
+        ; Schema.field "total"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (j : join_progress_view) -> j.total)
+        ; Schema.field "arrivedSlots"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (j : join_progress_view) -> j.arrived_slots)
+        ]
+  in
+  let utility_typ =
+    Schema.obj "PatchbayUtility"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : utility_view) -> u.utility_id)
+        ; Schema.field "kind"
+            ~typ:(Schema.non_null utility_kind_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : utility_view) -> u.utility_kind)
+        ; Schema.field "slots"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : utility_view) -> u.slots)
+        ; Schema.field "gate"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : utility_view) -> u.utility_gate)
+        ; Schema.field "branches"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null switch_branch_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : utility_view) -> u.branches)
+        ; Schema.field "joinProgress"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null join_progress_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : utility_view) -> u.join_progress)
+        ]
+  in
+  let cable_typ =
+    Schema.obj "PatchbayCable"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.cable_view_id)
+        ; Schema.field "fromJack"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.from_jack)
+        ; Schema.field "toJack"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.to_jack)
+        ; Schema.field "wake"
+            ~typ:(Schema.non_null wake_mode_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.cable_wake)
+        ; Schema.field "whenFilter"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.when_filter)
+        ; Schema.field "excludeActor"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.cable_exclude_actor)
+        ; Schema.field "gate"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.cable_gate)
+        ; Schema.field "lastDigest"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.last_digest)
+        ; Schema.field "lastSubjectKey"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.last_subject_key)
+        ; Schema.field "lastFiredAt"
+            ~typ:Schema.float
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.last_fired_at)
+        ]
+  in
+  let insert_typ =
+    Schema.obj "PatchbayInsert"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : insert_view) -> i.insert_id)
+        ; Schema.field "targetScope"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : insert_view) -> i.target_scope)
+        ; Schema.field "point"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : insert_view) -> i.point)
+        ; Schema.field "handlerAddon"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : insert_view) -> i.handler_addon)
+        ; Schema.field "gate"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : insert_view) -> i.insert_gate)
+        ]
+  in
+  let patch_typ =
+    Schema.obj "PatchbayPatch"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.patch_id)
+        ; Schema.field "name"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.patch_name)
+        ; Schema.field "description"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.patch_description)
+        ; Schema.field "enabled"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.patch_enabled)
+        ; Schema.field "operatorAuthority"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.operator_authority)
+        ; Schema.field "toml"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.toml)
+        ; Schema.field "utilities"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null utility_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.utilities)
+        ; Schema.field "cables"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null cable_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.cables)
+        ; Schema.field "inserts"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null insert_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.inserts)
+        ; Schema.field "archetype"
+            ~typ:lane_archetype_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.archetype)
+        ; Schema.field "cover"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.cover)
+        ]
+  in
+  let tool_port_typ =
+    Schema.obj "PatchbayToolPort"
+      ~fields:
+        [ Schema.field "toolName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : tool_port_view) -> t.tool_name)
+        ; Schema.field "category"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : tool_port_view) -> t.category)
+        ; Schema.field "outPorts"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : tool_port_view) -> t.tool_out_ports)
+        ]
+  in
+  let addon_port_typ =
+    Schema.obj "PatchbayAddonPort"
+      ~fields:
+        [ Schema.field "runId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : addon_port_view) -> a.run_id)
+        ; Schema.field "installationId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : addon_port_view) -> a.installation_id)
+        ; Schema.field "enabled"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : addon_port_view) -> a.addon_enabled)
+        ; Schema.field "title"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : addon_port_view) -> a.addon_title)
+        ; Schema.field "outputs"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : addon_port_view) -> a.outputs)
+        ; Schema.field "actions"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : addon_port_view) -> a.actions)
+        ; Schema.field "inPorts"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : addon_port_view) -> a.addon_in_ports)
+        ; Schema.field "outPorts"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : addon_port_view) -> a.addon_out_ports)
+        ]
+  in
+  let goal_throughput_typ =
+    Schema.obj "PatchbayGoalThroughput"
+      ~fields:
+        [ Schema.field "activeGoalCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : goal_throughput_view) -> t.active_goal_count)
+        ; Schema.field "patchedGroupCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : goal_throughput_view) -> t.patched_group_count)
+        ; Schema.field "idleVoiceCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : goal_throughput_view) -> t.idle_voice_count)
+        ; Schema.field "busyVoiceCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : goal_throughput_view) -> t.busy_voice_count)
+        ; Schema.field "queuedInboxCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : goal_throughput_view) -> t.queued_inbox_count)
+        ; Schema.field "stalledDigestCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : goal_throughput_view) ->
+              t.stalled_digest_count)
+        ; Schema.field "activeCableCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : goal_throughput_view) -> t.active_cable_count)
+        ; Schema.field "linkedGoalIds"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : goal_throughput_view) -> t.linked_goal_ids)
+        ]
+  in
+  let snapshot_typ =
+    Schema.obj "PatchbaySnapshot"
+      ~fields:
+        [ Schema.field "groups"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null group_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.groups)
+        ; Schema.field "refusedGroups"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null refused_file_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.refused_groups)
+        ; Schema.field "unresolvedKeepers"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null unresolved_keeper_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.unresolved_keepers)
+        ; Schema.field "patches"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null patch_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.patches)
+        ; Schema.field "refusedPatches"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null refused_file_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.refused_patches)
+        ; Schema.field "availableTools"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null tool_port_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.available_tools)
+        ; Schema.field "availableAddons"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null addon_port_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.available_addons)
+        ; Schema.field "goalThroughput"
+            ~typ:(Schema.non_null goal_throughput_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.goal_throughput)
+        ; Schema.field "stateError"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.state_error)
+        ; Schema.field "configuredKeeperNames"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.configured_keeper_names)
+        ; Schema.field "aiCoverAvailable"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.ai_cover_available)
+        ]
+  in
+  (* Mutation union member object types *)
+  let save_patch_success_typ =
+    Schema.obj "SavePatchSuccess"
+      ~fields:
+        [ Schema.field "patch"
+            ~typ:(Schema.non_null patch_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p)
+        ]
+  in
+  let patch_validation_failure_typ =
+    Schema.obj "PatchValidationFailure"
+      ~fields:
+        [ Schema.field "reason"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (reason : string) -> reason)
+        ]
+  in
+  let patch_authority_denied_typ =
+    Schema.obj "PatchAuthorityDenied"
+      ~fields:
+        [ Schema.field "reason"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (reason : string) -> reason)
+        ]
+  in
+  let save_patch_result_typ : (ctx, [ `SavePatchResult ]) Schema.abstract_typ =
+    Schema.union "SavePatchResult"
+  in
+  let save_patch_as_success =
+    Schema.add_type save_patch_result_typ save_patch_success_typ
+  in
+  let save_patch_as_validation_failure =
+    Schema.add_type save_patch_result_typ patch_validation_failure_typ
+  in
+  let save_patch_as_authority_denied =
+    Schema.add_type save_patch_result_typ patch_authority_denied_typ
+  in
+  let delete_patch_success_typ =
+    Schema.obj "DeletePatchSuccess"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (id : string) -> id)
+        ]
+  in
+  let patch_not_found_typ =
+    Schema.obj "PatchNotFound"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (id : string) -> id)
+        ]
+  in
+  let delete_patch_result_typ :
+      (ctx, [ `DeletePatchResult ]) Schema.abstract_typ =
+    Schema.union "DeletePatchResult"
+  in
+  let delete_patch_as_success =
+    Schema.add_type delete_patch_result_typ delete_patch_success_typ
+  in
+  let delete_patch_as_not_found =
+    Schema.add_type delete_patch_result_typ patch_not_found_typ
+  in
+  let delete_patch_as_authority_denied =
+    Schema.add_type delete_patch_result_typ patch_authority_denied_typ
+  in
+  let delete_patch_as_validation_failure =
+    Schema.add_type delete_patch_result_typ patch_validation_failure_typ
+  in
+  let save_keeper_group_success_typ =
+    Schema.obj "SaveKeeperGroupSuccess"
+      ~fields:
+        [ Schema.field "group"
+            ~typ:(Schema.non_null group_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g)
+        ]
+  in
+  let keeper_group_validation_failure_typ =
+    Schema.obj "KeeperGroupValidationFailure"
+      ~fields:
+        [ Schema.field "reason"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (reason : string) -> reason)
+        ]
+  in
+  let save_keeper_group_result_typ :
+      (ctx, [ `SaveKeeperGroupResult ]) Schema.abstract_typ =
+    Schema.union "SaveKeeperGroupResult"
+  in
+  let save_group_as_success =
+    Schema.add_type save_keeper_group_result_typ save_keeper_group_success_typ
+  in
+  let save_group_as_validation_failure =
+    Schema.add_type save_keeper_group_result_typ
+      keeper_group_validation_failure_typ
+  in
+  let delete_keeper_group_success_typ =
+    Schema.obj "DeleteKeeperGroupSuccess"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (id : string) -> id)
+        ]
+  in
+  let keeper_group_not_found_typ =
+    Schema.obj "KeeperGroupNotFound"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (id : string) -> id)
+        ]
+  in
+  let group_has_members_typ =
+    Schema.obj "GroupHasMembers"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : group_has_members_view) -> c.conflict_group_id)
+        ; Schema.field "members"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : group_has_members_view) -> c.conflict_members)
+        ]
+  in
+  let delete_keeper_group_result_typ :
+      (ctx, [ `DeleteKeeperGroupResult ]) Schema.abstract_typ =
+    Schema.union "DeleteKeeperGroupResult"
+  in
+  let delete_group_as_success =
+    Schema.add_type delete_keeper_group_result_typ
+      delete_keeper_group_success_typ
+  in
+  let delete_group_as_not_found =
+    Schema.add_type delete_keeper_group_result_typ keeper_group_not_found_typ
+  in
+  let delete_group_as_has_members =
+    Schema.add_type delete_keeper_group_result_typ group_has_members_typ
+  in
+  let delete_group_as_validation_failure =
+    Schema.add_type delete_keeper_group_result_typ
+      keeper_group_validation_failure_typ
+  in
+  let set_keeper_group_success_typ =
+    Schema.obj "SetKeeperGroupSuccess"
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (v : set_group_success_view) ->
+              v.assigned_keeper_name)
+        ; Schema.field "groupId"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (v : set_group_success_view) ->
+              v.assigned_group_id)
+        ]
+  in
+  let keeper_profile_not_found_typ =
+    Schema.obj "KeeperProfileNotFound"
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (keeper_name : string) -> keeper_name)
+        ]
+  in
+  let set_keeper_group_result_typ :
+      (ctx, [ `SetKeeperGroupResult ]) Schema.abstract_typ =
+    Schema.union "SetKeeperGroupResult"
+  in
+  let set_group_as_success =
+    Schema.add_type set_keeper_group_result_typ set_keeper_group_success_typ
+  in
+  let set_group_as_not_found =
+    Schema.add_type set_keeper_group_result_typ keeper_group_not_found_typ
+  in
+  let set_group_as_profile_not_found =
+    Schema.add_type set_keeper_group_result_typ keeper_profile_not_found_typ
+  in
+  let set_group_as_validation_failure =
+    Schema.add_type set_keeper_group_result_typ
+      keeper_group_validation_failure_typ
+  in
+  let generate_lane_cover_success_typ =
+    Schema.obj "GenerateLaneCoverSuccess"
+      ~fields:
+        [ Schema.field "coverUrl"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (v : generate_cover_success_view) -> v.cover_url)
+        ; Schema.field "runtimeId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (v : generate_cover_success_view) -> v.runtime_id)
+        ]
+  in
+  let lane_cover_generator_unavailable_typ =
+    Schema.obj "LaneCoverGeneratorUnavailable"
+      ~fields:
+        [ Schema.field "reason"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (reason : string) -> reason)
+        ]
+  in
+  let lane_cover_validation_failure_typ =
+    Schema.obj "LaneCoverValidationFailure"
+      ~fields:
+        [ Schema.field "reason"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (reason : string) -> reason)
+        ]
+  in
+  let generate_lane_cover_result_typ :
+      (ctx, [ `GenerateLaneCoverResult ]) Schema.abstract_typ =
+    Schema.union "GenerateLaneCoverResult"
+  in
+  let generate_cover_as_success =
+    Schema.add_type generate_lane_cover_result_typ
+      generate_lane_cover_success_typ
+  in
+  let generate_cover_as_unavailable =
+    Schema.add_type generate_lane_cover_result_typ
+      lane_cover_generator_unavailable_typ
+  in
+  let generate_cover_as_validation_failure =
+    Schema.add_type generate_lane_cover_result_typ
+      lane_cover_validation_failure_typ
+  in
+  let query_field =
+    Schema.io_field "patchbay"
+      ~typ:(Schema.non_null snapshot_typ)
+      ~args:Arg.[]
+      ~resolve:(fun info () ->
+        match authorize_read info.ctx with
+        | Error msg -> Error msg
+        | Ok (config, access) ->
+            Ok
+              (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   load_snapshot ~config ~access)))
+  in
+  let mutation_fields =
+    [ Schema.io_field "savePatch"
+        ~typ:(Schema.non_null save_patch_result_typ)
+        ~args:
+          Arg.
+            [ arg "id" ~typ:(non_null string)
+            ; arg "toml" ~typ:(non_null string)
+            ]
+        ~resolve:(fun info () id toml ->
+          match authorize_patch_write info.ctx with
+          | Error msg -> Error msg
+          | Ok (config, caller) ->
+              let outcome =
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                  (fun () -> save_patch ~config ~caller ~id ~toml)
+              in
+              Ok
+                (match outcome with
+                | Save_patch_ok patch -> save_patch_as_success patch
+                | Save_patch_validation_failure reason ->
+                    save_patch_as_validation_failure reason
+                | Save_patch_authority_denied reason ->
+                    save_patch_as_authority_denied reason))
+    ; Schema.io_field "deletePatch"
+        ~typ:(Schema.non_null delete_patch_result_typ)
+        ~args:Arg.[ arg "id" ~typ:(non_null string) ]
+        ~resolve:(fun info () id ->
+          match authorize_patch_delete info.ctx with
+          | Error msg -> Error msg
+          | Ok (config, caller) ->
+              let outcome =
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                  (fun () -> delete_patch ~config ~caller ~id)
+              in
+              Ok
+                (match outcome with
+                | Delete_patch_ok deleted_id ->
+                    delete_patch_as_success deleted_id
+                | Delete_patch_not_found missing_id ->
+                    delete_patch_as_not_found missing_id
+                | Delete_patch_authority_denied reason ->
+                    delete_patch_as_authority_denied reason
+                | Delete_patch_validation_failure reason ->
+                    delete_patch_as_validation_failure reason))
+    ; Schema.io_field "saveKeeperGroup"
+        ~typ:(Schema.non_null save_keeper_group_result_typ)
+        ~args:
+          Arg.
+            [ arg "id" ~typ:(non_null string)
+            ; arg "name" ~typ:(non_null string)
+            ; arg "description" ~typ:(non_null string)
+            ; arg "instructions" ~typ:(non_null string)
+            ; arg "goals" ~typ:(non_null (list (non_null string)))
+            ]
+        ~resolve:(fun info () id name description instructions goals ->
+          match authorize_group_write info.ctx with
+          | Error msg -> Error msg
+          | Ok config ->
+              let outcome =
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                  (fun () ->
+                    save_keeper_group ~config ~id ~name ~description
+                      ~instructions ~goals)
+              in
+              Ok
+                (match outcome with
+                | Save_group_ok group -> save_group_as_success group
+                | Save_group_validation_failure reason ->
+                    save_group_as_validation_failure reason))
+    ; Schema.io_field "deleteKeeperGroup"
+        ~typ:(Schema.non_null delete_keeper_group_result_typ)
+        ~args:Arg.[ arg "id" ~typ:(non_null string) ]
+        ~resolve:(fun info () id ->
+          match authorize_group_delete info.ctx with
+          | Error msg -> Error msg
+          | Ok config ->
+              let outcome =
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                  (fun () -> delete_keeper_group ~config ~id)
+              in
+              Ok
+                (match outcome with
+                | Delete_group_ok deleted_id ->
+                    delete_group_as_success deleted_id
+                | Delete_group_not_found missing_id ->
+                    delete_group_as_not_found missing_id
+                | Delete_group_has_members conflict ->
+                    delete_group_as_has_members conflict
+                | Delete_group_validation_failure reason ->
+                    delete_group_as_validation_failure reason))
+    ; Schema.io_field "setKeeperGroup"
+        ~typ:(Schema.non_null set_keeper_group_result_typ)
+        ~args:
+          Arg.
+            [ arg "keeperName" ~typ:(non_null string)
+            ; arg "groupId" ~typ:string
+            ]
+        ~resolve:(fun info () keeper_name group_id ->
+          match authorize_keeper_group_assign info.ctx with
+          | Error msg -> Error msg
+          | Ok config ->
+              let outcome =
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                  (fun () ->
+                    set_keeper_group ~config ~keeper_name ~group_id)
+              in
+              Ok
+                (match outcome with
+                | Set_group_ok view -> set_group_as_success view
+                | Set_group_not_found missing_id ->
+                    set_group_as_not_found missing_id
+                | Set_group_profile_not_found missing_keeper ->
+                    set_group_as_profile_not_found missing_keeper
+                | Set_group_validation_failure reason ->
+                    set_group_as_validation_failure reason))
+    ; Schema.io_field "generateLaneCover"
+        ~typ:(Schema.non_null generate_lane_cover_result_typ)
+        ~args:
+          Arg.
+            [ arg "archetype" ~typ:lane_archetype_arg_typ
+            ; arg "title" ~typ:(non_null string)
+            ; arg "topic" ~typ:string
+            ]
+        ~resolve:(fun info () archetype title topic ->
+          match authorize_cover_generate info.ctx with
+          | Error msg -> Error msg
+          | Ok config ->
+              (* Runs on the caller Eio fiber because Eio.Switch.run + net/clock
+                 require an active Eio context; non-Eio callers return
+                 LaneCoverGeneratorUnavailable gracefully. *)
+              Ok
+                (match generate_lane_cover ~config ~title ~archetype ~topic with
+                | Generate_cover_ok view -> generate_cover_as_success view
+                | Generate_cover_unavailable reason ->
+                    generate_cover_as_unavailable reason
+                | Generate_cover_validation_failure reason ->
+                    generate_cover_as_validation_failure reason))
+    ]
+  in
+  (query_field, mutation_fields)

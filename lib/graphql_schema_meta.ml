@@ -290,8 +290,13 @@ let parse_type_meta json =
             type_enum_values =
               basic_list "enumValues" json
               |> List.filter_map (basic_string "name");
+            (* The library builds this list by consing, so introspection
+               returns input fields in reverse declaration order. Restore the
+               declaration order so the printed SDL keeps it. *)
             type_input_fields =
-              List.map parse_arg_meta (basic_list "inputFields" json);
+              basic_list "inputFields" json
+              |> List.map parse_arg_meta
+              |> List.rev;
           })
         type_kind
   | None, None | None, Some _ | Some _, None -> None

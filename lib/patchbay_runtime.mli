@@ -1,0 +1,76 @@
+(** Patchbay_runtime — Stage 2 live runtime executor for the unified MASC
+    modular patchbay.
+
+    Owns cooperatively lock-serialized atomic persistence of
+    [<config_root>/patchbay-state.json] via {!File_lock_eio} and
+    {!Fs_compat.save_file_atomic_strict},
+    evaluates {!Patchbay_engine.step_trigger} and
+    {!Patchbay_engine.drain_group_on_member_idle} against live workspace
+    rosters, goals, approvals, and task ownership, and dispatches resulting
+    effects strictly outside the state lock:
+    - [Wake_keeper] with [Wake_now] -> one-shot [masc.keeper_wake] schedule due
+      at [now] via {!Keeper_schedule_creation_admission.run} +
+      {!Schedule_service.create} ([System_request], [One_shot]).
+    - [Wake_keeper] with [Wake_at_tick] -> same schedule path rounded up to the
+      5-minute grid ([Float.ceil (now /. 300.0) *. 300.0]).
+    - [Wake_keeper] with [Wake_carry] -> durable atomic receipt appended to
+      [<config_root>/patchbay-carry/<keeper>.json] with no immediate schedule.
+    - [Trigger_addon_refresh] -> live [Observe] dispatch via
+      {!Lane_addon_runtime} (non-fatal if no worker is running).
+    - Broadcasts an SSE [patchbay_updated] workspace notification after durable
+      state changes.
+
+    No numeric hop or turn caps are imposed. *)
+
+val state_file_path : config_root:string -> string
+(** Canonical durable engine state path: [<config_root>/patchbay-state.json]. *)
+
+val carry_file_path :
+  config_root:string -> keeper_name:string -> (string, string) result
+(** Validated carry-receipt path: [<config_root>/patchbay-carry/<keeper>.json].
+    Refuses invalid or traversal-bearing [keeper_name] values via
+    {!Keeper_id.Keeper_name.of_string}. *)
+
+val tick_due_at : float -> float
+(** Round a Unix timestamp in seconds up to the 5-minute ([300.0]s) wake grid. *)
+
+val emit_trigger :
+  config:Workspace.config ->
+  ?now:float ->
+  Patchbay_signal.trigger_envelope ->
+  (Patchbay_engine.dispatched_effect list, string) result
+(** Route [envelope] across all active enabled patches, atomically persist
+    updated engine state to [<config_root>/patchbay-state.json], execute
+    dispatched effects outside the durable state lock, and broadcast an SSE refresh
+    event when state changed or effects were dispatched.
+
+    Returns [Ok []] immediately without locking or reading
+    [<config_root>/patchbay-state.json] when no active enabled patches exist.
+    Otherwise returns [Error detail] if [<config_root>/patchbay-state.json] is
+    corrupt / unreadable or cannot be persisted atomically, without overwriting
+    the file. *)
+
+val on_keeper_idle :
+  config:Workspace.config -> ?now:float -> keeper_name:string -> unit -> unit
+(** Drain at most one eligible pending work-stealing inbox item for
+    [keeper_name]'s resolved group via
+    {!Patchbay_engine.drain_group_on_member_idle}, persisting the updated state
+    before dispatching any resulting [Wake_keeper] effect. Non-fatal on error
+    (logs a warning). *)
+
+val install : unit -> unit
+(** Idempotently chain workspace lifecycle hooks
+    ({!Workspace_hooks.observe_task_transition_fn},
+    {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
+    installed hooks first, and register the {!Tool_dispatch} dispatch observer. *)
+
+val register_active_config : Workspace.config -> unit
+(** Record the active server workspace configuration observed by process-wide
+    tool-dispatch and turn-finished observers. *)
+
+val on_keeper_turn_finished : base_path:string -> keeper_name:string -> unit
+(** Non-blocking turn-completion notification called after
+    {!Keeper_registry.mark_turn_finished}. When {!install} has run and an Eio
+    root switch is live, forks a child fiber that yields before emitting
+    [Turn_closed] and calling {!on_keeper_idle}. Safe no-op if uninstalled or
+    shutting down. *)

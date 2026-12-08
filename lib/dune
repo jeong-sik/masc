@@ -140,7 +140,8 @@
   keeper_chat_store_approval_lifecycle
   keeper_chat_store_audio_clip
   keeper_chat_store_turn_transcript
-  keeper_runtime_trust_snapshot_core)
+  keeper_runtime_trust_snapshot_core
+  graphql_patchbay)
  (libraries
   masc.sse_queue_inventory
   masc.draft_block
@@ -346,7 +347,8 @@
   masc.embedded_config
   masc.embedded_browser_addon
   masc.embedded_exact_addons
-  masc.fusion_core)
+  masc.fusion_core
+  masc.patchbay)
  (preprocess
   (pps
    ppx_deriving_yojson

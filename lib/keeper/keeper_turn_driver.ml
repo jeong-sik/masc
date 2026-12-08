@@ -3597,6 +3597,9 @@ let run_named
                   ~loader_present:native_loader_present
                   ~full_tools:tools
                   ~callable_tools:agent_core_tools
+            ; (* Every tool the turn can run: a reader behind the listing is
+                 one the model can load and call. *)
+              image_reader = Keeper_model_input_image_handle.image_reader_of_tools tools
             ; initial_messages
             ; model_input_projection
             ; (* Keeper policy knobs, injected from the resolved layer like

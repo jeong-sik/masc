@@ -335,6 +335,16 @@ execution_timeout_sec = 120.0
 # Seconds one execution-trust compute may take, at least 1. Keep it below the
 # 60 s trust refresh interval and below execution_timeout_sec.
 execution_trust_timeout_sec = 30.0
+# Seconds one full shell render may take, at least 1.
+shell_timeout_sec = 16.0
+# Seconds one light shell render may take, at least 0.5. Keep it below
+# shell_timeout_sec.
+shell_light_timeout_sec = 8.0
+# The shell pre-warm at server start: seconds its render may take, at least 1,
+# and seconds the whole pre-warm may take, at least 5. Keep the outer budget
+# above the inner one so a slow render ends as a render timeout.
+shell_prewarm_inner_timeout_sec = 30.0
+shell_prewarm_outer_timeout_sec = 35.0
 
 [web_search]
 # Use an HTTP(S) base with an optional port and path prefix. Omit queries and

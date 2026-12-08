@@ -48,7 +48,7 @@ Members 탭에서 사람을 관리자로 올리고, 내리고, 비활성화하�
 ### 1.2 읽는 길
 
 - 구성원 목록 `GET /api/v1/auth/members` 는 지금 상태(누가 관리자이고 활성인가)만 준다. 어떻게 그렇게 됐는지는 준다고 정해진 것이 없다.
-- 권한 종류 `Read_audit_metadata` 는 `authz_types.ml` 에 정의와 문자열 변환만 있고, 쓰는 곳이 없다(`rg Read_audit_metadata lib/`).
+- 권한 종류 `Read_audit_metadata` 는 `authz_types.ml`·`.mli` 에만 있다. 정의, 문자열 변환, `is_management` 의 `false` 쪽 나열이 전부이고, 다른 모듈에서 쓰는 곳이 없다(`rg Read_audit_metadata lib/`).
 - 대시보드의 Members 탭은 승격·삭제 확인 문구에 사람의 전체 ID 를 보여 준다. 그 확인 뒤의 흔적은 어디에서도 읽을 수 없다.
 
 ### 1.3 왜 지금인가
@@ -89,19 +89,29 @@ type entry = { seq : int; at_ms : int; author : Authz_records.Author.t; change :
 ### 2.2 뽑는 함수
 
 ```ocaml
-val of_record : Authz_record.t -> entry option
+val of_record : Authz_record.t -> (entry option, error) result
 ```
 
-`Kind.t` 를 모두 적는 `match` 다. 보이지 않을 종류도 `_ ->` 로 묶지 않고 하나씩 `None` 으로 적는다.
+`Kind.t` 를 모두 적는 `match` 다. 보이지 않을 종류도 `_ ->` 로 묶지 않고 하나씩 `Ok None` 으로 적는다.
+보일 종류의 본문을 읽지 못하면 건너뛰지 않고 `Error` 를 낸다. 로그에 붙은 기록은 이 함수에서도 읽혀야 해서, 이 오류는 보고할 결함이다.
 새 종류가 생기면 컴파일이 여기서 멈춘다. 그 종류를 보일지 말지는 그때 정한다.
 `Authz_record.admits` 가 이미 같은 방식으로 새 종류를 막고 있다.
 
 ### 2.3 둘 자리
 
-`Authz_state.apply` 가 기록을 접는 자리다. 부트스트랩 때 로그를 다시 접을 때와, 새 줄이 붙을 때 모두 이 함수를 지난다.
-읽기 모델은 이 함수가 성공한 기록(`Ok applied`)만 받는다. 거절된 기록은 항목이 되지 않는다.
+고리는 `Authz_state.apply` 에 걸지 않는다. `apply` 는 기록이 로그에 붙기 전에 불린다.
+`authz_zone.ml` 의 쓰기 경로(`in_zone`)는 `apply` 가 `Ok` 를 낸 뒤에도 settlement 확정, intent 쓰기, `L.append` 를 차례로 하고, 어느 단계에서든 `Error` 로 끝날 수 있다(`Intent_not_written`, `Record_not_appended`).
+닫을 블록이 있으면 기록을 `R.closing` 으로 다시 만들어 `apply` 를 한 번 더 부른다.
+`apply` 의 `Ok` 에 걸면 로그에 없는 삭제와 관리자 내림이 활동 기록에 나오고, 닫는 기록은 항목이 둘이 된다.
 
-- 위치: `Authz_state` 옆의 모듈 `Authz_change_view`. `Authz_state` 의 필드가 되지 않고, `Authz_state.t` 를 만드는 쪽이 기록과 함께 넘긴다.
+항목은 기록이 로그에 있다고 확정된 두 자리에서만 받는다.
+
+- 재생: `Authz_zone.Replay.step` 의 `Ok` 분기. 부트스트랩이 로그를 다시 접을 때 줄마다 지난다.
+- 쓰기: `in_zone` 에서 `L.append` 가 `Ok head` 를 낸 뒤, 스냅숏을 게시하는 `Atomic.set t.current snapshot` 자리. 항목은 실제로 붙은 기록에서 하나만 뽑는다. 닫는 블록이 있으면 다시 만든 기록이 그 기록이다.
+
+`Authz_state.apply` 의 production 호출처는 이 둘이 전부다. main 의 `authz_zone.ml` 에서 재생 한 곳, 쓰기 한 곳이고, 나머지 호출은 시험이다(9).
+
+- 위치: `Authz_state` 옆의 모듈 `Authz_change_view`. 고리는 게시되는 스냅숏(`{ state; head }`)의 필드다. 그래야 3.1 이 답하는 `head.seq`·`head.hash` 와 항목 목록이 같은 시점을 가리킨다. 따로 두면 Atomic 둘 사이에서 머리와 목록이 어긋날 수 있다. 재생 쪽에서는 `Replay.t` 가 같은 고리를 들고, 재생이 끝나면 첫 스냅숏에 넣는다.
 - 크기: 최근 N개의 고리(ring). N 은 코드 상수가 아니라 TOML 값이다(8 의 3).
 - 메모리 밖에서 읽는 일은 하지 않는다. 고리보다 오래된 기록은 `authz.jsonl` 에 있고, 화면은 그렇다고 알려 준다.
 
@@ -174,11 +184,12 @@ Account 의 관리자 탭 「활동 기록」. 새 줄이 위에 온다.
 
 | 층 | 내용 | 확인 |
 |---|---|---|
-| 1 | `Authz_change_view` + `of_record` + 고리. `Authz_state.apply` 의 호출 자리 연결 | 종류마다 항목이 나오는 시험. 거절된 기록이 항목이 되지 않는 시험. 고리가 N 에서 오래된 쪽을 버리는 시험 |
+| 1a | `Authz_change_view` + `of_record` + 고리. 어디에도 연결하지 않는다 | 종류마다 항목이 나오는 시험. 고리가 N 에서 오래된 쪽을 버리는 시험 |
+| 1b | 고리를 스냅숏과 `Replay.t` 에 넣고, `Replay.step` 의 `Ok` 와 `L.append` 성공 뒤(2.3)에서 항목을 받는다 | 재생한 로그의 항목 수 시험. `apply` 는 `Ok` 인데 append 가 실패한 기록이 항목이 되지 않는 시험. 닫는 블록이 있는 기록이 항목 하나만 만드는 시험 |
 | 2 | `GET /api/v1/auth/changes` + 쿼리 검사 | 관리자·비관리자·멈춘 로그 시험. `before`·`limit` 경계 시험 |
 | 3 | 대시보드 와이어 디코더(닫힌 합 + `unrecognised`) + 「활동 기록」 탭 + 단어표 | 디코더 시험. 탭 시험. 모든 변경 종류에 한국어 단어가 있는 시험 |
 
-층 1, 2 는 OCaml 이고 로컬에서 dune 을 돌리지 않는다. CI 의 targeted run 으로 확인한다.
+층 1a, 1b, 2 는 OCaml 이고 로컬에서 dune 을 돌리지 않는다. CI 의 targeted run 으로 확인한다.
 층 3 은 층 2 가 병합된 뒤에 시작한다. 그 전에는 서버가 답하지 않는다.
 
 ## 7. 헌법과 대조
@@ -196,13 +207,13 @@ Account 의 관리자 탭 「활동 기록」. 새 줄이 위에 온다.
 3. **고리 크기 N**: 500 으로 시작한다. 근거는 이 설치의 인증 기록을 12-08 에 잰 값이다(종류별 개수만 셌다).
    - 162줄, 77KB, 5.3일치. 종류별로 `session` 114, `operator_keeper` 31, `pat` 11, `invite` 2, `admission` 2, `mode_event` 1, `keeper` 1.
    - 화면에 나올 접근 변경은 5줄(3%)이고 하루 약 1줄이다. 이 속도면 500개는 1년 넘게 담긴다.
-   - 값은 코드 상수가 아니라 TOML 에 둔다. 운영 값은 코드에 두지 않는다는 규칙을 따른다. 어느 파일의 어떤 키인지는 층 1 에서 정한다.
+   - 값은 코드 상수가 아니라 TOML 에 둔다. 운영 값은 코드에 두지 않는다는 규칙을 따른다. 어느 파일의 어떤 키인지는 층 1b 에서 정한다.
    - 잰 곳은 이 한 설치뿐이다. 더 큰 설치에서는 다시 본다.
 4. **작성자 표시**: 짧은 ID(앞 여덟 자)와 복사 버튼을 쓰고, 전체 값은 마우스를 올리면 보인다. 로컬 운영자와 시스템 작성자는 한국어 이름으로 보인다. 표시 이름이 생기면 같은 자리에서 이름으로 바뀐다.
 
 ## 9. 재지 못한 것
 
-- 기록 분포는 이 설치 한 곳만 쟀다(8 의 3). 항목 하나의 크기와 항목을 뽑는 비용은 재지 않았다. 부트스트랩 때 이미 모든 줄을 접으므로 부트스트랩 시간은 늘지 않을 것으로 본다. N=500 의 메모리는 층 1 에서 잰다.
-- `Authz_state.apply` 의 호출처가 하나인지 재지 않았다. 호출처가 둘 이상이면 층 1 에서 고리를 놓을 자리를 다시 본다.
+- 기록 분포는 이 설치 한 곳만 쟀다(8 의 3). 항목 하나의 크기와 항목을 뽑는 비용은 재지 않았다. 부트스트랩 때 이미 모든 줄을 접으므로 부트스트랩 시간은 늘지 않을 것으로 본다. N=500 의 메모리는 층 1b 에서 잰다.
+- `Authz_state.apply` 의 production 호출처는 둘이다. `rg -F -w "Authz_state.apply"` 가 `.ml` 에서 `authz_zone.ml` 두 줄(재생 `Replay.step`, 쓰기 `in_zone`)과 시험 한 곳의 주석만 찾았다. `module S = Authz_state` 별칭을 쓰는 `lib/` 파일 일곱 곳은 `S.apply` 를 부르지 않고, 별칭으로 부르는 곳은 시험(`test_authz_state.ml` 등)이다. 고리를 놓을 자리는 `apply` 가 아니라 2.3 의 두 자리다.
 - 항목마다 본문에서 어떤 필드를 옮길 수 있는지(특히 `Registration` 의 신원 표기)는 `Authz_*_event` 를 줄마다 읽고 정한다. 위 타입은 목록이다.
 - 표시 이름, 세션 목록과 해지는 이 RFC 밖이다. 세션은 `Authz_session_state` 가 사용자별 세션을 이미 들고 있어 비용이 중간이고, 표시 이름은 새 기록 종류가 필요해 높다. 둘 다 각자의 RFC 로 정한다.

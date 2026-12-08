@@ -56,6 +56,43 @@ let require_io_error = function
 let readable store = Board.with_persist_lock store (fun () ->
   Board.require_comments_source_readable store)
 
+module Content = Fs_compat.Private_jsonl_content
+
+(* The bytes a snapshot holds, copied out for comparison with the file. *)
+let content_string content =
+  let length = Content.length content in
+  let bytes = Bytes.create length in
+  Content.blit content ~src_offset:0 bytes ~dst_offset:0 ~len:length;
+  Bytes.unsafe_to_string bytes
+
+let pieces content =
+  List.rev (Content.fold_pieces content ~init:[] ~f:(fun acc ~offset:_ piece -> piece :: acc))
+
+let comments_snapshot store = match store.Board.comments_source with
+  | Board.Comments_readable { observation; _ } -> observation.snapshot
+  | _ -> Alcotest.fail "comments source is not readable"
+
+(* RFC a-board-ledger-snapshot-holds-pieces T3: the file grows by exactly the
+   appended row, and the next snapshot is the previous pieces, as the same
+   strings, plus that row. *)
+let check_one_row_appended ~label ~path (before : Fs_compat.private_jsonl_snapshot)
+    (after : Fs_compat.private_jsonl_snapshot) =
+  let file = Fs_compat.load_file path in
+  let old = content_string before.content in
+  let row_length = String.length file - String.length old in
+  Alcotest.(check string) (label ^ ": earlier rows are untouched") old
+    (String.sub file 0 (String.length old));
+  let row = String.sub file (String.length old) row_length in
+  Alcotest.(check int) (label ^ ": the file grew by one row") 1
+    (List.length (String.split_on_char '\n' row) - 1);
+  Alcotest.(check string) (label ^ ": the snapshot holds the file") file (content_string after.content);
+  let earlier = pieces before.content and now = pieces after.content in
+  Alcotest.(check int) (label ^ ": one more piece") (List.length earlier + 1) (List.length now);
+  Alcotest.(check bool) (label ^ ": earlier pieces are the same strings") true
+    (List.for_all2 ( == ) earlier (List.filteri (fun index _ -> index < List.length earlier) now));
+  Alcotest.(check string) (label ^ ": the new piece is the row") row (List.nth now (List.length earlier));
+  row
+
 let with_fixture f () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -279,6 +316,9 @@ let test_unknown_rewrite_requires_explicit_recovery_and_reload base_path =
   let pending = match store.comments_source with
     | Board.Comments_unsettled { pending; _ } -> pending
     | _ -> Alcotest.fail "actual published rewrite must retain uncertainty" in
+  (* T6: the write was issued against the appended snapshot, two pieces. *)
+  Alcotest.(check int) "the interrupted write's snapshot holds the append as a piece" 2
+    (List.length (pieces pending.expected.snapshot.content));
   Alcotest.(check bool) "ordinary reload cannot settle" true
     (Result.is_error (Rows.load_persisted_comments store));
   require_io_error (readable store);
@@ -286,7 +326,8 @@ let test_unknown_rewrite_requires_explicit_recovery_and_reload base_path =
   (match receipt with
    | Some receipt ->
      Alcotest.(check string) "recovery returns the interrupted intended bytes"
-       pending.intended_bytes receipt.interrupted.intended_bytes;
+       (content_string pending.intended_content)
+       (content_string receipt.interrupted.intended_content);
      Alcotest.(check bool) "reload cannot acknowledge a completed recovery" true
        (Result.is_error (Rows.load_persisted_comments store));
      Board.with_persist_lock store (fun () -> require (Board.acknowledge_comments_recovery store receipt))
@@ -638,6 +679,37 @@ let test_snapshot_reuse_preserves_top_k_order_and_votes base_path =
   Alcotest.(check int) "mutated comment vote survives slice-reused flush" 1
     reloaded_first.votes_up
 
+(* T3, T4 and T5 over one thread: three appends each add one piece; voting
+   finds the newest comment in the three-piece snapshot through the index the
+   appends carried over; the rewrite after the vote copies the unchanged rows
+   out of the pieces byte for byte. *)
+let test_append_adds_one_piece_and_rewrite_reuses_rows base_path =
+  let store, post = seed base_path in
+  let path = Board.comments_path store in
+  let append_checked label content =
+    let before = comments_snapshot store in
+    let comment = require (append store post content) in
+    let row = check_one_row_appended ~label ~path before (comments_snapshot store) in
+    comment, row in
+  let _, first_row = append_checked "first comment" "first piece" in
+  let _, second_row = append_checked "second comment" "second piece" in
+  let third, third_row = append_checked "third comment" "third piece" in
+  ignore (require (Board.vote_comment store ~reader:Masc_board_handlers.Board_access.Operator
+    ~voter:"comments-source-voter" ~comment_id:(Board.Comment_id.to_string third.id)
+    ~direction:Board.Up));
+  Board.with_persist_lock store (fun () ->
+    let snapshot = Board.with_lock store (fun () -> Board.capture_comments_snapshot store) in
+    require (Board.save_comments_snapshot store snapshot));
+  let rows = List.filter (fun row -> row <> "") (String.split_on_char '\n' (Fs_compat.load_file path)) in
+  let line row = String.sub row 0 (String.length row - 1) in
+  Alcotest.(check int) "the rewrite keeps three rows" 3 (List.length rows);
+  Alcotest.(check bool) "unchanged rows are copied out of the pieces" true
+    (List.mem (line first_row) rows && List.mem (line second_row) rows);
+  Alcotest.(check bool) "the voted row is encoded again" false (List.mem (line third_row) rows);
+  let restarted = new_store base_path in
+  Alcotest.(check int) "the vote survives the rewrite" 1
+    (require (Board.get_comment restarted ~comment_id:(Board.Comment_id.to_string third.id))).votes_up
+
 let () = Alcotest.run "board comments source"
   ["persistence",
     [Alcotest.test_case "stale append requires model reload" `Quick (with_fixture test_stale_append_requires_full_reload);
@@ -660,6 +732,8 @@ let () = Alcotest.run "board comments source"
        (with_fixture test_completed_recovery_survives_reserved_close);
      Alcotest.test_case "unfinished publication retains exact cleanup receipt" `Quick
        (with_fixture test_unfinished_publication_cannot_adopt_foreign_rows);
+     Alcotest.test_case "append adds one piece and rewrite reuses rows (T3-T5)" `Quick
+       (with_fixture test_append_adds_one_piece_and_rewrite_reuses_rows);
      Alcotest.test_case "snapshot reuse preserves top-K order and mutated votes" `Quick
        (with_fixture test_snapshot_reuse_preserves_top_k_order_and_votes)];
    "query consumers",

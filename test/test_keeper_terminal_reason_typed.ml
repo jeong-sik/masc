@@ -1785,7 +1785,8 @@ max-concurrent = 1
     in
     let prior = { prior with runtime = { prior.runtime with proactive_rt } } in
     let reactive_event : Masc.Keeper_world_observation.pending_board_event =
-      { event_kind = Masc.Keeper_world_observation.Board_post_created
+      { event_kind =
+          Masc.Keeper_world_observation.(Board_post_created Addressed)
       ; post_id = "reactive-success"
       ; author = "peer"
       ; title = Some "Reactive wake"

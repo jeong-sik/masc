@@ -1,8 +1,8 @@
 (** Pure field selection, quoting and grouping for admitted world events. *)
 
 let board_event_kind_label = function
-  | Keeper_world_observation.Board_post_created -> "post_created"
-  | Keeper_world_observation.Board_post_updated -> "post_updated"
+  | Keeper_world_observation.Board_post_created _ -> "post_created"
+  | Keeper_world_observation.Board_post_updated _ -> "post_updated"
   | Keeper_world_observation.Board_comment_added _ -> "comment_added"
   | Keeper_world_observation.Board_reaction_changed _ -> "reaction_changed"
   | Keeper_world_observation.Board_vote_cast _ -> "vote_cast"
@@ -105,15 +105,27 @@ let answered_ask_fields ~answer_source_id (input : Keeper_world_observation.answ
   ]
 ;;
 
+(* RFC board-attention-failure-reaches-the-keeper D2: an event whose relevance
+   judgment failed says so in one fact. What to do with it is the Keeper's. *)
+let attention_mark_fields = function
+  | Keeper_world_observation.Unjudged ->
+    [ "relevance", "judgment failed; delivered without one" ]
+  | Keeper_world_observation.Addressed | Keeper_world_observation.Judged_relevant -> []
+;;
+
 let board_event_note_fields = function
-  | Keeper_world_observation.Board_comment_added { comment_id; parent_id } ->
+  | Keeper_world_observation.Board_comment_added (mark, { comment_id; parent_id }) ->
     [ "comment_id", Board.Comment_id.to_string comment_id ]
     @ (match parent_id with
        | None -> []
        | Some id -> [ "parent_comment_id", Board.Comment_id.to_string id ])
-  | Keeper_world_observation.Board_reaction_changed reaction ->
-    board_reaction_fields reaction
-  | Keeper_world_observation.Board_vote_cast vote -> board_vote_fields vote
+    @ attention_mark_fields mark
+  | Keeper_world_observation.Board_reaction_changed (mark, reaction) ->
+    board_reaction_fields reaction @ attention_mark_fields mark
+  | Keeper_world_observation.Board_vote_cast (mark, vote) ->
+    board_vote_fields vote @ attention_mark_fields mark
+  | Keeper_world_observation.Board_post_created mark
+  | Keeper_world_observation.Board_post_updated mark -> attention_mark_fields mark
   | Keeper_world_observation.External_attention observation ->
     [ "external_origin"
     , Keeper_counterpart_observation.origin_to_string observation.origin
@@ -130,8 +142,6 @@ let board_event_note_fields = function
     @ (match observation.user_name with
        | None -> []
        | Some user_name -> [ "external_user_name", user_name ])
-  | Keeper_world_observation.Board_post_created
-  | Keeper_world_observation.Board_post_updated
   | Keeper_world_observation.Fusion_completed
   | Keeper_world_observation.Schedule_due _
   | Keeper_world_observation.Completion_authority_rejected _
@@ -320,8 +330,8 @@ let group_scheduled_wake_events events =
         | group :: rest -> update (group :: prefix) rest
       in
       update [] groups
-    | Keeper_world_observation.Board_post_created
-  | Keeper_world_observation.Board_post_updated
+    | Keeper_world_observation.Board_post_created _
+  | Keeper_world_observation.Board_post_updated _
     | Keeper_world_observation.Board_comment_added _
     | Keeper_world_observation.Board_reaction_changed _
     | Keeper_world_observation.Board_vote_cast _

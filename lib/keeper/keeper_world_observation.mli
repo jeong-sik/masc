@@ -26,12 +26,24 @@ type answered_ask_input = {
     Task/Goal/turn identities are historical context, not current ownership or
     permission to claim, resume, reassign or execute. No current-Task fallback. *)
 
+(** How a Board event reached this Keeper (RFC
+    board-attention-failure-reaches-the-keeper D2). Only Board event kinds
+    carry it. *)
+type attention_mark =
+  | Addressed
+      (** Delivered without a judgment: the Keeper is a recipient, the event
+          is a broadcast, or the Keeper takes part in the thread. *)
+  | Judged_relevant  (** A relevance judgment said the event is for this Keeper. *)
+  | Unjudged
+      (** The relevance judgment failed, and the event came without one
+          (RFC R4). *)
+
 type pending_board_event_kind =
-  | Board_post_created
-  | Board_post_updated
-  | Board_comment_added of Board_dispatch.board_comment_identity
-  | Board_reaction_changed of board_reaction_event
-  | Board_vote_cast of Board_dispatch.board_vote_change
+  | Board_post_created of attention_mark
+  | Board_post_updated of attention_mark
+  | Board_comment_added of attention_mark * Board_dispatch.board_comment_identity
+  | Board_reaction_changed of attention_mark * board_reaction_event
+  | Board_vote_cast of attention_mark * Board_dispatch.board_vote_change
       (** A vote landed on a post or comment this Keeper wrote. Payload-carrying
           like {!Completion_authority_rejected}: the voter and direction are the
           fact the row states, and [post_id] is the post the vote belongs to

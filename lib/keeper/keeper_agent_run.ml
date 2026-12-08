@@ -1021,7 +1021,7 @@ let run_turn
         | Some observation -> List.filter_map (fun (event : Keeper_world_observation.pending_board_event) ->
             match event.event_kind with
             | Keeper_world_observation.Ask_answered_row { answer_source_id; _ } -> answer_source_id
-            | Board_post_created | Board_post_updated | Board_comment_added _
+            | Board_post_created _ | Board_post_updated _ | Board_comment_added _
             | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
             | Delegate_completed _ | Composition_completed | Owned_job_completed _
             | Schedule_due _ | External_attention _ | Completion_authority_rejected _

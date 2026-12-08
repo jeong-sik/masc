@@ -1,0 +1,1056 @@
+module FC = Patchbay_first_class
+module BL = Patchbay_bay_layout
+
+let ok_or_fail ~ctx = function
+  | Ok v -> v
+  | Error msg -> Alcotest.failf "%s: unexpected error: %s" ctx msg
+
+let layout_ok ~ctx = function
+  | Ok v -> v
+  | Error err ->
+      Alcotest.failf "%s: unexpected layout error: %s" ctx
+        (BL.layout_error_to_string err)
+
+let slug_exn s = ok_or_fail ~ctx:("slug:" ^ s) (FC.validate_slug s)
+let addr_exn s = ok_or_fail ~ctx:("addr:" ^ s) (FC.parse_module_addr s)
+let out_exn s = ok_or_fail ~ctx:("out:" ^ s) (FC.parse_out_jack s)
+let in_exn s = ok_or_fail ~ctx:("in:" ^ s) (FC.parse_in_jack s)
+
+let cable id from_s to_s : BL.cable_edge =
+  { id; from_jack = out_exn from_s; to_jack = in_exn to_s }
+
+let bay_module_strings (layout : BL.rack_layout) =
+  List.map
+    (fun (b : BL.stage_bay) -> List.map FC.module_addr_to_string b.modules)
+    layout.bays
+
+let find_cable_geometry (layout : BL.rack_layout) cable_id =
+  match
+    List.find_opt
+      (fun (c : BL.routed_cable) -> String.equal c.cable_id cable_id)
+      layout.cables
+  with
+  | Some c -> c.geometry
+  | None -> Alcotest.failf "missing routed cable '%s'" cable_id
+
+let geometry_label = function
+  | BL.Forward_span { from_bay; to_bay; span } ->
+      Printf.sprintf "fwd(%d->%d,span=%d)" from_bay to_bay span
+  | BL.Intra_bay_vertical { bay_index; from_slot; to_slot; slot_delta } ->
+      Printf.sprintf "vert(bay=%d,%d->%d,delta=%d)" bay_index from_slot to_slot
+        slot_delta
+  | BL.Feedback_return { from_bay; to_bay; span } ->
+      Printf.sprintf "fb(%d->%d,span=%d)" from_bay to_bay span
+
+(* ------------------------------------------------------------------------- *)
+(* 1. All 14 First-Class Module kinds round-trip, strict rejection, auth     *)
+(* ------------------------------------------------------------------------- *)
+
+let test_first_class_roundtrip () =
+  let samples =
+    [
+      "keeper:alpha";
+      "group:reviewers";
+      "goal:goal-42";
+      "domain:goals";
+      "domain:tasks";
+      "domain:verifier";
+      "fusion:joj-panel";
+      "board:rfc";
+      "domain:board";
+      "schedule:nightly-audit";
+      "connector:slack";
+      "connector:discord";
+      "connector:broadcast";
+      "addon:run1/ego";
+      "tool:masc_transition";
+      "domain:artifacts";
+      "domain:candle";
+      "utility:join-4";
+    ]
+  in
+  List.iter
+    (fun raw ->
+      let parsed = addr_exn raw in
+      Alcotest.(check string)
+        ("roundtrip " ^ raw) raw
+        (FC.module_addr_to_string parsed))
+    samples;
+  let out_jacks =
+    [
+      "keeper:alpha.out.turn_closed";
+      "group:reviewers.out.all_idle";
+      "goal:goal-42.out.completed";
+      "domain:goals.out.criterion_reviewed";
+      "domain:tasks.out.task_claimed";
+      "domain:verifier.out.verdict_approved";
+      "fusion:joj-panel.out.settled";
+      "board:rfc.out.post_published";
+      "domain:board.out.comment_published";
+      "schedule:nightly-audit.out.tick";
+      "schedule:nightly-audit.out.completed";
+      "schedule:nightly-audit.out.failed";
+      "connector:slack.out.mention_received";
+      "connector:discord.out.message_received";
+      "addon:run1/ego.out.snapshot";
+      "addon:run1/ego.out.action_completed:publish";
+      "tool:masc_transition.out.succeeded";
+      "tool:masc_transition.out.failed";
+      "domain:artifacts.out.artifact_published";
+      "domain:candle.out.payout_recorded";
+      "utility:join-4.out.fire";
+      "utility:router.out.branch:fast";
+    ]
+  in
+  List.iter
+    (fun raw ->
+      let j = out_exn raw in
+      Alcotest.(check string)
+        ("out roundtrip " ^ raw) raw (FC.out_jack_to_string j);
+      match FC.validate_out_jack j with
+      | Ok () -> ()
+      | Error errs ->
+          Alcotest.failf "expected valid out jack %s, got %s" raw
+            (String.concat "; " (List.map FC.jack_error_to_string errs)))
+    out_jacks;
+  let in_jacks =
+    [
+      "keeper:alpha.in.inbox";
+      "group:reviewers.in.dispatch_one";
+      "group:reviewers.in.route_owner";
+      "group:reviewers.in.broadcast";
+      "group:reviewers.in.quorum:3";
+      "fusion:joj-panel.in.deliberate";
+      "addon:run1/ego.in.refresh";
+      "addon:run1/ego.in.act:publish";
+      "utility:join-4.in.slot:a";
+      "utility:gate-1.in.trigger";
+    ]
+  in
+  List.iter
+    (fun raw ->
+      let j = in_exn raw in
+      Alcotest.(check string)
+        ("in roundtrip " ^ raw) raw (FC.in_jack_to_string j);
+      match FC.validate_in_jack j with
+      | Ok () -> ()
+      | Error errs ->
+          Alcotest.failf "expected valid in jack %s, got %s" raw
+            (String.concat "; " (List.map FC.jack_error_to_string errs)))
+    in_jacks
+
+let test_strict_rejection_and_authority () =
+  let bad_addrs =
+    [
+      "";
+      "unknown:foo";
+      "keeper:";
+      "keeper:has space";
+      "keeper:has.dot";
+      "group:BadUpper";
+      "group:bad--hyphen";
+      "domain:unknown";
+      "connector:telegram";
+      "addon:missing-slash";
+      "addon:r/a/extra";
+      "board:NoCaps";
+      "schedule:   ";
+      "fusion:";
+    ]
+  in
+  List.iter
+    (fun raw ->
+      match FC.parse_module_addr raw with
+      | Error _ -> ()
+      | Ok a ->
+          Alcotest.failf "expected address '%s' to be rejected, got %s" raw
+            (FC.module_addr_to_string a))
+    bad_addrs;
+  let output_only_in_jacks =
+    [
+      "tool:masc_transition.in.inbox";
+      "schedule:nightly.in.trigger";
+      "connector:slack.in.inbox";
+      "goal:g-1.in.trigger";
+      "domain:goals.in.trigger";
+      "domain:tasks.in.trigger";
+      "domain:verifier.in.trigger";
+      "board:rfc.in.inbox";
+      "domain:board.in.inbox";
+      "domain:artifacts.in.trigger";
+      "domain:candle.in.trigger";
+    ]
+  in
+  List.iter
+    (fun raw ->
+      match FC.parse_in_jack raw with
+      | Error _ -> ()
+      | Ok j ->
+          Alcotest.failf "expected output-only in jack '%s' to fail, got %s" raw
+            (FC.in_jack_to_string j))
+    output_only_in_jacks;
+  (match FC.parse_in_jack "group:reviewers.in.quorum:0" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "quorum:0 must be rejected");
+  (match
+     FC.validate_in_jack
+       { target = FC.Mod_group (slug_exn "reviewers"); port = FC.In_group_quorum 0 }
+   with
+  | Error [ FC.Invalid_quorum { required = 0 } ] -> ()
+  | Ok () | Error _ -> Alcotest.fail "expected Invalid_quorum 0");
+  (match
+     FC.validate_out_jack
+       {
+         owner = FC.Mod_addon { run_id = "r1"; installation_id = "ego" };
+         port = FC.Out_addon_output "all";
+       }
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () | Error _ -> Alcotest.fail "reserved addon output 'all' must fail");
+  (match
+     FC.validate_out_jack
+       {
+         owner = FC.Mod_addon { run_id = "r1"; installation_id = "ego" };
+         port = FC.Out_addon_output "action_completed:pub";
+       }
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () | Error _ ->
+      Alcotest.fail "reserved addon output 'action_completed:*' must fail");
+  (* Operator authority predicates *)
+  Alcotest.(check bool)
+    "in.act requires operator authority" true
+    (FC.requires_operator_authority_in_port (FC.In_addon_act "publish"));
+  Alcotest.(check bool)
+    "fusion in.deliberate requires operator authority" true
+    (FC.requires_operator_authority_in_port FC.In_fusion_deliberate);
+  Alcotest.(check bool)
+    "in.refresh does not require operator authority" false
+    (FC.requires_operator_authority_in_port FC.In_addon_refresh);
+  Alcotest.(check bool)
+    "in.inbox does not require operator authority" false
+    (FC.requires_operator_authority_in_port FC.In_keeper_inbox);
+  Alcotest.(check bool)
+    "group dispatch_one does not require operator authority" false
+    (FC.requires_operator_authority_in_port FC.In_group_dispatch_one)
+
+(* ------------------------------------------------------------------------- *)
+(* 2. Deterministic Tarjan SCC turnless-cycle validation                     *)
+(* ------------------------------------------------------------------------- *)
+
+let test_turnless_cycles () =
+  let u1 = FC.Mod_utility (slug_exn "u1") in
+  let u2 = FC.Mod_utility (slug_exn "u2") in
+  let addon_x = FC.Mod_addon { run_id = "r"; installation_id = "x" } in
+  let fusion_a = FC.Mod_fusion (slug_exn "joj") in
+  let reviewers = FC.Mod_group (slug_exn "reviewers") in
+  let keeper_a = FC.Mod_keeper "a" in
+  let keeper_b = FC.Mod_keeper "b" in
+  (* Pure utility combinational cycle rejected *)
+  (match
+     FC.validate_turnless_cycles
+       [ { patch_id = "p1"; edges = [ (u1, u2); (u2, u1) ] } ]
+   with
+  | Error [ FC.Combinational_utility_cycle path ] ->
+      Alcotest.(check (list string))
+        "utility cycle witness"
+        [ "utility:u1"; "utility:u2"; "utility:u1" ]
+        path
+  | Ok () | Error _ -> Alcotest.fail "expected Combinational_utility_cycle");
+  (* Same utility slug across different patches is isolated (no false cycle) *)
+  (match
+     FC.validate_turnless_cycles
+       [
+         { patch_id = "p1"; edges = [ (u1, u2) ] };
+         { patch_id = "p2"; edges = [ (u2, u1) ] };
+       ]
+   with
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "isolated utilities across patches should pass: %s"
+        (String.concat "; " (List.map FC.cycle_error_to_string errs)));
+  (* Single-patch addon <-> fusion cycle rejected *)
+  (match
+     FC.validate_turnless_cycles
+       [ { patch_id = "p1"; edges = [ (addon_x, fusion_a); (fusion_a, addon_x) ] } ]
+   with
+  | Error [ FC.Turnless_async_cycle { patch_ids; path } ] ->
+      Alcotest.(check (list string)) "single patch id" [ "p1" ] patch_ids;
+      Alcotest.(check (list string))
+        "addon-fusion witness"
+        [ "addon:r/x"; "fusion:joj"; "addon:r/x" ]
+        path
+  | Ok () | Error _ -> Alcotest.fail "expected single-patch Turnless_async_cycle");
+  (* Cross-patch fusion -> addon / addon -> fusion rejected *)
+  (match
+     FC.validate_turnless_cycles
+       [
+         { patch_id = "p1"; edges = [ (fusion_a, addon_x) ] };
+         { patch_id = "p2"; edges = [ (addon_x, fusion_a) ] };
+       ]
+   with
+  | Error [ FC.Turnless_async_cycle { patch_ids; path } ] ->
+      Alcotest.(check (list string))
+        "cross patch ids" [ "p1"; "p2" ] patch_ids;
+      Alcotest.(check (list string))
+        "cross-patch witness"
+        [ "addon:r/x"; "fusion:joj"; "addon:r/x" ]
+        path
+  | Ok () | Error _ -> Alcotest.fail "expected cross-patch Turnless_async_cycle");
+  (* Cycles broken by Keeper or Group turn boundary are allowed *)
+  (match
+     FC.validate_turnless_cycles
+       [
+         {
+           patch_id = "p1";
+           edges =
+             [
+               (fusion_a, reviewers);
+               (reviewers, fusion_a);
+               (keeper_a, keeper_b);
+               (keeper_b, keeper_a);
+             ];
+         };
+       ]
+   with
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "turn-bearing cycles must be allowed: %s"
+        (String.concat "; " (List.map FC.cycle_error_to_string errs)))
+
+(* ------------------------------------------------------------------------- *)
+(* 3. User Topology 1: 5-Stage Serial Chain (- a - b - c - d - e -)          *)
+(* ------------------------------------------------------------------------- *)
+
+let test_serial_five_stage_chain () =
+  let cables =
+    [
+      cable "c1" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+      cable "c2" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
+      cable "c3" "keeper:c.out.turn_closed" "keeper:d.in.inbox";
+      cable "c4" "keeper:d.out.turn_closed" "keeper:e.in.inbox";
+    ]
+  in
+  let layout = layout_ok ~ctx:"serial-keepers" (BL.compute ~cables ()) in
+  Alcotest.(check (list (list string)))
+    "5 horizontal un-bucketed keeper bays"
+    [
+      [ "keeper:a" ];
+      [ "keeper:b" ];
+      [ "keeper:c" ];
+      [ "keeper:d" ];
+      [ "keeper:e" ];
+    ]
+    (bay_module_strings layout);
+  List.iteri
+    (fun i cid ->
+      Alcotest.(check string)
+        ("serial cable " ^ cid)
+        (Printf.sprintf "fwd(%d->%d,span=1)" i (i + 1))
+        (geometry_label (find_cable_geometry layout cid)))
+    [ "c1"; "c2"; "c3"; "c4" ];
+  (* Mixed 1st-class chain: schedule -> addon -> group -> fusion -> keeper *)
+  let mixed_cables =
+    [
+      cable "m1" "schedule:hourly.out.tick" "addon:r/collector.in.refresh";
+      cable "m2" "addon:r/collector.out.items" "group:builders.in.dispatch_one";
+      cable "m3" "group:builders.out.artifact_published"
+        "fusion:judge.in.deliberate";
+      cable "m4" "fusion:judge.out.settled" "keeper:archivist.in.inbox";
+    ]
+  in
+  let mixed = layout_ok ~ctx:"serial-mixed" (BL.compute ~cables:mixed_cables ()) in
+  Alcotest.(check (list (list string)))
+    "5 horizontal mixed first-class bays"
+    [
+      [ "schedule:hourly" ];
+      [ "addon:r/collector" ];
+      [ "group:builders" ];
+      [ "fusion:judge" ];
+      [ "keeper:archivist" ];
+    ]
+    (bay_module_strings mixed)
+
+(* ------------------------------------------------------------------------- *)
+(* 4. User Topology 2A & 2B: Diamond Fan-Out + Vertical Spine + Fan-In       *)
+(* ------------------------------------------------------------------------- *)
+
+let test_diamond_with_vertical_spine () =
+  (* Scrambled fan-out declaration order to prove vertical spine drives slots *)
+  let cables =
+    [
+      cable "fo-d" "group:ga.out.task_submitted" "keeper:d.in.inbox";
+      cable "fo-b" "group:ga.out.task_submitted" "keeper:b.in.inbox";
+      cable "fo-a" "group:ga.out.task_submitted" "keeper:a.in.inbox";
+      cable "fo-c" "group:ga.out.task_submitted" "keeper:c.in.inbox";
+      cable "sp-ab" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+      cable "sp-bc" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
+      cable "sp-cd" "keeper:c.out.turn_closed" "keeper:d.in.inbox";
+      cable "fi-a" "keeper:a.out.artifact_published" "keeper:na.in.inbox";
+      cable "fi-b" "keeper:b.out.artifact_published" "keeper:na.in.inbox";
+      cable "fi-c" "keeper:c.out.artifact_published" "keeper:na.in.inbox";
+      cable "fi-d" "keeper:d.out.artifact_published" "keeper:na.in.inbox";
+    ]
+  in
+  let layout = layout_ok ~ctx:"diamond-spine" (BL.compute ~cables ()) in
+  Alcotest.(check (list (list string)))
+    "3 bays with vertical spine ordered a,b,c,d"
+    [
+      [ "group:ga" ];
+      [ "keeper:a"; "keeper:b"; "keeper:c"; "keeper:d" ];
+      [ "keeper:na" ];
+    ]
+    (bay_module_strings layout);
+  List.iter
+    (fun cid ->
+      Alcotest.(check string)
+        ("fan-out " ^ cid) "fwd(0->1,span=1)"
+        (geometry_label (find_cable_geometry layout cid)))
+    [ "fo-a"; "fo-b"; "fo-c"; "fo-d" ];
+  List.iteri
+    (fun i cid ->
+      Alcotest.(check string)
+        ("spine " ^ cid)
+        (Printf.sprintf "vert(bay=1,%d->%d,delta=1)" i (i + 1))
+        (geometry_label (find_cable_geometry layout cid)))
+    [ "sp-ab"; "sp-bc"; "sp-cd" ];
+  List.iter
+    (fun cid ->
+      Alcotest.(check string)
+        ("fan-in " ^ cid) "fwd(1->2,span=1)"
+        (geometry_label (find_cable_geometry layout cid)))
+    [ "fi-a"; "fi-b"; "fi-c"; "fi-d" ];
+  (* Variant feeding utility:join-4 barrier before keeper:na *)
+  let join_cables =
+    [
+      cable "j-fo-a" "group:ga.out.task_submitted" "keeper:a.in.inbox";
+      cable "j-fo-b" "group:ga.out.task_submitted" "keeper:b.in.inbox";
+      cable "j-fo-c" "group:ga.out.task_submitted" "keeper:c.in.inbox";
+      cable "j-fo-d" "group:ga.out.task_submitted" "keeper:d.in.inbox";
+      cable "j-sp-ab" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+      cable "j-sp-bc" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
+      cable "j-sp-cd" "keeper:c.out.turn_closed" "keeper:d.in.inbox";
+      cable "j-fi-a" "keeper:a.out.artifact_published" "utility:join-4.in.slot:a";
+      cable "j-fi-b" "keeper:b.out.artifact_published" "utility:join-4.in.slot:b";
+      cable "j-fi-c" "keeper:c.out.artifact_published" "utility:join-4.in.slot:c";
+      cable "j-fi-d" "keeper:d.out.artifact_published" "utility:join-4.in.slot:d";
+      cable "j-fire" "utility:join-4.out.fire" "keeper:na.in.inbox";
+    ]
+  in
+  let join_layout = layout_ok ~ctx:"diamond-join" (BL.compute ~cables:join_cables ()) in
+  Alcotest.(check (list (list string)))
+    "4 bays through join barrier"
+    [
+      [ "group:ga" ];
+      [ "keeper:a"; "keeper:b"; "keeper:c"; "keeper:d" ];
+      [ "utility:join-4" ];
+      [ "keeper:na" ];
+    ]
+    (bay_module_strings join_layout)
+
+(* ------------------------------------------------------------------------- *)
+(* 5. User Topology 2C: Diamond with Bidirectional Peer Cyclic Spine         *)
+(* ------------------------------------------------------------------------- *)
+
+let test_diamond_bidirectional_peer_spine () =
+  let cables =
+    [
+      cable "fo-a" "group:ga.out.task_submitted" "keeper:a.in.inbox";
+      cable "fo-b" "group:ga.out.task_submitted" "keeper:b.in.inbox";
+      cable "fo-c" "group:ga.out.task_submitted" "keeper:c.in.inbox";
+      cable "fo-d" "group:ga.out.task_submitted" "keeper:d.in.inbox";
+      cable "dn-ab" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+      cable "dn-bc" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
+      cable "dn-cd" "keeper:c.out.turn_closed" "keeper:d.in.inbox";
+      cable "up-dc" "keeper:d.out.turn_closed" "keeper:c.in.inbox";
+      cable "up-cb" "keeper:c.out.turn_closed" "keeper:b.in.inbox";
+      cable "up-ba" "keeper:b.out.turn_closed" "keeper:a.in.inbox";
+      cable "fi-a" "keeper:a.out.artifact_published" "keeper:na.in.inbox";
+      cable "fi-b" "keeper:b.out.artifact_published" "keeper:na.in.inbox";
+      cable "fi-c" "keeper:c.out.artifact_published" "keeper:na.in.inbox";
+      cable "fi-d" "keeper:d.out.artifact_published" "keeper:na.in.inbox";
+    ]
+  in
+  let layout = layout_ok ~ctx:"diamond-bidir" (BL.compute ~cables ()) in
+  Alcotest.(check (list (list string)))
+    "bidirectional peer spine stays in Bay 1"
+    [
+      [ "group:ga" ];
+      [ "keeper:a"; "keeper:b"; "keeper:c"; "keeper:d" ];
+      [ "keeper:na" ];
+    ]
+    (bay_module_strings layout);
+  Alcotest.(check string)
+    "upward vertical spine cable" "vert(bay=1,3->2,delta=-1)"
+    (geometry_label (find_cable_geometry layout "up-dc"))
+
+(* ------------------------------------------------------------------------- *)
+(* 6. Skip-Edge Non-Collapse & Build-Review Feedback Loop                    *)
+(* ------------------------------------------------------------------------- *)
+
+let test_skip_edge_and_feedback_loop () =
+  let skip_cables =
+    [
+      cable "s1" "group:ga.out.task_submitted" "keeper:b.in.inbox";
+      cable "s2" "keeper:b.out.turn_closed" "keeper:na.in.inbox";
+      cable "bypass" "group:ga.out.task_submitted" "keeper:na.in.inbox";
+    ]
+  in
+  let skip_layout = layout_ok ~ctx:"skip-edge" (BL.compute ~cables:skip_cables ()) in
+  Alcotest.(check (list (list string)))
+    "skip edge stays 3 bays"
+    [ [ "group:ga" ]; [ "keeper:b" ]; [ "keeper:na" ] ]
+    (bay_module_strings skip_layout);
+  Alcotest.(check string)
+    "bypass cable has span 2" "fwd(0->2,span=2)"
+    (geometry_label (find_cable_geometry skip_layout "bypass"));
+  let loop_cables =
+    [
+      cable "enter" "domain:tasks.out.task_submitted"
+        "group:builders.in.dispatch_one";
+      cable "review" "group:builders.out.task_submitted"
+        "group:reviewers.in.dispatch_one";
+      cable "reject" "group:reviewers.out.verdict_rejected"
+        "group:builders.in.route_owner";
+    ]
+  in
+  let loop_layout = layout_ok ~ctx:"feedback-loop" (BL.compute ~cables:loop_cables ()) in
+  Alcotest.(check (list (list string)))
+    "feedback loop keeps builders before reviewers"
+    [ [ "domain:tasks" ]; [ "group:builders" ]; [ "group:reviewers" ] ]
+    (bay_module_strings loop_layout);
+  Alcotest.(check string)
+    "reject is Feedback_return" "fb(2->1,span=1)"
+    (geometry_label (find_cable_geometry loop_layout "reject"))
+
+(* ------------------------------------------------------------------------- *)
+(* 7. [[bays]] TOML Round-Trip, Strict Rejection, & Hybrid Pinning           *)
+(* ------------------------------------------------------------------------- *)
+
+let test_bays_toml_and_hybrid_pinning () =
+  let full_patch_toml =
+    {|
+[patch]
+name = "다이아몬드 심의단"
+
+[[bays]]
+id = "intake"
+title = "입구"
+modules = ["group:ga"]
+
+[[bays]]
+id = "synthesis"
+title = "종합"
+modules = ["keeper:na"]
+|}
+  in
+  let pins =
+    layout_ok ~ctx:"parse patch toml"
+      (BL.parse_bays_from_patch_toml full_patch_toml)
+  in
+  Alcotest.(check int) "parsed 2 pinned bays" 2 (List.length pins);
+  let rendered = BL.render_bays_toml pins in
+  let reparsed = layout_ok ~ctx:"roundtrip bays" (BL.parse_bays_toml rendered) in
+  Alcotest.(check (list string))
+    "roundtrip ids"
+    [ "intake"; "synthesis" ]
+    (List.map (fun (b : BL.bay_pin) -> FC.slug_to_string b.id) reparsed);
+  (* Strict rejection: unknown key & duplicate module pin *)
+  (match
+     BL.parse_bays_toml
+       {|
+[[bays]]
+id = "intake"
+unknown_flag = true
+modules = ["group:ga"]
+|}
+   with
+  | Error (BL.Toml_error _) -> ()
+  | Ok _ | Error _ -> Alcotest.fail "unknown key inside [[bays]] must fail");
+  (match
+     BL.parse_bays_toml
+       {|
+[[bays]]
+id = "b1"
+modules = ["keeper:a"]
+
+[[bays]]
+id = "b2"
+modules = ["keeper:a"]
+|}
+   with
+  | Error (BL.Duplicate_module_pin { module_addr = "keeper:a"; _ }) -> ()
+  | Ok _ | Error _ -> Alcotest.fail "duplicate module pin across bays must fail");
+  (* Hybrid pinning: upstream unpinned board, midstream unpinned diamond cohort,
+     downstream unpinned archivist interleaved around pinned intake & synthesis *)
+  let cables =
+    [
+      cable "u0" "board:rfc.out.post_published" "group:ga.in.dispatch_one";
+      cable "f1" "group:ga.out.task_submitted" "keeper:a.in.inbox";
+      cable "f2" "group:ga.out.task_submitted" "keeper:b.in.inbox";
+      cable "sp" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+      cable "j1" "keeper:a.out.artifact_published" "keeper:na.in.inbox";
+      cable "j2" "keeper:b.out.artifact_published" "keeper:na.in.inbox";
+      cable "d0" "keeper:na.out.turn_closed" "keeper:archivist.in.inbox";
+    ]
+  in
+  let hybrid =
+    layout_ok ~ctx:"hybrid" (BL.compute ~bays:pins ~cables ())
+  in
+  Alcotest.(check (list (list string)))
+    "unpinned modules interleave before, between, and after pinned bays"
+    [
+      [ "board:rfc" ];
+      [ "group:ga" ];
+      [ "keeper:a"; "keeper:b" ];
+      [ "keeper:na" ];
+      [ "keeper:archivist" ];
+    ]
+    (bay_module_strings hybrid);
+  let json = BL.layout_to_yojson hybrid in
+  match json with
+  | `Assoc fields ->
+      Alcotest.(check bool) "json has bays" true (List.mem_assoc "bays" fields);
+      Alcotest.(check bool)
+        "json has placements" true
+        (List.mem_assoc "placements" fields);
+      Alcotest.(check bool)
+        "json has cables" true
+        (List.mem_assoc "cables" fields)
+  | _ -> Alcotest.fail "expected JSON object from layout_to_yojson"
+
+(* ------------------------------------------------------------------------- *)
+(* 8. 11-kind payload_ref_kind & validate_cable_payload_refs                 *)
+(* ------------------------------------------------------------------------- *)
+
+let test_payload_ref_kinds_and_cable_validation () =
+  Alcotest.(check int)
+    "11 closed payload_ref_kind variants" 11
+    (List.length FC.all_payload_ref_kinds);
+  List.iter
+    (fun k ->
+      let tag = FC.payload_ref_kind_to_string k in
+      match FC.payload_ref_kind_of_string tag with
+      | Some k' ->
+          Alcotest.(check bool)
+            ("payload_ref_kind roundtrip " ^ tag)
+            true
+            (FC.equal_payload_ref_kind k k');
+          Alcotest.(check int)
+            ("payload_ref_kind compare eq " ^ tag)
+            0
+            (FC.compare_payload_ref_kind k k')
+      | None -> Alcotest.failf "failed to reparse payload_ref_kind '%s'" tag)
+    FC.all_payload_ref_kinds;
+  Alcotest.(check bool)
+    "unknown payload_ref_kind rejected" true
+    (Option.is_none (FC.payload_ref_kind_of_string "raw_prose"));
+  Alcotest.(check (list string))
+    "all_idle produces no refs" []
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_group_all_idle));
+  Alcotest.(check int)
+    "stalled forwards all 11 ref kinds (#57826 parity)" 11
+    (List.length (FC.produced_ref_kinds FC.Out_stalled));
+  Alcotest.(check int)
+    "turn_closed forwards all 11 ref kinds (#57826 parity)" 11
+    (List.length (FC.produced_ref_kinds FC.Out_turn_closed));
+  Alcotest.(check int)
+    "addon action_completed forwards all 11 ref kinds (#57826 parity)" 11
+    (List.length (FC.produced_ref_kinds (FC.Out_addon_action_completed "pub")));
+  Alcotest.(check (list string))
+    "task_submitted produces task + goal (#57826 parity)"
+    [ "task"; "goal" ]
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_task_submitted));
+  Alcotest.(check (list string))
+    "verdict_approved produces verification + task + goal + artifact (#57826 parity)"
+    [ "verification"; "task"; "goal"; "artifact" ]
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_verdict_approved));
+  Alcotest.(check (list string))
+    "artifact_published produces artifact + task + goal (#57826 parity)"
+    [ "artifact"; "task"; "goal" ]
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_artifact_published));
+  Alcotest.(check (list string))
+    "candle payout produces candle_event + goal"
+    [ "candle_event"; "goal" ]
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_candle_payout_recorded));
+  (* Pure pulse -> fusion in.deliberate rejected *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "group:x.out.all_idle")
+       (in_exn "fusion:joj.in.deliberate")
+   with
+  | Error (FC.Disjoint_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "all_idle -> fusion.in.deliberate must be rejected"
+  | Error err ->
+      Alcotest.failf "expected Disjoint_payload_refs, got %s"
+        (FC.jack_error_to_string err));
+  (* schedule tick & board post -> group route_owner rejected (no Task_ref) *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "schedule:hourly.out.tick")
+       (in_exn "group:builders.in.route_owner")
+   with
+  | Error (FC.Disjoint_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "schedule tick -> route_owner must be rejected"
+  | Error err ->
+      Alcotest.failf "expected Disjoint_payload_refs, got %s"
+        (FC.jack_error_to_string err));
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "board:rfc.out.post_published")
+       (in_exn "group:builders.in.route_owner")
+   with
+  | Error (FC.Disjoint_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "board post -> route_owner must be rejected"
+  | Error err ->
+      Alcotest.failf "expected Disjoint_payload_refs, got %s"
+        (FC.jack_error_to_string err));
+  (* stalled -> group route_owner & fusion deliberate accepted (#57826 env.refs forwarding) *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "group:builders.out.stalled")
+       (in_exn "group:architects.in.route_owner")
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "stalled -> route_owner should pass: %s"
+        (FC.jack_error_to_string err));
+  (* connector mention -> fusion in.deliberate accepted *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "connector:slack.out.mention_received")
+       (in_exn "fusion:joj.in.deliberate")
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "mention_received -> fusion.in.deliberate should pass: %s"
+        (FC.jack_error_to_string err));
+  (* task_submitted -> group route_owner accepted *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "domain:tasks.out.task_submitted")
+       (in_exn "group:builders.in.route_owner")
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "task_submitted -> route_owner should pass: %s"
+        (FC.jack_error_to_string err));
+  (* verdict_rejected -> group route_owner accepted (produces Task_ref) *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "group:reviewers.out.verdict_rejected")
+       (in_exn "group:builders.in.route_owner")
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "verdict_rejected -> route_owner should pass: %s"
+        (FC.jack_error_to_string err))
+
+(* ------------------------------------------------------------------------- *)
+(* 9. ?utilities jack validation                                             *)
+(* ------------------------------------------------------------------------- *)
+
+let test_utilities_validation () =
+  let join_id = slug_exn "join-2" in
+  let gate_id = slug_exn "gate-1" in
+  let sw_id = slug_exn "router" in
+  let utilities =
+    [
+      (join_id, FC.Util_join [ "a"; "b" ]);
+      (gate_id, FC.Util_gate);
+      (sw_id, FC.Util_switch [ "fast"; "slow" ]);
+    ]
+  in
+  (match
+     FC.validate_in_jack ~utilities (in_exn "utility:join-2.in.slot:a")
+   with
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "declared join slot should pass: %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_in_jack ~utilities (in_exn "utility:missing.in.trigger")
+   with
+  | Error [ FC.Undeclared_utility { utility_id = "missing" } ] -> ()
+  | Ok () -> Alcotest.fail "undeclared utility must fail"
+  | Error errs ->
+      Alcotest.failf "expected Undeclared_utility, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_in_jack ~utilities (in_exn "utility:join-2.in.slot:z")
+   with
+  | Error [ FC.Undeclared_join_slot { utility_id = "join-2"; slot = "z" } ] -> ()
+  | Ok () -> Alcotest.fail "undeclared join slot must fail"
+  | Error errs ->
+      Alcotest.failf "expected Undeclared_join_slot, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_in_jack ~utilities (in_exn "utility:join-2.in.trigger")
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () -> Alcotest.fail "join utility must reject in.trigger"
+  | Error errs ->
+      Alcotest.failf "expected Incompatible_module_port, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_in_jack ~utilities (in_exn "utility:gate-1.in.slot:a")
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () -> Alcotest.fail "gate utility must reject in.slot"
+  | Error errs ->
+      Alcotest.failf "expected Incompatible_module_port, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_out_jack ~utilities (out_exn "utility:router.out.branch:fast")
+   with
+  | Ok () -> ()
+  | Error errs ->
+      Alcotest.failf "declared switch branch should pass: %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_out_jack ~utilities (out_exn "utility:router.out.branch:nope")
+   with
+  | Error [ FC.Undeclared_switch_branch { utility_id = "router"; branch = "nope" } ]
+    ->
+      ()
+  | Ok () -> Alcotest.fail "undeclared switch branch must fail"
+  | Error errs ->
+      Alcotest.failf "expected Undeclared_switch_branch, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_out_jack ~utilities (out_exn "utility:router.out.fire")
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () -> Alcotest.fail "switch utility must reject out.fire"
+  | Error errs ->
+      Alcotest.failf "expected Incompatible_module_port, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)));
+  (match
+     FC.validate_out_jack ~utilities (out_exn "utility:gate-1.out.branch:fast")
+   with
+  | Error [ FC.Incompatible_module_port _ ] -> ()
+  | Ok () -> Alcotest.fail "gate utility must reject out.branch"
+  | Error errs ->
+      Alcotest.failf "expected Incompatible_module_port, got %s"
+        (String.concat "; " (List.map FC.jack_error_to_string errs)))
+
+(* ------------------------------------------------------------------------- *)
+(* 10. Boundary layouts, blank title round-trip, & [patch].mounted TOML      *)
+(* ------------------------------------------------------------------------- *)
+
+let test_layout_boundaries_and_mounted_toml () =
+  (* Empty compute *)
+  let empty = layout_ok ~ctx:"empty" (BL.compute ~cables:[] ()) in
+  Alcotest.(check int) "empty bays" 0 (List.length empty.bays);
+  Alcotest.(check int) "empty placements" 0 (List.length empty.placements);
+  Alcotest.(check int) "empty cables" 0 (List.length empty.cables);
+  (* Duplicate_bay_id *)
+  (match
+     BL.compute
+       ~bays:
+         [
+           { id = slug_exn "b1"; title = "One"; modules = [ addr_exn "keeper:a" ] };
+           { id = slug_exn "b1"; title = "Two"; modules = [ addr_exn "keeper:b" ] };
+         ]
+       ~cables:[] ()
+   with
+  | Error (BL.Duplicate_bay_id "b1") -> ()
+  | Ok _ -> Alcotest.fail "Duplicate_bay_id must fail"
+  | Error err ->
+      Alcotest.failf "expected Duplicate_bay_id, got %s"
+        (BL.layout_error_to_string err));
+  (* Empty_bay_modules *)
+  (match
+     BL.compute
+       ~bays:[ { id = slug_exn "empty"; title = "Empty"; modules = [] } ]
+       ~cables:[] ()
+   with
+  | Error (BL.Empty_bay_modules "empty") -> ()
+  | Ok _ -> Alcotest.fail "Empty_bay_modules must fail"
+  | Error err ->
+      Alcotest.failf "expected Empty_bay_modules, got %s"
+        (BL.layout_error_to_string err));
+  (* Duplicate_cable_id *)
+  (match
+     BL.compute
+       ~cables:
+         [
+           cable "dup" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+           cable "dup" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
+         ]
+       ()
+   with
+  | Error (BL.Duplicate_cable_id "dup") -> ()
+  | Ok _ -> Alcotest.fail "Duplicate_cable_id must fail"
+  | Error err ->
+      Alcotest.failf "expected Duplicate_cable_id, got %s"
+        (BL.layout_error_to_string err));
+  (* Empty_cable_id *)
+  (match
+     BL.compute
+       ~cables:[ cable "   " "keeper:a.out.turn_closed" "keeper:b.in.inbox" ]
+       ()
+   with
+  | Error BL.Empty_cable_id -> ()
+  | Ok _ -> Alcotest.fail "Empty_cable_id must fail"
+  | Error err ->
+      Alcotest.failf "expected Empty_cable_id, got %s"
+        (BL.layout_error_to_string err));
+  (* Self-loop cable -> Intra_bay_vertical with slot_delta = 0 *)
+  let self_layout =
+    layout_ok ~ctx:"self-loop"
+      (BL.compute
+         ~cables:[ cable "self" "keeper:a.out.turn_closed" "keeper:a.in.inbox" ]
+         ())
+  in
+  Alcotest.(check string)
+    "self-loop geometry" "vert(bay=0,0->0,delta=0)"
+    (geometry_label (find_cable_geometry self_layout "self"));
+  (* Lossless blank-title normalization in render_bays_toml & compute *)
+  let blank_pin : BL.bay_pin =
+    { id = slug_exn "intake"; title = "   "; modules = [ addr_exn "keeper:a" ] }
+  in
+  let blank_rendered = BL.render_bays_toml [ blank_pin ] in
+  let blank_reparsed =
+    layout_ok ~ctx:"blank title reparse" (BL.parse_bays_toml blank_rendered)
+  in
+  (match blank_reparsed with
+  | [ b ] ->
+      Alcotest.(check string) "normalized reparsed title" "intake" b.title
+  | [] | _ :: _ :: _ -> Alcotest.fail "expected single reparsed bay");
+  Alcotest.(check string)
+    "render_bays_toml idempotent on blank title" blank_rendered
+    (BL.render_bays_toml blank_reparsed);
+  let blank_layout =
+    layout_ok ~ctx:"blank title compute"
+      (BL.compute ~bays:[ blank_pin ] ~cables:[] ())
+  in
+  (match blank_layout.bays with
+  | [ b ] -> Alcotest.(check string) "normalized stage_bay title" "intake" b.title
+  | [] | _ :: _ :: _ -> Alcotest.fail "expected single computed bay");
+  (* [patch].mounted TOML round-trip & strict rejections *)
+  let mounted_addrs =
+    [ addr_exn "schedule:hourly"; addr_exn "goal:g-42"; addr_exn "fusion:joj" ]
+  in
+  let rendered_m = BL.render_mounted_toml mounted_addrs in
+  let reparsed_m =
+    layout_ok ~ctx:"mounted roundtrip"
+      (BL.parse_mounted_from_patch_toml rendered_m)
+  in
+  Alcotest.(check (list string))
+    "mounted roundtrip addrs"
+    [ "schedule:hourly"; "goal:g-42"; "fusion:joj" ]
+    (List.map FC.module_addr_to_string reparsed_m);
+  let full_m =
+    layout_ok ~ctx:"mounted in full patch toml"
+      (BL.parse_mounted_from_patch_toml
+         {|
+[patch]
+name = "demo"
+description = "mounted card test"
+enabled = true
+operator_authority = false
+mounted = ["schedule:hourly", "board:rfc"]
+
+[[bays]]
+id = "intake"
+modules = ["keeper:a"]
+|})
+  in
+  Alcotest.(check (list string))
+    "mounted parsed alongside standard keys"
+    [ "schedule:hourly"; "board:rfc" ]
+    (List.map FC.module_addr_to_string full_m);
+  let empty_m =
+    layout_ok ~ctx:"empty mounted"
+      (BL.parse_mounted_from_patch_toml (BL.render_mounted_toml []))
+  in
+  Alcotest.(check int) "empty mounted list" 0 (List.length empty_m);
+  (match
+     BL.parse_mounted_from_patch_toml
+       {|
+[patch]
+mounted = ["keeper:a", "keeper:a"]
+|}
+   with
+  | Error (BL.Toml_error _) -> ()
+  | Ok _ -> Alcotest.fail "duplicate [patch].mounted must fail"
+  | Error err ->
+      Alcotest.failf "expected Toml_error on duplicate mounted, got %s"
+        (BL.layout_error_to_string err));
+  (match
+     BL.parse_mounted_from_patch_toml
+       {|
+[patch]
+mounted = ["unknown:foo"]
+|}
+   with
+  | Error (BL.Toml_error _) -> ()
+  | Ok _ -> Alcotest.fail "invalid address in [patch].mounted must fail"
+  | Error err ->
+      Alcotest.failf "expected Toml_error on invalid mounted addr, got %s"
+        (BL.layout_error_to_string err));
+  (match
+     BL.parse_mounted_from_patch_toml
+       {|
+[patch]
+extra_key = 1
+mounted = ["keeper:a"]
+|}
+   with
+  | Error (BL.Toml_error _) -> ()
+  | Ok _ -> Alcotest.fail "unknown key in [patch] must fail"
+  | Error err ->
+      Alcotest.failf "expected Toml_error on unknown [patch] key, got %s"
+        (BL.layout_error_to_string err));
+  (match
+     BL.parse_mounted_from_patch_toml
+       {|
+[patch]
+mounted = "keeper:a"
+|}
+   with
+  | Error (BL.Toml_error _) -> ()
+  | Ok _ -> Alcotest.fail "non-array [patch].mounted must fail"
+  | Error err ->
+      Alcotest.failf "expected Toml_error on non-array mounted, got %s"
+        (BL.layout_error_to_string err))
+
+let () =
+  Alcotest.run "patchbay_stage"
+    [
+      ( "first_class",
+        [
+          Alcotest.test_case "14-kind module & jack roundtrip" `Quick
+            test_first_class_roundtrip;
+          Alcotest.test_case "strict rejection & operator authority" `Quick
+            test_strict_rejection_and_authority;
+          Alcotest.test_case "Tarjan SCC turnless-cycle guard" `Quick
+            test_turnless_cycles;
+          Alcotest.test_case "11-kind payload_ref_kind & cable validation" `Quick
+            test_payload_ref_kinds_and_cable_validation;
+          Alcotest.test_case "?utilities jack validation" `Quick
+            test_utilities_validation;
+        ] );
+      ( "bay_layout",
+        [
+          Alcotest.test_case "serial 5-stage chain (-a-b-c-d-e-)" `Quick
+            test_serial_five_stage_chain;
+          Alcotest.test_case "diamond fan-out + vertical spine + fan-in" `Quick
+            test_diamond_with_vertical_spine;
+          Alcotest.test_case "diamond bidirectional peer cyclic spine" `Quick
+            test_diamond_bidirectional_peer_spine;
+          Alcotest.test_case "skip-edge non-collapse & feedback loop" `Quick
+            test_skip_edge_and_feedback_loop;
+          Alcotest.test_case "[[bays]] TOML round-trip & hybrid pinning" `Quick
+            test_bays_toml_and_hybrid_pinning;
+          Alcotest.test_case
+            "boundary errors, blank title, & [patch].mounted TOML" `Quick
+            test_layout_boundaries_and_mounted_toml;
+        ] );
+    ]

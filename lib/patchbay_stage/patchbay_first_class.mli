@@ -1,0 +1,213 @@
+(** Patchbay_first_class — closed-sum 14-kind MASC first-class module universe,
+    strict jack grammar, operator-authority predicate, and deterministic Tarjan
+    SCC turnless-cycle validation across single or multiple enabled patches.
+
+    Pure standalone module (zero runtime/storage dependencies) aligned with
+    [docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md]. *)
+
+type slug = private string
+(** Validated lowercase hyphen-separated identifier matching
+    [[a-z0-9]+(-[a-z0-9]+)*] with length [1..64]. *)
+
+val validate_slug : string -> (slug, string) result
+val slug_to_string : slug -> string
+val equal_slug : slug -> slug -> bool
+val compare_slug : slug -> slug -> int
+
+type goal_scope =
+  | All_goals
+  | Specific_goal of string
+
+type board_scope =
+  | All_boards
+  | Sub_board of slug
+
+type connector_kind =
+  | Connector_discord
+  | Connector_slack
+  | Connector_broadcast
+
+val connector_kind_to_string : connector_kind -> string
+val connector_kind_of_string : string -> connector_kind option
+
+type module_addr =
+  | Mod_keeper of string
+  | Mod_group of slug
+  | Mod_goal of goal_scope
+  | Mod_tasks
+  | Mod_verifier
+  | Mod_fusion of slug
+  | Mod_board of board_scope
+  | Mod_schedule of string
+  | Mod_connector of connector_kind
+  | Mod_addon of { run_id : string; installation_id : string }
+  | Mod_tool of string
+  | Mod_artifacts
+  | Mod_candle
+  | Mod_utility of slug
+
+val module_addr_to_string : module_addr -> string
+val parse_module_addr : string -> (module_addr, string) result
+val equal_module_addr : module_addr -> module_addr -> bool
+val compare_module_addr : module_addr -> module_addr -> int
+
+type cycle_boundary =
+  | Turn_bearing
+  | Turnless_async
+  | Combinational_zero_delay
+
+val cycle_boundary_of_addr : module_addr -> cycle_boundary
+val is_output_only_addr : module_addr -> bool
+
+type utility_kind =
+  | Util_join of string list
+  | Util_gate
+  | Util_switch of string list
+
+type out_port =
+  | Out_all
+  | Out_turn_closed
+  | Out_task_submitted
+  | Out_task_claimed
+  | Out_task_started
+  | Out_task_done
+  | Out_task_cancelled
+  | Out_verdict_approved
+  | Out_verdict_rejected
+  | Out_artifact_published
+  | Out_group_all_idle
+  | Out_stalled
+  | Out_goal_phase_changed
+  | Out_goal_verifying
+  | Out_goal_awaiting_confirmation
+  | Out_goal_completed
+  | Out_goal_blocked
+  | Out_goal_paused
+  | Out_goal_dropped
+  | Out_goal_criterion_reviewed
+  | Out_fusion_settled
+  | Out_fusion_degraded
+  | Out_board_post_published
+  | Out_board_comment_published
+  | Out_board_upvoted
+  | Out_schedule_tick
+  | Out_schedule_completed
+  | Out_schedule_failed
+  | Out_connector_message_received
+  | Out_connector_mention_received
+  | Out_addon_output of string
+  | Out_addon_action_completed of string
+  | Out_tool_called
+  | Out_tool_succeeded
+  | Out_tool_failed
+  | Out_candle_payout_recorded
+  | Out_utility_fire
+  | Out_switch_branch of string
+
+val out_port_to_string : out_port -> string
+val equal_out_port : out_port -> out_port -> bool
+val compare_out_port : out_port -> out_port -> int
+
+type payload_ref_kind =
+  | Task_ref
+  | Goal_ref
+  | Verification_ref
+  | Artifact_ref
+  | Addon_output_ref
+  | Board_post_ref
+  | Turn_receipt_ref
+  | Fusion_run_ref
+  | Schedule_occurrence_ref
+  | Connector_message_ref
+  | Candle_event_ref
+
+val all_payload_ref_kinds : payload_ref_kind list
+val payload_ref_kind_to_string : payload_ref_kind -> string
+val payload_ref_kind_of_string : string -> payload_ref_kind option
+val equal_payload_ref_kind : payload_ref_kind -> payload_ref_kind -> bool
+val compare_payload_ref_kind : payload_ref_kind -> payload_ref_kind -> int
+val produced_ref_kinds : out_port -> payload_ref_kind list
+
+type ref_requirement =
+  | Req_any
+  | Req_all_of of payload_ref_kind list
+  | Req_at_least_one_of of payload_ref_kind list
+
+type in_port =
+  | In_keeper_inbox
+  | In_group_dispatch_one
+  | In_group_route_owner
+  | In_group_broadcast
+  | In_group_quorum of int
+  | In_fusion_deliberate
+  | In_addon_refresh
+  | In_addon_act of string
+  | In_utility_slot of string
+  | In_utility_trigger
+
+val in_port_to_string : in_port -> string
+val equal_in_port : in_port -> in_port -> bool
+val compare_in_port : in_port -> in_port -> int
+val requires_operator_authority_in_port : in_port -> bool
+val required_refs_of_in_port : in_port -> ref_requirement
+
+type out_jack = {
+  owner : module_addr;
+  port : out_port;
+}
+
+type in_jack = {
+  target : module_addr;
+  port : in_port;
+}
+
+val out_jack_to_string : out_jack -> string
+val parse_out_jack : string -> (out_jack, string) result
+val in_jack_to_string : in_jack -> string
+val parse_in_jack : string -> (in_jack, string) result
+
+type jack_error =
+  | Empty_identifier of { context : string }
+  | Invalid_identifier of { context : string; value : string; reason : string }
+  | Incompatible_module_port of { module_addr : string; detail : string }
+  | Invalid_quorum of { required : int }
+  | Undeclared_utility of { utility_id : string }
+  | Undeclared_join_slot of { utility_id : string; slot : string }
+  | Undeclared_switch_branch of { utility_id : string; branch : string }
+  | Disjoint_payload_refs of {
+      out_jack : string;
+      in_jack : string;
+      detail : string;
+    }
+
+val jack_error_to_string : jack_error -> string
+
+val validate_out_jack :
+  ?utilities:(slug * utility_kind) list -> out_jack -> (unit, jack_error list) result
+
+val validate_in_jack :
+  ?utilities:(slug * utility_kind) list -> in_jack -> (unit, jack_error list) result
+
+val validate_cable_payload_refs :
+  out_jack -> in_jack -> (unit, jack_error) result
+
+type cycle_error =
+  | Combinational_utility_cycle of string list
+  | Turnless_async_cycle of {
+      patch_ids : string list;
+      path : string list;
+    }
+
+val cycle_error_to_string : cycle_error -> string
+
+type patch_edges = {
+  patch_id : string;
+  edges : (module_addr * module_addr) list;
+}
+
+val validate_turnless_cycles : patch_edges list -> (unit, cycle_error list) result
+(** Deterministic Tarjan SCC turnless-cycle check across one or more enabled
+    patches. Edges incident to {!Turn_bearing} modules ([Mod_keeper],
+    [Mod_group]) break cycles. [Mod_utility] nodes are scoped by
+    [(patch_id, slug)] while [Mod_addon] and [Mod_fusion] are shared globally
+    across patches. *)

@@ -1,0 +1,2152 @@
+type slug = string
+
+let max_slug_length = 64
+
+let is_ascii_whitespace = function
+  | ' ' | '\t' | '\n' | '\r' -> true
+  | _ -> false
+
+let has_whitespace s =
+  let len = String.length s in
+  let rec loop i =
+    if i >= len then false
+    else if is_ascii_whitespace s.[i] then true
+    else loop (i + 1)
+  in
+  loop 0
+
+let contains_char ch s = Option.is_some (String.index_opt s ch)
+
+let is_blank s = String.equal (String.trim s) ""
+
+let is_slug_alnum = function
+  | 'a' .. 'z' | '0' .. '9' -> true
+  | _ -> false
+
+let validate_slug raw =
+  let len = String.length raw in
+  if len = 0 then
+    Error "slug must not be empty"
+  else if len > max_slug_length then
+    Error
+      (Printf.sprintf "slug '%s' exceeds maximum length %d" raw max_slug_length)
+  else if not (is_slug_alnum raw.[0]) || not (is_slug_alnum raw.[len - 1]) then
+    Error
+      (Printf.sprintf
+         "slug '%s' must start and end with lowercase ASCII alphanumeric [a-z0-9]"
+         raw)
+  else
+    let rec check prev_hyphen i =
+      if i >= len then
+        Ok raw
+      else
+        let ch = raw.[i] in
+        if is_slug_alnum ch then
+          check false (i + 1)
+        else if Char.equal ch '-' then
+          if prev_hyphen then
+            Error
+              (Printf.sprintf "slug '%s' must not contain consecutive hyphens"
+                 raw)
+          else
+            check true (i + 1)
+        else
+          Error
+            (Printf.sprintf
+               "slug '%s' contains invalid character %C (allowed: [a-z0-9-])" raw
+               ch)
+    in
+    check false 0
+
+let slug_to_string s = s
+let equal_slug a b = String.equal a b
+let compare_slug a b = String.compare a b
+
+let validate_plain_ident ~context ?(forbid_slash = false) raw =
+  if is_blank raw then
+    Error (Printf.sprintf "%s must not be blank" context)
+  else if has_whitespace raw then
+    Error (Printf.sprintf "%s '%s' must not contain whitespace" context raw)
+  else if contains_char '.' raw then
+    Error (Printf.sprintf "%s '%s' must not contain '.'" context raw)
+  else if forbid_slash && contains_char '/' raw then
+    Error (Printf.sprintf "%s '%s' must not contain '/'" context raw)
+  else
+    Ok raw
+
+let split_once ch s =
+  match String.index_opt s ch with
+  | None -> None
+  | Some idx ->
+      let left = String.sub s 0 idx in
+      let right = String.sub s (idx + 1) (String.length s - idx - 1) in
+      Some (left, right)
+
+let split_on_unique_marker ~marker s =
+  let slen = String.length s in
+  let mlen = String.length marker in
+  let rec find_all start acc =
+    if start + mlen > slen then
+      List.rev acc
+    else if String.equal (String.sub s start mlen) marker then
+      find_all (start + mlen) (start :: acc)
+    else
+      find_all (start + 1) acc
+  in
+  match find_all 0 [] with
+  | [ idx ] ->
+      let left = String.sub s 0 idx in
+      let right = String.sub s (idx + mlen) (slen - idx - mlen) in
+      if is_blank left || is_blank right then
+        Error
+          (Printf.sprintf "endpoint '%s' has empty module or port around '%s'" s
+             marker)
+      else
+        Ok (left, right)
+  | [] -> Error (Printf.sprintf "endpoint '%s' must contain '%s'" s marker)
+  | _ :: _ :: _ ->
+      Error
+        (Printf.sprintf "endpoint '%s' contains ambiguous multiple '%s'" s
+           marker)
+
+type goal_scope =
+  | All_goals
+  | Specific_goal of string
+
+type board_scope =
+  | All_boards
+  | Sub_board of slug
+
+type connector_kind =
+  | Connector_discord
+  | Connector_slack
+  | Connector_broadcast
+
+let connector_kind_to_string = function
+  | Connector_discord -> "discord"
+  | Connector_slack -> "slack"
+  | Connector_broadcast -> "broadcast"
+
+let connector_kind_of_string = function
+  | "discord" -> Some Connector_discord
+  | "slack" -> Some Connector_slack
+  | "broadcast" -> Some Connector_broadcast
+  | _ -> None
+
+type module_addr =
+  | Mod_keeper of string
+  | Mod_group of slug
+  | Mod_goal of goal_scope
+  | Mod_tasks
+  | Mod_verifier
+  | Mod_fusion of slug
+  | Mod_board of board_scope
+  | Mod_schedule of string
+  | Mod_connector of connector_kind
+  | Mod_addon of { run_id : string; installation_id : string }
+  | Mod_tool of string
+  | Mod_artifacts
+  | Mod_candle
+  | Mod_utility of slug
+
+let len_prefix s = Printf.sprintf "%d:%s" (String.length s) s
+
+let module_addr_to_string = function
+  | Mod_keeper name -> "keeper:" ^ name
+  | Mod_group id -> "group:" ^ id
+  | Mod_goal All_goals -> "domain:goals"
+  | Mod_goal (Specific_goal gid) -> "goal:" ^ gid
+  | Mod_tasks -> "domain:tasks"
+  | Mod_verifier -> "domain:verifier"
+  | Mod_fusion id -> "fusion:" ^ id
+  | Mod_board All_boards -> "domain:board"
+  | Mod_board (Sub_board sb) -> "board:" ^ sb
+  | Mod_schedule id -> "schedule:" ^ id
+  | Mod_connector kind -> "connector:" ^ connector_kind_to_string kind
+  | Mod_addon { run_id; installation_id } ->
+      Printf.sprintf "addon:%s/%s" run_id installation_id
+  | Mod_tool name -> "tool:" ^ name
+  | Mod_artifacts -> "domain:artifacts"
+  | Mod_candle -> "domain:candle"
+  | Mod_utility id -> "utility:" ^ id
+
+let module_addr_sort_key = function
+  | Mod_keeper name -> "01:" ^ len_prefix name
+  | Mod_group id -> "02:" ^ len_prefix id
+  | Mod_goal All_goals -> "03:0"
+  | Mod_goal (Specific_goal gid) -> "03:1:" ^ len_prefix gid
+  | Mod_tasks -> "04"
+  | Mod_verifier -> "05"
+  | Mod_fusion id -> "06:" ^ len_prefix id
+  | Mod_board All_boards -> "07:0"
+  | Mod_board (Sub_board sb) -> "07:1:" ^ len_prefix sb
+  | Mod_schedule id -> "08:" ^ len_prefix id
+  | Mod_connector Connector_discord -> "09:discord"
+  | Mod_connector Connector_slack -> "09:slack"
+  | Mod_connector Connector_broadcast -> "09:broadcast"
+  | Mod_addon { run_id; installation_id } ->
+      "10:" ^ len_prefix run_id ^ ":" ^ len_prefix installation_id
+  | Mod_tool name -> "11:" ^ len_prefix name
+  | Mod_artifacts -> "12"
+  | Mod_candle -> "13"
+  | Mod_utility id -> "14:" ^ len_prefix id
+
+let compare_module_addr a b =
+  String.compare (module_addr_sort_key a) (module_addr_sort_key b)
+
+let equal_module_addr a b = Int.equal (compare_module_addr a b) 0
+
+let parse_module_addr raw =
+  match split_once ':' raw with
+  | None ->
+      Error
+        (Printf.sprintf "module address '%s' must use '<kind>:<id>' syntax" raw)
+  | Some ("keeper", name) ->
+      Result.map
+        (fun v -> Mod_keeper v)
+        (validate_plain_ident ~context:"keeper name" name)
+  | Some ("group", gid) ->
+      Result.map_error
+        (fun e -> "invalid group id: " ^ e)
+        (Result.map (fun s -> Mod_group s) (validate_slug gid))
+  | Some ("goal", gid) ->
+      Result.map
+        (fun v -> Mod_goal (Specific_goal v))
+        (validate_plain_ident ~context:"goal id" gid)
+  | Some ("fusion", fid) ->
+      Result.map_error
+        (fun e -> "invalid fusion profile id: " ^ e)
+        (Result.map (fun s -> Mod_fusion s) (validate_slug fid))
+  | Some ("board", sb) ->
+      Result.map_error
+        (fun e -> "invalid sub-board slug: " ^ e)
+        (Result.map (fun s -> Mod_board (Sub_board s)) (validate_slug sb))
+  | Some ("schedule", sid) ->
+      Result.map
+        (fun v -> Mod_schedule v)
+        (validate_plain_ident ~context:"schedule id" sid)
+  | Some ("connector", ckind) -> (
+      match connector_kind_of_string ckind with
+      | Some k -> Ok (Mod_connector k)
+      | None ->
+          Error
+            (Printf.sprintf
+               "unknown connector kind '%s' (expected discord, slack, or broadcast)"
+               ckind))
+  | Some ("addon", rest) -> (
+      match split_once '/' rest with
+      | None ->
+          Error
+            (Printf.sprintf
+               "addon address '%s' must use 'addon:<run_id>/<installation_id>'"
+               raw)
+      | Some (run_id, installation_id) ->
+          Result.bind
+            (validate_plain_ident ~context:"addon run_id" ~forbid_slash:true
+               run_id)
+            (fun r ->
+              Result.map
+                (fun inst -> Mod_addon { run_id = r; installation_id = inst })
+                (validate_plain_ident ~context:"addon installation_id"
+                   ~forbid_slash:true installation_id)))
+  | Some ("tool", name) ->
+      Result.map
+        (fun v -> Mod_tool v)
+        (validate_plain_ident ~context:"tool name" name)
+  | Some ("utility", uid) ->
+      Result.map_error
+        (fun e -> "invalid utility id: " ^ e)
+        (Result.map (fun s -> Mod_utility s) (validate_slug uid))
+  | Some ("domain", src) -> (
+      match src with
+      | "goals" -> Ok (Mod_goal All_goals)
+      | "tasks" -> Ok Mod_tasks
+      | "verifier" -> Ok Mod_verifier
+      | "board" -> Ok (Mod_board All_boards)
+      | "artifacts" -> Ok Mod_artifacts
+      | "candle" -> Ok Mod_candle
+      | other ->
+          Error
+            (Printf.sprintf
+               "unknown domain source '%s' (expected goals, tasks, verifier, board, artifacts, or candle)"
+               other))
+  | Some (prefix, _) ->
+      Error (Printf.sprintf "unknown module address prefix '%s'" prefix)
+
+type cycle_boundary =
+  | Turn_bearing
+  | Turnless_async
+  | Combinational_zero_delay
+
+let cycle_boundary_of_addr = function
+  | Mod_keeper _ | Mod_group _ -> Turn_bearing
+  | Mod_addon _ | Mod_fusion _ -> Turnless_async
+  | Mod_utility _
+  | Mod_goal _
+  | Mod_tasks
+  | Mod_verifier
+  | Mod_board _
+  | Mod_schedule _
+  | Mod_connector _
+  | Mod_tool _
+  | Mod_artifacts
+  | Mod_candle ->
+      Combinational_zero_delay
+
+let is_output_only_addr = function
+  | Mod_keeper _ | Mod_group _ | Mod_fusion _ | Mod_addon _ | Mod_utility _ ->
+      false
+  | Mod_goal _
+  | Mod_tasks
+  | Mod_verifier
+  | Mod_board _
+  | Mod_schedule _
+  | Mod_connector _
+  | Mod_tool _
+  | Mod_artifacts
+  | Mod_candle ->
+      true
+
+type utility_kind =
+  | Util_join of string list
+  | Util_gate
+  | Util_switch of string list
+
+type out_port =
+  | Out_all
+  | Out_turn_closed
+  | Out_task_submitted
+  | Out_task_claimed
+  | Out_task_started
+  | Out_task_done
+  | Out_task_cancelled
+  | Out_verdict_approved
+  | Out_verdict_rejected
+  | Out_artifact_published
+  | Out_group_all_idle
+  | Out_stalled
+  | Out_goal_phase_changed
+  | Out_goal_verifying
+  | Out_goal_awaiting_confirmation
+  | Out_goal_completed
+  | Out_goal_blocked
+  | Out_goal_paused
+  | Out_goal_dropped
+  | Out_goal_criterion_reviewed
+  | Out_fusion_settled
+  | Out_fusion_degraded
+  | Out_board_post_published
+  | Out_board_comment_published
+  | Out_board_upvoted
+  | Out_schedule_tick
+  | Out_schedule_completed
+  | Out_schedule_failed
+  | Out_connector_message_received
+  | Out_connector_mention_received
+  | Out_addon_output of string
+  | Out_addon_action_completed of string
+  | Out_tool_called
+  | Out_tool_succeeded
+  | Out_tool_failed
+  | Out_candle_payout_recorded
+  | Out_utility_fire
+  | Out_switch_branch of string
+
+let out_port_to_string = function
+  | Out_all -> "all"
+  | Out_turn_closed -> "turn_closed"
+  | Out_task_submitted -> "task_submitted"
+  | Out_task_claimed -> "task_claimed"
+  | Out_task_started -> "task_started"
+  | Out_task_done -> "task_done"
+  | Out_task_cancelled -> "task_cancelled"
+  | Out_verdict_approved -> "verdict_approved"
+  | Out_verdict_rejected -> "verdict_rejected"
+  | Out_artifact_published -> "artifact_published"
+  | Out_group_all_idle -> "all_idle"
+  | Out_stalled -> "stalled"
+  | Out_goal_phase_changed -> "phase_changed"
+  | Out_goal_verifying -> "verifying"
+  | Out_goal_awaiting_confirmation -> "awaiting_confirmation"
+  | Out_goal_completed -> "completed"
+  | Out_goal_blocked -> "blocked"
+  | Out_goal_paused -> "paused"
+  | Out_goal_dropped -> "dropped"
+  | Out_goal_criterion_reviewed -> "criterion_reviewed"
+  | Out_fusion_settled -> "settled"
+  | Out_fusion_degraded -> "degraded"
+  | Out_board_post_published -> "post_published"
+  | Out_board_comment_published -> "comment_published"
+  | Out_board_upvoted -> "upvoted"
+  | Out_schedule_tick -> "tick"
+  | Out_schedule_completed -> "completed"
+  | Out_schedule_failed -> "failed"
+  | Out_connector_message_received -> "message_received"
+  | Out_connector_mention_received -> "mention_received"
+  | Out_addon_output id -> id
+  | Out_addon_action_completed id -> "action_completed:" ^ id
+  | Out_tool_called -> "called"
+  | Out_tool_succeeded -> "succeeded"
+  | Out_tool_failed -> "failed"
+  | Out_candle_payout_recorded -> "payout_recorded"
+  | Out_utility_fire -> "fire"
+  | Out_switch_branch br -> "branch:" ^ br
+
+let out_port_sort_key = function
+  | Out_all -> "01"
+  | Out_turn_closed -> "02"
+  | Out_task_submitted -> "03"
+  | Out_task_claimed -> "04"
+  | Out_task_started -> "05"
+  | Out_task_done -> "06"
+  | Out_task_cancelled -> "07"
+  | Out_verdict_approved -> "08"
+  | Out_verdict_rejected -> "09"
+  | Out_artifact_published -> "10"
+  | Out_group_all_idle -> "11"
+  | Out_stalled -> "12"
+  | Out_goal_phase_changed -> "13"
+  | Out_goal_verifying -> "14"
+  | Out_goal_awaiting_confirmation -> "15"
+  | Out_goal_completed -> "16"
+  | Out_goal_blocked -> "17"
+  | Out_goal_paused -> "18"
+  | Out_goal_dropped -> "19"
+  | Out_goal_criterion_reviewed -> "20"
+  | Out_fusion_settled -> "21"
+  | Out_fusion_degraded -> "22"
+  | Out_board_post_published -> "23"
+  | Out_board_comment_published -> "24"
+  | Out_board_upvoted -> "25"
+  | Out_schedule_tick -> "26"
+  | Out_schedule_completed -> "27"
+  | Out_schedule_failed -> "28"
+  | Out_connector_message_received -> "29"
+  | Out_connector_mention_received -> "30"
+  | Out_addon_output id -> "31:" ^ len_prefix id
+  | Out_addon_action_completed id -> "32:" ^ len_prefix id
+  | Out_tool_called -> "33"
+  | Out_tool_succeeded -> "34"
+  | Out_tool_failed -> "35"
+  | Out_candle_payout_recorded -> "36"
+  | Out_utility_fire -> "37"
+  | Out_switch_branch br -> "38:" ^ len_prefix br
+
+let compare_out_port a b =
+  String.compare (out_port_sort_key a) (out_port_sort_key b)
+
+let equal_out_port a b = Int.equal (compare_out_port a b) 0
+
+type payload_ref_kind =
+  | Task_ref
+  | Goal_ref
+  | Verification_ref
+  | Artifact_ref
+  | Addon_output_ref
+  | Board_post_ref
+  | Turn_receipt_ref
+  | Fusion_run_ref
+  | Schedule_occurrence_ref
+  | Connector_message_ref
+  | Candle_event_ref
+
+let all_payload_ref_kinds =
+  [
+    Task_ref;
+    Goal_ref;
+    Verification_ref;
+    Artifact_ref;
+    Addon_output_ref;
+    Board_post_ref;
+    Turn_receipt_ref;
+    Fusion_run_ref;
+    Schedule_occurrence_ref;
+    Connector_message_ref;
+    Candle_event_ref;
+  ]
+
+let payload_ref_kind_to_string = function
+  | Task_ref -> "task"
+  | Goal_ref -> "goal"
+  | Verification_ref -> "verification"
+  | Artifact_ref -> "artifact"
+  | Addon_output_ref -> "addon_output"
+  | Board_post_ref -> "board_post"
+  | Turn_receipt_ref -> "turn_receipt"
+  | Fusion_run_ref -> "fusion_run"
+  | Schedule_occurrence_ref -> "schedule_occurrence"
+  | Connector_message_ref -> "connector_message"
+  | Candle_event_ref -> "candle_event"
+
+let payload_ref_kind_of_string = function
+  | "task" -> Some Task_ref
+  | "goal" -> Some Goal_ref
+  | "verification" -> Some Verification_ref
+  | "artifact" -> Some Artifact_ref
+  | "addon_output" -> Some Addon_output_ref
+  | "board_post" -> Some Board_post_ref
+  | "turn_receipt" -> Some Turn_receipt_ref
+  | "fusion_run" -> Some Fusion_run_ref
+  | "schedule_occurrence" -> Some Schedule_occurrence_ref
+  | "connector_message" -> Some Connector_message_ref
+  | "candle_event" -> Some Candle_event_ref
+  | _ -> None
+
+let payload_ref_kind_rank = function
+  | Task_ref -> 0
+  | Goal_ref -> 1
+  | Verification_ref -> 2
+  | Artifact_ref -> 3
+  | Addon_output_ref -> 4
+  | Board_post_ref -> 5
+  | Turn_receipt_ref -> 6
+  | Fusion_run_ref -> 7
+  | Schedule_occurrence_ref -> 8
+  | Connector_message_ref -> 9
+  | Candle_event_ref -> 10
+
+let compare_payload_ref_kind a b =
+  Int.compare (payload_ref_kind_rank a) (payload_ref_kind_rank b)
+
+let equal_payload_ref_kind a b = Int.equal (compare_payload_ref_kind a b) 0
+
+let produced_ref_kinds = function
+  | Out_group_all_idle -> []
+  | Out_all
+  | Out_stalled
+  | Out_turn_closed
+  | Out_addon_action_completed _
+  | Out_tool_called
+  | Out_tool_succeeded
+  | Out_tool_failed
+  | Out_utility_fire
+  | Out_switch_branch _ ->
+      all_payload_ref_kinds
+  | Out_task_submitted
+  | Out_task_claimed
+  | Out_task_started
+  | Out_task_done
+  | Out_task_cancelled ->
+      [ Task_ref; Goal_ref ]
+  | Out_verdict_approved | Out_verdict_rejected ->
+      [ Verification_ref; Task_ref; Goal_ref; Artifact_ref ]
+  | Out_artifact_published -> [ Artifact_ref; Task_ref; Goal_ref ]
+  | Out_goal_phase_changed
+  | Out_goal_verifying
+  | Out_goal_awaiting_confirmation
+  | Out_goal_completed
+  | Out_goal_blocked
+  | Out_goal_paused
+  | Out_goal_dropped
+  | Out_goal_criterion_reviewed ->
+      [ Goal_ref ]
+  | Out_fusion_settled | Out_fusion_degraded -> [ Fusion_run_ref ]
+  | Out_board_post_published | Out_board_comment_published | Out_board_upvoted ->
+      [ Board_post_ref ]
+  | Out_schedule_tick | Out_schedule_completed | Out_schedule_failed ->
+      [ Schedule_occurrence_ref ]
+  | Out_connector_message_received | Out_connector_mention_received ->
+      [ Connector_message_ref ]
+  | Out_addon_output _ -> [ Addon_output_ref ]
+  | Out_candle_payout_recorded -> [ Candle_event_ref; Goal_ref ]
+
+type ref_requirement =
+  | Req_any
+  | Req_all_of of payload_ref_kind list
+  | Req_at_least_one_of of payload_ref_kind list
+
+type in_port =
+  | In_keeper_inbox
+  | In_group_dispatch_one
+  | In_group_route_owner
+  | In_group_broadcast
+  | In_group_quorum of int
+  | In_fusion_deliberate
+  | In_addon_refresh
+  | In_addon_act of string
+  | In_utility_slot of string
+  | In_utility_trigger
+
+let in_port_to_string = function
+  | In_keeper_inbox -> "inbox"
+  | In_group_dispatch_one -> "dispatch_one"
+  | In_group_route_owner -> "route_owner"
+  | In_group_broadcast -> "broadcast"
+  | In_group_quorum k -> Printf.sprintf "quorum:%d" k
+  | In_fusion_deliberate -> "deliberate"
+  | In_addon_refresh -> "refresh"
+  | In_addon_act id -> "act:" ^ id
+  | In_utility_slot slot -> "slot:" ^ slot
+  | In_utility_trigger -> "trigger"
+
+let in_port_sort_key = function
+  | In_keeper_inbox -> "01"
+  | In_group_dispatch_one -> "02"
+  | In_group_route_owner -> "03"
+  | In_group_broadcast -> "04"
+  | In_group_quorum k -> Printf.sprintf "05:%d" k
+  | In_fusion_deliberate -> "06"
+  | In_addon_refresh -> "07"
+  | In_addon_act id -> "08:" ^ len_prefix id
+  | In_utility_slot slot -> "09:" ^ len_prefix slot
+  | In_utility_trigger -> "10"
+
+let compare_in_port a b =
+  String.compare (in_port_sort_key a) (in_port_sort_key b)
+
+let equal_in_port a b = Int.equal (compare_in_port a b) 0
+
+let requires_operator_authority_in_port = function
+  | In_addon_act _ | In_fusion_deliberate -> true
+  | In_keeper_inbox
+  | In_group_dispatch_one
+  | In_group_route_owner
+  | In_group_broadcast
+  | In_group_quorum _
+  | In_addon_refresh
+  | In_utility_slot _
+  | In_utility_trigger ->
+      false
+
+let required_refs_of_in_port = function
+  | In_group_route_owner -> Req_all_of [ Task_ref ]
+  | In_fusion_deliberate -> Req_at_least_one_of all_payload_ref_kinds
+  | In_keeper_inbox
+  | In_group_dispatch_one
+  | In_group_broadcast
+  | In_group_quorum _
+  | In_addon_refresh
+  | In_addon_act _
+  | In_utility_slot _
+  | In_utility_trigger ->
+      Req_any
+
+type out_jack = {
+  owner : module_addr;
+  port : out_port;
+}
+
+type in_jack = {
+  target : module_addr;
+  port : in_port;
+}
+
+let strip_prefix ~prefix s =
+  if String.starts_with ~prefix s then
+    let plen = String.length prefix in
+    Some (String.sub s plen (String.length s - plen))
+  else
+    None
+
+let parse_strict_positive_int raw =
+  let len = String.length raw in
+  if len = 0 then
+    Error "expected positive integer, got empty string"
+  else
+    let rec all_digits i =
+      if i >= len then true
+      else
+        match raw.[i] with
+        | '0' .. '9' -> all_digits (i + 1)
+        | _ -> false
+    in
+    if not (all_digits 0) then
+      Error (Printf.sprintf "expected positive integer, got '%s'" raw)
+    else
+      match int_of_string_opt raw with
+      | Some n when n >= 1 -> Ok n
+      | Some n -> Error (Printf.sprintf "quorum must be >= 1, got %d" n)
+      | None -> Error (Printf.sprintf "integer overflow in '%s'" raw)
+
+let parse_out_port_for_owner owner port_raw =
+  if is_blank port_raw then
+    Error "output port must not be blank"
+  else if has_whitespace port_raw then
+    Error (Printf.sprintf "output port '%s' must not contain whitespace" port_raw)
+  else
+    match owner with
+    | Mod_keeper _ -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "turn_closed" -> Ok Out_turn_closed
+        | "task_submitted" -> Ok Out_task_submitted
+        | "verdict_approved" -> Ok Out_verdict_approved
+        | "verdict_rejected" -> Ok Out_verdict_rejected
+        | "artifact_published" -> Ok Out_artifact_published
+        | "stalled" -> Ok Out_stalled
+        | other ->
+            Error (Printf.sprintf "keeper does not expose out.%s" other))
+    | Mod_group _ -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "task_submitted" -> Ok Out_task_submitted
+        | "verdict_approved" -> Ok Out_verdict_approved
+        | "verdict_rejected" -> Ok Out_verdict_rejected
+        | "artifact_published" -> Ok Out_artifact_published
+        | "turn_closed" -> Ok Out_turn_closed
+        | "all_idle" -> Ok Out_group_all_idle
+        | "stalled" -> Ok Out_stalled
+        | other ->
+            Error (Printf.sprintf "group does not expose out.%s" other))
+    | Mod_goal _ -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "phase_changed" -> Ok Out_goal_phase_changed
+        | "verifying" -> Ok Out_goal_verifying
+        | "awaiting_confirmation" -> Ok Out_goal_awaiting_confirmation
+        | "completed" -> Ok Out_goal_completed
+        | "blocked" -> Ok Out_goal_blocked
+        | "paused" -> Ok Out_goal_paused
+        | "dropped" -> Ok Out_goal_dropped
+        | "criterion_reviewed" -> Ok Out_goal_criterion_reviewed
+        | other -> Error (Printf.sprintf "goal does not expose out.%s" other))
+    | Mod_tasks -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "task_submitted" -> Ok Out_task_submitted
+        | "task_claimed" -> Ok Out_task_claimed
+        | "task_started" -> Ok Out_task_started
+        | "task_done" -> Ok Out_task_done
+        | "task_cancelled" -> Ok Out_task_cancelled
+        | other ->
+            Error (Printf.sprintf "domain:tasks does not expose out.%s" other))
+    | Mod_verifier -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "verdict_approved" -> Ok Out_verdict_approved
+        | "verdict_rejected" -> Ok Out_verdict_rejected
+        | other ->
+            Error
+              (Printf.sprintf "domain:verifier does not expose out.%s" other))
+    | Mod_fusion _ -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "settled" -> Ok Out_fusion_settled
+        | "degraded" -> Ok Out_fusion_degraded
+        | other ->
+            Error (Printf.sprintf "fusion does not expose out.%s" other))
+    | Mod_board _ -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "post_published" -> Ok Out_board_post_published
+        | "comment_published" -> Ok Out_board_comment_published
+        | "upvoted" -> Ok Out_board_upvoted
+        | other ->
+            Error (Printf.sprintf "board does not expose out.%s" other))
+    | Mod_schedule _ -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "tick" -> Ok Out_schedule_tick
+        | "completed" -> Ok Out_schedule_completed
+        | "failed" -> Ok Out_schedule_failed
+        | other ->
+            Error (Printf.sprintf "schedule does not expose out.%s" other))
+    | Mod_connector _ -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "message_received" -> Ok Out_connector_message_received
+        | "mention_received" -> Ok Out_connector_mention_received
+        | other ->
+            Error (Printf.sprintf "connector does not expose out.%s" other))
+    | Mod_addon _ -> (
+        if String.equal port_raw "all" then
+          Ok Out_all
+        else
+          match strip_prefix ~prefix:"action_completed:" port_raw with
+          | Some act_id ->
+              Result.map
+                (fun id -> Out_addon_action_completed id)
+                (validate_plain_ident ~context:"addon action_id" act_id)
+          | None ->
+              Result.map
+                (fun id -> Out_addon_output id)
+                (validate_plain_ident ~context:"addon output_id" port_raw))
+    | Mod_tool _ -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "called" -> Ok Out_tool_called
+        | "succeeded" -> Ok Out_tool_succeeded
+        | "failed" -> Ok Out_tool_failed
+        | other -> Error (Printf.sprintf "tool does not expose out.%s" other))
+    | Mod_artifacts -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "artifact_published" -> Ok Out_artifact_published
+        | other ->
+            Error
+              (Printf.sprintf "domain:artifacts does not expose out.%s" other))
+    | Mod_candle -> (
+        match port_raw with
+        | "all" -> Ok Out_all
+        | "payout_recorded" -> Ok Out_candle_payout_recorded
+        | other ->
+            Error (Printf.sprintf "domain:candle does not expose out.%s" other))
+    | Mod_utility _ -> (
+        if String.equal port_raw "fire" then
+          Ok Out_utility_fire
+        else
+          match strip_prefix ~prefix:"branch:" port_raw with
+          | Some br ->
+              Result.map
+                (fun id -> Out_switch_branch id)
+                (validate_plain_ident ~context:"switch branch" br)
+          | None ->
+              Error
+                (Printf.sprintf
+                   "utility does not expose out.%s (expected fire or branch:<name>)"
+                   port_raw))
+
+let parse_in_port_for_target target port_raw =
+  if is_blank port_raw then
+    Error "input port must not be blank"
+  else if has_whitespace port_raw then
+    Error (Printf.sprintf "input port '%s' must not contain whitespace" port_raw)
+  else
+    match target with
+    | Mod_keeper _ -> (
+        match port_raw with
+        | "inbox" -> Ok In_keeper_inbox
+        | other ->
+            Error
+              (Printf.sprintf "keeper only exposes in.inbox, got in.%s" other))
+    | Mod_group _ -> (
+        match port_raw with
+        | "dispatch_one" -> Ok In_group_dispatch_one
+        | "route_owner" -> Ok In_group_route_owner
+        | "broadcast" -> Ok In_group_broadcast
+        | other -> (
+            match strip_prefix ~prefix:"quorum:" other with
+            | Some raw_k ->
+                Result.map
+                  (fun k -> In_group_quorum k)
+                  (parse_strict_positive_int raw_k)
+            | None ->
+                Error (Printf.sprintf "group does not expose in.%s" other)))
+    | Mod_fusion _ -> (
+        match port_raw with
+        | "deliberate" -> Ok In_fusion_deliberate
+        | other ->
+            Error
+              (Printf.sprintf "fusion only exposes in.deliberate, got in.%s"
+                 other))
+    | Mod_addon _ -> (
+        if String.equal port_raw "refresh" then
+          Ok In_addon_refresh
+        else
+          match strip_prefix ~prefix:"act:" port_raw with
+          | Some act_id ->
+              Result.map
+                (fun id -> In_addon_act id)
+                (validate_plain_ident ~context:"addon action_id" act_id)
+          | None ->
+              Error
+                (Printf.sprintf
+                   "addon only exposes in.refresh and in.act:<action_id>, got in.%s"
+                   port_raw))
+    | Mod_utility _ -> (
+        if String.equal port_raw "trigger" then
+          Ok In_utility_trigger
+        else
+          match strip_prefix ~prefix:"slot:" port_raw with
+          | Some slot ->
+              Result.map
+                (fun id -> In_utility_slot id)
+                (validate_plain_ident ~context:"utility join slot" slot)
+          | None ->
+              Error
+                (Printf.sprintf
+                   "utility only exposes in.trigger and in.slot:<name>, got in.%s"
+                   port_raw))
+    | ( Mod_goal _
+      | Mod_tasks
+      | Mod_verifier
+      | Mod_board _
+      | Mod_schedule _
+      | Mod_connector _
+      | Mod_tool _
+      | Mod_artifacts
+      | Mod_candle ) as src ->
+        Error
+          (Printf.sprintf "%s is output-only and has no In jacks"
+             (module_addr_to_string src))
+
+let out_jack_to_string (j : out_jack) =
+  Printf.sprintf "%s.out.%s"
+    (module_addr_to_string j.owner)
+    (out_port_to_string j.port)
+
+let parse_out_jack raw =
+  Result.bind (split_on_unique_marker ~marker:".out." raw)
+    (fun (mod_raw, port_raw) ->
+      Result.bind (parse_module_addr mod_raw) (fun owner ->
+          Result.map
+            (fun port -> { owner; port })
+            (parse_out_port_for_owner owner port_raw)))
+
+let in_jack_to_string (j : in_jack) =
+  Printf.sprintf "%s.in.%s"
+    (module_addr_to_string j.target)
+    (in_port_to_string j.port)
+
+let parse_in_jack raw =
+  Result.bind (split_on_unique_marker ~marker:".in." raw)
+    (fun (mod_raw, port_raw) ->
+      Result.bind (parse_module_addr mod_raw) (fun target ->
+          Result.map
+            (fun port -> { target; port })
+            (parse_in_port_for_target target port_raw)))
+
+type jack_error =
+  | Empty_identifier of { context : string }
+  | Invalid_identifier of { context : string; value : string; reason : string }
+  | Incompatible_module_port of { module_addr : string; detail : string }
+  | Invalid_quorum of { required : int }
+  | Undeclared_utility of { utility_id : string }
+  | Undeclared_join_slot of { utility_id : string; slot : string }
+  | Undeclared_switch_branch of { utility_id : string; branch : string }
+  | Disjoint_payload_refs of {
+      out_jack : string;
+      in_jack : string;
+      detail : string;
+    }
+
+let jack_error_to_string = function
+  | Empty_identifier { context } ->
+      Printf.sprintf "%s must not be empty" context
+  | Invalid_identifier { context; value; reason } ->
+      Printf.sprintf "invalid %s '%s': %s" context value reason
+  | Incompatible_module_port { module_addr; detail } ->
+      Printf.sprintf "incompatible port on %s: %s" module_addr detail
+  | Invalid_quorum { required } ->
+      Printf.sprintf "group quorum must be >= 1, got %d" required
+  | Undeclared_utility { utility_id } ->
+      Printf.sprintf "undeclared utility '%s'" utility_id
+  | Undeclared_join_slot { utility_id; slot } ->
+      Printf.sprintf "utility '%s' has no join slot '%s'" utility_id slot
+  | Undeclared_switch_branch { utility_id; branch } ->
+      Printf.sprintf "utility '%s' has no switch branch '%s'" utility_id branch
+  | Disjoint_payload_refs { out_jack; in_jack; detail } ->
+      Printf.sprintf "disjoint payload refs for %s -> %s: %s" out_jack in_jack
+        detail
+
+let validate_plain_ident_err ~context ?(forbid_slash = false) raw =
+  if is_blank raw then
+    [ Empty_identifier { context } ]
+  else if has_whitespace raw then
+    [
+      Invalid_identifier
+        { context; value = raw; reason = "must not contain whitespace" };
+    ]
+  else if contains_char '.' raw then
+    [
+      Invalid_identifier
+        { context; value = raw; reason = "must not contain '.'" };
+    ]
+  else if forbid_slash && contains_char '/' raw then
+    [
+      Invalid_identifier
+        { context; value = raw; reason = "must not contain '/'" };
+    ]
+  else
+    []
+
+let validate_addr_idents = function
+  | Mod_keeper name -> validate_plain_ident_err ~context:"keeper name" name
+  | Mod_goal (Specific_goal gid) ->
+      validate_plain_ident_err ~context:"goal id" gid
+  | Mod_schedule sid -> validate_plain_ident_err ~context:"schedule id" sid
+  | Mod_addon { run_id; installation_id } ->
+      validate_plain_ident_err ~context:"addon run_id" ~forbid_slash:true run_id
+      @ validate_plain_ident_err ~context:"addon installation_id"
+          ~forbid_slash:true installation_id
+  | Mod_tool name -> validate_plain_ident_err ~context:"tool name" name
+  | Mod_group _
+  | Mod_goal All_goals
+  | Mod_tasks
+  | Mod_verifier
+  | Mod_fusion _
+  | Mod_board All_boards
+  | Mod_board (Sub_board _)
+  | Mod_connector _
+  | Mod_artifacts
+  | Mod_candle
+  | Mod_utility _ ->
+      []
+
+let find_utility utilities uid =
+  List.find_opt (fun (id, _kind) -> equal_slug id uid) utilities
+  |> Option.map snd
+
+let incompat addr detail =
+  [ Incompatible_module_port { module_addr = module_addr_to_string addr; detail } ]
+
+let validate_out_jack ?utilities (j : out_jack) =
+  let addr_errs = validate_addr_idents j.owner in
+  let port_s = out_port_to_string j.port in
+  let port_errs =
+    match j.owner with
+    | Mod_keeper _ -> (
+        match j.port with
+        | Out_all
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_stalled ->
+            []
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_group_all_idle
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner (Printf.sprintf "keeper does not expose out.%s" port_s))
+    | Mod_group _ -> (
+        match j.port with
+        | Out_all
+        | Out_task_submitted
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_turn_closed
+        | Out_group_all_idle
+        | Out_stalled ->
+            []
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner (Printf.sprintf "group does not expose out.%s" port_s))
+    | Mod_goal _ -> (
+        match j.port with
+        | Out_all
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed ->
+            []
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner (Printf.sprintf "goal does not expose out.%s" port_s))
+    | Mod_tasks -> (
+        match j.port with
+        | Out_all
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled ->
+            []
+        | Out_turn_closed
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner
+              (Printf.sprintf "domain:tasks does not expose out.%s" port_s))
+    | Mod_verifier -> (
+        match j.port with
+        | Out_all | Out_verdict_approved | Out_verdict_rejected -> []
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_artifact_published
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner
+              (Printf.sprintf "domain:verifier does not expose out.%s" port_s))
+    | Mod_fusion _ -> (
+        match j.port with
+        | Out_all | Out_fusion_settled | Out_fusion_degraded -> []
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner (Printf.sprintf "fusion does not expose out.%s" port_s))
+    | Mod_board _ -> (
+        match j.port with
+        | Out_all
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted ->
+            []
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner (Printf.sprintf "board does not expose out.%s" port_s))
+    | Mod_schedule _ -> (
+        match j.port with
+        | Out_all
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed ->
+            []
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner
+              (Printf.sprintf "schedule does not expose out.%s" port_s))
+    | Mod_connector _ -> (
+        match j.port with
+        | Out_all
+        | Out_connector_message_received
+        | Out_connector_mention_received ->
+            []
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner
+              (Printf.sprintf "connector does not expose out.%s" port_s))
+    | Mod_addon _ -> (
+        match j.port with
+        | Out_all -> []
+        | Out_addon_output output_id -> (
+            match
+              validate_plain_ident_err ~context:"addon output_id" output_id
+            with
+            | _ :: _ as errs -> errs
+            | [] ->
+                if String.equal output_id "all" then
+                  incompat j.owner
+                    "addon output_id 'all' is reserved; use Out_all"
+                else if
+                  String.starts_with ~prefix:"action_completed:" output_id
+                then
+                  incompat j.owner
+                    (Printf.sprintf
+                       "addon output_id '%s' is reserved; use Out_addon_action_completed"
+                       output_id)
+                else
+                  [])
+        | Out_addon_action_completed action_id ->
+            validate_plain_ident_err ~context:"addon action_id" action_id
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner (Printf.sprintf "addon does not expose out.%s" port_s))
+    | Mod_tool _ -> (
+        match j.port with
+        | Out_all | Out_tool_called | Out_tool_succeeded | Out_tool_failed -> []
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner (Printf.sprintf "tool does not expose out.%s" port_s))
+    | Mod_artifacts -> (
+        match j.port with
+        | Out_all | Out_artifact_published -> []
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_candle_payout_recorded
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner
+              (Printf.sprintf "domain:artifacts does not expose out.%s" port_s))
+    | Mod_candle -> (
+        match j.port with
+        | Out_all | Out_candle_payout_recorded -> []
+        | Out_turn_closed
+        | Out_task_submitted
+        | Out_task_claimed
+        | Out_task_started
+        | Out_task_done
+        | Out_task_cancelled
+        | Out_verdict_approved
+        | Out_verdict_rejected
+        | Out_artifact_published
+        | Out_group_all_idle
+        | Out_stalled
+        | Out_goal_phase_changed
+        | Out_goal_verifying
+        | Out_goal_awaiting_confirmation
+        | Out_goal_completed
+        | Out_goal_blocked
+        | Out_goal_paused
+        | Out_goal_dropped
+        | Out_goal_criterion_reviewed
+        | Out_fusion_settled
+        | Out_fusion_degraded
+        | Out_board_post_published
+        | Out_board_comment_published
+        | Out_board_upvoted
+        | Out_schedule_tick
+        | Out_schedule_completed
+        | Out_schedule_failed
+        | Out_connector_message_received
+        | Out_connector_mention_received
+        | Out_addon_output _
+        | Out_addon_action_completed _
+        | Out_tool_called
+        | Out_tool_succeeded
+        | Out_tool_failed
+        | Out_utility_fire
+        | Out_switch_branch _ ->
+            incompat j.owner
+              (Printf.sprintf "domain:candle does not expose out.%s" port_s))
+    | Mod_utility uid -> (
+        match utilities with
+        | None -> (
+            match j.port with
+            | Out_utility_fire -> []
+            | Out_switch_branch br ->
+                validate_plain_ident_err ~context:"switch branch" br
+            | Out_all
+            | Out_turn_closed
+            | Out_task_submitted
+            | Out_task_claimed
+            | Out_task_started
+            | Out_task_done
+            | Out_task_cancelled
+            | Out_verdict_approved
+            | Out_verdict_rejected
+            | Out_artifact_published
+            | Out_group_all_idle
+            | Out_stalled
+            | Out_goal_phase_changed
+            | Out_goal_verifying
+            | Out_goal_awaiting_confirmation
+            | Out_goal_completed
+            | Out_goal_blocked
+            | Out_goal_paused
+            | Out_goal_dropped
+            | Out_goal_criterion_reviewed
+            | Out_fusion_settled
+            | Out_fusion_degraded
+            | Out_board_post_published
+            | Out_board_comment_published
+            | Out_board_upvoted
+            | Out_schedule_tick
+            | Out_schedule_completed
+            | Out_schedule_failed
+            | Out_connector_message_received
+            | Out_connector_mention_received
+            | Out_addon_output _
+            | Out_addon_action_completed _
+            | Out_tool_called
+            | Out_tool_succeeded
+            | Out_tool_failed
+            | Out_candle_payout_recorded ->
+                incompat j.owner
+                  (Printf.sprintf "utility does not expose out.%s" port_s))
+        | Some decls -> (
+            match find_utility decls uid with
+            | None -> [ Undeclared_utility { utility_id = uid } ]
+            | Some (Util_join _ | Util_gate) -> (
+                match j.port with
+                | Out_utility_fire -> []
+                | Out_all
+                | Out_turn_closed
+                | Out_task_submitted
+                | Out_task_claimed
+                | Out_task_started
+                | Out_task_done
+                | Out_task_cancelled
+                | Out_verdict_approved
+                | Out_verdict_rejected
+                | Out_artifact_published
+                | Out_group_all_idle
+                | Out_stalled
+                | Out_goal_phase_changed
+                | Out_goal_verifying
+                | Out_goal_awaiting_confirmation
+                | Out_goal_completed
+                | Out_goal_blocked
+                | Out_goal_paused
+                | Out_goal_dropped
+                | Out_goal_criterion_reviewed
+                | Out_fusion_settled
+                | Out_fusion_degraded
+                | Out_board_post_published
+                | Out_board_comment_published
+                | Out_board_upvoted
+                | Out_schedule_tick
+                | Out_schedule_completed
+                | Out_schedule_failed
+                | Out_connector_message_received
+                | Out_connector_mention_received
+                | Out_addon_output _
+                | Out_addon_action_completed _
+                | Out_tool_called
+                | Out_tool_succeeded
+                | Out_tool_failed
+                | Out_candle_payout_recorded
+                | Out_switch_branch _ ->
+                    incompat j.owner
+                      (Printf.sprintf
+                         "join/gate utility '%s' only exposes out.fire, got out.%s"
+                         uid port_s))
+            | Some (Util_switch branches) -> (
+                match j.port with
+                | Out_switch_branch br -> (
+                    match
+                      validate_plain_ident_err ~context:"switch branch" br
+                    with
+                    | _ :: _ as errs -> errs
+                    | [] ->
+                        if List.exists (String.equal br) branches then
+                          []
+                        else
+                          [ Undeclared_switch_branch { utility_id = uid; branch = br } ])
+                | Out_all
+                | Out_turn_closed
+                | Out_task_submitted
+                | Out_task_claimed
+                | Out_task_started
+                | Out_task_done
+                | Out_task_cancelled
+                | Out_verdict_approved
+                | Out_verdict_rejected
+                | Out_artifact_published
+                | Out_group_all_idle
+                | Out_stalled
+                | Out_goal_phase_changed
+                | Out_goal_verifying
+                | Out_goal_awaiting_confirmation
+                | Out_goal_completed
+                | Out_goal_blocked
+                | Out_goal_paused
+                | Out_goal_dropped
+                | Out_goal_criterion_reviewed
+                | Out_fusion_settled
+                | Out_fusion_degraded
+                | Out_board_post_published
+                | Out_board_comment_published
+                | Out_board_upvoted
+                | Out_schedule_tick
+                | Out_schedule_completed
+                | Out_schedule_failed
+                | Out_connector_message_received
+                | Out_connector_mention_received
+                | Out_addon_output _
+                | Out_addon_action_completed _
+                | Out_tool_called
+                | Out_tool_succeeded
+                | Out_tool_failed
+                | Out_candle_payout_recorded
+                | Out_utility_fire ->
+                    incompat j.owner
+                      (Printf.sprintf
+                         "switch utility '%s' only exposes out.branch:<name>, got out.%s"
+                         uid port_s))))
+  in
+  match addr_errs @ port_errs with
+  | [] -> Ok ()
+  | errs -> Error errs
+
+let validate_in_jack ?utilities (j : in_jack) =
+  let addr_errs = validate_addr_idents j.target in
+  let port_s = in_port_to_string j.port in
+  let port_errs =
+    match j.target with
+    | Mod_keeper _ -> (
+        match j.port with
+        | In_keeper_inbox -> []
+        | In_group_dispatch_one
+        | In_group_route_owner
+        | In_group_broadcast
+        | In_group_quorum _
+        | In_fusion_deliberate
+        | In_addon_refresh
+        | In_addon_act _
+        | In_utility_slot _
+        | In_utility_trigger ->
+            incompat j.target
+              (Printf.sprintf "keeper only exposes in.inbox, got in.%s" port_s))
+    | Mod_group _ -> (
+        match j.port with
+        | In_group_dispatch_one | In_group_route_owner | In_group_broadcast ->
+            []
+        | In_group_quorum k ->
+            if k < 1 then [ Invalid_quorum { required = k } ] else []
+        | In_keeper_inbox
+        | In_fusion_deliberate
+        | In_addon_refresh
+        | In_addon_act _
+        | In_utility_slot _
+        | In_utility_trigger ->
+            incompat j.target
+              (Printf.sprintf "group does not expose in.%s" port_s))
+    | Mod_fusion _ -> (
+        match j.port with
+        | In_fusion_deliberate -> []
+        | In_keeper_inbox
+        | In_group_dispatch_one
+        | In_group_route_owner
+        | In_group_broadcast
+        | In_group_quorum _
+        | In_addon_refresh
+        | In_addon_act _
+        | In_utility_slot _
+        | In_utility_trigger ->
+            incompat j.target
+              (Printf.sprintf "fusion only exposes in.deliberate, got in.%s"
+                 port_s))
+    | Mod_addon _ -> (
+        match j.port with
+        | In_addon_refresh -> []
+        | In_addon_act act_id ->
+            validate_plain_ident_err ~context:"addon action_id" act_id
+        | In_keeper_inbox
+        | In_group_dispatch_one
+        | In_group_route_owner
+        | In_group_broadcast
+        | In_group_quorum _
+        | In_fusion_deliberate
+        | In_utility_slot _
+        | In_utility_trigger ->
+            incompat j.target
+              (Printf.sprintf
+                 "addon only exposes in.refresh and in.act:<action_id>, got in.%s"
+                 port_s))
+    | Mod_utility uid -> (
+        match utilities with
+        | None -> (
+            match j.port with
+            | In_utility_trigger -> []
+            | In_utility_slot slot ->
+                validate_plain_ident_err ~context:"utility join slot" slot
+            | In_keeper_inbox
+            | In_group_dispatch_one
+            | In_group_route_owner
+            | In_group_broadcast
+            | In_group_quorum _
+            | In_fusion_deliberate
+            | In_addon_refresh
+            | In_addon_act _ ->
+                incompat j.target
+                  (Printf.sprintf "utility does not expose in.%s" port_s))
+        | Some decls -> (
+            match find_utility decls uid with
+            | None -> [ Undeclared_utility { utility_id = uid } ]
+            | Some (Util_join slots) -> (
+                match j.port with
+                | In_utility_slot slot -> (
+                    match
+                      validate_plain_ident_err ~context:"utility join slot" slot
+                    with
+                    | _ :: _ as errs -> errs
+                    | [] ->
+                        if List.exists (String.equal slot) slots then
+                          []
+                        else
+                          [ Undeclared_join_slot { utility_id = uid; slot } ])
+                | In_keeper_inbox
+                | In_group_dispatch_one
+                | In_group_route_owner
+                | In_group_broadcast
+                | In_group_quorum _
+                | In_fusion_deliberate
+                | In_addon_refresh
+                | In_addon_act _
+                | In_utility_trigger ->
+                    incompat j.target
+                      (Printf.sprintf
+                         "join utility '%s' only exposes in.slot:<name>, got in.%s"
+                         uid port_s))
+            | Some (Util_gate | Util_switch _) -> (
+                match j.port with
+                | In_utility_trigger -> []
+                | In_keeper_inbox
+                | In_group_dispatch_one
+                | In_group_route_owner
+                | In_group_broadcast
+                | In_group_quorum _
+                | In_fusion_deliberate
+                | In_addon_refresh
+                | In_addon_act _
+                | In_utility_slot _ ->
+                    incompat j.target
+                      (Printf.sprintf
+                         "gate/switch utility '%s' only exposes in.trigger, got in.%s"
+                         uid port_s))))
+    | Mod_goal _
+    | Mod_tasks
+    | Mod_verifier
+    | Mod_board _
+    | Mod_schedule _
+    | Mod_connector _
+    | Mod_tool _
+    | Mod_artifacts
+    | Mod_candle ->
+        incompat j.target "module is output-only and has no In jacks"
+  in
+  match addr_errs @ port_errs with
+  | [] -> Ok ()
+  | errs -> Error errs
+
+let format_ref_kinds = function
+  | [] -> "none"
+  | kinds ->
+      kinds |> List.map payload_ref_kind_to_string |> String.concat ", "
+
+let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
+  let produced = produced_ref_kinds from_jack.port in
+  let has_kind k = List.exists (equal_payload_ref_kind k) produced in
+  match required_refs_of_in_port to_jack.port with
+  | Req_any -> Ok ()
+  | Req_all_of required -> (
+      let missing = List.filter (fun k -> not (has_kind k)) required in
+      match missing with
+      | [] -> Ok ()
+      | _ :: _ ->
+          Error
+            (Disjoint_payload_refs
+               {
+                 out_jack = out_jack_to_string from_jack;
+                 in_jack = in_jack_to_string to_jack;
+                 detail =
+                   Printf.sprintf
+                     "missing required ref kind(s) [%s] (produced: [%s])"
+                     (format_ref_kinds missing)
+                     (format_ref_kinds produced);
+               }))
+  | Req_at_least_one_of allowed ->
+      if List.exists has_kind allowed then
+        Ok ()
+      else
+        Error
+          (Disjoint_payload_refs
+             {
+               out_jack = out_jack_to_string from_jack;
+               in_jack = in_jack_to_string to_jack;
+               detail =
+                 Printf.sprintf
+                   "target requires at least one payload ref from [%s] (produced: [%s])"
+                   (format_ref_kinds allowed)
+                   (format_ref_kinds produced);
+             })
+
+(* ------------------------------------------------------------------------- *)
+(* Deterministic Tarjan SCC turnless-cycle validator                         *)
+(* ------------------------------------------------------------------------- *)
+
+type turnless_node =
+  | Turnless_utility of { patch_id : string; utility_id : slug }
+  | Turnless_addon of { run_id : string; installation_id : string }
+  | Turnless_fusion of slug
+
+let turnless_node_sort_key = function
+  | Turnless_utility { patch_id; utility_id } ->
+      "u:" ^ len_prefix patch_id ^ ":" ^ len_prefix utility_id
+  | Turnless_addon { run_id; installation_id } ->
+      "a:" ^ len_prefix run_id ^ ":" ^ len_prefix installation_id
+  | Turnless_fusion id -> "f:" ^ len_prefix id
+
+let turnless_node_label ~multi_patch = function
+  | Turnless_utility { patch_id; utility_id } ->
+      if multi_patch && not (is_blank patch_id) then
+        Printf.sprintf "utility:%s/%s" patch_id utility_id
+      else
+        "utility:" ^ utility_id
+  | Turnless_addon { run_id; installation_id } ->
+      Printf.sprintf "addon:%s/%s" run_id installation_id
+  | Turnless_fusion id -> "fusion:" ^ id
+
+module Turnless_key = struct
+  type t = turnless_node
+
+  let compare a b =
+    String.compare (turnless_node_sort_key a) (turnless_node_sort_key b)
+end
+
+module Turnless_map = Map.Make (Turnless_key)
+module Turnless_set = Set.Make (Turnless_key)
+
+let equal_turnless_node a b = Int.equal (Turnless_key.compare a b) 0
+
+let turnless_node_of_addr ~patch_id = function
+  | Mod_utility uid -> Some (Turnless_utility { patch_id; utility_id = uid })
+  | Mod_addon { run_id; installation_id } ->
+      Some (Turnless_addon { run_id; installation_id })
+  | Mod_fusion id -> Some (Turnless_fusion id)
+  | Mod_keeper _
+  | Mod_group _
+  | Mod_goal _
+  | Mod_tasks
+  | Mod_verifier
+  | Mod_board _
+  | Mod_schedule _
+  | Mod_connector _
+  | Mod_tool _
+  | Mod_artifacts
+  | Mod_candle ->
+      None
+
+let bfs_witness_cycle ~scc_set ~neighbors_of start =
+  let q : turnless_node Queue.t = Queue.create () in
+  let parents : turnless_node Turnless_map.t ref = ref Turnless_map.empty in
+  let direct_self = ref false in
+  List.iter
+    (fun w ->
+      if Turnless_set.mem w scc_set then
+        if equal_turnless_node w start then
+          direct_self := true
+        else if not (Turnless_map.mem w !parents) then (
+          parents := Turnless_map.add w start !parents;
+          Queue.push w q))
+    (neighbors_of start);
+  if !direct_self then
+    [ start; start ]
+  else
+    let rec reconstruct acc node =
+      if equal_turnless_node node start then
+        start :: acc
+      else
+        match Turnless_map.find_opt node !parents with
+        | None -> start :: acc
+        | Some prev -> reconstruct (node :: acc) prev
+    in
+    let rec loop () =
+      match Queue.take_opt q with
+      | None -> [ start; start ]
+      | Some cur -> (
+          let hit =
+            List.exists
+              (fun w -> equal_turnless_node w start)
+              (neighbors_of cur)
+          in
+          if hit then
+            reconstruct [ cur; start ]
+              (Option.value
+                 (Turnless_map.find_opt cur !parents)
+                 ~default:start)
+          else (
+            List.iter
+              (fun w ->
+                if
+                  Turnless_set.mem w scc_set
+                  && (not (equal_turnless_node w start))
+                  && not (Turnless_map.mem w !parents)
+                then (
+                  parents := Turnless_map.add w cur !parents;
+                  Queue.push w q))
+              (neighbors_of cur);
+            loop ()))
+    in
+    loop ()
+
+type cycle_error =
+  | Combinational_utility_cycle of string list
+  | Turnless_async_cycle of {
+      patch_ids : string list;
+      path : string list;
+    }
+
+let cycle_error_to_string = function
+  | Combinational_utility_cycle path ->
+      "combinational utility cycle: " ^ String.concat " -> " path
+  | Turnless_async_cycle { patch_ids; path } ->
+      let ids_s =
+        patch_ids |> List.map (Printf.sprintf "'%s'") |> String.concat ", "
+      in
+      Printf.sprintf
+        "turnless async cycle across patch(es) %s (must traverse a keeper or group): %s"
+        ids_s (String.concat " -> " path)
+
+type patch_edges = {
+  patch_id : string;
+  edges : (module_addr * module_addr) list;
+}
+
+let rec compare_string_list xs ys =
+  match (xs, ys) with
+  | [], [] -> 0
+  | [], _ :: _ -> -1
+  | _ :: _, [] -> 1
+  | x :: xt, y :: yt ->
+      let c = String.compare x y in
+      if c <> 0 then c else compare_string_list xt yt
+
+let compare_cycle_error a b =
+  match (a, b) with
+  | Combinational_utility_cycle p1, Combinational_utility_cycle p2 ->
+      compare_string_list p1 p2
+  | Combinational_utility_cycle _, Turnless_async_cycle _ -> -1
+  | Turnless_async_cycle _, Combinational_utility_cycle _ -> 1
+  | ( Turnless_async_cycle { patch_ids = i1; path = p1 },
+      Turnless_async_cycle { patch_ids = i2; path = p2 } ) ->
+      let c = compare_string_list i1 i2 in
+      if c <> 0 then c else compare_string_list p1 p2
+
+let validate_turnless_cycles entries =
+  let multi_patch = List.length entries > 1 in
+  let nodes = ref Turnless_set.empty in
+  let adj : (turnless_node * string) list Turnless_map.t ref =
+    ref Turnless_map.empty
+  in
+  List.iter
+    (fun (entry : patch_edges) ->
+      List.iter
+        (fun (src_addr, dst_addr) ->
+          match
+            ( turnless_node_of_addr ~patch_id:entry.patch_id src_addr,
+              turnless_node_of_addr ~patch_id:entry.patch_id dst_addr )
+          with
+          | Some src, Some dst ->
+              nodes := Turnless_set.add src (Turnless_set.add dst !nodes);
+              let prev =
+                Option.value (Turnless_map.find_opt src !adj) ~default:[]
+              in
+              adj := Turnless_map.add src ((dst, entry.patch_id) :: prev) !adj
+          | Some _, None | None, Some _ | None, None -> ())
+        entry.edges)
+    entries;
+  let neighbors_of v =
+    match Turnless_map.find_opt v !adj with
+    | None -> []
+    | Some es -> es |> List.map fst |> List.sort_uniq Turnless_key.compare
+  in
+  let next_idx = ref 0 in
+  let index_map : int Turnless_map.t ref = ref Turnless_map.empty in
+  let lowlink_map : int Turnless_map.t ref = ref Turnless_map.empty in
+  let on_stack = ref Turnless_set.empty in
+  let stack = ref [] in
+  let raw_sccs = ref [] in
+  let rec strongconnect v =
+    let idx = !next_idx in
+    incr next_idx;
+    index_map := Turnless_map.add v idx !index_map;
+    lowlink_map := Turnless_map.add v idx !lowlink_map;
+    stack := v :: !stack;
+    on_stack := Turnless_set.add v !on_stack;
+    List.iter
+      (fun w ->
+        match Turnless_map.find_opt w !index_map with
+        | None ->
+            strongconnect w;
+            let lv = Turnless_map.find v !lowlink_map in
+            let lw = Turnless_map.find w !lowlink_map in
+            if lw < lv then lowlink_map := Turnless_map.add v lw !lowlink_map
+        | Some w_idx ->
+            if Turnless_set.mem w !on_stack then
+              let lv = Turnless_map.find v !lowlink_map in
+              if w_idx < lv then
+                lowlink_map := Turnless_map.add v w_idx !lowlink_map)
+      (neighbors_of v);
+    if Int.equal (Turnless_map.find v !lowlink_map) idx then (
+      let rec pop acc =
+        match !stack with
+        | [] -> acc
+        | w :: rest ->
+            stack := rest;
+            on_stack := Turnless_set.remove w !on_stack;
+            let acc' = w :: acc in
+            if equal_turnless_node w v then acc' else pop acc'
+      in
+      let comp = List.sort Turnless_key.compare (pop []) in
+      raw_sccs := comp :: !raw_sccs)
+  in
+  Turnless_set.iter
+    (fun v -> if not (Turnless_map.mem v !index_map) then strongconnect v)
+    !nodes;
+  let classify = function
+    | [] -> None
+    | [ u ] ->
+        if List.exists (equal_turnless_node u) (neighbors_of u) then (
+          let pids =
+            match Turnless_map.find_opt u !adj with
+            | None -> []
+            | Some es ->
+                es
+                |> List.filter_map (fun (dst, pid) ->
+                       if equal_turnless_node dst u then Some pid else None)
+                |> List.sort_uniq String.compare
+          in
+          let path =
+            List.map (turnless_node_label ~multi_patch) [ u; u ]
+          in
+          match u with
+          | Turnless_utility _ -> Some (Combinational_utility_cycle path)
+          | Turnless_addon _ | Turnless_fusion _ ->
+              Some (Turnless_async_cycle { patch_ids = pids; path }))
+        else
+          None
+    | (start :: _ :: _) as scc ->
+        let scc_set = Turnless_set.of_list scc in
+        let pids =
+          List.concat_map
+            (fun u ->
+              match Turnless_map.find_opt u !adj with
+              | None -> []
+              | Some es ->
+                  List.filter_map
+                    (fun (dst, pid) ->
+                      if Turnless_set.mem dst scc_set then Some pid else None)
+                    es)
+            scc
+          |> List.sort_uniq String.compare
+        in
+        let witness = bfs_witness_cycle ~scc_set ~neighbors_of start in
+        let has_async =
+          List.exists
+            (function
+              | Turnless_addon _ | Turnless_fusion _ -> true
+              | Turnless_utility _ -> false)
+            witness
+        in
+        let path = List.map (turnless_node_label ~multi_patch) witness in
+        if has_async then
+          Some (Turnless_async_cycle { patch_ids = pids; path })
+        else
+          Some (Combinational_utility_cycle path)
+  in
+  match !raw_sccs |> List.filter_map classify |> List.sort compare_cycle_error with
+  | [] -> Ok ()
+  | errs -> Error errs

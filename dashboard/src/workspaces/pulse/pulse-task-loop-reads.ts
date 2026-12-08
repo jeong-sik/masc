@@ -8,17 +8,13 @@
  * on its refresh button and on a Task change.
  */
 
-import { getSingularSelector, type Environment } from 'relay-runtime'
 import taskLoopQueryNode, {
   type pulseTaskLoopQuery,
   type TaskLoopWindow,
 } from '../../__generated__/pulseTaskLoopQuery.graphql'
-import taskLoopResultFragmentNode from '../../__generated__/pulseTaskLoopResult_result.graphql'
 import { createStoreRead, type StoreRead } from '../../core/relay-store-read'
 import type { FetchReason } from '../../core/resource-cache'
 import type { TimeWindow } from '../../core/time-window'
-import type { ApiError } from '../../core/transport'
-import { isRecord } from '../../lib/type-guards'
 import { PULSE_TASK_LOOP_TOPICS } from './pulse-data'
 
 /** How long an answer is taken as current when nothing has invalidated it. */
@@ -36,54 +32,6 @@ export function taskLoopWindowOf(win: TimeWindow): TaskLoopWindow {
   }
 }
 
-/**
- * An answer the card cannot draw is in the store, but it is recorded as a
- * failed read so the next opening reads again where a good answer would be
- * kept for its TTL: one that says the event log could not be read, and one
- * whose union member this build does not know. The generated type names such
- * a member '%other', but at run time it comes under its own name, so the
- * members this build knows are named and the rest is taken as unknown.
- */
-function unreadableTaskLoop(
-  environment: Environment,
-  response: pulseTaskLoopQuery['response'],
-): ApiError | null {
-  const result: unknown = environment.lookup(
-    getSingularSelector(taskLoopResultFragmentNode, response.taskLoop),
-  ).data
-  if (!isRecord(result)) {
-    return {
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: '검증 루프 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    }
-  }
-  switch (result.__typename) {
-    case 'TaskLoopSnapshot':
-      return null
-    case 'TaskLoopUnreadable': {
-      const reason = typeof result.error === 'string' && result.error !== '' ? result.error : '이유 없음'
-      return {
-        kind: 'decode',
-        status: 200,
-        code: 'task_loop_unreadable',
-        message: `이벤트 기록을 읽지 못했습니다: ${reason}`,
-        retryable: false,
-      }
-    }
-    default:
-      return {
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_task_loop_union',
-        message: '검증 루프 응답의 __typename 값을 확인할 수 없습니다.',
-        retryable: false,
-      }
-  }
-}
-
 function taskLoopReadFor(win: TimeWindow): StoreRead<pulseTaskLoopQuery> {
   return createStoreRead<pulseTaskLoopQuery>({
     key: `pulse:task-loop:${win}`,
@@ -92,7 +40,6 @@ function taskLoopReadFor(win: TimeWindow): StoreRead<pulseTaskLoopQuery> {
     ttlMs: TASK_LOOP_TTL_MS,
     topics: [...PULSE_TASK_LOOP_TOPICS],
     retainOnRetryableError: true,
-    unreadable: unreadableTaskLoop,
   })
 }
 

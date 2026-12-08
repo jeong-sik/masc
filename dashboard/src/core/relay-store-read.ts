@@ -24,7 +24,7 @@ import { loadQuery, type PreloadedQuery } from 'react-relay'
 import type { ConcreteRequest, Environment, OperationType } from 'relay-runtime'
 import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
-import { err, ok, type Result } from '../lib/result'
+import { ok, type Result } from '../lib/result'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from './auth'
 import { fetchRelayQuery, getRelayEnvironment } from './relay-environment'
 import { resourceCache, type FetchReason, type Observed } from './resource-cache'
@@ -55,13 +55,6 @@ export interface StoreReadSpec<Q extends OperationType> {
   readonly ttlMs: number
   readonly topics: readonly string[]
   readonly retainOnRetryableError?: boolean
-  /**
-   * The failure to record for an answer the view cannot show, or `null` for
-   * one it can. The answer is in the store either way, but one recorded as
-   * a failure is read again by the next opening where a good one would be
-   * kept for its TTL.
-   */
-  readonly unreadable?: (environment: Environment, response: Q['response']) => ApiError | null
 }
 
 /** What a view needs of a read to tell one answer from the next and to refuse one. */
@@ -135,8 +128,7 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
       preparation.value = { kind: 'answered', environment, queryRef: current.queryRef }
     }
     answers.value += 1
-    const unreadable = spec.unreadable === undefined ? null : spec.unreadable(environment, res.value)
-    return unreadable === null ? ok({ environment }) : err(unreadable)
+    return ok({ environment })
   }
 
   function refresh(reason: FetchReason): Promise<Observed<StoreReadReceipt>> {

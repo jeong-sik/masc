@@ -79,6 +79,7 @@ import {
   parseSwitchBranches,
   patchRequiresOperatorAuthority,
   rejectReasonCode,
+  removeUtilityFromPatch,
   renderPatchToml,
   shortJackLabel,
   shortPortLabel,
@@ -388,6 +389,8 @@ function clonePatch(patch: PatchbayPatch): PatchbayPatch {
     ...patch,
     archetype: patch.archetype ?? null,
     cover: patch.cover ?? null,
+    mounted: [...(patch.mounted ?? [])],
+    bays: (patch.bays ?? []).map((bay) => ({ ...bay, modules: [...bay.modules] })),
     utilities: patch.utilities.map((u) => ({
       ...u,
       slots: [...u.slots],
@@ -1548,11 +1551,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const handleRemoveUtility = (utilityId: string) => {
     if (isReadOnly) return
     const prefix = `utility:${utilityId}.`
-    mutateDraft((prev) => ({
-      ...prev,
-      utilities: prev.utilities.filter((u) => u.id !== utilityId),
-      cables: prev.cables.filter((c) => !c.fromJack.startsWith(prefix) && !c.toJack.startsWith(prefix)),
-    }))
+    mutateDraft((prev) => removeUtilityFromPatch(prev, utilityId))
     if (selectedCableId !== null) {
       const sel = cables.find((c) => c.id === selectedCableId)
       if (sel && (sel.fromJack.startsWith(prefix) || sel.toJack.startsWith(prefix))) {

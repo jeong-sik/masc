@@ -652,6 +652,12 @@ type PatchbayAddonPort {
   outPorts: [String!]!
 }
 
+type PatchbayBayPin {
+  bayId: String!
+  title: String!
+  modules: [String!]!
+}
+
 type PatchbayCable {
   id: String!
   fromJack: String!
@@ -663,6 +669,12 @@ type PatchbayCable {
   lastDigest: String
   lastSubjectKey: String
   lastFiredAt: Float
+}
+
+enum PatchbayCableGeometry {
+  FORWARD
+  INTRA_BAY
+  FEEDBACK
 }
 
 type PatchbayGoalThroughput {
@@ -731,6 +743,23 @@ enum PatchbayMemberStatus {
   BUSY
 }
 
+enum PatchbayModuleKind {
+  KEEPER
+  GROUP
+  GOAL
+  TASKS
+  VERIFIER
+  FUSION
+  BOARD
+  SCHEDULE
+  CONNECTOR
+  ADDON
+  TOOL
+  ARTIFACTS
+  CANDLE
+  UTILITY
+}
+
 type PatchbayPatch {
   id: String!
   name: String!
@@ -743,12 +772,35 @@ type PatchbayPatch {
   inserts: [PatchbayInsert!]!
   archetype: PatchbayLaneArchetype
   cover: String
+  mounted: [String!]!
+  bays: [PatchbayBayPin!]!
+  layout: PatchbayRackLayout
+}
+
+type PatchbayPlacedModule {
+  address: String!
+  kind: PatchbayModuleKind!
+  slotIndex: Int!
+}
+
+type PatchbayRackLayout {
+  bays: [PatchbayStageBay!]!
+  cables: [PatchbayRoutedCable!]!
 }
 
 type PatchbayRefusedFile {
   idOrFile: String!
   reason: String!
   detail: String!
+}
+
+type PatchbayRoutedCable {
+  cableId: String!
+  geometry: PatchbayCableGeometry!
+  fromBay: Int!
+  fromSlot: Int!
+  toBay: Int!
+  toSlot: Int!
 }
 
 type PatchbaySnapshot {
@@ -763,6 +815,14 @@ type PatchbaySnapshot {
   stateError: String
   configuredKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
+}
+
+type PatchbayStageBay {
+  index: Int!
+  bayId: String!
+  title: String!
+  pinned: Boolean!
+  modules: [PatchbayPlacedModule!]!
 }
 
 type PatchbaySwitchBranch {

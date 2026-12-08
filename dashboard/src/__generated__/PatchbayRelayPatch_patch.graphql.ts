@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<cb88b0f128cc92aa2774524aefec8ab1>>
+ * @generated SignedSource<<900189f00536c2151b6bbdef840956b0>>
  * @lightSyntaxTransform
  */
 
@@ -14,6 +14,11 @@ export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "%future added valu
 import { FragmentRefs } from "relay-runtime";
 export type PatchbayRelayPatch_patch$data = {
   readonly archetype: PatchbayLaneArchetype | null | undefined;
+  readonly bays: ReadonlyArray<{
+    readonly bayId: string;
+    readonly modules: ReadonlyArray<string>;
+    readonly title: string;
+  }>;
   readonly cables: ReadonlyArray<{
     readonly excludeActor: boolean;
     readonly fromJack: string;
@@ -37,6 +42,7 @@ export type PatchbayRelayPatch_patch$data = {
     readonly point: string;
     readonly targetScope: string;
   }>;
+  readonly mounted: ReadonlyArray<string>;
   readonly name: string;
   readonly operatorAuthority: boolean;
   readonly toml: string;
@@ -68,6 +74,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayPatch_patch"
 };
 
-(node as any).hash = "c89392fe9a13c66556469d739775e63f";
+(node as any).hash = "418571198962c3db07036ac0dfb34df9";
 
 export default node;

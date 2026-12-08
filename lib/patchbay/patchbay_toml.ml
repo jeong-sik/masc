@@ -29,6 +29,8 @@ type patch_doc = {
   operator_authority : bool;
   archetype : lane_archetype option;
   cover : string option;
+  mounted : Patchbay_first_class.module_addr list;
+  bays : Patchbay_bay_layout.bay_pin list;
   utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
   cables : Patchbay_signal.cable list;
   inserts : Patchbay_signal.insert_binding list;
@@ -391,8 +393,13 @@ let map_schema_err ~ctx = function
   | Ok v -> Ok v
   | Error msg -> Error (Invalid_schema (Printf.sprintf "%s: %s" ctx msg))
 
+let map_layout_err res =
+  Result.map_error
+    (fun err -> Invalid_schema (Patchbay_bay_layout.layout_error_to_string err))
+    res
+
 let parse_header entries =
-  let rec walk name desc enabled op_auth archetype cover = function
+  let rec walk name desc enabled op_auth archetype cover mounted = function
     | [] -> (
         match name with
         | None -> Error (Invalid_schema "missing required key [patch].name")
@@ -407,7 +414,8 @@ let parse_header entries =
                   Option.value enabled ~default:true,
                   Option.value op_auth ~default:false,
                   archetype,
-                  cover ))
+                  cover,
+                  Option.value mounted ~default:[] ))
     | (key, value) :: rest -> (
         match key with
         | "id" ->
@@ -419,27 +427,27 @@ let parse_header entries =
               Error (Invalid_schema "duplicate key [patch].name")
             else
               Result.bind (expect_string ~ctx:"[patch].name" value) (fun v ->
-                  walk (Some v) desc enabled op_auth archetype cover rest)
+                  walk (Some v) desc enabled op_auth archetype cover mounted rest)
         | "description" ->
             if Option.is_some desc then
               Error (Invalid_schema "duplicate key [patch].description")
             else
               Result.bind (expect_string ~ctx:"[patch].description" value)
                 (fun v ->
-                  walk name (Some v) enabled op_auth archetype cover rest)
+                  walk name (Some v) enabled op_auth archetype cover mounted rest)
         | "enabled" ->
             if Option.is_some enabled then
               Error (Invalid_schema "duplicate key [patch].enabled")
             else
               Result.bind (expect_bool ~ctx:"[patch].enabled" value) (fun v ->
-                  walk name desc (Some v) op_auth archetype cover rest)
+                  walk name desc (Some v) op_auth archetype cover mounted rest)
         | "operator_authority" ->
             if Option.is_some op_auth then
               Error (Invalid_schema "duplicate key [patch].operator_authority")
             else
               Result.bind (expect_bool ~ctx:"[patch].operator_authority" value)
                 (fun v ->
-                  walk name desc enabled (Some v) archetype cover rest)
+                  walk name desc enabled (Some v) archetype cover mounted rest)
         | "archetype" ->
             if Option.is_some archetype then
               Error (Invalid_schema "duplicate key [patch].archetype")
@@ -450,7 +458,7 @@ let parse_header entries =
                     (map_schema_err ~ctx:"[patch].archetype"
                        (parse_lane_archetype raw))
                     (fun arch ->
-                      walk name desc enabled op_auth (Some arch) cover rest))
+                      walk name desc enabled op_auth (Some arch) cover mounted rest))
         | "cover" ->
             if Option.is_some cover then
               Error (Invalid_schema "duplicate key [patch].cover")
@@ -459,13 +467,22 @@ let parse_header entries =
                   Result.bind
                     (map_schema_err ~ctx:"[patch].cover" (validate_cover raw))
                     (fun cov ->
-                      walk name desc enabled op_auth archetype (Some cov) rest))
+                      walk name desc enabled op_auth archetype (Some cov) mounted rest))
+        | "mounted" ->
+            if Option.is_some mounted then
+              Error (Invalid_schema "duplicate key [patch].mounted")
+            else
+              Result.bind
+                (map_layout_err (Patchbay_bay_layout.mounted_of_toml value))
+                (fun addrs ->
+                  walk name desc enabled op_auth archetype cover (Some addrs)
+                    rest)
         | unknown ->
             Error
               (Invalid_schema
                  (Printf.sprintf "unknown key '%s' in [patch]" unknown)))
   in
-  walk None None None None None None entries
+  walk None None None None None None None entries
 
 let parse_switch_branch ~ctx raw =
   match split_once '=' raw with
@@ -956,6 +973,61 @@ let has_operator_authority_cable (doc : patch_doc) =
 
 let operator_cable_ports = "in.act:<action_id> or in.deliberate"
 
+(* A card placed by [patch].mounted or [[bays]] for a utility the patch does
+   not declare has no kind to draw and no jacks to wire. *)
+let utility_slug_of_addr = function
+  | Patchbay_first_class.Mod_utility slug -> Some slug
+  | Patchbay_first_class.Mod_keeper _
+  | Patchbay_first_class.Mod_group _
+  | Patchbay_first_class.Mod_goal _
+  | Patchbay_first_class.Mod_tasks
+  | Patchbay_first_class.Mod_verifier
+  | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_board _
+  | Patchbay_first_class.Mod_schedule _
+  | Patchbay_first_class.Mod_connector _
+  | Patchbay_first_class.Mod_addon _
+  | Patchbay_first_class.Mod_tool _
+  | Patchbay_first_class.Mod_artifacts
+  | Patchbay_first_class.Mod_candle ->
+      None
+
+let check_placed_utilities ~utilities ~mounted
+    ~(bays : Patchbay_bay_layout.bay_pin list) =
+  let declared slug =
+    List.exists
+      (fun (id, _) -> Patchbay_first_class.equal_slug id slug)
+      utilities
+  in
+  let undeclared_in addrs =
+    List.find_opt
+      (fun slug -> not (declared slug))
+      (List.filter_map utility_slug_of_addr addrs)
+  in
+  let refuse ~where slug =
+    Error
+      (Invalid_schema
+         (Printf.sprintf "%s places utility:%s, which [[utilities]] does not declare"
+            where
+            (Patchbay_first_class.slug_to_string slug)))
+  in
+  match undeclared_in mounted with
+  | Some slug -> refuse ~where:"[patch].mounted" slug
+  | None -> (
+      match
+        List.find_map
+          (fun (bay : Patchbay_bay_layout.bay_pin) ->
+            Option.map (fun slug -> (bay, slug)) (undeclared_in bay.modules))
+          bays
+      with
+      | None -> Ok ()
+      | Some (bay, slug) ->
+          refuse
+            ~where:
+              (Printf.sprintf "[[bays]] '%s'"
+                 (Patchbay_first_class.slug_to_string bay.id))
+            slug)
+
 let parse_toml ~id content =
   match validate_patch_id id with
   | Error msg -> Error (Invalid_schema msg)
@@ -963,7 +1035,7 @@ let parse_toml ~id content =
       match Otoml_strings.parse content with
       | Error msg -> Error (Invalid_toml msg)
       | Ok (Otoml.TomlTable pairs) ->
-          let rec walk header utilities cables inserts = function
+          let rec walk header utilities cables inserts bays = function
             | [] -> (
                 match header with
                 | None ->
@@ -974,10 +1046,12 @@ let parse_toml ~id content =
                       enabled,
                       operator_authority,
                       archetype,
-                      cover ) -> (
+                      cover,
+                      mounted ) -> (
                     let utilities = Option.value utilities ~default:[] in
                     let cables = Option.value cables ~default:[] in
                     let inserts = Option.value inserts ~default:[] in
+                    let bays = Option.value bays ~default:[] in
                     if inserts <> [] && not operator_authority then
                       Error
                         (Invalid_schema
@@ -991,7 +1065,10 @@ let parse_toml ~id content =
                               "patches declaring %s cables must set [patch].operator_authority = true"
                               operator_cable_ports))
                     else
-                      match check_unique_insert_ids inserts with
+                      match
+                        Result.bind (check_unique_insert_ids inserts) (fun () ->
+                            check_placed_utilities ~utilities ~mounted ~bays)
+                      with
                       | Error _ as err -> err
                       | Ok () -> (
                           match
@@ -1009,6 +1086,8 @@ let parse_toml ~id content =
                                   operator_authority;
                                   archetype;
                                   cover;
+                                  mounted;
+                                  bays;
                                   utilities;
                                   cables;
                                   inserts;
@@ -1022,7 +1101,7 @@ let parse_toml ~id content =
                       match value with
                       | Otoml.TomlTable entries ->
                           Result.bind (parse_header entries) (fun h ->
-                              walk (Some h) utilities cables inserts rest)
+                              walk (Some h) utilities cables inserts bays rest)
                       | ( Otoml.TomlString _
                         | Otoml.TomlInteger _
                         | Otoml.TomlFloat _
@@ -1048,7 +1127,7 @@ let parse_toml ~id content =
                         (fun tbls ->
                           Result.bind (map_indexed_result parse_utility tbls)
                             (fun us ->
-                              walk header (Some us) cables inserts rest))
+                              walk header (Some us) cables inserts bays rest))
                 | "cables" ->
                     if Option.is_some cables then
                       Error (Invalid_schema "duplicate [[cables]] section")
@@ -1057,7 +1136,7 @@ let parse_toml ~id content =
                         (fun tbls ->
                           Result.bind (map_indexed_result parse_cable tbls)
                             (fun cs ->
-                              walk header utilities (Some cs) inserts rest))
+                              walk header utilities (Some cs) inserts bays rest))
                 | "inserts" ->
                     if Option.is_some inserts then
                       Error (Invalid_schema "duplicate [[inserts]] section")
@@ -1066,7 +1145,15 @@ let parse_toml ~id content =
                         (fun tbls ->
                           Result.bind (map_indexed_result parse_insert tbls)
                             (fun ins ->
-                              walk header utilities cables (Some ins) rest))
+                              walk header utilities cables (Some ins) bays rest))
+                | "bays" ->
+                    if Option.is_some bays then
+                      Error (Invalid_schema "duplicate [[bays]] section")
+                    else
+                      Result.bind
+                        (map_layout_err (Patchbay_bay_layout.bays_of_toml value))
+                        (fun pins ->
+                          walk header utilities cables inserts (Some pins) rest)
                 | unknown ->
                     Error
                       (Invalid_schema
@@ -1074,7 +1161,7 @@ let parse_toml ~id content =
                             "unexpected top-level key '%s' in patch TOML"
                             unknown)))
           in
-          walk None None None None pairs
+          walk None None None None None pairs
       | Ok
           (( Otoml.TomlString _
            | Otoml.TomlInteger _
@@ -1137,6 +1224,18 @@ let to_toml_string (doc : patch_doc) =
   | Some cov ->
       Buffer.add_string buf
         (Printf.sprintf "cover = %s\n" (quote_toml_string cov)));
+  (match doc.mounted with
+  | [] -> ()
+  | _ :: _ as mounted ->
+      Buffer.add_string buf
+        (Printf.sprintf "mounted = %s\n"
+           (render_string_array
+              (List.map Patchbay_first_class.module_addr_to_string mounted))));
+  (match doc.bays with
+  | [] -> ()
+  | _ :: _ as bays ->
+      Buffer.add_char buf '\n';
+      Buffer.add_string buf (Patchbay_bay_layout.render_bays_toml bays));
   List.iter
     (fun (uid, spec) ->
       Buffer.add_string buf

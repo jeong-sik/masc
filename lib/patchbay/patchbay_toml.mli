@@ -19,6 +19,12 @@ type patch_doc = {
   operator_authority : bool;
   archetype : lane_archetype option;
   cover : string option;
+  mounted : Patchbay_first_class.module_addr list;
+      (** [[patch].mounted]: modules that keep a card on the rack with no
+          cable and no bay pin. *)
+  bays : Patchbay_bay_layout.bay_pin list;
+      (** [[[bays]]]: stages pinned left to right, each with its modules top to
+          bottom. A module a bay names needs no entry in [mounted]. *)
   utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
   cables : Patchbay_signal.cable list;
   inserts : Patchbay_signal.insert_binding list;

@@ -173,6 +173,100 @@ type insert_view = {
   insert_gate : string option;
 }
 
+type module_kind =
+  | Module_keeper
+  | Module_group
+  | Module_goal
+  | Module_tasks
+  | Module_verifier
+  | Module_fusion
+  | Module_board
+  | Module_schedule
+  | Module_connector
+  | Module_addon
+  | Module_tool
+  | Module_artifacts
+  | Module_candle
+  | Module_utility
+[@@deriving enumerate]
+
+let module_kind_name = function
+  | Module_keeper -> "KEEPER"
+  | Module_group -> "GROUP"
+  | Module_goal -> "GOAL"
+  | Module_tasks -> "TASKS"
+  | Module_verifier -> "VERIFIER"
+  | Module_fusion -> "FUSION"
+  | Module_board -> "BOARD"
+  | Module_schedule -> "SCHEDULE"
+  | Module_connector -> "CONNECTOR"
+  | Module_addon -> "ADDON"
+  | Module_tool -> "TOOL"
+  | Module_artifacts -> "ARTIFACTS"
+  | Module_candle -> "CANDLE"
+  | Module_utility -> "UTILITY"
+
+let module_kind_of_addr = function
+  | Patchbay_first_class.Mod_keeper _ -> Module_keeper
+  | Patchbay_first_class.Mod_group _ -> Module_group
+  | Patchbay_first_class.Mod_goal _ -> Module_goal
+  | Patchbay_first_class.Mod_tasks -> Module_tasks
+  | Patchbay_first_class.Mod_verifier -> Module_verifier
+  | Patchbay_first_class.Mod_fusion _ -> Module_fusion
+  | Patchbay_first_class.Mod_board _ -> Module_board
+  | Patchbay_first_class.Mod_schedule _ -> Module_schedule
+  | Patchbay_first_class.Mod_connector _ -> Module_connector
+  | Patchbay_first_class.Mod_addon _ -> Module_addon
+  | Patchbay_first_class.Mod_tool _ -> Module_tool
+  | Patchbay_first_class.Mod_artifacts -> Module_artifacts
+  | Patchbay_first_class.Mod_candle -> Module_candle
+  | Patchbay_first_class.Mod_utility _ -> Module_utility
+
+type cable_geometry =
+  | Geometry_forward
+  | Geometry_intra_bay
+  | Geometry_feedback
+[@@deriving enumerate]
+
+let cable_geometry_name = function
+  | Geometry_forward -> "FORWARD"
+  | Geometry_intra_bay -> "INTRA_BAY"
+  | Geometry_feedback -> "FEEDBACK"
+
+type bay_pin_view = {
+  pin_id : string;
+  pin_title : string;
+  pin_modules : string list;
+}
+
+type placed_module_view = {
+  address : string;
+  module_kind : module_kind;
+  slot_index : int;
+}
+
+type stage_bay_view = {
+  bay_index : int;
+  bay_id : string;
+  bay_title : string;
+  pinned : bool;
+  bay_modules : placed_module_view list;
+}
+
+type routed_cable_view = {
+  routed_cable_id : string;
+  geometry : cable_geometry;
+  from_bay : int;
+  from_slot : int;
+  to_bay : int;
+  to_slot : int;
+}
+
+type rack_layout_view = {
+  stage_bays : stage_bay_view list;
+  routed_cables : routed_cable_view list;
+}
+
 type patch_view = {
   patch_id : string;
   patch_name : string;
@@ -185,6 +279,9 @@ type patch_view = {
   inserts : insert_view list;
   archetype : lane_archetype option;
   cover : string option;
+  mounted : string list;
+  bays : bay_pin_view list;
+  layout : (rack_layout_view, string) result;
 }
 
 type tool_port_view = {
@@ -623,6 +720,98 @@ let last_digest_for_cable ~state ~(state_index : state_index) ~patch_id
           Patchbay_engine.last_sample_hold_digest state ~patch_id ~cable_id
             ~subject_key)
 
+(* Where each card of a patch stands and how each cable runs between cards.
+   The layout engine places every cable end, so a cable whose end has no card
+   is an error and not a cable drawn from nowhere. *)
+let project_layout (doc : Patchbay_toml.patch_doc) :
+    (rack_layout_view, string) result =
+  let cables =
+    List.map
+      (fun (cable : Patchbay_signal.cable) : Patchbay_bay_layout.cable_edge ->
+        { id = cable.id; from_jack = cable.from_jack; to_jack = cable.to_jack })
+      doc.cables
+  in
+  match
+    Patchbay_bay_layout.compute ~mounted:doc.mounted ~bays:doc.bays ~cables ()
+  with
+  | Error err -> Error (Patchbay_bay_layout.layout_error_to_string err)
+  | Ok layout ->
+      let placement_of addr =
+        match
+          List.find_opt
+            (fun (placed : Patchbay_bay_layout.placed_module) ->
+              Patchbay_first_class.equal_module_addr placed.addr addr)
+            layout.placements
+        with
+        | Some placed -> Ok placed
+        | None ->
+            Error
+              (Printf.sprintf "layout placed no card for %s"
+                 (Patchbay_first_class.module_addr_to_string addr))
+      in
+      let stage_bays =
+        List.map
+          (fun (bay : Patchbay_bay_layout.stage_bay) ->
+            let bay_modules =
+              layout.placements
+              |> List.filter
+                   (fun (placed : Patchbay_bay_layout.placed_module) ->
+                     Int.equal placed.bay_index bay.bay_index)
+              |> List.sort
+                   (fun
+                     (a : Patchbay_bay_layout.placed_module)
+                     (b : Patchbay_bay_layout.placed_module)
+                   -> Int.compare a.slot_index b.slot_index)
+              |> List.map
+                   (fun (placed : Patchbay_bay_layout.placed_module) ->
+                     {
+                       address =
+                         Patchbay_first_class.module_addr_to_string placed.addr;
+                       module_kind = module_kind_of_addr placed.addr;
+                       slot_index = placed.slot_index;
+                     })
+            in
+            {
+              bay_index = bay.bay_index;
+              bay_id = bay.id;
+              bay_title = bay.title;
+              pinned =
+                (match bay.origin with
+                | Patchbay_bay_layout.Bay_pinned _ -> true
+                | Patchbay_bay_layout.Bay_auto -> false);
+              bay_modules;
+            })
+          layout.bays
+      in
+      let routed_cable (cable : Patchbay_bay_layout.routed_cable) =
+        Result.bind (placement_of cable.from_jack.owner) (fun from_placed ->
+            Result.map
+              (fun (to_placed : Patchbay_bay_layout.placed_module) ->
+                {
+                  routed_cable_id = cable.cable_id;
+                  geometry =
+                    (match cable.geometry with
+                    | Patchbay_bay_layout.Forward_span _ -> Geometry_forward
+                    | Patchbay_bay_layout.Intra_bay_vertical _ ->
+                        Geometry_intra_bay
+                    | Patchbay_bay_layout.Feedback_return _ -> Geometry_feedback);
+                  from_bay = from_placed.bay_index;
+                  from_slot = from_placed.slot_index;
+                  to_bay = to_placed.bay_index;
+                  to_slot = to_placed.slot_index;
+                })
+              (placement_of cable.to_jack.target))
+      in
+      let rec route acc = function
+        | [] -> Ok (List.rev acc)
+        | cable :: rest ->
+            Result.bind (routed_cable cable) (fun view ->
+                route (view :: acc) rest)
+      in
+      Result.map
+        (fun routed_cables -> { stage_bays; routed_cables })
+        (route [] layout.cables)
+
 let project_patch ~all_patches ~state ~(state_index : state_index)
     (doc : Patchbay_toml.patch_doc) : patch_view =
   let utilities =
@@ -744,6 +933,19 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
     inserts;
     archetype = Option.map lane_archetype_of doc.archetype;
     cover = doc.cover;
+    mounted =
+      List.map Patchbay_first_class.module_addr_to_string doc.mounted;
+    bays =
+      List.map
+        (fun (bay : Patchbay_bay_layout.bay_pin) ->
+          {
+            pin_id = Patchbay_first_class.slug_to_string bay.id;
+            pin_title = bay.title;
+            pin_modules =
+              List.map Patchbay_first_class.module_addr_to_string bay.modules;
+          })
+        doc.bays;
+    layout = project_layout doc;
   }
 
 let category_of_module_tag = function
@@ -2172,6 +2374,126 @@ let make_fields (type ctx)
             ~resolve:(fun _ (i : insert_view) -> i.insert_gate)
         ]
   in
+  let string_list_typ =
+    Schema.non_null (Schema.list (Schema.non_null Schema.string))
+  in
+  let bay_pin_typ =
+    Schema.obj "PatchbayBayPin"
+      ~fields:
+        [ Schema.field "bayId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (b : bay_pin_view) -> b.pin_id)
+        ; Schema.field "title"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (b : bay_pin_view) -> b.pin_title)
+        ; Schema.field "modules"
+            ~typ:string_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (b : bay_pin_view) -> b.pin_modules)
+        ]
+  in
+  let module_kind_typ =
+    Schema.enum "PatchbayModuleKind"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (module_kind_name v) ~value:v)
+           all_of_module_kind)
+  in
+  let cable_geometry_typ =
+    Schema.enum "PatchbayCableGeometry"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (cable_geometry_name v) ~value:v)
+           all_of_cable_geometry)
+  in
+  let placed_module_typ =
+    Schema.obj "PatchbayPlacedModule"
+      ~fields:
+        [ Schema.field "address"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (m : placed_module_view) -> m.address)
+        ; Schema.field "kind"
+            ~typ:(Schema.non_null module_kind_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (m : placed_module_view) -> m.module_kind)
+        ; Schema.field "slotIndex"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (m : placed_module_view) -> m.slot_index)
+        ]
+  in
+  let stage_bay_typ =
+    Schema.obj "PatchbayStageBay"
+      ~fields:
+        [ Schema.field "index"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (b : stage_bay_view) -> b.bay_index)
+        ; Schema.field "bayId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (b : stage_bay_view) -> b.bay_id)
+        ; Schema.field "title"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (b : stage_bay_view) -> b.bay_title)
+        ; Schema.field "pinned"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (b : stage_bay_view) -> b.pinned)
+        ; Schema.field "modules"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null placed_module_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (b : stage_bay_view) -> b.bay_modules)
+        ]
+  in
+  let routed_cable_typ =
+    Schema.obj "PatchbayRoutedCable"
+      ~fields:
+        [ Schema.field "cableId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : routed_cable_view) -> c.routed_cable_id)
+        ; Schema.field "geometry"
+            ~typ:(Schema.non_null cable_geometry_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : routed_cable_view) -> c.geometry)
+        ; Schema.field "fromBay"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : routed_cable_view) -> c.from_bay)
+        ; Schema.field "fromSlot"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : routed_cable_view) -> c.from_slot)
+        ; Schema.field "toBay"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : routed_cable_view) -> c.to_bay)
+        ; Schema.field "toSlot"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : routed_cable_view) -> c.to_slot)
+        ]
+  in
+  let rack_layout_typ =
+    Schema.obj "PatchbayRackLayout"
+      ~fields:
+        [ Schema.field "bays"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null stage_bay_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (l : rack_layout_view) -> l.stage_bays)
+        ; Schema.field "cables"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null routed_cable_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (l : rack_layout_view) -> l.routed_cables)
+        ]
+  in
   let patch_typ =
     Schema.obj "PatchbayPatch"
       ~fields:
@@ -2219,6 +2541,19 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) -> p.cover)
+        ; Schema.field "mounted"
+            ~typ:string_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.mounted)
+        ; Schema.field "bays"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null bay_pin_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.bays)
+        ; Schema.io_field "layout"
+            ~typ:rack_layout_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) ->
+              Result.map Option.some p.layout)
         ]
   in
   let tool_port_typ =

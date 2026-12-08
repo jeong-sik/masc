@@ -1,0 +1,541 @@
+// @vitest-environment jsdom
+
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  parseMascChartTable,
+  prepareArtifactHtmlPreview,
+  readArtifactFoundationTheme,
+} from './artifact-html-foundation'
+
+afterEach(() => {
+  document.documentElement.removeAttribute('data-theme')
+  document.documentElement.removeAttribute('data-theme-preset')
+  document.documentElement.removeAttribute('style')
+})
+
+function parseTable(htmlSnippet: string): HTMLTableElement {
+  const doc = new DOMParser().parseFromString(htmlSnippet, 'text/html')
+  return doc.querySelector('table') as HTMLTableElement
+}
+
+describe('readArtifactFoundationTheme', () => {
+  it('defaults to dark OKLCH tokens with zero network URLs and switches cleanly to light / paper-sepia', () => {
+    const dark = readArtifactFoundationTheme(document.documentElement)
+    expect(dark.colorScheme).toBe('dark')
+    expect(dark.tokens['--bg-0']).toBe('oklch(0.180 0.020 253)')
+    expect(dark.tokens['--fg-1']).toBe('oklch(0.955 0.010 248)')
+    expect(dark.tokens['--stalled-soft']).toContain('var(--stalled)')
+    expect(dark.tokens['--stalled-border']).toContain('var(--stalled)')
+    expect(dark.tokens['--font-sans']).toContain('Pretendard')
+    expect(dark.tokens['--font-mono']).toContain('JetBrains Mono')
+
+    document.documentElement.setAttribute('data-theme', 'light')
+    const light = readArtifactFoundationTheme(document.documentElement)
+    expect(light.colorScheme).toBe('light')
+    expect(light.tokens['--bg-0']).toBe('oklch(0.968 0.007 75)')
+    expect(light.tokens['--fg-1']).toBe('oklch(0.200 0.010 70)')
+
+    document.documentElement.removeAttribute('data-theme')
+    document.documentElement.setAttribute('data-theme-preset', 'paper-sepia')
+    const sepia = readArtifactFoundationTheme(document.documentElement)
+    expect(sepia.colorScheme).toBe('light')
+  })
+
+  it('respects --ui-font-family / --code-font-family and rejects obfuscated CSS token payloads', () => {
+    const root = document.createElement('div')
+    root.style.setProperty('--bg-0', 'oklch(0.2 0.02 250); } body { color: red </style>')
+    root.style.setProperty('--fg-1', 'url(https://evil.example/a.png)')
+    root.style.setProperty('--fg-2', 'u/*x*/rl(https://evil.example/comment.png)')
+    root.style.setProperty('--fg-3', 'u;rl(https://evil.example/semi.png)')
+    root.style.setProperty('--fg-4', '\\75 rl(https://evil.example/escape.png)')
+    root.style.setProperty('--ui-font-family', 'Georgia, serif')
+    root.style.setProperty('--code-font-family', 'var(--font-sans)')
+    document.body.appendChild(root)
+
+    try {
+      const theme = readArtifactFoundationTheme(root)
+      expect(theme.tokens['--bg-0']).not.toContain(';')
+      expect(theme.tokens['--bg-0']).not.toContain('{')
+      expect(theme.tokens['--bg-0']).not.toContain('}')
+      expect(theme.tokens['--bg-0']).not.toContain('</style')
+      // Direct and obfuscated url(...) / backslash-escape values rejected back to canonical defaults
+      expect(theme.tokens['--fg-1']).toBe('oklch(0.955 0.010 248)')
+      expect(theme.tokens['--fg-2']).toBe('oklch(0.830 0.018 248)')
+      expect(theme.tokens['--fg-3']).toBe('oklch(0.710 0.022 248)')
+      expect(theme.tokens['--fg-4']).toBe('oklch(0.540 0.020 248)')
+      expect(theme.tokens['--font-sans']).toBe('Georgia, serif')
+      expect(theme.tokens['--font-mono']).toContain('Pretendard')
+    } finally {
+      root.remove()
+    }
+  })
+})
+
+describe('prepareArtifactHtmlPreview foundation injection', () => {
+  it('always emits <!DOCTYPE html>\\n, injects @layer masc-foundation first in <head>, and keeps author <style> after it', () => {
+    const raw = '<html><head><style>body { background: #fff; color: #111; }</style></head><body><h1>Report</h1></body></html>'
+    const out = prepareArtifactHtmlPreview(raw)
+
+    expect(out.startsWith('<!DOCTYPE html>\n')).toBe(true)
+    expect(out).not.toMatch(/url\s*\(/i)
+
+    const parsed = new DOMParser().parseFromString(out, 'text/html')
+    const styles = Array.from(parsed.head.querySelectorAll('style'))
+    expect(styles.length).toBe(2)
+    expect(styles[0]!.getAttribute('data-masc-artifact-foundation')).toBe('v1')
+    expect(styles[0]!.textContent?.startsWith('@layer masc-fallback, masc-foundation;\n')).toBe(true)
+    expect(styles[0]!.textContent).toContain('@layer masc-foundation')
+    expect(styles[0]!.textContent).toContain('--stalled-soft:')
+    expect(styles[0]!.textContent).toContain('--stalled-border:')
+    expect(styles[0]!.textContent).toContain('.masc-doc')
+    expect(styles[0]!.textContent).toContain('.masc-kpi')
+    expect(styles[0]!.textContent).toContain('.masc-timeline')
+    expect(styles[1]!.textContent).toContain('background: #fff')
+  })
+
+  it('uses light default tokens when a partial light theme is provided', () => {
+    const out = prepareArtifactHtmlPreview('<p>Light</p>', { colorScheme: 'light', tokens: {} })
+    expect(out).toContain('color-scheme: light;')
+    expect(out).toContain('--bg-0: oklch(0.968 0.007 75);')
+    expect(out).toContain('--fg-1: oklch(0.200 0.010 70);')
+  })
+
+  it('works on bare HTML fragments and is idempotent across repeated invocations', () => {
+    const fragment = '<main class="masc-doc"><section class="masc-hero"><h1>Hello</h1></section></main>'
+    const once = prepareArtifactHtmlPreview(fragment)
+    const twice = prepareArtifactHtmlPreview(once)
+
+    expect(once.startsWith('<!DOCTYPE html>\n')).toBe(true)
+    expect(twice).toBe(once)
+
+    const parsed = new DOMParser().parseFromString(twice, 'text/html')
+    expect(parsed.querySelectorAll('style[data-masc-artifact-foundation]').length).toBe(1)
+  })
+
+  it('returns raw HTML unchanged when data-masc-foundation="off" is set on <html>', () => {
+    const raw = '<!DOCTYPE html><html data-masc-foundation="off"><body><p>Custom</p></body></html>'
+    expect(prepareArtifactHtmlPreview(raw)).toBe(raw)
+  })
+
+  it('preserves author color schemes on partially color-styled non-MASC documents without injecting dark bare-element colors', () => {
+    const darkTheme = readArtifactFoundationTheme(document.documentElement)
+    expect(darkTheme.colorScheme).toBe('dark')
+
+    const partialCases = [
+      '<style>body { background: #fff }</style><p>Hello</p>',
+      '<style>.card { background: #fff }</style><div class="card"><p>Hello</p></div>',
+      '<style>body { color: #333 }</style><p>Hello</p>',
+      '<div style="background:#fff">Inline</div>',
+      '<style>:root { --bg-card: #fff } .card { background: var(--bg-card) }</style><div class="card"><p>Hello</p></div>',
+      '<style>:root { --bg-color: #fff; --line-height: 1.5 } body { background: var(--bg-color); line-height: var(--line-height); }</style><p>Hello</p>',
+      '<style>:root { --bg-1: #fff } .card { background: var(--bg-1) }</style><div class="card"><p>Hello</p></div>',
+    ]
+
+    for (const raw of partialCases) {
+      const out = prepareArtifactHtmlPreview(raw, darkTheme)
+      const parsed = new DOMParser().parseFromString(out, 'text/html')
+      const foundationCss = parsed.head.querySelector('style[data-masc-artifact-foundation]')?.textContent ?? ''
+
+      expect(foundationCss, raw).not.toContain('color-scheme:')
+      expect(foundationCss, raw).not.toMatch(
+        /:where\([^)]*\)\s*\{[^}]*\b(?:background|color|border-color|color-scheme)\s*:/i,
+      )
+      // Still bridges light defaults for any synthesized chart SVG and preserves font family
+      expect(foundationCss, raw).toContain('--fg-1: oklch(0.200 0.010 70);')
+      expect(foundationCss, raw).toContain('font-family: var(--font-sans);')
+      // Idempotent in color-preserving mode
+      expect(prepareArtifactHtmlPreview(out, darkTheme), raw).toBe(out)
+    }
+  })
+
+  it('keeps custom-styled documents with data-masc-chart in color-preserving mode across repeated passes', () => {
+    const darkTheme = readArtifactFoundationTheme(document.documentElement)
+    const raw = `<!DOCTYPE html><html><head><style>body{background:#fff}</style></head><body>
+      <figure data-masc-chart="bar">
+        <figcaption>지표</figcaption>
+        <table>
+          <tr><th>항목</th><th>값</th></tr>
+          <tr><td>Alpha</td><td>10</td></tr>
+          <tr><td>Beta</td><td>20</td></tr>
+        </table>
+      </figure>
+    </body></html>`
+
+    const once = prepareArtifactHtmlPreview(raw, darkTheme)
+    const twice = prepareArtifactHtmlPreview(once, darkTheme)
+    expect(twice).toBe(once)
+
+    const parsed = new DOMParser().parseFromString(twice, 'text/html')
+    const foundationCss = parsed.head.querySelector('style[data-masc-artifact-foundation]')?.textContent ?? ''
+    expect(foundationCss).not.toContain('color-scheme:')
+    expect(foundationCss).not.toMatch(
+      /:where\([^)]*\)\s*\{[^}]*\b(?:background|color|border-color|color-scheme)\s*:/i,
+    )
+    expect(parsed.querySelectorAll('svg[data-masc-chart-preview="bar"]').length).toBe(1)
+  })
+
+  it('applies full MASC theme for unstyled HTML, layout-only inline styles, and explicit MASC opt-ins', () => {
+    const darkTheme = readArtifactFoundationTheme(document.documentElement)
+    const fullThemeCases = [
+      '<article><h1>Report</h1><p>Plain text</p></article>',
+      '<div style="display:flex; gap:8px"><p>Plain</p></div>',
+      '<style>.card { background: var(--bg-1); color: var(--fg-1); }</style><div class="card"><p>Undeclared MASC tokens</p></div>',
+      '<main class="masc-doc"><style>.x { background: var(--bg-1); }</style><p>MASC</p></main>',
+      '<html data-masc-foundation="on"><head><style>.card { background: #fff; color: #111; }</style></head><body><div class="card"><p>Hi</p></div></body></html>',
+      '<svg viewBox="0 0 10 10"><rect fill="currentColor" width="10" height="10"/></svg>',
+    ]
+
+    for (const raw of fullThemeCases) {
+      const out = prepareArtifactHtmlPreview(raw, darkTheme)
+      const parsed = new DOMParser().parseFromString(out, 'text/html')
+      const foundationCss = parsed.head.querySelector('style[data-masc-artifact-foundation]')?.textContent ?? ''
+
+      expect(foundationCss, raw).toContain('color-scheme: dark;')
+      expect(foundationCss, raw).toContain('background: var(--bg-0);')
+      // Bare p, ul/ol, th/td inherit color instead of overriding ancestor foregrounds
+      expect(foundationCss, raw).not.toMatch(/:where\(p\)\s*\{[^}]*\bcolor\s*:/i)
+      expect(foundationCss, raw).not.toMatch(/:where\(ul,\s*ol\)\s*\{[^}]*\bcolor\s*:/i)
+      expect(foundationCss, raw).not.toMatch(/:where\(th,\s*td\)\s*\{[^}]*\bcolor\s*:/i)
+      expect(prepareArtifactHtmlPreview(out, darkTheme), raw).toBe(out)
+    }
+  })
+
+  it('pairs surface and foreground on .masc-chart-wrap and .masc-chart-data for custom dark backgrounds in color-preserving mode', () => {
+    const darkTheme = readArtifactFoundationTheme(document.documentElement)
+    const raw = `<!DOCTYPE html><html><head><style>body { background: #0b0f14; color: #e6e6e6; }</style></head><body>
+      <figure data-masc-chart="bar">
+        <figcaption>지연</figcaption>
+        <table>
+          <tr><th>항목</th><th>ms</th></tr>
+          <tr><td>Gateway</td><td>18</td></tr>
+          <tr><td>Worker</td><td>42</td></tr>
+        </table>
+      </figure>
+    </body></html>`
+
+    const once = prepareArtifactHtmlPreview(raw, darkTheme)
+    const twice = prepareArtifactHtmlPreview(once, darkTheme)
+    expect(twice).toBe(once)
+
+    const parsed = new DOMParser().parseFromString(twice, 'text/html')
+    const foundationCss = parsed.head.querySelector('style[data-masc-artifact-foundation]')?.textContent ?? ''
+    expect(foundationCss).not.toContain('color-scheme:')
+    expect(foundationCss).toMatch(/\.masc-chart-wrap\s*\{[^}]*background:\s*var\(--bg-1\);[^}]*color:\s*var\(--fg-1\);/s)
+    expect(foundationCss).toMatch(/\.masc-chart-data\s*\{[^}]*background:\s*var\(--bg-1\);[^}]*color:\s*var\(--fg-1\);/s)
+    expect(foundationCss).toMatch(/\.masc-chart-data\s+td\s*\{[^}]*background:\s*var\(--bg-1\);[^}]*color:\s*var\(--fg-1\);/s)
+    expect(parsed.querySelectorAll('svg[data-masc-chart-preview="bar"]').length).toBe(1)
+  })
+
+  it('keeps inline SVG with hardcoded fill/stroke attributes without CSS or opt-in in color-preserving mode', () => {
+    const darkTheme = readArtifactFoundationTheme(document.documentElement)
+    const raw = '<svg viewBox="0 0 10 10"><rect fill="#333" width="10" height="10"/></svg>'
+    const once = prepareArtifactHtmlPreview(raw, darkTheme)
+    const twice = prepareArtifactHtmlPreview(once, darkTheme)
+    expect(twice).toBe(once)
+
+    const parsed = new DOMParser().parseFromString(once, 'text/html')
+    const foundationCss = parsed.head.querySelector('style[data-masc-artifact-foundation]')?.textContent ?? ''
+    expect(foundationCss).not.toContain('color-scheme:')
+    expect(foundationCss).not.toMatch(
+      /:where\([^)]*\)\s*\{[^}]*\b(?:background|color|border-color|color-scheme)\s*:/i,
+    )
+  })
+})
+
+describe('parseMascChartTable & zero-JS SVG chart synthesis', () => {
+  it('renders grouped column charts including negative values and wraps raw table in <details>', () => {
+    const raw = `<!DOCTYPE html><html><body>
+      <figure data-masc-chart="column">
+        <figcaption>분기별 순이익</figcaption>
+        <table>
+          <tr><th>항목</th><th>2025</th><th>2026</th></tr>
+          <tr><td>Q1</td><td>-12</td><td>18</td></tr>
+          <tr><td>Q2</td><td>24</td><td>32</td></tr>
+        </table>
+      </figure>
+    </body></html>`
+
+    const out = prepareArtifactHtmlPreview(raw)
+    const parsed = new DOMParser().parseFromString(out, 'text/html')
+    const fig = parsed.querySelector('figure[data-masc-chart="column"]')!
+    const svg = fig.querySelector('svg[data-masc-chart-preview="column"]')!
+    expect(svg).not.toBeNull()
+    expect(svg.getAttribute('role')).toBe('img')
+    expect(svg.getAttribute('aria-label')).toBe('분기별 순이익')
+    expect(svg.getAttribute('viewBox')).toMatch(/^0 0 640 \d+$/)
+    // 2 categories * 2 series = 4 bars + 2 legend swatches = 6 rects
+    expect(svg.querySelectorAll('rect').length).toBe(6)
+    expect(svg.querySelectorAll('.masc-chart-legend').length).toBe(1)
+
+    const details = fig.querySelector('details.masc-chart-data')
+    expect(details).not.toBeNull()
+    expect(details?.querySelector('summary')?.textContent).toBe('원본 데이터 표')
+    expect(details?.querySelector('table')).not.toBeNull()
+
+    // Idempotent on second pass
+    const twice = prepareArtifactHtmlPreview(out)
+    const parsedTwice = new DOMParser().parseFromString(twice, 'text/html')
+    expect(parsedTwice.querySelectorAll('svg[data-masc-chart-preview]').length).toBe(1)
+  })
+
+  it('renders horizontal bar charts with category labels and negative support', () => {
+    const raw = `<figure data-masc-chart="bar">
+      <figcaption>지연 변화</figcaption>
+      <table>
+        <thead><tr><th>항목</th><th>ms</th></tr></thead>
+        <tbody>
+          <tr><td>Gateway</td><td>-15</td></tr>
+          <tr><td>Worker</td><td>42</td></tr>
+        </tbody>
+      </table>
+    </figure>`
+
+    const out = prepareArtifactHtmlPreview(raw)
+    const parsed = new DOMParser().parseFromString(out, 'text/html')
+    const svg = parsed.querySelector('svg[data-masc-chart-preview="bar"]')!
+    expect(svg).not.toBeNull()
+    expect(svg.querySelectorAll('rect').length).toBe(2)
+    expect(svg.textContent).toContain('Gateway')
+    expect(svg.textContent).toContain('-15')
+    expect(svg.textContent).toContain('42')
+  })
+
+  it('renders line charts splitting path segments cleanly across missing (null) cells', () => {
+    const raw = `<figure data-masc-chart="line">
+      <figcaption>응답 시간 추이</figcaption>
+      <table>
+        <tr><th>항목</th><th>p50</th></tr>
+        <tr><td>월</td><td>10</td></tr>
+        <tr><td>화</td><td>15</td></tr>
+        <tr><td>수</td><td></td></tr>
+        <tr><td>목</td><td>20</td></tr>
+        <tr><td>금</td><td>25</td></tr>
+      </table>
+    </figure>`
+
+    const out = prepareArtifactHtmlPreview(raw)
+    const parsed = new DOMParser().parseFromString(out, 'text/html')
+    const svg = parsed.querySelector('svg[data-masc-chart-preview="line"]')!
+    expect(svg).not.toBeNull()
+    // Two disjoint segments: (월-화) and (목-금)
+    expect(svg.querySelectorAll('path').length).toBe(2)
+    // Four non-null data points
+    expect(svg.querySelectorAll('circle').length).toBe(4)
+  })
+
+  it('renders pie charts including the single 100% full-circle edge case and rejects invalid pie data', () => {
+    const singleSlice = `<figure data-masc-chart="pie">
+      <figcaption>단일 비중</figcaption>
+      <table>
+        <tr><th>항목</th><th>비중</th></tr>
+        <tr><td>핵심</td><td>100</td></tr>
+      </table>
+    </figure>`
+    const singleOut = prepareArtifactHtmlPreview(singleSlice)
+    const singleDoc = new DOMParser().parseFromString(singleOut, 'text/html')
+    const singleSvg = singleDoc.querySelector('svg[data-masc-chart-preview="pie"]')!
+    expect(singleSvg).not.toBeNull()
+    expect(singleSvg.querySelectorAll('circle').length).toBe(1)
+    expect(singleSvg.textContent).toContain('100.0%')
+
+    const multiSlice = `<figure data-masc-chart="pie">
+      <figcaption>분포</figcaption>
+      <table>
+        <tr><th>항목</th><th>건수</th></tr>
+        <tr><td>성공</td><td>75</td></tr>
+        <tr><td>실패</td><td>25</td></tr>
+      </table>
+    </figure>`
+    const multiOut = prepareArtifactHtmlPreview(multiSlice)
+    const multiDoc = new DOMParser().parseFromString(multiOut, 'text/html')
+    const multiSvg = multiDoc.querySelector('svg[data-masc-chart-preview="pie"]')!
+    expect(multiSvg.querySelectorAll('path').length).toBe(2)
+    expect(multiSvg.textContent).toContain('75.0%')
+    expect(multiSvg.textContent).toContain('25.0%')
+
+    // Reject negative values or multi-series for pie
+    const negativePie = parseTable('<table><tr><th>항목</th><th>값</th></tr><tr><td>A</td><td>-5</td></tr></table>')
+    expect(parseMascChartTable(negativePie, 'pie')).toBeNull()
+
+    const multiSeriesPie = parseTable('<table><tr><th>항목</th><th>A</th><th>B</th></tr><tr><td>X</td><td>1</td><td>2</td></tr></table>')
+    expect(parseMascChartTable(multiSeriesPie, 'pie')).toBeNull()
+  })
+
+  it('bypasses figures that already contain an author <svg>, leaves malformed/merged tables untouched, and escapes caption/labels safely', () => {
+    const authorSvgRaw = `<figure data-masc-chart="column">
+      <figcaption>Custom</figcaption>
+      <svg data-author="1" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>
+      <table><tr><th>항목</th><th>값</th></tr><tr><td>A</td><td>1</td></tr></table>
+    </figure>`
+    const authorOut = prepareArtifactHtmlPreview(authorSvgRaw)
+    const authorDoc = new DOMParser().parseFromString(authorOut, 'text/html')
+    expect(authorDoc.querySelector('svg[data-masc-chart-preview]')).toBeNull()
+    expect(authorDoc.querySelector('svg[data-author="1"]')).not.toBeNull()
+
+    const mergedRaw = `<figure data-masc-chart="column">
+      <figcaption>Merged</figcaption>
+      <table><tr><th colspan="2">항목</th></tr><tr><td>A</td><td>1</td></tr></table>
+    </figure>`
+    const mergedOut = prepareArtifactHtmlPreview(mergedRaw)
+    const mergedDoc = new DOMParser().parseFromString(mergedOut, 'text/html')
+    expect(mergedDoc.querySelector('svg[data-masc-chart-preview]')).toBeNull()
+    expect(mergedDoc.querySelector('details.masc-chart-data')).toBeNull()
+
+    const xssCaptionRaw = `<figure data-masc-chart="column">
+      <figcaption>&lt;img src=x onerror=alert(1)&gt; &amp; "Q1"</figcaption>
+      <table><tr><th>항목</th><th>&lt;script&gt;</th></tr><tr><td>&lt;b&gt;A&lt;/b&gt;</td><td>10</td></tr></table>
+    </figure>`
+    const xssOut = prepareArtifactHtmlPreview(xssCaptionRaw)
+    const xssDoc = new DOMParser().parseFromString(xssOut, 'text/html')
+    const xssSvg = xssDoc.querySelector('svg[data-masc-chart-preview="column"]')!
+    expect(xssSvg).not.toBeNull()
+    expect(xssSvg.querySelector('img')).toBeNull()
+    expect(xssSvg.querySelector('script')).toBeNull()
+    expect(xssSvg.getAttribute('aria-label')).toContain('<img src=x onerror=alert(1)>')
+  })
+
+  it('formats small fractional and narrow large-offset axis ticks distinctly without -0 or label clipping', () => {
+    const getTickTexts = (svg: SVGElement) =>
+      Array.from(svg.querySelectorAll('text[text-anchor="end"]'))
+        .filter((el) => el.getAttribute('fill') === 'var(--fg-3)')
+        .map((el) => el.textContent ?? '')
+
+    // 1. Small decimals 0.001..0.004
+    const smallColRaw = `<figure data-masc-chart="column">
+      <figcaption>오류율</figcaption>
+      <table>
+        <tr><th>항목</th><th>비율</th></tr>
+        <tr><td>A</td><td>0.001</td></tr>
+        <tr><td>B</td><td>0.002</td></tr>
+        <tr><td>C</td><td>0.003</td></tr>
+        <tr><td>D</td><td>0.004</td></tr>
+      </table>
+    </figure>`
+    const smallColDoc = new DOMParser().parseFromString(prepareArtifactHtmlPreview(smallColRaw), 'text/html')
+    const smallTicks = getTickTexts(smallColDoc.querySelector('svg[data-masc-chart-preview="column"]')!)
+    expect(smallTicks.length).toBeGreaterThanOrEqual(4)
+    expect(new Set(smallTicks).size).toBe(smallTicks.length)
+    expect(smallTicks).toEqual(expect.arrayContaining(['0.001', '0.002', '0.003', '0.004']))
+
+    // 2. Narrow large-offset line chart 12000..12040
+    const offsetLineRaw = `<figure data-masc-chart="line">
+      <figcaption>요청 수</figcaption>
+      <table>
+        <tr><th>시점</th><th>건수</th></tr>
+        <tr><td>T1</td><td>12000</td></tr>
+        <tr><td>T2</td><td>12020</td></tr>
+        <tr><td>T3</td><td>12040</td></tr>
+      </table>
+    </figure>`
+    const offsetLineDoc = new DOMParser().parseFromString(prepareArtifactHtmlPreview(offsetLineRaw), 'text/html')
+    const offsetTicks = getTickTexts(offsetLineDoc.querySelector('svg[data-masc-chart-preview="line"]')!)
+    expect(offsetTicks.length).toBeGreaterThanOrEqual(4)
+    expect(new Set(offsetTicks).size).toBe(offsetTicks.length)
+
+    // 3. Very narrow high-magnitude line chart 1000050..1000200 + expanded marginLeft
+    const millionLineRaw = `<figure data-masc-chart="line">
+      <figcaption>누적 토큰</figcaption>
+      <table>
+        <tr><th>시점</th><th>토큰</th></tr>
+        <tr><td>T1</td><td>1000050</td></tr>
+        <tr><td>T2</td><td>1000125</td></tr>
+        <tr><td>T3</td><td>1000200</td></tr>
+      </table>
+    </figure>`
+    const millionLineDoc = new DOMParser().parseFromString(prepareArtifactHtmlPreview(millionLineRaw), 'text/html')
+    const millionSvg = millionLineDoc.querySelector('svg[data-masc-chart-preview="line"]')!
+    const millionTickEls = Array.from(millionSvg.querySelectorAll('text[text-anchor="end"]'))
+      .filter((el) => el.getAttribute('fill') === 'var(--fg-3)')
+    const millionTicks = millionTickEls.map((el) => el.textContent ?? '')
+    expect(millionTicks.length).toBeGreaterThanOrEqual(4)
+    expect(new Set(millionTicks).size).toBe(millionTicks.length)
+    expect(millionTicks.some((t) => t.includes('1,000,'))).toBe(true)
+    const tickX = Number(millionTickEls[0]!.getAttribute('x'))
+    // marginLeft expanded above default 56 (tick x = marginLeft - 8 > 48)
+    expect(tickX).toBeGreaterThan(48)
+
+    // 4. Bar chart small signed values -0.004 and 0.004 (no -0 anywhere)
+    const signedBarRaw = `<figure data-masc-chart="bar">
+      <figcaption>편차</figcaption>
+      <table>
+        <tr><th>항목</th><th>변화</th></tr>
+        <tr><td>Down</td><td>-0.004</td></tr>
+        <tr><td>Up</td><td>0.004</td></tr>
+      </table>
+    </figure>`
+    const signedBarDoc = new DOMParser().parseFromString(prepareArtifactHtmlPreview(signedBarRaw), 'text/html')
+    const signedBarSvg = signedBarDoc.querySelector('svg[data-masc-chart-preview="bar"]')!
+    const allTexts = Array.from(signedBarSvg.querySelectorAll('text')).map((el) => el.textContent ?? '')
+    expect(allTexts).toContain('-0.004')
+    expect(allTexts).toContain('0.004')
+    expect(allTexts).not.toContain('-0')
+  })
+
+  it('truncates Korean bar labels by visual width, wraps multi-series Korean legends, and prevents dense column bar overlap', () => {
+    // 1. Korean bar label truncation by visual width (< 16 chars)
+    const koreanBarRaw = `<figure data-masc-chart="bar">
+      <figcaption>지역별 처리량</figcaption>
+      <table>
+        <tr><th>지역</th><th>건수</th></tr>
+        <tr><td>서울특별시강남구테헤란로고객센터지점</td><td>42</td></tr>
+      </table>
+    </figure>`
+    const koreanBarDoc = new DOMParser().parseFromString(prepareArtifactHtmlPreview(koreanBarRaw), 'text/html')
+    const koreanBarSvg = koreanBarDoc.querySelector('svg[data-masc-chart-preview="bar"]')!
+    const catLabelEl = Array.from(koreanBarSvg.querySelectorAll('text[text-anchor="end"]'))
+      .find((el) => el.getAttribute('font-size') === '11.5')!
+    const visibleText = Array.from(catLabelEl.childNodes)
+      .filter((n) => n.nodeType === Node.TEXT_NODE)
+      .map((n) => n.textContent ?? '')
+      .join('')
+    expect(visibleText.endsWith('…')).toBe(true)
+    expect(visibleText.length).toBeLessThan(14)
+
+    // 2. Multi-series Korean legend wraps to multiple rows without dropping any series
+    const seriesHeaders = [
+      '서울게이트웨이',
+      '부산워커풀',
+      '대구캐시계층',
+      '인천메시지큐',
+      '광주스토리지',
+      '대전모니터링',
+      '울산인덱서',
+    ]
+    const legendRaw = `<figure data-masc-chart="line">
+      <figcaption>리전별 추이</figcaption>
+      <table>
+        <tr><th>시점</th>${seriesHeaders.map((h) => `<th>${h}</th>`).join('')}</tr>
+        <tr><td>T1</td>${seriesHeaders.map((_, i) => `<td>${10 + i}</td>`).join('')}</tr>
+        <tr><td>T2</td>${seriesHeaders.map((_, i) => `<td>${15 + i}</td>`).join('')}</tr>
+      </table>
+    </figure>`
+    const legendDoc = new DOMParser().parseFromString(prepareArtifactHtmlPreview(legendRaw), 'text/html')
+    const legendGroup = legendDoc.querySelector('g.masc-chart-legend')!
+    const legendTexts = Array.from(legendGroup.querySelectorAll('text'))
+    expect(legendTexts.length).toBe(seriesHeaders.length)
+    const distinctLegendYs = new Set(legendTexts.map((el) => el.getAttribute('y')))
+    expect(distinctLegendYs.size).toBeGreaterThan(1)
+
+    // 3. Dense column chart (40 categories x 2 series) has zero horizontal overlap across bars
+    const denseRows = Array.from({ length: 40 }, (_, i) => `<tr><td>C${i + 1}</td><td>${10 + (i % 7)}</td><td>${12 + (i % 5)}</td></tr>`).join('')
+    const denseRaw = `<figure data-masc-chart="column">
+      <figcaption>고밀도 비교</figcaption>
+      <table>
+        <tr><th>구간</th><th>S1</th><th>S2</th></tr>
+        ${denseRows}
+      </table>
+    </figure>`
+    const denseDoc = new DOMParser().parseFromString(prepareArtifactHtmlPreview(denseRaw), 'text/html')
+    const denseSvg = denseDoc.querySelector('svg[data-masc-chart-preview="column"]')!
+    const barRects = Array.from(denseSvg.querySelectorAll(':scope > rect')).map((rect) => {
+      const x = Number(rect.getAttribute('x'))
+      const width = Number(rect.getAttribute('width'))
+      return { x, right: x + width }
+    })
+    expect(barRects.length).toBe(80)
+    barRects.sort((a, b) => a.x - b.x)
+    for (let i = 1; i < barRects.length; i += 1) {
+      expect(barRects[i]!.x).toBeGreaterThanOrEqual(barRects[i - 1]!.right - 0.15)
+    }
+  })
+})

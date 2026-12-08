@@ -582,6 +582,11 @@ let test_native_control_wait_contract () =
   check string "the listing's activity names it" "list_spaces" (Lane.activity_name (Lane.Page_act listing));
   check bool "the listing is not the control a live lane answers without a client" false
     (Lane.Action.is_take_over listing);
+  check bool "the listing does not become its actor's last activity on the connection it was sent to" false
+    (Lane.keeps_last_activity (Lane.Page_act listing));
+  check bool "Space status does, as every other command" true
+    (List.for_all Lane.keeps_last_activity [Lane.Page_act status;Lane.Tabs_list;
+      Lane.Page_act (Lane.Action.Control Lane.Action.Hand_off)]);
   let finish=Lane.Action.Control (Lane.Action.Finish_space (Lane.Action.Keep_labels ["p2"])) in
   check bool "Space completion retains requested permanent labels" true
     (Lane.Action.parse (Lane.Action.to_json finish)=Ok finish);

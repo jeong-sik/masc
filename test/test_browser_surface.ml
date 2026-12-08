@@ -422,6 +422,21 @@ let test_a_hand_off_is_checked_before_any_browser () =
     ; "a take-over on the live lane alone goes on to its reclaim",
       act ["lane",`String "live";"action",`String "take_over"] ]
 
+(* The Profile and Space listing is BrowserTabs mode=spaces, given alone: the
+   host chooses the connection it is read through. BrowserAct does not take
+   it. *)
+let test_the_space_listing_is_checked_before_any_browser () =
+  let module Cap = Masc.Browser_capabilities in
+  let connection = "clientId",`String "0c000000-0000-4000-8000-000000000001" in
+  check bool "mode=spaces alone goes on to find the browser Add-on" true
+    (reaches_the_addon_lookup (addon_tool Cap.Tabs ["mode",`String "spaces"]));
+  List.iter (fun (name, result) -> check bool name true (refused_as_input result))
+    [ "the listing with a connection named", addon_tool Cap.Tabs ["mode",`String "spaces";connection]
+    ; "the listing with a lane", addon_tool Cap.Tabs ["mode",`String "spaces";"lane",`String "live"]
+    ; "a mode that is neither", addon_tool Cap.Tabs ["mode",`String "profiles"]
+    ; "the listing through BrowserAct",
+      addon_tool Cap.Act ["lane",`String "live";connection;"action",`String "list_spaces"] ]
+
 (* open_space names a Space and a Profile and nothing else. In a workspace
    with no server behind it nothing can be attached, so a request the tool
    accepts fails before any installation starts. *)
@@ -487,6 +502,7 @@ let () = run "browser surface" ["behavior",[
   test_case "a snapshot target is checked before any browser" `Quick test_a_snapshot_target_is_checked_before_any_browser;
   test_case "a hand-off is checked before any browser" `Quick test_a_hand_off_is_checked_before_any_browser;
   test_case "open_space is checked before any browser" `Quick test_open_space_is_checked_before_any_browser;
+  test_case "the Profile and Space listing is checked before any browser" `Quick test_the_space_listing_is_checked_before_any_browser;
   test_case "an exact inventory source never substitutes ambiguous or unreadable Pages" `Quick test_exact_inventory_tab;
   test_case "unreadable tabs do not block the requested readable tab" `Quick test_partial_inventory_preserves_requested_work;
   test_case "partial inventories remain incomplete without unavailable tabs" `Quick test_partial_inventory_without_unavailable_tabs;

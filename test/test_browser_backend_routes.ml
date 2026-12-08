@@ -177,12 +177,17 @@ let the_listing_is_read_once_and_names_the_serving_connections () =
     `Assoc ["id",`Int id;"name",`String name;"profileId",`String profile;"ownership",`String ownership] in
   let profiles=`List [`Assoc ["id",`String "Default";"name",`String "Work";"isDefault",`Bool true];
     `Assoc ["id",`String "Profile 9";"name",`String "Personal";"isDefault",`Bool false]] in
-  let listing=B.Answered (`Assoc ["ok",`Bool true;"data",`Assoc ["action",`String "list_spaces";
+  let set_aside=`Assoc ["id",`Int 33;"name",`Null;"profileId",`String "Default";"ownership",`Null] in
+  let answered data=B.Answered (`Assoc ["ok",`Bool true;"data",data]) in
+  let whole=answered (`Assoc ["action",`String "list_spaces";
     "profiles",profiles;
     "spaces",`List [space 31 "operator own" "Profile 9" "user";space 51 "First" "Default" "agent";
-      space 52 "Second" "Default" "agent"]]]) in
+      space 52 "Second" "Default" "agent"];
+    "unreadableProfiles",`List [];"unreadableSpaces",`List [set_aside];"issues",`List []]) in
+  (* What the worker answers next; a test below changes it. *)
+  let listing=ref whole in
   let respond ~serves:_ ~route:_ = function
-    | B.Page_act (B.Action.Control B.Action.List_spaces) -> listing
+    | B.Page_act (B.Action.Control B.Action.List_spaces) -> !listing
     | _ -> tabs in
   run_with ~respond [one Ego [first];one Ego [second]]
     (fun ~config:_ ~host ~issue:_ ~attached ->
@@ -224,8 +229,54 @@ let the_listing_is_read_once_and_names_the_serving_connections () =
       second_worker.set_snapshot (F.Snapshot_working [second]);
       check string "whichever connection that is" (id first) (through (read ()));
       first_worker.set_snapshot (F.Snapshot_working [first]);
-      check bool "when every connection is working, one is asked all the same" true
-        (List.mem (through (read ())) (ids [first;second])))
+      let before_all_working=ledger attached in
+      (match Browser_addon_host.list_spaces host with
+       | Ok _ -> fail "a listing was sent while every connection was answering another command"
+       | Error result -> check bool "when every connection is working the listing is refused, and says why" true
+           (String_util.string_contains_substring ~needle:"answering another command" (Tool_result.message result)));
+      check bool "and nothing was sent to wait behind them" true (ledger attached=before_all_working);
+      first_worker.set_snapshot (F.Snapshot_clients [first]);
+      second_worker.set_snapshot (F.Snapshot_clients [second]);
+      check string "a row the worker set aside is passed on as it came" (Yojson.Safe.to_string (`List [set_aside]))
+        (Yojson.Safe.to_string (Yojson.Safe.Util.member "unreadableSpaces" listed));
+      (* A list the browser did not give is null and says why. *)
+      listing:=answered (`Assoc ["action",`String "list_spaces";"profiles",`Null;
+        "spaces",`List [space 51 "First" "Default" "agent"];
+        "unreadableProfiles",`List [];"unreadableSpaces",`List [];
+        "issues",`List [`String "browser Profiles: the listing is not an array"]]);
+      let partial=read () in
+      check string "a list the browser did not give stays null, with its reason"
+        {|null ["browser Profiles: the listing is not an array"]|}
+        (Yojson.Safe.to_string (Yojson.Safe.Util.member "profiles" partial) ^ " "
+         ^ Yojson.Safe.to_string (Yojson.Safe.Util.member "issues" partial));
+      check bool "and the other list is answered" true
+        (match Yojson.Safe.Util.member "spaces" partial with `List [_] -> true | _ -> false);
+      (* A reply that is not a listing is an error, not an empty listing. *)
+      List.iter (fun (name,data) ->
+        listing:=answered data;
+        match Browser_addon_host.list_spaces host with
+        | Ok _ -> fail (name ^ " was answered as a listing")
+        | Error result -> check bool name true
+            (String_util.string_contains_substring ~needle:"in a shape this server cannot read" (Tool_result.message result)
+             && Tool_result.failure_class result = Some Tool_result.Runtime_failure))
+        [ "a reply without its lists", `Assoc ["action",`String "list_spaces"];
+          "a Space row without a number", `Assoc ["profiles",`List [];"spaces",`List [`Assoc ["name",`String "x"]];
+            "unreadableProfiles",`List [];"unreadableSpaces",`List [];"issues",`List []];
+          "a reply without what was set aside", `Assoc ["profiles",`List [];"spaces",`List []] ];
+      listing:=whole;
+      (* A worker that cannot be observed may be a second controller of a
+         Space. That stops a command that acts in the Space, and not the
+         listing, which acts in none. *)
+      second_worker.set_snapshot F.Snapshot_unavailable;
+      check bool "a command on the Space is refused while a worker cannot be observed" true
+        (Result.is_error (Browser_addon_host.issue host ~preference:(Browser_selection.Exact (live first)) B.Tabs_list));
+      check string "the listing is read through the worker that can be" (id first) (through (read ()));
+      (* The listing names its connection through the host, never through the caller. *)
+      let listing_action=B.Action.Control B.Action.List_spaces in
+      check bool "the listing is a control: it needs an exact connection" true
+        (Result.is_error (Browser_addon_host.act_route Browser_selection.Automatic listing_action)
+         && Result.is_error (Browser_addon_host.act_route (Browser_selection.Exact (B.Live_route None)) listing_action)
+         && Result.is_ok (Browser_addon_host.act_route (Browser_selection.Exact (live first)) listing_action)))
 let the_listing_needs_an_ego_connection () =
   run_with [one Ego []]
     (fun ~config:_ ~host ~issue:_ ~attached ->

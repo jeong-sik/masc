@@ -148,9 +148,12 @@ val list_spaces : t -> (Yojson.Safe.t, Tool_result.result) result
     ([id], [name], [profileId], [ownership]) the ego browser lists, read once
     through one ego connection of the snapshot: each ego connection of one
     browser lists the same. The connection asked is the first that shows no
-    command in flight, or the first of all when each is working; the read
-    waits its turn there and is answered as timed out when the reply window
-    of a control passes first. [readThrough] names that connection.
+    command in flight, and [readThrough] names it. When every ego connection
+    is answering another command the call is refused at once and nothing is
+    sent: calls to one worker go out one at a time, and nothing bounds the
+    wait behind one. A command that reaches the chosen connection just
+    before the listing can still hold it. A listing that fails says that the
+    read changed nothing and can be asked again.
 
     A Space carries the [clientId] of the connection this caller's snapshot
     shows serving it, and null otherwise. Null does not prove that nothing
@@ -158,10 +161,18 @@ val list_spaces : t -> (Yojson.Safe.t, Tool_result.result) result
     connections claim, and a worker that did not answer its snapshot all
     leave it null.
 
+    Each of the two lists stands alone. One that ego did not give is null
+    and its reason is among [issues]; the other is still answered, and with
+    neither the call fails. A row that lacks a field this server reads is
+    not shown among the rows and not dropped: it is passed as it came under
+    [unreadableProfiles] or [unreadableSpaces].
+
     Nothing is opened, claimed or selected. The worker answers while the
-    operator holds its Space and after the Space was finished. The read is
-    a command of that connection all the same: it is refused while an ego
-    installation cannot be observed, as every ego command is, and it shows
-    in that connection's activity under the caller's name. The listing is
+    operator holds its Space and after the Space was finished, and the read
+    is sent while another ego installation cannot be observed: a second
+    controller of a Space matters to a command that acts in the Space, and
+    this one acts in none. It is a command of the asked connection all the
+    same. It shows there among the commands in flight, and it does not
+    become the caller's last activity on that connection. The listing is
     not stored: it is ego's, read again on each call. With no ego
     connection observed the call is refused before any command. *)

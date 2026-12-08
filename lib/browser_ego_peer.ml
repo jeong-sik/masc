@@ -2400,33 +2400,45 @@ let space_status t =
 
 (* Every browser Profile and every task Space ego lists, whichever connection
    is asked. No taskSpace call is made, so nothing is opened or claimed and
-   who holds this connection's Space does not matter, as for space_status. A
-   field ego leaves out is passed as null and refused below. *)
+   who holds this connection's Space does not matter, as for space_status.
+   The two lists are read apart: one that ego does not give says why and
+   leaves the other standing. A field ego leaves out is passed as null. *)
 let list_spaces_script = frame ~step:"space.list" ~args:`Null [
-  "  const spaces = await listTaskSpaces();";
-  "  const browserProfiles = await profiles();";
-  "  if (!Array.isArray(spaces)) throw new Error('task space listing is not an array');";
-  "  if (!Array.isArray(browserProfiles)) throw new Error('profile listing is not an array');";
   "  const known = value => value === undefined ? null : value;";
-  "  const row = (value, pick) => value !== null && typeof value === \"object\" ? pick(value) : null;";
+  "  const listed = async (read, pick) => {";
+  "    try {";
+  "      const rows = await read();";
+  "      if (!Array.isArray(rows)) return {error: 'the listing is not an array'};";
+  "      return {rows: rows.map(value => value !== null && typeof value === \"object\" ? pick(value) : known(value))};";
+  "    } catch (error) {";
+  "      return {error: String(error && error.message || error)};";
+  "    }";
+  "  };";
   "  emit({ok: true, value: {";
-  "    profiles: browserProfiles.map(value => row(value, p => ({id: known(p.id), name: known(p.name), isDefault: known(p.isDefault)}))),";
-  "    spaces: spaces.map(value => row(value, s => ({id: known(s.id), name: known(s.name), profileId: known(s.profileId), ownership: known(s.ownership)})))}});" ]
+  "    profiles: await listed(() => profiles(), p => ({id: known(p.id), name: known(p.name), isDefault: known(p.isDefault)})),";
+  "    spaces: await listed(() => listTaskSpaces(), s => ({id: known(s.id), name: known(s.name), profileId: known(s.profileId), ownership: known(s.ownership)}))}});" ]
 
-(* The rows as a Keeper reads them. A row is kept whole or the listing is
-   refused: a Space shown without its Profile or its owner would be read as
-   one that may be opened. The owner is ego's own word, shown and not judged
-   here; [open_space] judges it when a name is opened. *)
+(* One of ego's two lists as a Keeper reads it. A row is kept whole or set
+   aside as it came: a Space shown without its Profile or its owner would be
+   read as one that may be opened. *)
+type listing = Listed of { rows : Yojson.Safe.t list; unreadable : Yojson.Safe.t list } | Unlisted of string
+let listing_of ~row = function
+  | Some (`Assoc fields) ->
+    (match List.assoc_opt "rows" fields, List.assoc_opt "error" fields with
+     | Some (`List raw), None ->
+       let rows, unreadable = List.fold_right (fun value (rows, unreadable) ->
+         match row value with
+         | Some decoded -> decoded :: rows, unreadable
+         | None -> rows, value :: unreadable) raw ([], []) in
+       Ok (Listed { rows; unreadable })
+     | None, Some (`String reason) -> Ok (Unlisted reason)
+     | (None | Some _), (None | Some _) -> Error "ego answered a listing that is neither rows nor a reason")
+  | Some _ | None -> Error "ego answered without one of its two listings"
+
+(* The owner is ego's own word, shown and not judged here; [open_space]
+   judges it when a name is opened. A list ego did not give is null and its
+   reason is among the issues. With neither list there is nothing to answer. *)
 let listed_inventory value =
-  let rows label decode = function
-    | Some (`List rows) ->
-      List.fold_right (fun row decoded ->
-        let* decoded = decoded in
-        match decode row with
-        | Some row -> Ok (row :: decoded)
-        | None -> Error (Printf.sprintf "ego listed a %s without the fields this server reads: %s"
-            label (Yojson.Safe.to_string row))) rows (Ok [])
-    | Some _ | None -> Error (Printf.sprintf "ego did not list its %ss as an array" label) in
   let profile row = match field "id" row, field "name" row, field "isDefault" row with
     | Some (`String id), Some (`String name), Some (`Bool is_default) ->
       Some (obj ["id",str id;"name",str name;"isDefault",`Bool is_default])
@@ -2436,12 +2448,26 @@ let listed_inventory value =
       when Result.is_ok (Browser_configuration.validate_space_id id) ->
       Some (obj ["id",`Int id;"name",str name;"profileId",str profile_id;"ownership",str ownership])
     | _ -> None in
-  let* profiles = rows "browser Profile" profile (field "profiles" value) in
-  let* spaces = rows "task space" space (field "spaces" value) in
-  Ok (obj ["action",str "list_spaces";"profiles",`List profiles;"spaces",`List spaces])
+  let* profiles = listing_of ~row:profile (field "profiles" value) in
+  let* spaces = listing_of ~row:space (field "spaces" value) in
+  let rows = function Listed { rows; _ } -> `List rows | Unlisted _ -> `Null in
+  let unreadable = function Listed { unreadable; _ } -> `List unreadable | Unlisted _ -> `List [] in
+  let issue label = function Listed _ -> [] | Unlisted reason -> [str (label ^ ": " ^ reason)] in
+  match profiles, spaces with
+  | Unlisted no_profiles, Unlisted no_spaces -> Error (Printf.sprintf
+      "ego listed neither its browser Profiles (%s) nor its task spaces (%s)" no_profiles no_spaces)
+  | Listed _, Listed _ | Listed _, Unlisted _ | Unlisted _, Listed _ ->
+    Ok (obj ["action",str "list_spaces";"profiles",rows profiles;"spaces",rows spaces;
+      "unreadableProfiles",unreadable profiles;"unreadableSpaces",unreadable spaces;
+      "issues",`List (issue "browser Profiles" profiles @ issue "task spaces" spaces)])
 
+(* Read within a read's window, as the look-up of a Space that did not open
+   is: ego answers its two lists or the window ends. *)
 let list_spaces t =
-  match run_native_script t list_spaces_script with
+  let listed = match t.run ~window_s:read_window_s list_spaces_script with
+    | Error failure -> Error (Unanswered failure)
+    | Ok output -> answer output in
+  match listed with
   | Error failure -> Error (Live.Before_effect
       ("the browser's Profiles and task spaces could not be read; nothing changed: " ^ step_failure_message failure))
   | Ok value -> Result.map_error (fun detail -> Live.Before_effect detail) (listed_inventory value)

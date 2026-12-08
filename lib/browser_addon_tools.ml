@@ -141,6 +141,12 @@ let prepare ~upload_paths tool json =
         verb=B.Page_interact {tab_id=request.tab_id;expected_url=request.expected_url;action=request.action}})
   | Act ->
       let* action=B.Action.parse json in
+      (* The host chooses the connection the listing is read through. *)
+      let* action=match action with
+        | B.Action.Control B.Action.List_spaces ->
+            Error "the browser's Profiles and task spaces are listed with BrowserTabs {\"mode\":\"spaces\"}, not with BrowserAct"
+        | Open_tab _|On_tab _
+        | Control (Hand_off|Take_over|Space_status|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _) -> Ok action in
       let* action=match action,upload_paths with
         | B.Action.On_tab ({interaction=Upload {target=upload;_};_} as target),Some paths ->
             Ok (B.Action.On_tab {target with interaction=Upload {target=upload;paths}})

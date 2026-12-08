@@ -107,7 +107,12 @@ Space를 연결 여부와 상관없이 모두 보여 준다. 읽기만 하고 �
 - Space는 `id`, `name`, `profileId`, `ownership`, `clientId`다. `clientId`는 내가 쓸 수 있는 연결 가운데
   그 Space를 맡은 것으로 보인 연결이고, 없으면 null이다.
 - `ownership`이 `user`이고 `clientId`가 null인 Space는 운영자 것이다. 그 이름으로 열리지 않는다.
-  그 Profile의 로그인으로 일하려면 그 Space의 `profileId`를 `profile`에 주고 내 이름으로 Space를 새로 연다.
+  `mode=connections`가 그 Space를 "되찾을 선언된 Space"로 알려 주면, 운영자가 끝낸 뒤 `take_over`(`lane=live`, `clientId` 없이)로 되찾는다.
+  그렇지 않으면, 그 Profile의 로그인으로 일하려고 그 Space의 `profileId`를 `profile`에 주고 내 이름으로 Space를 새로 연다.
+- 목록은 다른 명령에 답하고 있지 않은 ego 연결로 읽는다. 모든 연결이 다른 명령에 답하는 중이면 바로 거절된다.
+  다시 부르거나, 내 Space를 먼저 열면 그 연결로 읽힌다.
+- 브라우저가 한쪽 목록을 주지 못하면 그 목록은 null이고 이유가 `issues`에 있다. 다른 쪽은 그대로 나온다.
+  필드가 빠져 온전히 읽지 못한 행은 `unreadableProfiles`·`unreadableSpaces`에 받은 그대로 있다.
 - "그 Space가 없다"고 말하기 전에 이 목록을 읽는다.
 
 ## 이름으로 Space 열기

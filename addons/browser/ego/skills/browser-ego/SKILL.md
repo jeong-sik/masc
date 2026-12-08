@@ -13,7 +13,10 @@ Task-aware discovery. It lists only what is connected here. `mode = "spaces"`
 lists every Profile and every task Space the ego browser has, connected or
 not: each Space with its `profileId`, its `ownership` and `clientId`, the
 connection you can use that is seen serving it, or null. Read it before
-saying a Space does not exist. An intentional advanced `lane`/`clientId` override selects
+saying a Space does not exist. A list the browser did not give is null with
+its reason in `issues`; a row that could not be read whole is under
+`unreadableProfiles` or `unreadableSpaces` as it came. It is read with
+`BrowserTabs`; `BrowserAct` refuses it. An intentional advanced `lane`/`clientId` override selects
 that browser instead of consulting the Task's Goal.
 
 When the selected client's transport is `ego_task_space`, start with
@@ -102,9 +105,14 @@ of the intended managed Page. Explicit input/navigation/activation can
 then use an adopted native Page without changing its origin.
 
 A Space listed with `ownership` `user` and `clientId` null is the operator's
-own. Its name does not open. To work with the sign-ins of its Profile, open a
-Space of your own in that Profile: `open_space` with a name of yours and
-`profile` set to that Space's `profileId`.
+own. Its name does not open. When `mode = "connections"` reports it as the
+declared Space to take back, `take_over` with `lane = "live"` and no
+`clientId` does that once the operator is done. Otherwise, to work with the
+sign-ins of its Profile, open a Space of your own in that Profile:
+`open_space` with a name of yours and `profile` set to that Space's
+`profileId`. The listing is read through an ego connection that is answering
+no other command; when each is, it is refused at once, and a Space of your
+own gives it one.
 
 For work of your own, open a Space of your own by name and work there:
 BrowserAct `{"action":"open_space","name":"<name>"}` with no lane, `clientId`

@@ -4479,7 +4479,7 @@ let test_native_list_spaces () =
     | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"])
     | "tabs.list" -> answered tabs
     | "space.list" ->
-      check (float 0.) "the listing uses the SDK clock" 0. sent.window_s;
+      check (float 0.) "the listing is read within a read's window" Peer.read_window_s sent.window_s;
       if !unavailable then Error (Peer.Unobserved "listing connection lost") else
       let shim=Printf.sprintf {js|
 const seen=[];
@@ -4519,24 +4519,47 @@ const profiles=async()=>{seen.push('profiles');return %s;};
   check string "an unfamiliar owner word is data"
     {|[{"id":61,"name":"later","profileId":"Default","ownership":"future-native-owner"}]|}
     (Yojson.Safe.to_string (field "spaces" value));
-  (* A row that cannot be read whole refuses the listing: it is not dropped. *)
+  (* A row that cannot be read whole is set aside as it came: neither shown
+     among the rows nor dropped. *)
+  let count name value=match field name value with `List rows -> List.length rows | _ -> -1 in
   List.iter (fun (name,rows) ->
     spaces:=rows;
-    ignore (before_effect name (listing ())))
-    [ "a Space without its Profile is refused", {js|[{id:61,name:'later',ownership:'agent'}]|js};
-      "a Space without an owner is refused", {js|[{id:61,name:'later',profileId:'Default'}]|js};
-      "a Space without a name is refused", {js|[{id:61,profileId:'Default',ownership:'agent'}]|js};
-      "a Space whose number is not a number is refused", {js|[{id:'61',name:'later',profileId:'Default',ownership:'agent'}]|js};
-      "a Space with a negative number is refused", {js|[{id:-1,name:'later',profileId:'Default',ownership:'agent'}]|js};
-      "a row that is not an object is refused", {js|[null]|js};
-      "a list that is not an array is refused", {js|({})|js} ];
+    let value=match listing () with Ok value -> value | Error _ -> failf "%s refused the listing" name in
+    check int (name ^ ": not among the Spaces") 0 (count "spaces" value);
+    check int (name ^ ": set aside") 1 (count "unreadableSpaces" value);
+    check int (name ^ ": the Profiles are still listed") 2 (count "profiles" value))
+    [ "a Space without its Profile", {js|[{id:61,name:'later',ownership:'agent'}]|js};
+      "a Space without an owner", {js|[{id:61,name:'later',profileId:'Default'}]|js};
+      "a Space without a name", {js|[{id:61,profileId:'Default',ownership:'agent'}]|js};
+      "a Space whose number is not a number", {js|[{id:'61',name:'later',profileId:'Default',ownership:'agent'}]|js};
+      "a Space with a negative number", {js|[{id:-1,name:'later',profileId:'Default',ownership:'agent'}]|js};
+      "a row that is not an object", {js|[null]|js} ];
+  spaces:={js|[{id:61,profileId:'Default'}]|js};
+  let value=match listing () with Ok value -> value | Error _ -> fail "a row set aside refused the listing" in
+  check string "the row set aside is passed as ego gave it, with what it lacks as null"
+    {|[{"id":61,"name":null,"profileId":"Default","ownership":null}]|}
+    (Yojson.Safe.to_string (field "unreadableSpaces" value));
+  (* A list ego does not give is null and says why; the other list stands. *)
+  spaces:={js|({})|js};
+  let value=match listing () with Ok value -> value | Error _ -> fail "one missing list refused the other" in
+  check string "the Space list that is not an array is null" "null" (Yojson.Safe.to_string (field "spaces" value));
+  check string "and its reason is among the issues" {|["task spaces: the listing is not an array"]|}
+    (Yojson.Safe.to_string (field "issues" value));
+  check int "while the Profiles are listed" 2 (count "profiles" value);
   spaces:={js|[]|js};
   profiles:={js|[{id:'Default',isDefault:true}]|js};
-  ignore (before_effect "a Profile without its name is refused" (listing ()));
+  let value=match listing () with Ok value -> value | Error _ -> fail "a Profile set aside refused the listing" in
+  check int "a Profile without its name is not among the Profiles" 0 (count "profiles" value);
+  check int "it is set aside" 1 (count "unreadableProfiles" value);
+  profiles:={js|(null)|js};
+  spaces:={js|(null)|js};
+  ignore (before_effect "with neither list there is nothing to answer" (listing ()));
   profiles:={js|[]|js};
+  spaces:={js|[]|js};
   let value=match listing () with Ok value -> value | Error _ -> fail "an empty browser refused the listing" in
-  check string "a browser that lists nothing answers two empty lists" {|[] []|}
-    (Yojson.Safe.to_string (field "profiles" value) ^ " " ^ Yojson.Safe.to_string (field "spaces" value));
+  check string "a browser that lists nothing answers two empty lists and no issue" {|[] [] []|}
+    (Yojson.Safe.to_string (field "profiles" value) ^ " " ^ Yojson.Safe.to_string (field "spaces" value)
+     ^ " " ^ Yojson.Safe.to_string (field "issues" value));
   unavailable:=true;
   ignore (before_effect "a listing that did not answer changed nothing" (listing ()));
   unavailable:=false;

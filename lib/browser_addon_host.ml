@@ -396,6 +396,16 @@ let act_route preference (action : Browser_lane.Action.t) =
       Error explicit_client_required
   | Exact (Live_route (Some _)),Control (Hand_off|Take_over|Space_status|List_spaces|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _)
   | (Automatic|Exact (Live_route _)),(Open_tab _|On_tab _) -> Ok ()
+(* A second controller of an Ego Space matters to a command that acts in that
+   Space. The Profile and Space listing reads the browser's own lists through
+   the connection and acts in no Space. *)
+let acts_in_space = function
+  | Browser_lane.Page_act (Browser_lane.Action.Control Browser_lane.Action.List_spaces) -> false
+  | Browser_lane.Tabs_list|Page_read _|Page_document _|Page_downloads _|Page_cookies _|Page_network _|Page_console _
+  | Page_capture _|Page_scene _|Page_snapshot _|Page_native_workflow _|Page_interact _|Page_goto _|Page_elements _
+  | Page_context _
+  | Page_act (Open_tab _|On_tab _
+    |Control (Hand_off|Take_over|Space_status|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _)) -> true
 (* Choose from the worker's snapshot, then run the command once on the chosen
    route. A refusal after the snapshot is returned as the worker gave it; the
    host never sends the command to another browser. *)
@@ -506,10 +516,12 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
         |> Result.fold ~ok:Result.ok ~error:(fun error -> refuse (Browser_lane.selection_error_message error)) in
       let* ()=match browser with
         | Browser_selection.Connected client ->
-            Browser_addon_observation.check_ego_identity gathered.ego_identities client
-            |> Result.map_error (fun detail -> Tool_result.make_err
-                ~tool_name:Browser_addon_tool.definition.name ~start_time
-                ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect detail) in
+            if acts_in_space verb then
+              Browser_addon_observation.check_ego_identity gathered.ego_identities client
+              |> Result.map_error (fun detail -> Tool_result.make_err
+                  ~tool_name:Browser_addon_tool.definition.name ~start_time
+                  ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect detail)
+            else Ok () in
       let* ()=Browser_selection.require required_actions browser
         |> Result.fold ~ok:Result.ok ~error:(unchosen ~clients:published.clients) in
       let* served=served_for gathered browser |> Result.fold ~ok:Result.ok ~error:refuse in
@@ -641,16 +653,22 @@ let issue ?goal_space ?upload_paths ?(required_actions=[]) t ~preference verb =
       ~effect_disposition:Tool_result.Effect_outcome_unknown detail)
 
 (* The browser's Profiles and task spaces are the same whichever ego
-   connection reads them, so one is asked, once. A connection answers its
-   commands one at a time, so the one asked is the first the snapshot shows
-   with none in flight; when every connection is working, the first. The
-   choice is made before the command is sent and is not a retry: a
-   connection that refuses or times out is not followed by another.
+   connection reads them, so one is asked, once. Calls to one worker go out
+   one at a time, and a command such as wait_for_control has no end of its
+   own, so the listing is sent only to a connection the snapshot shows with
+   no command in flight. With none it is refused at once: nothing bounds the
+   wait behind another call, and a call given up after it was sent stops its
+   installation. The choice is made before the command is sent and is not a
+   retry: a connection that refuses or times out is not followed by another.
    The rows are the worker's; this adds to each Space the connection that
    serves it for this caller, which only the host's snapshot knows. *)
 let no_ego_connection =
   "no ego browser connection is observed, so the browser's Profiles and task spaces cannot be listed; \
    BrowserTabs mode=connections says what is connected and what could not be read"
+let no_free_ego_connection =
+  "every ego browser connection is answering another command now, and the listing is read only through one that is \
+   not; nothing was sent. Ask again, or open a task space of your own with BrowserAct open_space: the listing is \
+   then read through its connection"
 let list_spaces t =
   let start_time=Tool_timing.start () in
   let fail ~class_ ~effect_disposition message =
@@ -672,11 +690,21 @@ let list_spaces t =
          | Some (`String row_id),Some (`List []) -> String.equal row_id id
          | (None|Some _),(None|Some _) -> false)
       | _ -> false) published.client_rows in
-  match List.filter idle ego @ ego with
-  | [] -> fail ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect no_ego_connection
-  | (asked:Browser_lane.client_info)::_ ->
+  match ego,List.filter idle ego with
+  | [],_ -> fail ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect no_ego_connection
+  | _::_,[] -> fail ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect
+      no_free_ego_connection
+  | _::_,(asked:Browser_lane.client_info)::_ ->
+    (* The listing has no effect to inspect, whatever became of it. *)
     let* receipt=issue t ~preference:(Browser_selection.Exact (Browser_lane.Live_route (Some asked.client_id)))
-      (Browser_lane.Page_act (Browser_lane.Action.Control Browser_lane.Action.List_spaces)) in
+        (Browser_lane.Page_act (Browser_lane.Action.Control Browser_lane.Action.List_spaces))
+      |> Result.map_error (fun result -> Tool_result.make_err
+        ~tool_name:Browser_addon_tool.definition.name ~start_time
+        ~class_:(match Tool_result.failure_class result with
+          | Some class_ -> class_ | None -> Tool_result.Runtime_failure)
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        ("the browser's Profiles and task spaces were not listed; the read changes nothing, so it can be asked again. "
+         ^ Tool_result.message result)) in
     let serving id=List.find_map (fun (client:Browser_lane.client_info) -> match client.space with
       | Some (space:Browser_lane.ego_space) when space.id=id -> Some client.client_id
       | Some _|None -> None) published.clients in
@@ -688,22 +716,38 @@ let list_spaces t =
              | None -> `Null)]))
          | Some _|None -> Error "a listed task space has no number")
       | _ -> Error "a listed task space is not an object" in
+    (* A list the worker could not read is null, with its reason among the
+       issues; rows it could not read are set aside under their own names. *)
     let listed=match receipt.data with
       | `Assoc fields ->
-        (match List.assoc_opt "profiles" fields,List.assoc_opt "spaces" fields with
-         | Some (`List profiles),Some (`List spaces) ->
-           List.fold_right (fun space rows -> let* rows=rows in let* row=with_connection space in Ok (row::rows))
-             spaces (Ok [])
-           |> Result.map (fun spaces -> profiles,spaces)
-         | (None|Some _),(None|Some _) -> Error "the listing has no profiles and spaces arrays")
+        let rows_or_null name = match List.assoc_opt name fields with
+          | Some (`List rows) -> Ok (Some rows)
+          | Some `Null -> Ok None
+          | Some _|None -> Error (name ^ " is neither a list nor null") in
+        let rows name = match List.assoc_opt name fields with
+          | Some (`List rows) -> Ok rows
+          | Some _|None -> Error (name ^ " is not a list") in
+        let* profiles=rows_or_null "profiles" in
+        let* spaces=rows_or_null "spaces" in
+        let* spaces=match spaces with
+          | None -> Ok None
+          | Some spaces ->
+            List.fold_right (fun space rows -> let* rows=rows in let* row=with_connection space in Ok (row::rows))
+              spaces (Ok [])
+            |> Result.map Option.some in
+        let* unreadable_profiles=rows "unreadableProfiles" in
+        let* unreadable_spaces=rows "unreadableSpaces" in
+        let* issues=rows "issues" in
+        let list_or_null = function Some rows -> `List rows | None -> `Null in
+        Ok ["profiles",list_or_null profiles;"spaces",list_or_null spaces;
+          "unreadableProfiles",`List unreadable_profiles;"unreadableSpaces",`List unreadable_spaces;
+          "issues",`List issues]
       | _ -> Error "the listing is not an object" in
     match listed with
-    | Ok (profiles,spaces) -> Ok (`Assoc [
-        "profiles",`List profiles;
-        "spaces",`List spaces;
+    | Ok lists -> Ok (`Assoc (lists @ [
         "readThrough",`Assoc ["clientId",`String (Browser_lane.client_id_to_string asked.client_id);
           "space",(match asked.space with
             | Some (space:Browser_lane.ego_space) -> `Assoc ["id",`Int space.id;"name",`String space.name]
-            | None -> `Null)]])
+            | None -> `Null)]]))
     | Error detail -> fail ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_pre_effect
         ("the worker listed the browser's Profiles and task spaces in a shape this server cannot read: " ^ detail)

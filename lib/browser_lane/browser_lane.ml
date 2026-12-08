@@ -144,8 +144,7 @@ let reply_policy = function
   | Page_act action ->
     (match action with
      | Action.Control (Action.Space_status|Action.Finish_space _|Action.Wait_for_control _|Action.Adopt_tab _|Action.Release_tab _) -> Executor_owned
-     (* The listing waits its turn behind the connection's other commands,
-        and one of them, wait_for_control, has no end of its own. *)
+     (* The listing is a read: ego answers it within a read's window. *)
      | Action.Open_tab _ | Action.Control (Action.Hand_off|Action.Take_over|Action.List_spaces) -> Reply_window
      | Action.On_tab {interaction;_} ->
        (match interaction with
@@ -723,6 +722,19 @@ let activity_scope = function
   | Page_read {tab_id;_} | Page_elements {tab_id;_} | Page_goto {tab_id;_} -> tab_id
   | Tabs_list
   | Page_act (Action.Open_tab _|Control (Hand_off|Take_over|Space_status|List_spaces|Finish_space _|Wait_for_control _)) -> None
+(* Whether a command's outcome becomes its actor's last activity on the
+   connection. The Profile and Space listing goes to a connection the caller
+   did not choose and acts on nothing there, so it does not replace what that
+   actor last did on it, which may be an outcome still to be reconciled. It
+   shows among the commands in flight while it is one. *)
+let keeps_last_activity = function
+  | Page_act (Action.Control Action.List_spaces) -> false
+  | Tabs_list | Page_read _ | Page_document _ | Page_downloads _ | Page_cookies _ | Page_network _ | Page_console _
+  | Page_capture _ | Page_scene _ | Page_snapshot _ | Page_native_workflow _ | Page_interact _ | Page_goto _
+  | Page_elements _ | Page_context _
+  | Page_act (Action.Open_tab _ | Action.On_tab _
+    | Action.Control (Action.Hand_off | Action.Take_over | Action.Space_status | Action.Finish_space _
+      | Action.Wait_for_control _ | Action.Adopt_tab _ | Action.Release_tab _)) -> true
 let activity_name = function
   | Page_act (Action.Control Action.Space_status) -> "space_status"
   | Page_act (Action.Control Action.List_spaces) -> "list_spaces"
@@ -759,12 +771,16 @@ type client = { info : client_info; commands : issued Eio.Stream.t;
   waiters : (string, live_waiter) Hashtbl.t;
   interactions : (string, interaction_activity) Hashtbl.t;
   last_activities : (string option, settled_activity) Hashtbl.t;
+  (* Commands in flight whose outcome is not kept as a last activity. *)
+  unrecorded : (string, unit) Hashtbl.t;
   executor_work : (string, interaction_phase) Hashtbl.t;
   mutable last_delivered_result : (string * Yojson.Safe.t) option;
   mutable liveness : liveness; mutable closed : bool }
 let settle_activity client id outcome = match Hashtbl.find_opt client.interactions id with
   | None -> ()
-  | Some work -> Hashtbl.replace client.last_activities work.actor {work;outcome};
+  | Some work ->
+      if Hashtbl.mem client.unrecorded id then Hashtbl.remove client.unrecorded id
+      else Hashtbl.replace client.last_activities work.actor {work;outcome};
       Hashtbl.remove client.interactions id
 type target = Live_client of client
 let clients : (string, client) Hashtbl.t = Hashtbl.create 4
@@ -1028,6 +1044,7 @@ let register info =
     | None ->
       let client = {info; commands=Eio.Stream.create 16; mutex=Eio.Mutex.create ();
         waiters=Hashtbl.create 8; interactions=Hashtbl.create 8; last_activities=Hashtbl.create 8;
+        unrecorded=Hashtbl.create 2;
         executor_work=Hashtbl.create 8;
         last_delivered_result=None; closed=false;
         liveness=Polled (Monotonic_deadline.after ~seconds:lane_connected_window_sec)} in
@@ -1151,6 +1168,7 @@ let issue_live_with ~activity_check ?actor ?(only_if_idle = false) client ~verb 
            | Reply_window -> ());
           Hashtbl.add client.interactions id
             {request_id=id;actor;action=activity_name verb;tab_id=activity_scope verb;phase=Interaction_queued};
+          if not (keeps_last_activity verb) then Hashtbl.replace client.unrecorded id ();
           Admitted)) in
       match accepted with
       | Disconnected_admission ->

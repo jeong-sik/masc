@@ -1,12 +1,28 @@
 import { html } from '../../lib/html'
-import { type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Suspense,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+  type SyntheticEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { graphql, readInlineData } from 'relay-runtime'
+import { readInlineData } from 'relay-runtime'
 import goalsTabCoreGoalFragment, {
   type GoalsTabCoreGoal_goal$key,
 } from '../../__generated__/GoalsTabCoreGoal_goal.graphql'
-import type { WorkflowsTabPlanningGoalsQuery } from '../../__generated__/WorkflowsTabPlanningGoalsQuery.graphql'
+import workflowsTabMcpClientFragment, {
+  type WorkflowsTabMcpClient_client$key,
+} from '../../__generated__/WorkflowsTabMcpClient_client.graphql'
+import type { WorkflowsTabQuery } from '../../__generated__/WorkflowsTabQuery.graphql'
 import {
   authSession,
   canAccessAdmin,
@@ -24,9 +40,8 @@ import {
   subscribeObserverResync,
 } from '../../core/observer'
 import { resourceCache, RETAINED_VALUE_NOTE, type FetchReason, type Observed } from '../../core/resource-cache'
-import { fetchRelayQuery } from '../../core/relay-environment'
-import { apiGet, apiMutate, apiRequest, type ApiError } from '../../core/transport'
-import { err, ok, type Result } from '../../lib/result'
+import { getRelayEnvironment } from '../../core/relay-environment'
+import { apiGet, apiMutate } from '../../core/transport'
 import {
   expectOptionalArrayField,
   expectOptionalRecordArrayField,
@@ -58,6 +73,7 @@ import {
   type LaneSubscription,
   type SubscriptionConfig,
 } from '../runtime/addon-subscriptions'
+import { mapRelayAgentStatus } from '../runtime/runtime-relay'
 import {
   LANE_ADDONS_CACHE_KEY,
   type LaneAddonAskRow,
@@ -98,13 +114,23 @@ import {
   type SpotlightActor,
   type WorkflowLaneCard,
 } from './lanes-model'
+import {
+  WORKFLOWS_GRAPHQL_KEY,
+  prepareWorkflowsQuery,
+  refreshWorkflowsGraphql,
+  trackOpenWorkflowsTab,
+  workflowsQueryPreparation,
+  workflowsTabOperation,
+  workflowsTabQuery,
+  type WorkflowsGraphqlReceipt,
+  type WorkflowsTabQueryData,
+  type WorkflowsTabQueryRef,
+} from './workflows-tab-reads'
 import './lanes.css'
 
 const SCHEDULES_CACHE_KEY = 'lanes:schedules'
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
 const ASKS_CACHE_KEY = 'runtime:lane-addons-asks'
-const GOALS_CACHE_KEY = 'lanes:goals'
-const ACTIVE_AGENTS_CACHE_KEY = 'lanes:active-agents'
 
 const SPOTLIGHT_COLLAPSED_LIMIT = 8
 const KEEPERS_COLLAPSED_LIMIT = 5
@@ -115,6 +141,8 @@ const DISCONNECTED_SESSIONS_COLLAPSED_LIMIT = 5
 const RELEVANT_TOPICS = new Set([
   'agent',
   'agents',
+  'clients',
+  'ide_presence',
   'lane_addons',
   'lane_addon',
   'lane_addon_asks_changed',
@@ -143,6 +171,90 @@ const EMPTY_ASKS: readonly LaneAddonAskRow[] = []
 const EMPTY_SCHEDULES: readonly ScheduleRow[] = []
 const EMPTY_GOALS: readonly GoalItem[] = []
 const EMPTY_TASKS: readonly TaskItem[] = []
+const EMPTY_WARNINGS: readonly string[] = []
+const EMPTY_KEEPER_NAMES: readonly string[] = []
+
+interface ResolvedWorkflowsGraphql {
+  readonly goals: readonly GoalItem[]
+  readonly goalsKnown: boolean
+  readonly goalsInitialLoading: boolean
+  readonly goalsFailed: boolean
+  readonly activeAgentNames: ReadonlySet<string> | null
+  readonly agentsInitialLoading: boolean
+  readonly warnings: readonly string[]
+  readonly retainedWarnings: readonly string[]
+}
+
+const UNANSWERED_IDLE_GRAPHQL: ResolvedWorkflowsGraphql = {
+  goals: EMPTY_GOALS,
+  goalsKnown: false,
+  goalsInitialLoading: false,
+  goalsFailed: false,
+  activeAgentNames: null,
+  agentsInitialLoading: false,
+  warnings: EMPTY_WARNINGS,
+  retainedWarnings: EMPTY_WARNINGS,
+}
+
+const UNANSWERED_LOADING_GRAPHQL: ResolvedWorkflowsGraphql = {
+  goals: EMPTY_GOALS,
+  goalsKnown: false,
+  goalsInitialLoading: true,
+  goalsFailed: false,
+  activeAgentNames: null,
+  agentsInitialLoading: true,
+  warnings: EMPTY_WARNINGS,
+  retainedWarnings: EMPTY_WARNINGS,
+}
+
+interface SettledLoadState {
+  readonly epoch: number
+  readonly count: number
+}
+
+interface MissingRecoveryState {
+  readonly epoch: number
+  readonly settled: boolean
+}
+
+interface SearchSelection {
+  readonly start: number | null
+  readonly end: number | null
+}
+
+interface MutableRefBox<T> {
+  current: T
+}
+
+interface WorkflowsTabBoardState {
+  readonly mountedRef: MutableRefBox<boolean>
+  readonly savingWakeOwnerRef: MutableRefBox<symbol | null>
+  readonly pendingScrollLaneRef: MutableRefBox<string | null>
+  readonly laneCardElsRef: MutableRefBox<Map<string, HTMLElement>>
+  readonly searchInputRef: MutableRefBox<HTMLInputElement | null>
+  readonly searchFocusedRef: MutableRefBox<boolean>
+  readonly searchSelectionRef: MutableRefBox<SearchSelection | null>
+  readonly turnPreviews: FleetTurnPreviews
+  readonly savingWake: boolean
+  readonly setSavingWake: Dispatch<SetStateAction<boolean>>
+  readonly setComposerInit: Dispatch<SetStateAction<{ keeper?: string; goalId?: string } | null>>
+  readonly lens: LaneFilterLens
+  readonly setLens: Dispatch<SetStateAction<LaneFilterLens>>
+  readonly searchQuery: string
+  readonly setSearchQuery: Dispatch<SetStateAction<string>>
+  readonly teamFilter: string | null
+  readonly setTeamFilter: Dispatch<SetStateAction<string | null>>
+  readonly showAllSpotlight: boolean
+  readonly setShowAllSpotlight: Dispatch<SetStateAction<boolean>>
+  readonly showAllDisconnected: boolean
+  readonly setShowAllDisconnected: Dispatch<SetStateAction<boolean>>
+  readonly expandedTaskBuckets: Readonly<Record<string, boolean>>
+  readonly setExpandedTaskBuckets: Dispatch<SetStateAction<Readonly<Record<string, boolean>>>>
+  readonly focusedLaneId: string | null
+  readonly setFocusedLaneId: Dispatch<SetStateAction<string | null>>
+  readonly settledLoad: SettledLoadState | null
+  readonly loadAll: (reason: FetchReason, subscriptionsReason?: FetchReason | null) => Promise<void>
+}
 
 const LAMP_TEXT: Readonly<Record<RackLamp, string>> = {
   on: '켜짐',
@@ -189,46 +301,6 @@ function decodeLaneAddonAsksPayload(raw: unknown): LaneAddonAsksResponse {
     return { ...(askRec as unknown as LaneAddonAskRow), questions }
   })
   return { ...(rec as unknown as LaneAddonAsksResponse), asks }
-}
-
-type WireAgentStatus = 'active' | 'busy' | 'listening' | 'inactive'
-
-function decodeWireAgentStatus(raw: unknown, index: number): WireAgentStatus {
-  switch (raw) {
-    case 'active':
-    case 'busy':
-    case 'listening':
-    case 'inactive':
-      return raw
-    default: {
-      const rendered = typeof raw === 'string' ? raw : (() => { try { return JSON.stringify(raw) } catch { return String(raw) } })()
-      throw new Error(`GET /api/v1/agents agents[${index}]: 알 수 없는 status (${rendered})`)
-    }
-  }
-}
-
-/** Strict decoder for `GET /api/v1/agents` `OkData` inner payload (`{"agents": [...]}`).
- *  Mirrors `server_ide_http.ml:460-478` and `types_core.ml:37-41` (`agent_status_to_string`). */
-function decodeActiveAgentsData(raw: unknown): ReadonlySet<string> {
-  const rec = expectWireRecord(raw, 'GET /api/v1/agents data')
-  if (rec.agents === undefined) {
-    throw new Error('GET /api/v1/agents: agents 배열이 누락되었습니다.')
-  }
-  if (!Array.isArray(rec.agents)) {
-    throw new Error('GET /api/v1/agents: agents 필드는 배열이어야 합니다.')
-  }
-  const active = new Set<string>()
-  for (let i = 0; i < rec.agents.length; i += 1) {
-    const entry = expectWireRecord(rec.agents[i], `GET /api/v1/agents agents[${i}]`)
-    if (typeof entry.name !== 'string' || entry.name.trim() === '') {
-      throw new Error(`GET /api/v1/agents agents[${i}]: 비어 있지 않은 name 문자열이 필요합니다.`)
-    }
-    const status = decodeWireAgentStatus(entry.status, i)
-    if (status !== 'inactive') {
-      active.add(entry.name.trim())
-    }
-  }
-  return active
 }
 
 function formatSubscriptionNote(svc: LaneAddonServiceItem): string {
@@ -310,69 +382,195 @@ function describeModuleOnlyCard(modules: readonly RackModule[]): string {
   return '독립 Add-on 관측 모듈 · 구독 연결된 Keeper 없음'
 }
 
-// The goal rows are the same full shape the Goals tab reads, so the query
-// spreads that fragment instead of declaring the 200-line field list again.
-const workflowsTabPlanningGoalsQuery = graphql`
-  query WorkflowsTabPlanningGoalsQuery {
-    planning {
-      __typename
-      ... on PlanningSnapshot {
-        goals {
-          ...GoalsTabCoreGoal_goal
-        }
-      }
-      ... on GoalStoreUnavailable {
-        reason
-        field
-        file
-        mirror {
-          status
-          goalCount
-        }
-        resetStep
-      }
-    }
-  }
-`
-
-async function fetchWorkflowGoals(signal: AbortSignal): Promise<Result<readonly GoalItem[], ApiError>> {
-  const res = await fetchRelayQuery<WorkflowsTabPlanningGoalsQuery>(workflowsTabPlanningGoalsQuery, {}, { signal })
-  if (!res.ok) return res
-  const planning = res.value.planning
+function extractGoalsFromPlanning(planning: WorkflowsTabQueryData['planning']): {
+  readonly goals: readonly GoalItem[]
+  readonly goalsKnown: boolean
+  readonly goalsFailed: boolean
+  readonly warning: string | null
+} {
   try {
     if (planning.__typename === 'GoalStoreUnavailable') {
-      const cause = relayGoalStoreUnavailableError(planning)
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'goal_store_unavailable',
-        message: cause.message,
-        retryable: false,
-        cause,
-      })
+      return {
+        goals: EMPTY_GOALS,
+        goalsKnown: false,
+        goalsFailed: true,
+        warning: `Goal 목록: ${relayGoalStoreUnavailableError(planning).message}`,
+      }
     }
-    if (planning.__typename !== 'PlanningSnapshot') {
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_planning_union',
-        message: '응답에서 목표 목록을 확인할 수 없습니다.',
-        retryable: false,
-      })
+    if (planning.__typename === 'PlanningSnapshot') {
+      const goals = planning.goals.map((ref) =>
+        mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
+      )
+      return { goals, goalsKnown: true, goalsFailed: false, warning: null }
     }
-    return ok(planning.goals.map((ref) =>
-      mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
-    ))
+    return {
+      goals: EMPTY_GOALS,
+      goalsKnown: false,
+      goalsFailed: true,
+      warning: 'Goal 목록: 응답에서 목표 목록을 확인할 수 없습니다.',
+    }
   } catch (cause) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: cause instanceof Error ? cause.message : '응답에서 목표 목록을 확인할 수 없습니다.',
-      retryable: false,
-      cause,
-    })
+    const message = cause instanceof Error ? cause.message : '응답에서 목표 목록을 확인할 수 없습니다.'
+    return {
+      goals: EMPTY_GOALS,
+      goalsKnown: false,
+      goalsFailed: true,
+      warning: `Goal 목록: ${message}`,
+    }
   }
+}
+
+/**
+ * Derives pure inputs for `buildWorkflowLanes` directly from Relay's normalized store answer.
+ *
+ * Mirrors `#57850` split retention semantics across the single `WorkflowsTabQuery`:
+ * - `planning` (`Goal 목록`) follows `keptObs` (`observeKeepingLastValue`), keeping the last
+ *   valid `PlanningSnapshot` across retryable refresh failures (and the retry read) while
+ *   listing `refreshError` in `retainedWarnings`. A `GoalStoreUnavailable` reading has no rows
+ *   to keep and remains in `warnings`.
+ * - `mcpClients` (`접속 에이전트 목록`) follows `rawObs` (`observe` as-is) so a failed or
+ *   retrying refresh never presents a stale session as still connected (`activeAgentNames = null`).
+ */
+function extractWorkflowsGraphqlFromStore(
+  data: WorkflowsTabQueryData,
+  rawObs: Observed<WorkflowsGraphqlReceipt>,
+  keptObs: Observed<WorkflowsGraphqlReceipt>,
+): ResolvedWorkflowsGraphql {
+  const warnings: string[] = []
+  const retainedWarnings: string[] = []
+
+  let goals: readonly GoalItem[] = EMPTY_GOALS
+  let goalsKnown = false
+  let goalsInitialLoading = false
+  let goalsFailed = false
+  if (keptObs.kind === 'failed') {
+    goalsFailed = true
+    warnings.push(`Goal 목록: ${keptObs.error.message}`)
+  } else if (keptObs.kind === 'loading') {
+    goalsInitialLoading = true
+  } else if (keptObs.kind === 'value') {
+    const planningResult = extractGoalsFromPlanning(data.planning)
+    if (planningResult.warning !== null) {
+      goalsFailed = true
+      warnings.push(planningResult.warning)
+    } else {
+      goals = planningResult.goals
+      goalsKnown = planningResult.goalsKnown
+      goalsFailed = planningResult.goalsFailed
+      if (keptObs.refreshError) {
+        retainedWarnings.push(`Goal 목록: ${keptObs.refreshError.message}`)
+      }
+    }
+  }
+
+  let activeAgentNames: ReadonlySet<string> | null = null
+  let agentsInitialLoading = false
+  if (rawObs.kind === 'failed') {
+    warnings.push(`접속 에이전트 목록: ${rawObs.error.message}`)
+  } else if (rawObs.kind === 'loading') {
+    agentsInitialLoading = true
+  } else if (rawObs.kind === 'value') {
+    const mcpClients = data.mcpClients
+    if (mcpClients.readFailures.length > 0) {
+      warnings.push(`접속 에이전트 목록 일부 읽기 실패: ${mcpClients.readFailures.join(', ')}`)
+    } else {
+      try {
+        const names = new Set<string>()
+        for (let i = 0; i < mcpClients.clients.length; i += 1) {
+          const client = readInlineData<WorkflowsTabMcpClient_client$key>(
+            workflowsTabMcpClientFragment,
+            mcpClients.clients[i]!,
+          )
+          const trimmed = typeof client.name === 'string' ? client.name.trim() : ''
+          if (trimmed === '') {
+            throw new Error(`clients[${i}]: 비어 있지 않은 name 문자열이 필요합니다.`)
+          }
+          const status = mapRelayAgentStatus(client.status)
+          if (status !== 'inactive') {
+            names.add(trimmed)
+          }
+        }
+        activeAgentNames = names
+      } catch (cause) {
+        activeAgentNames = null
+        const message = cause instanceof Error ? cause.message : String(cause)
+        warnings.push(`접속 에이전트 목록: ${message}`)
+      }
+    }
+  }
+
+  return {
+    goals,
+    goalsKnown,
+    goalsInitialLoading,
+    goalsFailed,
+    activeAgentNames,
+    agentsInitialLoading,
+    warnings,
+    retainedWarnings,
+  }
+}
+
+function WorkflowsRelayStoreReader(props: {
+  readonly queryRef: WorkflowsTabQueryRef
+  readonly rawObs: Observed<WorkflowsGraphqlReceipt>
+  readonly keptObs: Observed<WorkflowsGraphqlReceipt>
+  readonly epoch: number
+  readonly missingRecovery: MissingRecoveryState | null
+  readonly trackStoreRevision: boolean
+  readonly onStoreRevision: () => void
+  readonly onMissingDetected: (epoch: number) => void
+  readonly onMissingCleared: () => void
+  readonly render: (graphql: ResolvedWorkflowsGraphql) => ReactNode
+}) {
+  const relayEnvironment = useRelayEnvironment()
+  const data = usePreloadedQuery<WorkflowsTabQuery>(workflowsTabQuery, props.queryRef)
+  const isMissing = relayEnvironment.check(workflowsTabOperation).status === 'missing'
+  const { epoch, trackStoreRevision, onStoreRevision, onMissingDetected, onMissingCleared } = props
+  const prevDataRef = useRef(data)
+
+  useEffect(() => {
+    if (prevDataRef.current === data) return
+    prevDataRef.current = data
+    if (trackStoreRevision) onStoreRevision()
+  }, [data, trackStoreRevision, onStoreRevision])
+
+  useEffect(() => {
+    if (!isMissing) {
+      onMissingCleared()
+      return
+    }
+    if (isEpochCurrent(epoch)) {
+      onMissingDetected(epoch)
+    }
+  }, [isMissing, epoch, onMissingDetected, onMissingCleared])
+
+  const resolved = useMemo<ResolvedWorkflowsGraphql>(() => {
+    if (isMissing) {
+      const settled =
+        props.missingRecovery !== null
+        && props.missingRecovery.epoch === epoch
+        && props.missingRecovery.settled
+      const rereadOut = props.rawObs.kind === 'loading' || !settled
+      const reason =
+        props.rawObs.kind === 'failed'
+          ? props.rawObs.error.message
+          : 'Relay 스토어 응답이 불완전합니다.'
+      return {
+        goals: EMPTY_GOALS,
+        goalsKnown: false,
+        goalsInitialLoading: rereadOut,
+        goalsFailed: !rereadOut,
+        activeAgentNames: null,
+        agentsInitialLoading: rereadOut,
+        warnings: rereadOut ? EMPTY_WARNINGS : [`Goal 목록: ${reason}`, `접속 에이전트 목록: ${reason}`],
+        retainedWarnings: EMPTY_WARNINGS,
+      }
+    }
+    return extractWorkflowsGraphqlFromStore(data, props.rawObs, props.keptObs)
+  }, [isMissing, props.missingRecovery, epoch, props.rawObs, props.keptObs, data])
+
+  return props.render(resolved)
 }
 
 function scheduleTitle(row: ScheduleRow): string {
@@ -501,17 +699,92 @@ function orderModulesForChain(
   return ordered
 }
 
+function WorkflowsTabComposerHost(props: {
+  readonly epoch: number
+  readonly isAdmin: boolean
+  readonly isAnswered: boolean
+  readonly relayStoreRev: number
+  readonly composerInit: { keeper?: string; goalId?: string }
+  readonly onClose: () => void
+  readonly onRefreshAfterMutation: () => Promise<void>
+}) {
+  const environment = useRelayEnvironment()
+  const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+  const asksObs = resourceCache.observeKeepingLastValue<LaneAddonAsksResponse>(ASKS_CACHE_KEY).value
+  // A save starts from what the last read of the configuration answered; a kept value is not offered for editing.
+  const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
+  const graphqlKeptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
+  const { roster: listingObs } = readKeeperRosterSources()
+
+  const keeperNames = useMemo(
+    () => (listingObs.kind === 'value' ? listingObs.data.rows.map((k) => k.name) : EMPTY_KEEPER_NAMES),
+    [listingObs],
+  )
+  const rack = useMemo(
+    () =>
+      addonsObs.kind === 'value'
+        ? rackOf(addonsObs.data, asksObs.kind === 'value' ? (asksObs.data.asks ?? EMPTY_ASKS) : EMPTY_ASKS)
+        : null,
+    [addonsObs, asksObs],
+  )
+  const editableSubConfig = props.isAdmin && subsRead.kind === 'value' ? subsRead.data : null
+  const goals = useMemo(() => {
+    void props.relayStoreRev
+    if (
+      !props.isAnswered
+      || graphqlKeptObs.kind !== 'value'
+      || environment.check(workflowsTabOperation).status !== 'available'
+    ) {
+      return EMPTY_GOALS
+    }
+    const snapshot = environment.lookup(workflowsTabOperation.fragment)
+    return extractGoalsFromPlanning((snapshot.data as WorkflowsTabQueryData).planning).goals
+  }, [props.isAnswered, props.relayStoreRev, graphqlKeptObs.kind, environment])
+
+  return html`
+    <${LanesComposer}
+      key=${props.epoch}
+      keepers=${keeperNames}
+      goals=${goals}
+      rack=${rack}
+      subscriptionConfig=${editableSubConfig}
+      canEditSubscriptions=${props.isAdmin}
+      initialKeeper=${props.composerInit.keeper}
+      initialGoalId=${props.composerInit.goalId}
+      onClose=${props.onClose}
+      onPartialRefresh=${() => { void props.onRefreshAfterMutation() }}
+      onCreated=${(summary: string) => {
+        props.onClose()
+        pushShellToast(`배치 완료: ${summary}`, 'success')
+        void props.onRefreshAfterMutation()
+      }}
+    />
+  `
+}
+
 export function WorkflowsTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const isMember = canAccessMemberWorkspace(session)
   const isAdmin = canAccessAdmin(session)
   const canWrite = canWriteWorkspaceContent(session)
+  const environment = getRelayEnvironment()
+  const preparation = workflowsQueryPreparation.value
+  const graphqlRawObs = resourceCache.observe<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
+  const graphqlKeptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
+
   const mountedRef = useRef(true)
   const savingWakeOwnerRef = useRef<symbol | null>(null)
   const pendingScrollLaneRef = useRef<string | null>(null)
   const laneCardElsRef = useRef<Map<string, HTMLElement>>(new Map())
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const searchFocusedRef = useRef(false)
+  const searchSelectionRef = useRef<SearchSelection | null>(null)
+  const missingRecoveryTokenRef = useRef<symbol | null>(null)
+  const lastRecoveryEpochRef = useRef<number | null>(null)
 
+  const [missingRecovery, setMissingRecovery] = useState<MissingRecoveryState | null>(null)
+  const [relayStoreRev, setRelayStoreRev] = useState(0)
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)
   const [composerInit, setComposerInit] = useState<{ keeper?: string; goalId?: string } | null>(null)
@@ -523,7 +796,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   const [expandedTaskBuckets, setExpandedTaskBuckets] = useState<Readonly<Record<string, boolean>>>({})
   const [focusedLaneId, setFocusedLaneId] = useState<string | null>(null)
   // The last load of every source that ran to its end, and the session it ran in.
-  const [settledLoad, setSettledLoad] = useState<{ readonly epoch: number; readonly count: number } | null>(null)
+  const [settledLoad, setSettledLoad] = useState<SettledLoadState | null>(null)
 
   const loadAll = useCallback(async (
     reason: FetchReason,
@@ -566,23 +839,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
           }),
         { ttlMs: 10_000, topics: ['schedules', 'scheduled_automation'], reason },
       ),
-      resourceCache.fetch<readonly GoalItem[]>(
-        GOALS_CACHE_KEY,
-        fetchWorkflowGoals,
-        { ttlMs: 10_000, topics: ['goal', 'goals', 'goal_updated', 'goal_projection_changed', 'planning'], reason },
-      ),
-      resourceCache.fetch<ReadonlySet<string>>(
-        ACTIVE_AGENTS_CACHE_KEY,
-        (signal) =>
-          apiRequest<ReadonlySet<string>>({
-            method: 'GET',
-            path: '/api/v1/agents',
-            envelope: 'ok_data',
-            signal,
-            decode: decodeActiveAgentsData,
-          }),
-        { ttlMs: 10_000, topics: ['agent', 'agents', 'execution_snapshot'], reason },
-      ),
+      refreshWorkflowsGraphql(reason),
       loadTaskSources(reason),
       loadKeeperRoster(reason),
     ])
@@ -590,6 +847,56 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       setSettledLoad((prev) => ({ epoch: startEpoch, count: (prev?.count ?? 0) + 1 }))
     }
   }, [])
+
+  const handleMissingCleared = useCallback(() => {
+    if (missingRecoveryTokenRef.current === null) return
+    missingRecoveryTokenRef.current = null
+    setMissingRecovery(null)
+    setRelayStoreRev((prev) => prev + 1)
+  }, [])
+
+  const handleMissingDetected = useCallback((detectedEpoch: number) => {
+    if (!isEpochCurrent(detectedEpoch) || missingRecoveryTokenRef.current !== null) return
+    const token = Symbol('workflows-relay-missing-recovery')
+    missingRecoveryTokenRef.current = token
+    setMissingRecovery({ epoch: detectedEpoch, settled: false })
+    resourceCache.invalidateKey(WORKFLOWS_GRAPHQL_KEY)
+    void refreshWorkflowsGraphql('mount').finally(() => {
+      if (mountedRef.current && missingRecoveryTokenRef.current === token && isEpochCurrent(detectedEpoch)) {
+        setMissingRecovery({ epoch: detectedEpoch, settled: true })
+      }
+    })
+  }, [])
+
+  const handleStoreRevision = useCallback(() => {
+    setRelayStoreRev((prev) => prev + 1)
+  }, [])
+
+  const handleCloseComposer = useCallback(() => {
+    setComposerInit(null)
+  }, [])
+
+  const refreshAfterMutation = useCallback(() => {
+    resourceCache.invalidateKey(SUBSCRIPTIONS_CACHE_KEY)
+    resourceCache.invalidateTopic('schedules')
+    resourceCache.invalidateTopic('tasks')
+    resourceCache.invalidateTopic('goal')
+    return loadAll('manual', 'manual')
+  }, [loadAll])
+
+  // Reset missing-recovery guard in `useLayoutEffect` (strictly before passive child `useEffect`s)
+  // and only when `epoch` or membership actually changes so already-answered incomplete mounts
+  // and StrictMode double-effects never wipe an active recovery token.
+  useLayoutEffect(() => {
+    if (lastRecoveryEpochRef.current !== epoch || !isMember) {
+      lastRecoveryEpochRef.current = isMember ? epoch : null
+      missingRecoveryTokenRef.current = null
+      setMissingRecovery(null)
+    }
+    if (!isMember) return undefined
+    prepareWorkflowsQuery()
+    return trackOpenWorkflowsTab()
+  }, [epoch, isMember])
 
   useEffect(() => {
     mountedRef.current = true
@@ -608,8 +915,11 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     setShowAllDisconnected(false)
     setExpandedTaskBuckets({})
     setFocusedLaneId(null)
+    setSettledLoad(null)
     pendingScrollLaneRef.current = null
     savingWakeOwnerRef.current = null
+    searchFocusedRef.current = false
+    searchSelectionRef.current = null
     setSavingWake(false)
     if (!isMember) return
     void loadAll('mount')
@@ -656,22 +966,191 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     }
   }, [epoch, isMember, loadAll])
 
+  const boardState = useMemo<WorkflowsTabBoardState>(
+    () => ({
+      mountedRef,
+      savingWakeOwnerRef,
+      pendingScrollLaneRef,
+      laneCardElsRef,
+      searchInputRef,
+      searchFocusedRef,
+      searchSelectionRef,
+      turnPreviews,
+      savingWake,
+      setSavingWake,
+      setComposerInit,
+      lens,
+      setLens,
+      searchQuery,
+      setSearchQuery,
+      teamFilter,
+      setTeamFilter,
+      showAllSpotlight,
+      setShowAllSpotlight,
+      showAllDisconnected,
+      setShowAllDisconnected,
+      expandedTaskBuckets,
+      setExpandedTaskBuckets,
+      focusedLaneId,
+      setFocusedLaneId,
+      settledLoad,
+      loadAll,
+    }),
+    [
+      turnPreviews,
+      savingWake,
+      lens,
+      searchQuery,
+      teamFilter,
+      showAllSpotlight,
+      showAllDisconnected,
+      expandedTaskBuckets,
+      focusedLaneId,
+      settledLoad,
+      loadAll,
+    ],
+  )
+
+  const unansweredGraphql = useMemo<ResolvedWorkflowsGraphql>(() => {
+    if (!isMember) return UNANSWERED_IDLE_GRAPHQL
+    if (graphqlRawObs.kind === 'failed') {
+      return {
+        goals: EMPTY_GOALS,
+        goalsKnown: false,
+        goalsInitialLoading: false,
+        goalsFailed: true,
+        activeAgentNames: null,
+        agentsInitialLoading: false,
+        warnings: [
+          `Goal 목록: ${graphqlRawObs.error.message}`,
+          `접속 에이전트 목록: ${graphqlRawObs.error.message}`,
+        ],
+        retainedWarnings: EMPTY_WARNINGS,
+      }
+    }
+    return UNANSWERED_LOADING_GRAPHQL
+  }, [isMember, graphqlRawObs])
+
+  // Mount `WorkflowsRelayStoreReader` only after Relay's store has answered once for this
+  // environment: `usePreloadedQuery` with `store-only` still throws the active network
+  // Promise while `isMissingData === true` and `fetchRelayQuery` is in flight, which would
+  // freeze sibling REST cards during initial load.
+  const isAnswered =
+    isMember && preparation.kind === 'answered' && preparation.environment === environment
+
+  const renderBoard = useCallback(
+    (graphql: ResolvedWorkflowsGraphql, suppressSyncMark = false) =>
+      html`<${WorkflowsTabBoard} ...${props} graphql=${graphql} state=${boardState} suppressSyncMark=${suppressSyncMark} />`,
+    [props, boardState],
+  )
+
+  const isComposerOpen = composerInit !== null && canWrite
+
+  return html`
+    <${RelayEnvironmentProvider} environment=${environment}>
+      ${isAnswered
+        ? html`
+            <${Suspense} fallback=${renderBoard(UNANSWERED_LOADING_GRAPHQL, true)}>
+              <${WorkflowsRelayStoreReader}
+                key=${epoch}
+                queryRef=${preparation.queryRef}
+                rawObs=${graphqlRawObs}
+                keptObs=${graphqlKeptObs}
+                epoch=${epoch}
+                missingRecovery=${missingRecovery}
+                trackStoreRevision=${isComposerOpen}
+                onStoreRevision=${handleStoreRevision}
+                onMissingDetected=${handleMissingDetected}
+                onMissingCleared=${handleMissingCleared}
+                render=${renderBoard}
+              />
+            <//>
+          `
+        : renderBoard(unansweredGraphql)}
+      ${isComposerOpen && html`
+        <${WorkflowsTabComposerHost}
+          epoch=${epoch}
+          isAdmin=${isAdmin}
+          isAnswered=${isAnswered}
+          relayStoreRev=${relayStoreRev}
+          composerInit=${composerInit}
+          onClose=${handleCloseComposer}
+          onRefreshAfterMutation=${refreshAfterMutation}
+        />
+      `}
+    <//>
+  `
+}
+
+function WorkflowsTabBoard(
+  props: WorkspaceViewProps & {
+    readonly graphql: ResolvedWorkflowsGraphql
+    readonly state: WorkflowsTabBoardState
+    readonly suppressSyncMark?: boolean
+  },
+) {
+  const { graphql, state } = props
+  const {
+    mountedRef,
+    savingWakeOwnerRef,
+    pendingScrollLaneRef,
+    laneCardElsRef,
+    searchInputRef,
+    searchFocusedRef,
+    searchSelectionRef,
+    turnPreviews,
+    savingWake,
+    setSavingWake,
+    setComposerInit,
+    lens,
+    setLens,
+    searchQuery,
+    setSearchQuery,
+    teamFilter,
+    setTeamFilter,
+    showAllSpotlight,
+    setShowAllSpotlight,
+    showAllDisconnected,
+    setShowAllDisconnected,
+    expandedTaskBuckets,
+    setExpandedTaskBuckets,
+    focusedLaneId,
+    setFocusedLaneId,
+    settledLoad,
+    loadAll,
+  } = state
+  const session = authSession.value
+  const epoch = sessionEpoch.value
+  const isAdmin = canAccessAdmin(session)
+  const canWrite = canWriteWorkspaceContent(session)
+
+  useLayoutEffect(() => {
+    const input = searchInputRef.current
+    if (searchFocusedRef.current && input && document.activeElement !== input) {
+      input.focus()
+      const sel = searchSelectionRef.current
+      if (sel && sel.start !== null && sel.end !== null) {
+        try {
+          input.setSelectionRange(sel.start, sel.end)
+        } catch {
+          // Ignore input types that disallow programmatic selection range.
+        }
+      }
+    }
+  }, [searchFocusedRef, searchInputRef, searchSelectionRef])
+
   // A refresh that fails for a reason that may pass (the server restarting, a
-  // gateway in front of it) leaves the lanes the tab drew: each of the six
-  // sources below is read with its last value kept and that failure beside it.
-  // Some of these entries are shared with views that show the failure instead,
-  // so the choice is made here, where the entry is read. Who is working or
-  // connected right now is read as it is: a kept Keeper turn or agent list
-  // would show a Keeper as still working, or a session as still connected.
+  // gateway in front of it) leaves the lanes the tab drew: each of the five REST
+  // sources below (plus `Goal 목록` via `graphqlKeptObs`) is read with its last
+  // value kept and that failure beside it. Who is working or connected right now
+  // (`turnsObs` and `mcpClients`) is read as-is so a kept value never presents a
+  // Keeper as still working or a session as still connected.
   const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const asksObs = resourceCache.observeKeepingLastValue<LaneAddonAsksResponse>(ASKS_CACHE_KEY).value
   const subsObs = resourceCache.observeKeepingLastValue<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   const schedObs = resourceCache.observeKeepingLastValue<ScheduleProjection>(SCHEDULES_CACHE_KEY).value
-  const goalsObs = resourceCache.observeKeepingLastValue<readonly GoalItem[]>(GOALS_CACHE_KEY).value
   const execTasksObs = resourceCache.observeKeepingLastValue<ExecutionTasks>(executionKey).value
-  const activeAgentsObs = resourceCache.observe<ReadonlySet<string>>(ACTIVE_AGENTS_CACHE_KEY).value
-  // A save starts from what the last read of the configuration answered. A
-  // kept value is drawn and not offered for editing.
+  // A save starts from what the last read of the configuration answered; a kept value is drawn only.
   const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   const editableSubConfig = isAdmin && subsRead.kind === 'value' ? subsRead.data : null
   const { roster: listingObs, turns: turnsObs } = readKeeperRosterSources()
@@ -704,19 +1183,16 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   )
   const subConfig = isAdmin && subsObs.kind === 'value' ? subsObs.data : null
   const schedules = schedObs.kind === 'value' && schedObs.data.state === 'available' ? schedObs.data.rows : EMPTY_SCHEDULES
-  const goals = goalsObs.kind === 'value' ? goalsObs.data : EMPTY_GOALS
+  const goals = graphql.goals
   const tasks: readonly TaskItem[] = execTasksObs.kind === 'value' ? execTasksObs.data.tasks : EMPTY_TASKS
 
-  // `activeAgentsObs` only refines disconnected-session separation (fail-closed to board
-  // while `activeAgentNames === null`), so a slow `/api/v1/agents` response must not block
-  // initial KPI or workflow-card rendering.
   const anyInitialLoading =
     addonsObs.kind === 'loading'
     || schedObs.kind === 'loading'
-    || goalsObs.kind === 'loading'
+    || graphql.goalsInitialLoading
     || execTasksObs.kind === 'loading'
     || listingObs.kind === 'loading'
-  const goalsKnown = goalsObs.kind === 'value'
+  const goalsKnown = graphql.goalsKnown
 
   // A source the tab holds no value for is unread. A source whose last value
   // is still drawn after a refresh of it failed is kept.
@@ -735,9 +1211,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   } else {
     reportSource('예약 원장', schedObs)
   }
-  reportSource('Goal 목록', goalsObs)
+  for (const warning of graphql.warnings) sourceWarnings.push(warning)
+  for (const retained of graphql.retainedWarnings) retainedSources.push(retained)
   reportSource('Task 목록', execTasksObs)
-  reportSource('접속 에이전트 목록', activeAgentsObs)
   reportSource('Keeper 목록', listingObs)
   if (turnsObs.kind === 'failed') {
     sourceWarnings.push(`Keeper 실행 상태: ${turnsObs.error.message}`)
@@ -750,14 +1226,22 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
   }
 
   // A load that ran to its end leaves the page caught up, unless the page
-  // still draws a value it could not read again.
+  // still draws a value it could not read again or is rendering a loading fallback.
   const drawsKeptReading = retainedSources.length > 0
   useEffect(() => {
-    if (settledLoad !== null && settledLoad.epoch === epoch && !drawsKeptReading) markViewSynced()
-  }, [settledLoad, epoch, drawsKeptReading])
+    if (
+      !props.suppressSyncMark
+      && !graphql.goalsInitialLoading
+      && settledLoad !== null
+      && settledLoad.epoch === epoch
+      && !drawsKeptReading
+    ) {
+      markViewSynced()
+    }
+  }, [props.suppressSyncMark, graphql.goalsInitialLoading, settledLoad, epoch, drawsKeptReading])
 
   const rosterKnown = listingObs.kind === 'value'
-  const activeAgentNames = activeAgentsObs.kind === 'value' ? activeAgentsObs.data : null
+  const activeAgentNames = graphql.activeAgentNames
   const snapshot = useMemo(
     () =>
       buildWorkflowLanes({
@@ -803,7 +1287,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     if (!anyInitialLoading && rosterKnown && teamFilter !== null && (laneCountByGroup.get(teamFilter) ?? 0) === 0) {
       setTeamFilter(null)
     }
-  }, [anyInitialLoading, rosterKnown, teamFilter, laneCountByGroup])
+  }, [anyInitialLoading, rosterKnown, teamFilter, laneCountByGroup, setTeamFilter])
 
   const autoShowingAll =
     lens === 'active'
@@ -870,7 +1354,17 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     if (lens === 'all' && searchQuery === '' && activeTeamFilter === null) {
       pendingScrollLaneRef.current = null
     }
-  }, [snapshot.lanes, visibleLanes, focusedLaneId, lens, searchQuery, activeTeamFilter, expandedTaskBuckets])
+  }, [
+    snapshot.lanes,
+    visibleLanes,
+    focusedLaneId,
+    lens,
+    searchQuery,
+    activeTeamFilter,
+    expandedTaskBuckets,
+    pendingScrollLaneRef,
+    laneCardElsRef,
+  ])
 
   const jumpToLane = useCallback(
     (laneId: string, revealKeepers = false) => {
@@ -897,20 +1391,35 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         scrollLaneIntoView(el)
       }
     },
-    [visibleLanes, expandedTaskBuckets],
+    [
+      visibleLanes,
+      expandedTaskBuckets,
+      setExpandedTaskBuckets,
+      pendingScrollLaneRef,
+      setFocusedLaneId,
+      setLens,
+      setSearchQuery,
+      setTeamFilter,
+      laneCardElsRef,
+    ],
   )
 
-  const toggleTaskBucket = useCallback((bucketKey: string) => {
-    setExpandedTaskBuckets((prev) => ({ ...prev, [bucketKey]: !prev[bucketKey] }))
-  }, [])
+  const toggleTaskBucket = useCallback(
+    (bucketKey: string) => {
+      setExpandedTaskBuckets((prev) => ({ ...prev, [bucketKey]: !prev[bucketKey] }))
+    },
+    [setExpandedTaskBuckets],
+  )
 
-  const refreshAfterMutation = useCallback(() => {
-    resourceCache.invalidateKey(SUBSCRIPTIONS_CACHE_KEY)
-    resourceCache.invalidateTopic('schedules')
-    resourceCache.invalidateTopic('tasks')
-    resourceCache.invalidateTopic('goal')
-    return loadAll('manual', 'manual')
-  }, [loadAll])
+  const showFilterBar =
+    snapshot.lanes.length > 0 || snapshot.disconnectedSessions.length > 0 || searchQuery.trim() !== ''
+
+  useEffect(() => {
+    if (!showFilterBar) {
+      searchFocusedRef.current = false
+      searchSelectionRef.current = null
+    }
+  }, [showFilterBar, searchFocusedRef, searchSelectionRef])
 
   const handleToggleWake = useCallback(
     async (sub: LaneSubscription, nextWake: boolean) => {
@@ -950,7 +1459,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         }
       }
     },
-    [loadAll, editableSubConfig],
+    [loadAll, editableSubConfig, mountedRef, savingWakeOwnerRef, setSavingWake],
   )
 
   const inspectSchedule = (row: ScheduleRow) => {
@@ -1160,7 +1669,9 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       k.inboundSchedules.length > 0 || k.subscriptions.length > 0 || hasQueueDisplay
     const emptyInputLabel =
       k.actorKind === 'external_agent'
-        ? '외부 도구 세션'
+        ? k.externalConnection === 'disconnected'
+          ? '외부 세션 또는 옛 Keeper'
+          : '외부 도구 세션'
         : k.actorKind === 'unknown'
           ? 'Keeper 확인 중'
           : '직접 지시 · 자율'
@@ -1765,6 +2276,13 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     ? snapshot.spotlight
     : snapshot.spotlight.slice(0, SPOTLIGHT_COLLAPSED_LIMIT)
   const hiddenSpotlightCount = snapshot.spotlight.length - visibleSpotlight.length
+  const hasProvisionalExternalAssignees =
+    graphql.agentsInitialLoading
+    && listingObs.kind === 'value'
+    && execTasksObs.kind === 'value'
+    && visibleLanes.some((c) =>
+      c.keepers.some((k) => k.actorKind === 'external_agent' && k.externalConnection === 'unknown'),
+    )
 
   return html`
     <section className="ln-root" data-workspace="lanes" data-testid="lanes-workflows-root" aria-label="Lanes 워크플로우 보드">
@@ -1805,6 +2323,12 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
+      ${hasProvisionalExternalAssignees && html`
+        <div className="ln-provisional-note" role="status" aria-live="polite" data-testid="lanes-agents-provisional-hint">
+          접속 에이전트 확인 중 — 미접속 세션 분리가 곧 반영됩니다.
+        </div>
+      `}
+
       <dl className="ln-kpi-strip" aria-label="흐름 요약">
         <div className="ln-kpi">
           <dt>활성 흐름 / 전체</dt>
@@ -1842,7 +2366,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         <div className="ln-kpi" data-tone=${!goalsKnown ? undefined : snapshot.summary.attentionGoalCount > 0 ? 'warn' : 'ok'}>
           <dt>검증 · 확인 대기 Goal</dt>
           <dd className="tnum">
-            ${goalsObs.kind === 'loading' ? '…' : goalsObs.kind === 'failed' ? '—' : snapshot.summary.attentionGoalCount}
+            ${graphql.goalsInitialLoading ? '…' : graphql.goalsFailed ? '—' : snapshot.summary.attentionGoalCount}
           </dd>
         </div>
       </dl>
@@ -1954,7 +2478,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         </section>
       `}
 
-      ${(snapshot.lanes.length > 0 || snapshot.disconnectedSessions.length > 0 || searchQuery.trim() !== '') && html`
+      ${showFilterBar && html`
         <div className="ln-filter-bar" data-testid="lanes-filter-bar" role="region" aria-label="흐름 필터 및 검색">
           <div className="ln-lens-group" role="group" aria-label="흐름 보기 기준">
             <button
@@ -2024,14 +2548,36 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
               </span>
             `}
             <input
+              ref=${searchInputRef}
               type="search"
               className="ln-search-input"
               data-testid="lanes-search-input"
               aria-label="흐름, Keeper, Task, Goal, 예약, Add-on 검색"
               placeholder="Keeper · Task ID · Goal · 예약 검색…"
               value=${searchQuery}
+              onFocus=${() => {
+                searchFocusedRef.current = true
+              }}
+              onBlur=${(e: SyntheticEvent<HTMLInputElement>) => {
+                if (e.currentTarget.isConnected) searchFocusedRef.current = false
+              }}
+              onSelect=${(e: SyntheticEvent<HTMLInputElement>) => {
+                if (document.activeElement === e.currentTarget) {
+                  searchSelectionRef.current = {
+                    start: e.currentTarget.selectionStart,
+                    end: e.currentTarget.selectionEnd,
+                  }
+                }
+              }}
               onChange=${(e: SyntheticEvent<HTMLInputElement>) => {
                 pendingScrollLaneRef.current = null
+                if (document.activeElement === e.currentTarget) {
+                  searchFocusedRef.current = true
+                  searchSelectionRef.current = {
+                    start: e.currentTarget.selectionStart,
+                    end: e.currentTarget.selectionEnd,
+                  }
+                }
                 setSearchQuery(e.currentTarget.value)
               }}
             />
@@ -2236,26 +2782,6 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
             </section>
           `}
         </div>
-      `}
-
-      ${composerInit !== null && canWrite && html`
-        <${LanesComposer}
-          key=${epoch}
-          keepers=${mergedKeepers.map((k) => k.name)}
-          goals=${goals}
-          rack=${rack}
-          subscriptionConfig=${editableSubConfig}
-          canEditSubscriptions=${isAdmin}
-          initialKeeper=${composerInit.keeper}
-          initialGoalId=${composerInit.goalId}
-          onClose=${() => setComposerInit(null)}
-          onPartialRefresh=${() => { void refreshAfterMutation() }}
-          onCreated=${(summary: string) => {
-            setComposerInit(null)
-            pushShellToast(`배치 완료: ${summary}`, 'success')
-            void refreshAfterMutation()
-          }}
-        />
       `}
     </section>
   `

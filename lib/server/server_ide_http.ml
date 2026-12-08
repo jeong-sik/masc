@@ -457,25 +457,6 @@ let status_http_prepared ~project ~tempo_interval_s =
 
 let add_routes router =
   router
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/agents" (fun state request reqd ->
-         let config = Mcp_server.workspace_config state in
-         let agents = Workspace.get_active_agents config in
-         let entries =
-           List.map
-             (fun (agent : Masc_domain.agent) ->
-                `Assoc
-                  [ "name", `String agent.name
-                  ; "status", `String (Masc_domain.agent_status_to_string agent.status)
-                  ; "current_task", Json_util.string_opt_to_json agent.current_task
-                  ; "model", `Null
-                  ])
-             agents
-         in
-         Http.Response.json_value
-           ~compress:true
-           ~request
-           (json_ok (`Assoc [ "agents", `List entries ]))
-           reqd)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/status" (fun state request reqd ->
          let config = Mcp_server.workspace_config state in
          let workspace_state = Workspace.read_state config in

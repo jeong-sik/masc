@@ -56,10 +56,11 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
   - 이유: 이 도우미는 사람이 자기 계정으로 쓰는 기능이다. 설치 런타임을 열면 그 비용을 누가 허락했는지 새로 정해야 한다.
 - 고를 수 있는 종류는 두 조건을 다 채운다. 서버가 단 도구(`?dynamic_tools`)를 받고, 자체 도구를 끈 채(`Native_none`) 돈다.
   - 지금은 Claude Code 하나다(`lib/runtime/runtime_claude_code.mli:672`).
-  - Codex app server 는 `?dynamic_tools` 를 받지만(`lib/runtime/runtime_codex_app_server.mli:538`) 자체 도구를 끌 수 없다. 목록에 보이되 고를 수 없고, 그 이유를 같이 보인다.
+  - Codex app server 는 `?dynamic_tools` 를 받지만(`lib/runtime/runtime_codex_app_server.mli:539`) 자체 도구를 끌 수 없다. 목록에 보이되 고를 수 없고, 그 이유를 같이 보인다.
   - 그 밖의 종류도 목록에 보이되 고를 수 없고, 이유를 같이 보인다.
-  - 서버가 런타임 종류와 자체 도구 설정(posture)을 `match` 해서 정한다. 판정은 개인 Keeper 턴과 같은 `Runtime_account_access.authorize_native` 를 쓴다. 종류 이름 문자열을 견주지 않는다.
-  - Codex 가 자체 도구를 끌 수 있게 되면, 도우미 코드를 고치지 않아도 같은 판정으로 고를 수 있게 된다.
+  - 「고를 수 있는가」는 서버가 런타임 종류를 `match` 해 `?dynamic_tools` 지원과 `Native_none` 표현 가능 여부를 직접 정한다(종류 이름 문자열을 견주지 않는다). 이 판정은 프로세스 모드(`Host_tool`·`Multi_account`·`Test_operator`)와 무관하다. `Native_none` 을 표현할 수 없는 종류(지금의 Codex)는 턴을 시작하기 전에 `PatchAssistantRefused` 의 「자체 도구를 끌 수 없는 종류」로 거절한다.
+  - 도우미 턴의 posture 는 늘 `Native_none` 으로 고정한다. 권한 판정은 request-blind fallback 인 `Runtime_account_access.authorize_native`(`lib/runtime/runtime_account_access.ml:1195-1207`, `Host_tool`·`Test_operator` 에서 person home 이 없으면 `Native_read`·`Native_full` 을 통과시키고 런타임 종류를 보지 않는다)를 쓰지 않고, §2.6 의 `Patch_assistant_turn` 요청을 받는 `Runtime_account_access.authorize_native_for`(`lib/runtime/runtime_account_access.mli:587`, `.ml:1147-1181`)를 쓴다. `Patch_assistant_turn` 은 모든 `Published`·`Test_operator` 상태에서 `Native_none` 만 허용하고 `Native_read`·`Native_full` 은 `Keeper_turn`·`Own_account` 와 같이 거절하며, `Unpublished` 는 모두 거절한다.
+  - Codex 가 `Native_none` 을 표현할 수 있게 되면 런타임 종류의 `Native_none` 지원 `match` 를 갱신해 같은 규칙으로 고를 수 있게 된다.
 
 ### 2.3 서버가 다는 도구 둘
 

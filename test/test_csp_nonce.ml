@@ -74,6 +74,17 @@ let test_the_playground_names_its_nonce () =
     (contains ~sub:(Printf.sprintf "script-src 'self' 'nonce-%s' 'unsafe-eval';" value)
        (Pages.graphql_csp_header nonce))
 
+(* A POST that carries the session cookie is refused without the CSRF token of
+   that session, and the playground only sends POSTs. Its boot script has to
+   get the token from the session route and put it on the first tab under the
+   header the gate reads. *)
+let test_the_playground_sends_the_session_csrf_token () =
+  let page = Pages.graphql_playground_html ~nonce:(Csp_nonce.draw ()) in
+  check bool "the boot script asks the session route for the token" true
+    (contains ~sub:{|fetch("/auth/session"|} page);
+  check bool "the first tab sends the token under the header the gate reads" true
+    (contains ~sub:{|headers: { "x-masc-csrf-token": token }|} page)
+
 let () =
   run "csp nonce"
     [ ( "draw"
@@ -86,5 +97,7 @@ let () =
       , [ test_case "the play page names its nonce" `Quick test_the_play_page_names_its_nonce
         ; test_case "the GraphQL playground names its nonce" `Quick
             test_the_playground_names_its_nonce
+        ; test_case "the GraphQL playground sends the session CSRF token" `Quick
+            test_the_playground_sends_the_session_csrf_token
         ] )
     ]

@@ -4538,6 +4538,181 @@ let test_patchbay_archetype_and_cover_roundtrip () =
         "deletePatch does not create stray config_root" false
         (Sys.file_exists fresh_root))
 
+let test_patchbay_mounted_bays_and_layout () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let patch_fields =
+    {|id toml mounted
+      bays { bayId title modules }
+      layout {
+        bays { index bayId title pinned modules { address kind slotIndex } }
+        cables { cableId geometry fromBay fromSlot toBay toSlot }
+      }|}
+  in
+  let save_mutation =
+    Printf.sprintf
+      {|mutation($id: String!, $toml: String!) {
+          savePatch(id: $id, toml: $toml) {
+            __typename
+            ... on SavePatchSuccess { patch { %s } }
+            ... on PatchValidationFailure { reason }
+            ... on PatchAuthorityDenied { reason }
+          }
+        }|}
+      patch_fields
+  in
+  let run_save id toml =
+    exec_ok ~config ~caller:worker ~allow_mutations:true
+      ~variables_json:(`Assoc [ ("id", `String id); ("toml", `String toml) ])
+      save_mutation
+    |> gql_member "data" |> gql_member "savePatch"
+  in
+  let cable id from_jack to_jack =
+    Printf.sprintf
+      "\n[[cables]]\nid = \"%s\"\nfrom = \"%s\"\nto = \"%s\"\nwake = \"now\"\n\
+       when = \"any\"\nexclude_actor = false\n"
+      id from_jack to_jack
+  in
+  let has_substr ~needle text =
+    let nlen = String.length needle in
+    let tlen = String.length text in
+    let rec loop i =
+      if i > tlen - nlen then false
+      else if String.equal (String.sub text i nlen) needle then true
+      else loop (i + 1)
+    in
+    nlen = 0 || (tlen >= nlen && loop 0)
+  in
+  (* One pinned stage, a card with no cable, a two-way fan-out that joins
+     again, and a cable back from the join to one branch. *)
+  let diamond_toml =
+    "[patch]\nname = \"Diamond\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\nmounted = [\"schedule:hourly\"]\n\n\
+     [[bays]]\nid = \"intake\"\ntitle = \"입구\"\nmodules = [\"domain:tasks\"]\n"
+    ^ cable "f1" "domain:tasks.out.task_submitted" "keeper:a.in.inbox"
+    ^ cable "f2" "domain:tasks.out.task_submitted" "keeper:b.in.inbox"
+    ^ cable "j1" "keeper:a.out.artifact_published" "keeper:na.in.inbox"
+    ^ cable "j2" "keeper:b.out.artifact_published" "keeper:na.in.inbox"
+    ^ cable "fb" "keeper:na.out.turn_closed" "keeper:a.in.inbox"
+  in
+  let saved = run_save "diamond" diamond_toml in
+  Alcotest.(check string)
+    "patch with mounted and bays saves" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" saved));
+  let check_patch label patch =
+    Alcotest.(check (list string))
+      (label ^ ": mounted") [ "schedule:hourly" ]
+      (List.map gql_string (gql_list (gql_member "mounted" patch)));
+    Alcotest.(check (list (triple string string (list string))))
+      (label ^ ": pinned bays")
+      [ ("intake", "입구", [ "domain:tasks" ]) ]
+      (List.map
+         (fun bay ->
+           ( gql_string (gql_member "bayId" bay),
+             gql_string (gql_member "title" bay),
+             List.map gql_string (gql_list (gql_member "modules" bay)) ))
+         (gql_list (gql_member "bays" patch)));
+    let toml = gql_string (gql_member "toml" patch) in
+    Alcotest.(check bool)
+      (label ^ ": toml keeps mounted") true
+      (has_substr ~needle:"mounted = [\"schedule:hourly\"]" toml);
+    Alcotest.(check bool)
+      (label ^ ": toml keeps the bay") true
+      (has_substr ~needle:"[[bays]]\nid = \"intake\"" toml);
+    let layout = gql_member "layout" patch in
+    let stage bay =
+      ( gql_int (gql_member "index" bay),
+        gql_string (gql_member "bayId" bay),
+        gql_bool (gql_member "pinned" bay) )
+    in
+    let cards bay =
+      List.map
+        (fun card ->
+          ( gql_string (gql_member "address" card),
+            gql_string (gql_member "kind" card),
+            gql_int (gql_member "slotIndex" card) ))
+        (gql_list (gql_member "modules" bay))
+    in
+    let bays = gql_list (gql_member "bays" layout) in
+    Alcotest.(check (list (triple int string bool)))
+      (label ^ ": stages left to right")
+      [
+        (0, "intake", true);
+        (1, "stage-1", false);
+        (2, "stage-2", false);
+        (3, "stage-3", false);
+      ]
+      (List.map stage bays);
+    Alcotest.(check (list (list (triple string string int))))
+      (label ^ ": one card per module, top to bottom")
+      [
+        [ ("domain:tasks", "TASKS", 0) ];
+        [ ("schedule:hourly", "SCHEDULE", 0) ];
+        [ ("keeper:a", "KEEPER", 0); ("keeper:b", "KEEPER", 1) ];
+        [ ("keeper:na", "KEEPER", 0) ];
+      ]
+      (List.map cards bays);
+    Alcotest.(check (list (pair string (pair string (list int)))))
+      (label ^ ": cable runs")
+      [
+        ("f1", ("FORWARD", [ 0; 0; 2; 0 ]));
+        ("f2", ("FORWARD", [ 0; 0; 2; 1 ]));
+        ("j1", ("FORWARD", [ 2; 0; 3; 0 ]));
+        ("j2", ("FORWARD", [ 2; 1; 3; 0 ]));
+        ("fb", ("FEEDBACK", [ 3; 0; 2; 0 ]));
+      ]
+      (List.map
+         (fun routed ->
+           ( gql_string (gql_member "cableId" routed),
+             ( gql_string (gql_member "geometry" routed),
+               List.map
+                 (fun key -> gql_int (gql_member key routed))
+                 [ "fromBay"; "fromSlot"; "toBay"; "toSlot" ] ) ))
+         (gql_list (gql_member "cables" layout)))
+  in
+  check_patch "savePatch" (gql_member "patch" saved);
+  let listed =
+    exec_ok ~config ~allow_mutations:false
+      (Printf.sprintf "{ patchbay { patches { %s } } }" patch_fields)
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"
+    |> gql_list
+  in
+  (match listed with
+  | [ patch ] -> check_patch "Query.patchbay" patch
+  | other ->
+      Alcotest.failf "expected one patch from Query.patchbay, got %d"
+        (List.length other));
+  (* A patch with neither key lays out from its cables alone. *)
+  let plain =
+    run_save "plain"
+      ("[patch]\nname = \"Plain\"\ndescription = \"\"\nenabled = true\n\
+        operator_authority = false\n"
+      ^ cable "c1" "domain:tasks.out.task_submitted" "keeper:a.in.inbox")
+  in
+  let plain_patch = gql_member "patch" plain in
+  Alcotest.(check int)
+    "no mounted" 0
+    (List.length (gql_list (gql_member "mounted" plain_patch)));
+  Alcotest.(check int)
+    "no pinned bays" 0
+    (List.length (gql_list (gql_member "bays" plain_patch)));
+  Alcotest.(check (list (pair string bool)))
+    "two automatic stages"
+    [ ("stage-1", false); ("stage-2", false) ]
+    (List.map
+       (fun bay ->
+         (gql_string (gql_member "bayId" bay), gql_bool (gql_member "pinned" bay)))
+       (gql_list (gql_member "bays" (gql_member "layout" plain_patch))));
+  (* A bay that pins a module twice is refused before anything is written. *)
+  let refused =
+    run_save "twice"
+      "[patch]\nname = \"Twice\"\n\n[[bays]]\nid = \"b1\"\nmodules = [\"keeper:a\"]\n\n\
+       [[bays]]\nid = \"b2\"\nmodules = [\"keeper:a\"]\n"
+  in
+  Alcotest.(check string)
+    "a module pinned in two bays is refused" "PatchValidationFailure"
+    (gql_string (gql_member "__typename" refused))
+
 let test_patchbay_ai_cover_generation () =
   with_workspace @@ fun ~base_path ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -4804,6 +4979,8 @@ let () =
             `Quick test_patchbay_cable_activity_and_set_keeper_group
         ; test_case "patch archetype/cover round-trip, validation, and lock-safe delete"
             `Quick test_patchbay_archetype_and_cover_roundtrip
+        ; test_case "patch mounted, pinned bays and stage layout"
+            `Quick test_patchbay_mounted_bays_and_layout
         ; test_case "aiCoverAvailable and generateLaneCover RBAC, validation, stubbed gen, quota fallback"
             `Quick test_patchbay_ai_cover_generation
         ] )

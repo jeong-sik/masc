@@ -313,10 +313,8 @@ uncertain request.
 
 GitHub user/team review requests also record account assignments; they do not
 replace delivery to the intended Keepers or prove work has started or finished.
-Use `scripts/review/review-worklist.py` with an explicit `--reviewer LOGIN` pool
-to plan missing account requests, and add `--request` to publish them. Recheck
-directly messaged PRs are still open. Changed-head CRs return to the Keepers who
-actually wrote them, including when they share a GitHub account.
+Recheck that directly messaged PRs are still open. Changed-head CRs return to the
+Keepers who actually wrote them, including when they share a GitHub account.
 
 Review the contract and current-head diff from independent function, logic and
 code-cleanliness perspectives. Approve when no P0/P1/P2 issue remains and collect

@@ -17,7 +17,30 @@ val is_official_client : runtime_id:string -> bool
     unknown id: an id that resolves to nothing is not this module's failure to
     report, and the Agent_core path already names it precisely. *)
 
+(** Who a run is for, as far as an ACP host asks. An ACP host starts on an
+    account of the host, and the host shares it only with a call of its
+    operator ({!Runtime_account_access.authorize_host_for}). Claude Code and
+    Codex start as {!Runtime_account_access.Operator_call} in both cases. *)
+type caller =
+  | Unnamed
+      (** The run does not say who started it. A Fusion seat is one: the
+          owner of a Keeper may start a Fusion run on that Keeper. So are the
+          vision tool and image generation, which do not pass the turn that
+          called them. Only a single-user process shares the host with it
+          ({!Runtime_account_access.authorize_host_without_request}). *)
+  | Operator
+      (** A call on the operator's authority that no person starts: the
+          one-shot answer of a [cli_slots] slot of an exact-output lane, the
+          Librarian's among them ({!Runtime_account_access.Operator_call}). *)
+
 module For_testing : sig
+  val host_account
+    :  caller:caller
+    -> Runtime_account_access.host_client
+    -> (Runtime_account_access.host_account, Runtime_account_access.refusal) result
+  (** The host account an ACP host of a run for [caller] starts on, or why
+      the host keeps it. *)
+
   val claude_usage : Runtime_claude_code.turn_usage -> Fusion_types.usage
   val codex_usage : Runtime_codex_app_server.turn_usage -> Fusion_types.usage
   (** Account for vendor cache conventions and refuse replaced thread estimates. *)
@@ -71,7 +94,8 @@ val run_panelist
 (** Execute [prompt] as a single turn on [runtime_id] and retain reported token
     usage on success and observed failures from every official client.
     The panel route sums failed-attempt usage into a later answer or the failed
-    seat when every candidate is exhausted. Judge errors retain it too.
+    seat when every candidate is exhausted. Judge errors retain it too. A
+    seat runs for {!Unnamed}.
 
     Typed account quota and candidate rate rejections update the shared
     standing before error rendering. The scope is captured from the resolved runtime before dispatch,
@@ -210,6 +234,7 @@ val panel_failure : runtime_id:string -> failure -> Fusion_types.panel_failure
 val run_with_images
   :  ?on_usage:(Fusion_types.usage -> unit)
   -> ?host_tools:host_tool_grant
+  -> caller:caller
   -> images:image_input list
   -> base_dir:string
   -> runtime:Runtime_instance.t
@@ -232,7 +257,8 @@ val run_with_images
     through their native transports. An ACP host without a system-prompt
     channel gets a nonempty [system_prompt] framed into its input
     ({!Antigravity_input_frame}); a missing frame label asset is a
-    [Setup_failure].
+    [Setup_failure]. [caller] decides whether an ACP host may start
+    ({!caller}); a refusal is a [Setup_failure] and starts no process.
     [on_usage] observes reported counts before terminal failure is projected;
     counts are snapshots, not additive deltas. [model] is the transport's
     response identity. [usage] carries reported token counts; absent counts are

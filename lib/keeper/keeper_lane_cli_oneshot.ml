@@ -284,7 +284,7 @@ type runner =
 let default_runner ~base_dir : runner =
   fun ~runtime ~system_prompt ~output_schema ~prompt ->
   let output_schema = output_schema_for_runtime runtime output_schema in
-  Fusion_official_client.run_with_images ~images:[]
+  Fusion_official_client.run_with_images ~caller:Fusion_official_client.Operator ~images:[]
     ~base_dir ~runtime ~system_prompt ?output_schema ~prompt ()
   |> Result.map (fun (response : Fusion_official_client.response) -> response.text)
 ;;

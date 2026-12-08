@@ -10,7 +10,7 @@ import type { LaneActivity, LaneKeeperFaultState, ScheduleDrive } from './lanes-
  *   pulse  — work moves now (a Keeper's turn runs).
  *   lit    — switched on (an Add-on that is on).
  *   dim    — up, nothing moves.
- *   amber  — waiting on something outside it (a provider's limit reset).
+ *   amber  — waiting on something outside it (a Keeper's runtime path at rest).
  *   changing — being started, cleaned or detached (amber, blinks like `pulse`).
  *   off    — stopped.
  *   unseen — its state is not observed here.
@@ -62,7 +62,7 @@ export function LampFace(props: {
 const KEEPER_ACT: Readonly<Record<LaneActivity, { readonly light: ActLight; readonly label: string }>> = {
   turning: { light: 'pulse', label: '턴 도는 중' },
   idle: { light: 'dim', label: '턴 없음' },
-  resting: { light: 'amber', label: '한도 대기' },
+  resting: { light: 'amber', label: '경로 휴식' },
   down: { light: 'off', label: '멈춤' },
   unobserved: { light: 'unseen', label: '턴 안 보임' },
 }

@@ -213,7 +213,7 @@ type ActivityFields = Pick<LaneKeeperNode, 'roster' | 'running' | 'resting' | 'o
  * can be in a new turn, and one that never failed can be stopped.
  *   turning    — a turn is in flight.
  *   idle       — up, and no turn runs now (input may be queued for it).
- *   resting    — its runtime path waits for the provider's stated reset.
+ *   resting    — its runtime path rests until a release time that the provider states or MASC bounds.
  *   down       — not taking turns: offline, paused, or waiting for an operator to start it. The detail pill says which.
  *   unobserved — its turns are not seen: no roster row (an external agent, or the roster is not read yet),
  *                or the turns are not read now (`TurnView` `unseen`).

@@ -779,7 +779,7 @@ let test_goal_under_proof_survives_tool_reply ~current_norms () =
   install_prompts base_path;
   let goal = { (create_goal config) with phase = Goal_phase.Verifying } in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 1
+    { pending_events = []; version = 1
     ; updated_at = Masc_domain.now_iso (); goals = [ goal ] };
   let mark = match Prompt_registry.render_prompt_template
       Prompt_names.keeper_world_goals_awaiting_proof_row [ "goal_id", goal.id ] with

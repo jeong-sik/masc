@@ -33,24 +33,11 @@ type pending_event = {
   payload : Yojson.Safe.t;
 }
 
-type notification_delivery =
-  | Awaiting_recipients
-  | Pending_recipients of Keeper_id.Keeper_name.t list
-
-type pending_notification = {
-  notification_id : string;
-  goal_id : string;
-  sender : string;
-  content : string;
-  delivery : notification_delivery;
-}
-
 type state = {
   version : int;
   updated_at : string;
   goals : goal list;
   pending_events : pending_event list;
-  pending_notifications : pending_notification list;
 }
 
 type schema_rejection = { field : string; detail : string }
@@ -66,8 +53,8 @@ val goal_to_yojson : goal -> Yojson.Safe.t
 
 val state_to_yojson : state -> Yojson.Safe.t
 val state_of_yojson : Yojson.Safe.t -> (state, schema_rejection) result
-(** Decode Goals, pending events and pending notifications in order, retaining
-    the first rejected member or containing location and its detail. *)
+(** Decode Goals and pending events in order, retaining the first rejected
+    member or containing location and its detail. *)
 
 val validate_state_json : Yojson.Safe.t -> (unit, string) result
 (** Render the same schema rejection for the public setup validator. *)

@@ -197,7 +197,6 @@ let test_live_graphql_snapshot_roundtrip () =
       updated_at = g3.updated_at;
       goals = [ g1; paused_g2; g3 ];
       pending_events = [];
-      pending_notifications = [];
     };
   ignore
     (Workspace.add_task config ~title:"TUI backlog task" ~priority:2

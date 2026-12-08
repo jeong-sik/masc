@@ -314,7 +314,6 @@ let write_goals config goals =
   Goal_store.write_state
     config
     { pending_events = []
-    ; pending_notifications = []
     ; version = 1
     ; updated_at = Masc_domain.now_iso ()
     ; goals

@@ -38,7 +38,7 @@ let create ?(phase = Goal_phase.Executing) config =
     procedure = "cancelled Goals with audit"; due_date = None; priority = 3; phase;
     last_review_note = None; last_review_at = None; created_at = now; updated_at = now } in
   Goal_store.write_state config
-    { version = 1; updated_at = now; goals = [goal]; pending_events = []; pending_notifications = [] };
+    { version = 1; updated_at = now; goals = [goal]; pending_events = [] };
   goal
 
 let drop config ?note goal_id =

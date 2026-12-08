@@ -480,6 +480,9 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "voice_bridge.audio_test_tone_timeout_sec", "2.1234567"
         ; "board.flush_interval_sec", "30.1234567"
         ; "process_memory_log.interval_sec", "60.1234567"
+        ; "dashboard.keeper_action_stale_sec", "3600.1234567"
+        ; "dashboard.execution_timeout_sec", "120.1234567"
+        ; "dashboard.execution_trust_timeout_sec", "30.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -540,7 +543,13 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "board flush interval" 30.1234567
         (Env_config_runtime.Board.flush_interval_sec ());
       exact "process memory log interval" 60.1234567
-        (Env_config_runtime.Process_memory_log.interval_sec ())))
+        (Env_config_runtime.Process_memory_log.interval_sec ());
+      exact "keeper action age" 3600.1234567
+        (Env_config_runtime.Dashboard.keeper_action_stale_sec ());
+      exact "execution timeout" 120.1234567
+        (Env_config_runtime.Dashboard.execution_timeout_sec ());
+      exact "execution-trust timeout" 30.1234567
+        (Env_config_runtime.Dashboard.execution_trust_timeout_sec ())))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

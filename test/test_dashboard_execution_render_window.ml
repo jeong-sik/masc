@@ -37,7 +37,7 @@ let next_deadline ~now_ts ?(keepers = []) () =
 
 let test_continuity_deadline_matches_the_rendered_policy () =
   let row = keeper_row () in
-  let due = source_time +. Env_config.Dashboard.keeper_action_stale_sec in
+  let due = source_time +. Env_config.Dashboard.keeper_action_stale_sec () in
   let before = Float.next_after due neg_infinity in
   check (option (float 0.0)) "existing inclusive action-age boundary"
     (Some due) (next_deadline ~now_ts:before ~keepers:[row] ());

@@ -123,6 +123,9 @@ let file_owned_keys =
   ; "web_search.timeout_sec"
   ; "web_search.cache_ttl_sec"
   ; "lane_addons.control_command_timeout_sec"
+  ; "dashboard.keeper_action_stale_sec"
+  ; "dashboard.execution_timeout_sec"
+  ; "dashboard.execution_trust_timeout_sec"
   ]
 ;;
 

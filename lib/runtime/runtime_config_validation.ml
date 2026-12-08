@@ -104,9 +104,24 @@ let media_override_references (media : Runtime_schema.media_overrides) =
   @ of_opt "image_generator" media.image_generator
 ;;
 
+(* Whether the operator turned a candidate's binding or provider off. That is a
+   choice written down in runtime.toml, so a lane walks on without the
+   candidate, as an exact-output lane does with such a slot. Every other reason
+   a binding has no runtime is a typo or a declaration the loader refuses. *)
+let turned_off ~(dropped_bindings : (string * drop_reason) list) id =
+  match List.assoc_opt id dropped_bindings with
+  | Some (Binding_disabled | Provider_disabled _) -> true
+  | Some
+      ( Provider_not_declared _ | Model_not_declared _ | Catalog_provider_refused _
+      | Execution_unbuildable _ )
+  | None -> false
+;;
+
 (* [runtime.lanes.<id>] candidate ids must resolve to configured runtimes.
    Empty candidate lists are rejected at parse time; here we reject unknown ids
-   as operator typos (mirrors [runtime].default validation). *)
+   as operator typos (mirrors [runtime].default validation). A candidate the
+   operator turned off is left out; a lane left with no candidate is refused,
+   naming its first candidate. *)
 let validate_lanes
     ~(dropped_bindings : (string * drop_reason) list) (runtimes : t list)
     (lane_decls : Runtime_schema.lane_decl list)
@@ -115,14 +130,18 @@ let validate_lanes
   let runtime_exists id =
     List.exists (fun (r : t) -> String.equal r.id id) runtimes
   in
-  let rec first_unknown = function
+  let unresolved id = not (runtime_exists id || turned_off ~dropped_bindings id) in
+  let rec first_refused = function
     | [] -> None
     | { Runtime_schema.id = lane_id; candidate_ids; _ } :: rest ->
-      (match List.find_opt (fun id -> not (runtime_exists id)) candidate_ids with
+      (match List.find_opt unresolved candidate_ids with
        | Some id -> Some (lane_id, id)
-       | None -> first_unknown rest)
+       | None ->
+         (match List.exists runtime_exists candidate_ids, candidate_ids with
+          | true, _ | false, [] -> first_refused rest
+          | false, first :: _ -> Some (lane_id, first)))
   in
-  match first_unknown lane_decls with
+  match first_refused lane_decls with
   | None -> Ok ()
   | Some (lane_id, id) ->
     Error
@@ -133,8 +152,18 @@ let validate_lanes
          })
 ;;
 
-(* A lane is exactly the candidates it declares: a keeper reaches another
-   runtime only when a lane names it. *)
+let turned_off_lane_candidates ~dropped_bindings (lane_decls : Runtime_schema.lane_decl list) =
+  List.filter_map
+    (fun ({ Runtime_schema.id; candidate_ids; _ } : Runtime_schema.lane_decl) ->
+       match List.filter (turned_off ~dropped_bindings) candidate_ids with
+       | [] -> None
+       | turned -> Some (id, turned))
+    lane_decls
+;;
+
+(* A lane is exactly the candidates it declares that run: a keeper reaches
+   another runtime only when a lane names it, and never one the operator
+   turned off. *)
 let lanes_of_decls
     ~(dropped_bindings : (string * drop_reason) list)
     (runtimes : t list)
@@ -142,10 +171,11 @@ let lanes_of_decls
   : (Runtime_lane.t list, load_failure) result
   =
   let* () = validate_lanes ~dropped_bindings runtimes lane_decls in
+  let runs id = List.exists (fun (r : t) -> String.equal r.id id) runtimes in
   Ok
     (List.map
        (fun ({ Runtime_schema.id; candidate_ids; order } : Runtime_schema.lane_decl) ->
-          Runtime_lane.make ~order ~id candidate_ids)
+          Runtime_lane.make ~order ~id (List.filter runs candidate_ids))
        lane_decls)
 ;;
 

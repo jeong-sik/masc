@@ -19,7 +19,7 @@
  *   was there from the start agree on what is happening.
  */
 
-import { Component, useEffect, type ReactNode } from 'react'
+import { Component, createElement, useEffect, type ReactNode } from 'react'
 import { loadQuery, type PreloadedQuery } from 'react-relay'
 import type { ConcreteRequest, Environment, OperationType } from 'relay-runtime'
 import { signal, type ReadonlySignal } from '@preact/signals-react'
@@ -64,24 +64,38 @@ export interface StoreReadSpec<Q extends OperationType> {
   readonly unreadable?: (environment: Environment, response: Q['response']) => ApiError | null
 }
 
-export interface StoreRead<Q extends OperationType> {
-  readonly key: string
-  readonly preparation: ReadonlySignal<StoreReadPreparation<Q>>
+/** What a view needs of a read to tell one answer from the next and to refuse one. */
+export interface StoreReadAnswers {
   /** How many answers the store has received. A view tells a new answer by it. */
   readonly answers: ReadonlySignal<number>
+  /**
+   * The view cannot draw the answer the store holds. The read records an answer
+   * as current, so one that is refused is marked stale and the next opening
+   * reads again instead of showing the refusal for the rest of the TTL. A
+   * read that is out is left alone, and the mark is made when it has ended:
+   * replacing it would only start the same read again.
+   */
+  refuse(): void
+}
+
+export interface StoreRead<Q extends OperationType> extends StoreReadAnswers {
+  readonly key: string
+  readonly preparation: ReadonlySignal<StoreReadPreparation<Q>>
   /**
    * Reads for `reason`. `resourceCache` decides whether that joins a read
    * that is out, keeps the answer it has, or starts a read; `manual` always
    * starts one and replaces the read that is out.
    */
   refresh(reason: FetchReason): Promise<Observed<StoreReadReceipt>>
-  /** A change has made the answer stale: the next read is not kept by the TTL. */
+  /** A change has made the answer stale: the next read is not kept by the TTL, and one that is out is replaced. */
   invalidate(): void
 }
 
 export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>): StoreRead<Q> {
   const preparation = signal<StoreReadPreparation<Q>>({ kind: 'unprepared' })
   const answers = signal(0)
+  // The answer, by its count, that a view last refused to draw.
+  let refused: number | null = null
 
   // A reference belongs to one session epoch's Relay store. Once the epoch has
   // moved on nothing reads that store again, so the reference lets it go.
@@ -134,23 +148,36 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
     if (recorded !== undefined && recorded.kind === 'value' && recorded.data.environment !== prepared.environment) {
       resourceCache.clearKey(spec.key)
     }
-    return resourceCache.fetch<StoreReadReceipt>(
-      spec.key,
-      (abort) => readIntoStore(prepared.environment, abort),
-      {
-        ttlMs: spec.ttlMs,
-        topics: spec.topics,
-        reason,
-        retainOnRetryableError: spec.retainOnRetryableError === true,
-      },
-    )
+    return resourceCache
+      .fetch<StoreReadReceipt>(
+        spec.key,
+        (abort) => readIntoStore(prepared.environment, abort),
+        {
+          ttlMs: spec.ttlMs,
+          topics: spec.topics,
+          reason,
+          retainOnRetryableError: spec.retainOnRetryableError === true,
+        },
+      )
+      .then((observed) => {
+        // The answer was refused while this read was out, or this read brought
+        // the same answer again: either way the cache has just recorded it as
+        // current.
+        if (refused === answers.peek()) resourceCache.invalidateKey(spec.key)
+        return observed
+      })
   }
 
   function invalidate(): void {
     resourceCache.invalidateKey(spec.key)
   }
 
-  return { key: spec.key, preparation, answers, refresh, invalidate }
+  function refuse(): void {
+    refused = answers.peek()
+    if (!resourceCache.isFetching(spec.key)) resourceCache.invalidateKey(spec.key)
+  }
+
+  return { key: spec.key, preparation, answers, refresh, invalidate, refuse }
 }
 
 /** A read that did not answer, as `resourceCache` records it. */
@@ -246,45 +273,41 @@ function failureReason(error: unknown, unnamed: string): string {
   return error instanceof Error && error.message.trim().length > 0 ? error.message : unnamed
 }
 
-interface StoreReadBoundaryProps {
-  /** `StoreRead.answers`: a failure to draw one answer is not held against the next. */
+interface RefusalBoundaryProps {
+  /** `StoreRead.answers`: a refusal to draw one answer is not held against the next. */
   readonly answer: number
-  /** What a failure is called when it carries no message. */
+  /** What a refusal is called when it carries no message. */
   readonly unnamed: string
-  readonly onError?: (reason: string) => void
+  readonly onRefusal: (reason: string) => void
   readonly fallback: (reason: string) => ReactNode
   readonly children: ReactNode
 }
 
-interface StoreReadBoundaryState {
+interface RefusalBoundaryState {
   /** What was thrown while drawing the answer; `null` while it draws. */
   readonly failure: { readonly error: unknown } | null
   readonly answer: number
 }
 
-/**
- * Catches an answer the view refuses to draw (an enum value this build does
- * not know). The refusal stands until the store receives another answer.
- */
-export class StoreReadBoundary extends Component<StoreReadBoundaryProps, StoreReadBoundaryState> {
-  constructor(props: StoreReadBoundaryProps) {
+class RefusalBoundary extends Component<RefusalBoundaryProps, RefusalBoundaryState> {
+  constructor(props: RefusalBoundaryProps) {
     super(props)
     this.state = { failure: null, answer: props.answer }
   }
 
-  static getDerivedStateFromError(error: unknown): Pick<StoreReadBoundaryState, 'failure'> {
+  static getDerivedStateFromError(error: unknown): Pick<RefusalBoundaryState, 'failure'> {
     return { failure: { error } }
   }
 
   static getDerivedStateFromProps(
-    props: StoreReadBoundaryProps,
-    state: StoreReadBoundaryState,
-  ): StoreReadBoundaryState | null {
+    props: RefusalBoundaryProps,
+    state: RefusalBoundaryState,
+  ): RefusalBoundaryState | null {
     return props.answer === state.answer ? null : { failure: null, answer: props.answer }
   }
 
   override componentDidCatch(error: unknown) {
-    this.props.onError?.(failureReason(error, this.props.unnamed))
+    this.props.onRefusal(failureReason(error, this.props.unnamed))
   }
 
   override render() {
@@ -292,4 +315,36 @@ export class StoreReadBoundary extends Component<StoreReadBoundaryProps, StoreRe
     if (failure === null) return this.props.children
     return this.props.fallback(failureReason(failure.error, this.props.unnamed))
   }
+}
+
+/**
+ * Catches an answer the view refuses to draw (an enum value this build does
+ * not know). The refusal stands until the store receives another answer.
+ *
+ * The read records such an answer as current, so within its TTL the next
+ * opening would read nothing and show the refusal again. A refused answer
+ * is therefore marked stale (`StoreReadAnswers.refuse`). A read that brings
+ * the same answer records it as current once more and Relay hands the view
+ * the same object, so the mark is made each time the view refuses it, not
+ * each time the answer changes.
+ */
+export function StoreReadBoundary(props: {
+  readonly read: StoreReadAnswers
+  /** What a refusal is called when it carries no message. */
+  readonly unnamed: string
+  readonly onError?: (reason: string) => void
+  readonly fallback: (reason: string) => ReactNode
+  readonly children: ReactNode
+}) {
+  const { read, unnamed, onError, fallback, children } = props
+  return createElement(RefusalBoundary, {
+    answer: read.answers.value,
+    unnamed,
+    onRefusal: (reason: string) => {
+      read.refuse()
+      onError?.(reason)
+    },
+    fallback,
+    children,
+  })
 }

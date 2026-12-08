@@ -434,7 +434,6 @@ export function PulseTaskLoopCard(props: {
   const showing = settled || shown === win ? win : shown
   const read = taskLoopReadOf(showing)
   const opening = showing === win ? requested : storeReadOpening(read)
-  const answer = read.answers.value
 
   const body = () => {
     switch (opening.kind) {
@@ -451,7 +450,7 @@ export function PulseTaskLoopCard(props: {
           <${RelayEnvironmentProvider} environment=${opening.environment}>
             <${StoreReadBoundary}
               key=${`${epoch}:${showing}`}
-              answer=${answer}
+              read=${read}
               unnamed=${TASK_LOOP_UNNAMED_FAILURE}
               fallback=${taskLoopFailure}
             >

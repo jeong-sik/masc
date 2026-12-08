@@ -322,9 +322,8 @@ function EfficiencyCacheStatsSection(props: {
   readonly onSummary: (summary: CacheStatsHeaderSummary | null) => void
 }) {
   const opening = useStoreRead(cacheStatsRead)
-  const answer = cacheStatsRead.answers.value
   const { onSummary } = props
-  const read = () => {
+  const readAgain = () => {
     void cacheStatsRead.refresh('manual')
   }
   const frame = (children: ReactNode) => html`
@@ -338,7 +337,7 @@ function EfficiencyCacheStatsSection(props: {
         type="button"
         className="btn-ghost btn-compact"
         data-testid="efficiency-cache-stats-retry-btn"
-        onClick=${read}
+        onClick=${readAgain}
       >
         캐시 다시 시도
       </button>
@@ -361,7 +360,7 @@ function EfficiencyCacheStatsSection(props: {
         <${RelayEnvironmentProvider} environment=${opening.environment}>
           ${frame(html`
             <${StoreReadBoundary}
-              answer=${answer}
+              read=${cacheStatsRead}
               unnamed=${CACHE_STATS_UNNAMED_FAILURE}
               onError=${() => onSummary(null)}
               fallback=${failure}
@@ -371,7 +370,7 @@ function EfficiencyCacheStatsSection(props: {
                   queryRef=${opening.queryRef}
                   refreshError=${opening.refreshError === null ? null : opening.refreshError.message}
                   refreshing=${opening.refreshing}
-                  onRefresh=${read}
+                  onRefresh=${readAgain}
                   onSummary=${onSummary}
                 />
               <//>

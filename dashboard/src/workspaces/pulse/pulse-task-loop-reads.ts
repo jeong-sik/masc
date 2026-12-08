@@ -37,9 +37,12 @@ export function taskLoopWindowOf(win: TimeWindow): TaskLoopWindow {
 }
 
 /**
- * An answer that says the event log could not be read is in the store, but it
- * is recorded as a failed read so the next opening reads again where a good
- * answer would be kept for its TTL.
+ * An answer the card cannot draw is in the store, but it is recorded as a
+ * failed read so the next opening reads again where a good answer would be
+ * kept for its TTL: one that says the event log could not be read, and one
+ * whose union member this build does not know. The generated type names such
+ * a member '%other', but at run time it comes under its own name, so the
+ * members this build knows are named and the rest is taken as unknown.
  */
 function unreadableTaskLoop(
   environment: Environment,
@@ -57,14 +60,27 @@ function unreadableTaskLoop(
       retryable: false,
     }
   }
-  if (result.__typename !== 'TaskLoopUnreadable') return null
-  const reason = typeof result.error === 'string' && result.error !== '' ? result.error : '이유 없음'
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'task_loop_unreadable',
-    message: `이벤트 기록을 읽지 못했습니다: ${reason}`,
-    retryable: false,
+  switch (result.__typename) {
+    case 'TaskLoopSnapshot':
+      return null
+    case 'TaskLoopUnreadable': {
+      const reason = typeof result.error === 'string' && result.error !== '' ? result.error : '이유 없음'
+      return {
+        kind: 'decode',
+        status: 200,
+        code: 'task_loop_unreadable',
+        message: `이벤트 기록을 읽지 못했습니다: ${reason}`,
+        retryable: false,
+      }
+    }
+    default:
+      return {
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_task_loop_union',
+        message: '검증 루프 응답의 __typename 값을 확인할 수 없습니다.',
+        retryable: false,
+      }
   }
 }
 

@@ -286,8 +286,7 @@ function unansweredDetail(read: UnansweredRead): string {
 
 function ToolsMcpClientsSection() {
   const opening = useStoreRead(mcpClientsRead)
-  const answer = mcpClientsRead.answers.value
-  const read = () => {
+  const readAgain = () => {
     void mcpClientsRead.refresh('manual')
   }
   const frame = (children: ReactNode) => html`
@@ -301,7 +300,7 @@ function ToolsMcpClientsSection() {
         type="button"
         className="btn-ghost btn-compact"
         data-testid="mcp-clients-retry-btn"
-        onClick=${read}
+        onClick=${readAgain}
       >
         다시 시도
       </button>
@@ -323,13 +322,13 @@ function ToolsMcpClientsSection() {
       return html`
         <${RelayEnvironmentProvider} environment=${opening.environment}>
           ${frame(html`
-            <${StoreReadBoundary} answer=${answer} unnamed=${MCP_CLIENTS_UNNAMED_FAILURE} fallback=${failure}>
+            <${StoreReadBoundary} read=${mcpClientsRead} unnamed=${MCP_CLIENTS_UNNAMED_FAILURE} fallback=${failure}>
               <${Suspense} fallback=${html`<${ToolsMcpClientsLoadingFallback} />`}>
                 <${ToolsTabMcpClientsReader}
                   queryRef=${opening.queryRef}
                   refreshError=${opening.refreshError === null ? null : opening.refreshError.message}
                   refreshing=${opening.refreshing}
-                  onRefresh=${read}
+                  onRefresh=${readAgain}
                 />
               <//>
             <//>
@@ -1314,7 +1313,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             aria-selected=${section === id}
             className=${`ap-viewbtn ${section === id ? 'on' : ''}`}
             onClick=${() => {
-              if (id === 'clients' && section !== 'clients' && canReadMember) {
+              if (id === 'clients' && section !== 'clients' && canAccessMemberWorkspace(authSession.peek())) {
                 preloadToolsTabMcpClients()
               }
               setSection(id)

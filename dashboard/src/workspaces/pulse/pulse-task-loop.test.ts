@@ -4,12 +4,12 @@ import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import * as transport from '../../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { makeSignedInSession } from '../../test-support/auth-session'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import {
   buildTaskLoopRows,
   mapRelayTaskLoop,
@@ -413,6 +413,88 @@ describe('pulse/pulse-task-loop', () => {
     resolveInitial(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 3, rejected: 2 } } }))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
     expect(verdictsText(view.container)).toBe('승인 8 · 반려 2 (반려 20%)')
+    expect(calls).toBe(2)
+  })
+
+  it('reads again on reopening when the answer holds a union member this build does not know, each time it is received', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let calls = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls += 1
+      // A newer server can add a member to the union. At run time it comes
+      // under its own name; the generated type's '%other' never arrives.
+      if (calls <= 2) {
+        return jsonResponse({
+          data: { taskLoop: { __typename: 'TaskLoopFutureMember', windowDays: 7, generatedAt: '2026-12-06T00:00:00Z' } },
+        })
+      }
+      return jsonResponse({ data: { taskLoop: snapshot } })
+    }))
+    const refusal = (root: HTMLElement) => root.querySelector('[data-testid="pulse-task-loop-error"]')?.textContent
+
+    try {
+      const first = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+      await waitFor(() => {
+        expect(refusal(first.container)).toContain('__typename')
+      })
+      await waitFor(() => expect(resourceCache.isFetching('pulse:task-loop:7d')).toBe(false))
+      expect(calls).toBe(1)
+      first.unmount()
+
+      // Reopened within the TTL: an answer that could be drawn would be kept.
+      const second = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+      await waitFor(() => expect(calls).toBe(2))
+      await waitFor(() => expect(resourceCache.isFetching('pulse:task-loop:7d')).toBe(false))
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+      expect(refusal(second.container)).toContain('__typename')
+      second.unmount()
+
+      // The read brought the same answer again, and it was judged again.
+      const third = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+      await waitFor(() => expect(verdictsText(third.container)).toBe('승인 6 · 반려 4 (반려 40%)'))
+      expect(calls).toBe(3)
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('starts no read for a session that may not read the member workspace', async () => {
+    authSession.value = makePlayerSession()
+    const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ data: { taskLoop: snapshot } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(view.container.textContent).toContain('워크스페이스 구성원만 조회할 수 있습니다.')
+  })
+
+  it('leaves the answer of a session that ended while a read was out out of the next session', async () => {
+    let calls = 0
+    let resolveFirst!: (res: Response) => void
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls += 1
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => { resolveFirst = resolve })
+      }
+      return jsonResponse({ data: { taskLoop: { ...snapshot, approved: 12, rejected: 3 } } })
+    }))
+
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => expect(calls).toBe(1))
+
+    act(() => {
+      bumpSessionEpoch()
+    })
+    await waitFor(() => {
+      expect(calls).toBe(2)
+      expect(verdictsText(view.container)).toBe('승인 12 · 반려 3 (반려 20%)')
+    })
+
+    // The first session's read answers late: its answer is for a store nothing reads.
+    resolveFirst(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 3, rejected: 2 } } }))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(verdictsText(view.container)).toBe('승인 12 · 반려 3 (반려 20%)')
     expect(calls).toBe(2)
   })
 

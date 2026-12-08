@@ -52,6 +52,10 @@ import {
 import { currentRoute } from '../../routes/router'
 import { markViewSnapshot } from '../../core/observer'
 import { apiGet } from '../../core/transport'
+import {
+  prepareArtifactHtmlPreview,
+  readArtifactFoundationTheme,
+} from '../../lib/artifact-html-foundation'
 import { formatRelativeTime } from '../../lib/format-time'
 import { containsWorkspaceMediaRef } from '../../lib/keeper-media'
 import {
@@ -187,6 +191,27 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const [doc, setDoc] = useState<ArtifactDocumentData | null>(null)
   const [docError, setDocError] = useState<string | null>(null)
   const [htmlHydration, setHtmlHydration] = useState<HtmlHydrationState | null>(null)
+  const [themeRevision, setThemeRevision] = useState(0)
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return undefined
+    const root = document.documentElement
+    const observer = new MutationObserver(() => {
+      setThemeRevision((rev) => rev + 1)
+    })
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-theme-preset', 'data-contrast', 'data-accent', 'style'],
+    })
+    return () => {
+      observer.disconnect()
+    }
+  }, [])
+
+  const foundationTheme = useMemo(() => {
+    void themeRevision
+    return readArtifactFoundationTheme()
+  }, [themeRevision])
   // A selected artifact with no document and no error is one being read: from
   // the first render, before the effect that reads it has run.
   const docLoading = canListArtifacts && selectedId !== null && doc === null && docError === null
@@ -525,6 +550,17 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }
 
   const activeHtmlHydration = htmlDocKey && htmlHydration?.key === htmlDocKey ? htmlHydration : null
+  const rawHtmlPreviewSource = doc !== null
+    && doc.artifact.format === 'html'
+    && !(needsHtmlMediaHydration && activeHtmlHydration === null)
+    ? (activeHtmlHydration?.kind === 'ready' ? activeHtmlHydration.result.html : doc.content)
+    : null
+  const preparedHtmlSrcDoc = useMemo(
+    () => (rawHtmlPreviewSource !== null
+      ? prepareArtifactHtmlPreview(rawHtmlPreviewSource, foundationTheme)
+      : null),
+    [rawHtmlPreviewSource, foundationTheme],
+  )
 
   const renderHtmlPreview = (current: ArtifactDocumentData) => {
     if (needsHtmlMediaHydration && activeHtmlHydration === null) {
@@ -534,9 +570,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         </div>
       `
     }
-    const srcDoc = activeHtmlHydration?.kind === 'ready'
-      ? activeHtmlHydration.result.html
-      : current.content
+    const srcDoc = preparedHtmlSrcDoc ?? prepareArtifactHtmlPreview(current.content, foundationTheme)
     const warningParts: string[] = []
     if (activeHtmlHydration?.kind === 'ready') {
       if (activeHtmlHydration.result.failedCount > 0) {

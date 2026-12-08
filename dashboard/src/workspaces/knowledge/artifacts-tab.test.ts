@@ -1381,3 +1381,90 @@ describe('ArtifactsTab external sharing', () => {
     expect(view.queryByTestId('artifact-share-toggle')).toBeNull()
   })
 })
+
+describe('ArtifactsTab HTML foundation preview and raw content preservation', () => {
+  it('injects foundation styles and chart SVG in sandboxed preview without mutating copied/downloaded bytes or making extra fetches', async () => {
+    const artId = `artifact-${'f'.repeat(32)}`
+    const rawHtml = [
+      '<main class="masc-doc">',
+      '<h1>지표 보고</h1>',
+      '<figure data-masc-chart="column">',
+      '<figcaption>지역별 실적</figcaption>',
+      '<table><tr><th>항목</th><th>건수</th></tr><tr><td>서울</td><td>12</td></tr><tr><td>부산</td><td>8</td></tr></table>',
+      '</figure>',
+      '</main>',
+    ].join('')
+
+    const requestedUrls: string[] = []
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      if (url.endsWith('/api/v1/published-artifacts')) {
+        return Promise.resolve(jsonResponse({
+          artifacts: [makeArtifactSummary(artId, 'Foundation Report', 'html')],
+          diagnostics: [],
+        }))
+      }
+      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
+        return Promise.resolve(jsonResponse({
+          artifact: makeArtifactSummary(artId, 'Foundation Report', 'html'),
+          content: rawHtml,
+          revisions: [],
+        }))
+      }
+      if (url.endsWith('/api/v1/published-artifact-checks')) {
+        return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    }))
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    const capturedBlobs: Blob[] = []
+    const origCreateObjectURL = URL.createObjectURL
+    const origRevokeObjectURL = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlobs.push(blob)
+      return 'blob:test-artifact'
+    })
+    URL.revokeObjectURL = vi.fn()
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+
+    try {
+      const view = render(html`
+        <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      `)
+
+      let srcDoc = ''
+      await waitFor(() => {
+        const iframe = view.container.querySelector<HTMLIFrameElement>('iframe.kn-artifact-frame')
+        expect(iframe).not.toBeNull()
+        expect(iframe?.getAttribute('sandbox')).toBe('')
+        srcDoc = iframe?.getAttribute('srcdoc') ?? iframe?.srcdoc ?? ''
+        expect(srcDoc.startsWith('<!DOCTYPE html>\n')).toBe(true)
+        expect(srcDoc).toContain('data-masc-artifact-foundation="v1"')
+        expect(srcDoc).toContain('data-masc-chart-preview="column"')
+      })
+
+      // Only expected API endpoints were fetched (zero font/subresource fetches)
+      expect(requestedUrls.every((u) => u.includes('/api/v1/published-artifact'))).toBe(true)
+
+      // Copy button preserves untouched raw HTML bytes
+      fireEvent.click(view.getByRole('button', { name: '본문 복사' }))
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(rawHtml))
+
+      // Download button preserves untouched raw HTML bytes
+      fireEvent.click(view.getByRole('button', { name: '다운로드' }))
+      expect(capturedBlobs.length).toBe(1)
+      expect(await capturedBlobs[0]!.text()).toBe(rawHtml)
+    } finally {
+      URL.createObjectURL = origCreateObjectURL
+      URL.revokeObjectURL = origRevokeObjectURL
+      clickSpy.mockRestore()
+    }
+  })
+})

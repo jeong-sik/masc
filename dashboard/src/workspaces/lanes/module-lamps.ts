@@ -62,7 +62,7 @@ export function LampFace(props: {
 const KEEPER_ACT: Readonly<Record<LaneActivity, { readonly light: ActLight; readonly label: string }>> = {
   turning: { light: 'pulse', label: '턴 도는 중' },
   idle: { light: 'dim', label: '턴 없음' },
-  resting: { light: 'amber', label: '한도 대기' },
+  resting: { light: 'amber', label: '경로 휴식' },
   down: { light: 'off', label: '멈춤' },
   unobserved: { light: 'unseen', label: '턴 안 보임' },
 }

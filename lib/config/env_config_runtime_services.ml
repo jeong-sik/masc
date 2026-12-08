@@ -44,15 +44,20 @@ end
 (** {1 Timeouts & Buffer Sizes} *)
 
 module Timeouts = struct
+  let maintenance_pulse_interval_env = "MASC_MAINTENANCE_PULSE_INTERVAL_SEC"
+  let maintenance_pulse_interval_toml_key = "maintenance.pulse_interval_sec"
+
   (** Maintenance Pulse interval (seconds).
       Controls the orphan-observation and channel-dedup consumers, and bounds
       rescheduling delay for unresolved completion-authority obligations.
       Clamped to >= 1.0 to prevent tight-loop when misconfigured.
       @category Runtime
       @ops_class operator *)
-  let maintenance_pulse_interval_sec =
+  let maintenance_pulse_interval_sec () =
     Float.max 1.0
-      (get_float ~default:60.0 "MASC_MAINTENANCE_PULSE_INTERVAL_SEC")
+      (get_float
+         ~default:(Shipped_runtime_toml.float maintenance_pulse_interval_toml_key)
+         maintenance_pulse_interval_env)
 end
 
 (** {1 Maintenance} *)

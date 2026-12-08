@@ -1566,7 +1566,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
   beforeEach(() => {
     resetRelayEnvironmentForTest()
     resetAuthStateForTests()
-    resourceCache.clear()
+    resourceCache.clearAll()
   })
 
   afterEach(() => {
@@ -1919,7 +1919,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     vi.restoreAllMocks()
     resetRelayEnvironmentForTest()
     resetAuthStateForTests()
-    resourceCache.clear()
+    resourceCache.clearAll()
   })
 
   it('enforces strict CSP-safe cover slug and root-relative path validation', () => {

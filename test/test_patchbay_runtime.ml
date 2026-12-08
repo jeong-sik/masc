@@ -201,6 +201,7 @@ let test_on_keeper_idle_drains_group_inbox () =
         "join_arrivals": [],
         "sample_hold_digests": [],
         "turn_feedback_digests": [],
+        "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [
           {
@@ -219,6 +220,7 @@ let test_on_keeper_idle_drains_group_inbox () =
                 },
                 "wake": "now",
                 "exclude_actor": "author-b",
+                "patch_id": "review-loop",
                 "cable_id": "c-rev"
               }
             ]
@@ -226,7 +228,7 @@ let test_on_keeper_idle_drains_group_inbox () =
         ]
       }|};
   let now = 1_700_000_600.0 in
-  Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a";
+  Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
   let schedules = read_schedules config in
   Alcotest.(check int) "drained inbox item enqueues 1 wake" 1
     (List.length schedules);

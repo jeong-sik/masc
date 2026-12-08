@@ -685,6 +685,7 @@ type PatchbayInboxItem {
   wake: PatchbayWakeMode!
   excludeActor: String
   cableId: String!
+  patchId: String!
 }
 
 type PatchbayInsert {
@@ -702,6 +703,13 @@ type PatchbayJoinProgress {
   arrivedSlots: [String!]!
 }
 
+enum PatchbayLaneArchetype {
+  GOAL
+  PIPELINE
+  WATCH
+  SOLO
+}
+
 enum PatchbayMemberStatus {
   IDLE
   BUSY
@@ -717,6 +725,8 @@ type PatchbayPatch {
   utilities: [PatchbayUtility!]!
   cables: [PatchbayCable!]!
   inserts: [PatchbayInsert!]!
+  archetype: PatchbayLaneArchetype
+  cover: String
 }
 
 type PatchbayRefusedFile {

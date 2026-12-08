@@ -215,6 +215,8 @@ let test_enum_exhaustiveness () =
       , [ "APPROVE"; "REJECT" ] )
     ; ( "McpClientSource"
       , [ "AGENT_RECORD"; "WORKSPACE_STATE"; "KEEPER_REGISTRY" ] )
+    ; ( "PatchbayLaneArchetype"
+      , [ "GOAL"; "PIPELINE"; "WATCH"; "SOLO" ] )
     ; ( "PatchbayMemberStatus"
       , [ "IDLE"; "BUSY" ] )
     ; ( "PatchbayUnresolvedStatus"
@@ -3197,7 +3199,7 @@ let test_patchbay_query_and_state_error () =
           groups {
             id name description instructions goals inboxDepth
             members { name status }
-            inboxItems { itemId eventId source subjectKey fact wake excludeActor cableId }
+            inboxItems { itemId eventId source subjectKey fact wake excludeActor cableId patchId }
           }
           refusedGroups { idOrFile reason detail }
           unresolvedKeepers { keeperName rawGroup status detail }
@@ -3306,6 +3308,7 @@ let test_patchbay_query_and_state_error () =
           }
         ],
         "turn_feedback_digests": [],
+        "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [
           {
@@ -3324,6 +3327,7 @@ let test_patchbay_query_and_state_error () =
                 },
                 "wake": "now",
                 "exclude_actor": "builder-a",
+                "patch_id": "review-loop",
                 "cable_id": "c1"
               }
             ]
@@ -3349,6 +3353,9 @@ let test_patchbay_query_and_state_error () =
   Alcotest.(check string)
     "inbox item fact encodes tool_succeeded" "tool_succeeded:masc_transition"
     (gql_string (gql_member "fact" inbox_item));
+  Alcotest.(check string)
+    "inbox item patchId surfaces owning patch" "review-loop"
+    (gql_string (gql_member "patchId" inbox_item));
   let valid_patch = List.hd (gql_list (gql_member "patches" valid_snap)) in
   let j_util = List.hd (gql_list (gql_member "utilities" valid_patch)) in
   let jp = List.hd (gql_list (gql_member "joinProgress" j_util)) in
@@ -4327,6 +4334,135 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
   Alcotest.(check int)
     "snapshot reflects unassign immediately" 0 (List.length members3)
 
+let test_patchbay_archetype_and_cover_roundtrip () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let save_mutation =
+    {|mutation($id: String!, $toml: String!) {
+        savePatch(id: $id, toml: $toml) {
+          __typename
+          ... on SavePatchSuccess {
+            patch { id archetype cover operatorAuthority toml }
+          }
+          ... on PatchValidationFailure { reason }
+          ... on PatchAuthorityDenied { reason }
+        }
+      }|}
+  in
+  let run_save id toml =
+    exec_ok ~config ~caller:worker ~allow_mutations:true
+      ~variables_json:(`Assoc [ ("id", `String id); ("toml", `String toml) ])
+      save_mutation
+    |> gql_member "data" |> gql_member "savePatch"
+  in
+  (* Non-admin keeper can set optional archetype + slug cover without operator_authority. *)
+  let slug_toml =
+    "[patch]\nname = \"IT Studio\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\narchetype = \"pipeline\"\ncover = \"it-studio\"\n"
+  in
+  let r1 = run_save "it-studio" slug_toml in
+  Alcotest.(check string)
+    "slug cover saves without operator authority" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r1));
+  let p1 = gql_member "patch" r1 in
+  Alcotest.(check (option string))
+    "archetype projects to PIPELINE" (Some "PIPELINE")
+    (gql_string_opt (gql_member "archetype" p1));
+  Alcotest.(check (option string))
+    "cover projects to slug" (Some "it-studio")
+    (gql_string_opt (gql_member "cover" p1));
+  (* Safe same-origin root-relative asset path round-trips as well. *)
+  let path_toml =
+    "[patch]\nname = \"Goal Campaign\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\narchetype = \"goal\"\n\
+     cover = \"/assets/lanes/custom.webp\"\n"
+  in
+  let r2 = run_save "goal-campaign" path_toml in
+  Alcotest.(check string)
+    "root-relative cover saves" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r2));
+  (* Absent archetype/cover yield null. *)
+  let plain_toml =
+    "[patch]\nname = \"Plain\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n"
+  in
+  let r3 = run_save "plain-lane" plain_toml in
+  Alcotest.(check string)
+    "omitted archetype/cover saves" "SavePatchSuccess"
+    (gql_string (gql_member "__typename" r3));
+  let snap =
+    exec_ok ~config ~allow_mutations:false
+      {|{ patchbay { patches { id archetype cover } } }|}
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"
+    |> gql_list
+  in
+  let find_patch id =
+    List.find (fun p -> String.equal (gql_string (gql_member "id" p)) id) snap
+  in
+  let q1 = find_patch "it-studio" in
+  Alcotest.(check (option string))
+    "Query.patchbay archetype PIPELINE" (Some "PIPELINE")
+    (gql_string_opt (gql_member "archetype" q1));
+  Alcotest.(check (option string))
+    "Query.patchbay cover it-studio" (Some "it-studio")
+    (gql_string_opt (gql_member "cover" q1));
+  let q2 = find_patch "goal-campaign" in
+  Alcotest.(check (option string))
+    "Query.patchbay archetype GOAL" (Some "GOAL")
+    (gql_string_opt (gql_member "archetype" q2));
+  Alcotest.(check (option string))
+    "Query.patchbay cover path" (Some "/assets/lanes/custom.webp")
+    (gql_string_opt (gql_member "cover" q2));
+  let q3 = find_patch "plain-lane" in
+  Alcotest.(check (option string))
+    "Query.patchbay omitted archetype is null" None
+    (gql_string_opt (gql_member "archetype" q3));
+  Alcotest.(check (option string))
+    "Query.patchbay omitted cover is null" None
+    (gql_string_opt (gql_member "cover" q3));
+  (* Reject unsafe covers (external scheme, protocol-relative, traversal) and unknown archetype. *)
+  List.iter
+    (fun (label, bad_toml) ->
+      let res = run_save "bad-meta" bad_toml in
+      Alcotest.(check string)
+        (label ^ " rejected as PatchValidationFailure")
+        "PatchValidationFailure"
+        (gql_string (gql_member "__typename" res)))
+    [ ( "https cover"
+      , "[patch]\nname = \"Bad\"\ndescription = \"\"\nenabled = true\n\
+         operator_authority = false\ncover = \"https://evil.example/x.png\"\n" )
+    ; ( "protocol-relative cover"
+      , "[patch]\nname = \"Bad\"\ndescription = \"\"\nenabled = true\n\
+         operator_authority = false\ncover = \"//evil.example/x.png\"\n" )
+    ; ( "traversal cover"
+      , "[patch]\nname = \"Bad\"\ndescription = \"\"\nenabled = true\n\
+         operator_authority = false\ncover = \"../bad\"\n" )
+    ; ( "unknown archetype"
+      , "[patch]\nname = \"Bad\"\ndescription = \"\"\nenabled = true\n\
+         operator_authority = false\narchetype = \"invalid\"\n" )
+    ];
+  (* deletePatch on a fresh workspace without config_root returns PatchNotFound
+     without creating stray config directories. *)
+  let fresh_base = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir fresh_base)
+    (fun () ->
+      let fresh_cfg = Workspace_utils.default_config fresh_base in
+      let fresh_root =
+        Config_dir_resolver.config_root_path_for_base_path ~base_path:fresh_base
+      in
+      let del_res =
+        exec_ok ~config:fresh_cfg ~caller:worker ~allow_mutations:true
+          {|mutation { deletePatch(id: "absent") { __typename ... on PatchNotFound { id } } }|}
+        |> gql_member "data" |> gql_member "deletePatch"
+      in
+      Alcotest.(check string)
+        "deletePatch without config_root returns PatchNotFound" "PatchNotFound"
+        (gql_string (gql_member "__typename" del_res));
+      Alcotest.(check bool)
+        "deletePatch does not create stray config_root" false
+        (Sys.file_exists fresh_root))
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -4433,5 +4569,7 @@ let () =
             `Quick test_patchbay_rbac_and_get_mutation_rejection
         ; test_case "cable lastSubjectKey/lastFiredAt, configuredKeeperNames, setKeeperGroup"
             `Quick test_patchbay_cable_activity_and_set_keeper_group
+        ; test_case "patch archetype/cover round-trip, validation, and lock-safe delete"
+            `Quick test_patchbay_archetype_and_cover_roundtrip
         ] )
     ]

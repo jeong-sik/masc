@@ -67,6 +67,25 @@ let wake_mode_name = function
   | Wake_at_tick -> "AT_TICK"
   | Wake_carry -> "CARRY"
 
+type lane_archetype =
+  | Lane_goal
+  | Lane_pipeline
+  | Lane_watch
+  | Lane_solo
+[@@deriving enumerate]
+
+let lane_archetype_of = function
+  | Patchbay_toml.Archetype_goal -> Lane_goal
+  | Patchbay_toml.Archetype_pipeline -> Lane_pipeline
+  | Patchbay_toml.Archetype_watch -> Lane_watch
+  | Patchbay_toml.Archetype_solo -> Lane_solo
+
+let lane_archetype_name = function
+  | Lane_goal -> "GOAL"
+  | Lane_pipeline -> "PIPELINE"
+  | Lane_watch -> "WATCH"
+  | Lane_solo -> "SOLO"
+
 (* ------------------------------------------------------------------------- *)
 (* Internal projection records                                               *)
 (* ------------------------------------------------------------------------- *)
@@ -85,6 +104,7 @@ type inbox_item_view = {
   wake : wake_mode;
   exclude_actor : string option;
   cable_id : string;
+  inbox_patch_id : string;
 }
 
 type group_view = {
@@ -163,6 +183,8 @@ type patch_view = {
   utilities : utility_view list;
   cables : cable_view list;
   inserts : insert_view list;
+  archetype : lane_archetype option;
+  cover : string option;
 }
 
 type tool_port_view = {
@@ -328,6 +350,29 @@ let is_enoent_path path =
   match Unix.lstat path with
   | exception Unix.Unix_error (code, _, _) -> code = Unix.ENOENT
   | (_ : Unix.stats) -> false
+
+let ensure_dir dir =
+  match Fs_compat.mkdir_p dir with
+  | () -> Ok ()
+  | exception Unix.Unix_error (code, _, _) ->
+      Error (Printf.sprintf "mkdir %s: %s" dir (Unix.error_message code))
+  | exception Sys_error msg -> Error msg
+
+let with_patches_lock ~config_root (f : unit -> 'a) : ('a, string) result =
+  let lock_path =
+    File_lock_eio.lock_file_path (Patchbay_toml.patches_dir ~config_root)
+  in
+  match File_lock_eio.with_durable_lock_observed ~lock_path f with
+  | File_lock_eio.Lock_not_acquired err ->
+      Error (File_lock_eio.durable_lock_error_to_string err)
+  | File_lock_eio.Body_completed { value; release_error } ->
+      (match release_error with
+      | None -> ()
+      | Some err ->
+          Log.Keeper.warn
+            "graphql_patchbay: patches lock release warning lock=%s: %s"
+            lock_path (File_lock_eio.durable_lock_error_to_string err));
+      Ok value
 
 type regular_file_read =
   | File_absent
@@ -540,6 +585,7 @@ let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
     wake = wake_mode_of item.wake;
     exclude_actor = item.exclude_actor;
     cable_id = item.cable_id;
+    inbox_patch_id = item.patch_id;
   }
 
 let project_group ~base_path ~state ~member_names
@@ -696,6 +742,8 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
     utilities;
     cables;
     inserts;
+    archetype = Option.map lane_archetype_of doc.archetype;
+    cover = doc.cover;
   }
 
 let category_of_module_tag = function
@@ -1227,83 +1275,99 @@ let save_patch ~(config : Workspace_utils.config)
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Save_patch_validation_failure reason
   | Ok valid_id -> (
-      let existing_res =
-        match load_patch_one ~config_root ~id:valid_id with
-        | Ok existing_opt -> Ok existing_opt
-        | Error (Patch_io_error detail) ->
-            Error (`Validation detail)
-        | Error (Patch_parse_error err) -> (
-            match caller with
-            | Patchbay_toml.Operator -> Ok None
-            | Patchbay_toml.Keeper _ ->
-                Error
-                  (`Authority
-                    (Printf.sprintf
-                       "cannot overwrite unreadable existing patch '%s' without \
-                        operator authority: %s"
-                       valid_id
-                       (Patchbay_toml.parse_error_to_string err))))
-      in
-      match existing_res with
-      | Error (`Validation reason) -> Save_patch_validation_failure reason
-      | Error (`Authority reason) -> Save_patch_authority_denied reason
-      | Ok existing -> (
-          match Patchbay_toml.parse_toml ~id:valid_id toml with
-          | Error (Patchbay_toml.Invalid_schema _ as err) -> (
-              match caller with
-              | Patchbay_toml.Keeper _ when toml_declares_addon_act toml ->
-                  Save_patch_authority_denied
-                    (Patchbay_toml.auth_error_to_string
-                       (Patchbay_toml.Operator_authority_required
-                          "wiring in.act:<action_id> cables requires Operator (CanAdmin)"))
-              | Patchbay_toml.Keeper _ | Patchbay_toml.Operator ->
-                  Save_patch_validation_failure
-                    (Patchbay_toml.parse_error_to_string err))
-          | Error
-              ((Patchbay_toml.Invalid_toml _ | Patchbay_toml.Invalid_graph _) as
-               err) ->
-              Save_patch_validation_failure
-                (Patchbay_toml.parse_error_to_string err)
-          | Ok candidate -> (
-              match
-                Patchbay_toml.authorize_write ~caller ~existing ~candidate
-              with
-              | Error auth_err ->
-                  Save_patch_authority_denied
-                    (Patchbay_toml.auth_error_to_string auth_err)
-              | Ok () -> (
-                  match
-                    Patchbay_toml.save_atomic ~config_root ~caller ~existing
-                      candidate
-                  with
-                  | Error reason -> Save_patch_validation_failure reason
-                  | Ok () ->
-                      let normalized =
-                        {
-                          candidate with
-                          Patchbay_toml.id = valid_id;
-                          name = String.trim candidate.name;
-                        }
-                      in
-                      let state, _ = load_engine_state ~config_root in
-                      let state_index = index_engine_state state in
-                      let active_patches, _ = scan_patches_dir ~config_root in
-                      let all_patches =
-                        if
-                          List.exists
-                            (fun (p : Patchbay_toml.patch_doc) ->
-                              String.equal p.id valid_id)
-                            active_patches
-                        then
-                          active_patches
-                        else
-                          normalized :: active_patches
-                      in
-                      let view =
-                        project_patch ~all_patches ~state ~state_index
-                          normalized
-                      in
-                      Save_patch_ok view))))
+      match ensure_dir config_root with
+      | Error reason -> Save_patch_validation_failure reason
+      | Ok () -> (
+          let write_res =
+            with_patches_lock ~config_root (fun () ->
+                let existing_res =
+                  match load_patch_one ~config_root ~id:valid_id with
+                  | Ok existing_opt -> Ok existing_opt
+                  | Error (Patch_io_error detail) -> Error (`Validation detail)
+                  | Error (Patch_parse_error err) -> (
+                      match caller with
+                      | Patchbay_toml.Operator -> Ok None
+                      | Patchbay_toml.Keeper _ ->
+                          Error
+                            (`Authority
+                              (Printf.sprintf
+                                 "cannot overwrite unreadable existing patch \
+                                  '%s' without operator authority: %s"
+                                 valid_id
+                                 (Patchbay_toml.parse_error_to_string err))))
+                in
+                match existing_res with
+                | Error (`Validation reason) ->
+                    Error (Save_patch_validation_failure reason)
+                | Error (`Authority reason) ->
+                    Error (Save_patch_authority_denied reason)
+                | Ok existing -> (
+                    match Patchbay_toml.parse_toml ~id:valid_id toml with
+                    | Error (Patchbay_toml.Invalid_schema _ as err) -> (
+                        match caller with
+                        | Patchbay_toml.Keeper _ when toml_declares_addon_act toml
+                          ->
+                            Error
+                              (Save_patch_authority_denied
+                                 (Patchbay_toml.auth_error_to_string
+                                    (Patchbay_toml.Operator_authority_required
+                                       "wiring in.act:<action_id> cables \
+                                        requires Operator (CanAdmin)")))
+                        | Patchbay_toml.Keeper _ | Patchbay_toml.Operator ->
+                            Error
+                              (Save_patch_validation_failure
+                                 (Patchbay_toml.parse_error_to_string err)))
+                    | Error
+                        (( Patchbay_toml.Invalid_toml _
+                         | Patchbay_toml.Invalid_graph _ ) as err) ->
+                        Error
+                          (Save_patch_validation_failure
+                             (Patchbay_toml.parse_error_to_string err))
+                    | Ok candidate -> (
+                        match
+                          Patchbay_toml.authorize_write ~caller ~existing
+                            ~candidate
+                        with
+                        | Error auth_err ->
+                            Error
+                              (Save_patch_authority_denied
+                                 (Patchbay_toml.auth_error_to_string auth_err))
+                        | Ok () -> (
+                            match
+                              Patchbay_toml.save_atomic ~config_root ~caller
+                                ~existing candidate
+                            with
+                            | Error reason ->
+                                Error (Save_patch_validation_failure reason)
+                            | Ok () -> Ok candidate))))
+          in
+          match write_res with
+          | Error lock_err -> Save_patch_validation_failure lock_err
+          | Ok (Error outcome) -> outcome
+          | Ok (Ok candidate) ->
+              let normalized =
+                {
+                  candidate with
+                  Patchbay_toml.id = valid_id;
+                  name = String.trim candidate.name;
+                }
+              in
+              let state, _ = load_engine_state ~config_root in
+              let state_index = index_engine_state state in
+              let active_patches, _ = scan_patches_dir ~config_root in
+              let all_patches =
+                if
+                  List.exists
+                    (fun (p : Patchbay_toml.patch_doc) ->
+                      String.equal p.id valid_id)
+                    active_patches
+                then active_patches
+                else normalized :: active_patches
+              in
+              let view =
+                project_patch ~all_patches ~state ~state_index normalized
+              in
+              Save_patch_ok view))
 
 let unlink_patch_file ~config_root ~id : delete_patch_outcome =
   let path = Patchbay_toml.patch_file_path ~config_root ~id in
@@ -1321,25 +1385,43 @@ let delete_patch ~(config : Workspace_utils.config)
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Delete_patch_validation_failure reason
   | Ok valid_id -> (
-      match load_patch_one ~config_root ~id:valid_id with
-      | Ok None -> Delete_patch_not_found valid_id
-      | Error (Patch_io_error detail) -> Delete_patch_validation_failure detail
-      | Error (Patch_parse_error err) -> (
-          match caller with
-          | Patchbay_toml.Operator -> unlink_patch_file ~config_root ~id:valid_id
-          | Patchbay_toml.Keeper _ ->
-              Delete_patch_authority_denied
-                (Printf.sprintf
-                   "cannot delete unreadable patch '%s' without operator \
-                    authority: %s"
-                   valid_id
-                   (Patchbay_toml.parse_error_to_string err)))
-      | Ok (Some existing) -> (
-          match Patchbay_toml.authorize_delete ~caller ~existing with
-          | Error auth_err ->
-              Delete_patch_authority_denied
-                (Patchbay_toml.auth_error_to_string auth_err)
-          | Ok () -> unlink_patch_file ~config_root ~id:valid_id))
+      match Unix.lstat config_root with
+      | exception Unix.Unix_error (code, _, _) ->
+          if code = Unix.ENOENT then Delete_patch_not_found valid_id
+          else
+            Delete_patch_validation_failure
+              (Printf.sprintf "stat %s: %s" config_root
+                 (Unix.error_message code))
+      | st when st.Unix.st_kind <> Unix.S_DIR ->
+          Delete_patch_validation_failure
+            (Printf.sprintf "%s is not a directory" config_root)
+      | (_ : Unix.stats) -> (
+          match
+            with_patches_lock ~config_root (fun () ->
+                match load_patch_one ~config_root ~id:valid_id with
+                | Ok None -> Delete_patch_not_found valid_id
+                | Error (Patch_io_error detail) ->
+                    Delete_patch_validation_failure detail
+                | Error (Patch_parse_error err) -> (
+                    match caller with
+                    | Patchbay_toml.Operator ->
+                        unlink_patch_file ~config_root ~id:valid_id
+                    | Patchbay_toml.Keeper _ ->
+                        Delete_patch_authority_denied
+                          (Printf.sprintf
+                             "cannot delete unreadable patch '%s' without \
+                              operator authority: %s"
+                             valid_id
+                             (Patchbay_toml.parse_error_to_string err)))
+                | Ok (Some existing) -> (
+                    match Patchbay_toml.authorize_delete ~caller ~existing with
+                    | Error auth_err ->
+                        Delete_patch_authority_denied
+                          (Patchbay_toml.auth_error_to_string auth_err)
+                    | Ok () -> unlink_patch_file ~config_root ~id:valid_id))
+          with
+          | Error lock_err -> Delete_patch_validation_failure lock_err
+          | Ok outcome -> outcome))
 
 let keeper_references_for_group ~exact_slug ~base_path
     (gid : Keeper_group_config.id) =
@@ -1566,6 +1648,13 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (wake_mode_name v) ~value:v)
            all_of_wake_mode)
   in
+  let lane_archetype_typ =
+    Schema.enum "PatchbayLaneArchetype"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (lane_archetype_name v) ~value:v)
+           all_of_lane_archetype)
+  in
   let group_member_typ =
     Schema.obj "PatchbayGroupMember"
       ~fields:
@@ -1614,6 +1703,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (i : inbox_item_view) -> i.cable_id)
+        ; Schema.field "patchId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (i : inbox_item_view) -> i.inbox_patch_id)
         ]
   in
   let group_typ =
@@ -1869,6 +1962,14 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null insert_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) -> p.inserts)
+        ; Schema.field "archetype"
+            ~typ:lane_archetype_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.archetype)
+        ; Schema.field "cover"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.cover)
         ]
   in
   let tool_port_typ =

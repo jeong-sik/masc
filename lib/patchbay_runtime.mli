@@ -48,7 +48,7 @@ val emit_trigger :
     unreadable or cannot be persisted atomically, without overwriting the file. *)
 
 val on_keeper_idle :
-  config:Workspace.config -> ?now:float -> keeper_name:string -> unit
+  config:Workspace.config -> ?now:float -> keeper_name:string -> unit -> unit
 (** Drain at most one eligible pending work-stealing inbox item for
     [keeper_name]'s resolved group via
     {!Patchbay_engine.drain_group_on_member_idle}, persisting the updated state

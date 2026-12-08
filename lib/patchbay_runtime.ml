@@ -799,7 +799,8 @@ let emit_trigger ~(config : Workspace.config) ?now
   let step_res =
     match enabled_patches with
     | [] ->
-        File_lock_eio.with_mutex state_path (fun () ->
+        File_lock_eio.with_mutex (File_lock_eio.lock_file_path state_path)
+          (fun () ->
             Result.map (fun _ -> ([], false)) (load_state_unlocked ~config_root))
     | _ :: _ ->
         (* Preload all external workspace reads strictly outside the durable
@@ -851,7 +852,7 @@ let emit_trigger ~(config : Workspace.config) ?now
         broadcast_patchbay_updated ~effect_count:(List.length effects);
       Ok effects
 
-let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name : unit =
+let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
   let now = match now with Some t -> t | None -> Time_compat.now () in
   let base_path = config.base_path in
   let config_root = config_root_of config in
@@ -1086,7 +1087,7 @@ let on_keeper_turn_finished ~base_path ~keeper_name =
                 }
               in
               emit_best_effort ~label:"turn_closed" ~config envelope;
-              try on_keeper_idle ~config ~keeper_name with
+              try on_keeper_idle ~config ~keeper_name () with
               | Eio.Cancel.Cancelled _ as exn -> raise exn
               | exn ->
                   Log.Keeper.warn

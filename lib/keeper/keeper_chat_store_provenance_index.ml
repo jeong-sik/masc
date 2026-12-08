@@ -72,46 +72,6 @@ let provenance_of_line ~line_number line =
   with Yojson.Json_error detail -> fail detail
 ;;
 
-module Provenance_key = struct
-  type t = Keeper_chat_delivery_identity.delivery_provenance
-
-  let equal = Keeper_chat_delivery_identity.delivery_provenance_equal
-  let hash = Hashtbl.hash
-end
-
-module Provenance_index = Hashtbl.Make (Provenance_key)
-
-module Delivery_key = struct
-  type t = Keeper_chat_delivery_identity.delivery_key
-
-  let equal = Keeper_chat_delivery_identity.delivery_key_equal
-  let hash = Hashtbl.hash
-end
-
-module Poisoned_delivery_keys = Hashtbl.Make (Delivery_key)
-
-module Tool_ordinal = struct
-  type t = Keeper_chat_delivery_identity.delivery_key * int
-
-  let equal (left_key, left_ordinal) (right_key, right_ordinal) =
-    Keeper_chat_delivery_identity.delivery_key_equal left_key right_key
-    && Int.equal left_ordinal right_ordinal
-  ;;
-
-  let hash = Hashtbl.hash
-end
-
-module Tool_ordinal_index = Hashtbl.Make (Tool_ordinal)
-
-module Execution_id_key = struct
-  type t = Ids.Execution_id.t
-
-  let equal = Ids.Execution_id.equal
-  let hash = Hashtbl.hash
-end
-
-module Execution_index = Hashtbl.Make (Execution_id_key)
-
 type indexed_provenance =
   | Unique_provenance of indexed_row
   | Duplicate_provenance
@@ -135,8 +95,6 @@ type indexed_autonomous_inputs =
   | Bound_inputs of Keeper_chat_delivery_identity.approval_input_binding list
   | Conflicting_input_bindings
 
-type autonomous_input_index = indexed_autonomous_inputs Poisoned_delivery_keys.t
-
 type user_row_delivery =
   | Accepted_for of Keeper_chat_delivery_identity.delivery_key
   | No_accepted_delivery
@@ -154,17 +112,90 @@ type indexed_user_row =
   | Poisoned_user_row of string
   | Duplicate_user_row
 
-type provenance_index =
-  { valid : indexed_provenance Provenance_index.t
-  ; poisoned_delivery_keys : string Poisoned_delivery_keys.t
-  ; tool_ordinals : indexed_tool_ordinal Tool_ordinal_index.t
-  ; executions : indexed_execution Execution_index.t
-  ; autonomous_inputs : autonomous_input_index
-  ; user_rows : (string, indexed_user_row) Hashtbl.t
+type ('key, 'value) table =
+  { find : 'key -> ('value option, string) result
+  ; replace : 'key -> 'value -> (unit, string) result
   }
 
+(* The six tables the folding rules below write and the lookups read. The
+   rules see only [find] and [replace], so the same rules fold rows into
+   tables in memory and into the tables of a file beside the transcript. *)
+type provenance_index =
+  { valid : (Keeper_chat_delivery_identity.delivery_provenance, indexed_provenance) table
+  ; poisoned_delivery_keys : (Keeper_chat_delivery_identity.delivery_key, string) table
+  ; tool_ordinals :
+      (Keeper_chat_delivery_identity.delivery_key * int, indexed_tool_ordinal) table
+  ; executions : (Ids.Execution_id.t, indexed_execution) table
+  ; autonomous_inputs :
+      (Keeper_chat_delivery_identity.delivery_key, indexed_autonomous_inputs) table
+  ; user_rows : (string, indexed_user_row) table
+  }
+
+let provenance_index_of_tables
+      ~valid
+      ~poisoned_delivery_keys
+      ~tool_ordinals
+      ~executions
+      ~autonomous_inputs
+      ~user_rows
+  =
+  { valid; poisoned_delivery_keys; tool_ordinals; executions; autonomous_inputs; user_rows }
+;;
+
+module Provenance_key = struct
+  type t = Keeper_chat_delivery_identity.delivery_provenance
+
+  let equal = Keeper_chat_delivery_identity.delivery_provenance_equal
+  let hash = Hashtbl.hash
+end
+
+module Delivery_key = struct
+  type t = Keeper_chat_delivery_identity.delivery_key
+
+  let equal = Keeper_chat_delivery_identity.delivery_key_equal
+  let hash = Hashtbl.hash
+end
+
+module Tool_ordinal = struct
+  type t = Keeper_chat_delivery_identity.delivery_key * int
+
+  let equal (left_key, left_ordinal) (right_key, right_ordinal) =
+    Keeper_chat_delivery_identity.delivery_key_equal left_key right_key
+    && Int.equal left_ordinal right_ordinal
+  ;;
+
+  let hash = Hashtbl.hash
+end
+
+module Execution_id_key = struct
+  type t = Ids.Execution_id.t
+
+  let equal = Ids.Execution_id.equal
+  let hash = Hashtbl.hash
+end
+
+let table_in_memory (type key) (module Key : Hashtbl.HashedType with type t = key) =
+  let module Table = Hashtbl.Make (Key) in
+  let table = Table.create 16 in
+  { find = (fun key -> Ok (Table.find_opt table key))
+  ; replace = (fun key value -> Ok (Table.replace table key value))
+  }
+;;
+
+let empty_provenance_index () =
+  { valid = table_in_memory (module Provenance_key)
+  ; poisoned_delivery_keys = table_in_memory (module Delivery_key)
+  ; tool_ordinals = table_in_memory (module Tool_ordinal)
+  ; executions = table_in_memory (module Execution_id_key)
+  ; autonomous_inputs = table_in_memory (module Delivery_key)
+  ; user_rows = table_in_memory (module String)
+  }
+;;
+
+open Result.Syntax
+
 let poison_delivery_key index delivery_key detail =
-  Poisoned_delivery_keys.replace index.poisoned_delivery_keys delivery_key detail
+  index.poisoned_delivery_keys.replace delivery_key detail
 ;;
 
 let execution_owner_matches owner ~delivery_key ~ordinal =
@@ -173,20 +204,20 @@ let execution_owner_matches owner ~delivery_key ~ordinal =
 ;;
 
 let register_execution_identity index ~delivery_key ~ordinal execution_id =
-  match Execution_index.find_opt index.executions execution_id with
+  let* existing = index.executions.find execution_id in
+  match existing with
   | None ->
-    Execution_index.add index.executions execution_id
-      (Unique_execution { delivery_key; ordinal })
+    index.executions.replace execution_id (Unique_execution { delivery_key; ordinal })
   | Some (Unique_execution owner)
     when execution_owner_matches owner ~delivery_key ~ordinal ->
-    ()
+    Ok ()
   | Some (Unique_execution owner) ->
     let detail =
       "canonical Keeper execution_id is reused by a different delivery or tool ordinal"
     in
-    poison_delivery_key index owner.delivery_key detail;
-    poison_delivery_key index delivery_key detail;
-    Execution_index.replace index.executions execution_id Reused_execution
+    let* () = poison_delivery_key index owner.delivery_key detail in
+    let* () = poison_delivery_key index delivery_key detail in
+    index.executions.replace execution_id Reused_execution
   | Some Reused_execution ->
     poison_delivery_key index delivery_key
       "canonical Keeper execution_id is already reused by multiple deliveries or tool ordinals"
@@ -198,41 +229,37 @@ let register_autonomous_inputs index provenance =
     let key = provenance.delivery_key in
     (match provenance.transcript_slot with
      | Keeper_chat_delivery_identity.Autonomous_input_binding inputs ->
-       (match Poisoned_delivery_keys.find_opt index.autonomous_inputs key with
+       let* existing = index.autonomous_inputs.find key in
+       (match existing with
         | None | Some Tools_without_input_binding ->
-          Poisoned_delivery_keys.replace index.autonomous_inputs key (Bound_inputs inputs)
+          index.autonomous_inputs.replace key (Bound_inputs inputs)
         | Some (Bound_inputs _ | Conflicting_input_bindings) ->
-          Poisoned_delivery_keys.replace index.autonomous_inputs key Conflicting_input_bindings;
+          let* () = index.autonomous_inputs.replace key Conflicting_input_bindings in
           poison_delivery_key index key "duplicate autonomous input binding rows")
      | Keeper_chat_delivery_identity.Tool_call _ | Tool_delivery _ ->
-       if not (Poisoned_delivery_keys.mem index.autonomous_inputs key) then
-         Poisoned_delivery_keys.add index.autonomous_inputs key Tools_without_input_binding
+       let* existing = index.autonomous_inputs.find key in
+       (match existing with
+        | None -> index.autonomous_inputs.replace key Tools_without_input_binding
+        | Some (Tools_without_input_binding | Bound_inputs _ | Conflicting_input_bindings) ->
+          Ok ())
      | Keeper_chat_delivery_identity.Accepted_user | Terminal_result | Settled_failure
      | Approval_request | Approval_resolution | Approval_replay | Approval_replay_correction
-     | Approval_continuation -> ())
+     | Approval_continuation -> Ok ())
   | Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
-  | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _ -> ()
-;;
-
-let empty_provenance_index () =
-  { valid = Provenance_index.create 16
-  ; poisoned_delivery_keys = Poisoned_delivery_keys.create 16
-  ; tool_ordinals = Tool_ordinal_index.create 16
-  ; executions = Execution_index.create 16
-  ; autonomous_inputs = Poisoned_delivery_keys.create 16
-  ; user_rows = Hashtbl.create 16
-  }
+  | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _ -> Ok ()
 ;;
 
 let add_provenance index (provenance, row) =
-  register_autonomous_inputs index provenance;
-  (match Provenance_index.find_opt index.valid provenance with
-   | None ->
-     Provenance_index.add index.valid provenance (Unique_provenance row)
-   | Some (Unique_provenance _ | Duplicate_provenance) ->
-     Provenance_index.replace index.valid provenance Duplicate_provenance;
-     poison_delivery_key index provenance.delivery_key
-       "duplicate Keeper chat delivery provenance rows");
+  let* () = register_autonomous_inputs index provenance in
+  let* existing = index.valid.find provenance in
+  let* () =
+    match existing with
+    | None -> index.valid.replace provenance (Unique_provenance row)
+    | Some (Unique_provenance _ | Duplicate_provenance) ->
+      let* () = index.valid.replace provenance Duplicate_provenance in
+      poison_delivery_key index provenance.delivery_key
+        "duplicate Keeper chat delivery provenance rows"
+  in
   let ordinal =
     match provenance.Keeper_chat_delivery_identity.transcript_slot with
     | Keeper_chat_delivery_identity.Tool_call { ordinal; _ }
@@ -247,23 +274,22 @@ let add_provenance index (provenance, row) =
     | Keeper_chat_delivery_identity.Approval_continuation
     | Keeper_chat_delivery_identity.Autonomous_input_binding _ -> None
   in
-  Option.iter
-    (fun ordinal ->
-       let key = provenance.delivery_key, ordinal in
-       match Tool_ordinal_index.find_opt index.tool_ordinals key with
+  let* () =
+    match ordinal with
+    | None -> Ok ()
+    | Some ordinal ->
+      let key = provenance.delivery_key, ordinal in
+      let* existing = index.tool_ordinals.find key in
+      (match existing with
        | None ->
-         Tool_ordinal_index.add
-           index.tool_ordinals
+         index.tool_ordinals.replace
            key
            (Unique_tool_ordinal (provenance.transcript_slot, row.row_id))
        | Some (Unique_tool_ordinal _ | Duplicate_tool_ordinal) ->
-         Tool_ordinal_index.replace
-           index.tool_ordinals
-           key
-           Duplicate_tool_ordinal;
+         let* () = index.tool_ordinals.replace key Duplicate_tool_ordinal in
          poison_delivery_key index provenance.delivery_key
            "duplicate Keeper chat tool ordinal rows")
-    ordinal;
+  in
   match provenance.transcript_slot with
   | Keeper_chat_delivery_identity.Tool_call { execution_id; ordinal } ->
     register_execution_identity index ~delivery_key:provenance.delivery_key
@@ -277,7 +303,7 @@ let add_provenance index (provenance, row) =
   | Keeper_chat_delivery_identity.Approval_replay
   | Keeper_chat_delivery_identity.Approval_replay_correction
   | Keeper_chat_delivery_identity.Approval_continuation
-  | Keeper_chat_delivery_identity.Autonomous_input_binding _ -> ()
+  | Keeper_chat_delivery_identity.Autonomous_input_binding _ -> Ok ()
 ;;
 
 (* A user row in the accepted-user slot belongs to its delivery; one with no
@@ -307,21 +333,31 @@ let indexed_user_row line_provenance { user_row_id = _; user_content_sha256 } =
 
 let add_user_line index line_provenance user_line =
   let entry = indexed_user_row line_provenance user_line in
-  match Hashtbl.find_opt index.user_rows user_line.user_row_id with
-  | None -> Hashtbl.add index.user_rows user_line.user_row_id entry
+  let* existing = index.user_rows.find user_line.user_row_id in
+  match existing with
+  | None -> index.user_rows.replace user_line.user_row_id entry
   | Some (Indexed_user_row _ | Poisoned_user_row _ | Duplicate_user_row) ->
-    Hashtbl.replace index.user_rows user_line.user_row_id Duplicate_user_row
+    index.user_rows.replace user_line.user_row_id Duplicate_user_row
 ;;
 
 let add_scanned_provenance index { line_provenance; user_line } =
-  (match line_provenance with
-   | No_provenance -> ()
-   | Valid_provenance (provenance, row) -> add_provenance index (provenance, row)
-   | Poisoned_delivery_key (delivery_key, detail) ->
-     Poisoned_delivery_keys.replace index.poisoned_delivery_keys delivery_key detail);
+  let* () =
+    match line_provenance with
+    | No_provenance -> Ok ()
+    | Valid_provenance (provenance, row) -> add_provenance index (provenance, row)
+    | Poisoned_delivery_key (delivery_key, detail) ->
+      index.poisoned_delivery_keys.replace delivery_key detail
+  in
   match user_line with
-  | None -> ()
+  | None -> Ok ()
   | Some user_line -> add_user_line index line_provenance user_line
+;;
+
+let add_scanned_provenances index scanned =
+  List.fold_left
+    (fun added row -> Result.bind added (fun () -> add_scanned_provenance index row))
+    (Ok ())
+    scanned
 ;;
 
 type scanned_rows =
@@ -353,21 +389,23 @@ let scan_transcript_rows ~first_line text =
    [poisoned_delivery_keys], where it would stay after the binding row
    arrives. When the key also has a stored reason, this one is the answer. *)
 let quarantine_of index delivery_key =
-  match Poisoned_delivery_keys.find_opt index.autonomous_inputs delivery_key with
-  | Some Tools_without_input_binding -> Some "autonomous tool rows have no input binding"
+  let* inputs = index.autonomous_inputs.find delivery_key in
+  match inputs with
+  | Some Tools_without_input_binding -> Ok (Some "autonomous tool rows have no input binding")
   | Some (Bound_inputs _ | Conflicting_input_bindings) | None ->
-    Poisoned_delivery_keys.find_opt index.poisoned_delivery_keys delivery_key
+    index.poisoned_delivery_keys.find delivery_key
 ;;
 
 let validate_indexed_autonomous_inputs index ~delivery_key inputs =
-  let open Result.Syntax in
   let* () = Keeper_chat_delivery_identity.validate_approval_input_bindings inputs in
   match delivery_key with
   | Keeper_chat_delivery_identity.Autonomous_turn _ ->
-    (match quarantine_of index delivery_key with
+    let* quarantine = quarantine_of index delivery_key in
+    (match quarantine with
      | Some detail -> Error ("autonomous input binding is quarantined: " ^ detail)
      | None ->
-       match Poisoned_delivery_keys.find_opt index.autonomous_inputs delivery_key with
+       let* existing = index.autonomous_inputs.find delivery_key in
+       match existing with
        | None -> Ok ()
        | Some (Bound_inputs existing) ->
          if Keeper_chat_delivery_identity.approval_input_bindings_equal existing inputs
@@ -388,9 +426,9 @@ let transcript_provenance_readable existing =
 ;;
 
 let find_indexed_provenance index ~provenance =
-  let open Result.Syntax in
   let* () = validate_delivery_slot_owner provenance in
-  match quarantine_of index provenance.Keeper_chat_delivery_identity.delivery_key with
+  let* quarantine = quarantine_of index provenance.Keeper_chat_delivery_identity.delivery_key in
+  match quarantine with
   | Some detail ->
     Error
       (Printf.sprintf
@@ -400,7 +438,8 @@ let find_indexed_provenance index ~provenance =
     let execution_identity_available =
       match provenance.Keeper_chat_delivery_identity.transcript_slot with
       | Keeper_chat_delivery_identity.Tool_call { execution_id; ordinal } ->
-        (match Execution_index.find_opt index.executions execution_id with
+        let* execution = index.executions.find execution_id in
+        (match execution with
          | None -> Ok ()
          | Some (Unique_execution owner)
            when execution_owner_matches owner
@@ -424,7 +463,6 @@ let find_indexed_provenance index ~provenance =
       | Keeper_chat_delivery_identity.Approval_continuation
       | Keeper_chat_delivery_identity.Autonomous_input_binding _ -> Ok ()
     in
-    let open Result.Syntax in
     let* () = execution_identity_available in
     let ordinal =
       match provenance.Keeper_chat_delivery_identity.transcript_slot with
@@ -440,12 +478,12 @@ let find_indexed_provenance index ~provenance =
       | Keeper_chat_delivery_identity.Approval_continuation
       | Keeper_chat_delivery_identity.Autonomous_input_binding _ -> None
     in
-    (match
-       Option.bind ordinal (fun ordinal ->
-         Tool_ordinal_index.find_opt
-           index.tool_ordinals
-           (provenance.delivery_key, ordinal))
-     with
+    let* tool_ordinal =
+      match ordinal with
+      | None -> Ok None
+      | Some ordinal -> index.tool_ordinals.find (provenance.delivery_key, ordinal)
+    in
+    (match tool_ordinal with
      | Some (Unique_tool_ordinal (existing_slot, row_id)) ->
        if
          Keeper_chat_delivery_identity.transcript_slot_equal
@@ -458,7 +496,8 @@ let find_indexed_provenance index ~provenance =
      | Some Duplicate_tool_ordinal ->
        Error "duplicate Keeper chat tool ordinal rows"
      | None ->
-       (match Provenance_index.find_opt index.valid provenance with
+       let* valid = index.valid.find provenance in
+       (match valid with
         | None -> Ok None
         | Some (Unique_provenance row) -> Ok (Some row.row_id)
         | Some Duplicate_provenance ->
@@ -476,7 +515,8 @@ let find_indexed_settled_failure index ~delivery_key =
     let terminal =
       { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Terminal_result }
     in
-    (match Provenance_index.find_opt index.valid terminal with
+    let* valid = index.valid.find terminal in
+    (match valid with
      | Some (Unique_provenance { row_id; role }) ->
        Ok (if Role.equal role Role.Request_failure then Some row_id else None)
      | None -> Ok None
@@ -484,10 +524,12 @@ let find_indexed_settled_failure index ~delivery_key =
 ;;
 
 let find_indexed_user_row index ~row_id =
-  match Hashtbl.find_opt index.user_rows row_id with
+  let* user_row = index.user_rows.find row_id in
+  match user_row with
   | None -> Ok None
   | Some (Indexed_user_row ({ delivery = Accepted_for delivery_key; _ } as row)) ->
-    (match quarantine_of index delivery_key with
+    let* quarantine = quarantine_of index delivery_key in
+    (match quarantine with
      | Some detail ->
        Error
          (Printf.sprintf "the delivery of user row %s has quarantined provenance: %s" row_id

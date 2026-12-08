@@ -133,7 +133,7 @@ let index_of_file ~next_folded (file : folded Fs_compat.private_jsonl_rows_from_
   next_folded := None;
   let open Result.Syntax in
   let* rows = scan_transcript_rows ~first_line:(row_count + 1) file.Fs_compat.rows in
-  List.iter (add_scanned_provenance index) rows.scanned;
+  let* () = add_scanned_provenances index rows.scanned in
   next_folded
   := Some
        { rows_end = file.Fs_compat.rows_end

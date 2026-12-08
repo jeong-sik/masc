@@ -4292,24 +4292,63 @@ let test_harness_followup_preserves_undrained_sample () =
       Eio.Promise.resolve first_started ();
       Eio.Promise.await first_release;
       (* The TUI reads harnessHealth over GraphQL (#57836), so the first
-         reply carries the GraphQL [data.harnessHealth] shape that
-         [Wire_work.decode_harness_health] accepts. *)
-      (200, Yojson.Safe.from_string
-         {|{"data":{"harnessHealth":{
-             "generatedAt":1.0,
-             "scopeNote":"",
-             "overview":{"evaluatorStatus":"HEALTHY","fallbackRatio":0.0,"lastSignalAt":null},
-             "calibration":{"totalVerdicts":1,"approveCount":1,"rejectCount":0,
-               "labeledCount":0,"falsePositiveCount":0,"falseNegativeCount":0,
-               "agreementRate":0.0,"fallbackCount":0,"distinctRuntimeCount":0,
-               "verdictsWithGeneratorRuntime":0,"distinctRuntimeRate":null,
-               "recentFallbackReasons":[],"unreadableRecordCount":0},
-             "recentVerdicts":[
-               {"timestamp":1.0,"taskId":"first-verdict","taskTitle":"",
-                "agentName":"","gate":"STRUCTURED_TOOL","decision":"APPROVE",
-                "reason":"","evaluatorRuntime":"","fallbackReason":null,
-                "notesHash":""}],
-             "recentVerdictsUnreadableCount":0}}}|}))
+         reply carries a typed [Harness_health_graphql_t.query_root] encoded
+         with [atdgen] inside the GraphQL [data] envelope. *)
+      let module Hh_t = Masc_tui_protocol.Harness_health_graphql_t in
+      let module Hh_j = Masc_tui_protocol.Harness_health_graphql_j in
+      let stub_root : Hh_t.query_root =
+        Hh_t.
+          {
+            harness_health =
+              {
+                generated_at = 1.0;
+                scope_note = "";
+                overview =
+                  {
+                    evaluator_status = HEALTHY;
+                    fallback_ratio = 0.0;
+                    last_signal_at = None;
+                  };
+                calibration =
+                  {
+                    total_verdicts = 1;
+                    approve_count = 1;
+                    reject_count = 0;
+                    labeled_count = 0;
+                    false_positive_count = 0;
+                    false_negative_count = 0;
+                    agreement_rate = 0.0;
+                    fallback_count = 0;
+                    distinct_runtime_count = 0;
+                    verdicts_with_generator_runtime = 0;
+                    distinct_runtime_rate = None;
+                    recent_fallback_reasons = [];
+                    unreadable_record_count = 0;
+                  };
+                recent_verdicts =
+                  [
+                    {
+                      timestamp = 1.0;
+                      task_id = "first-verdict";
+                      task_title = "";
+                      agent_name = "";
+                      gate = STRUCTURED_TOOL;
+                      decision = APPROVE;
+                      reason = "";
+                      evaluator_runtime = "";
+                      fallback_reason = None;
+                      notes_hash = "";
+                    };
+                  ];
+                recent_verdicts_unreadable_count = 0;
+              };
+          }
+      in
+      ( 200
+      , `Assoc
+          [ ( "data"
+            , Yojson.Safe.from_string (Hh_j.string_of_query_root stub_root) )
+          ] ))
     else (
       Eio.Promise.resolve second_started ();
       Eio.Promise.await second_release;

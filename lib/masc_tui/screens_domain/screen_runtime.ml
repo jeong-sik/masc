@@ -6999,14 +6999,25 @@ let render_connectors ~(model : Model.t) ~cache ~(rect : Rect.t)
               ~col_gap:(Layout.table_col_gap bp)
               ~scroll:rt.mcp_client_scroll_offset ~selected:sel
               ~focused:(Model.pane_focused model 2) ~columns rows)
-     | Observed.Value _ -> (
-         match read_failures with
-         | [] ->
+     | Observed.Value { data = (snap : Wire_runtime.mcp_clients_snapshot); _ } -> (
+         match snap.clients, snap.read_failures with
+         | _ :: _, failures ->
+             let hint =
+               match failures with
+               | [] -> None
+               | _ :: _ -> Some (String.concat " · " failures)
+             in
+             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp mcp_rect) ~theme
+               ?hint
+               (Say.resolve lang
+                  (Say.make ~ko:"필터와 일치하는 MCP 클라이언트 없음"
+                     ~en:"No MCP clients match the filter"))
+         | [], [] ->
              H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp mcp_rect) ~theme
                (Say.resolve lang
                   (Say.make ~ko:"연결된 MCP 클라이언트 없음"
                      ~en:"No connected MCP clients"))
-         | failures ->
+         | [], (_ :: _ as failures) ->
              H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp mcp_rect) ~theme
                ~hint:(String.concat " · " failures)
                (Say.resolve lang

@@ -4796,8 +4796,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( {
           m with
           runtime =
-            Runtime_store.apply_mcp_clients ~read_failures:snap.read_failures
-              ~observed_at:now snap.clients m.runtime;
+            Runtime_store.apply_mcp_clients ~observed_at:now snap m.runtime;
         }
       , [] )
   | Msg.Reply_mcp_clients (Error err) ->

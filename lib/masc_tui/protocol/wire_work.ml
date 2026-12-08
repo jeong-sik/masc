@@ -2379,7 +2379,6 @@ type harness_verdict_row = {
   gate : string;
   decision : harness_verdict_decision;
   reason : string;
-  verdict : string;
   evaluator_runtime : string;
   fallback_reason : string option;
   notes_hash : string;
@@ -2439,12 +2438,15 @@ let harness_evaluation_gate_to_string = function
   | Harness_health_graphql_t.INVALID_VERDICT -> "invalid_verdict"
   | Harness_health_graphql_t.EVALUATOR_UNAVAILABLE -> "evaluator_unavailable"
 
-let harness_verdict_to_string decision reason =
+let format_harness_verdict decision reason =
   match decision, reason with
-  | Harness_health_graphql_t.APPROVE, "" -> "approve"
-  | Harness_health_graphql_t.APPROVE, r -> "approve:" ^ r
-  | Harness_health_graphql_t.REJECT, "" -> "reject"
-  | Harness_health_graphql_t.REJECT, r -> "reject:" ^ r
+  | Harness_approve, "" -> "approve"
+  | Harness_approve, r -> "approve:" ^ r
+  | Harness_reject, "" -> "reject"
+  | Harness_reject, r -> "reject:" ^ r
+
+let harness_verdict_label (row : harness_verdict_row) =
+  format_harness_verdict row.decision row.reason
 
 let require_finite_float label f =
   if Float.is_finite f then Ok f
@@ -2483,7 +2485,6 @@ let decode_harness_verdict_row_graphql
         gate = harness_evaluation_gate_to_string row.gate;
         decision;
         reason = row.reason;
-        verdict = harness_verdict_to_string row.decision row.reason;
         evaluator_runtime = row.evaluator_runtime;
         fallback_reason;
         notes_hash = String.trim row.notes_hash;

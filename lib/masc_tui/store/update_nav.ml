@@ -6021,7 +6021,8 @@ let harness_verdict_detail_lines ~width (m : Model.t) : styled_line list =
       push (Printf.sprintf "Task: %s (%s)" v.task_title v.task_id);
       push (Printf.sprintf "Keeper: %s · Gate: %s" v.agent_name v.gate);
       push
-        (Printf.sprintf "Verdict: %s · Evaluator: %s" v.verdict
+        (Printf.sprintf "Verdict: %s · Evaluator: %s"
+           (Wire_work.harness_verdict_label v)
            v.evaluator_runtime);
       (match v.fallback_reason with
       | Some r ->

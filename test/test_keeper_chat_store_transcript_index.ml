@@ -1,12 +1,15 @@
 (** The append-once writers of [Keeper_chat_store] answer from an index of the
-    transcript's rows. They keep it between appends and bring it up to date
-    from the rows written since, their own and any other writer's. These cases
-    pin what a writer answers when the transcript changed between two of its
-    appends: the same as a writer that reads the whole file. *)
+    transcript's rows. They keep it between appends, in a file beside the
+    transcript, and bring it up to date from the rows written since, their
+    own and any other writer's. These cases pin what a writer answers when the
+    transcript changed between two of its appends: the same as a writer that
+    reads the whole file. *)
 
 open Alcotest
 module K = Masc.Keeper_chat_store
 module D = Keeper_chat_delivery_identity
+module Transcript_index = Masc.Keeper_chat_store_transcript_index
+module Sidecar = Masc.Keeper_chat_store_index_sidecar
 
 let keeper_name = "transcript-index-fixture"
 
@@ -660,6 +663,332 @@ let test_a_refused_key_refuses_its_user_rows () =
     | Error detail -> fail detail)
 ;;
 
+(* ── The index kept beside the transcript ── *)
+
+let index_path ~base_dir = K.chat_index_path (path ~base_dir)
+
+(* More rows than an index in memory used to keep (10,000). *)
+let long_transcript_rows = 12_000
+
+(* Rows of no delivery, as a long transcript holds them. *)
+let bulk_rows count =
+  String.concat
+    ""
+    (List.init count (fun i ->
+       Printf.sprintf {|{"id":"msg-bulk-%d","role":"assistant","content":"row %d","ts":1.0}|} i i
+       ^ "\n"))
+;;
+
+let write_long_transcript transcript =
+  Fs_compat.mkdir_p (Filename.dirname transcript);
+  write transcript (bulk_rows long_transcript_rows)
+;;
+
+(* The first row of [transcript] as bytes no reader can read, of the same
+   length, written through the path: the same inode and the same length. *)
+let spoil_first_row transcript =
+  let contents = In_channel.with_open_bin transcript In_channel.input_all in
+  let first = String.index contents '\n' in
+  write
+    transcript
+    (String.make first '#' ^ String.sub contents first (String.length contents - first))
+;;
+
+let with_index ~base_dir f =
+  let { Sidecar.sidecar; remade = (_ : string option) } =
+    unwrap (Sidecar.open_index (index_path ~base_dir))
+  in
+  Fun.protect ~finally:(fun () -> Sidecar.close sidecar) (fun () -> f sidecar)
+;;
+
+let end_of_index ~base_dir =
+  with_index ~base_dir (fun sidecar ->
+    match unwrap (Sidecar.read_end sidecar) with
+    | Some { Sidecar.end_offset; _ } -> end_offset
+    | None -> fail "the index has no end")
+;;
+
+(* Runs [sql] on the index file, as a process that is not the store would. *)
+let edit_index ~base_dir sql =
+  let db = Sqlite3.db_open (index_path ~base_dir) in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sqlite3.db_close db : bool))
+    (fun () ->
+       let rc = Sqlite3.exec db sql in
+       if not (Sqlite3.Rc.is_success rc) then fail (sql ^ ": " ^ Sqlite3.Rc.to_string rc))
+;;
+
+(* A row of the question "ghost" that the transcript never held. *)
+let ghost_row_sql =
+  let provenance =
+    { D.delivery_key = key "ghost"; transcript_slot = D.Accepted_user }
+  in
+  Printf.sprintf
+    "INSERT INTO valid_provenance (provenance, row_id, role) VALUES ('%s', 'msg-ghost', 'user')"
+    (Yojson.Safe.to_string (`Assoc (D.delivery_provenance_fields provenance)))
+;;
+
+(* T2: a long transcript whose first row became unreadable after its index
+   was made. A whole read refuses at line 1; the index reads only the rows
+   after its end. *)
+let test_an_update_reads_only_the_rows_after_the_index () =
+  with_store (fun base_dir ->
+    write_long_transcript (path ~base_dir);
+    check answer_testable "the first delivery" Appended (question "first" ~base_dir);
+    spoil_first_row (path ~base_dir);
+    check_refused "a whole read of the same bytes" ~needle:"at line 1"
+      (in_copy ~base_dir (question "next"));
+    check answer_testable "a delivery after the first row was spoiled" Appended
+      (question "next" ~base_dir);
+    check_present "the same delivery, asked again" (question "next" ~base_dir);
+    check_present "the delivery before it" (question "first" ~base_dir))
+;;
+
+(* T3: an index that does not describe the transcript is folded again from
+   the first row, and answers as a whole read does. A row the transcript
+   never held, written into the index, shows which index answered. *)
+let test_an_index_that_does_not_match_is_folded_again () =
+  let cases =
+    [ ( "its end has another sha256"
+      , fun ~base_dir ->
+          edit_index ~base_dir ghost_row_sql;
+          edit_index
+            ~base_dir
+            (Printf.sprintf
+               "UPDATE transcript_end SET prefix_sha256 = '%s'"
+               (String.make 64 'f')) )
+    ; ( "it has another schema version"
+      , fun ~base_dir ->
+          edit_index ~base_dir ghost_row_sql;
+          edit_index
+            ~base_dir
+            (Printf.sprintf "PRAGMA user_version=%Ld" (Int64.succ Sidecar.schema_version)) )
+    ; ( "SQLite cannot open it"
+      , fun ~base_dir ->
+          List.iter
+            (fun suffix ->
+               let file = index_path ~base_dir ^ suffix in
+               if Sys.file_exists file then Sys.remove file)
+            [ "-wal"; "-shm" ];
+          write (index_path ~base_dir) (String.make 4096 'x') )
+    ]
+  in
+  with_store (fun base_dir ->
+    warm ~base_dir;
+    edit_index ~base_dir ghost_row_sql;
+    check_present "the row written into the index, while the index is kept"
+      (question "ghost" ~base_dir));
+  List.iter
+    (fun (label, spoil) ->
+       with_store (fun base_dir ->
+         warm ~base_dir;
+         spoil ~base_dir;
+         List.iter
+           (fun (asked, deliver) ->
+              let whole_read = in_copy ~base_dir deliver in
+              check answer_testable (label ^ ": " ^ asked) whole_read (deliver ~base_dir))
+           [ "a question the transcript never held", question "ghost"
+           ; "a question it holds", question "warm"
+           ; "a reply it holds", reply "warm"
+           ]))
+    cases
+;;
+
+(* The root page of [table] in the index file, overwritten with bytes that
+   are no b-tree page. SQLite still opens the file and reads its header, its
+   schema and its other tables; every statement that reads [table] fails as a
+   malformed image. The page size and the root page are read from the file:
+   both are part of the documented file format. *)
+let spoil_index_table ~base_dir table =
+  let file = index_path ~base_dir in
+  let db = Sqlite3.db_open file in
+  let single sql =
+    let stmt = Sqlite3.prepare db sql in
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t))
+      (fun () ->
+         match Sqlite3.step stmt with
+         | Sqlite3.Rc.ROW -> Int64.to_int (Sqlite3.column_int64 stmt 0)
+         | rc -> fail (sql ^ ": " ^ Sqlite3.Rc.to_string rc))
+  in
+  let page_size, root =
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.db_close db : bool))
+      (fun () ->
+         ( single "PRAGMA page_size"
+         , single
+             (Printf.sprintf "SELECT rootpage FROM sqlite_master WHERE name = '%s'" table) ))
+  in
+  (* The last connection to close copied the write-ahead log into the file and
+     removed it, so the page in the file is the page SQLite reads. *)
+  check bool "no write-ahead log is left" false (Sys.file_exists (file ^ "-wal"));
+  let fd = Unix.openfile file [ Unix.O_WRONLY ] 0o600 in
+  Fun.protect
+    ~finally:(fun () -> Unix.close fd)
+    (fun () ->
+       ignore (Unix.lseek fd ((root - 1) * page_size) Unix.SEEK_SET : int);
+       let written = Unix.write fd (Bytes.make page_size 'x') 0 page_size in
+       check int "the whole page is overwritten" page_size written)
+;;
+
+(* T3, an index whose table SQLite cannot read although the file opens and
+   its end reads: the update that meets it is refused and removes the file,
+   and the next one folds the transcript from its first row into a new file
+   and answers as a whole read does. With no row to fold the lookup fails;
+   with another writer's row to fold the fold fails. *)
+let test_an_index_with_an_unreadable_table_is_removed () =
+  List.iter
+    (fun (label, before) ->
+       with_store (fun base_dir ->
+         warm ~base_dir;
+         spoil_index_table ~base_dir "valid_provenance";
+         before ~base_dir;
+         (match question "warm" ~base_dir with
+          | Refused (_ : string) -> ()
+          | (Appended | Present _) as answered ->
+            failf "%s: the update that met the spoiled table: %a" label pp_answer answered);
+         check bool (label ^ ": the index file is removed") false
+           (Sys.file_exists (index_path ~base_dir));
+         List.iter
+           (fun (asked, deliver) ->
+              let whole_read = in_copy ~base_dir deliver in
+              check answer_testable (label ^ ": " ^ asked) whole_read (deliver ~base_dir))
+           [ "a question it holds", question "warm"
+           ; "a reply it holds", reply "warm"
+           ; "a question it never held", question "never"
+           ]))
+    [ "a lookup fails", (fun ~base_dir:_ -> ())
+    ; "a fold fails", (fun ~base_dir -> append_raw ~base_dir (rows_of (question "other")))
+    ]
+;;
+
+(* T3, the check alone: a process that has not hashed the bytes before the
+   end hashes them all, and refuses bytes edited by hand while no process
+   ran. A process that has hashed them hashes only what came after. *)
+let test_a_new_process_refuses_a_prefix_edited_by_hand () =
+  let original = "row one\nrow two\n" in
+  let edited = "row 1!!\nrow two\n" in
+  let locked ?(inode = 2) contents : Fs_compat.private_jsonl_locked_file =
+    { locked_device = 1
+    ; locked_inode = inode
+    ; locked_length = String.length contents
+    ; read_locked = (fun ~offset ~length -> String.sub contents offset length)
+    }
+  in
+  let stored contents : Sidecar.transcript_end =
+    { device = 1
+    ; inode = 2
+    ; end_offset = String.length contents
+    ; row_count = 1
+    ; prefix_sha256 = Agent_core_sha256.(to_hex (digest_string contents))
+    }
+  in
+  let refused label = function
+    | Error (_ : string) -> ()
+    | Ok (_ : Transcript_index.hashed_prefix) -> fail (label ^ ": accepted")
+  in
+  let accepted label = function
+    | Ok hashed -> hashed
+    | Error detail -> fail (label ^ ": " ^ detail)
+  in
+  let first_row = "row one\n" in
+  let kept =
+    accepted "the first row" (Transcript_index.check_prefix None (locked original) (stored first_row))
+  in
+  ignore
+    (accepted "the bytes after what the process hashed"
+       (Transcript_index.check_prefix (Some kept) (locked original) (stored original))
+     : Transcript_index.hashed_prefix);
+  ignore
+    (accepted "the unedited bytes, in a new process"
+       (Transcript_index.check_prefix None (locked original) (stored original))
+     : Transcript_index.hashed_prefix);
+  refused "the edited bytes, in a new process"
+    (Transcript_index.check_prefix None (locked edited) (stored original));
+  refused "another inode" (Transcript_index.check_prefix None (locked ~inode:3 original) (stored original));
+  refused "a shorter file" (Transcript_index.check_prefix None (locked first_row) (stored original));
+  ignore
+    (accepted "the edited bytes, in the process that hashed the originals"
+       (Transcript_index.check_prefix
+          (Some (accepted "the originals" (Transcript_index.check_prefix None (locked original) (stored original))))
+          (locked edited)
+          (stored original))
+     : Transcript_index.hashed_prefix)
+;;
+
+(* T4: rows another writer appended past the index's end are folded by the
+   next update, and the end moves past them. *)
+let test_rows_appended_past_the_index_are_folded () =
+  with_store (fun base_dir ->
+    warm ~base_dir;
+    let before = end_of_index ~base_dir in
+    append_raw ~base_dir (rows_of (question "other"));
+    let file_length = String.length (bytes ~base_dir) in
+    check_present "the other writer's delivery" (question "other" ~base_dir);
+    check int "the index's end is the end of the transcript" file_length (end_of_index ~base_dir);
+    check bool "the end moved" true (file_length > before))
+;;
+
+(* T5 *)
+let test_a_purge_removes_the_index_file () =
+  with_store (fun base_dir ->
+    warm ~base_dir;
+    check bool "the index file is there" true (Sys.file_exists (index_path ~base_dir));
+    K.purge_transcript (path ~base_dir) ~remove:Sys.remove;
+    check bool "the index file is gone" false (Sys.file_exists (index_path ~base_dir));
+    check answer_testable "a delivery the purged transcript held" Appended
+      (question "warm" ~base_dir))
+;;
+
+(* T6, the writes the settle hook of a cancelled chat operation makes: its
+   tool rows and its settled failure. Seven Keepers with long transcripts
+   whose first row is unreadable write them at the same time. A write that
+   read the transcript from its first row would be refused at line 1. *)
+let test_settling_writes_read_only_new_rows () =
+  with_eio_fs (fun () ->
+    with_store (fun base_dir ->
+      let keepers = List.init 7 (Printf.sprintf "settling-keeper-%d") in
+      List.iter
+        (fun keeper_name ->
+           let transcript = K.chat_path ~base_dir ~keeper_name in
+           write_long_transcript transcript;
+           check answer_testable (keeper_name ^ ": its question") Appended
+             (K.append_user_message_once ~base_dir ~keeper_name ~delivery_key:(key keeper_name)
+                ~content:"question" ()
+              |> answer);
+           spoil_first_row transcript)
+        keepers;
+      let settled =
+        Eio.Fiber.List.map
+          (fun keeper_name ->
+             let call : K.tool_call =
+               { call_id = "call-" ^ keeper_name
+               ; execution_id = Some (Ids.Execution_id.of_string ("exec-" ^ keeper_name))
+               ; call_name = "Read"
+               ; args = "{}"
+               }
+             in
+             let tools =
+               K.append_tool_calls_once ~base_dir ~keeper_name ~delivery_key:(key keeper_name)
+                 ~tool_calls:[ call ] ()
+               |> answer
+             in
+             let failure =
+               K.append_settled_failure_once ~base_dir ~keeper_name
+                 ~delivery_key:(key keeper_name) ~content:"cancelled when the server stopped"
+                 ~route:(lazy K.Row_route.none) ()
+               |> answer
+             in
+             keeper_name, tools, failure)
+          keepers
+      in
+      List.iter
+        (fun (keeper_name, tools, failure) ->
+           check answer_testable (keeper_name ^ ": its tool rows") Appended tools;
+           check answer_testable (keeper_name ^ ": its settled failure") Appended failure)
+        settled))
+;;
+
 let () =
   run
     "keeper_chat_store_transcript_index"
@@ -721,6 +1050,33 @@ let () =
             "a cancelled fiber writes nothing"
             `Quick
             test_a_cancelled_fiber_writes_nothing
+        ] )
+    ; ( "the index kept beside the transcript"
+      , [ test_case
+            "an update reads only the rows after the index"
+            `Quick
+            test_an_update_reads_only_the_rows_after_the_index
+        ; test_case
+            "an index that does not match is folded again"
+            `Quick
+            test_an_index_that_does_not_match_is_folded_again
+        ; test_case
+            "an index with an unreadable table is removed"
+            `Quick
+            test_an_index_with_an_unreadable_table_is_removed
+        ; test_case
+            "a new process refuses a prefix edited by hand"
+            `Quick
+            test_a_new_process_refuses_a_prefix_edited_by_hand
+        ; test_case
+            "rows appended past the index are folded"
+            `Quick
+            test_rows_appended_past_the_index_are_folded
+        ; test_case "a purge removes the index file" `Quick test_a_purge_removes_the_index_file
+        ; test_case
+            "settling writes read only new rows"
+            `Slow
+            test_settling_writes_read_only_new_rows
         ] )
     ]
 ;;

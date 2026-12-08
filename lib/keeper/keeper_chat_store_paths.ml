@@ -9,6 +9,16 @@ let chat_dir base_dir =
 let chat_path ~base_dir ~keeper_name =
   Filename.concat (chat_dir base_dir) (sanitize_name keeper_name ^ ".jsonl")
 
+let chat_index_dirname = "keeper_chat_index"
+let chat_index_extension = ".sqlite3"
+
+(* [<masc>/keeper_chat/<keeper>.jsonl] -> [<masc>/keeper_chat_index/<keeper>.sqlite3] *)
+let chat_index_path path =
+  let masc_dir = Filename.dirname (Filename.dirname path) in
+  Filename.concat
+    (Filename.concat masc_dir chat_index_dirname)
+    (Filename.remove_extension (Filename.basename path) ^ chat_index_extension)
+
 let persistence_surface = "keeper_chat_store"
 
 let record_persistence_read_drop ~reason () =

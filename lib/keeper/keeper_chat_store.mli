@@ -681,12 +681,15 @@ val chat_path : base_dir:string -> keeper_name:string -> string
 (** [purge_transcript path ~remove] runs [remove path] for the transcript at
     [path] while no append-once delivery to it is in flight, and forgets what
     this process keeps from reading that file, whatever [remove] answers or
-    raises: the [load_all] cache and the provenance index of the append-once
-    writers. Both read only the rows after the ones they have read while the
-    file keeps its device and inode, is at least as long, and starts a row
-    where their reading ended, so a transcript removed any other way leaves
-    them behind, and a new file at the same path can match them by its inode
-    number. *)
+    raises: the [load_all] cache, and the provenance index of the append-once
+    writers with its file at {!chat_index_path}. The [load_all] cache reads
+    only the rows after the ones it has read while the file keeps its device
+    and inode, is at least as long, and starts a row where its reading ended,
+    so a transcript removed any other way leaves it behind, and a new file at
+    the same path can match it by its inode number. The index file keeps
+    the sha256 of the bytes it folded, and the first update of each process
+    compares it, so a later process reads a new file there from its first
+    row. *)
 val purge_transcript : string -> remove:(string -> 'a) -> 'a
 
 (** [load ~base_dir ~keeper_name] returns the most recent messages in
@@ -898,3 +901,11 @@ val load_turn_transcript_result :
 
 val chat_dirname : string
 (** The directory {!chat_dir} names below [<base>/.masc]. *)
+
+val chat_index_dirname : string
+(** The directory below [<base>/.masc] that holds, for each transcript, the
+    SQLite file of its provenance index. The files are derived from the
+    transcripts and reference no blob. *)
+
+val chat_index_path : string -> string
+(** [chat_index_path path] is the index file of the transcript at [path]. *)

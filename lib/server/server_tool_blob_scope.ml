@@ -85,6 +85,9 @@ let workspace =
   @ [ tree Keeper_gate_path.dirname
     ; tree Common.keepers_runtime_dirname
     ; tree Keeper_chat_store.chat_dirname
+      (* The provenance index of each transcript: delivery keys, row ids and
+         digests derived from the transcript, never a blob reference. *)
+    ; no_reference Keeper_chat_store.chat_index_dirname
     ; tree Workspace_utils_paths_backend.messages_dirname
     ; tree Workspace_init.traces_dirname
     ; tree Keeper_owned_job_invocation.requests_dirname

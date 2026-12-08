@@ -206,7 +206,7 @@ BrowserRead `mode=regions`는 화면의 의미 영역을 관측한다. 반환된
   elements 의 `within` 에 그대로 넘기면 그 영역의 컨트롤만 다시 읽는다.
 - 페이지 안의 입력(click, fill, select_option, scroll, 키)은 어느 브라우저에서나
   `BrowserInteract`를 쓰고 직전 URL을 `expectedUrl`로 전달한다. `BrowserAct`는
-  탭 열기·닫기, 히스토리, 대화상자, 업로드만 맡는다. 텍스트 입력과 Enter·제출은
+  탭 열기·닫기, 히스토리, 대화상자, 업로드와 Space 동작(`open_space`·`list_spaces`·`hand_off`·`take_over`)을 맡는다. 텍스트 입력과 Enter·제출은
   별개의 동작이다.
 - `page_url_changed`로 거절되면 현재 URL과 대상을 다시 관측한다. 새 expectedUrl은
   그 관측이 돌려준 URL이다.

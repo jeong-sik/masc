@@ -29,7 +29,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
   운영자가 말한 이름은 Profile일 수도 Space일 수도 있다.
 - 로그인이 든 페이지: BrowserAct `open_tab`(그 clientId)으로 탭을 열고, 그 탭에서 BrowserGoto(clientId, tabId)로 URL을 옮긴다.
 - 기능으로 고르기: 첫 BrowserTabs에 `requiredActions: ["hover", "type_text"]`를 주면 그 기능을 모두 구현한 연결을 찾는다.
-  HTML5 드롭은 `html5_drop`, 다운로드는 `list_downloads`, 실제 브라우저 확대는 `page_zoom`이다.
+  HTML5 드롭은 `html5_drop`, 다운로드는 `list_downloads`다.
   프레임은 snapshot으로 다룬다([고급 조작](references/advanced.md)).
   응답 `browserCapabilities.operations`의 tool/action/mode를 읽는다. constraints는 `requiredActions`에 준 기능의 행에만 붙는다.
   다른 기능의 constraints는 그 기능을 `requiredActions`에 넣고 같은 lane/clientId로 BrowserTabs를 다시 불러 읽는다.
@@ -48,7 +48,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
   연결을 다시 이어 live 인증 화면에서 계속한다. 별도 API·수집 버퍼는 그 화면의 관측이 아니다.
 - `complete=false`이면 `unavailableTabs`의 ID와 오류를 확인한다. 목록의 다른 탭은 계속 쓸 수 있다. 읽지 못한 탭은 열려 있을 수 있다.
 - 불가능한 기능 조합은 입력 전에 `required_browser_actions_unavailable`와 후보별 `missingActions`로 거절된다.
-  Safari는 현재 어댑터가 없고, 페이지 줌과 네이티브 타이핑을 한 브라우저에서 모두 요구하는 조합은 현재 지원하지 않는다.
+  ego 연결은 브라우저 줌(`page_zoom`)과 프레임 전용 읽기(`read_frames`)를 구현하지 않아 그 요구는 거절된다. Safari는 현재 어댑터가 없다.
 
 ## Ego Lite에서 읽고 입력하기
 

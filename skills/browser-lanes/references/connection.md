@@ -21,9 +21,10 @@ sandbox를 보여 준다.
   - `ambiguous_browser_clients`: `clients`에서 하나를 골라 그 clientId로 다시 부른다.
   - `selected_client_disconnected`: 고른 연결(`clientId`)이 끊겼다. 남은 연결이 있으면
     그 연결의 탭 목록부터 다시 읽고, 없으면 `no_live_client`와 같이 한다.
-  - `no_live_client`: 이 lane에 연결된 브라우저가 없다. `inventoryIssues`에 사용자 소유나
-    사라진 Space가 있으면 `take_over`(lane=live)로 되찾는다. 없으면 `open_space`로 내 Space를
-    열어 본다. 운영자가 붙인 ego 설치가 돌지 않으면 그 호출도 거절되고, 그때는 운영자에게 알린다.
+  - `no_live_client`: 이 lane에 연결된 브라우저가 없다. `inventoryIssues`에
+    사라진 Space가 있으면 `take_over`(lane=live)로 다시 연다. 번호로 선언한 Space는 거절되고 선언을
+    바꿔야 열린다. 사용자 소유로 남은 Space는 아래 「사용자 소유로 남은 Space 회수」대로 한다.
+    그 밖에는 `open_space`로 내 Space를 열어 본다. 운영자가 붙인 ego 설치가 돌지 않으면 그 호출도 거절되고, 그때는 운영자에게 알린다.
 - ego 연결(`ego_task_space`)에서 알아 둘 것:
   - 프레임은 snapshot으로 다룬다. snapshot이 iframe 내용을 ref와 함께 담고, 그 ref나 role·글
     `target`으로 프레임 안을 누르고 채운다.
@@ -31,7 +32,8 @@ sandbox를 보여 준다.
   - `drag_to`는 셀렉터 하나를 다른 셀렉터 위로 SDK의 `dragAndDrop`으로 끈다. 영수증에 `dialog`가
     없으면 입력이 풀린 것으로 본다.
   - 이동·닫기·입력은 그 공간에서 에이전트가 연 페이지에 한다(첫 페이지 `p1` 포함). 라벨이 없는 탭은
-    그대로는 거절되고, `adopt_tab`으로 맡으면 읽고 조작할 수 있다.
+    그대로는 거절되고, `adopt_tab`으로 맡으면 읽고 조작할 수 있다. 도구는 어느 Keeper가 연 탭인지
+    가리지 않으므로, 같이 쓰는 Space에서는 내가 연 탭에서 이동·입력·닫기를 한다.
   - 로그인이 필요한 사이트는 `open_tab`으로 그 주소를 열고 읽는다. 로그인 화면이나 캡차처럼
     사람이 해야 하는 단계가 나오면 아래 로그인 인계를 따른다.
 - 특정 탭을 읽을 수 없으면 그 문제를 알린다. 다른 탭에서 읽은 것은 그 탭의 결과로 적는다.
@@ -139,8 +141,9 @@ task가 끝나 사용자 소유로 남으면 live lane은 그 Space를 열지 �
 목록이 비고, `inventoryIssues`에 `ego_user_owned_space`(Space 이름, 관찰
 시각)가 올라온다. 이유 없이 비어 있는 게 아니라 거부 중이다.
 
-운영자가 `operator_space_id`로 선언한 Space는 BrowserAct `take_over`를
-`lane: "live"`로, clientId 없이 불러 되찾는다. worker가 `claimTaskSpace`로 소유권을
+운영자가 그 Space에서 계속하라고 답했으면 BrowserAct `take_over`를 `lane: "live"`로, clientId 없이
+불러 되찾는다. 운영자가 `operator_space_id`로 선언한 Space가 이렇게 돌아온다. 답이 없으면 `masc_ask`로
+묻고, 그동안은 `open_space`로 내 Space에서 일한다. worker가 `claimTaskSpace`로 소유권을
 돌려받고 스스로 다시 연결한다. 영수증은
 `reclaimed: true`와 Space 이름을 싣고 탭은 싣지 않는다. 이후 탭 목록부터
 다시 읽는다. `claimTaskSpace` 없이 `takeOverTaskSpace`를 쓰면 안전하게

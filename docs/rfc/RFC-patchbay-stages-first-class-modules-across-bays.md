@@ -134,48 +134,54 @@ type payload_ref_kind =
 | `Addon_output_ref` | `"addon_output"` | `run_id ^ "/" ^ installation_id ^ ":" ^ (output_id \| "act:" ^ action_id)` | `lib/lane_addon/` | 관측 fingerprint 또는 액션 영수증 `sha256` |
 | `Board_post_ref` | `"board_post"` | `post_id` (댓글 `post_id ^ "#c:" ^ comment_id`, 추천 `post_id ^ "#v:" ^ voter`) | `lib/board/` | 원장 행 내용 `sha256` |
 | `Turn_receipt_ref` | `"turn_receipt"` | `keeper_name ^ ":" ^ turn_id` | `lib/keeper/` | 턴 종단 영수증 digest |
-| `Fusion_run_ref` | `"fusion_run"` | `run_id` (`fusion_request.run_id`) | `lib/fusion_core/fusion_types.mli:445` (`Fusion_run_registry`) | 정규 `deliberation_evidence` JSON 또는 종단 degrade 사유 `sha256` |
+| `Fusion_run_ref` | `"fusion_run"` | `run_id` (`fusion_request.run_id`) | **`Fusion_evidence_store` (신규 추가, 통합 단계)**: `<base-path>/.masc/fusion/evidence/<run_id>.json` (현행 `Fusion_run_registry.run` `lib/fusion_core/fusion_run_registry.mli:54-73` 는 수명주기 메타데이터와 요약 `outcome` 만 저장하고 `Keeper_msg_async` 증거 전달은 `keeper_name` continuation channel 에 묶여 있으므로, Keeper 비의존 증거 저장소를 별도 추가한다) | 정규 `Fusion_types.deliberation_evidence` JSON (`lib/fusion_core/fusion_types.mli:445`) 또는 종단 degrade 봉투 `{ run_id; degraded_reason }` 파일의 `sha256` |
 | `Schedule_occurrence_ref` | `"schedule_occurrence"` | `schedule_id ^ ":" ^ occurrence_id` | `lib/schedule/schedule_occurrence_id.mli` | `sha256(schedule_id, occurrence_id, outcome_tag)` (`tick` \| `completed` \| `failed`) |
 | `Connector_message_ref` | `"connector_message"` | `connector_kind ^ ":" ^ channel_id ^ ":" ^ external_message_id` | 트리거 방출 전 영속 저장된 인바운드 봉투(`persist_before_model_call`) | 정규 인바운드 메시지 봉투 `sha256` |
-| `Candle_event_ref` | `"candle_event"` | `payout_event_id` (append-only `candle-ledger.jsonl` 행 ID) | `lib/candle/` | 정규 `candle` 이벤트 JSON `sha256` |
+| `Candle_event_ref` | `"candle_event"` | 단사 길이 접두 `len_prefixed [goal_id; request_id; verification_run_id]` (`"<len>:<goal_id>/<len>:<request_id>/<len>:<verification_run_id>"` — `Candle_event.Paid of Candle_payment.t` 의 `payment.identity : Candle_appraisal.identity`, `candle-ledger.jsonl` 스키마 변경 없음) | `lib/candle/candle_event.mli:142` · `lib/candle/candle_payment.mli:8` · `lib/candle/candle_appraisal.mli:3` (`candle-ledger.jsonl`) | 해당 `Paid` 행의 정규 `Candle_event.to_line` JSON `sha256` |
 
-- **포트별 `produced_ref_kinds`** (38개 `out_port` 생성자 망라 매칭):
-  - **순수 상태/장애 펄스 (`[]`)**: `Out_group_all_idle`, `Out_stalled` — 문서/사건 포인터가 없는 순수 신호다.
-  - **와일드카드 · 통과 포트 (`all_payload_ref_kinds`)**: `Out_all`, `Out_tool_called`, `Out_tool_succeeded`, `Out_tool_failed`, `Out_utility_fire`, `Out_switch_branch _`.
+- **포트별 `produced_ref_kinds`** (38개 `out_port` 생성자 망라 매칭 — 형제 스택 `#57826` `22a706398c99` `Patchbay_signal.produced_ref_kinds` 의 **엄격한 상위집합**을 유지해 기존 `goal:<id>` · `has_ref:*` 필터와 `out.stalled` 승격 배선을 좁히지 않는다):
+  - **순수 상태 펄스 (`[]`)**: `Out_group_all_idle` (문서/사건 포인터가 없는 유일한 순수 신호).
+  - **와일드카드 · 통과 · 원 봉투 포워딩 포트 (`all_payload_ref_kinds`)**: `Out_all`, `Out_stalled` (`Patch_stalled` 가 원 사건의 `env.refs` 를 그대로 전달하므로 `has_ref:task` · `goal:<id>` · `in.route_owner` · `in.deliberate` 유지), `Out_turn_closed`, `Out_addon_action_completed _`, `Out_tool_called`, `Out_tool_succeeded`, `Out_tool_failed`, `Out_utility_fire`, `Out_switch_branch _`.
   - **전용 도메인·모듈 출력**:
-    - `Out_turn_closed` → `[Turn_receipt_ref]`
-    - `Out_task_submitted | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled` → `[Task_ref]`
-    - `Out_verdict_approved | Out_verdict_rejected` → `[Verification_ref; Task_ref; Goal_ref]`
-    - `Out_artifact_published` → `[Artifact_ref]`
+    - `Out_task_submitted | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled` → `[Task_ref; Goal_ref]` (`#57826` 의 `goal:<id>` 필터 보존)
+    - `Out_verdict_approved | Out_verdict_rejected` → `[Verification_ref; Task_ref; Goal_ref; Artifact_ref]` (`#57826` 의 `Artifact_ref` 보존)
+    - `Out_artifact_published` → `[Artifact_ref; Task_ref; Goal_ref]` (`#57826` 의 `Task_ref` · `Goal_ref` 보존)
     - `Out_goal_phase_changed | Out_goal_verifying | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed` → `[Goal_ref]`
     - `Out_fusion_settled | Out_fusion_degraded` → `[Fusion_run_ref]`
     - `Out_board_post_published | Out_board_comment_published | Out_board_upvoted` → `[Board_post_ref]`
     - `Out_schedule_tick | Out_schedule_completed | Out_schedule_failed` → `[Schedule_occurrence_ref]`
     - `Out_connector_message_received | Out_connector_mention_received` → `[Connector_message_ref]`
-    - `Out_addon_output _ | Out_addon_action_completed _` → `[Addon_output_ref]`
+    - `Out_addon_output _` → `[Addon_output_ref]`
     - `Out_candle_payout_recorded` → `[Candle_event_ref; Goal_ref]`
 - **입력 포트별 `required_refs_of_in_port`** (`type ref_requirement = Req_any | Req_all_of of payload_ref_kind list | Req_at_least_one_of of payload_ref_kind list`):
-  - `In_group_route_owner` → `Req_all_of [Task_ref]` (`produced_ref_kinds` 에 `Task_ref` 필수).
-  - `In_fusion_deliberate` → `Req_at_least_one_of all_payload_ref_kinds` (읽을 수 있는 참조를 최소 1종 생산하는 출력만 허용; `Out_group_all_idle` · `Out_stalled` 연결은 저장/스냅 시점에 `Disjoint_payload_refs` 로 정적 거절).
+  - `In_group_route_owner` → `Req_all_of [Task_ref]` (`produced_ref_kinds` 에 `Task_ref` 필수; 예: `schedule:*.out.tick` · `board:*.out.post_published` → `group:*.in.route_owner` 는 `Disjoint_payload_refs` 로 정적 거절, 반면 `out.stalled` · `out.task_submitted` · `out.verdict_*` · `out.artifact_published` · `out.turn_closed` 는 허용).
+  - `In_fusion_deliberate` → `Req_at_least_one_of all_payload_ref_kinds` (읽을 수 있는 참조를 최소 1종 생산하는 출력만 허용; `Out_group_all_idle` 연결은 저장/스냅 시점에 `Disjoint_payload_refs` 로 정적 거절).
   - 그 외 모든 `in_port` → `Req_any`.
 
 ### 2.4 `fusion:<slug>.in.deliberate` 실행 · 영수증 · 복구 · Sample & Hold 계약
 
-`addon:*.in.act:<action_id>` (`RFC-a-patch-cable-connects-named-jacks-across-modules.md` §2)와 대칭이 되도록, 패치 케이블이 `fusion:<slug>.in.deliberate` 를 직접 깨울 때의 입력·권한·중복 방지·복구 규칙을 다음 6항으로 확정한다(`lib/fusion_core/fusion_types.mli:445,503-514`, [RFC-the-server-names-no-keeper-for-its-own-work.md](RFC-the-server-names-no-keeper-for-its-own-work.md) 준수).
+`addon:*.in.act:<action_id>` (`RFC-a-patch-cable-connects-named-jacks-across-modules.md` §2)와 대칭이 되도록, 패치 케이블이 `fusion:<slug>.in.deliberate` 를 직접 깨울 때의 입력·권한·중복 방지·복구 규칙을 다음 6항으로 확정한다(`lib/fusion_core/fusion_types.mli:445,503-514`, [RFC-the-server-names-no-keeper-for-its-own-work.md](RFC-the-server-names-no-keeper-for-its-own-work.md) 준수). 아래에서 현재 `main` 에 없는 저장소·타입 변경은 모두 통합 단계 **신규 추가/변경**으로 명시한다.
 
-1. **권한 및 실행 주체 (`actor` / authority)**: `in.deliberate` 케이블을 하나 이상 선언한 패치는 `[patch].operator_authority = true` 가 필수다(TOML 파서, `authorize_write`, GraphQL `savePatch`, UI/스티키 도킹 일관 강제). 런타임은 설정에서 가짜 Keeper 이름을 빌리지 않고 `Operator_configuration` 권한으로 실행하며 `preset = <slug>` (`runtime.toml` `[fusion.presets.<slug>]`, 미존재 시 `Preset_unknown <slug>` fail-closed), `trigger = Fusion_types.Operator_requested`, `depth = Fusion_depth.Top_level` (`Nested` 는 `Depth_exceeded` 로 재귀 차단), `roster = Fusion_types.preset_roster` 를 채운다.
-2. **수신 싱크 (`fusion_request.keeper` → 닫힌 `fusion_sink` 확장)**: 현행 `masc_fusion` 도구의 `keeper : string` chat lane 필드는 통합 단계에서 닫힌 합으로 일반화한다:
+1. **권한 및 실행 주체 (`actor` / authority)**: `in.deliberate` 케이블을 하나 이상 선언한 패치는 `[patch].operator_authority = true` 가 필수다(TOML 파서, `authorize_write`, GraphQL `savePatch`, UI/스티키 도킹 일관 강제). 런타임은 설정에서 가짜 Keeper 이름을 빌리지 않고 `Operator_configuration` 권한으로 실행하며 `preset = <slug>` (`runtime.toml` `[fusion.presets.<slug>]`, 미존재 시 `Preset_unknown <slug>` fail-closed), `web_tools = false` (`Fusion_policy.judge_web_tools_of ~req_web_tools:false` 로 `[fusion.presets.<slug>]` 각 seat 이 선언한 `web_tools` 설정만 따르며 비활성 seat 에 웹 도구를 강제 주입하지 않음), `trigger = Fusion_types.Operator_requested`, `depth = Fusion_depth.Top` (`Nested` 는 `Depth_exceeded` 로 재귀 차단), `roster = Fusion_types.preset_roster` 를 채운다.
+2. **수신 대상 및 증거 저장소 (`fusion_delivery_target` · `Fusion_evidence_store` — 신규 변경/추가)**: 현행 `fusion_request.keeper` 와 `Fusion_run_registry.run.keeper` (`lib/fusion_core/fusion_run_registry.mli:56`)는 통합 단계에서 기존 모듈 `lib/fusion/fusion_sink.ml` 과 이름이 겹치지 않는 닫힌 합으로 **신규 변경**한다:
    ```ocaml
-   type fusion_sink =
+   type fusion_delivery_target =
      | Keeper_chat_lane of string
-     | Patchbay_signal_sink of { patch_id : string; cable_id : string }
+     | Patchbay_signal_target of { patch_id : string; cable_id : string }
    ```
-   패치베이 경로는 특정 Keeper 의 chat lane 에 직접 쓰지 않고 종단 `deliberation_evidence` (`lib/fusion_core/fusion_types.mli:445`)를 `Fusion_run_registry` 에 영속 기록한 뒤 `Fusion_run_ref { id = run_id; revision_digest }` 포인터만 담은 봉투를 `fusion:<slug>.out.settled` (심판 성공) 또는 `fusion:<slug>.out.degraded` (`Deny _`, `skip_reason`, 심판 실패, 또는 복구 중단) 케이블로 방출한다.
+   현행 `Fusion_run_registry.run` 은 수명주기 메타데이터와 요약 `outcome` 만 저장하고 `deliberation_evidence` 는 `Keeper_msg_async` (Keeper continuation channel 결합)에만 있으므로, 통합 단계에서 Keeper 비의존 원자적 증거 저장소 **`Fusion_evidence_store` (`<base-path>/.masc/fusion/evidence/<run_id>.json`, 임시 파일 작성 + `rename`)를 신규 추가**한다. 패치베이 경로는 특정 Keeper 의 chat lane 이나 `Keeper_msg_async` 에 쓰지 않고, 종단 `deliberation_evidence` (또는 `Computed` 이전 실패 시 `{ run_id; degraded_reason }` 종단 degrade 봉투)를 `Fusion_evidence_store` 에 영속 기록한 뒤 `Fusion_run_registry` 수명주기를 갱신하고 `Fusion_run_ref { id = run_id; revision_digest }` 포인터만 `fusion:<slug>.out.settled` (심판 성공) 또는 `fusion:<slug>.out.degraded` (`Deny _`, `skip_reason`, 심판 실패, 또는 복구 중단) 케이블로 방출한다.
 3. **`prompt` 구성 (원문 산문 없는 `Payload_ref` 해소)**: 케이블 위에는 원문 산문을 싣지 않고 `refs : payload_ref list` 만 전달한다. 호스트는 런타임에서 `refs = []` 이면 모델 호출 없이 fail-closed 거절하고, 각 `(kind, id, revision_digest)` 를 `Operator_configuration` 읽기 권한으로 권위 있는 저장소(`authoritative_read_only`)에서 **정확히 지목된 리비전**으로 읽어 `[fusion.presets.<slug>]` 지시문과 정규 리비전 번들로 결정적 `prompt` 를 합성한다(어느 한 참조라도 조회·리비전 대조에 실패하면 모델 호출 없이 `out.degraded` 로 fail-closed 거절).
 4. **결정적 `request_id` (`run_id`)**:
    `request_id = "patchbay-fusion:" ^ sha256_hex(len_prefixed [patch_id; cable_id; preset_slug; subject_key; revision_digest])`
    로 발급하며 이를 `fusion_request.run_id` 로 그대로 사용한다. 서버 재시작·복구 뒤에도 같은 리비전 발화에 새 `run_id` 를 만들지 않는다.
-5. **호출 전 영속 영수증 (`persist_before_model_call`) 및 `unknown outcome` 비재시도**: 패널/심판 모델 호출 직전에 `(request_id, preset_slug, subject_key, revision_digest, status = Dispatched)` 영수증을 원자적으로 영속 저장한다(`docs/constitution.xml:207-210`). 재시작·크래시 복구 시 이미 `Dispatched` (결과 불명 `unknown outcome`) 또는 종단(`Settled` \| `Degraded`) 영수증이 존재하면 **다중 모델 심의를 절대 재실행하지 않으며**, 미종결 `Dispatched` 영수증은 `Degraded (Interrupted_unknown_outcome)` 로 종단 처리하고 다음 상위 `revision_digest` 전진을 기다린다.
+5. **3단계 크래시 안전 영수증 (`persist_before_model_call` + `unknown outcome` 비재시도 + 미방출 신호 재방출 — 신규 추가)**: `<base-path>/.masc/patchbay/fusion-receipts/` 에 다음 3단계 상태 영수증을 원자적으로 영속 저장한다(`docs/constitution.xml:207-210`):
+   - **`Dispatched`** (패널/심판 모델 호출 직전 저장): `(request_id, preset_slug, subject_key, revision_digest)`.
+   - **`Terminal_pending_emit of { port : [ `Settled | `Degraded ]; run_id : string; revision_digest : string }`** (`Fusion_evidence_store` 에 종단 증거/degrade 봉투를 원자 기록한 직후, 하류 케이블 방출 직전 저장).
+   - **`Emitted`** (하류 `out.settled` / `out.degraded` 트리거 방출 커밋 후 저장).
+   - **재시작·크래시 복구 규칙**:
+     - `Emitted`: 완료됨 — 무시(모델 재호출·신호 재방출 모두 없음).
+     - `Dispatched` (`unknown outcome`): **다중 모델 심의를 절대 재실행하지 않고**, `Fusion_evidence_store` 에 `Interrupted_unknown_outcome` degrade 봉투를 기록한 뒤 `Terminal_pending_emit { port = `Degraded; ... }` 로 전이하고 아래 재방출 규칙을 따른다.
+     - `Terminal_pending_emit` (종단 영수증 저장 후 케이블 방출 전 크래시): 모델 호출 없이 저장된 `Fusion_run_ref { id = run_id; revision_digest }` 를 해당 포트(`out.settled` \| `out.degraded`)로 **재방출**한 뒤 `Emitted` 로 전이해 신호 유실을 막는다.
 6. **케이블 발화 시점 Sample & Hold 대상에 `Mod_fusion` 포함**: `RFC-a-patch-cable-connects-named-jacks-across-modules.md` §6.2 1항의 per-cable Sample & Hold (`sample_hold_digests[(patch_id, cable_id, subject_key)]`) 적용 대상을 `Mod_keeper`, `Mod_group`, `Mod_addon`, **`Mod_fusion`** 네 종류로 명시한다. 이미 전달한 `revision_digest` 가 같은 케이블로 다시 도착하면 중복 심의를 즉시 억제하고 `Patch_stalled` 관측 봉투만 발행한다(`Mod_fusion` 은 `out.stalled` 포트가 없고 `out.all` 은 `Patch_stalled` 를 매칭하지 않으므로 재발화 순환이 생기지 않는다).
 
 ## 3. 개별 1급 페이스플레이트 법칙 (Un-Bucketing Law)
@@ -307,4 +313,4 @@ modules = ["keeper:na"]
 |---|---|---|
 | **L1 (본 RFC)** | 14종 1급 모듈 주소·포트 규격, Un-Bucketing 법칙, N-Bay 4단계 레이아웃 대수, `[[bays]]` TOML 문법 | `docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md` |
 | **L2 (`masc.patchbay_stage`)** | 순수 OCaml 라이브러리 `Patchbay_first_class` + `Patchbay_bay_layout` + `test/patchbay_stage/test_patchbay_stage.ml` | `#57829` 와 파일 중복 0건 |
-| **후속 통합 (`#57829` 착지 후)** | `lib/patchbay/` · `lib/graphql_patchbay.ml` (`Query.patchbay.bays`, `savePatch` `mounted`/`[[bays]]` 왕복 보존) · `lib/fusion_core/` (`fusion_sink` 일반화 + 영속 영수증 + Sample & Hold) · 대시보드 N-Bay 가로 레일 + `+ 모듈 꽂기` 서랍 연결 | **단일 정본 교체 (`legacy_residue`)**: `#57829` 의 6-생성자 `Patchbay_signal.module_addr`(`Mod_domain`), 7-생성자 `payload_ref_kind`, `Turnless_addon_cycle`/`validate_patch_union`, 고정 3열/2선반 UI 배치를 `Patchbay_first_class` 의 14-생성자 `module_addr` · 11-생성자 `payload_ref_kind` · `Turnless_async_cycle`/`validate_turnless_cycles` · N-Bay 배치로 **직접 대체·삭제**하며 이중 대수나 호환 어댑터를 남기지 않는다. |
+| **후속 통합 (`#57829` 착지 후)** | `lib/patchbay/` · `lib/graphql_patchbay.ml` (`Query.patchbay.bays`, `savePatch` `mounted`/`[[bays]]` 왕복 보존) · `lib/fusion_core/` (`fusion_delivery_target` 일반화 + `Fusion_evidence_store` 신규 추가 + 3단계 `Terminal_pending_emit` 영수증 + Sample & Hold) · 대시보드 N-Bay 가로 레일 + `+ 모듈 꽂기` 서랍 연결 | **단일 정본 교체 (`legacy_residue`)**: `#57829` 의 6-생성자 `Patchbay_signal.module_addr`(`Mod_domain`), 7-생성자 `payload_ref_kind`, `Turnless_addon_cycle`/`validate_patch_union`, 고정 3열/2선반 UI 배치를 `Patchbay_first_class` 의 14-생성자 `module_addr` · 11-생성자 `payload_ref_kind` · `Turnless_async_cycle`/`validate_turnless_cycles` · N-Bay 배치로 **직접 대체·삭제**하며 이중 대수나 호환 어댑터를 남기지 않는다. |

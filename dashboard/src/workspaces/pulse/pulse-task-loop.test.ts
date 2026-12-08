@@ -570,6 +570,43 @@ describe('pulse/pulse-task-loop', () => {
     expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY'])
   })
 
+  it('draws the window chosen again as the store holds it, under its own title and with the failure, when its read fails with a 5xx', async () => {
+    let dayFails = false
+    const requestedWindows = stubWindowReads((winVar) => {
+      if (winVar === 'DAY' && dayFails) return jsonResponse({ error: 'upstream down' }, 502)
+      return jsonResponse({
+        data: {
+          taskLoop: winVar === 'DAY'
+            ? { ...snapshot, windowDays: 1, approved: 4, rejected: 1 }
+            : { ...snapshot, windowDays: 7, approved: 6, rejected: 4 },
+        },
+      })
+    })
+    const card = (win: '24h' | '7d') => html`<${PulseTaskLoopCard} win=${win} onNavigate=${vi.fn()} />`
+
+    const view = render(card('24h'))
+    await waitFor(() => expect(verdictsText(view.container)).toBe('승인 4 · 반려 1 (반려 20%)'))
+    view.rerender(card('7d'))
+    await waitFor(() => expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)'))
+
+    // A task change makes both answers stale; the next read of 24h then fails with a 5xx.
+    act(() => {
+      resourceCache.invalidateTopics(['task'])
+    })
+    dayFails = true
+    view.rerender(card('24h'))
+    await waitFor(() => expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY']))
+
+    // The wait for a current 24h answer is over: 24h is drawn as the store
+    // holds it, under its own title, with what became of the read.
+    await waitFor(() => {
+      expect(windowPill(view.container)).toBe('24h')
+      expect(verdictsText(view.container)).toBe('승인 4 · 반려 1 (반려 20%)')
+      expect(view.container.querySelector('[data-testid="pulse-task-loop-refresh-error"]')?.textContent)
+        .toContain('검증 루프 새로고침 실패')
+    })
+  })
+
   it('shows the answer a window already holds, and reads nothing, when it is chosen again within the TTL', async () => {
     const requestedWindows = stubWindowReads((winVar) => jsonResponse({
       data: {

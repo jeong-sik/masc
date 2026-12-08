@@ -14,14 +14,23 @@
  * - This module is the one owner of a query reference. It lets the reference
  *   go when the session epoch moves on.
  * - A view asks `useStoreRead` what it can show. The answer comes from the
- *   preparation and the cache record alone, and a view keeps no flag of its
- *   own about a read, so one that mounts after a read has ended and one that
- *   was there from the start agree on what is happening.
+ *   preparation, the cache record and what the store holds, and a view keeps
+ *   no flag of its own about a read, so one that mounts after a read has
+ *   ended and one that was there from the start agree on what is happening.
+ * - The store can hold only part of an answer: another query writes the same
+ *   records with fewer fields. Such an answer is not drawn; it is read again.
  */
 
 import { useEffect } from 'react'
 import { loadQuery, type PreloadedQuery } from 'react-relay'
-import type { ConcreteRequest, Environment, OperationType } from 'relay-runtime'
+import {
+  createOperationDescriptor,
+  getRequest,
+  type ConcreteRequest,
+  type Environment,
+  type OperationDescriptor,
+  type OperationType,
+} from 'relay-runtime'
 import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { ok, type Result } from '../lib/result'
@@ -54,7 +63,6 @@ export interface StoreReadSpec<Q extends OperationType> {
   readonly variables: Q['variables']
   readonly ttlMs: number
   readonly topics: readonly string[]
-  readonly retainOnRetryableError?: boolean
 }
 
 /** What a view needs of a read to tell one answer from the next and to refuse one. */
@@ -74,6 +82,8 @@ export interface StoreReadAnswers {
 
 export interface StoreRead<Q extends OperationType> extends StoreReadAnswers {
   readonly key: string
+  /** The query as the Relay store is asked about it. */
+  readonly operation: OperationDescriptor
   readonly preparation: ReadonlySignal<StoreReadPreparation<Q>>
   /**
    * Reads for `reason`. `resourceCache` decides whether that joins a read
@@ -86,6 +96,7 @@ export interface StoreRead<Q extends OperationType> extends StoreReadAnswers {
 }
 
 export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>): StoreRead<Q> {
+  const operation = createOperationDescriptor(getRequest(spec.node), spec.variables)
   const preparation = signal<StoreReadPreparation<Q>>({ kind: 'unprepared' })
   const answers = signal(0)
 
@@ -142,12 +153,7 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
     return resourceCache.fetch<StoreReadReceipt>(
       spec.key,
       (abort) => readIntoStore(prepared.environment, abort),
-      {
-        ttlMs: spec.ttlMs,
-        topics: spec.topics,
-        reason,
-        retainOnRetryableError: spec.retainOnRetryableError === true,
-      },
+      { ttlMs: spec.ttlMs, topics: spec.topics, reason },
     )
   }
 
@@ -159,7 +165,7 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
     if (!resourceCache.isFetching(spec.key)) resourceCache.invalidateKey(spec.key)
   }
 
-  return { key: spec.key, preparation, answers, refresh, invalidate, refuse }
+  return { key: spec.key, operation, preparation, answers, refresh, invalidate, refuse }
 }
 
 /** A read that did not answer, as `resourceCache` records it. */
@@ -170,7 +176,7 @@ export type UnansweredRead = Extract<
 
 /**
  * What a view can show.
- * - `reading`: the store has no answer yet.
+ * - `reading`: the store has no answer yet, or only part of one.
  * - `not_permitted`: the signed-in session may not read the member workspace.
  * - `unreadable`: the first read did not answer.
  * - `readable`: the store holds an answer, current or not. `refreshing` says a
@@ -207,7 +213,6 @@ function refreshErrorOf(recorded: Observed<StoreReadReceipt>): ApiError | null {
     case 'failed':
       return recorded.error
     case 'value':
-      return recorded.refreshError ?? null
     case 'loading':
     case 'absent':
     case 'unreported':
@@ -215,15 +220,43 @@ function refreshErrorOf(recorded: Observed<StoreReadReceipt>): ApiError | null {
   }
 }
 
-/** Reads the signals of a read, so the component that calls it follows them. */
-export function storeReadOpening<Q extends OperationType>(read: StoreRead<Q>): StoreReadOpening<Q> {
+/** What a read's signals and the store say, taken together so a view and its effect agree. */
+interface StoreReadState<Q extends OperationType> {
+  readonly environment: Environment
+  readonly preparation: StoreReadPreparation<Q>
+  readonly recorded: Observed<StoreReadReceipt>
+  /**
+   * The store holds an answer for this read, but only part of it: another
+   * query wrote the same records with fewer fields, and a field this read
+   * selects is not there. A view that drew it would read `undefined`.
+   */
+  readonly incomplete: boolean
+}
+
+/**
+ * Reads the signals of a read, so the component that calls it follows them.
+ * `null` for a session that may not read the member workspace.
+ */
+function readStoreState<Q extends OperationType>(read: StoreRead<Q>): StoreReadState<Q> | null {
   // The epoch is read as a signal: the environment changes with it.
   void sessionEpoch.value
-  if (!canAccessMemberWorkspace(authSession.value)) return { kind: 'not_permitted' }
+  if (!canAccessMemberWorkspace(authSession.value)) return null
   const environment = getRelayEnvironment()
   const preparation = read.preparation.value
   const recorded = resourceCache.observe<StoreReadReceipt>(read.key).value
-  if (preparation.kind !== 'answered' || preparation.environment !== environment) {
+  const answered = preparation.kind === 'answered' && preparation.environment === environment
+  return {
+    environment,
+    preparation,
+    recorded,
+    incomplete: answered && environment.check(read.operation).status === 'missing',
+  }
+}
+
+function openingOf<Q extends OperationType>(state: StoreReadState<Q> | null): StoreReadOpening<Q> {
+  if (state === null) return { kind: 'not_permitted' }
+  const { environment, preparation, recorded, incomplete } = state
+  if (preparation.kind !== 'answered' || preparation.environment !== environment || incomplete) {
     return openingBeforeAnswer(recorded)
   }
   return {
@@ -235,17 +268,28 @@ export function storeReadOpening<Q extends OperationType>(read: StoreRead<Q>): S
   }
 }
 
+/** Reads the signals of a read, so the component that calls it follows them. */
+export function storeReadOpening<Q extends OperationType>(read: StoreRead<Q>): StoreReadOpening<Q> {
+  return openingOf(readStoreState(read))
+}
+
 /**
  * `storeReadOpening` for the view that owns the read: it also reads when it
  * mounts. A read the opening event already started is joined or, within its
- * TTL, kept.
+ * TTL, kept. A store that holds only part of the answer is read again at the
+ * moment it turns out so, once: a read that is out brings a whole answer
+ * itself, and `incomplete` is a boolean, so a store that stays partial does
+ * not read again and again.
  */
 export function useStoreRead<Q extends OperationType>(read: StoreRead<Q>): StoreReadOpening<Q> {
-  const opening = storeReadOpening(read)
+  const state = readStoreState(read)
   const epoch = sessionEpoch.value
-  const permitted = opening.kind !== 'not_permitted'
+  const permitted = state !== null
+  const incomplete = state !== null && state.incomplete
   useEffect(() => {
-    if (permitted) void read.refresh('mount')
-  }, [read, epoch, permitted])
-  return opening
+    if (!permitted) return
+    if (incomplete) read.refuse()
+    void read.refresh('mount')
+  }, [read, epoch, permitted, incomplete])
+  return openingOf(state)
 }

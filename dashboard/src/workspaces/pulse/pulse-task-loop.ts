@@ -426,10 +426,14 @@ export function PulseTaskLoopCard(props: {
   const epoch = sessionEpoch.value
   const requested = useStoreRead(taskLoopReadOf(win))
   const [shown, setShown] = useState<TimeWindow>(win)
-  // A window is drawn once its answer is current. Until then the card keeps
-  // the window it was showing, so the title and the figures always name the
-  // same window and an answer from an earlier visit that a change has since
-  // made stale is not drawn as it stands.
+  // Choosing another window: the card keeps the window it was showing until
+  // the chosen one is current, so the title and the figures name the same
+  // window and an answer from an earlier visit that a change has since made
+  // stale is not swapped in as it stands. A window that is open from the start
+  // (`shown === win`) draws what the store holds, stale or not, while it is
+  // read again, as the Goals tab does. A read of the chosen window that fails
+  // ends the wait: its stale figures are drawn under its own title, with the
+  // failure.
   const settled = requested.kind !== 'reading' && !(requested.kind === 'readable' && requested.refreshing)
   if (settled && shown !== win) setShown(win)
   const showing = settled || shown === win ? win : shown

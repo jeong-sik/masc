@@ -39,7 +39,6 @@ function taskLoopReadFor(win: TimeWindow): StoreRead<pulseTaskLoopQuery> {
     variables: { window: taskLoopWindowOf(win) },
     ttlMs: TASK_LOOP_TTL_MS,
     topics: [...PULSE_TASK_LOOP_TOPICS],
-    retainOnRetryableError: true,
   })
 }
 

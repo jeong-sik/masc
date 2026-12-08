@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { err, ok } from '../../lib/result'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { SUBSCRIPTIONS_PATH } from '../runtime/addon-subscriptions'
@@ -94,6 +94,11 @@ import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-rel
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import { WorkflowsTab } from './workflows-tab'
+
+// A patch left unsaved outlives the rack for the signed-in session. Each test starts a new one.
+beforeEach(() => {
+  bumpSessionEpoch()
+})
 
 function makeUtilities(): readonly PatchbayUtility[] {
   return [
@@ -1770,6 +1775,142 @@ describe('PatchbayRack DOM integration', () => {
 
     await dragCableOutOf(OUT_JACK)
     expect(armedStrip()).toBeNull()
+  })
+
+  /* ── An unsaved patch outlives the rack ─────────────────────────── */
+
+  const leaveRack = async () => {
+    await act(async () => {
+      render(null, { container })
+    })
+  }
+  const saveButton = () => container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
+  const patchSelect = () => container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
+  const connectByDrag = async () => {
+    await dragCableOutOf(OUT_JACK)
+    await act(async () => {
+      fireEvent.pointerUp(jackEl(IN_JACK)!, pointerAt(320, 350))
+    })
+  }
+  const leavePage = (): boolean => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('shows the unsaved patch again when the rack is left and reopened, until it is saved', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack(blankRackSnapshot(), { savedCalls })
+    expect(leavePage()).toBe(false)
+    await connectByDrag()
+    expect(cableCount()).toBe(1)
+    expect(leavePage()).toBe(true)
+
+    await leaveRack()
+    expect(leavePage()).toBe(true)
+    await mountRack(blankRackSnapshot(), { savedCalls })
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+    expect(saveButton().disabled).toBe(false)
+    expect(saveButton().textContent).toContain('*')
+
+    await act(async () => {
+      fireEvent.click(saveButton())
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.toml).toContain(`from = "${OUT_JACK}"`)
+    expect(leavePage()).toBe(false)
+
+    // Saved: reopening shows what the workspace holds.
+    await leaveRack()
+    await mountRack(blankRackSnapshot())
+    expect(cableCount()).toBe(0)
+    expect(saveButton().disabled).toBe(true)
+  })
+
+  it('brings back a patch that was never saved as a new one', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const noPatches: PatchbaySnapshot = { ...makeFixtureSnapshot(), patches: [] }
+    await mountRack(noPatches)
+    await connectByDrag()
+    expect(patchSelect().value).toBe('patch-1')
+
+    await leaveRack()
+    await mountRack(noPatches, { savedCalls })
+    expect(patchSelect().value).toBe('patch-1')
+    expect(cableCount()).toBe(1)
+    await act(async () => {
+      fireEvent.click(saveButton())
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.id).toBe('patch-1')
+  })
+
+  it('keeps the unsaved patch through the load that follows reopening, and drops it on a refresh', async () => {
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      loadSnapshot: vi.fn(async () => ok(blankRackSnapshot())),
+    }
+    const mountLoading = async (refreshToken: number) => {
+      await act(async () => {
+        render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport, refreshToken }), { container })
+      })
+      await waitFor(() => {
+        expect(chassisEl().getAttribute('data-loading')).toBe('false')
+      })
+    }
+    await mountLoading(0)
+    await connectByDrag()
+    expect(cableCount()).toBe(1)
+
+    await leaveRack()
+    await mountLoading(0)
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+    expect(cableCount()).toBe(1)
+    expect(saveButton().disabled).toBe(false)
+    // The rack around the patch is the one just loaded.
+    expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
+
+    await mountLoading(1)
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
+    expect(cableCount()).toBe(0)
+    expect(leavePage()).toBe(false)
+    await leaveRack()
+    await mountLoading(1)
+    expect(cableCount()).toBe(0)
+  })
+
+  it('keeps the patch that a preset preview set aside, not the preview', async () => {
+    await mountRack(blankRackSnapshot())
+    await connectByDrag()
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-exit"]')).not.toBeNull()
+
+    await leaveRack()
+    await mountRack(blankRackSnapshot())
+    expect(container.querySelector('[data-testid="pb-preset-exit"]')).toBeNull()
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+  })
+
+  it('forgets the unsaved patch when the session changes', async () => {
+    await mountRack(blankRackSnapshot())
+    await connectByDrag()
+    await leaveRack()
+    bumpSessionEpoch()
+    expect(leavePage()).toBe(false)
+    await mountRack(blankRackSnapshot())
+    expect(cableCount()).toBe(0)
+    expect(saveButton().disabled).toBe(true)
   })
 
   it('shows every Keeper 받은함 jack before a cable is picked up', async () => {

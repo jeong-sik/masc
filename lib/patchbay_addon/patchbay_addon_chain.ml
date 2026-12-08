@@ -1146,7 +1146,7 @@ let validate_and_layout_chain ~preset_slug_str ~title ~summary ~mounted ~cables 
   let* () = check_cables cables in
   let edges =
     List.map
-      (fun (c : BL.cable_edge) -> (c.from_jack.FC.owner, c.to_jack.FC.owner))
+      (fun (c : BL.cable_edge) -> (c.from_jack.FC.owner, c.to_jack.FC.target))
       cables
   in
   let* () =
@@ -1207,12 +1207,12 @@ let build_observation_delivery_chain
     [ BL.
         { id = "schedule-to-addon-refresh"
         ; from_jack = FC.{ owner = sched_mod; port = Out_schedule_tick }
-        ; to_jack = FC.{ owner = addon_mod; port = In_addon_refresh }
+        ; to_jack = FC.{ target = addon_mod; port = In_addon_refresh }
         }
     ; BL.
         { id = "addon-output-to-team"
         ; from_jack = FC.{ owner = addon_mod; port = Out_addon_output output_id }
-        ; to_jack = FC.{ owner = team_mod; port = In_group_dispatch_one }
+        ; to_jack = FC.{ target = team_mod; port = In_group_dispatch_one }
         }
     ]
   in
@@ -1250,18 +1250,18 @@ let build_verification_deliberation_chain
     [ BL.
         { id = "task-to-addon-act"
         ; from_jack = FC.{ owner = tasks_mod; port = Out_task_submitted }
-        ; to_jack = FC.{ owner = addon_mod; port = In_addon_act action_id }
+        ; to_jack = FC.{ target = addon_mod; port = In_addon_act action_id }
         }
     ; BL.
         { id = "addon-act-to-fusion"
         ; from_jack =
             FC.{ owner = addon_mod; port = Out_addon_action_completed action_id }
-        ; to_jack = FC.{ owner = fusion_mod; port = In_fusion_deliberate }
+        ; to_jack = FC.{ target = fusion_mod; port = In_fusion_deliberate }
         }
     ; BL.
         { id = "fusion-settled-to-team"
         ; from_jack = FC.{ owner = fusion_mod; port = Out_fusion_settled }
-        ; to_jack = FC.{ owner = team_mod; port = In_group_dispatch_one }
+        ; to_jack = FC.{ target = team_mod; port = In_group_dispatch_one }
         }
     ]
   in

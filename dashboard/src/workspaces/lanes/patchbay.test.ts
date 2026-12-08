@@ -63,6 +63,7 @@ import {
   parseGateExpr,
   parseHookPoint,
   patchRequiresOperatorAuthority,
+  removeUtilityFromPatch,
   renderPatchToml,
   validatePatchSlug,
   type PatchbayCable,
@@ -1635,6 +1636,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   operatorAuthority: false,
                   archetype: 'PIPELINE',
                   cover: 'it-studio',
+                  mounted: ['keeper:b-1'],
+                  bays: [{ bayId: 'intake', title: 'Intake', modules: ['keeper:b-1'] }],
                   toml: '[patch]\nname = "Patch A"\n',
                   utilities: [
                     {
@@ -1670,6 +1673,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   operatorAuthority: true,
                   archetype: null,
                   cover: null,
+                  mounted: [],
+                  bays: [],
                   toml: '[patch]\nname = "Patch B"\n',
                   utilities: [
                     {
@@ -1756,6 +1761,11 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     if (!res.ok) return
     expect(calls[0]?.method).toBe('GET')
     expect(calls[0]?.url).toContain('operationName=PatchbayRelayQuery')
+    // The editor draws neither yet; it must still read them to write them back on save.
+    expect(res.value.patches.map((p) => [p.mounted, p.bays])).toEqual([
+      [['keeper:b-1'], [{ bayId: 'intake', title: 'Intake', modules: ['keeper:b-1'] }]],
+      [[], []],
+    ])
     expect(res.value.availableTools[0]?.outPorts).toEqual(['all', 'called', 'succeeded', 'failed'])
     expect(res.value.availableAddons[0]?.inPorts).toEqual(['refresh', 'act:publish_card'])
     expect(res.value.unresolvedKeepers[0]?.groupRef).toBe('ghost')
@@ -2007,6 +2017,92 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       expect(preset.patch.toml).toContain(`archetype = "${preset.archetype}"`)
       expect(preset.patch.toml).toContain(`cover = "${preset.cover}"`)
     }
+  })
+
+  it('writes mounted modules and pinned bays back when a patch is saved', () => {
+    const patch: PatchbayPatch = {
+      id: 'staged',
+      name: 'Staged',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      mounted: ['keeper:scout', 'utility:hold'],
+      bays: [
+        { bayId: 'intake', title: 'Intake "first"', modules: ['domain:tasks', 'keeper:scout'] },
+        { bayId: 'review', title: 'Review', modules: ['utility:hold'] },
+      ],
+      toml: '',
+      utilities: [{ id: 'hold', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] }],
+      cables: [],
+      inserts: [],
+    }
+    const toml = renderPatchToml(patch)
+    // `mounted` is a key of [patch], so it sits before the first table header.
+    const header = toml.split('[[')[0] ?? ''
+    expect(header).toContain('mounted = ["keeper:scout", "utility:hold"]')
+    expect(toml).toContain(
+      ['[[bays]]', 'id = "intake"', 'title = "Intake \\"first\\""', 'modules = ["domain:tasks", "keeper:scout"]'].join('\n'),
+    )
+    expect(toml).toContain(['[[bays]]', 'id = "review"', 'title = "Review"', 'modules = ["utility:hold"]'].join('\n'))
+    expect(toml.indexOf('id = "intake"')).toBeLessThan(toml.indexOf('id = "review"'))
+
+    // A patch with neither writes neither key.
+    const bare = renderPatchToml({ ...patch, mounted: [], bays: [] })
+    expect(bare).not.toContain('mounted =')
+    expect(bare).not.toContain('[[bays]]')
+    const { mounted: _mounted, bays: _bays, ...withoutBoth } = patch
+    expect(renderPatchToml(withoutBoth)).toBe(bare)
+  })
+
+  it('removes a utility with its cables, its mounted card and its place in pinned bays', () => {
+    const patch: PatchbayPatch = {
+      id: 'staged',
+      name: 'Staged',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      mounted: ['keeper:scout', 'utility:hold', 'utility:holder'],
+      bays: [
+        { bayId: 'intake', title: 'Intake', modules: ['keeper:scout', 'utility:hold'] },
+        { bayId: 'review', title: 'Review', modules: ['utility:hold'] },
+      ],
+      toml: '',
+      utilities: [
+        { id: 'hold', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] },
+        { id: 'holder', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] },
+      ],
+      cables: [
+        {
+          id: 'into-hold',
+          fromJack: 'keeper:scout.out.turn_closed',
+          toJack: 'utility:hold.in.signal',
+          wake: 'CARRY',
+          whenFilter: 'any',
+          excludeActor: false,
+          gate: null,
+          lastDigest: null,
+        },
+        {
+          id: 'into-holder',
+          fromJack: 'keeper:scout.out.turn_closed',
+          toJack: 'utility:holder.in.signal',
+          wake: 'CARRY',
+          whenFilter: 'any',
+          excludeActor: false,
+          gate: null,
+          lastDigest: null,
+        },
+      ],
+      inserts: [],
+    }
+    const next = removeUtilityFromPatch(patch, 'hold')
+    expect(next.utilities.map((u) => u.id)).toEqual(['holder'])
+    expect(next.cables.map((c) => c.id)).toEqual(['into-holder'])
+    // `utility:holder` only shares a prefix with the removed address and stays.
+    expect(next.mounted).toEqual(['keeper:scout', 'utility:holder'])
+    // The server refuses a pinned bay with no module, so `review` goes with its last card.
+    expect(next.bays).toEqual([{ bayId: 'intake', title: 'Intake', modules: ['keeper:scout'] }])
+    expect(renderPatchToml(next)).not.toContain('utility:hold"')
   })
 
   it('classifies 4 archetypes, 5 topic domains, and 3-tier scale with urgent-never-collapsed guard', () => {

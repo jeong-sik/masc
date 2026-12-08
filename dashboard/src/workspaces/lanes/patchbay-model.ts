@@ -133,6 +133,13 @@ export interface PatchbayInsert {
   readonly gate: string | null
 }
 
+/** A stage the operator pinned: one `[[bays]]` table of the patch TOML. */
+export interface PatchbayBayPin {
+  readonly bayId: string
+  readonly title: string
+  readonly modules: readonly string[]
+}
+
 export interface PatchbayPatch {
   readonly id: string
   readonly name: string
@@ -141,6 +148,10 @@ export interface PatchbayPatch {
   readonly operatorAuthority: boolean
   readonly archetype?: LaneArchetype | null
   readonly cover?: string | null
+  /** `[patch].mounted`: module addresses kept on the rack. Absent means none. */
+  readonly mounted?: readonly string[]
+  /** `[[bays]]`: the pinned stages as stored. Absent means none. */
+  readonly bays?: readonly PatchbayBayPin[]
   readonly toml: string
   readonly utilities: readonly PatchbayUtility[]
   readonly cables: readonly PatchbayCable[]
@@ -1053,6 +1064,19 @@ export function renderPatchToml(patch: PatchbayPatch): string {
   if (cover !== null) {
     lines.push(`cover = ${quoteTomlString(cover)}`)
   }
+  // The editor draws neither yet, so it writes back what it read: a save that
+  // left them out would drop the cards and pinned stages from the file.
+  const mounted = patch.mounted ?? []
+  if (mounted.length > 0) {
+    lines.push(`mounted = ${renderTomlStringArray(mounted)}`)
+  }
+  for (const bay of patch.bays ?? []) {
+    lines.push('')
+    lines.push('[[bays]]')
+    lines.push(`id = ${quoteTomlString(bay.bayId)}`)
+    lines.push(`title = ${quoteTomlString(bay.title)}`)
+    lines.push(`modules = ${renderTomlStringArray(bay.modules)}`)
+  }
 
   for (const util of patch.utilities) {
     lines.push('')
@@ -1104,6 +1128,28 @@ export function renderPatchToml(patch: PatchbayPatch): string {
 
   lines.push('')
   return lines.join('\n')
+}
+
+/**
+ * Removes a utility with everything that names it: its cables, and its card in
+ * `mounted` and in the pinned bays. The server refuses a patch that places a
+ * utility it does not declare, and a pinned bay must keep at least one module,
+ * so a bay left with none is removed too.
+ */
+export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string): PatchbayPatch {
+  const address = `utility:${utilityId}`
+  const jackPrefix = `${address}.`
+  return {
+    ...patch,
+    utilities: patch.utilities.filter((u) => u.id !== utilityId),
+    cables: patch.cables.filter(
+      (c) => !c.fromJack.startsWith(jackPrefix) && !c.toJack.startsWith(jackPrefix),
+    ),
+    mounted: (patch.mounted ?? []).filter((m) => m !== address),
+    bays: (patch.bays ?? [])
+      .map((bay) => ({ ...bay, modules: bay.modules.filter((m) => m !== address) }))
+      .filter((bay) => bay.modules.length > 0),
+  }
 }
 
 export function extractJackModuleKey(jack: string): string | null {

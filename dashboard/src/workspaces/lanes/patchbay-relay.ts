@@ -157,6 +157,12 @@ const patchbayRelayPatchFragment = graphql`
     operatorAuthority
     archetype
     cover
+    mounted
+    bays {
+      bayId
+      title
+      modules
+    }
     toml
     utilities {
       id
@@ -536,6 +542,8 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     operatorAuthority: p.operatorAuthority,
     archetype: mapLaneArchetype(p.archetype),
     cover: p.cover ?? null,
+    mounted: [...p.mounted],
+    bays: p.bays.map((bay) => ({ bayId: bay.bayId, title: bay.title, modules: [...bay.modules] })),
     toml: p.toml,
     utilities,
     cables,

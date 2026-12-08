@@ -94,11 +94,8 @@ let with_workspace f =
   workspace_clock := Some (Eio.Stdenv.clock env);
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let dir = temp_dir () in
-  let previous_delivery = Goal_delivery.For_testing.replace_backend
-    (Some Server_bootstrap_loops.For_testing.goal_notification_backend) in
   Fun.protect
     ~finally:(fun () ->
-      ignore (Goal_delivery.For_testing.replace_backend previous_delivery);
       Board_dispatch.reset_for_test ();
       Board.reset_global_for_test ();
       rm_rf dir)
@@ -320,30 +317,7 @@ let test_proof_pending_drains_to_awaiting_confirmation () =
     check string "the fixed lane identity is the authority" "verifier_exact"
       (Masc_domain.completion_authority_actor verdict.Goal_verification.authority);
     check string "authority kind is the system-llm slot" "system_llm_agent"
-      (Masc_domain.completion_authority_kind verdict.Goal_verification.authority);
-    (* The Keeper that asked for completion has to be able to learn the answer
-       without going and looking for it. *)
-    let announcements =
-      Workspace.get_all_messages_raw config ~since_seq:0
-      |> List.filter (fun (message : Masc_domain.message) ->
-        String_util.string_contains_substring
-          ~needle:"[goal_verdict]"
-          message.content
-        && String_util.string_contains_substring ~needle:goal_id message.content
-        && String_util.string_contains_substring
-             ~needle:"all 3 services verified"
-             message.content)
-    in
-    (match announcements with
-     | [message] ->
-       check bool "announcement carries the authoritative postcommit phase" true
-         (String_util.string_contains_substring
-           ~needle:("phase: " ^ stored_phase config goal_id) message.content);
-       check bool "proof announcement preserves the pending human boundary" true
-         (String_util.string_contains_substring
-           ~needle:"human confirmation required"
-           message.content)
-     | _ -> fail "expected one proven verdict announcement")
+      (Masc_domain.completion_authority_kind verdict.Goal_verification.authority)
   | _ -> fail "ledger must hold the proven verdict"
 ;;
 

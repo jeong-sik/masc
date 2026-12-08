@@ -828,7 +828,7 @@ let rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content =
         Error (Broadcast_dependency_unavailable detail))
 ;;
 
-type fleet_delivery_mode = Immediate_fleet | Deferred_fleet | Deferred_passive_fleet
+type fleet_delivery_mode = Immediate_fleet | Deferred_fleet
 
 let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_delivery ~msg_type ~audience ~sender_origin
     config ~from_agent ~content ~pre_extract_mention ~deferred_by_predecessor =
@@ -954,14 +954,14 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
        ~mention ();
      let mention_delivery =
        match fleet_delivery, deferred_by_predecessor with
-       | (Deferred_fleet | Deferred_passive_fleet), _ -> Passive
+       | Deferred_fleet, _ -> Passive
        | Immediate_fleet, None -> deliver_committed_mention ~audience config msg
        | Immediate_fleet, Some reason -> Deferred reason
      in
      observe stored_msg_type;
      Ok { delivery with mention_delivery; fanout_state=(match fleet_delivery with
        | Immediate_fleet -> Fanout_finished
-       | Deferred_fleet | Deferred_passive_fleet -> Fanout_not_started) })
+       | Deferred_fleet -> Fanout_not_started) })
 
 let find_broadcast_message ~request_id config ~from_agent ~content =
   ensure_initialized config;
@@ -1023,12 +1023,9 @@ let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery
      so sequence assignment, commit, intake materialization, and wake request
      cannot overtake an older explicit mention. Passive fanout remains
      unsynchronized. *)
-  let pre_extract_mention = match explicit_mention, fleet_delivery with
-    | Some keeper, (Immediate_fleet | Deferred_fleet) ->
-      Some (Registry_keeper_name.to_string keeper)
-    | Some _, Deferred_passive_fleet -> None
-    | None, Deferred_passive_fleet -> None
-    | None, (Immediate_fleet | Deferred_fleet) -> Board_addressing.routing_target content in
+  let pre_extract_mention = match explicit_mention with
+    | Some keeper -> Some (Registry_keeper_name.to_string keeper)
+    | None -> Board_addressing.routing_target content in
   match rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content with
   | Error _ as error -> error
   | Ok (content, msg_type) ->
@@ -1145,7 +1142,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
   let open Result.Syntax in
   let* () = match fleet_delivery with
     | Deferred_fleet -> validate_deferred_fleet_content content
-    | Immediate_fleet | Deferred_passive_fleet -> Ok () in
+    | Immediate_fleet -> Ok () in
   let matches_explicit_recipient (mention : string option) =
     match explicit_mention, mention with
     | None, (Some _ | None) -> Ok ()
@@ -1159,19 +1156,12 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
     match found with
     | Some (message, delivery) ->
         let* () = matches_explicit_recipient message.mention in
-        (match fleet_delivery with
-         | Immediate_fleet | Deferred_fleet -> Ok (Some (Committed_broadcast (message, delivery)))
-         | Deferred_passive_fleet ->
-             if message.mention <> None || message.mention_delivery <> Mention_passive then
-               Error (Broadcast_policy_rejected "passive Broadcast identity names a non-passive row")
-             else Ok (Some (Committed_broadcast (message, delivery))))
+        Ok (Some (Committed_broadcast (message, delivery)))
     | None ->
         let* outbox = find_mention_outbox_message ~request_id config ~from_agent ~content in
-        (match outbox, fleet_delivery with
-         | None, (Immediate_fleet | Deferred_fleet | Deferred_passive_fleet) -> Ok None
-         | Some _, Deferred_passive_fleet ->
-             Error (Broadcast_policy_rejected "passive Broadcast identity names a non-passive row")
-         | Some deferred_delivery, (Immediate_fleet | Deferred_fleet) ->
+        (match outbox with
+         | None -> Ok None
+         | Some deferred_delivery ->
              let* () = matches_explicit_recipient deferred_delivery.mention in
              Ok (Some (Deferred_outbox deferred_delivery))) in
   let replay message delivery =
@@ -1179,7 +1169,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
        fills recipients missed by cancellation/restart and deduplicates those
        already written. A passive row proves commit, not completed fanout. *)
     let run () = match fleet_delivery with
-      | Deferred_fleet | Deferred_passive_fleet -> Ok {delivery with fanout_state=Fanout_not_started}
+      | Deferred_fleet -> Ok {delivery with fanout_state=Fanout_not_started}
       | Immediate_fleet -> Ok {delivery with mention_delivery=deliver_committed_mention ~audience config message;
           fanout_state=Fanout_finished} in
     match message.mention with
@@ -1194,7 +1184,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
     | Some (Deferred_outbox delivery) -> Ok delivery
     | Some (Committed_broadcast (message, delivery)) ->
         (match fleet_delivery with
-         | Deferred_fleet | Deferred_passive_fleet -> Ok {delivery with fanout_state=Fanout_not_started}
+         | Deferred_fleet -> Ok {delivery with fanout_state=Fanout_not_started}
          | Immediate_fleet -> match admit_exact_request key with
          | Active_request _ -> Ok delivery
          | Own_request operation -> own operation (fun () ->

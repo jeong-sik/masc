@@ -61,16 +61,13 @@ let with_workspace_env f =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  (* The server delivers Goal notices with the guard enabled; with it off,
-     guarded store mutexes are skipped and a wrong-context call passes. *)
+  (* The server runs with the guard enabled; with it off, guarded store
+     mutexes are skipped and a wrong-context call passes. *)
   Eio_guard.enable ();
   let dir = temp_dir () in
-  let previous_delivery = Goal_delivery.For_testing.replace_backend
-    (Some Server_bootstrap_loops.For_testing.goal_notification_backend) in
   Fun.protect
     ~finally:(fun () ->
       Eio_guard.disable ();
-      ignore (Goal_delivery.For_testing.replace_backend previous_delivery);
       rm_rf dir)
     (fun () ->
        let config = Workspace.default_config dir in
@@ -2342,131 +2339,61 @@ let test_the_step_does_not_run_again_for_a_replayed_verdict () =
   check int "the replay did not" 1 !calls
 ;;
 
-let notification_store config = match Goal_store.load_source config with
-  | Goal_store.Available state -> state
-  | Goal_store.Uninitialized -> fail "Goal store is absent"
-  | Goal_store.Unavailable error -> fail (Goal_store.unavailable_to_string error)
-
-let persist_notification_keeper config name =
-  let meta = match Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String name]) with
-    | Ok value -> value | Error detail -> fail detail in
-  match Keeper_meta_store.replace_snapshot config meta with
-  | Ok () -> () | Error detail -> fail detail
-
-let notification_rows config keeper request_id =
-  match Keeper_chat_store.load_all_result ~base_dir:config.Workspace.base_path ~keeper_name:keeper with
-  | Error error -> fail (Keeper_chat_store.strict_decode_error_to_string error)
-  | Ok rows -> List.filter (fun (row : Keeper_chat_store.chat_message) ->
-      row.external_message_id = Some request_id) rows
-
-let notification_message_count config request_id =
-  Workspace.get_all_messages_raw config ~since_seq:0
-  |> List.filter (fun (message : Masc_domain.message) -> message.request_id = request_id)
-  |> List.length
-
 let proof_audit_count config goal_id =
   goal_phase_events config |> List.filter (fun event ->
     Yojson.Safe.Util.(event |> member "goal_id" |> to_string) = goal_id
     && Json_util.get_string (Yojson.Safe.Util.member "payload" event) "verification_run_id"
        = Some "goal-verifier-test-run") |> List.length
 
-let test_proof_effect_delivery_recovers_audit_and_partial_recipients () =
-  List.iter (fun (decision, expected_phase) ->
-    List.iter (fun fail_after_append ->
-      with_workspace @@ fun config ->
-      let ctx = workspace_ctx config in
-      let goal_id = create_goal ctx "Persisted @beta proof title" in
-      ignore (must_succeed "request" (transition ctx goal_id "request_complete"));
-      let extra_recipients = ["verifier_exact"; String.make 65 'k'; ".reviewer"] in
-      List.iter (persist_notification_keeper config) (["alpha"; "beta"] @ extra_recipients);
-      (* These persisted recipients have never entered the live registry. *)
-      let host = Server_bootstrap_loops.For_testing.goal_notification_backend in
-      let fail_beta = ref true in
-      let backend : Goal_delivery.backend = {host with project=(fun ~config ~delivery ~recipient ->
-        if recipient = "beta" && !fail_beta && not fail_after_append then Error "fixture transcript unavailable"
-        else match host.project ~config ~delivery ~recipient with
-          | Error _ as error -> error
-          | Ok () when recipient = "beta" && !fail_beta -> Error "fixture lost acknowledgement after append"
-          | Ok () -> Ok ())} in
-      ignore (Goal_delivery.For_testing.replace_backend (Some backend));
-      let fanouts = ref 0 in
-      let old_handler = Workspace_broadcast.For_testing.replace_on_broadcast_mention
-        (fun _ -> incr fanouts; Workspace_broadcast.Passive) in
-      Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention old_handler) (fun () ->
-        let audit = Filename.concat (Workspace.masc_dir config) "goal_events.jsonl" in
-        let saved_audit = audit ^ ".fixture-saved" in
-        Unix.rename audit saved_audit;
-        Unix.mkdir audit 0o700;
-        let calls = ref 0 in
-        let commit () = verifier_transition_with_step
-          ~before_proof_commit:(fun _ _ -> incr calls; Ok ()) config goal_id decision "measured @beta evidence" in
-        let first = must_succeed "proof commits despite unavailable audit/recipient" (commit ()) in
-        check string "phase is committed" expected_phase (stored_phase config goal_id);
-        check string "deferred effects are explicit" "deferred" (json_state first ["effect_delivery";"status"]);
-        let pending = notification_store config in
-        check int "audit intent survives failure" 1 (List.length pending.pending_events);
-        let notice = match pending.pending_notifications with [notice] -> notice | _ -> fail "expected one notice" in
-        (match notice.delivery with
-         | Goal_store.Pending_recipients remaining ->
-             check (list string) "only failed recipient remains" ["beta"] (remaining :> string list)
-         | Awaiting_recipients -> fail "snapshot did not commit");
-        check int "healthy recipient is not blocked by failed audit" 1 (List.length (notification_rows config "alpha" notice.notification_id));
-        check int "failure window has expected durable beta rows" (if fail_after_append then 1 else 0)
-          (List.length (notification_rows config "beta" notice.notification_id));
-        (match notification_rows config "verifier_exact" notice.notification_id with
-         | [row] -> check bool "same spelling cannot turn an external verifier into the recipient Keeper" true
-             (match row.speaker with Some {speaker_authority=Keeper_chat_store.External;_} -> true | _ -> false)
-         | _ -> fail "system verifier name collision dropped a legitimate recipient");
-        List.iter (fun keeper -> check int "every valid persisted Keeper name receives the notice" 1
-          (List.length (notification_rows config keeper notice.notification_id))) extra_recipients;
-        check int "workspace message is committed once" 1 (notification_message_count config notice.notification_id);
-        ignore (must_succeed "exact verdict replay" (commit ()));
-        check int "proof precommit is not rerun on effect retry"
-          (match decision with Workspace_goals.Proof_proven -> 1 | Proof_refuted _ -> 0) !calls;
-        check int "literal mentions never enter synchronous fanout/wake" 0 !fanouts;
-        (* Repair audit and model append-before-ack loss using the exact outbox row. *)
-        Unix.rmdir audit; Unix.rename saved_audit audit;
-        (match Goal_store.append_audit_event config (Goal_store.pending_event_to_yojson (List.hd pending.pending_events)) with
-         | Ok () -> () | Error detail -> fail detail);
-        fail_beta := false;
-        (* A restarted host reads the durable remaining set, not a changed roster. *)
-        ignore (Goal_delivery.For_testing.replace_backend (Some {host with
-          snapshot=(fun ~config:_ -> fail "persisted snapshot must not be recaptured")}));
-        (match Goal_delivery.flush config with Ok () -> () | Error detail -> fail detail);
-        (match Goal_delivery.flush config with Ok () -> () | Error detail -> fail detail);
-        check int "audit append before acknowledgement is deduplicated" 1 (proof_audit_count config goal_id);
-        check int "healthy transcript remains exactly once" 1 (List.length (notification_rows config "alpha" notice.notification_id));
-        check int "failed transcript eventually arrives exactly once" 1 (List.length (notification_rows config "beta" notice.notification_id));
-        check int "message remains exactly once" 1 (notification_message_count config notice.notification_id);
-        check int "all notification obligations settled" 0 (List.length (notification_store config).pending_notifications);
-        (* Reintroduce the captured obligation as a crash after delivery but
-           before Goal acknowledgement. The sink's real identity deduplicates. *)
-        let settled = notification_store config in
-        Goal_store.write_state config {settled with pending_notifications=[notice]};
-        (match Goal_delivery.flush config with Ok () -> () | Error detail -> fail detail);
-        check int "lost acknowledgement does not duplicate transcript" 1
-          (List.length (notification_rows config "beta" notice.notification_id))))
-      [false; true])
-    [Workspace_goals.Proof_proven, "awaiting_confirmation";
-     Workspace_goals.Proof_refuted {reason="target not observed"}, "executing"]
-;;
+let goal_store_state config = match Goal_store.load_source config with
+  | Goal_store.Available state -> state
+  | Goal_store.Uninitialized -> fail "Goal store is absent"
+  | Goal_store.Unavailable error -> fail (Goal_store.unavailable_to_string error)
 
-let test_maintenance_mention_delivery_proceeds_while_goal_delivery_is_locked () =
-  with_workspace @@ fun config ->
+let persist_keeper config name =
+  let meta = match Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String name]) with
+    | Ok value -> value | Error detail -> fail detail in
+  match Keeper_meta_store.replace_snapshot config meta with
+  | Ok () -> () | Error detail -> fail detail
+
+let transcript_rows config keeper request_id =
+  match Keeper_chat_store.load_all_result ~base_dir:config.Workspace.base_path ~keeper_name:keeper with
+  | Error error -> fail (Keeper_chat_store.strict_decode_error_to_string error)
+  | Ok rows -> List.filter (fun (row : Keeper_chat_store.chat_message) ->
+      row.external_message_id = Some request_id) rows
+
+(* The maintenance supervisor runs the Goal audit flush and the mention
+   reconciliation as two workers. While the test holds the goals.json lock,
+   the audit flush waits for it and the mention worker still settles. A Goal
+   pulse during that wait joins the waiting worker, and each worker reports
+   its workspace and result to [on_settled]. *)
+let test_maintenance_mention_delivery_proceeds_while_goal_audit_waits () =
+  with_workspace_env @@ fun env config ->
   let module Recovery = Server_maintenance_delivery_recovery in
   let ctx = workspace_ctx config in
-  let goal_id = create_goal ctx "Original maintenance proof" in
-  ignore (must_succeed "request proof" (transition ctx goal_id "request_complete"));
-  (* Retain an actual committed proof notification before its host is present. *)
-  ignore (Goal_delivery.For_testing.replace_backend None);
-  ignore (must_succeed "commit proof with deferred delivery"
-    (verifier_transition config goal_id Workspace_goals.Proof_proven "original evidence"));
-  let notice = match (notification_store config).pending_notifications with
-    | [notice] -> notice
-    | [] | _ :: _ -> fail "expected original pending proof notification" in
-  ignore (Goal_delivery.For_testing.replace_backend
-    (Some Server_bootstrap_loops.For_testing.goal_notification_backend));
-  List.iter (persist_notification_keeper config) ["alpha";"beta"];
+  let goal_id = create_goal ctx "Original maintenance audit" in
+  let marker = `Assoc [ "maintenance_marker", `String goal_id ] in
+  let is_marker (event : Goal_store.pending_event) = Yojson.Safe.equal event.payload marker in
+  let marker_rows () =
+    let path = Filename.concat (Workspace_utils.masc_dir config) Goal_store.goal_events_filename in
+    if not (Sys.file_exists path) then 0
+    else
+      In_channel.with_open_bin path In_channel.input_all
+      |> String.split_on_char '\n'
+      |> List.filter (fun line -> String.trim line <> "")
+      |> List.filter (fun line ->
+        Yojson.Safe.equal (Yojson.Safe.Util.member "payload" (Yojson.Safe.from_string line)) marker)
+      |> List.length in
+  (* An audit intent a Goal transaction committed and no flush has moved yet. *)
+  (match Goal_store.transact_goal config ~goal_id
+      ~effects:(fun _ () -> { Goal_store.events = [ Goal_store.Updated, marker ] })
+      (fun current -> Ok ({ current with last_review_note = Some "maintenance fixture" }, ()))
+   with
+   | Ok _ -> ()
+   | Error error -> fail (Goal_store.write_error_to_string error));
+  check bool "the audit intent waits in the outbox" true
+    (List.exists is_marker (goal_store_state config).pending_events);
+  persist_keeper config "beta";
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
   Fs_compat.mkdir_p keepers_dir;
   let oc = open_out (Filename.concat keepers_dir "beta.toml") in
@@ -2479,8 +2406,8 @@ let test_maintenance_mention_delivery_proceeds_while_goal_delivery_is_locked () 
       | Some _ -> Workspace_broadcast.Deferred Handler_unavailable) in
   Fun.protect ~finally:(fun () ->
     Workspace_broadcast.set_on_broadcast_mention previous_handler) (fun () ->
-    (* Stage the real authoritative message/outbox while its host is absent;
-       recovery below uses the production recipient delivery implementation. *)
+    (* Stage the real authoritative message and outbox row while its host is
+       absent; recovery below uses the production recipient delivery. *)
     let original = match Workspace_broadcast.broadcast ~audience:Fleet_conversation
         config ~from_agent:"operator" ~content:"@beta retain original maintenance request" with
       | Ok delivery -> delivery
@@ -2490,72 +2417,68 @@ let test_maintenance_mention_delivery_proceeds_while_goal_delivery_is_locked () 
         ~config ~base_path:config.base_path ~is_running:(fun _ -> false)
         ~is_registered_keeper:(fun _ -> false)
         ~wakeup:(fun _ -> fail "stopped recipient must not be woken"));
+    let goal_settlements = ref 0 in
     let goal_settled, resolve_goal = Eio.Promise.create () in
     let mention_settled, resolve_mention = Eio.Promise.create () in
     let recovery = Recovery.create ~on_settled:(fun ~base_path -> function
-      | Recovery.Goal_settled result -> Eio.Promise.resolve resolve_goal (base_path,result)
-      | Recovery.Broadcast_settled result -> Eio.Promise.resolve resolve_mention (base_path,result)) () in
-    Eio.Switch.run (fun sw ->
-      let goal_delivery_lock = Filename.concat (Workspace.masc_dir config)
-          "goal-notification-delivery" in
-      File_lock_eio.with_lock goal_delivery_lock (fun () ->
-        Recovery.pulse ~sw ~config recovery Goal_effects;
-        Recovery.pulse ~sw ~config recovery Broadcast_mentions;
-        let observed_base, mention_result = Eio.Promise.await mention_settled in
-        check string "mention observer retains original workspace" config.base_path observed_base;
-        (match mention_result with
-         | Error detail -> fail detail
-         | Ok report ->
-           check (list string) "recipient has no predecessor barrier" [] report.blocked_targets;
-           check bool "healthy mention has no global barrier" false report.global_barrier);
-        check bool "Goal delivery still waits for its real lock" false
-          (Eio.Promise.is_resolved goal_settled);
-        check string "proof phase is not delivery progress" "awaiting_confirmation"
-          (stored_phase config goal_id);
-        (match (notification_store config).pending_notifications with
-         | [pending] ->
-           check string "locked original notice survives" notice.notification_id pending.notification_id;
-           check string "locked original Goal survives" goal_id pending.goal_id
-         | [] | _ :: _ -> fail "locked original proof notification changed");
-        (match notification_rows config "beta" original.request_id with
-         | [row] -> check string "original mention content retained" original.content row.content
-         | [] | _ :: _ -> fail "original mention was not delivered exactly once");
-        (match Workspace_broadcast.find_broadcast ~request_id:original.request_id
-            config ~from_agent:original.from_agent ~content:original.content with
-         | Ok (Some delivery) ->
-           check int "recovery retains authoritative sequence" original.seq delivery.seq;
-           (match delivery.mention_delivery with
-            | Workspace_broadcast.Accepted | Already_accepted -> ()
-            | Passive | Pending | Deferred _ | Rejected _ -> fail "original mention not acknowledged")
-         | Ok None -> fail "original committed message disappeared"
-         | Error error -> fail (Workspace_broadcast.broadcast_error_to_string error));
-        (* A repeated pulse while the original worker is blocked must leave
-           that worker owning the reservation, rather than replacing it. *)
-        Recovery.pulse ~sw ~config recovery Goal_effects);
-      let observed_base, goal_result = Eio.Promise.await goal_settled in
-      check string "Goal observer retains original workspace" config.base_path observed_base;
-      match goal_result with
-      | Ok () -> ()
-      | Error detail -> fail detail);
-    check int "Goal outbox acknowledged after original lock release" 0
-      (List.length (notification_store config).pending_notifications);
-    List.iter (fun keeper ->
-      match notification_rows config keeper notice.notification_id with
-      | [row] -> check string "original proof content retained" notice.content row.content
-      | [] | _ :: _ -> fail "original Goal notice did not reach each snapshotted recipient")
-      ["alpha";"beta"];
-    (* New rounds reread durable ACKs using the production drains. *)
-    let retry = Recovery.create () in
-    Eio.Switch.run (fun sw ->
-      Recovery.pulse ~sw ~config retry Goal_effects;
-      Recovery.pulse ~sw ~config retry Broadcast_mentions);
-    check int "fresh mention recovery preserves one original transcript" 1
-      (List.length (notification_rows config "beta" original.request_id));
-    List.iter (fun keeper -> check int "fresh proof recovery preserves one original transcript" 1
-      (List.length (notification_rows config keeper notice.notification_id))) ["alpha";"beta"])
+      | Recovery.Goal_settled result ->
+        incr goal_settlements;
+        Eio.Promise.resolve resolve_goal (base_path, result)
+      | Recovery.Broadcast_settled result ->
+        Eio.Promise.resolve resolve_mention (base_path, result)) () in
+    Eio.Switch.run (fun outer ->
+      (* The goals.json lock waits its turn only with the shared clock set. *)
+      Eio_context.with_test_env ~sw:outer ~net:env#net ~clock:env#clock
+        ~mono_clock:env#mono_clock (fun () ->
+        Eio.Switch.run (fun sw ->
+          Workspace_utils.with_file_lock config (Goal_store.goals_path config) (fun () ->
+            Recovery.pulse ~sw ~config recovery Goal_effects;
+            Recovery.pulse ~sw ~config recovery Broadcast_mentions;
+            let observed_base, mention_result = Eio.Promise.await mention_settled in
+            check string "mention observer retains original workspace" config.base_path observed_base;
+            (match mention_result with
+             | Error detail -> fail detail
+             | Ok report ->
+               check (list string) "recipient has no predecessor barrier" [] report.blocked_targets;
+               check bool "healthy mention has no global barrier" false report.global_barrier);
+            check bool "the audit flush still waits for the goals.json lock" false
+              (Eio.Promise.is_resolved goal_settled);
+            check bool "the audit intent is still in the outbox" true
+              (List.exists is_marker (goal_store_state config).pending_events);
+            (match transcript_rows config "beta" original.request_id with
+             | [row] -> check string "original mention content retained" original.content row.content
+             | [] | _ :: _ -> fail "original mention was not delivered exactly once");
+            (match Workspace_broadcast.find_broadcast ~request_id:original.request_id
+                config ~from_agent:original.from_agent ~content:original.content with
+             | Ok (Some delivery) ->
+               check int "recovery retains authoritative sequence" original.seq delivery.seq;
+               (match delivery.mention_delivery with
+                | Workspace_broadcast.Accepted | Already_accepted -> ()
+                | Passive | Pending | Deferred _ | Rejected _ -> fail "original mention not acknowledged")
+             | Ok None -> fail "original committed message disappeared"
+             | Error error -> fail (Workspace_broadcast.broadcast_error_to_string error));
+            (* A pulse while the worker waits joins it rather than starting a second one. *)
+            Recovery.pulse ~sw ~config recovery Goal_effects);
+          let observed_base, goal_result = Eio.Promise.await goal_settled in
+          check string "Goal observer retains original workspace" config.base_path observed_base;
+          match goal_result with
+          | Ok () -> ()
+          | Error detail -> fail detail);
+        check int "two Goal pulses settled one worker" 1 !goal_settlements;
+        check bool "the audit intent left the outbox" false
+          (List.exists is_marker (goal_store_state config).pending_events);
+        check int "the audit row reached goal_events.jsonl" 1 (marker_rows ());
+        (* New rounds reread durable state through the production drains. *)
+        let retry = Recovery.create () in
+        Eio.Switch.run (fun sw ->
+          Recovery.pulse ~sw ~config retry Goal_effects;
+          Recovery.pulse ~sw ~config retry Broadcast_mentions);
+        check int "fresh mention recovery preserves one original transcript" 1
+          (List.length (transcript_rows config "beta" original.request_id));
+        check int "fresh audit recovery appends no second row" 1 (marker_rows ()))))
 ;;
 
-let test_proof_delivery_survives_reconciliation_and_goal_removal () =
+let test_proof_audit_survives_reconciliation_and_goal_removal () =
   List.iter (fun recovery -> with_workspace @@ fun config ->
     let ctx = workspace_ctx config in
     let original_title = "Original @beta proof title" in
@@ -2565,7 +2488,6 @@ let test_proof_delivery_survives_reconciliation_and_goal_removal () =
     let proof = { (verdict ~request_id ~criterion ~evidence:"original measured evidence" Goal_verification.Proven) with
       authority=Masc_domain.System_llm_agent {agent_run_id=Standalone_lane.to_id Standalone_lane.Verifier} } in
     (match Goal_verification.record_proof_verdict config ~goal_id proof with Ok _ -> () | Error detail -> fail detail);
-    ignore (Goal_delivery.For_testing.replace_backend None);
     (match recovery with
      | `Scan -> (match Workspace_goals.reconcile_committed_proof config ~goal_id with
          | Ok (Workspace_goals.Reconciled Goal_phase.Awaiting_confirmation) -> ()
@@ -2574,47 +2496,13 @@ let test_proof_delivery_survives_reconciliation_and_goal_removal () =
      | `Commit_retry -> ignore (must_succeed "exact proof-only commit retry"
          (verifier_transition_with_step ~before_proof_commit:(fun _ _ -> fail "committed proof must not rerun its precommit")
            config goal_id Workspace_goals.Proof_proven "original measured evidence")));
-    let notice = match (notification_store config).pending_notifications with
-      | [notice] -> notice | _ -> fail "reconciliation did not persist one notice" in
-    check bool "missing backend is not an empty roster" true (notice.delivery = Goal_store.Awaiting_recipients);
-    check int "no publication before snapshot" 0 (notification_message_count config notice.notification_id);
     ignore (must_succeed "rename after commit" (dispatch ctx ~name:"masc_goal_upsert"
       ["id", `String goal_id; "title", `String "Changed title"]));
     (match Goal_store.delete_goal config ~goal_id with
      | Ok _ -> () | Error error -> fail (Goal_store.delete_goal_error_to_string error));
-    List.iter (persist_notification_keeper config) ["alpha"; "beta"];
-    ignore (Goal_delivery.For_testing.replace_backend (Some Server_bootstrap_loops.For_testing.goal_notification_backend));
-    (match Goal_delivery.flush config with Ok () -> () | Error detail -> fail detail);
-    check int "deleted Goal still owes original audit" 1 (proof_audit_count config goal_id);
-    List.iter (fun keeper -> match notification_rows config keeper notice.notification_id with
-      | [row] -> check string "original payload survives rename/delete/restart" notice.content row.content
-      | _ -> fail "expected original notification once") ["alpha"; "beta"];
-    check bool "message is not reconstructed from current Goal" true
-      (String_util.contains_substring notice.content original_title);
-    check int "reconciled notification settles" 0 (List.length (notification_store config).pending_notifications))
+    (match Goal_store.flush_pending_events config with Ok () -> () | Error detail -> fail detail);
+    check int "deleted Goal still owes original audit" 1 (proof_audit_count config goal_id))
     [`Scan; `Repeat; `Commit_retry]
-;;
-
-let test_roster_read_failure_keeps_the_goal_notification_uncaptured () =
-  with_workspace @@ fun config ->
-  let ctx = workspace_ctx config in
-  let goal_id = create_goal ctx "Roster failure is not an empty fleet" in
-  ignore (must_succeed "request" (transition ctx goal_id "request_complete"));
-  let root = Workspace.keepers_runtime_dir config in
-  if Sys.file_exists root then Unix.rmdir root;
-  Fs_compat.save_file root "fixture blocked Keeper directory";
-  ignore (must_succeed "proof commits while roster is unreadable"
-    (verifier_transition config goal_id Workspace_goals.Proof_proven "target measured"));
-  let notice = match (notification_store config).pending_notifications with
-    | [notice] -> notice | _ -> fail "roster error discarded the obligation" in
-  check bool "failed roster stays uncaptured" true (notice.delivery=Goal_store.Awaiting_recipients);
-  check int "roster failure did not publish a zero-recipient message" 0 (notification_message_count config notice.notification_id);
-  Sys.remove root;
-  persist_notification_keeper config "alpha";
-  (match Goal_delivery.flush config with Ok () -> () | Error detail -> fail detail);
-  check int "persisted recipient gets the repaired notification" 1
-    (List.length (notification_rows config "alpha" notice.notification_id));
-  check int "repaired notification settles" 0 (List.length (notification_store config).pending_notifications)
 ;;
 
 (* A proof request takes its phase from [Goal_phase.decide_transition]: an
@@ -2833,14 +2721,10 @@ let () =
     ; ( "durable proof effects"
       , [ test_case "proof request follows the phase machine" `Quick
             test_proof_request_follows_the_phase_machine
-        ; test_case "audit and partial recipient failures recover exactly once" `Quick
-            test_proof_effect_delivery_recovers_audit_and_partial_recipients
-        ; test_case "mention recovery proceeds while original Goal delivery is locked" `Quick
-            test_maintenance_mention_delivery_proceeds_while_goal_delivery_is_locked
-        ; test_case "scan and explicit repeat retain effects across rename/delete" `Quick
-            test_proof_delivery_survives_reconciliation_and_goal_removal
-        ; test_case "roster read failure cannot become an empty audience" `Quick
-            test_roster_read_failure_keeps_the_goal_notification_uncaptured ])
+        ; test_case "scan and explicit repeat retain the proof audit across rename/delete" `Quick
+            test_proof_audit_survives_reconciliation_and_goal_removal
+        ; test_case "mention delivery proceeds while the Goal audit waits for its lock" `Quick
+            test_maintenance_mention_delivery_proceeds_while_goal_audit_waits ])
     ; ( "b1 creation requirement"
       , [ test_case "creation requires a success condition" `Quick
             test_create_requires_a_success_condition

@@ -1,5 +1,6 @@
-(** Switch-owned maintenance of the existing Goal and explicit-mention outboxes.
-    Neither an idle reservation nor a settled delivery proves useful Task work. *)
+(** Switch-owned maintenance of the Goal audit outbox and the explicit-mention
+    outbox. Neither an idle reservation nor a settled delivery proves useful
+    Task work. *)
 type kind = Goal_effects | Broadcast_mentions
 
 type settlement =
@@ -18,8 +19,9 @@ val pulse :
   sw:Eio.Switch.t -> config:Workspace_utils.config -> t -> kind -> unit
 (** Reserve at most one live worker per delivery kind, then return without
     joining its lock/store/recipient I/O. The worker yields before entering the
-    original [Goal_delivery.flush] or [Workspace_broadcast.reconcile_pending_mentions].
-    Their original locks, sequence/predecessor checks, exact identities and ACKs
+    original [Goal_store.flush_pending_events] or
+    [Workspace_broadcast.reconcile_pending_mentions]. Their original locks,
+    sequence/predecessor checks, exact identities and ACKs
     remain authoritative. The two kinds are independent; each kind keeps its
     existing whole-drain serial order, including unrelated recipients' waits.
 

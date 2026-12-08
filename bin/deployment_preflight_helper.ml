@@ -895,6 +895,47 @@ let timed_scan ~base_path job =
   elapsed_s, outcome
 ;;
 
+let tool_blob_scope_scan_name = "tool blob scope"
+
+(* A file of a store this build removed is read by no scan of
+   [validate_stores], and the blob sweep's scope classifies no such name.
+   While one exists neither the blob sweep nor attachment garbage collection
+   deletes anything (the [unclassified] field of [Tool_blob_maintenance.report],
+   [blocked_by_unclassified] of attachment collection), so each one is named
+   here with the step that clears it. An unclassified entry does not refuse
+   the deploy: no reader of this build opens the file. A scope that cannot be
+   read is a failed scan, named in [Error] for the caller's failed list. *)
+let report_unclassified_scope_entries base_path =
+  match
+    Tool_blob_maintenance.unclassified_entries ~base_path Server_tool_blob_scope.scope
+  with
+  | Error error ->
+    Printf.printf
+      "%s scan_failed=%s\n%!"
+      tool_blob_scope_scan_name
+      (Tool_blob_maintenance.error_to_string error);
+    Error tool_blob_scope_scan_name
+  | Ok entries ->
+    Printf.printf
+      "%s unclassified=%d\n%!"
+      tool_blob_scope_scan_name
+      (List.length entries);
+    List.iter
+      (fun entry ->
+         Printf.printf
+           "  unclassified: %s\n%!"
+           (Tool_blob_maintenance.unclassified_entry_to_string entry))
+      entries;
+    (match entries with
+     | [] -> ()
+     | _ :: _ ->
+       Printf.printf
+         "  while one exists the blob sweep and attachment collection delete \
+          nothing: delete what a changelog Fresh state required entry names, \
+          or classify the name in Server_tool_blob_scope\n%!");
+    Ok ()
+;;
+
 (* Every store [Keeper_durable_store.preflight_scan] names: a deploy is where
    the operator watches, so any file or row this build cannot read stops it.
    The Lane Add-on records follow, with current consumer payload checks for
@@ -1020,6 +1061,11 @@ let validate_stores ~jobs base_path =
            | Ok _ -> None)
         lane_addon_reports
   in
+  let failed_scans =
+    match report_unclassified_scope_entries base_path with
+    | Ok () -> failed_scans
+    | Error name -> failed_scans @ [ name ]
+  in
   if failed_scans <> []
   then errorf "store scan failed: %s" (String.concat ", " failed_scans)
   else if refused = 0
@@ -1058,7 +1104,8 @@ let scan_jobs =
 let validate_stores_cmd =
   let doc =
     "read every durable store this gate knows with the production decoders \
-     and report unreadable rows and publications awaiting owner recovery"
+     and report unreadable rows, publications awaiting owner recovery and \
+     the workspace entries the blob sweep scope does not classify"
   in
   Cmd.v
     (Cmd.info "validate-stores" ~doc)

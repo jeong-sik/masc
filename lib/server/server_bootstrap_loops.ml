@@ -452,17 +452,6 @@ let append_workspace_message_to_recipient ~base_path ~sender_authority
       ~speaker ~mention_policy:Keeper_chat_store.Passive_context () in
   Result.map (fun (_ : Keeper_chat_store.append_once_result) -> ()) appended
 
-let goal_notification_backend : Goal_delivery.backend = {
-  snapshot=(fun ~config ->
-    (* Persisted Keepers are the audience even before autoboot fills the live
-       registry. A directory read failure must not become an empty snapshot. *)
-    Eio_unix.run_in_systhread (fun () ->
-      Keeper_meta_store.persisted_keeper_names_read_only_result config));
-  project=(fun ~config ~delivery ~recipient ->
-    append_workspace_message_to_recipient ~base_path:config.Workspace_utils.base_path
-      ~sender_authority:Lane_addon_broadcast_delivery.External_sender delivery ~keeper_name:recipient);
-}
-
 let register_lane_fleet_backend () =
   Lane_addon_runtime.register_fleet_backend {
     snapshot=(fun ~config ~caller ~access ->
@@ -625,7 +614,6 @@ module Projection_for_testing = struct
   let deliver_broadcast_mention = deliver_broadcast_mention
   let project_workspace_message_to_fleet = project_workspace_message_to_fleet
   let deliver_workspace_message = deliver_workspace_message
-  let goal_notification_backend = goal_notification_backend
   let append_workspace_message_to_recipient = append_workspace_message_to_recipient
   let mention_transcript_settled = mention_transcript_settled
 end
@@ -1967,7 +1955,6 @@ let start_keeper_loops_owned
           entry.name, entry.name))
       delivery
   in
-  Goal_delivery.register_backend goal_notification_backend;
   register_lane_fleet_backend ();
   Workspace_broadcast.set_on_broadcast_mention broadcast_mention_handler;
   install_workspace_message_mutation_invalidation ~state ~sw ~mono_clock

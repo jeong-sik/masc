@@ -550,7 +550,7 @@ let test_duplicate_document_members_refuse_writes () =
        | _ -> fail "unavailable envelope was not an object");
       let called = ref false and projected = ref false in
       let effects _ _ : Goal_store.transition_effects =
-        projected := true; { events = []; notifications = [] } in
+        projected := true; { events = [] } in
       (match Goal_store.transact_goal ~effects config ~goal_id:independent.id
           (fun current -> called := true; Ok ({ current with title = "changed" }, ())) with
        | Error (Goal_store.Store_unavailable
@@ -1193,7 +1193,7 @@ let test_duplicate_identity_refuses_goal_writers () =
   let entered = ref false in
   let projected = ref false in
   let effects _ _ : Goal_store.transition_effects =
-    projected := true; { events = []; notifications = [] } in
+    projected := true; { events = [] } in
   expect_ambiguous "no-op transaction rejects duplicate" (Goal_store.transact_goal ~effects config ~goal_id:first.id
     (fun goal -> entered := true; Ok (goal, ())));
   expect_ambiguous "changing transaction rejects duplicate" (Goal_store.transact_goal ~effects config ~goal_id:first.id

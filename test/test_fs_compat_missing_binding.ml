@@ -27,7 +27,7 @@ let read path = In_channel.with_open_bin path In_channel.input_all
 let entries path = Sys.readdir path |> Array.to_list |> List.sort String.compare
 
 let require_snapshot result =
-  match Fs.private_jsonl_snapshot_success_receipt result with
+  match Fs.private_jsonl_read_success_receipt result with
   | Ok { value; settlement_error = None } -> value
   | Ok { settlement_error = Some error; _ } | Error error ->
     fail (Fs.private_jsonl_transaction_error_to_string error)
@@ -35,7 +35,7 @@ let require_snapshot result =
 let snapshot path =
   Fs.read_private_jsonl_durable_locked_result path ~after:None |> require_snapshot
 
-let require_missing (observed : Fs.private_jsonl_snapshot) =
+let require_missing (observed : Fs.private_jsonl_read) =
   check bool "actual snapshot says Missing" true
     (Fs.Private_jsonl_cursor.is_missing observed.cursor);
   check string "actual Missing has no bytes" "" observed.bytes
@@ -63,8 +63,9 @@ type dangling_fixture = {
 
 let install_dangling root =
   let path = Filename.concat root "posts.jsonl" in
-  let expected = snapshot path in
-  require_missing expected;
+  let observed = snapshot path in
+  require_missing observed;
+  let expected = Fs.snapshot_of_read observed in
   check bool "stable Missing observation created no payload" true (absent path);
   let target = Filename.concat root "external-target.jsonl" in
   Unix.symlink target path;
@@ -95,7 +96,8 @@ let test_missing_and_empty root =
   let recovered = Fs.recover_private_jsonl_durable_locked_result path |> require_snapshot in
   require_missing recovered;
   let created =
-    match Fs.rewrite_private_jsonl_durable_locked_at_snapshot_result path ~expected:missing ""
+    match Fs.rewrite_private_jsonl_durable_locked_at_snapshot_result path
+            ~expected:(Fs.snapshot_of_read missing) ""
           |> Fs.private_jsonl_cursor_success_receipt with
     | Ok { value; settlement_error = None } -> value
     | Ok { settlement_error = Some error; _ } | Error error ->
@@ -153,6 +155,7 @@ let mutate kind fixture =
       fixture.path ~expected:fixture.expected.cursor suffix
   | Snapshot_append -> Fs.append_private_jsonl_durable_locked_at_snapshot_result
       fixture.path ~expected:fixture.expected suffix
+    |> Result.map (fun (appended : Fs.private_jsonl_snapshot) -> appended.cursor)
   | Cursor_rewrite -> Fs.rewrite_private_jsonl_durable_locked_at_cursor_result
       fixture.path ~expected:fixture.expected.cursor suffix
   | Snapshot_rewrite -> Fs.rewrite_private_jsonl_durable_locked_at_snapshot_result

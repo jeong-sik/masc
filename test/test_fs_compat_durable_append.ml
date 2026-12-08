@@ -1361,10 +1361,10 @@ let test_private_jsonl_transaction_accumulates_nested_close_failures () =
        (Fs_compat.Transaction_settlement_failed
          { primary =
              Fs_compat.Transaction_succeeded
-               (Fs_compat.Snapshot_succeeded snapshot)
+               (Fs_compat.Read_succeeded snapshot)
          ; cleanup_failures = [ data_failure; lock_failure ]
          }) ->
-     check string "successful snapshot receipt" "{\"row\":1}\n" snapshot.bytes;
+     check string "successful read receipt" "{\"row\":1}\n" snapshot.bytes;
      check_transaction_close_failure
        ~label:"data descriptor cleanup"
        ~operation:Fs_compat.Close_transaction_data
@@ -1373,11 +1373,11 @@ let test_private_jsonl_transaction_accumulates_nested_close_failures () =
        ~label:"stable lock descriptor cleanup"
        ~operation:Fs_compat.Close_stable_lock
        lock_failure;
-     (match Fs_compat.private_jsonl_snapshot_success_receipt result with
+     (match Fs_compat.private_jsonl_read_success_receipt result with
       | Ok { value; settlement_error = Some _ } ->
-        check string "classified snapshot receipt" snapshot.bytes value.bytes
+        check string "classified read receipt" snapshot.bytes value.bytes
       | Ok { settlement_error = None; _ } ->
-        fail "snapshot classifier discarded settlement evidence"
+        fail "read classifier discarded settlement evidence"
       | Error error ->
         fail (Fs_compat.private_jsonl_transaction_error_to_string error));
      let cursor_settlement_error =
@@ -1401,6 +1401,12 @@ let test_private_jsonl_transaction_accumulates_nested_close_failures () =
         fail "cursor classifier discarded settlement evidence"
       | Error error ->
         fail (Fs_compat.private_jsonl_transaction_error_to_string error));
+     (match
+        Fs_compat.private_jsonl_read_success_receipt
+          (Error cursor_settlement_error)
+      with
+      | Error _ -> ()
+      | Ok _ -> fail "read classifier accepted a cursor success receipt");
      (match
         Fs_compat.private_jsonl_snapshot_success_receipt
           (Error cursor_settlement_error)
@@ -1689,7 +1695,7 @@ let test_private_jsonl_transaction_rejects_same_length_rewrite_aba () =
 let test_private_jsonl_snapshot_rewrite_rejects_same_cursor_changed_bytes () =
   let before = "{\"row\":1}\n" and after = "{\"row\":2}\n" in
   with_transaction_jsonl (Some before) @@ fun path ->
-  let expected = transaction_snapshot path ~after:None in
+  let expected = Fs_compat.snapshot_of_read (transaction_snapshot path ~after:None) in
   let fd = Unix.openfile path [Unix.O_WRONLY] 0 in
   Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
     let rec write offset =
@@ -1697,7 +1703,7 @@ let test_private_jsonl_snapshot_rewrite_rejects_same_cursor_changed_bytes () =
         let count = Unix.write_substring fd after offset (String.length after - offset) in
         if count = 0 then fail "could not write changed fixture" else write (offset + count) in
     write 0; Unix.fsync fd);
-  let current = transaction_snapshot path ~after:None in
+  let current = Fs_compat.snapshot_of_read (transaction_snapshot path ~after:None) in
   check bool "fixture preserves cursor" true
     (Fs_compat.Private_jsonl_cursor.equal expected.cursor current.cursor);
   (match Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result path ~expected "{\"row\":3}\n" with
@@ -1713,7 +1719,7 @@ let test_private_jsonl_snapshot_rewrite_rejects_same_cursor_changed_bytes () =
 
 let test_private_jsonl_snapshot_rewrite_preserves_settlement_evidence () =
   with_transaction_jsonl (Some "{\"row\":1}\n") @@ fun path ->
-  let expected = transaction_snapshot path ~after:None in
+  let expected = Fs_compat.snapshot_of_read (transaction_snapshot path ~after:None) in
   let io, calls = injected_close_io ~fail_calls:[ 1 ] in
   (match Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
            ~io path ~expected "{\"row\":2}\n" with
@@ -1730,7 +1736,7 @@ let test_private_jsonl_snapshot_rewrite_preserves_settlement_evidence () =
 
 let test_private_jsonl_snapshot_rewrite_preserves_mismatch_cleanup () =
   with_transaction_jsonl (Some "{\"row\":1}\n") @@ fun path ->
-  let expected = transaction_snapshot path ~after:None in
+  let expected = Fs_compat.snapshot_of_read (transaction_snapshot path ~after:None) in
   let output = open_out_bin path in
   output_string output "{\"row\":2}\n";
   close_out output;
@@ -1750,7 +1756,7 @@ let test_private_jsonl_snapshot_rewrite_preserves_mismatch_cleanup () =
 
 let test_private_jsonl_snapshot_rewrite_create_is_conditional () =
   with_transaction_jsonl None @@ fun path ->
-  let missing = transaction_snapshot path ~after:None in
+  let missing = Fs_compat.snapshot_of_read (transaction_snapshot path ~after:None) in
   (match Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
            path ~expected:missing "{\"row\":1}\n" with
    | Ok _ -> ()
@@ -2089,7 +2095,7 @@ let test_private_jsonl_rewrite_fails_closed_when_stage_flock_or_dup_fails () =
   (match Fs_compat.append_private_jsonl_durable_stable_result path original with
    | Ok _ -> ()
    | Error error -> fail (Fs_compat.private_jsonl_transaction_error_to_string error));
-  let expected = transaction_snapshot path ~after:None in
+  let expected = Fs_compat.snapshot_of_read (transaction_snapshot path ~after:None) in
   (match
      Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_stage_hooks_for_testing
        ~lock_stage_fd:(fun _fd ~path:prep_path ->
@@ -2149,7 +2155,7 @@ let test_private_jsonl_rewrite_prep_and_locked_stage_survive_orphan_sweep () =
   (match Fs_compat.append_private_jsonl_durable_stable_result path original with
    | Ok _ -> ()
    | Error error -> fail (Fs_compat.private_jsonl_transaction_error_to_string error));
-  let expected = transaction_snapshot path ~after:None in
+  let expected = Fs_compat.snapshot_of_read (transaction_snapshot path ~after:None) in
   let saw_before_lock = ref false in
   let saw_after_promote = ref false in
   (match

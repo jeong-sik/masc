@@ -222,7 +222,7 @@ let start_runtime ~sw ~clock ~config =
           (match Hashtbl.find_opt retries request_id with
            | None ->
              let delay = Verification_retry.delay
-               ~retry_interval_sec:Env_config.Timeouts.maintenance_pulse_interval_sec
+               ~retry_interval_sec:(Env_config.Timeouts.maintenance_pulse_interval_sec ())
                ~now receipt.result.retryable_runtimes in
              Hashtbl.add retries request_id (now +. delay)
            | Some at when now >= at ->
@@ -284,7 +284,7 @@ let start_runtime ~sw ~clock ~config =
         Eio.Fiber.first
           (fun () -> Eio.Condition.loop_no_mutex wake
             (fun () -> if Atomic.get dirty then Some () else None))
-          (fun () -> Eio.Time.sleep clock Env_config.Timeouts.maintenance_pulse_interval_sec;
+          (fun () -> Eio.Time.sleep clock (Env_config.Timeouts.maintenance_pulse_interval_sec ());
             signal ());
       loop () in
     loop ())

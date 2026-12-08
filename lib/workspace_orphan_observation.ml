@@ -29,7 +29,7 @@ let make_consumer ~workspace_config : (module Pulse.Consumer) =
 
 let start ~sw ~clock workspace_config =
   let interval =
-    Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec
+    Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ()
   in
   Log.Workspace.debug
     "maintenance observation enabled (interval: %.0fs)" interval;

@@ -291,3 +291,68 @@ install_server_and_dashboard() {
   cleanup_server_pair
   trap - EXIT HUP INT TERM
 }
+
+# install_playground_assets CHECKOUT_PLAYGROUND_DIR PREFIX
+# GET /graphql answers with a page whose script and stylesheet the server reads
+# from <prefix>/assets/playground/static on every request. A prefix without
+# them gets the page and a 404 for both files, and the browser reports that
+# GraphQLPlayground is not defined. The files declare no server source, so they
+# are published after the server and Dashboard pair is committed, through a
+# directory staged beside the destination. A replaced copy is moved aside only
+# for the two renames and deleted afterwards. The prefix lock must be held.
+# Returns 1 and leaves the earlier files in place when anything fails.
+install_playground_assets() {
+  local source=$1 prefix=$2
+  local assets="$prefix/assets" dest="$prefix/assets/playground"
+  local staged="" previous="" file
+
+  for file in static/js/middleware.js static/css/middleware.css; do
+    if [ ! -f "$source/$file" ]; then
+      printf '%s\n' "install-local-build: $source/$file is missing; the GraphQL Playground files were not installed" >&2
+      return 1
+    fi
+  done
+  if [ -L "$assets" ] || [ -L "$dest" ] ||
+     { [ -e "$assets" ] && [ ! -d "$assets" ]; } ||
+     { [ -e "$dest" ] && [ ! -d "$dest" ]; }; then
+    printf '%s\n' "install-local-build: $dest has an unexpected type; the GraphQL Playground files were not changed" >&2
+    return 1
+  fi
+  if ! mkdir -p "$assets"; then
+    printf '%s\n' "install-local-build: could not prepare $assets for the GraphQL Playground files" >&2
+    return 1
+  fi
+  if ! staged=$(mktemp -d "$assets/.playground.partial.XXXXXX"); then
+    printf '%s\n' "install-local-build: could not stage the GraphQL Playground files in $assets" >&2
+    return 1
+  fi
+  if ! chmod 755 "$staged" || ! cp -Rp "$source/." "$staged/"; then
+    rm -rf -- "$staged"
+    printf '%s\n' "install-local-build: could not copy the GraphQL Playground files from $source" >&2
+    return 1
+  fi
+  if [ -e "$dest" ]; then
+    if ! previous=$(mktemp -d "$assets/.playground.previous.XXXXXX") || ! rmdir "$previous"; then
+      rm -rf -- "$staged"
+      printf '%s\n' "install-local-build: could not reserve a name for the previous GraphQL Playground files in $assets" >&2
+      return 1
+    fi
+    if ! dashboard_install_replace "$dest" "$previous"; then
+      rm -rf -- "$staged"
+      printf '%s\n' "install-local-build: could not move the previous GraphQL Playground files aside at $dest" >&2
+      return 1
+    fi
+  fi
+  if ! dashboard_install_replace "$staged" "$dest"; then
+    if [ -n "$previous" ] && ! dashboard_install_replace "$previous" "$dest"; then
+      printf '%s\n' "install-local-build: the previous GraphQL Playground files remain at $previous" >&2
+    fi
+    rm -rf -- "$staged"
+    printf '%s\n' "install-local-build: could not publish the GraphQL Playground files at $dest" >&2
+    return 1
+  fi
+  if [ -n "$previous" ] && ! rm -rf -- "$previous"; then
+    printf '%s\n' "install-local-build: could not remove $previous; delete it by hand" >&2
+  fi
+  printf '%s\n' "install-local-build: installed the GraphQL Playground files at $dest"
+}

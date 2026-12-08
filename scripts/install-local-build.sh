@@ -799,6 +799,13 @@ if [ "$skip_build" = false ] && [ "$build_dir_given" = false ] &&
 fi
 install_server_and_dashboard "$repo/assets/dashboard" "$prefix" "$build_dir/main_eio.exe" prepare_server_workspace
 step_done "server, Dashboard and exec shim"
+# GET /graphql loads its script and stylesheet from <prefix>/assets/playground.
+# The pair above is already installed, so a failure here is named and the
+# install goes on with the programs that follow.
+if ! install_playground_assets "$repo/assets/playground" "$prefix"; then
+  echo "install-local-build: WARN the GraphQL Playground files are not installed; GET /graphql will not load until they are" >&2
+fi
+step_done "GraphQL Playground files"
 install -m 755 "$build_dir/masc_tui.exe" "$prefix/masc-tui"
 if [ "$browser_addon" = true ]; then
   for program in "${browser_addon_programs[@]}"; do

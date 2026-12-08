@@ -13,32 +13,28 @@
 
 import { html } from '../../lib/html'
 import {
-  Component,
   Suspense,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type MutableRefObject,
   type ReactNode,
   type SyntheticEvent,
 } from 'react'
 import {
   RelayEnvironmentProvider,
-  loadQuery,
   useFragment,
   usePreloadedQuery,
   type PreloadedQuery,
 } from 'react-relay'
-import { fetchQuery, graphql, type Environment } from 'relay-runtime'
+import { graphql } from 'relay-runtime'
 import type { ToolsTabMcpClientsQuery } from '../../__generated__/ToolsTabMcpClientsQuery.graphql'
 import type { ToolsTabMcpClients_snapshot$key } from '../../__generated__/ToolsTabMcpClients_snapshot.graphql'
 import type { ToolsTabMcpClientRow_client$key } from '../../__generated__/ToolsTabMcpClientRow_client.graphql'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { getRelayEnvironment } from '../../core/relay-environment'
+import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
+import { StoreReadBoundary } from '../../core/store-read-boundary'
 import type uPlot from 'uplot'
 import {
   acquireViewStream,
@@ -90,6 +86,12 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { mapRelayAgentStatus } from './runtime-relay'
+import {
+  MCP_CLIENTS_CHANGE_TOPICS,
+  mcpClientsRead,
+  preloadToolsTabMcpClients,
+  readMcpClientsAfterChange,
+} from './mcp-clients-reads'
 
 type ToolsSubSection = 'catalog' | 'skills' | 'connectors' | 'oauth' | 'clients'
 
@@ -129,42 +131,6 @@ const toolsTabMcpClientRowFragment = graphql`
   }
 `
 
-const preloadedMcpClientsByEnvironment = new WeakMap<
-  Environment,
-  PreloadedQuery<ToolsTabMcpClientsQuery>
->()
-
-/**
- * Starts (or reuses) the Relay `loadQuery` for `Query.mcpClients` on the active
- * epoch's `Environment`. Keyed by `Environment` identity in a `WeakMap` so
- * `sessionEpoch` changes and `resetRelayEnvironmentForTest()` drop stale refs.
- */
-export function preloadToolsTabMcpClients(
-  environment: Environment = getRelayEnvironment(),
-  options: { readonly force?: boolean } = {},
-): PreloadedQuery<ToolsTabMcpClientsQuery> {
-  const existing = preloadedMcpClientsByEnvironment.get(environment)
-  if (!options.force && existing && !existing.isDisposed) {
-    return existing
-  }
-  if (existing && !existing.isDisposed) {
-    existing.dispose()
-  }
-  const next = loadQuery<ToolsTabMcpClientsQuery>(
-    environment,
-    toolsTabMcpClientsQuery,
-    {},
-    {
-      fetchPolicy: 'network-only',
-      networkCacheConfig: {
-        metadata: { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
-      },
-    },
-  )
-  preloadedMcpClientsByEnvironment.set(environment, next)
-  return next
-}
-
 function validateMcpClientSource(source: string): void {
   switch (source) {
     case 'AGENT_RECORD':
@@ -173,47 +139,6 @@ function validateMcpClientSource(source: string): void {
       return
     default:
       throw new Error(`알 수 없는 McpClientSource 값: ${source}`)
-  }
-}
-
-interface ToolsMcpClientsErrorBoundaryProps {
-  readonly onError: (reason: string) => void
-  readonly children: ReactNode
-}
-
-interface ToolsMcpClientsErrorBoundaryState {
-  readonly errorReason: string | null
-}
-
-class ToolsMcpClientsErrorBoundary extends Component<
-  ToolsMcpClientsErrorBoundaryProps,
-  ToolsMcpClientsErrorBoundaryState
-> {
-  override state: ToolsMcpClientsErrorBoundaryState = { errorReason: null }
-
-  static getDerivedStateFromError(error: unknown): ToolsMcpClientsErrorBoundaryState {
-    const reason = error instanceof Error && error.message.trim().length > 0
-      ? error.message
-      : 'MCP 클라이언트 조회 실패'
-    return { errorReason: reason }
-  }
-
-  override componentDidCatch(error: unknown) {
-    const reason = error instanceof Error && error.message.trim().length > 0
-      ? error.message
-      : 'MCP 클라이언트 조회 실패'
-    this.props.onError(reason)
-  }
-
-  override render() {
-    if (this.state.errorReason !== null) {
-      return html`
-        <div className="ap-error" role="alert" data-testid="mcp-clients-error">
-          MCP 클라이언트 조회 실패: ${this.state.errorReason}
-        </div>
-      `
-    }
-    return this.props.children
   }
 }
 
@@ -328,13 +253,8 @@ function ToolsTabMcpClientsReader(props: {
   readonly refreshError: string | null
   readonly refreshing: boolean
   readonly onRefresh: () => void
-  readonly onAnswered: (queryRef: PreloadedQuery<ToolsTabMcpClientsQuery>) => void
 }) {
   const data = usePreloadedQuery<ToolsTabMcpClientsQuery>(toolsTabMcpClientsQuery, props.queryRef)
-  const { onAnswered, queryRef } = props
-  useEffect(() => {
-    onAnswered(queryRef)
-  }, [onAnswered, queryRef])
   return html`
     <${ToolsTabMcpClientsBody}
       snapshotRef=${data.mcpClients}
@@ -353,245 +273,70 @@ function ToolsMcpClientsLoadingFallback() {
   `
 }
 
-type McpClientsRefreshMode = 'manual' | 'observer'
+const MCP_CLIENTS_UNNAMED_FAILURE = 'MCP 클라이언트 조회 실패'
 
-function ToolsMcpClientsSection(props: {
-  readonly refreshHandleRef: MutableRefObject<((mode?: McpClientsRefreshMode) => void) | null>
-}) {
-  const epoch = sessionEpoch.value
-  const env = getRelayEnvironment()
+function unansweredDetail(read: UnansweredRead): string {
+  switch (read.kind) {
+    case 'failed':
+      return read.error.message
+    case 'absent':
+    case 'unreported':
+      return read.reason ?? MCP_CLIENTS_UNNAMED_FAILURE
+  }
+}
 
-  const [refreshState, setRefreshState] = useState<{
-    readonly env: Environment
-    readonly refreshing: boolean
-    readonly error: string | null
-  }>(() => ({ env, refreshing: false, error: null }))
-  const [boundaryState, setBoundaryState] = useState<{
-    readonly env: Environment
-    readonly failed: boolean
-  }>(() => ({ env, failed: false }))
-  const [boundaryVersion, setBoundaryVersion] = useState(0)
-  const [activeQuery, setActiveQuery] = useState<{
-    readonly env: Environment
-    readonly ref: PreloadedQuery<ToolsTabMcpClientsQuery>
-  } | null>(() => {
-    const existing = preloadedMcpClientsByEnvironment.get(env)
-    return existing && !existing.isDisposed ? { env, ref: existing } : null
-  })
-
-  const mountedRef = useRef(true)
-  const refreshSubRef = useRef<{ unsubscribe: () => void } | null>(null)
-  const refreshingRef = useRef(false)
-  // The read that has answered or failed. While the current read differs from
-  // it, that read is still in flight. Comparing refs does not depend on whether
-  // the child's effects or this component's mount effect run first.
-  const settledQueryRef = useRef<PreloadedQuery<ToolsTabMcpClientsQuery> | null>(null)
-  const pendingRefreshRef = useRef(false)
-  const boundaryFailedRef = useRef(false)
-  const currentQueryRef = useRef<PreloadedQuery<ToolsTabMcpClientsQuery> | null>(
-    activeQuery?.ref ?? null,
-  )
-
-  const effectiveRefreshing = refreshState.env === env ? refreshState.refreshing : false
-  const effectiveRefreshError = refreshState.env === env ? refreshState.error : null
-  const effectiveBoundaryFailed = boundaryState.env === env ? boundaryState.failed : false
-  boundaryFailedRef.current = effectiveBoundaryFailed
-
-  const effectiveQueryRef: PreloadedQuery<ToolsTabMcpClientsQuery> | null = (() => {
-    if (activeQuery && activeQuery.env === env && !activeQuery.ref.isDisposed) {
-      return activeQuery.ref
-    }
-    const existing = preloadedMcpClientsByEnvironment.get(env)
-    return existing && !existing.isDisposed ? existing : null
-  })()
-
-  useEffect(() => {
-    mountedRef.current = true
-    refreshingRef.current = false
-    pendingRefreshRef.current = false
-    boundaryFailedRef.current = false
-    setRefreshState({ env, refreshing: false, error: null })
-    setBoundaryState({ env, failed: false })
-    const existing = preloadedMcpClientsByEnvironment.get(env)
-    const ref = existing && !existing.isDisposed
-      ? existing
-      : preloadToolsTabMcpClients(env)
-    currentQueryRef.current = ref
-    setActiveQuery({ env, ref })
-    return () => {
-      mountedRef.current = false
-      refreshingRef.current = false
-      pendingRefreshRef.current = false
-      refreshSubRef.current?.unsubscribe()
-      refreshSubRef.current = null
-      const cached = preloadedMcpClientsByEnvironment.get(env)
-      if (cached) {
-        preloadedMcpClientsByEnvironment.delete(env)
-        if (!cached.isDisposed) {
-          cached.dispose()
-        }
-      }
-      const current = currentQueryRef.current
-      currentQueryRef.current = null
-      if (current && !current.isDisposed) {
-        current.dispose()
-      }
-    }
-  }, [env])
-
-  const startRefreshFetch = useCallback((targetEnv: Environment) => {
-    refreshSubRef.current?.unsubscribe()
-    refreshSubRef.current = null
-    const startEpoch = currentSessionEpoch()
-    refreshingRef.current = true
-    setRefreshState({ env: targetEnv, refreshing: true, error: null })
-
-    const settle = (errorReason: string | null) => {
-      refreshSubRef.current = null
-      refreshingRef.current = false
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (pendingRefreshRef.current) {
-        pendingRefreshRef.current = false
-        // Defer past Relay's synchronous complete/error -> finally() requestCache cleanup
-        // so the follow-up fetchQuery starts a brand-new network request instead of
-        // replaying the just-settled cachedRequest.
-        queueMicrotask(() => {
-          if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-          startRefreshFetch(getRelayEnvironment())
-        })
-        return
-      }
-      setRefreshState({ env: targetEnv, refreshing: false, error: errorReason })
-    }
-
-    const observable = fetchQuery<ToolsTabMcpClientsQuery>(
-      targetEnv,
-      toolsTabMcpClientsQuery,
-      {},
-      {
-        fetchPolicy: 'network-only',
-        networkCacheConfig: {
-          force: true,
-          metadata: { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
-        },
-      },
-    )
-    refreshSubRef.current = observable.subscribe({
-      error: (err: unknown) => {
-        const reason = err instanceof Error && err.message.trim().length > 0
-          ? err.message
-          : 'MCP 클라이언트 조회 실패'
-        settle(reason)
-      },
-      complete: () => {
-        settle(null)
-      },
-    })
-  }, [])
-
-  const handleRefresh = useCallback((mode: McpClientsRefreshMode = 'manual') => {
-    const targetEnv = getRelayEnvironment()
-
-    if (boundaryFailedRef.current || currentQueryRef.current === null || currentQueryRef.current.isDisposed) {
-      pendingRefreshRef.current = false
-      refreshingRef.current = false
-      boundaryFailedRef.current = false
-      setRefreshState({ env: targetEnv, refreshing: false, error: null })
-      setBoundaryState({ env: targetEnv, failed: false })
-      const nextRef = preloadToolsTabMcpClients(targetEnv, { force: true })
-      currentQueryRef.current = nextRef
-      setActiveQuery({ env: targetEnv, ref: nextRef })
-      setBoundaryVersion((v) => v + 1)
-      return
-    }
-
-    if (currentQueryRef.current !== settledQueryRef.current) {
-      pendingRefreshRef.current = true
-      return
-    }
-
-    if (refreshingRef.current) {
-      if (mode === 'observer') {
-        pendingRefreshRef.current = true
-        return
-      }
-      pendingRefreshRef.current = false
-    }
-
-    startRefreshFetch(targetEnv)
-  }, [startRefreshFetch])
-
-  const handleBoundaryError = useCallback(() => {
-    settledQueryRef.current = currentQueryRef.current
-    boundaryFailedRef.current = true
-    if (pendingRefreshRef.current) {
-      pendingRefreshRef.current = false
-      handleRefresh('observer')
-      return
-    }
-    setBoundaryState({ env, failed: true })
-  }, [env, handleRefresh])
-
-  const handleAnswered = useCallback((answered: PreloadedQuery<ToolsTabMcpClientsQuery>) => {
-    const firstAnswer = settledQueryRef.current !== answered
-    settledQueryRef.current = answered
-    boundaryFailedRef.current = false
-    setBoundaryState((prev) => (prev.env === env && !prev.failed ? prev : { env, failed: false }))
-    if (firstAnswer && pendingRefreshRef.current) {
-      pendingRefreshRef.current = false
-      handleRefresh('observer')
-    }
-  }, [env, handleRefresh])
-
-  useEffect(() => {
-    props.refreshHandleRef.current = handleRefresh
-    return () => {
-      if (props.refreshHandleRef.current === handleRefresh) {
-        props.refreshHandleRef.current = null
-      }
-    }
-  }, [handleRefresh, props.refreshHandleRef])
-
-  const handleManualRefresh = useCallback(() => {
-    handleRefresh('manual')
-  }, [handleRefresh])
-
-  return html`
-    <${RelayEnvironmentProvider} environment=${env}>
-      <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
-        ${effectiveBoundaryFailed && html`
-          <div style=${{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button
-              type="button"
-              className="btn-ghost btn-compact"
-              data-testid="mcp-clients-retry-btn"
-              onClick=${handleManualRefresh}
-            >
-              다시 시도
-            </button>
-          </div>
-        `}
-        <${ToolsMcpClientsErrorBoundary}
-          key=${`${epoch}:${boundaryVersion}`}
-          onError=${handleBoundaryError}
-        >
-          <${Suspense} fallback=${html`<${ToolsMcpClientsLoadingFallback} />`}>
-            ${effectiveQueryRef !== null
-              ? html`
-                  <${ToolsTabMcpClientsReader}
-                    queryRef=${effectiveQueryRef}
-                    refreshError=${effectiveRefreshError}
-                    refreshing=${effectiveRefreshing}
-                    onRefresh=${handleManualRefresh}
-                    onAnswered=${handleAnswered}
-                  />
-                `
-              : html`<${ToolsMcpClientsLoadingFallback} />`}
-          <//>
-        <//>
-      </div>
-    <//>
+function ToolsMcpClientsSection() {
+  const opening = useStoreRead(mcpClientsRead)
+  const readAgain = () => {
+    void mcpClientsRead.refresh('manual')
+  }
+  const frame = (children: ReactNode) => html`
+    <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+      ${children}
+    </div>
   `
+  const failure = (reason: string) => html`
+    <div style=${{ display: 'flex', justifyContent: 'flex-end' }}>
+      <button
+        type="button"
+        className="btn-ghost btn-compact"
+        data-testid="mcp-clients-retry-btn"
+        onClick=${readAgain}
+      >
+        다시 시도
+      </button>
+    </div>
+    <div className="ap-error" role="alert" data-testid="mcp-clients-error">
+      MCP 클라이언트 조회 실패: ${reason}
+    </div>
+  `
+  switch (opening.kind) {
+    case 'not_permitted':
+      return null
+    case 'reading':
+      return frame(html`<${ToolsMcpClientsLoadingFallback} />`)
+    case 'unreadable':
+      return frame(failure(unansweredDetail(opening.read)))
+    // The query reference reads the Relay store it was prepared on, so the
+    // sub-section is given that store.
+    case 'readable':
+      return html`
+        <${RelayEnvironmentProvider} environment=${opening.environment}>
+          ${frame(html`
+            <${StoreReadBoundary} read=${mcpClientsRead} unnamed=${MCP_CLIENTS_UNNAMED_FAILURE} fallback=${failure}>
+              <${Suspense} fallback=${html`<${ToolsMcpClientsLoadingFallback} />`}>
+                <${ToolsTabMcpClientsReader}
+                  queryRef=${opening.queryRef}
+                  refreshError=${opening.refreshError}
+                  refreshing=${opening.refreshing}
+                  onRefresh=${readAgain}
+                />
+              <//>
+            <//>
+          `)}
+        <//>
+      `
+  }
 }
 
 const fetchGateConnectors = (signal: AbortSignal) =>
@@ -855,7 +600,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const selectedOAuthTarget = useRef<OAuthTarget | null>(null)
   const oauthRead = useRef<AbortController | null>(null)
   const skillReadRef = useRef<AbortController | null>(null)
-  const mcpClientsRefreshRef = useRef<((mode?: McpClientsRefreshMode) => void) | null>(null)
   const mountedRef = useRef(true)
   const selectedSkillKeyRef = useRef('')
 
@@ -967,12 +711,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       )
     }
     if (targetSection === 'clients') {
-      if (reason === 'sse') {
-        mcpClientsRefreshRef.current?.('observer')
-      } else if (reason === 'manual') {
-        mcpClientsRefreshRef.current?.('manual')
-      }
-      return Promise.resolve(null)
+      // The sub-section reads when it mounts. Here only a change reads.
+      return reason === 'sse' ? readMcpClientsAfterChange() : Promise.resolve(null)
     }
     return Promise.resolve(null)
   }
@@ -1041,7 +781,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       'clients',
       'dataset_invalidation',
     ])
-    const mcpClientTopics = new Set(['clients', 'ide_presence', 'dataset_invalidation'])
     let timer: ReturnType<typeof setTimeout> | null = null
     let pendingTopics = new Set<string>()
     const refreshActive = (source: 'sse' | 'reconnect' | 'resync', topics?: ReadonlySet<string>) => {
@@ -1049,7 +788,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       const shouldRefreshSubSection =
         section !== 'clients'
         || source !== 'sse'
-        || (topics !== undefined && Array.from(topics).some((topic) => mcpClientTopics.has(topic)))
+        || (topics !== undefined && Array.from(topics).some((topic) => MCP_CLIENTS_CHANGE_TOPICS.has(topic)))
       void Promise.all([
         loadSeriesSnapshot('sse'),
         shouldRefreshSubSection ? loadSubSection(section, 'sse') : Promise.resolve(null),
@@ -1575,8 +1314,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             aria-selected=${section === id}
             className=${`ap-viewbtn ${section === id ? 'on' : ''}`}
             onClick=${() => {
-              if (id === 'clients' && section !== 'clients' && canReadMember) {
-                preloadToolsTabMcpClients(getRelayEnvironment())
+              if (id === 'clients' && section !== 'clients' && canAccessMemberWorkspace(authSession.peek())) {
+                preloadToolsTabMcpClients()
               }
               setSection(id)
             }}
@@ -1991,7 +1730,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       `}
 
       ${section === 'clients' && canReadMember && html`
-        <${ToolsMcpClientsSection} refreshHandleRef=${mcpClientsRefreshRef} />
+        <${ToolsMcpClientsSection} />
       `}
     </div>
   `

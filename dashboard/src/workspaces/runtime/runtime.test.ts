@@ -6,7 +6,8 @@ import { html } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { fetchRelayQuery, getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import workflowsTabQueryNode, { type WorkflowsTabQuery } from '../../__generated__/WorkflowsTabQuery.graphql'
 import {
   acquireViewStream,
   activeViewStreamKey,
@@ -25,6 +26,8 @@ import {
   apiGet,
 } from '../../core'
 import * as observer from '../../core/observer'
+import * as transport from '../../core/transport'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { currentRoute, navigate as goTo, resetRouterForTests } from '../../routes/router'
 import { refreshMusicInstallation } from '../../api/music'
@@ -53,8 +56,10 @@ import {
   type ProviderUsageScope,
   type RuntimeResolution,
 } from './types'
-import { decodeToolsCatalogPayload, preloadToolsTabMcpClients, ToolsTab } from './tools-tab'
-import { EfficiencyTab, preloadEfficiencyCacheStats } from './efficiency-tab'
+import { decodeToolsCatalogPayload, ToolsTab } from './tools-tab'
+import { MCP_CLIENTS_TTL_MS, mcpClientsRead, preloadToolsTabMcpClients } from './mcp-clients-reads'
+import { EfficiencyTab } from './efficiency-tab'
+import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
 import { loadRuntimeAccounts, OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
 
 /** The words a server 403 carries; a view that shows the failed read shows them. */
@@ -5844,50 +5849,82 @@ describe('workspaces/runtime', () => {
     expect(gqlCalls).toHaveLength(1)
   })
 
-  it('ToolsTab MCP clients mount -> unmount -> remount sends a 2nd GET /graphql fetch and updates rendered row', async () => {
-    let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
-        gqlCallCount += 1
-        return jsonResponse(
-          makeMcpClientsPayload(
-            gqlCallCount === 1
-              ? { name: 'client-v1', status: 'LISTENING' }
-              : { name: 'client-v2', status: 'ACTIVE' },
-          ),
-        )
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+  /**
+   * Moves the clock the read cache measures TTLs by and nothing else, so a
+   * test can reopen a view after the TTL without waiting for it.
+   */
+  function startClock(): { readonly advance: (ms: number) => void } {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    let now = Date.UTC(2026, 11, 8, 0, 0, 0)
+    vi.setSystemTime(now)
+    return {
+      advance: (ms) => {
+        now += ms
+        vi.setSystemTime(now)
+      },
+    }
+  }
 
-    const first = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  const openMcpClients = (root: HTMLElement) =>
     fireEvent.click(
-      Array.from(first.container.querySelectorAll('button[role="tab"]'))
+      Array.from(root.querySelectorAll('button[role="tab"]'))
         .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement,
     )
-    await waitFor(() => {
-      expect(first.container.textContent).toContain('client-v1')
-    })
-    expect(gqlCallCount).toBe(1)
 
-    first.unmount()
-
-    const second = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  it('ToolsTab MCP clients remount keeps the answer within the TTL and reads again once it has passed', async () => {
+    const clock = startClock()
     try {
-      fireEvent.click(
-        Array.from(second.container.querySelectorAll('button[role="tab"]'))
-          .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement,
-      )
+      let gqlCallCount = 0
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+        if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+        if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+          gqlCallCount += 1
+          return jsonResponse(
+            makeMcpClientsPayload(
+              gqlCallCount === 1
+                ? { name: 'client-v1', status: 'LISTENING' }
+                : { name: 'client-v2', status: 'ACTIVE' },
+            ),
+          )
+        }
+        return jsonResponse({})
+      }) as typeof fetch
+
+      const first = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      openMcpClients(first.container)
       await waitFor(() => {
-        expect(second.container.textContent).toContain('client-v2')
+        expect(first.container.textContent).toContain('client-v1')
       })
-      expect(second.container.textContent).toContain('active')
-      expect(gqlCallCount).toBe(2)
-    } finally {
+      expect(gqlCallCount).toBe(1)
+      first.unmount()
+
+      // Within the TTL the sub-section opens on the answer the store holds.
+      clock.advance(MCP_CLIENTS_TTL_MS - 1)
+      const second = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      openMcpClients(second.container)
+      await waitFor(() => {
+        expect(second.container.textContent).toContain('client-v1')
+      })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+      expect(gqlCallCount).toBe(1)
       second.unmount()
+
+      clock.advance(2)
+      const third = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      try {
+        openMcpClients(third.container)
+        await waitFor(() => {
+          expect(third.container.textContent).toContain('client-v2')
+        })
+        expect(third.container.textContent).toContain('active')
+        expect(gqlCallCount).toBe(2)
+      } finally {
+        third.unmount()
+      }
+    } finally {
+      vi.useRealTimers()
     }
   })
 
@@ -6028,56 +6065,74 @@ describe('workspaces/runtime', () => {
     expect(refreshBtn.disabled).toBe(false)
   })
 
-  it('ToolsTab enters on default catalog with 0 mcpClients requests, then catalog -> clients -> catalog -> clients sends 2 fresh GET /graphql fetches', async () => {
-    let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
-        gqlCallCount += 1
-        return jsonResponse(
-          makeMcpClientsPayload(
-            gqlCallCount === 1
-              ? { name: 'first-open-client', status: 'LISTENING' }
-              : { name: 'second-open-client', status: 'ACTIVE' },
-          ),
-        )
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+  it('ToolsTab enters on default catalog with 0 mcpClients requests, then catalog -> clients -> catalog -> clients reads again only once the TTL has passed', async () => {
+    const clock = startClock()
+    try {
+      let gqlCallCount = 0
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+        if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+        if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+          gqlCallCount += 1
+          return jsonResponse(
+            makeMcpClientsPayload(
+              gqlCallCount === 1
+                ? { name: 'first-open-client', status: 'LISTENING' }
+                : { name: 'second-open-client', status: 'ACTIVE' },
+            ),
+          )
+        }
+        return jsonResponse({})
+      }) as typeof fetch
 
-    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await waitFor(() => {
-      expect(container.querySelector('[data-testid="runtime-tools-tab"]')).not.toBeNull()
-    })
-    expect(gqlCallCount).toBe(0)
+      render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="runtime-tools-tab"]')).not.toBeNull()
+      })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+      expect(gqlCallCount).toBe(0)
 
-    const findTab = (label: string) =>
-      Array.from(container.querySelectorAll('button[role="tab"]'))
-        .find((b) => b.textContent?.includes(label)) as HTMLButtonElement
+      const findTab = (label: string) =>
+        Array.from(container.querySelectorAll('button[role="tab"]'))
+          .find((b) => b.textContent?.includes(label)) as HTMLButtonElement
 
-    fireEvent.click(findTab('MCP 클라이언트'))
-    await waitFor(() => {
-      expect(container.textContent).toContain('first-open-client')
-    })
-    expect(gqlCallCount).toBe(1)
+      fireEvent.click(findTab('MCP 클라이언트'))
+      await waitFor(() => {
+        expect(container.textContent).toContain('first-open-client')
+      })
+      expect(gqlCallCount).toBe(1)
 
-    fireEvent.click(findTab('Tools 카탈로그'))
-    await waitFor(() => {
-      expect(container.querySelector('[data-testid="mcp-clients-body"]')).toBeNull()
-    })
-    expect(gqlCallCount).toBe(1)
+      fireEvent.click(findTab('Tools 카탈로그'))
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="mcp-clients-body"]')).toBeNull()
+      })
+      expect(gqlCallCount).toBe(1)
 
-    fireEvent.click(findTab('MCP 클라이언트'))
-    await waitFor(() => {
-      expect(container.textContent).toContain('second-open-client')
-      expect(container.textContent).toContain('active')
-    })
-    expect(gqlCallCount).toBe(2)
+      // Reopened within the TTL: the answer it has is shown, nothing is read.
+      clock.advance(MCP_CLIENTS_TTL_MS - 1)
+      fireEvent.click(findTab('MCP 클라이언트'))
+      await waitFor(() => {
+        expect(container.textContent).toContain('first-open-client')
+      })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+      expect(gqlCallCount).toBe(1)
+
+      // Reopened after it: the answer is read again.
+      fireEvent.click(findTab('Tools 카탈로그'))
+      clock.advance(2)
+      fireEvent.click(findTab('MCP 클라이언트'))
+      await waitFor(() => {
+        expect(container.textContent).toContain('second-open-client')
+        expect(container.textContent).toContain('active')
+      })
+      expect(gqlCallCount).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
-  it('ToolsTab MCP clients queues an observer SSE signal arriving while refresh #1 is in-flight and runs refresh #2 after #1 settles', async () => {
+  it('ToolsTab MCP clients replaces a read that is out when a clients change arrives, and the replaced read never draws', async () => {
     const observerListeners = new Set<(frame: observer.ObserverFrame) => void>()
     const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
       observerListeners.add(listener)
@@ -6112,9 +6167,7 @@ describe('workspaces/runtime', () => {
 
     try {
       render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-      const clientsTabBtn = Array.from(container.querySelectorAll('button[role="tab"]'))
-        .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement
-      fireEvent.click(clientsTabBtn)
+      openMcpClients(container)
 
       await waitFor(() => {
         expect(container.textContent).toContain('initial-client')
@@ -6131,22 +6184,397 @@ describe('workspaces/runtime', () => {
       fireEvent.click(refreshBtn)
       await waitFor(() => expect(gqlCallCount).toBe(2))
 
-      // While refresh #1 is in-flight, emit a clients SSE frame and let the 400ms debounce fire
+      // A clients change arrives while that read is out: it is not dropped.
+      // The read that started before it cannot hold the change, so it is
+      // replaced by one that starts after it.
       emitObserverFrame({ id: 'c1', event: 'clients', data: { topic: 'clients' }, raw: '{}' })
-      await new Promise((r) => setTimeout(r, 500))
-      expect(gqlCallCount).toBe(2)
-
-      // Resolve refresh #1 -> queued refresh #2 fires automatically and renders post-signal data
-      resolveSecond(jsonResponse(makeMcpClientsPayload({ name: 'stale-during-signal', status: 'BUSY' })))
-
       await waitFor(() => {
         expect(gqlCallCount).toBe(3)
         expect(container.textContent).toContain('post-signal-client')
         expect(container.textContent).toContain('active')
       })
+
+      // The replaced read answers late; what it carries is not drawn.
+      resolveSecond(jsonResponse(makeMcpClientsPayload({ name: 'stale-during-signal', status: 'BUSY' })))
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+      expect(container.textContent).toContain('post-signal-client')
+      expect(container.textContent).not.toContain('stale-during-signal')
+      expect(gqlCallCount).toBe(3)
     } finally {
       spy.mockRestore()
     }
+  })
+
+  it('ToolsTab MCP clients reads on its own Observer topics, on reconnect and resync, and not on other topics', async () => {
+    const frameListeners = new Set<(frame: observer.ObserverFrame) => void>()
+    const reconnectListeners = new Set<() => void>()
+    const resyncListeners = new Set<(reason: string) => void>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      frameListeners.add(listener)
+      return () => {
+        frameListeners.delete(listener)
+      }
+    })
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnectListeners.add(listener)
+      return () => {
+        reconnectListeners.delete(listener)
+      }
+    })
+    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+      resyncListeners.add(listener)
+      return () => {
+        resyncListeners.delete(listener)
+      }
+    })
+    const emitTopic = (topic: string) => {
+      for (const listener of frameListeners) listener({ id: topic, event: topic, data: { topic }, raw: '{}' })
+    }
+
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        gqlCallCount += 1
+        return jsonResponse(makeMcpClientsPayload({ name: `client-read-${gqlCallCount}` }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    openMcpClients(container)
+    await waitFor(() => {
+      expect(container.textContent).toContain('client-read-1')
+    })
+
+    // A topic of the other sub-sections starts no read of the clients.
+    emitTopic('tools')
+    emitTopic('skills')
+    await new Promise((r) => setTimeout(r, 500))
+    expect(gqlCallCount).toBe(1)
+
+    let expected = 1
+    for (const topic of ['clients', 'ide_presence', 'dataset_invalidation']) {
+      expected += 1
+      emitTopic(topic)
+      await waitFor(() => expect(gqlCallCount).toBe(expected))
+      await waitFor(() => expect(container.textContent).toContain(`client-read-${expected}`))
+    }
+
+    expected += 1
+    act(() => {
+      for (const listener of reconnectListeners) listener()
+    })
+    await waitFor(() => expect(gqlCallCount).toBe(expected))
+    await waitFor(() => expect(container.textContent).toContain(`client-read-${expected}`))
+
+    expected += 1
+    act(() => {
+      for (const listener of resyncListeners) listener('observer_eof')
+    })
+    await waitFor(() => expect(gqlCallCount).toBe(expected))
+    await waitFor(() => expect(container.textContent).toContain(`client-read-${expected}`))
+
+    // The button always reads, however fresh the answer is.
+    expected += 1
+    fireEvent.click(container.querySelector('[data-testid="mcp-clients-refresh-btn"]') as HTMLButtonElement)
+    await waitFor(() => expect(gqlCallCount).toBe(expected))
+  })
+
+  it('ToolsTab MCP clients says why a read failed or was refused, and reads again from the retry button', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        gqlCallCount += 1
+        if (gqlCallCount === 1) return jsonResponse({ errors: [{ message: 'mcp backend down' }] })
+        if (gqlCallCount === 2) return jsonResponse(makeMcpClientsPayload({ status: 'BOGUS' }))
+        return jsonResponse(makeMcpClientsPayload({ name: 'after-retry-client', status: 'ACTIVE' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    try {
+      render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      openMcpClients(container)
+
+      // The first read did not answer: the reason, and a way to ask again.
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="mcp-clients-error"]')?.textContent)
+          .toContain('mcp backend down')
+      })
+      fireEvent.click(container.querySelector('[data-testid="mcp-clients-retry-btn"]') as HTMLButtonElement)
+
+      // The second answered, with a status this build does not know: refused.
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="mcp-clients-error"]')?.textContent)
+          .toContain('AgentStatus')
+      })
+      expect(gqlCallCount).toBe(2)
+      fireEvent.click(container.querySelector('[data-testid="mcp-clients-retry-btn"]') as HTMLButtonElement)
+
+      // The refusal does not outlive the answer it was made about.
+      await waitFor(() => {
+        expect(container.textContent).toContain('after-retry-client')
+      })
+      expect(container.querySelector('[data-testid="mcp-clients-error"]')).toBeNull()
+      expect(gqlCallCount).toBe(3)
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('ToolsTab MCP clients marks an answer it cannot draw stale each time it is refused, so reopening reads again', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        gqlCallCount += 1
+        // A newer server can give a client a status this bundle does not know.
+        if (gqlCallCount <= 3) return jsonResponse(makeMcpClientsPayload({ status: 'BOGUS' }))
+        return jsonResponse(makeMcpClientsPayload({ name: 'drawable-client', status: 'ACTIVE' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const findTab = (label: string) =>
+      Array.from(container.querySelectorAll('button[role="tab"]'))
+        .find((b) => b.textContent?.includes(label)) as HTMLButtonElement
+    const reopen = () => {
+      fireEvent.click(findTab('Tools 카탈로그'))
+      fireEvent.click(findTab('MCP 클라이언트'))
+    }
+    // The read has ended and what the section made of its answer has been done.
+    const readEnded = async () => {
+      await waitFor(() => expect(resourceCache.isFetching(mcpClientsRead.key)).toBe(false))
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    }
+
+    try {
+      render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      fireEvent.click(findTab('MCP 클라이언트'))
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="mcp-clients-error"]')?.textContent).toContain('AgentStatus')
+      })
+      await readEnded()
+      expect(gqlCallCount).toBe(1)
+
+      // Reopened within the TTL: an answer that could be drawn would be kept.
+      reopen()
+      await waitFor(() => expect(gqlCallCount).toBe(2))
+      await readEnded()
+
+      // A read that started after the refusal brought the same answer again,
+      // and the read recorded it as current once more.
+      fireEvent.click(container.querySelector('[data-testid="mcp-clients-retry-btn"]') as HTMLButtonElement)
+      await waitFor(() => expect(gqlCallCount).toBe(3))
+      await readEnded()
+      expect(container.querySelector('[data-testid="mcp-clients-error"]')?.textContent).toContain('AgentStatus')
+
+      reopen()
+      await waitFor(() => expect(container.textContent).toContain('drawable-client'))
+      expect(gqlCallCount).toBe(4)
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('ToolsTab MCP clients start no read for a session that may not read the member workspace', async () => {
+    authSession.value = makePlayerSession()
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) gqlCallCount += 1
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    openMcpClients(container)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(gqlCallCount).toBe(0)
+    expect(container.querySelector('[data-testid="tools-section-mode-notice"]')).not.toBeNull()
+  })
+
+  it('ToolsTab MCP clients press judges the session as it is at the press, and the section reads once when it mounts', async () => {
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        gqlCallCount += 1
+        return jsonResponse(makeMcpClientsPayload({ name: 'pressed-client' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const clientsButton = Array.from(container.querySelectorAll('button[role="tab"]'))
+      .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement
+    // The session stops being a member in the same tick as the press, before
+    // the tab has drawn again: the press runs on what the last draw knew.
+    act(() => {
+      authSession.value = { kind: 'probing' }
+      clientsButton.click()
+    })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(gqlCallCount).toBe(0)
+
+    // The session is known again: the section mounts and reads, once.
+    act(() => {
+      authSession.value = makeSignedInSession({ role: 'admin' })
+    })
+    await waitFor(() => {
+      expect(container.textContent).toContain('pressed-client')
+    })
+    expect(gqlCallCount).toBe(1)
+  })
+
+  it('ToolsTab MCP clients leave the answer of a session that ended while a read was out out of the next session', async () => {
+    let gqlCallCount = 0
+    let resolveFirst!: (response: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        gqlCallCount += 1
+        if (gqlCallCount === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirst = resolve
+          })
+        }
+        return jsonResponse(makeMcpClientsPayload({ name: 'next-session-client' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    openMcpClients(container)
+    await waitFor(() => expect(gqlCallCount).toBe(1))
+
+    act(() => {
+      bumpSessionEpoch()
+    })
+    await waitFor(() => {
+      expect(gqlCallCount).toBe(2)
+      expect(container.textContent).toContain('next-session-client')
+    })
+
+    // The first session's read answers late: its answer is for a store nothing reads.
+    resolveFirst(jsonResponse(makeMcpClientsPayload({ name: 'ended-session-client' })))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(container.textContent).toContain('next-session-client')
+    expect(container.textContent).not.toContain('ended-session-client')
+    expect(gqlCallCount).toBe(2)
+  })
+
+  it('ToolsTab MCP clients read again, with no error shown, when another query left the shared store holding only part of an answer', async () => {
+    const clientRow = (id: string, name: string) => ({
+      id,
+      name,
+      agentType: 'mcp',
+      keeperName: null,
+      keeperId: null,
+      status: 'ACTIVE',
+      source: 'AGENT_RECORD',
+      currentTask: null,
+      sessionBoundAt: null,
+      lastSeen: null,
+      capabilities: [],
+    })
+    let toolsReads = 0
+    let releaseSecond!: () => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        toolsReads += 1
+        const clients = toolsReads === 1
+          ? [clientRow('ID-A', 'client-a')]
+          : [clientRow('ID-A', 'client-a'), clientRow('ID-C', 'client-c-new')]
+        const body = { data: { mcpClients: { generatedAt: '2026-12-07T11:00:00Z', readFailures: [], clients } } }
+        if (toolsReads === 2) {
+          return new Promise<Response>((resolve) => {
+            releaseSecond = () => resolve(jsonResponse(body))
+          })
+        }
+        return jsonResponse(body)
+      }
+      if (url.startsWith('/graphql') && url.includes('WorkflowsTabQuery')) {
+        // The Lanes read: the same list, each client by id, name and status only.
+        return jsonResponse({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            mcpClients: {
+              readFailures: [],
+              clients: [
+                { id: 'ID-A', name: 'client-a', status: 'BUSY' },
+                { id: 'ID-C', name: 'client-c-new', status: 'ACTIVE' },
+              ],
+            },
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const first = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    openMcpClients(first.container)
+    await waitFor(() => expect(first.container.textContent).toContain('client-a'))
+    first.unmount()
+
+    // Lanes reads while the sub-section is closed and adds a client the sub-section never read.
+    await act(async () => {
+      await fetchRelayQuery<WorkflowsTabQuery>(workflowsTabQueryNode, {}, { environment: getRelayEnvironment() })
+    })
+
+    // Opened within the TTL: the store lists the new client without the fields
+    // the sub-section selects, so it is read again, and until then it waits.
+    const second = render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    try {
+      openMcpClients(second.container)
+      await waitFor(() => expect(toolsReads).toBe(2))
+      expect(second.container.querySelector('[data-testid="mcp-clients-error"]')).toBeNull()
+      expect(second.container.querySelector('[data-testid="mcp-clients-loading"]')).not.toBeNull()
+
+      releaseSecond()
+      await waitFor(() => expect(second.container.textContent).toContain('client-c-new'))
+      expect(second.container.querySelector('[data-testid="mcp-clients-error"]')).toBeNull()
+      expect(toolsReads).toBe(2)
+    } finally {
+      second.unmount()
+    }
+  })
+
+  it('ToolsTab MCP clients read carries the GET timeout the transport applies to every read', async () => {
+    const transportGet = vi.spyOn(transport, 'apiGet')
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        return jsonResponse(makeMcpClientsPayload({ name: 'timed-client' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    openMcpClients(container)
+    await waitFor(() => {
+      expect(container.textContent).toContain('timed-client')
+    })
+    const graphqlReads = transportGet.mock.calls.filter(([path]) => String(path).includes('ToolsTabMcpClientsQuery'))
+    expect(graphqlReads).toHaveLength(1)
+    expect(graphqlReads[0]?.[1]?.timeoutMs).toBe(DEFAULT_GET_TIMEOUT_MS)
   })
 
   function makeCacheStatsPayload(overrides?: {
@@ -6154,7 +6582,7 @@ describe('workspaces/runtime', () => {
     readonly fresh?: number
     readonly hitRatio?: number
     readonly entryKey?: string
-    readonly entryState?: 'FRESH' | 'STALE' | 'EXPIRED'
+    readonly entryState?: string
   }) {
     return {
       data: {
@@ -6214,7 +6642,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    preloadEfficiencyCacheStats()
+    void cacheStatsRead.refresh('route')
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -6227,7 +6655,7 @@ describe('workspaces/runtime', () => {
     await waitFor(() => expect(gqlCalls).toHaveLength(2))
   })
 
-  it('preloadEfficiencyCacheStats() + EfficiencyTab mount consumes preloaded query in 1 GET /graphql fetch total', async () => {
+  it('a cache stats read started before EfficiencyTab mounts is the only GET /graphql fetch the mount needs', async () => {
     const gqlCalls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -6240,7 +6668,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    preloadEfficiencyCacheStats()
+    void cacheStatsRead.refresh('route')
     expect(gqlCalls).toHaveLength(1)
     expect(gqlCalls[0]).toContain('/graphql?query=')
 
@@ -6253,42 +6681,56 @@ describe('workspaces/runtime', () => {
     expect(gqlCalls).toHaveLength(1)
   })
 
-  it('EfficiencyTab cacheStats mount -> unmount -> remount sends a 2nd GET /graphql fetch and updates rendered row', async () => {
-    let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCallCount += 1
-        return jsonResponse(
-          makeCacheStatsPayload(
-            gqlCallCount === 1
-              ? { entryKey: 'cache-key-v1', hitRatio: 0.5 }
-              : { entryKey: 'cache-key-v2', hitRatio: 0.92 },
-          ),
-        )
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    const first = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await waitFor(() => {
-      expect(first.container.textContent).toContain('cache-key-v1')
-    })
-    expect(gqlCallCount).toBe(1)
-
-    first.unmount()
-
-    const second = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  it('EfficiencyTab cacheStats remount keeps the answer within the TTL and reads again once it has passed', async () => {
+    const clock = startClock()
     try {
+      let gqlCallCount = 0
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        const aux = mockEfficiencyAuxUrl(url)
+        if (aux) return aux
+        if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+          gqlCallCount += 1
+          return jsonResponse(
+            makeCacheStatsPayload(
+              gqlCallCount === 1
+                ? { entryKey: 'cache-key-v1', hitRatio: 0.5 }
+                : { entryKey: 'cache-key-v2', hitRatio: 0.92 },
+            ),
+          )
+        }
+        return jsonResponse({})
+      }) as typeof fetch
+
+      const first = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
       await waitFor(() => {
-        expect(second.container.textContent).toContain('cache-key-v2')
-        expect(second.container.textContent).toContain('92.0%')
+        expect(first.container.textContent).toContain('cache-key-v1')
       })
-      expect(gqlCallCount).toBe(2)
-    } finally {
+      expect(gqlCallCount).toBe(1)
+      first.unmount()
+
+      clock.advance(CACHE_STATS_TTL_MS - 1)
+      const second = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      await waitFor(() => {
+        expect(second.container.textContent).toContain('cache-key-v1')
+      })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+      expect(gqlCallCount).toBe(1)
       second.unmount()
+
+      clock.advance(2)
+      const third = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      try {
+        await waitFor(() => {
+          expect(third.container.textContent).toContain('cache-key-v2')
+          expect(third.container.textContent).toContain('92.0%')
+        })
+        expect(gqlCallCount).toBe(2)
+      } finally {
+        third.unmount()
+      }
+    } finally {
+      vi.useRealTimers()
     }
   })
 
@@ -6412,5 +6854,312 @@ describe('workspaces/runtime', () => {
       expect(container.textContent).toContain('99.0%')
     })
     expect(refreshBtn.disabled).toBe(false)
+  })
+
+  it('EfficiencyTab cacheStats reads on its own Observer topics, on reconnect, resync and both buttons, and not on other topics', async () => {
+    const frameListeners = new Set<(frame: observer.ObserverFrame) => void>()
+    const reconnectListeners = new Set<() => void>()
+    const resyncListeners = new Set<(reason: string) => void>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      frameListeners.add(listener)
+      return () => {
+        frameListeners.delete(listener)
+      }
+    })
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnectListeners.add(listener)
+      return () => {
+        reconnectListeners.delete(listener)
+      }
+    })
+    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+      resyncListeners.add(listener)
+      return () => {
+        resyncListeners.delete(listener)
+      }
+    })
+    const emitTopic = (topic: string) => {
+      for (const listener of frameListeners) listener({ id: topic, event: topic, data: { topic }, raw: '{}' })
+    }
+
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        return jsonResponse(makeCacheStatsPayload({ entryKey: `cache-read-${gqlCallCount}` }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('cache-read-1')
+    })
+
+    // Topics the tab watches for its other panels start no cache statistics read.
+    emitTopic('provider_usage')
+    emitTopic('tool_metrics')
+    emitTopic('keeper_turns')
+    await new Promise((r) => setTimeout(r, 750))
+    expect(gqlCallCount).toBe(1)
+
+    let expected = 1
+    const readsAgain = async () => {
+      await waitFor(() => expect(gqlCallCount).toBe(expected))
+      await waitFor(() => expect(container.textContent).toContain(`cache-read-${expected}`))
+    }
+    for (const topic of ['cache_stats', 'model_metrics', 'telemetry', 'dataset_invalidation']) {
+      expected += 1
+      emitTopic(topic)
+      await readsAgain()
+    }
+
+    expected += 1
+    act(() => {
+      for (const listener of reconnectListeners) listener()
+    })
+    await readsAgain()
+
+    expected += 1
+    act(() => {
+      for (const listener of resyncListeners) listener('observer_eof')
+    })
+    await readsAgain()
+
+    // Both buttons read, however fresh the answer is.
+    expected += 1
+    fireEvent.click(container.querySelector('[data-testid="efficiency-cache-stats-refresh-btn"]') as HTMLButtonElement)
+    await readsAgain()
+
+    expected += 1
+    const screenRefresh = Array.from(container.querySelectorAll('.ov-head button'))
+      .find((b) => b.textContent?.includes('새로고침')) as HTMLButtonElement
+    fireEvent.click(screenRefresh)
+    await readsAgain()
+  })
+
+  it('EfficiencyTab cacheStats replaces a read that is out when a change arrives, and the replaced read never draws', async () => {
+    const frameListeners = new Set<(frame: observer.ObserverFrame) => void>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      frameListeners.add(listener)
+      return () => {
+        frameListeners.delete(listener)
+      }
+    })
+    let gqlCallCount = 0
+    let resolveSecond!: (response: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        if (gqlCallCount === 1) return jsonResponse(makeCacheStatsPayload({ entryKey: 'initial:cache:key' }))
+        if (gqlCallCount === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveSecond = resolve
+          })
+        }
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'post-signal:cache:key' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('initial:cache:key')
+    })
+
+    fireEvent.click(container.querySelector('[data-testid="efficiency-cache-stats-refresh-btn"]') as HTMLButtonElement)
+    await waitFor(() => expect(gqlCallCount).toBe(2))
+
+    for (const listener of frameListeners) {
+      listener({ id: 'c1', event: 'cache_stats', data: { topic: 'cache_stats' }, raw: '{}' })
+    }
+    await waitFor(() => {
+      expect(gqlCallCount).toBe(3)
+      expect(container.textContent).toContain('post-signal:cache:key')
+    })
+
+    resolveSecond(jsonResponse(makeCacheStatsPayload({ entryKey: 'stale-during-signal:cache:key' })))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(container.textContent).toContain('post-signal:cache:key')
+    expect(container.textContent).not.toContain('stale-during-signal:cache:key')
+    expect(gqlCallCount).toBe(3)
+  })
+
+  it('EfficiencyTab screen refresh replaces a cacheStats read that is out, and the replaced read never draws', async () => {
+    let gqlCallCount = 0
+    let resolveSecond!: (response: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        if (gqlCallCount === 1) return jsonResponse(makeCacheStatsPayload({ entryKey: 'initial:cache:key' }))
+        if (gqlCallCount === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveSecond = resolve
+          })
+        }
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'pressed:cache:key' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('initial:cache:key')
+    })
+
+    fireEvent.click(container.querySelector('[data-testid="efficiency-cache-stats-refresh-btn"]') as HTMLButtonElement)
+    await waitFor(() => expect(gqlCallCount).toBe(2))
+
+    // The screen's button is never disabled: a press while a read is out
+    // starts the read again.
+    fireEvent.click(container.querySelector('.ov-head button.refresh-btn') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(gqlCallCount).toBe(3)
+      expect(container.textContent).toContain('pressed:cache:key')
+    })
+
+    resolveSecond(jsonResponse(makeCacheStatsPayload({ entryKey: 'stale-during-press:cache:key' })))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(container.textContent).toContain('pressed:cache:key')
+    expect(container.textContent).not.toContain('stale-during-press:cache:key')
+    expect(gqlCallCount).toBe(3)
+  })
+
+  it('EfficiencyTab cacheStats read carries the GET timeout the transport applies to every read', async () => {
+    const transportGet = vi.spyOn(transport, 'apiGet')
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'timed:cache:key' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('timed:cache:key')
+    })
+    const graphqlReads = transportGet.mock.calls.filter(([path]) => String(path).includes('EfficiencyTabCacheStatsQuery'))
+    expect(graphqlReads).toHaveLength(1)
+    expect(graphqlReads[0]?.[1]?.timeoutMs).toBe(DEFAULT_GET_TIMEOUT_MS)
+  })
+
+  it('EfficiencyTab cacheStats marks an answer it cannot draw stale each time it is refused, so reopening reads again', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        // A newer server can give a cache entry a state this bundle does not know.
+        if (gqlCallCount <= 3) return jsonResponse(makeCacheStatsPayload({ entryState: 'BOGUS' }))
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'drawable:cache:key' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const open = () => render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const readEnded = async () => {
+      await waitFor(() => expect(resourceCache.isFetching(cacheStatsRead.key)).toBe(false))
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    }
+
+    try {
+      const first = open()
+      await waitFor(() => {
+        expect(first.container.querySelector('[data-testid="efficiency-cache-stats-error"]')?.textContent)
+          .toContain('DashboardCacheReadyState')
+      })
+      await readEnded()
+      expect(gqlCallCount).toBe(1)
+      first.unmount()
+
+      // Reopened within the TTL: an answer that could be drawn would be kept.
+      const second = open()
+      await waitFor(() => expect(gqlCallCount).toBe(2))
+      await readEnded()
+
+      // A read that started after the refusal brought the same answer again.
+      fireEvent.click(second.container.querySelector('[data-testid="efficiency-cache-stats-retry-btn"]') as HTMLButtonElement)
+      await waitFor(() => expect(gqlCallCount).toBe(3))
+      await readEnded()
+      expect(second.container.querySelector('[data-testid="efficiency-cache-stats-error"]')?.textContent)
+        .toContain('DashboardCacheReadyState')
+      second.unmount()
+
+      const third = open()
+      try {
+        await waitFor(() => expect(third.container.textContent).toContain('drawable:cache:key'))
+        expect(gqlCallCount).toBe(4)
+      } finally {
+        third.unmount()
+      }
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('EfficiencyTab cacheStats starts no read for a session that may not read the member workspace', async () => {
+    authSession.value = makePlayerSession()
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) gqlCallCount += 1
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(gqlCallCount).toBe(0)
+    expect(container.querySelector('[data-testid="efficiency-cache-stats"]')).toBeNull()
+  })
+
+  it('EfficiencyTab cacheStats leave the answer of a session that ended while a read was out out of the next session', async () => {
+    let gqlCallCount = 0
+    let resolveFirst!: (response: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        if (gqlCallCount === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirst = resolve
+          })
+        }
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'next-session:cache:key' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => expect(gqlCallCount).toBe(1))
+
+    act(() => {
+      bumpSessionEpoch()
+    })
+    await waitFor(() => {
+      expect(gqlCallCount).toBe(2)
+      expect(container.textContent).toContain('next-session:cache:key')
+    })
+
+    resolveFirst(jsonResponse(makeCacheStatsPayload({ entryKey: 'ended-session:cache:key' })))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(container.textContent).toContain('next-session:cache:key')
+    expect(container.textContent).not.toContain('ended-session:cache:key')
+    expect(gqlCallCount).toBe(2)
   })
 })

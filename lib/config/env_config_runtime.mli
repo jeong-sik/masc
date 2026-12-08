@@ -349,6 +349,21 @@ module Workspace_file : sig
   val max_read_bytes : int
 end
 
+(** {1 Official clients} *)
+
+(** What MASC writes into the home of an official client's host. *)
+module Official_clients : sig
+  val muse_permission_profile_env : string
+  val muse_permission_profile_toml_key : string
+
+  val muse_permission_profile : unit -> string
+  (** [official_clients.muse_permission_profile]: the permission profile a
+      Muse Code host runs under, written into the settings of its own HOME
+      ([Runtime_muse_home.prepare]). Raises {!Env_config_core.Config_error}
+      when the value is not a string, or when this build's runtime.toml has
+      none. *)
+end
+
 (** {1 Server memory log} *)
 
 (** The periodic line the server writes about its own memory (#30673). Both

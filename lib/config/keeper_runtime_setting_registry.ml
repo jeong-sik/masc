@@ -1239,6 +1239,18 @@ let all =
       ~category:Sandbox
       "Writable /tmp tmpfs size for hardened keeper containers"
   ; shipped_file_setting
+      ~meaning:(fun text ->
+        if String.trim text = ""
+        then Error "a muse permission profile name, such as :ask-me"
+        else Ok ())
+      ~effective:(Reader Env_config_runtime.Official_clients.muse_permission_profile)
+      ~env_name:Env_config_runtime.Official_clients.muse_permission_profile_env
+      ~toml_key:Env_config_runtime.Official_clients.muse_permission_profile_toml_key
+      ~value_kind:String
+      ~consumers:[ "Runtime_muse_home.prepare" ]
+      ~category:Sandbox
+      "Permission profile a Muse Code host runs under, written into its own HOME's settings"
+  ; shipped_file_setting
       ~range:(float_range ~min:30. ())
       ~effective:
         (Reader

@@ -46,6 +46,7 @@ type t =
   | Voice_bridge
   | Board
   | Process_memory_log
+  | Official_clients
 [@@deriving enumerate]
 
 let key = function
@@ -96,6 +97,7 @@ let key = function
   | Voice_bridge -> "voice_bridge"
   | Board -> "board"
   | Process_memory_log -> "process_memory_log"
+  | Official_clients -> "official_clients"
 ;;
 
 let path table rest = key table ^ "." ^ rest

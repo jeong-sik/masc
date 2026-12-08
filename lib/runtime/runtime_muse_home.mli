@@ -21,7 +21,11 @@
     (the operator's file had its birth time equal to its change time after
     a token refresh, while the lock file kept its first birth time). {!prepare}
     links all three names to the operator's files, so every host refreshes the
-    token under the operator's one lock. *)
+    token under the operator's one lock.
+
+    The host's own [settings.json] holds one setting, the permission profile
+    of runtime.toml's [official_clients.muse_permission_profile]
+    ({!settings}). *)
 
 type sign_in
 (** Where the operator's sign-in lives, read from the server's environment. *)
@@ -40,12 +44,23 @@ val links : sign_in -> (string * string) list
     [Library/Keychains/login.keychain-db] to the operator's login keychain
     when they have one. *)
 
+val settings : permission_profile:string -> string
+(** The text of the host's [.config/muse/settings.json]:
+    [permissions.default_profile] set to [permission_profile], with the
+    format's [schema_version] at the top and in [permissions]. No other
+    setting. *)
+
 val prepare : home:string -> sign_in -> (unit, string) result
-(** Place {!links} under [home], an existing folder. Missing folders on the
-    way are made [0700]. A name that already links to its target is kept;
-    any other file or link there is replaced by the link in one rename, since
-    muse writes [auth.json] as a new file. [Error] when a folder on the way is
-    not a folder or a name is a folder; nothing else in [home] is touched. *)
+(** Place {!links} under [home], an existing folder, and write {!settings}
+    with the configured profile
+    ([Env_config_runtime.Official_clients.muse_permission_profile]) at
+    [.config/muse/settings.json]. Missing folders on the way are made
+    [0700]. A name that already links to its target is kept; any other file
+    or link there is replaced by the link in one rename, since muse writes
+    [auth.json] as a new file. A [settings.json] with the same text is kept;
+    any other is replaced in one rename by a new [0600] file. [Error] when
+    the profile cannot be read, a folder on the way is not a folder, or a
+    name is a folder; nothing else in [home] is touched. *)
 
 val variables_left_out : string list
 (** [XDG_CONFIG_HOME], [XDG_DATA_HOME], [XDG_STATE_HOME], [CODEX_HOME],

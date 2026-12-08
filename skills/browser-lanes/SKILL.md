@@ -29,7 +29,8 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
   운영자가 말한 이름은 Profile일 수도 Space일 수도 있다.
 - 로그인이 든 페이지: BrowserAct `open_tab`(그 clientId)으로 탭을 열고, 그 탭에서 BrowserGoto(clientId, tabId)로 URL을 옮긴다.
 - 기능으로 고르기: 첫 BrowserTabs에 `requiredActions: ["hover", "type_text"]`를 주면 그 기능을 모두 구현한 연결을 찾는다.
-  HTML5 드롭은 `html5_drop`, 프레임과 다운로드는 `read_frames`, `list_downloads`, 실제 브라우저 확대는 `page_zoom`이다.
+  HTML5 드롭은 `html5_drop`, 다운로드는 `list_downloads`, 실제 브라우저 확대는 `page_zoom`이다.
+  프레임은 snapshot으로 다룬다([고급 조작](references/advanced.md)).
   응답 `browserCapabilities.operations`의 tool/action/mode를 읽는다. constraints는 `requiredActions`에 준 기능의 행에만 붙는다.
   다른 기능의 constraints는 그 기능을 `requiredActions`에 넣고 같은 lane/clientId로 BrowserTabs를 다시 불러 읽는다.
 
@@ -148,7 +149,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
     [X/Twitter형](references/sites/microblog.md). 로그인·게시·투표·DM은 이 read-only 지침의 범위가 아니다.
   - `keeper_skill`의 Available 목록에 요청한 사이트용 스킬이 따로 있으면(운영자가 추가한 사이트 스킬 등)
     그것도 읽어 이 스킬과 함께 쓴다. identity는 그 목록에서 복사한다.
-- Ego 이외의 연결: 본문과 참조가 함께 필요하면 scene, 텍스트만 필요하면 text, 추가 컨트롤 정보가 필요하면 elements를 쓴다.
+- snapshot 말고 다른 읽기: 본문과 참조가 함께 필요하면 scene, 텍스트만 필요하면 text, 추가 컨트롤 정보가 필요하면 elements를 쓴다.
   elements에 `within`(CSS selector)을 주면 그 요소와 그 안의 컨트롤만 돌려준다.
   대상은 관측된 역할·이름·문맥과 main/article/이름 있는 section 등 의미 영역으로 고른다.
 - 이동: 링크·참조는 실제로 관측한 것을 쓴다. `follow_link`는 같은 탭 HTTP(S) href로 직접 이동한다.

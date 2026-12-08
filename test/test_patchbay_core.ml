@@ -1,5 +1,5 @@
 let must_id raw =
-  match Keeper_group_config.validate_id raw with
+  match Patchbay_first_class.validate_slug raw with
   | Ok id -> id
   | Error msg -> Alcotest.failf "expected valid group id '%s': %s" raw msg
 
@@ -23,11 +23,11 @@ let test_group_id_validation () =
   let valid = [ "a"; "reviewers"; "build-team-1"; "x0-y1-z2"; String.make 64 'a' ] in
   List.iter
     (fun raw ->
-      match Keeper_group_config.validate_id raw with
+      match Patchbay_first_class.validate_slug raw with
       | Ok id ->
           Alcotest.(check string)
             "round-trip id" raw
-            (Keeper_group_config.id_to_string id)
+            (Patchbay_first_class.slug_to_string id)
       | Error msg -> Alcotest.failf "expected valid id '%s', got: %s" raw msg)
     valid;
   let invalid =
@@ -47,7 +47,7 @@ let test_group_id_validation () =
   in
   List.iter
     (fun raw ->
-      match Keeper_group_config.validate_id raw with
+      match Patchbay_first_class.validate_slug raw with
       | Ok _ -> Alcotest.failf "expected invalid id '%s' to be rejected" raw
       | Error _ -> ())
     invalid
@@ -72,8 +72,8 @@ let test_group_toml_round_trip () =
   | Ok parsed ->
       Alcotest.(check string)
         "id"
-        (Keeper_group_config.id_to_string sample.id)
-        (Keeper_group_config.id_to_string parsed.id);
+        (Patchbay_first_class.slug_to_string sample.id)
+        (Patchbay_first_class.slug_to_string parsed.id);
       Alcotest.(check string) "name" sample.name parsed.name;
       Alcotest.(check string) "description" sample.description parsed.description;
       Alcotest.(check string)
@@ -137,7 +137,7 @@ let test_group_membership_resolution () =
   | Keeper_group_config.Missing_group gid ->
       Alcotest.(check bool)
         "missing id matches" true
-        (Keeper_group_config.equal_id gid id_missing)
+        (Patchbay_first_class.equal_slug gid id_missing)
   | _ -> Alcotest.fail "expected Missing_group");
   (match
      Keeper_group_config.resolve_membership ~groups ~raw_group:(Some "Bad Slug")
@@ -152,7 +152,7 @@ let test_group_membership_resolution () =
       (gid, Keeper_group_config.Invalid_toml _) ->
       Alcotest.(check bool)
         "unreadable id matches" true
-        (Keeper_group_config.equal_id gid id_bad)
+        (Patchbay_first_class.equal_slug gid id_bad)
   | _ -> Alcotest.fail "expected Unreadable_group"
 
 let test_group_store_and_delete_guard () =
@@ -212,7 +212,7 @@ let test_group_store_and_delete_guard () =
       | _ -> Alcotest.fail "expected Group_not_found on second delete")
 
 let make_cable ~id ~from_owner ~from_port ~to_target ~to_port
-    ?(filter = Patchbay_signal.Filter_any) ?(wake = Patchbay_signal.Wake_now)
+    ?(filter = Patchbay_signal.Filter_any) ?(wake = Patchbay_first_class.Wake_now)
     ?(exclude_actor = true) ?(gate = None) () : Patchbay_signal.cable =
   {
     id;
@@ -231,26 +231,26 @@ let test_signal_allows_group_feedback_cycle () =
   let cables =
     [
       make_cable ~id:"submit"
-        ~from_owner:(Patchbay_signal.Mod_group builders)
-        ~from_port:Patchbay_signal.Out_task_submitted
-        ~to_target:(Patchbay_signal.Mod_group reviewers)
-        ~to_port:Patchbay_signal.In_group_dispatch_one
-        ~filter:(Patchbay_signal.Filter_has_ref Patchbay_signal.Task_ref) ();
+        ~from_owner:(Patchbay_first_class.Mod_group builders)
+        ~from_port:Patchbay_first_class.Out_task_submitted
+        ~to_target:(Patchbay_first_class.Mod_group reviewers)
+        ~to_port:Patchbay_first_class.In_group_dispatch_one
+        ~filter:(Patchbay_signal.Filter_has_ref Patchbay_first_class.Task_ref) ();
       make_cable ~id:"reject"
-        ~from_owner:(Patchbay_signal.Mod_group reviewers)
-        ~from_port:Patchbay_signal.Out_verdict_rejected
-        ~to_target:(Patchbay_signal.Mod_group builders)
-        ~to_port:Patchbay_signal.In_group_route_owner
+        ~from_owner:(Patchbay_first_class.Mod_group reviewers)
+        ~from_port:Patchbay_first_class.Out_verdict_rejected
+        ~to_target:(Patchbay_first_class.Mod_group builders)
+        ~to_port:Patchbay_first_class.In_group_route_owner
         ~filter:
           (Patchbay_signal.Filter_verdict Patchbay_signal.Verdict_rejected) ();
       make_cable ~id:"stalled"
-        ~from_owner:(Patchbay_signal.Mod_group builders)
-        ~from_port:Patchbay_signal.Out_stalled
-        ~to_target:(Patchbay_signal.Mod_group architects)
-        ~to_port:Patchbay_signal.In_group_dispatch_one ();
+        ~from_owner:(Patchbay_first_class.Mod_group builders)
+        ~from_port:Patchbay_first_class.Out_stalled
+        ~to_target:(Patchbay_first_class.Mod_group architects)
+        ~to_port:Patchbay_first_class.In_group_dispatch_one ();
     ]
   in
-  match Patchbay_signal.validate_graph ~utilities:[] ~cables with
+  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~cables with
   | Ok () -> ()
   | Error errs ->
       let msg =
@@ -260,34 +260,38 @@ let test_signal_allows_group_feedback_cycle () =
       Alcotest.failf "expected feedback cycle to be allowed, got: %s" msg
 
 let test_signal_rejects_utility_combinational_cycle () =
-  let utilities : (string * Patchbay_signal.utility_spec) list =
+  let utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list =
     [
-      ("u1", `Gate Patchbay_signal.Gate_approval_clear);
-      ("u2", `Gate Patchbay_signal.Gate_approval_clear);
+      (must_id "u1", `Gate Patchbay_signal.Gate_approval_clear);
+      (must_id "u2", `Gate Patchbay_signal.Gate_approval_clear);
     ]
   in
   let cables =
     [
       make_cable ~id:"c1"
-        ~from_owner:(Patchbay_signal.Mod_utility "u1")
-        ~from_port:Patchbay_signal.Out_utility_fire
-        ~to_target:(Patchbay_signal.Mod_utility "u2")
-        ~to_port:Patchbay_signal.In_utility_trigger ();
+        ~from_owner:(Patchbay_first_class.Mod_utility (must_id "u1"))
+        ~from_port:Patchbay_first_class.Out_utility_fire
+        ~to_target:(Patchbay_first_class.Mod_utility (must_id "u2"))
+        ~to_port:Patchbay_first_class.In_utility_trigger ();
       make_cable ~id:"c2"
-        ~from_owner:(Patchbay_signal.Mod_utility "u2")
-        ~from_port:Patchbay_signal.Out_utility_fire
-        ~to_target:(Patchbay_signal.Mod_utility "u1")
-        ~to_port:Patchbay_signal.In_utility_trigger ();
+        ~from_owner:(Patchbay_first_class.Mod_utility (must_id "u2"))
+        ~from_port:Patchbay_first_class.Out_utility_fire
+        ~to_target:(Patchbay_first_class.Mod_utility (must_id "u1"))
+        ~to_port:Patchbay_first_class.In_utility_trigger ();
     ]
   in
-  match Patchbay_signal.validate_graph ~utilities ~cables with
+  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities ~cables with
   | Ok () -> Alcotest.fail "expected combinational cycle to be rejected"
   | Error errs ->
       let has_cycle =
         List.exists
           (function
-            | Patchbay_signal.Combinational_utility_cycle [ "u1"; "u2"; "u1" ]
-              ->
+            | Patchbay_signal.Turnless_cycle
+                (Patchbay_first_class.Combinational_utility_cycle
+                  {
+                    patch_ids = [ "p" ];
+                    path = [ "utility:u1"; "utility:u2"; "utility:u1" ];
+                  }) ->
                 true
             | _ -> false)
           errs
@@ -296,150 +300,162 @@ let test_signal_rejects_utility_combinational_cycle () =
 
 let test_signal_rejects_bad_slots_branches_quorum_and_refs () =
   let planners = must_id "planners" in
-  let utilities : (string * Patchbay_signal.utility_spec) list =
+  let utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list =
     [
-      ("join-ab", `Join [ "a"; "b" ]);
-      ("sw", `Switch [ ("ok", Patchbay_signal.Filter_any) ]);
+      (must_id "join-ab", `Join [ "a"; "b" ]);
+      (must_id "sw", `Switch [ ("ok", Patchbay_signal.Filter_any) ]);
     ]
   in
   let cables =
     [
       make_cable ~id:"bad-slot"
-        ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_artifacts)
-        ~from_port:Patchbay_signal.Out_artifact_published
-        ~to_target:(Patchbay_signal.Mod_utility "join-ab")
-        ~to_port:(Patchbay_signal.In_utility_slot "missing") ();
+        ~from_owner:Patchbay_first_class.Mod_artifacts
+        ~from_port:Patchbay_first_class.Out_artifact_published
+        ~to_target:(Patchbay_first_class.Mod_utility (must_id "join-ab"))
+        ~to_port:(Patchbay_first_class.In_utility_slot "missing") ();
       make_cable ~id:"bad-branch"
-        ~from_owner:(Patchbay_signal.Mod_utility "sw")
-        ~from_port:(Patchbay_signal.Out_switch_branch "nope")
-        ~to_target:(Patchbay_signal.Mod_keeper "alice")
-        ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ~from_owner:(Patchbay_first_class.Mod_utility (must_id "sw"))
+        ~from_port:(Patchbay_first_class.Out_switch_branch "nope")
+        ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+        ~to_port:Patchbay_first_class.In_keeper_inbox ();
       make_cable ~id:"bad-quorum"
-        ~from_owner:(Patchbay_signal.Mod_utility "join-ab")
-        ~from_port:Patchbay_signal.Out_utility_fire
-        ~to_target:(Patchbay_signal.Mod_group planners)
-        ~to_port:(Patchbay_signal.In_group_quorum 0) ();
+        ~from_owner:(Patchbay_first_class.Mod_utility (must_id "join-ab"))
+        ~from_port:Patchbay_first_class.Out_utility_fire
+        ~to_target:(Patchbay_first_class.Mod_group planners)
+        ~to_port:(Patchbay_first_class.In_group_quorum 0) ();
       make_cable ~id:"bad-ref"
         ~from_owner:
-          (Patchbay_signal.Mod_addon
+          (Patchbay_first_class.Mod_addon
              { run_id = "run1"; installation_id = "wkbl" })
-        ~from_port:(Patchbay_signal.Out_addon_output "boxscore")
-        ~to_target:(Patchbay_signal.Mod_keeper "alice")
-        ~to_port:Patchbay_signal.In_keeper_inbox
-        ~filter:(Patchbay_signal.Filter_has_ref Patchbay_signal.Task_ref) ();
+        ~from_port:(Patchbay_first_class.Out_addon_output "boxscore")
+        ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+        ~to_port:Patchbay_first_class.In_keeper_inbox
+        ~filter:(Patchbay_signal.Filter_has_ref Patchbay_first_class.Task_ref) ();
     ]
   in
-  match Patchbay_signal.validate_graph ~utilities ~cables with
+  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities ~cables with
   | Ok () -> Alcotest.fail "expected validation errors"
   | Error errs ->
       let exists_err pred = List.exists pred errs in
       Alcotest.(check bool)
         "undeclared join slot" true
         (exists_err (function
-          | Patchbay_signal.Undeclared_join_slot
-              { cable_id = "bad-slot"; slot = "missing"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              {
+                cable_id = "bad-slot";
+                error = Patchbay_first_class.Undeclared_join_slot { slot = "missing"; _ };
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "undeclared switch branch" true
         (exists_err (function
-          | Patchbay_signal.Undeclared_switch_branch
-              { cable_id = "bad-branch"; branch = "nope"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              {
+                cable_id = "bad-branch";
+                error = Patchbay_first_class.Undeclared_switch_branch { branch = "nope"; _ };
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "invalid quorum" true
         (exists_err (function
-          | Patchbay_signal.Invalid_quorum
-              { cable_id = "bad-quorum"; required = 0 } ->
+          | Patchbay_signal.Invalid_jack
+              {
+                cable_id = "bad-quorum";
+                error = Patchbay_first_class.Invalid_quorum { required = 0 };
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
-        "incompatible payload ref" true
+        "filter ref never produced" true
         (exists_err (function
-          | Patchbay_signal.Incompatible_payload_ref
-              { cable_id = "bad-ref"; required = Patchbay_signal.Task_ref; _ }
+          | Patchbay_signal.Filter_ref_never_produced
+              { cable_id = "bad-ref"; required = Patchbay_first_class.Task_ref; _ }
             ->
               true
           | _ -> false))
 
 let test_signal_tool_and_bidirectional_addon_jacks () =
   let reviewers = must_id "reviewers" in
-  let tool = Patchbay_signal.Mod_tool "masc_transition" in
+  let tool = Patchbay_first_class.Mod_tool "masc_transition" in
   let wkbl =
-    Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "wkbl" }
+    Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "wkbl" }
   in
   let pub =
-    Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "pub" }
+    Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "pub" }
   in
   Alcotest.(check string)
     "tool addr string" "tool:masc_transition"
-    (Patchbay_signal.module_addr_to_string tool);
+    (Patchbay_first_class.module_addr_to_string tool);
   Alcotest.(check bool)
     "tool addr equality" true
-    (Patchbay_signal.equal_module_addr tool
-       (Patchbay_signal.Mod_tool "masc_transition"));
+    (Patchbay_first_class.equal_module_addr tool
+       (Patchbay_first_class.Mod_tool "masc_transition"));
   Alcotest.(check bool)
     "tool addr inequality" false
-    (Patchbay_signal.equal_module_addr tool
-       (Patchbay_signal.Mod_keeper "masc_transition"));
+    (Patchbay_first_class.equal_module_addr tool
+       (Patchbay_first_class.Mod_keeper "masc_transition"));
   Alcotest.(check string)
     "out tool called" "called"
-    (Patchbay_signal.out_port_to_string Patchbay_signal.Out_tool_called);
+    (Patchbay_first_class.out_port_to_string Patchbay_first_class.Out_tool_called);
   Alcotest.(check string)
     "out tool succeeded" "succeeded"
-    (Patchbay_signal.out_port_to_string Patchbay_signal.Out_tool_succeeded);
+    (Patchbay_first_class.out_port_to_string Patchbay_first_class.Out_tool_succeeded);
   Alcotest.(check string)
     "out tool failed" "failed"
-    (Patchbay_signal.out_port_to_string Patchbay_signal.Out_tool_failed);
+    (Patchbay_first_class.out_port_to_string Patchbay_first_class.Out_tool_failed);
   Alcotest.(check string)
     "out addon action_completed" "action_completed:publish_card"
-    (Patchbay_signal.out_port_to_string
-       (Patchbay_signal.Out_addon_action_completed "publish_card"));
+    (Patchbay_first_class.out_port_to_string
+       (Patchbay_first_class.Out_addon_action_completed "publish_card"));
   Alcotest.(check bool)
-    "addon output 'all' distinct from Out_trigger_all" false
-    (Patchbay_signal.equal_out_port
-       (Patchbay_signal.Out_addon_output "all")
-       Patchbay_signal.Out_trigger_all);
+    "addon output 'all' distinct from Out_all" false
+    (Patchbay_first_class.equal_out_port
+       (Patchbay_first_class.Out_addon_output "all")
+       Patchbay_first_class.Out_all);
   Alcotest.(check bool)
     "addon output distinct from action_completed" false
-    (Patchbay_signal.equal_out_port
-       (Patchbay_signal.Out_addon_output "action_completed:x")
-       (Patchbay_signal.Out_addon_action_completed "x"));
+    (Patchbay_first_class.equal_out_port
+       (Patchbay_first_class.Out_addon_output "action_completed:x")
+       (Patchbay_first_class.Out_addon_action_completed "x"));
   Alcotest.(check string)
     "in addon refresh" "refresh"
-    (Patchbay_signal.in_port_to_string Patchbay_signal.In_addon_refresh);
+    (Patchbay_first_class.in_port_to_string Patchbay_first_class.In_addon_refresh);
   Alcotest.(check string)
     "in addon act" "act:publish_card"
-    (Patchbay_signal.in_port_to_string
-       (Patchbay_signal.In_addon_act "publish_card"));
+    (Patchbay_first_class.in_port_to_string
+       (Patchbay_first_class.In_addon_act "publish_card"));
   Alcotest.(check bool)
     "equal In_addon_act" true
-    (Patchbay_signal.equal_in_port
-       (Patchbay_signal.In_addon_act "publish_card")
-       (Patchbay_signal.In_addon_act "publish_card"));
-  let expected_ref_count = List.length Patchbay_signal.all_payload_ref_kinds in
+    (Patchbay_first_class.equal_in_port
+       (Patchbay_first_class.In_addon_act "publish_card")
+       (Patchbay_first_class.In_addon_act "publish_card"));
+  let expected_ref_count = List.length Patchbay_first_class.all_payload_ref_kinds in
   List.iter
     (fun port ->
       Alcotest.(check int)
-        ("produced_ref_kinds for " ^ Patchbay_signal.out_port_to_string port)
+        ("produced_ref_kinds for " ^ Patchbay_first_class.out_port_to_string port)
         expected_ref_count
-        (List.length (Patchbay_signal.produced_ref_kinds port)))
+        (List.length (Patchbay_first_class.produced_ref_kinds port)))
     [
-      Patchbay_signal.Out_tool_called;
-      Patchbay_signal.Out_tool_succeeded;
-      Patchbay_signal.Out_tool_failed;
-      Patchbay_signal.Out_addon_action_completed "publish_card";
+      Patchbay_first_class.Out_tool_called;
+      Patchbay_first_class.Out_tool_succeeded;
+      Patchbay_first_class.Out_tool_failed;
+      Patchbay_first_class.Out_addon_action_completed "publish_card";
     ];
-  Alcotest.(check int)
-    "required_ref_kinds In_addon_refresh" 0
-    (List.length
-       (Patchbay_signal.required_ref_kinds Patchbay_signal.In_addon_refresh));
-  Alcotest.(check int)
-    "required_ref_kinds In_addon_act" 0
-    (List.length
-       (Patchbay_signal.required_ref_kinds
-          (Patchbay_signal.In_addon_act "publish_card")));
+  List.iter
+    (fun port ->
+      Alcotest.(check bool)
+        ("no required ref for " ^ Patchbay_first_class.in_port_to_string port)
+        true
+        (match Patchbay_first_class.required_refs_of_in_port port with
+        | Patchbay_first_class.Req_any -> true
+        | Patchbay_first_class.Req_all_of _ | Patchbay_first_class.Req_at_least_one_of _ -> false))
+    [
+      Patchbay_first_class.In_addon_refresh;
+      Patchbay_first_class.In_addon_act "publish_card";
+    ];
   let mk_env source fact : Patchbay_signal.trigger_envelope =
     {
       event_id = "ev";
@@ -458,39 +474,39 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
   in
   Alcotest.(check bool)
     "Out_tool_called matches Tool_called" true
-    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_tool_called
+    (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_tool_called
        f_called);
   Alcotest.(check bool)
     "Out_tool_called rejects Tool_succeeded" false
-    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_tool_called f_ok);
+    (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_tool_called f_ok);
   Alcotest.(check bool)
     "Out_tool_succeeded matches Tool_succeeded" true
-    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_tool_succeeded
+    (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_tool_succeeded
        f_ok);
   Alcotest.(check bool)
     "Out_tool_failed matches Tool_failed" true
-    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_tool_failed f_fail);
+    (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_tool_failed f_fail);
   Alcotest.(check bool)
     "Out_addon_action_completed matches same id" true
     (Patchbay_signal.out_port_matches_fact
-       (Patchbay_signal.Out_addon_action_completed "publish_card")
+       (Patchbay_first_class.Out_addon_action_completed "publish_card")
        f_act);
   Alcotest.(check bool)
     "Out_addon_action_completed rejects other id" false
     (Patchbay_signal.out_port_matches_fact
-       (Patchbay_signal.Out_addon_action_completed "other")
+       (Patchbay_first_class.Out_addon_action_completed "other")
        f_act);
   Alcotest.(check bool)
-    "Out_trigger_all rejects Patch_stalled" false
-    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_trigger_all
+    "Out_all rejects Patch_stalled" false
+    (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all
        Patchbay_signal.Patch_stalled);
   Alcotest.(check bool)
     "Out_stalled matches Patch_stalled" true
-    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_stalled
+    (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_stalled
        Patchbay_signal.Patch_stalled);
   Alcotest.(check bool)
-    "Out_trigger_all matches non-stall fact" true
-    (Patchbay_signal.out_port_matches_fact Patchbay_signal.Out_trigger_all f_ok);
+    "Out_all matches non-stall fact" true
+    (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all f_ok);
   let tool_filter = Patchbay_signal.Filter_tool_name "masc_transition" in
   Alcotest.(check bool)
     "Filter_tool_name matches Tool_called" true
@@ -510,59 +526,60 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
        (Patchbay_signal.Filter_tool_name "other_tool")
        (mk_env tool f_ok));
   (* Turnless addon -> gate -> addon cycle is statically rejected *)
-  let utilities : (string * Patchbay_signal.utility_spec) list =
-    [ ("g1", `Gate Patchbay_signal.Gate_approval_clear) ]
+  let utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list =
+    [ (must_id "g1", `Gate Patchbay_signal.Gate_approval_clear) ]
   in
   let turnless_addon_cables =
     [
       make_cable ~id:"addon-to-gate" ~from_owner:pub
-        ~from_port:(Patchbay_signal.Out_addon_action_completed "publish_card")
-        ~to_target:(Patchbay_signal.Mod_utility "g1")
-        ~to_port:Patchbay_signal.In_utility_trigger ();
+        ~from_port:(Patchbay_first_class.Out_addon_action_completed "publish_card")
+        ~to_target:(Patchbay_first_class.Mod_utility (must_id "g1"))
+        ~to_port:Patchbay_first_class.In_utility_trigger ();
       make_cable ~id:"gate-back-to-addon"
-        ~from_owner:(Patchbay_signal.Mod_utility "g1")
-        ~from_port:Patchbay_signal.Out_utility_fire ~to_target:pub
-        ~to_port:(Patchbay_signal.In_addon_act "publish_card") ();
+        ~from_owner:(Patchbay_first_class.Mod_utility (must_id "g1"))
+        ~from_port:Patchbay_first_class.Out_utility_fire ~to_target:pub
+        ~to_port:(Patchbay_first_class.In_addon_act "publish_card") ();
     ]
   in
   (match
-     Patchbay_signal.validate_graph ~utilities ~cables:turnless_addon_cables
+     Patchbay_signal.validate_graph ~patch_id:"p" ~utilities ~cables:turnless_addon_cables
    with
   | Ok () -> Alcotest.fail "expected turnless addon -> gate -> addon cycle to fail"
   | Error errs ->
       Alcotest.(check bool)
-        "reports Turnless_addon_cycle" true
+        "reports Turnless_async_cycle" true
         (List.exists
            (function
-             | Patchbay_signal.Turnless_addon_cycle _ -> true
+             | Patchbay_signal.Turnless_cycle (Patchbay_first_class.Turnless_async_cycle _) ->
+                 true
              | _ -> false)
            errs));
   (* Valid graph: addon -> group -> gate -> addon traverses turn-bearing group *)
   let valid_cables =
     [
       make_cable ~id:"tool-refresh" ~from_owner:tool
-        ~from_port:Patchbay_signal.Out_tool_succeeded ~to_target:wkbl
-        ~to_port:Patchbay_signal.In_addon_refresh ~filter:tool_filter ();
+        ~from_port:Patchbay_first_class.Out_tool_succeeded ~to_target:wkbl
+        ~to_port:Patchbay_first_class.In_addon_refresh ~filter:tool_filter ();
       make_cable ~id:"tool-failed-all" ~from_owner:tool
-        ~from_port:Patchbay_signal.Out_tool_failed
-        ~to_target:(Patchbay_signal.Mod_group reviewers)
-        ~to_port:Patchbay_signal.In_group_dispatch_one ();
+        ~from_port:Patchbay_first_class.Out_tool_failed
+        ~to_target:(Patchbay_first_class.Mod_group reviewers)
+        ~to_port:Patchbay_first_class.In_group_dispatch_one ();
       make_cable ~id:"addon-to-group" ~from_owner:pub
-        ~from_port:(Patchbay_signal.Out_addon_action_completed "publish_card")
-        ~to_target:(Patchbay_signal.Mod_group reviewers)
-        ~to_port:Patchbay_signal.In_group_dispatch_one ();
+        ~from_port:(Patchbay_first_class.Out_addon_action_completed "publish_card")
+        ~to_target:(Patchbay_first_class.Mod_group reviewers)
+        ~to_port:Patchbay_first_class.In_group_dispatch_one ();
       make_cable ~id:"group-to-gate"
-        ~from_owner:(Patchbay_signal.Mod_group reviewers)
-        ~from_port:Patchbay_signal.Out_turn_closed
-        ~to_target:(Patchbay_signal.Mod_utility "g1")
-        ~to_port:Patchbay_signal.In_utility_trigger ();
+        ~from_owner:(Patchbay_first_class.Mod_group reviewers)
+        ~from_port:Patchbay_first_class.Out_turn_closed
+        ~to_target:(Patchbay_first_class.Mod_utility (must_id "g1"))
+        ~to_port:Patchbay_first_class.In_utility_trigger ();
       make_cable ~id:"gate-back-to-addon"
-        ~from_owner:(Patchbay_signal.Mod_utility "g1")
-        ~from_port:Patchbay_signal.Out_utility_fire ~to_target:pub
-        ~to_port:(Patchbay_signal.In_addon_act "publish_card") ();
+        ~from_owner:(Patchbay_first_class.Mod_utility (must_id "g1"))
+        ~from_port:Patchbay_first_class.Out_utility_fire ~to_target:pub
+        ~to_port:(Patchbay_first_class.In_addon_act "publish_card") ();
     ]
   in
-  (match Patchbay_signal.validate_graph ~utilities ~cables:valid_cables with
+  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities ~cables:valid_cables with
   | Ok () -> ()
   | Error errs ->
       let msg =
@@ -574,110 +591,128 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
   let invalid_cables =
     [
       make_cable ~id:"blank-tool"
-        ~from_owner:(Patchbay_signal.Mod_tool "  ")
-        ~from_port:Patchbay_signal.Out_tool_called ~to_target:wkbl
-        ~to_port:Patchbay_signal.In_addon_refresh ();
+        ~from_owner:(Patchbay_first_class.Mod_tool "  ")
+        ~from_port:Patchbay_first_class.Out_tool_called ~to_target:wkbl
+        ~to_port:Patchbay_first_class.In_addon_refresh ();
       make_cable ~id:"bad-tool-out" ~from_owner:tool
-        ~from_port:Patchbay_signal.Out_task_submitted ~to_target:wkbl
-        ~to_port:Patchbay_signal.In_addon_refresh ();
+        ~from_port:Patchbay_first_class.Out_task_submitted ~to_target:wkbl
+        ~to_port:Patchbay_first_class.In_addon_refresh ();
       make_cable ~id:"tool-as-target"
-        ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
-        ~from_port:Patchbay_signal.Out_task_submitted ~to_target:tool
-        ~to_port:Patchbay_signal.In_addon_refresh ();
+        ~from_owner:Patchbay_first_class.Mod_tasks
+        ~from_port:Patchbay_first_class.Out_task_submitted ~to_target:tool
+        ~to_port:Patchbay_first_class.In_addon_refresh ();
       make_cable ~id:"blank-addon-act-in" ~from_owner:tool
-        ~from_port:Patchbay_signal.Out_tool_succeeded ~to_target:pub
-        ~to_port:(Patchbay_signal.In_addon_act " ") ();
+        ~from_port:Patchbay_first_class.Out_tool_succeeded ~to_target:pub
+        ~to_port:(Patchbay_first_class.In_addon_act " ") ();
       make_cable ~id:"blank-addon-act-out" ~from_owner:pub
-        ~from_port:(Patchbay_signal.Out_addon_action_completed "")
-        ~to_target:(Patchbay_signal.Mod_keeper "alice")
-        ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ~from_port:(Patchbay_first_class.Out_addon_action_completed "")
+        ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+        ~to_port:Patchbay_first_class.In_keeper_inbox ();
       make_cable ~id:"bad-addon-in" ~from_owner:tool
-        ~from_port:Patchbay_signal.Out_tool_succeeded ~to_target:pub
-        ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ~from_port:Patchbay_first_class.Out_tool_succeeded ~to_target:pub
+        ~to_port:Patchbay_first_class.In_keeper_inbox ();
       make_cable ~id:"reserved-addon-all" ~from_owner:pub
-        ~from_port:(Patchbay_signal.Out_addon_output "all")
-        ~to_target:(Patchbay_signal.Mod_keeper "alice")
-        ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ~from_port:(Patchbay_first_class.Out_addon_output "all")
+        ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+        ~to_port:Patchbay_first_class.In_keeper_inbox ();
       make_cable ~id:"reserved-addon-act" ~from_owner:pub
-        ~from_port:(Patchbay_signal.Out_addon_output "action_completed:x")
-        ~to_target:(Patchbay_signal.Mod_keeper "alice")
-        ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ~from_port:(Patchbay_first_class.Out_addon_output "action_completed:x")
+        ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+        ~to_port:Patchbay_first_class.In_keeper_inbox ();
       make_cable ~id:"bad-domain-port"
-        ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
-        ~from_port:Patchbay_signal.Out_verdict_approved
-        ~to_target:(Patchbay_signal.Mod_keeper "alice")
-        ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ~from_owner:Patchbay_first_class.Mod_tasks
+        ~from_port:Patchbay_first_class.Out_verdict_approved
+        ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+        ~to_port:Patchbay_first_class.In_keeper_inbox ();
       make_cable ~id:"conflicting-tool-filter" ~from_owner:tool
-        ~from_port:Patchbay_signal.Out_tool_succeeded ~to_target:wkbl
-        ~to_port:Patchbay_signal.In_addon_refresh
+        ~from_port:Patchbay_first_class.Out_tool_succeeded ~to_target:wkbl
+        ~to_port:Patchbay_first_class.In_addon_refresh
         ~filter:(Patchbay_signal.Filter_tool_name "other_tool") ();
     ]
   in
-  (match Patchbay_signal.validate_graph ~utilities:[] ~cables:invalid_cables with
+  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~cables:invalid_cables with
   | Ok () -> Alcotest.fail "expected invalid tool/addon cables to fail"
   | Error errs ->
       let has pred = List.exists pred errs in
       Alcotest.(check bool)
         "blank tool rejected" true
         (has (function
-          | Patchbay_signal.Empty_port_identifier
-              { cable_id = "blank-tool"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "blank-tool"
+              ; error = Patchbay_first_class.Empty_identifier _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "bad tool out rejected" true
         (has (function
-          | Patchbay_signal.Incompatible_module_port
-              { cable_id = "bad-tool-out"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "bad-tool-out"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "tool as target rejected" true
         (has (function
-          | Patchbay_signal.Incompatible_module_port
-              { cable_id = "tool-as-target"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "tool-as-target"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "blank addon act in rejected" true
         (has (function
-          | Patchbay_signal.Empty_port_identifier
-              { cable_id = "blank-addon-act-in"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "blank-addon-act-in"
+              ; error = Patchbay_first_class.Empty_identifier _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "blank addon act out rejected" true
         (has (function
-          | Patchbay_signal.Empty_port_identifier
-              { cable_id = "blank-addon-act-out"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "blank-addon-act-out"
+              ; error = Patchbay_first_class.Empty_identifier _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "bad addon in rejected" true
         (has (function
-          | Patchbay_signal.Incompatible_module_port
-              { cable_id = "bad-addon-in"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "bad-addon-in"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "reserved addon output 'all' rejected" true
         (has (function
-          | Patchbay_signal.Incompatible_module_port
-              { cable_id = "reserved-addon-all"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "reserved-addon-all"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "reserved addon output 'action_completed:*' rejected" true
         (has (function
-          | Patchbay_signal.Incompatible_module_port
-              { cable_id = "reserved-addon-act"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "reserved-addon-act"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "domain:tasks rejects verdict_approved" true
         (has (function
-          | Patchbay_signal.Incompatible_module_port
-              { cable_id = "bad-domain-port"; _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "bad-domain-port"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
@@ -695,20 +730,20 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
   let goal_cables =
     [
       make_cable ~id:"task-goal"
-        ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
-        ~from_port:Patchbay_signal.Out_task_submitted
-        ~to_target:(Patchbay_signal.Mod_keeper "alice")
-        ~to_port:Patchbay_signal.In_keeper_inbox
+        ~from_owner:Patchbay_first_class.Mod_tasks
+        ~from_port:Patchbay_first_class.Out_task_submitted
+        ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+        ~to_port:Patchbay_first_class.In_keeper_inbox
         ~filter:(Patchbay_signal.Filter_goal_id "g-1") ();
       make_cable ~id:"art-goal"
-        ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_artifacts)
-        ~from_port:Patchbay_signal.Out_artifact_published
-        ~to_target:(Patchbay_signal.Mod_keeper "alice")
-        ~to_port:Patchbay_signal.In_keeper_inbox
+        ~from_owner:Patchbay_first_class.Mod_artifacts
+        ~from_port:Patchbay_first_class.Out_artifact_published
+        ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+        ~to_port:Patchbay_first_class.In_keeper_inbox
         ~filter:(Patchbay_signal.Filter_goal_id "g-1") ();
     ]
   in
-  (match Patchbay_signal.validate_graph ~utilities:[] ~cables:goal_cables with
+  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~cables:goal_cables with
   | Ok () -> ()
   | Error errs ->
       Alcotest.failf "expected goal-scoped cables valid, got: %s"
@@ -722,7 +757,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         refs =
           [
             {
-              kind = Patchbay_signal.Task_ref;
+              kind = Patchbay_first_class.Task_ref;
               id = "a@b";
               revision_digest = "c";
             };
@@ -736,7 +771,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         refs =
           [
             {
-              kind = Patchbay_signal.Task_ref;
+              kind = Patchbay_first_class.Task_ref;
               id = "a";
               revision_digest = "b@c";
             };
@@ -752,7 +787,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         refs =
           [
             {
-              kind = Patchbay_signal.Task_ref;
+              kind = Patchbay_first_class.Task_ref;
               id = "x";
               revision_digest = "1|task:1:y@1:2";
             };
@@ -765,8 +800,8 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         (mk_env tool f_ok) with
         refs =
           [
-            { kind = Patchbay_signal.Task_ref; id = "x"; revision_digest = "1" };
-            { kind = Patchbay_signal.Task_ref; id = "y"; revision_digest = "2" };
+            { kind = Patchbay_first_class.Task_ref; id = "x"; revision_digest = "1" };
+            { kind = Patchbay_first_class.Task_ref; id = "y"; revision_digest = "2" };
           ];
       }
   in
@@ -775,42 +810,44 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
     (String.equal d_single_pipe d_two_refs)
 
 let test_signal_union_tarjan_scc () =
-  let a = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "a" } in
-  let b = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "b" } in
-  let c = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "c" } in
+  let a = Patchbay_first_class.Mod_addon { run_id = "r"; installation_id = "a" } in
+  let b = Patchbay_first_class.Mod_addon { run_id = "r"; installation_id = "b" } in
+  let c = Patchbay_first_class.Mod_addon { run_id = "r"; installation_id = "c" } in
   let grp = must_id "g" in
   let gate_spec = `Gate Patchbay_signal.Gate_approval_clear in
+  let union entries =
+    Patchbay_first_class.validate_turnless_cycles
+      (List.map
+         (fun (patch_id, cables) -> Patchbay_signal.patch_edges ~patch_id cables)
+         entries)
+  in
   (* 1. 2-patch turnless cycle: p1: a -> b, p2: b -> a *)
   let p1_ab =
     ( "p1",
-      [],
       [
         make_cable ~id:"ab" ~from_owner:a
-          ~from_port:(Patchbay_signal.Out_addon_output "x") ~to_target:b
-          ~to_port:Patchbay_signal.In_addon_refresh ();
+          ~from_port:(Patchbay_first_class.Out_addon_output "x") ~to_target:b
+          ~to_port:Patchbay_first_class.In_addon_refresh ();
       ] )
   in
   let p2_ba =
     ( "p2",
-      [],
       [
         make_cable ~id:"ba" ~from_owner:b
-          ~from_port:(Patchbay_signal.Out_addon_output "y") ~to_target:a
-          ~to_port:Patchbay_signal.In_addon_refresh ();
+          ~from_port:(Patchbay_first_class.Out_addon_output "y") ~to_target:a
+          ~to_port:Patchbay_first_class.In_addon_refresh ();
       ] )
   in
-  (match Patchbay_signal.validate_patch_union [ p2_ba; p1_ab ] with
+  (match union [ p2_ba; p1_ab ] with
   | Ok () -> Alcotest.fail "expected 2-patch turnless cycle to fail"
-  | Error [ cyc ] ->
+  | Error [ (Patchbay_first_class.Turnless_async_cycle { patch_ids; path } as cyc) ] ->
       Alcotest.(check (list string))
-        "2-patch sorted patch_ids" [ "p1"; "p2" ] cyc.patch_ids;
+        "2-patch sorted patch_ids" [ "p1"; "p2" ] patch_ids;
       Alcotest.(check (list string))
         "2-patch deterministic witness path"
         [ "addon:r/a"; "addon:r/b"; "addon:r/a" ]
-        cyc.path;
-      let msg =
-        Patchbay_signal.cross_patch_cycle_to_string ~for_patch_id:"p2" cyc
-      in
+        path;
+      let msg = Patchbay_first_class.cycle_error_to_string cyc in
       Alcotest.(check bool)
         "message names peer 'p1'" true
         (let sub = "'p1'" in
@@ -826,69 +863,64 @@ let test_signal_union_tarjan_scc () =
   (* 2. 3-patch cycle via utility: p1: a -> util -> b, p2: b -> c, p3: c -> a *)
   let p1_3 =
     ( "p1",
-      [ ("u", gate_spec) ],
       [
         make_cable ~id:"au" ~from_owner:a
-          ~from_port:(Patchbay_signal.Out_addon_output "x")
-          ~to_target:(Patchbay_signal.Mod_utility "u")
-          ~to_port:Patchbay_signal.In_utility_trigger ();
+          ~from_port:(Patchbay_first_class.Out_addon_output "x")
+          ~to_target:(Patchbay_first_class.Mod_utility (must_id "u"))
+          ~to_port:Patchbay_first_class.In_utility_trigger ();
         make_cable ~id:"ub"
-          ~from_owner:(Patchbay_signal.Mod_utility "u")
-          ~from_port:Patchbay_signal.Out_utility_fire ~to_target:b
-          ~to_port:Patchbay_signal.In_addon_refresh ();
+          ~from_owner:(Patchbay_first_class.Mod_utility (must_id "u"))
+          ~from_port:Patchbay_first_class.Out_utility_fire ~to_target:b
+          ~to_port:Patchbay_first_class.In_addon_refresh ();
       ] )
   in
   let p2_3 =
     ( "p2",
-      [],
       [
         make_cable ~id:"bc" ~from_owner:b
-          ~from_port:(Patchbay_signal.Out_addon_output "y") ~to_target:c
-          ~to_port:Patchbay_signal.In_addon_refresh ();
+          ~from_port:(Patchbay_first_class.Out_addon_output "y") ~to_target:c
+          ~to_port:Patchbay_first_class.In_addon_refresh ();
       ] )
   in
   let p3_3 =
     ( "p3",
-      [],
       [
         make_cable ~id:"ca" ~from_owner:c
-          ~from_port:(Patchbay_signal.Out_addon_output "z") ~to_target:a
-          ~to_port:Patchbay_signal.In_addon_refresh ();
+          ~from_port:(Patchbay_first_class.Out_addon_output "z") ~to_target:a
+          ~to_port:Patchbay_first_class.In_addon_refresh ();
       ] )
   in
-  (match Patchbay_signal.validate_patch_union [ p1_3; p2_3; p3_3 ] with
+  (match union [ p1_3; p2_3; p3_3 ] with
   | Ok () -> Alcotest.fail "expected 3-patch cycle to fail"
-  | Error [ cyc ] ->
+  | Error [ Patchbay_first_class.Turnless_async_cycle { patch_ids; path } ] ->
       Alcotest.(check (list string))
-        "3-patch sorted patch_ids" [ "p1"; "p2"; "p3" ] cyc.patch_ids;
+        "3-patch sorted patch_ids" [ "p1"; "p2"; "p3" ] patch_ids;
       Alcotest.(check (list string))
         "3-patch witness path scopes utility by patch_id"
-        [ "utility:p1/u"; "addon:r/b"; "addon:r/c"; "addon:r/a"; "utility:p1/u" ]
-        cyc.path
+        [ "addon:r/a"; "utility:p1/u"; "addon:r/b"; "addon:r/c"; "addon:r/a" ]
+        path
   | Error other ->
       Alcotest.failf "expected 1 3-patch cycle, got %d" (List.length other));
   (* 3. Allowed cross-patch feedback through turn-bearing group *)
   let p1_grp =
     ( "p1",
-      [],
       [
         make_cable ~id:"ag" ~from_owner:a
-          ~from_port:(Patchbay_signal.Out_addon_output "x")
-          ~to_target:(Patchbay_signal.Mod_group grp)
-          ~to_port:Patchbay_signal.In_group_dispatch_one ();
+          ~from_port:(Patchbay_first_class.Out_addon_output "x")
+          ~to_target:(Patchbay_first_class.Mod_group grp)
+          ~to_port:Patchbay_first_class.In_group_dispatch_one ();
       ] )
   in
   let p2_grp =
     ( "p2",
-      [],
       [
         make_cable ~id:"ga"
-          ~from_owner:(Patchbay_signal.Mod_group grp)
-          ~from_port:Patchbay_signal.Out_turn_closed ~to_target:a
-          ~to_port:Patchbay_signal.In_addon_refresh ();
+          ~from_owner:(Patchbay_first_class.Mod_group grp)
+          ~from_port:Patchbay_first_class.Out_turn_closed ~to_target:a
+          ~to_port:Patchbay_first_class.In_addon_refresh ();
       ] )
   in
-  (match Patchbay_signal.validate_patch_union [ p1_grp; p2_grp ] with
+  (match union [ p1_grp; p2_grp ] with
   | Ok () -> ()
   | Error errs ->
       Alcotest.failf "expected group-broken cross-patch loop Ok, got %d errs"
@@ -896,65 +928,72 @@ let test_signal_union_tarjan_scc () =
   (* 4. Same-named utility:u1 in p1 and p2 do NOT collide across patches *)
   let p1_u =
     ( "p1",
-      [ ("u1", gate_spec) ],
       [
         make_cable ~id:"a-u1" ~from_owner:a
-          ~from_port:(Patchbay_signal.Out_addon_output "x")
-          ~to_target:(Patchbay_signal.Mod_utility "u1")
-          ~to_port:Patchbay_signal.In_utility_trigger ();
+          ~from_port:(Patchbay_first_class.Out_addon_output "x")
+          ~to_target:(Patchbay_first_class.Mod_utility (must_id "u1"))
+          ~to_port:Patchbay_first_class.In_utility_trigger ();
       ] )
   in
   let p2_u =
     ( "p2",
-      [ ("u1", gate_spec) ],
       [
         make_cable ~id:"u1-a"
-          ~from_owner:(Patchbay_signal.Mod_utility "u1")
-          ~from_port:Patchbay_signal.Out_utility_fire ~to_target:a
-          ~to_port:Patchbay_signal.In_addon_refresh ();
+          ~from_owner:(Patchbay_first_class.Mod_utility (must_id "u1"))
+          ~from_port:Patchbay_first_class.Out_utility_fire ~to_target:a
+          ~to_port:Patchbay_first_class.In_addon_refresh ();
       ] )
   in
-  (match Patchbay_signal.validate_patch_union [ p1_u; p2_u ] with
+  (match union [ p1_u; p2_u ] with
   | Ok () -> ()
   | Error _ ->
       Alcotest.fail "same-named utilities in distinct patches must not collide");
   (* 5. Multi-branch single-patch cycle where earlier acyclic branch hits shared node *)
   let mb_utils =
-    [ ("a0", gate_spec); ("shared", gate_spec); ("sink", gate_spec); ("loop", gate_spec) ]
+    [
+      (must_id "a0", gate_spec);
+      (must_id "shared", gate_spec);
+      (must_id "sink", gate_spec);
+      (must_id "loop", gate_spec);
+    ]
   in
   let mb_cables =
     [
       make_cable ~id:"m1"
-        ~from_owner:(Patchbay_signal.Mod_utility "a0")
-        ~from_port:Patchbay_signal.Out_utility_fire
-        ~to_target:(Patchbay_signal.Mod_utility "shared")
-        ~to_port:Patchbay_signal.In_utility_trigger ();
+        ~from_owner:(Patchbay_first_class.Mod_utility (must_id "a0"))
+        ~from_port:Patchbay_first_class.Out_utility_fire
+        ~to_target:(Patchbay_first_class.Mod_utility (must_id "shared"))
+        ~to_port:Patchbay_first_class.In_utility_trigger ();
       make_cable ~id:"m2"
-        ~from_owner:(Patchbay_signal.Mod_utility "shared")
-        ~from_port:Patchbay_signal.Out_utility_fire
-        ~to_target:(Patchbay_signal.Mod_utility "sink")
-        ~to_port:Patchbay_signal.In_utility_trigger ();
+        ~from_owner:(Patchbay_first_class.Mod_utility (must_id "shared"))
+        ~from_port:Patchbay_first_class.Out_utility_fire
+        ~to_target:(Patchbay_first_class.Mod_utility (must_id "sink"))
+        ~to_port:Patchbay_first_class.In_utility_trigger ();
       make_cable ~id:"m3"
-        ~from_owner:(Patchbay_signal.Mod_utility "shared")
-        ~from_port:Patchbay_signal.Out_utility_fire
-        ~to_target:(Patchbay_signal.Mod_utility "loop")
-        ~to_port:Patchbay_signal.In_utility_trigger ();
+        ~from_owner:(Patchbay_first_class.Mod_utility (must_id "shared"))
+        ~from_port:Patchbay_first_class.Out_utility_fire
+        ~to_target:(Patchbay_first_class.Mod_utility (must_id "loop"))
+        ~to_port:Patchbay_first_class.In_utility_trigger ();
       make_cable ~id:"m4"
-        ~from_owner:(Patchbay_signal.Mod_utility "loop")
-        ~from_port:Patchbay_signal.Out_utility_fire
-        ~to_target:(Patchbay_signal.Mod_utility "shared")
-        ~to_port:Patchbay_signal.In_utility_trigger ();
+        ~from_owner:(Patchbay_first_class.Mod_utility (must_id "loop"))
+        ~from_port:Patchbay_first_class.Out_utility_fire
+        ~to_target:(Patchbay_first_class.Mod_utility (must_id "shared"))
+        ~to_port:Patchbay_first_class.In_utility_trigger ();
     ]
   in
-  match Patchbay_signal.validate_graph ~utilities:mb_utils ~cables:mb_cables with
+  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:mb_utils ~cables:mb_cables with
   | Ok () -> Alcotest.fail "expected multi-branch utility cycle to be rejected"
   | Error errs ->
       Alcotest.(check bool)
         "multi-branch single-patch cycle caught" true
         (List.exists
            (function
-             | Patchbay_signal.Combinational_utility_cycle
-                 [ "loop"; "shared"; "loop" ] ->
+             | Patchbay_signal.Turnless_cycle
+                 (Patchbay_first_class.Combinational_utility_cycle
+                   {
+                     patch_ids = [ "p" ];
+                     path = [ "utility:loop"; "utility:shared"; "utility:loop" ];
+                   }) ->
                  true
              | _ -> false)
            errs)
@@ -978,7 +1017,7 @@ let test_patchbay_toml_round_trip () =
         Patchbay_signal.Gate_approval_clear;
         Patchbay_signal.Gate_not (Patchbay_signal.Gate_group_has_idle builders);
         Patchbay_signal.Gate_goal_phase_is
-          { goal_id = "g1"; phase = "active" };
+          { goal_id = "g1"; phase = Patchbay_signal.Goal_executing };
       ]
   in
   let doc : Patchbay_toml.patch_doc =
@@ -992,9 +1031,9 @@ let test_patchbay_toml_round_trip () =
       cover = None;
       utilities =
         [
-          ("release-join", `Join [ "build"; "qa"; "docs" ]);
-          ("review-gate", `Gate nested_gate);
-          ( "verdict-sw",
+          (must_id "release-join", `Join [ "build"; "qa"; "docs" ]);
+          (must_id "review-gate", `Gate nested_gate);
+          ( must_id "verdict-sw",
             `Switch
               [
                 ( "ok",
@@ -1008,48 +1047,48 @@ let test_patchbay_toml_round_trip () =
       cables =
         [
           make_cable ~id:"submit-to-review"
-            ~from_owner:(Patchbay_signal.Mod_group builders)
-            ~from_port:Patchbay_signal.Out_task_submitted
-            ~to_target:(Patchbay_signal.Mod_group reviewers)
-            ~to_port:Patchbay_signal.In_group_dispatch_one
-            ~wake:Patchbay_signal.Wake_now
-            ~filter:(Patchbay_signal.Filter_has_ref Patchbay_signal.Task_ref)
+            ~from_owner:(Patchbay_first_class.Mod_group builders)
+            ~from_port:Patchbay_first_class.Out_task_submitted
+            ~to_target:(Patchbay_first_class.Mod_group reviewers)
+            ~to_port:Patchbay_first_class.In_group_dispatch_one
+            ~wake:Patchbay_first_class.Wake_now
+            ~filter:(Patchbay_signal.Filter_has_ref Patchbay_first_class.Task_ref)
             ~exclude_actor:true ();
           make_cable ~id:"reject-to-owner"
-            ~from_owner:(Patchbay_signal.Mod_group reviewers)
-            ~from_port:Patchbay_signal.Out_verdict_rejected
-            ~to_target:(Patchbay_signal.Mod_group builders)
-            ~to_port:Patchbay_signal.In_group_route_owner
-            ~wake:Patchbay_signal.Wake_now
+            ~from_owner:(Patchbay_first_class.Mod_group reviewers)
+            ~from_port:Patchbay_first_class.Out_verdict_rejected
+            ~to_target:(Patchbay_first_class.Mod_group builders)
+            ~to_port:Patchbay_first_class.In_group_route_owner
+            ~wake:Patchbay_first_class.Wake_now
             ~filter:
               (Patchbay_signal.Filter_verdict Patchbay_signal.Verdict_rejected)
             ~exclude_actor:true ();
           make_cable ~id:"addon-to-alice"
             ~from_owner:
-              (Patchbay_signal.Mod_addon
+              (Patchbay_first_class.Mod_addon
                  { run_id = "run1"; installation_id = "wkbl" })
-            ~from_port:(Patchbay_signal.Out_addon_output "boxscore")
-            ~to_target:(Patchbay_signal.Mod_keeper "alice")
-            ~to_port:Patchbay_signal.In_keeper_inbox
-            ~wake:Patchbay_signal.Wake_carry ~exclude_actor:false ();
+            ~from_port:(Patchbay_first_class.Out_addon_output "boxscore")
+            ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+            ~to_port:Patchbay_first_class.In_keeper_inbox
+            ~wake:Patchbay_first_class.Wake_carry ~exclude_actor:false ();
           make_cable ~id:"domain-to-broadcast"
-            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
-            ~from_port:Patchbay_signal.Out_task_submitted
-            ~to_target:(Patchbay_signal.Mod_group builders)
-            ~to_port:Patchbay_signal.In_group_broadcast
-            ~wake:Patchbay_signal.Wake_at_tick ~exclude_actor:false
+            ~from_owner:Patchbay_first_class.Mod_tasks
+            ~from_port:Patchbay_first_class.Out_task_submitted
+            ~to_target:(Patchbay_first_class.Mod_group builders)
+            ~to_port:Patchbay_first_class.In_group_broadcast
+            ~wake:Patchbay_first_class.Wake_at_tick ~exclude_actor:false
             ~gate:(Some Patchbay_signal.Gate_approval_clear) ();
           make_cable ~id:"join-to-planners"
-            ~from_owner:(Patchbay_signal.Mod_utility "release-join")
-            ~from_port:Patchbay_signal.Out_utility_fire
-            ~to_target:(Patchbay_signal.Mod_group planners)
-            ~to_port:(Patchbay_signal.In_group_quorum 3)
-            ~wake:Patchbay_signal.Wake_at_tick ~exclude_actor:false ();
+            ~from_owner:(Patchbay_first_class.Mod_utility (must_id "release-join"))
+            ~from_port:Patchbay_first_class.Out_utility_fire
+            ~to_target:(Patchbay_first_class.Mod_group planners)
+            ~to_port:(Patchbay_first_class.In_group_quorum 3)
+            ~wake:Patchbay_first_class.Wake_at_tick ~exclude_actor:false ();
           make_cable ~id:"sw-ok-to-slot"
-            ~from_owner:(Patchbay_signal.Mod_utility "verdict-sw")
-            ~from_port:(Patchbay_signal.Out_switch_branch "ok")
-            ~to_target:(Patchbay_signal.Mod_utility "release-join")
-            ~to_port:(Patchbay_signal.In_utility_slot "qa")
+            ~from_owner:(Patchbay_first_class.Mod_utility (must_id "verdict-sw"))
+            ~from_port:(Patchbay_first_class.Out_switch_branch "ok")
+            ~to_target:(Patchbay_first_class.Mod_utility (must_id "release-join"))
+            ~to_port:(Patchbay_first_class.In_utility_slot "qa")
             ~exclude_actor:false ();
         ];
       inserts =
@@ -1123,10 +1162,10 @@ let test_patchbay_two_tier_authority () =
       cables =
         [
           make_cable ~id:"c1"
-            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
-            ~from_port:Patchbay_signal.Out_task_submitted
-            ~to_target:(Patchbay_signal.Mod_keeper "alice")
-            ~to_port:Patchbay_signal.In_keeper_inbox ();
+            ~from_owner:Patchbay_first_class.Mod_tasks
+            ~from_port:Patchbay_first_class.Out_task_submitted
+            ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+            ~to_port:Patchbay_first_class.In_keeper_inbox ();
         ];
       inserts = [];
     }
@@ -1198,11 +1237,11 @@ let test_patchbay_two_tier_authority () =
         (Patchbay_toml.auth_error_to_string e));
   let act_cable =
     make_cable ~id:"act-1"
-      ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_verifier)
-      ~from_port:Patchbay_signal.Out_verdict_approved
+      ~from_owner:Patchbay_first_class.Mod_verifier
+      ~from_port:Patchbay_first_class.Out_verdict_approved
       ~to_target:
-        (Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "pub" })
-      ~to_port:(Patchbay_signal.In_addon_act "publish_card") ()
+        (Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "pub" })
+      ~to_port:(Patchbay_first_class.In_addon_act "publish_card") ()
   in
   let unauth_act_doc = { base_doc with cables = [ act_cable ] } in
   let auth_act_doc =
@@ -1210,10 +1249,10 @@ let test_patchbay_two_tier_authority () =
   in
   Alcotest.(check bool)
     "base doc has no addon act cable" false
-    (Patchbay_toml.has_addon_act_cable base_doc);
+    (Patchbay_toml.has_operator_authority_cable base_doc);
   Alcotest.(check bool)
     "act doc has addon act cable" true
-    (Patchbay_toml.has_addon_act_cable auth_act_doc);
+    (Patchbay_toml.has_operator_authority_cable auth_act_doc);
   (match
      Patchbay_toml.authorize_write ~caller:keeper ~existing:None
        ~candidate:unauth_act_doc
@@ -1276,14 +1315,14 @@ let test_patchbay_two_tier_authority () =
 
 (* --- Layer 2: Patchbay_engine end-to-end tests --- *)
 
-let task_ref id rev : Patchbay_signal.payload_ref =
-  { kind = Patchbay_signal.Task_ref; id; revision_digest = rev }
+let task_ref id rev : Patchbay_first_class.payload_ref =
+  { kind = Patchbay_first_class.Task_ref; id; revision_digest = rev }
 
-let artifact_ref id rev : Patchbay_signal.payload_ref =
-  { kind = Patchbay_signal.Artifact_ref; id; revision_digest = rev }
+let artifact_ref id rev : Patchbay_first_class.payload_ref =
+  { kind = Patchbay_first_class.Artifact_ref; id; revision_digest = rev }
 
-let verification_ref id rev : Patchbay_signal.payload_ref =
-  { kind = Patchbay_signal.Verification_ref; id; revision_digest = rev }
+let verification_ref id rev : Patchbay_first_class.payload_ref =
+  { kind = Patchbay_first_class.Verification_ref; id; revision_digest = rev }
 
 let woke_keepers effects =
   List.filter_map
@@ -1330,7 +1369,7 @@ exclude_actor = true
   let env1 : Patchbay_signal.trigger_envelope =
     {
       event_id = "e1";
-      source = Patchbay_signal.Mod_group builders;
+      source = Patchbay_first_class.Mod_group builders;
       subject_key = "task-1";
       fact = Patchbay_signal.Task_submitted;
       refs = [ task_ref "task-1" "rev1" ];
@@ -1488,7 +1527,7 @@ exclude_actor = true
   let rej_env : Patchbay_signal.trigger_envelope =
     {
       event_id = "r1";
-      source = Patchbay_signal.Mod_group reviewers;
+      source = Patchbay_first_class.Mod_group reviewers;
       subject_key = "task-9";
       fact = Patchbay_signal.Verification_verdict Patchbay_signal.Verdict_rejected;
       refs = [ verification_ref "v1" "vr1" ];
@@ -1513,7 +1552,7 @@ exclude_actor = true
   let bcast_env : Patchbay_signal.trigger_envelope =
     {
       event_id = "bc1";
-      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_artifacts;
+      source = Patchbay_first_class.Mod_artifacts;
       subject_key = "g-1";
       fact = Patchbay_signal.Artifact_published;
       refs = [ artifact_ref "a1" "ar1" ];
@@ -1530,7 +1569,7 @@ exclude_actor = true
   let q_env : Patchbay_signal.trigger_envelope =
     {
       event_id = "q1";
-      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      source = Patchbay_first_class.Mod_tasks;
       subject_key = "qt-1";
       fact = Patchbay_signal.Task_submitted;
       refs = [ task_ref "qt-1" "rev1" ];
@@ -1638,7 +1677,7 @@ exclude_actor = false
   let submit_d1 : Patchbay_signal.trigger_envelope =
     {
       event_id = "s1";
-      source = Patchbay_signal.Mod_group builders;
+      source = Patchbay_first_class.Mod_group builders;
       subject_key = "t1";
       fact = Patchbay_signal.Task_submitted;
       refs = [ task_ref "t1" "d1" ];
@@ -1804,14 +1843,14 @@ wake = "now"
   let check_prog label st expected =
     let got =
       Patchbay_engine.join_progress ~patches st ~patch_id:"utilities-e2e"
-        ~utility_id:"release-join" ~subject_key:"rel-1"
+        ~utility_id:(must_id "release-join") ~subject_key:"rel-1"
     in
     Alcotest.(check (pair int int)) label expected got
   in
   let mk_art bot ev aid =
     {
       Patchbay_signal.event_id = ev;
-      source = Patchbay_signal.Mod_keeper bot;
+      source = Patchbay_first_class.Mod_keeper bot;
       subject_key = "rel-1";
       fact = Patchbay_signal.Artifact_published;
       refs = [ artifact_ref aid ("sha-" ^ aid) ];
@@ -1837,7 +1876,7 @@ wake = "now"
       st2
       {
         event_id = "v-rej";
-        source = Patchbay_signal.Mod_group reviewers;
+        source = Patchbay_first_class.Mod_group reviewers;
         subject_key = "rel-1";
         fact =
           Patchbay_signal.Verification_verdict Patchbay_signal.Verdict_rejected;
@@ -1881,7 +1920,7 @@ wake = "now"
       (function
         | Patchbay_engine.Emit_derived_trigger
             { fact = Patchbay_signal.Barrier_released; refs; _ } ->
-            Some (List.map (fun (r : Patchbay_signal.payload_ref) -> r.id) refs)
+            Some (List.map (fun (r : Patchbay_first_class.payload_ref) -> r.id) refs)
         | _ -> None)
       fx3
   in
@@ -1942,19 +1981,20 @@ exclude_actor = true
     (Patchbay_toml.to_toml_string reparsed);
   Alcotest.(check int) "5 cables parsed" 5 (List.length reparsed.cables);
   Alcotest.(check bool)
-    "has_addon_act_cable true" true
-    (Patchbay_toml.has_addon_act_cable reparsed);
+    "has_operator_authority_cable true" true
+    (Patchbay_toml.has_operator_authority_cable reparsed);
   (* Reject tool: as to_jack.target (output-only module) *)
   (match
      Patchbay_toml.parse_toml ~id:"bad-tool-target"
        "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"tool:masc_transition.in.refresh\"\n"
    with
-  | Error
-      (Patchbay_toml.Invalid_graph
-        [ Patchbay_signal.Incompatible_module_port { cable_id = "c"; _ } ]) ->
-      ()
+  | Error (Patchbay_toml.Invalid_schema msg) ->
+      Alcotest.(check string)
+        "the refusal names the output-only module"
+        "[[cables]][0].to: tool:masc_transition is output-only and has no In jacks"
+        msg
   | Error other ->
-      Alcotest.failf "expected Invalid_graph Incompatible_module_port, got %s"
+      Alcotest.failf "expected Invalid_schema for a tool in jack, got %s"
         (Patchbay_toml.parse_error_to_string other)
   | Ok _ -> Alcotest.fail "expected tool: as to_jack.target to be rejected");
   let expect_schema label toml =
@@ -1974,7 +2014,54 @@ exclude_actor = true
   expect_schema "blank addon act"
     "[patch]\nname = \"x\"\noperator_authority = true\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.succeeded\"\nto = \"addon:run1/pub.in.act:\"\n";
   expect_schema "in.act requires operator_authority = true"
-    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:artifacts.out.artifact_published\"\nto = \"addon:run1/pub.in.act:publish_card\"\n"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:artifacts.out.artifact_published\"\nto = \"addon:run1/pub.in.act:publish_card\"\n";
+  (* A '.' separates a module from its port, so no identifier inside a jack
+     may hold one, and a utility is named by a slug. *)
+  expect_schema "keeper name with '.'"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"keeper:dev.one.out.turn_closed\"\nto = \"keeper:alice.in.inbox\"\n";
+  expect_schema "tool name with '.'"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"tool:fs.read.out.succeeded\"\nto = \"keeper:alice.in.inbox\"\n";
+  expect_schema "addon output_id with '.'"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"addon:run1/pub.out.report.v1\"\nto = \"keeper:alice.in.inbox\"\n";
+  expect_schema "utility id that is not a slug"
+    "[patch]\nname = \"x\"\n[[utilities]]\nid = \"join_a\"\nkind = \"join\"\nslots = [\"a\", \"b\"]\n";
+  (* A slot or branch no jack can name is refused where it is declared. *)
+  expect_schema "join slot with '.'"
+    "[patch]\nname = \"x\"\n[[utilities]]\nid = \"j\"\nkind = \"join\"\nslots = [\"a.b\", \"c\"]\n";
+  expect_schema "switch branch with '.'"
+    "[patch]\nname = \"x\"\n[[utilities]]\nid = \"sw\"\nkind = \"switch\"\nbranches = [\"ok.x=verdict:approved\", \"fix=verdict:rejected\"]\n";
+  ignore
+    (must_parse_patch ~id:"plain-utilities"
+       "[patch]\nname = \"x\"\n[[utilities]]\nid = \"j\"\nkind = \"join\"\nslots = [\"a\", \"b\"]\n[[utilities]]\nid = \"sw\"\nkind = \"switch\"\nbranches = [\"ok=verdict:approved\", \"fix=verdict:rejected\"]\n");
+  (* in.route_owner sends to the owner of a task, so its source has to carry
+     a task pointer. *)
+  let route_owner_from source =
+    Patchbay_toml.parse_toml ~id:"route-owner"
+      (Printf.sprintf
+         "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"%s\"\nto = \"group:reviewers.in.route_owner\"\n"
+         source)
+  in
+  (match route_owner_from "group:builders.out.all_idle" with
+  | Error
+      (Patchbay_toml.Invalid_graph
+        [
+          Patchbay_signal.Invalid_jack
+            {
+              cable_id = "c";
+              error = Patchbay_first_class.Disjoint_payload_refs _;
+            };
+        ]) ->
+      ()
+  | Error other ->
+      Alcotest.failf "route_owner without a task pointer: got %s"
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ ->
+      Alcotest.fail "route_owner from a source with no task pointer was accepted");
+  (match route_owner_from "domain:tasks.out.task_submitted" with
+  | Ok _ -> ()
+  | Error err ->
+      Alcotest.failf "route_owner from a task source: %s"
+        (Patchbay_toml.parse_error_to_string err))
 
 let test_engine_tool_addon_actuation_and_json_round_trip () =
   let builders = must_id "builders" in
@@ -2064,7 +2151,7 @@ exclude_actor = false
   let tool_ok_env : Patchbay_signal.trigger_envelope =
     {
       event_id = "te-1";
-      source = Patchbay_signal.Mod_tool "masc_transition";
+      source = Patchbay_first_class.Mod_tool "masc_transition";
       subject_key = "task-42";
       fact = Patchbay_signal.Tool_succeeded { tool_name = "masc_transition" };
       refs = [ task_ref "task-42" "rev-1" ];
@@ -2120,7 +2207,7 @@ exclude_actor = false
   let art_env : Patchbay_signal.trigger_envelope =
     {
       event_id = "ae-1";
-      source = Patchbay_signal.Mod_group builders;
+      source = Patchbay_first_class.Mod_group builders;
       subject_key = "card-7";
       fact = Patchbay_signal.Artifact_published;
       refs = [ artifact_ref "card-7" "sha-1" ];
@@ -2161,6 +2248,7 @@ exclude_actor = false
         | Patchbay_engine.Enqueued_group_inbox _
         | Patchbay_engine.Emit_derived_trigger _
         | Patchbay_engine.Quorum_understaffed _
+        | Patchbay_engine.Trigger_fusion_deliberate _
         | Patchbay_engine.Trigger_addon_refresh _ ->
             None)
       fx
@@ -2264,7 +2352,7 @@ wake = "now"
       {
         event_id = "st-addon";
         source =
-          Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "wkbl" };
+          Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "wkbl" };
         subject_key = "card-7";
         fact = Patchbay_signal.Patch_stalled;
         refs = [ artifact_ref "card-7" "sha-1" ];
@@ -2279,7 +2367,7 @@ wake = "now"
       ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
       {
         event_id = "st-group";
-        source = Patchbay_signal.Mod_group builders;
+        source = Patchbay_first_class.Mod_group builders;
         subject_key = "card-7";
         fact = Patchbay_signal.Patch_stalled;
         refs = [ artifact_ref "card-7" "sha-1" ];
@@ -2301,7 +2389,7 @@ wake = "now"
     {
       event_id = "ac-0";
       source =
-        Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "pub" };
+        Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "pub" };
       subject_key = "card-7";
       fact = Patchbay_signal.Addon_action_completed { action_id = "other" };
       refs = [ artifact_ref "card-7" "sha-1" ];
@@ -2331,7 +2419,7 @@ wake = "now"
   let tool_fail_env : Patchbay_signal.trigger_envelope =
     {
       event_id = "tf-1";
-      source = Patchbay_signal.Mod_tool "masc_transition";
+      source = Patchbay_first_class.Mod_tool "masc_transition";
       subject_key = "task-99";
       fact = Patchbay_signal.Tool_failed { tool_name = "masc_transition" };
       refs = [ task_ref "task-99" "rev-1" ];
@@ -2380,10 +2468,10 @@ wake = "now"
       cables =
         [
           make_cable ~id:"noop-tool"
-            ~from_owner:(Patchbay_signal.Mod_tool "masc_transition")
-            ~from_port:Patchbay_signal.Out_tool_succeeded
-            ~to_target:(Patchbay_signal.Mod_tool "other_tool")
-            ~to_port:Patchbay_signal.In_addon_refresh ();
+            ~from_owner:(Patchbay_first_class.Mod_tool "masc_transition")
+            ~from_port:Patchbay_first_class.Out_tool_succeeded
+            ~to_target:(Patchbay_first_class.Mod_tool "other_tool")
+            ~to_port:Patchbay_first_class.In_addon_refresh ();
         ];
       inserts = [];
     }
@@ -2429,7 +2517,7 @@ wake = "now"
   let env : Patchbay_signal.trigger_envelope =
     {
       event_id = "e1";
-      source = Patchbay_signal.Mod_keeper "alice";
+      source = Patchbay_first_class.Mod_keeper "alice";
       subject_key = "s1";
       fact = Patchbay_signal.Artifact_published;
       refs = [ artifact_ref "a1" "r1" ];
@@ -2446,28 +2534,28 @@ wake = "now"
   Alcotest.(check (pair int int))
     "patch-one join 1/2" (1, 2)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-one"
-       ~utility_id:"j" ~subject_key:"s1");
+       ~utility_id:(must_id "j") ~subject_key:"s1");
   Alcotest.(check (pair int int))
     "patch-two join 1/2" (1, 2)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-two"
-       ~utility_id:"j" ~subject_key:"s1");
+       ~utility_id:(must_id "j") ~subject_key:"s1");
   Alcotest.(check (pair int int))
     "disabled patch join returns 0/0" (0, 0)
     (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-off"
-       ~utility_id:"j" ~subject_key:"s1");
-  (* Derived Patch_stalled does NOT re-wake Out_trigger_all cable 'c-all' *)
+       ~utility_id:(must_id "j") ~subject_key:"s1");
+  (* Derived Patch_stalled does NOT re-wake Out_all cable 'c-all' *)
   let _, fx_dup =
     Patchbay_engine.step_trigger ~patches:[ p1 ] ~eval_gate ~rosters:[]
       ~owner_of_subject st1 { env with event_id = "e2" }
   in
   Alcotest.(check (list string))
-    "Out_trigger_all not re-woken by derived Patch_stalled" []
+    "Out_all not re-woken by derived Patch_stalled" []
     (woke_keepers fx_dup);
   (* Duplicate keys and blank identifiers rejected by state_of_yojson *)
   let dup_digest_json : Yojson.Safe.t =
     `Assoc
       [
-        ("version", `Int 1);
+        ("version", `Int Patchbay_engine.state_version);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ( "sample_hold_digests",
@@ -2500,7 +2588,7 @@ wake = "now"
   let blank_digest_json : Yojson.Safe.t =
     `Assoc
       [
-        ("version", `Int 1);
+        ("version", `Int Patchbay_engine.state_version);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
@@ -2568,8 +2656,8 @@ let test_cross_patch_union_save_scan_and_engine () =
     in
     sl = 0 || (tl >= sl && loop 0)
   in
-  let a = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "a" } in
-  let b = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "b" } in
+  let a = Patchbay_first_class.Mod_addon { run_id = "r"; installation_id = "a" } in
+  let b = Patchbay_first_class.Mod_addon { run_id = "r"; installation_id = "b" } in
   let p1 : Patchbay_toml.patch_doc =
     {
       id = "p1";
@@ -2583,8 +2671,8 @@ let test_cross_patch_union_save_scan_and_engine () =
       cables =
         [
           make_cable ~id:"ab" ~from_owner:a
-            ~from_port:(Patchbay_signal.Out_addon_output "x") ~to_target:b
-            ~to_port:Patchbay_signal.In_addon_refresh ();
+            ~from_port:(Patchbay_first_class.Out_addon_output "x") ~to_target:b
+            ~to_port:Patchbay_first_class.In_addon_refresh ();
         ];
       inserts = [];
     }
@@ -2602,8 +2690,8 @@ let test_cross_patch_union_save_scan_and_engine () =
       cables =
         [
           make_cable ~id:"ba" ~from_owner:b
-            ~from_port:(Patchbay_signal.Out_addon_output "y") ~to_target:a
-            ~to_port:Patchbay_signal.In_addon_refresh ();
+            ~from_port:(Patchbay_first_class.Out_addon_output "y") ~to_target:a
+            ~to_port:Patchbay_first_class.In_addon_refresh ();
         ];
       inserts = [];
     }
@@ -2621,10 +2709,10 @@ let test_cross_patch_union_save_scan_and_engine () =
       cables =
         [
           make_cable ~id:"tk"
-            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
-            ~from_port:Patchbay_signal.Out_task_submitted
-            ~to_target:(Patchbay_signal.Mod_keeper "alice")
-            ~to_port:Patchbay_signal.In_keeper_inbox ();
+            ~from_owner:Patchbay_first_class.Mod_tasks
+            ~from_port:Patchbay_first_class.Out_task_submitted
+            ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+            ~to_port:Patchbay_first_class.In_keeper_inbox ();
         ];
       inserts = [];
     }
@@ -2718,7 +2806,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       ~owner_of_subject Patchbay_engine.empty_state
       {
         event_id = "ev-ok";
-        source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+        source = Patchbay_first_class.Mod_tasks;
         subject_key = "t1";
         fact = Patchbay_signal.Task_submitted;
         refs = [ task_ref "t1" "r1" ];
@@ -2736,9 +2824,9 @@ let test_cross_patch_union_save_scan_and_engine () =
       cables =
         [
           make_cable ~id:"bad-act"
-            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
-            ~from_port:Patchbay_signal.Out_task_submitted ~to_target:b
-            ~to_port:(Patchbay_signal.In_addon_act "do_it") ();
+            ~from_owner:Patchbay_first_class.Mod_tasks
+            ~from_port:Patchbay_first_class.Out_task_submitted ~to_target:b
+            ~to_port:(Patchbay_first_class.In_addon_act "do_it") ();
         ];
     }
   in
@@ -2747,7 +2835,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state
       {
         event_id = "ev-unflagged";
-        source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+        source = Patchbay_first_class.Mod_tasks;
         subject_key = "t2";
         fact = Patchbay_signal.Task_submitted;
         refs = [ task_ref "t2" "r1" ];
@@ -2764,10 +2852,10 @@ let test_cross_patch_union_save_scan_and_engine () =
       cables =
         [
           make_cable ~id:"dup-a-wake"
-            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
-            ~from_port:Patchbay_signal.Out_task_submitted
-            ~to_target:(Patchbay_signal.Mod_keeper "bob")
-            ~to_port:Patchbay_signal.In_keeper_inbox ();
+            ~from_owner:Patchbay_first_class.Mod_tasks
+            ~from_port:Patchbay_first_class.Out_task_submitted
+            ~to_target:(Patchbay_first_class.Mod_keeper "bob")
+            ~to_port:Patchbay_first_class.In_keeper_inbox ();
         ];
     }
   in
@@ -2778,17 +2866,17 @@ let test_cross_patch_union_save_scan_and_engine () =
       cables =
         [
           make_cable ~id:"dup-b-wake"
-            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
-            ~from_port:Patchbay_signal.Out_task_submitted
-            ~to_target:(Patchbay_signal.Mod_keeper "carol")
-            ~to_port:Patchbay_signal.In_keeper_inbox ();
+            ~from_owner:Patchbay_first_class.Mod_tasks
+            ~from_port:Patchbay_first_class.Out_task_submitted
+            ~to_target:(Patchbay_first_class.Mod_keeper "carol")
+            ~to_port:Patchbay_first_class.In_keeper_inbox ();
         ];
     }
   in
   let dup_env : Patchbay_signal.trigger_envelope =
     {
       event_id = "ev-dup";
-      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      source = Patchbay_first_class.Mod_tasks;
       subject_key = "t3";
       fact = Patchbay_signal.Task_submitted;
       refs = [ task_ref "t3" "r1" ];
@@ -2870,7 +2958,7 @@ wake = "now"
   let env1 : Patchbay_signal.trigger_envelope =
     {
       event_id = "act-e1";
-      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-1";
       fact = Patchbay_signal.Task_submitted;
       refs = [ task_ref "task-1" "r1" ];
@@ -2970,7 +3058,7 @@ wake = "now"
   let env_t2 : Patchbay_signal.trigger_envelope =
     {
       event_id = "act-e4";
-      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-2";
       fact = Patchbay_signal.Task_submitted;
       refs = [ task_ref "task-2" "r2" ];
@@ -3018,7 +3106,7 @@ wake = "now"
   let missing_activity_json : Yojson.Safe.t =
     `Assoc
       [
-        ("version", `Int 1);
+        ("version", `Int Patchbay_engine.state_version);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
@@ -3034,7 +3122,7 @@ wake = "now"
   let mk_state_with_activity rows : Yojson.Safe.t =
     `Assoc
       [
-        ("version", `Int 1);
+        ("version", `Int Patchbay_engine.state_version);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
@@ -3124,7 +3212,7 @@ wake = "now"
   let env_r1 : Patchbay_signal.trigger_envelope =
     {
       event_id = "ev-r1";
-      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-1";
       fact = Patchbay_signal.Task_submitted;
       refs = [ task_ref "task-1" "r1" ];
@@ -3183,9 +3271,7 @@ wake = "now"
           `Assoc
             [
               ("event_id", `String "ev-r1");
-              ( "source",
-                `Assoc [ ("kind", `String "domain"); ("source", `String "tasks") ]
-              );
+              ("source", `String "domain:tasks");
               ("subject_key", `String "task-1");
               ("fact", `Assoc [ ("kind", `String "task_submitted") ]);
               ("refs", `List []);
@@ -3203,7 +3289,7 @@ wake = "now"
     in
     `Assoc
       [
-        ("version", `Int 1);
+        ("version", `Int Patchbay_engine.state_version);
         ("next_seq", `Int 2);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
@@ -3352,6 +3438,232 @@ let test_patchbay_toml_archetype_and_cover () =
       ("path over 256", "/" ^ String.make 256 'a');
     ]
 
+(* --- First-class modules through TOML, the engine and the state file --- *)
+
+let goal_ref id rev : Patchbay_first_class.payload_ref =
+  { kind = Patchbay_first_class.Goal_ref; id; revision_digest = rev }
+
+let first_class_patch_toml ~operator_authority =
+  Printf.sprintf
+    {|
+[patch]
+name = "Done task to fusion, goal to team"
+operator_authority = %b
+
+[[cables]]
+id = "done-deliberate"
+from = "domain:tasks.out.task_done"
+to = "fusion:joj.in.deliberate"
+wake = "now"
+exclude_actor = false
+
+[[cables]]
+id = "goal-team"
+from = "goal:g-1.out.verifying"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+exclude_actor = false
+
+[[cables]]
+id = "settled-team"
+from = "fusion:joj.out.settled"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+exclude_actor = false
+|}
+    operator_authority
+
+let test_first_class_modules_parse_route_and_persist () =
+  let reviewers = must_id "reviewers" in
+  let patch =
+    must_parse_patch ~id:"task-fusion"
+      (first_class_patch_toml ~operator_authority:true)
+  in
+  Alcotest.(check int) "3 cables parsed" 3 (List.length patch.cables);
+  Alcotest.(check bool)
+    "in.deliberate needs operator authority" true
+    (Patchbay_toml.has_operator_authority_cable patch);
+  let rendered = Patchbay_toml.to_toml_string patch in
+  Alcotest.(check string)
+    "canonical toml stable" rendered
+    (Patchbay_toml.to_toml_string (must_parse_patch ~id:"task-fusion" rendered));
+  (match
+     Patchbay_toml.parse_toml ~id:"task-fusion"
+       (first_class_patch_toml ~operator_authority:false)
+   with
+  | Error (Patchbay_toml.Invalid_schema _) -> ()
+  | Error other ->
+      Alcotest.failf "expected Invalid_schema without operator authority, got %s"
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "in.deliberate without operator authority must fail");
+  (match
+     Patchbay_toml.authorize_write ~caller:(Patchbay_toml.Keeper "alice")
+       ~existing:None ~candidate:patch
+   with
+  | Error (Patchbay_toml.Operator_authority_required _) -> ()
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper _) | Ok () ->
+      Alcotest.fail "a Keeper must not wire in.deliberate");
+  (* A goal_phase gate reads only a known phase. *)
+  (match Patchbay_toml.parse_gate "goal_phase:g-1=verifying" with
+  | Ok
+      (Patchbay_signal.Gate_goal_phase_is
+         { goal_id = "g-1"; phase = Patchbay_signal.Goal_verifying } as gate) ->
+      Alcotest.(check string)
+        "gate round-trip" "goal_phase:g-1=verifying"
+        (Patchbay_toml.gate_to_string gate)
+  | Ok _ -> Alcotest.fail "expected Gate_goal_phase_is g-1 verifying"
+  | Error msg -> Alcotest.failf "expected a goal_phase gate, got %s" msg);
+  (match Patchbay_toml.parse_gate "goal_phase:g-1=active" with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "an unknown goal phase must be refused");
+  let patches = [ patch ] in
+  let eval_gate _ = true in
+  let owner_of_subject ~subject_key:_ = None in
+  let busy : Patchbay_engine.group_roster list =
+    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
+  in
+  let deliberations fx =
+    List.filter_map
+      (function
+        | Patchbay_engine.Trigger_fusion_deliberate
+            {
+              patch_id;
+              authority = Patchbay_engine.Operator_declared;
+              preset;
+              subject_key;
+              revision_digest;
+              envelope = _;
+              cable_id;
+            } ->
+            Some
+              ( patch_id,
+                Patchbay_first_class.slug_to_string preset,
+                subject_key,
+                revision_digest,
+                cable_id )
+        | Patchbay_engine.Wake_keeper _
+        | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Emit_derived_trigger _
+        | Patchbay_engine.Quorum_understaffed _
+        | Patchbay_engine.Trigger_addon_refresh _
+        | Patchbay_engine.Trigger_addon_act _ ->
+            None)
+      fx
+  in
+  let task_env transition : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "te-1";
+      source = Patchbay_first_class.Mod_tasks;
+      subject_key = "task-9";
+      fact = Patchbay_signal.Task_transitioned transition;
+      refs = [ task_ref "task-9" "rev-1" ];
+      actor = Some "bob";
+    }
+  in
+  (* A started Task does not fire out.task_done. *)
+  let st0, fx0 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:busy
+      ~owner_of_subject Patchbay_engine.empty_state
+      (task_env Patchbay_signal.Task_started)
+  in
+  Alcotest.(check int) "task_started fires nothing" 0 (List.length fx0);
+  let st1, fx1 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:busy
+      ~owner_of_subject st0
+      (task_env Patchbay_signal.Task_done)
+  in
+  (match deliberations fx1 with
+  | [ (patch_id, preset, subject_key, revision_digest, cable_id) ] ->
+      Alcotest.(check string) "deliberate patch_id" "task-fusion" patch_id;
+      Alcotest.(check string) "deliberate preset" "joj" preset;
+      Alcotest.(check string) "deliberate subject" "task-9" subject_key;
+      Alcotest.(check string)
+        "deliberate revision digest" "task:6:task-9@5:rev-1" revision_digest;
+      Alcotest.(check string) "deliberate cable" "done-deliberate" cable_id
+  | other ->
+      Alcotest.failf "expected one Trigger_fusion_deliberate, got %d"
+        (List.length other));
+  (* The same revision again is held and reported as stalled. *)
+  let st2, fx2 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:busy
+      ~owner_of_subject st1
+      { (task_env Patchbay_signal.Task_done) with event_id = "te-2" }
+  in
+  Alcotest.(check int)
+    "same revision does not deliberate twice" 0
+    (List.length (deliberations fx2));
+  Alcotest.(check bool)
+    "same revision reports Patch_stalled" true
+    (List.exists
+       (function
+         | Patchbay_engine.Emit_derived_trigger
+             { fact = Patchbay_signal.Patch_stalled; _ } ->
+             true
+         | _ -> false)
+       fx2);
+  (* goal:g-1.out.verifying hears that Goal entering Verifying, not Paused. *)
+  let goal_env phase : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ge-1";
+      source = Patchbay_first_class.Mod_goal (Patchbay_first_class.Specific_goal "g-1");
+      subject_key = "g-1";
+      fact = Patchbay_signal.Goal_phase_changed phase;
+      refs = [ goal_ref "g-1" "phase-2" ];
+      actor = None;
+    }
+  in
+  let st3, fx3 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:busy
+      ~owner_of_subject st2
+      (goal_env Patchbay_signal.Goal_paused)
+  in
+  Alcotest.(check int) "paused does not fire out.verifying" 0 (List.length fx3);
+  let st4, fx4 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:busy
+      ~owner_of_subject st3
+      (goal_env Patchbay_signal.Goal_verifying)
+  in
+  (match fx4 with
+  | [ Patchbay_engine.Enqueued_group_inbox item ] ->
+      Alcotest.(check string) "goal cable queued" "goal-team" item.cable_id
+  | _ -> Alcotest.fail "expected the busy group to queue the goal signal");
+  (* The state file keeps the goal address and the typed facts. *)
+  let wire = Patchbay_engine.state_to_yojson st4 in
+  (match Patchbay_engine.state_of_yojson wire with
+  | Error msg -> Alcotest.failf "state round-trip failed: %s" msg
+  | Ok restored -> (
+      Alcotest.(check string)
+        "state round-trip stable"
+        (Yojson.Safe.to_string wire)
+        (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored));
+      match Patchbay_engine.group_inbox restored ~group_id:reviewers with
+      | [ item ] ->
+          Alcotest.(check string)
+            "restored source" "goal:g-1"
+            (Patchbay_first_class.module_addr_to_string item.envelope.source);
+          Alcotest.(check string)
+            "restored fact" "goal_phase_changed:verifying"
+            (Patchbay_signal.trigger_fact_to_string item.envelope.fact)
+      | other ->
+          Alcotest.failf "expected one restored inbox item, got %d"
+            (List.length other)));
+  (* No older layout is read. *)
+  let older =
+    match wire with
+    | `Assoc fields ->
+        `Assoc
+          (List.map
+             (fun (key, value) ->
+               if String.equal key "version" then
+                 (key, `Int (Patchbay_engine.state_version - 1))
+               else (key, value))
+             fields)
+    | other -> other
+  in
+  match Patchbay_engine.state_of_yojson older with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "an older state version must be refused"
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -3417,5 +3729,8 @@ let () =
           Alcotest.test_case
             "cross-patch shared cable_id inbox drain activity" `Quick
             test_engine_cross_patch_shared_cable_id_drain;
+          Alcotest.test_case
+            "first-class modules: TOML, fusion deliberate, goal port, state"
+            `Quick test_first_class_modules_parse_route_and_persist;
         ] );
     ]

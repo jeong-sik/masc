@@ -29,7 +29,7 @@ type patch_doc = {
   operator_authority : bool;
   archetype : lane_archetype option;
   cover : string option;
-  utilities : (string * Patchbay_signal.utility_spec) list;
+  utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
   cables : Patchbay_signal.cable list;
   inserts : Patchbay_signal.insert_binding list;
 }
@@ -87,7 +87,7 @@ let validate_cover raw =
         else
           Ok raw
   else
-    match Keeper_group_config.validate_id raw with
+    match Patchbay_first_class.validate_slug raw with
     | Ok _ -> Ok raw
     | Error _ ->
         Error
@@ -96,8 +96,8 @@ let validate_cover raw =
              raw)
 
 let validate_patch_id raw =
-  match Keeper_group_config.validate_id raw with
-  | Ok id -> Ok (Keeper_group_config.id_to_string id)
+  match Patchbay_first_class.validate_slug raw with
+  | Ok id -> Ok (Patchbay_first_class.slug_to_string id)
   | Error msg -> Error ("invalid patch id: " ^ msg)
 
 let split_once ch s =
@@ -107,34 +107,6 @@ let split_once ch s =
       let left = String.sub s 0 idx in
       let right = String.sub s (idx + 1) (String.length s - idx - 1) in
       Some (left, right)
-
-let split_on_unique_marker ~marker s =
-  let slen = String.length s in
-  let mlen = String.length marker in
-  let rec find_all start acc =
-    if start + mlen > slen then
-      List.rev acc
-    else if String.equal (String.sub s start mlen) marker then
-      find_all (start + mlen) (start :: acc)
-    else
-      find_all (start + 1) acc
-  in
-  match find_all 0 [] with
-  | [ idx ] ->
-      let left = String.sub s 0 idx in
-      let right = String.sub s (idx + mlen) (slen - idx - mlen) in
-      if is_blank left || is_blank right then
-        Error
-          (Printf.sprintf "endpoint '%s' has empty module or port around '%s'" s
-             marker)
-      else
-        Ok (left, right)
-  | [] ->
-      Error (Printf.sprintf "endpoint '%s' must contain '%s'" s marker)
-  | _ :: _ :: _ ->
-      Error
-        (Printf.sprintf "endpoint '%s' contains ambiguous multiple '%s'" s
-           marker)
 
 let has_prefix ~prefix s =
   let plen = String.length prefix in
@@ -146,184 +118,6 @@ let strip_prefix ~prefix s =
     Some (String.sub s plen (String.length s - plen))
   else
     None
-
-let parse_strict_positive_int raw =
-  let len = String.length raw in
-  if len = 0 then
-    Error "expected positive integer, got empty string"
-  else
-    let all_digits = ref true in
-    for i = 0 to len - 1 do
-      match raw.[i] with
-      | '0' .. '9' -> ()
-      | _ -> all_digits := false
-    done;
-    if not !all_digits then
-      Error (Printf.sprintf "expected positive integer, got '%s'" raw)
-    else
-      match int_of_string_opt raw with
-      | Some n when n >= 1 -> Ok n
-      | Some n -> Error (Printf.sprintf "quorum must be >= 1, got %d" n)
-      | None -> Error (Printf.sprintf "integer overflow in '%s'" raw)
-
-let parse_module_addr raw =
-  match split_once ':' raw with
-  | None ->
-      Error
-        (Printf.sprintf "module address '%s' must use '<kind>:<id>' syntax" raw)
-  | Some ("keeper", name) ->
-      if is_blank name then
-        Error "keeper name must not be blank"
-      else
-        Ok (Patchbay_signal.Mod_keeper name)
-  | Some ("group", gid_raw) -> (
-      match Keeper_group_config.validate_id gid_raw with
-      | Ok gid -> Ok (Patchbay_signal.Mod_group gid)
-      | Error msg -> Error msg)
-  | Some ("addon", rest) -> (
-      match split_once '/' rest with
-      | None ->
-          Error
-            (Printf.sprintf
-               "addon address 'addon:%s' must use 'addon:<run_id>/<installation_id>'"
-               rest)
-      | Some (run_id, inst_id) ->
-          if is_blank run_id || is_blank inst_id || String.contains inst_id '/'
-          then
-            Error
-              (Printf.sprintf
-                 "invalid addon address 'addon:%s'; expected single '/'" rest)
-          else
-            Ok
-              (Patchbay_signal.Mod_addon
-                 { run_id; installation_id = inst_id }))
-  | Some ("tool", name) ->
-      if is_blank name then
-        Error "tool name must not be blank"
-      else
-        Ok (Patchbay_signal.Mod_tool name)
-  | Some ("domain", src_raw) -> (
-      match Patchbay_signal.domain_source_of_string src_raw with
-      | Some src -> Ok (Patchbay_signal.Mod_domain src)
-      | None -> Error (Printf.sprintf "unknown domain source '%s'" src_raw))
-  | Some ("utility", uid) ->
-      if is_blank uid then
-        Error "utility id must not be blank"
-      else
-        Ok (Patchbay_signal.Mod_utility uid)
-  | Some (prefix, _) ->
-      Error (Printf.sprintf "unknown module prefix '%s'" prefix)
-
-let parse_out_port_for_owner owner port_raw =
-  match owner with
-  | Patchbay_signal.Mod_tool _ -> (
-      match port_raw with
-      | "all" -> Ok Patchbay_signal.Out_trigger_all
-      | "called" -> Ok Patchbay_signal.Out_tool_called
-      | "succeeded" -> Ok Patchbay_signal.Out_tool_succeeded
-      | "failed" -> Ok Patchbay_signal.Out_tool_failed
-      | unknown ->
-          Error
-            (Printf.sprintf
-               "unknown tool out port '%s'; expected all|called|succeeded|failed"
-               unknown))
-  | Patchbay_signal.Mod_addon _ -> (
-      if String.equal port_raw "all" then
-        Ok Patchbay_signal.Out_trigger_all
-      else
-        match strip_prefix ~prefix:"action_completed:" port_raw with
-        | Some action_id when not (is_blank action_id) ->
-            Ok (Patchbay_signal.Out_addon_action_completed action_id)
-        | Some _ -> Error "addon action_completed id must not be blank"
-        | None ->
-            if is_blank port_raw then
-              Error "addon output_id must not be blank"
-            else
-              Ok (Patchbay_signal.Out_addon_output port_raw))
-  | Patchbay_signal.Mod_utility _ -> (
-      if String.equal port_raw "fire" then
-        Ok Patchbay_signal.Out_utility_fire
-      else
-        match strip_prefix ~prefix:"branch:" port_raw with
-        | Some branch when not (is_blank branch) ->
-            Ok (Patchbay_signal.Out_switch_branch branch)
-        | Some _ -> Error "switch branch name must not be blank"
-        | None ->
-            Error
-              (Printf.sprintf
-                 "unknown utility out port '%s'; expected 'fire' or 'branch:<name>'"
-                 port_raw))
-  | Patchbay_signal.Mod_keeper _
-  | Patchbay_signal.Mod_group _
-  | Patchbay_signal.Mod_domain _ -> (
-      match port_raw with
-      | "all" -> Ok Patchbay_signal.Out_trigger_all
-      | "task_submitted" -> Ok Patchbay_signal.Out_task_submitted
-      | "verdict_approved" -> Ok Patchbay_signal.Out_verdict_approved
-      | "verdict_rejected" -> Ok Patchbay_signal.Out_verdict_rejected
-      | "artifact_published" -> Ok Patchbay_signal.Out_artifact_published
-      | "turn_closed" -> Ok Patchbay_signal.Out_turn_closed
-      | "all_idle" -> Ok Patchbay_signal.Out_group_all_idle
-      | "stalled" -> Ok Patchbay_signal.Out_stalled
-      | unknown -> Error (Printf.sprintf "unknown out port '%s'" unknown))
-
-let parse_out_jack raw =
-  match split_on_unique_marker ~marker:".out." raw with
-  | Error _ as err -> err
-  | Ok (owner_raw, port_raw) -> (
-      match parse_module_addr owner_raw with
-      | Error _ as err -> err
-      | Ok owner -> (
-          match parse_out_port_for_owner owner port_raw with
-          | Error _ as err -> err
-          | Ok port -> Ok { Patchbay_signal.owner; port }))
-
-let out_jack_to_string (jack : Patchbay_signal.out_jack) =
-  Printf.sprintf "%s.out.%s"
-    (Patchbay_signal.module_addr_to_string jack.owner)
-    (Patchbay_signal.out_port_to_string jack.port)
-
-let parse_in_port port_raw =
-  match port_raw with
-  | "inbox" -> Ok Patchbay_signal.In_keeper_inbox
-  | "dispatch_one" -> Ok Patchbay_signal.In_group_dispatch_one
-  | "route_owner" -> Ok Patchbay_signal.In_group_route_owner
-  | "broadcast" -> Ok Patchbay_signal.In_group_broadcast
-  | "refresh" -> Ok Patchbay_signal.In_addon_refresh
-  | "trigger" -> Ok Patchbay_signal.In_utility_trigger
-  | other -> (
-      match strip_prefix ~prefix:"quorum:" other with
-      | Some k_raw ->
-          Result.map
-            (fun k -> Patchbay_signal.In_group_quorum k)
-            (parse_strict_positive_int k_raw)
-      | None -> (
-          match strip_prefix ~prefix:"act:" other with
-          | Some action_id when not (is_blank action_id) ->
-              Ok (Patchbay_signal.In_addon_act action_id)
-          | Some _ -> Error "addon act action_id must not be blank"
-          | None -> (
-              match strip_prefix ~prefix:"slot:" other with
-              | Some slot when not (is_blank slot) ->
-                  Ok (Patchbay_signal.In_utility_slot slot)
-              | Some _ -> Error "utility slot name must not be blank"
-              | None -> Error (Printf.sprintf "unknown in port '%s'" other))))
-
-let parse_in_jack raw =
-  match split_on_unique_marker ~marker:".in." raw with
-  | Error _ as err -> err
-  | Ok (target_raw, port_raw) -> (
-      match parse_module_addr target_raw with
-      | Error _ as err -> err
-      | Ok target -> (
-          match parse_in_port port_raw with
-          | Error _ as err -> err
-          | Ok port -> Ok { Patchbay_signal.target; port }))
-
-let in_jack_to_string (jack : Patchbay_signal.in_jack) =
-  Printf.sprintf "%s.in.%s"
-    (Patchbay_signal.module_addr_to_string jack.target)
-    (Patchbay_signal.in_port_to_string jack.port)
 
 let parse_filter raw =
   let trimmed = String.trim raw in
@@ -347,7 +141,7 @@ let parse_filter raw =
         else
           Ok (Patchbay_signal.Filter_goal_id gid)
     | Some ("has_ref", kind_raw) -> (
-        match Patchbay_signal.payload_ref_kind_of_string kind_raw with
+        match Patchbay_first_class.payload_ref_kind_of_string kind_raw with
         | Some kind -> Ok (Patchbay_signal.Filter_has_ref kind)
         | None ->
             Error (Printf.sprintf "unknown payload_ref_kind '%s'" kind_raw))
@@ -361,7 +155,7 @@ let filter_to_string = function
   | Patchbay_signal.Filter_tool_name name -> "tool:" ^ name
   | Patchbay_signal.Filter_goal_id gid -> "goal:" ^ gid
   | Patchbay_signal.Filter_has_ref kind ->
-      "has_ref:" ^ Patchbay_signal.payload_ref_kind_to_string kind
+      "has_ref:" ^ Patchbay_first_class.payload_ref_kind_to_string kind
 
 let split_top_level_commas s =
   let len = String.length s in
@@ -420,7 +214,7 @@ let rec parse_gate raw =
   else
     match strip_prefix ~prefix:"group_has_idle:" s with
     | Some gid_raw -> (
-        match Keeper_group_config.validate_id gid_raw with
+        match Patchbay_first_class.validate_slug gid_raw with
         | Ok gid -> Ok (Patchbay_signal.Gate_group_has_idle gid)
         | Error msg -> Error ("invalid group_has_idle gate: " ^ msg))
     | None -> (
@@ -433,17 +227,19 @@ let rec parse_gate raw =
                      "goal_phase gate '%s' must use 'goal_phase:<goal_id>=<phase>'"
                      s)
             | Some (goal_id, phase) ->
-                if
-                  is_blank goal_id || is_blank phase
-                  || contains_gate_delimiter goal_id
-                  || contains_gate_delimiter phase
-                then
+                if is_blank goal_id || contains_gate_delimiter goal_id then
                   Error
                     (Printf.sprintf
-                       "invalid goal_phase gate '%s'; non-blank without ',', '(', ')'"
+                       "invalid goal_phase gate '%s'; goal id must be non-blank without ',', '(', ')'"
                        s)
-                else
-                  Ok (Patchbay_signal.Gate_goal_phase_is { goal_id; phase }))
+                else (
+                  match Patchbay_signal.goal_phase_of_string phase with
+                  | Some phase ->
+                      Ok (Patchbay_signal.Gate_goal_phase_is { goal_id; phase })
+                  | None ->
+                      Error
+                        (Printf.sprintf "unknown goal phase '%s' in gate '%s'"
+                           phase s)))
         | None -> Error (Printf.sprintf "unknown gate condition '%s'" raw))
 
 let rec gate_to_string = function
@@ -451,9 +247,10 @@ let rec gate_to_string = function
   | Patchbay_signal.Gate_const false -> "false"
   | Patchbay_signal.Gate_approval_clear -> "approval_clear"
   | Patchbay_signal.Gate_group_has_idle gid ->
-      "group_has_idle:" ^ Keeper_group_config.id_to_string gid
+      "group_has_idle:" ^ Patchbay_first_class.slug_to_string gid
   | Patchbay_signal.Gate_goal_phase_is { goal_id; phase } ->
-      Printf.sprintf "goal_phase:%s=%s" goal_id phase
+      Printf.sprintf "goal_phase:%s=%s" goal_id
+        (Patchbay_signal.goal_phase_to_string phase)
   | Patchbay_signal.Gate_not inner ->
       Printf.sprintf "not(%s)" (gate_to_string inner)
   | Patchbay_signal.Gate_all [] -> "true"
@@ -688,6 +485,47 @@ let parse_switch_branch ~ctx raw =
           (fun f -> (name, f))
           (map_schema_err ~ctx (parse_filter filter_raw))
 
+(* A join slot or a switch branch is reached only through its jack, so a name
+   the jack grammar refuses is refused where it is declared. *)
+let check_addressable_ports ~ctx id (spec : Patchbay_signal.utility_spec) =
+  let utilities = [ (id, Patchbay_signal.utility_kind_of_spec spec) ] in
+  let utility = Patchbay_first_class.Mod_utility id in
+  let errors_of = function
+    | Ok () -> []
+    | Error errors -> errors
+  in
+  let errors =
+    match spec with
+    | `Join slots ->
+        List.concat_map
+          (fun slot ->
+            errors_of
+              (Patchbay_first_class.validate_in_jack ~utilities
+                 {
+                   Patchbay_first_class.target = utility;
+                   port = Patchbay_first_class.In_utility_slot slot;
+                 }))
+          slots
+    | `Gate _ -> []
+    | `Switch branches ->
+        List.concat_map
+          (fun (branch, _) ->
+            errors_of
+              (Patchbay_first_class.validate_out_jack ~utilities
+                 {
+                   Patchbay_first_class.owner = utility;
+                   port = Patchbay_first_class.Out_switch_branch branch;
+                 }))
+          branches
+  in
+  match errors with
+  | [] -> Ok (id, spec)
+  | first :: _ ->
+      Error
+        (Invalid_schema
+           (Printf.sprintf "%s: %s" ctx
+              (Patchbay_first_class.jack_error_to_string first)))
+
 let parse_utility idx entries =
   let ctx = Printf.sprintf "[[utilities]][%d]" idx in
   let rec walk uid kind slots gate branches = function
@@ -801,7 +639,11 @@ let parse_utility idx entries =
               (Invalid_schema
                  (Printf.sprintf "%s: unknown key '%s'" ctx unknown)))
   in
-  walk None None None None None entries
+  Result.bind (walk None None None None None entries) (fun (raw_id, spec) ->
+      match Patchbay_first_class.validate_slug raw_id with
+      | Ok id -> check_addressable_ports ~ctx id spec
+      | Error msg ->
+          Error (Invalid_schema (Printf.sprintf "%s.id: %s" ctx msg)))
 
 let parse_cable idx entries =
   let ctx = Printf.sprintf "[[cables]][%d]" idx in
@@ -814,16 +656,16 @@ let parse_cable idx entries =
         | _, _, None -> Error (Invalid_schema (ctx ^ ": missing required 'to'"))
         | Some id, Some f_raw, Some t_raw ->
             Result.bind
-              (map_schema_err ~ctx:(ctx ^ ".from") (parse_out_jack f_raw))
+              (map_schema_err ~ctx:(ctx ^ ".from") (Patchbay_first_class.parse_out_jack f_raw))
               (fun from_jack ->
                 Result.bind
-                  (map_schema_err ~ctx:(ctx ^ ".to") (parse_in_jack t_raw))
+                  (map_schema_err ~ctx:(ctx ^ ".to") (Patchbay_first_class.parse_in_jack t_raw))
                   (fun to_jack ->
                     let wake_res =
                       match wake_s with
-                      | None -> Ok Patchbay_signal.Wake_now
+                      | None -> Ok Patchbay_first_class.Wake_now
                       | Some w_raw -> (
-                          match Patchbay_signal.wake_mode_of_string w_raw with
+                          match Patchbay_first_class.wake_mode_of_string w_raw with
                           | Some w -> Ok w
                           | None ->
                               Error
@@ -920,7 +762,7 @@ let parse_insert_scope raw =
     | Some ("group", gid_raw) ->
         Result.map
           (fun gid -> `Group gid)
-          (Keeper_group_config.validate_id gid_raw)
+          (Patchbay_first_class.validate_slug gid_raw)
     | Some ("keeper", name) when not (is_blank name) -> Ok (`Keeper name)
     | Some ("keeper", _) -> Error "insert scope keeper name must not be blank"
     | Some _ | None ->
@@ -931,7 +773,7 @@ let parse_insert_scope raw =
 
 let insert_scope_to_string = function
   | `All_keepers -> "all"
-  | `Group gid -> "group:" ^ Keeper_group_config.id_to_string gid
+  | `Group gid -> "group:" ^ Patchbay_first_class.slug_to_string gid
   | `Keeper name -> "keeper:" ^ name
 
 let parse_insert_point raw =
@@ -1103,22 +945,16 @@ let check_unique_insert_ids inserts =
   in
   loop [] inserts
 
-let cable_targets_addon_act (cable : Patchbay_signal.cable) =
-  match cable.to_jack.port with
-  | Patchbay_signal.In_addon_act _ -> true
-  | Patchbay_signal.In_keeper_inbox
-  | Patchbay_signal.In_group_dispatch_one
-  | Patchbay_signal.In_group_route_owner
-  | Patchbay_signal.In_group_broadcast
-  | Patchbay_signal.In_group_quorum _
-  | Patchbay_signal.In_addon_refresh
-  | Patchbay_signal.In_utility_slot _
-  | Patchbay_signal.In_utility_trigger ->
-      false
+let needs_operator_authority cables =
+  List.exists
+    (fun (cable : Patchbay_signal.cable) ->
+      Patchbay_first_class.requires_operator_authority_in_port cable.to_jack.port)
+    cables
 
-let has_addon_act cables = List.exists cable_targets_addon_act cables
+let has_operator_authority_cable (doc : patch_doc) =
+  needs_operator_authority doc.cables
 
-let has_addon_act_cable (doc : patch_doc) = has_addon_act doc.cables
+let operator_cable_ports = "in.act:<action_id> or in.deliberate"
 
 let parse_toml ~id content =
   match validate_patch_id id with
@@ -1146,16 +982,21 @@ let parse_toml ~id content =
                       Error
                         (Invalid_schema
                            "patches declaring [[inserts]] must set [patch].operator_authority = true")
-                    else if has_addon_act cables && not operator_authority then
+                    else if
+                      needs_operator_authority cables && not operator_authority
+                    then
                       Error
                         (Invalid_schema
-                           "patches declaring in.act:<action_id> cables must set [patch].operator_authority = true")
+                           (Printf.sprintf
+                              "patches declaring %s cables must set [patch].operator_authority = true"
+                              operator_cable_ports))
                     else
                       match check_unique_insert_ids inserts with
                       | Error _ as err -> err
                       | Ok () -> (
                           match
-                            Patchbay_signal.validate_graph ~utilities ~cables
+                            Patchbay_signal.validate_graph ~patch_id:valid_id
+                              ~utilities ~cables
                           with
                           | Error errs -> Error (Invalid_graph errs)
                           | Ok () ->
@@ -1299,7 +1140,8 @@ let to_toml_string (doc : patch_doc) =
   List.iter
     (fun (uid, spec) ->
       Buffer.add_string buf
-        (Printf.sprintf "\n[[utilities]]\nid = %s\n" (quote_toml_string uid));
+        (Printf.sprintf "\n[[utilities]]\nid = %s\n"
+           (quote_toml_string (Patchbay_first_class.slug_to_string uid)));
       match spec with
       | `Join slots ->
           Buffer.add_string buf
@@ -1325,9 +1167,9 @@ let to_toml_string (doc : patch_doc) =
         (Printf.sprintf
            "\n[[cables]]\nid = %s\nfrom = %s\nto = %s\nwake = %s\nwhen = %s\nexclude_actor = %b\n"
            (quote_toml_string cable.id)
-           (quote_toml_string (out_jack_to_string cable.from_jack))
-           (quote_toml_string (in_jack_to_string cable.to_jack))
-           (quote_toml_string (Patchbay_signal.wake_mode_to_string cable.wake))
+           (quote_toml_string (Patchbay_first_class.out_jack_to_string cable.from_jack))
+           (quote_toml_string (Patchbay_first_class.in_jack_to_string cable.to_jack))
+           (quote_toml_string (Patchbay_first_class.wake_mode_to_string cable.wake))
            (quote_toml_string (filter_to_string cable.filter))
            cable.exclude_actor);
       match cable.gate with
@@ -1376,17 +1218,23 @@ let auth_error_to_string = function
         id
 
 let is_protected (doc : patch_doc) =
-  doc.operator_authority || doc.inserts <> [] || has_addon_act doc.cables
+  doc.operator_authority || doc.inserts <> []
+  || needs_operator_authority doc.cables
 
 let authorize_write ~caller ~existing ~(candidate : patch_doc) =
   if candidate.inserts <> [] && not candidate.operator_authority then
     Error
       (Operator_authority_required
          "patches declaring [[inserts]] must set operator_authority = true")
-  else if has_addon_act candidate.cables && not candidate.operator_authority then
+  else if
+    needs_operator_authority candidate.cables
+    && not candidate.operator_authority
+  then
     Error
       (Operator_authority_required
-         "patches declaring in.act:<action_id> cables must set operator_authority = true")
+         (Printf.sprintf
+            "patches declaring %s cables must set operator_authority = true"
+            operator_cable_ports))
   else
     match caller with
     | Operator -> Ok ()
@@ -1403,10 +1251,11 @@ let authorize_write ~caller ~existing ~(candidate : patch_doc) =
               Error
                 (Operator_authority_required
                    "wiring [[inserts]] hooks requires Operator (CanAdmin)")
-            else if has_addon_act candidate.cables then
+            else if needs_operator_authority candidate.cables then
               Error
                 (Operator_authority_required
-                   "wiring in.act:<action_id> cables requires Operator (CanAdmin)")
+                   (Printf.sprintf "wiring %s cables requires Operator (CanAdmin)"
+                      operator_cable_ports))
             else
               Ok ())
 
@@ -1488,6 +1337,19 @@ let read_regular_file path =
         | exception Sys_error msg ->
             if is_enoent_path path then File_absent else File_error msg)
 
+let cycle_patch_ids = function
+  | Patchbay_first_class.Combinational_utility_cycle { patch_ids; path = _ }
+  | Patchbay_first_class.Turnless_async_cycle { patch_ids; path = _ } ->
+      patch_ids
+
+let cycles_naming ~patch_id cycles =
+  List.filter
+    (fun cycle -> List.exists (String.equal patch_id) (cycle_patch_ids cycle))
+    cycles
+
+let cycles_to_string cycles =
+  cycles |> List.map Patchbay_first_class.cycle_error_to_string |> String.concat "; "
+
 let strip_toml_suffix filename =
   if Filename.check_suffix filename ".toml" then
     Some (String.sub filename 0 (String.length filename - 5))
@@ -1565,41 +1427,29 @@ let scan_dir ~config_root =
           (fun (a : patch_doc) (b : patch_doc) -> String.compare a.id b.id)
           !docs
       in
-      let enabled_entries =
+      let enabled_edges =
         sorted_docs
         |> List.filter (fun (d : patch_doc) -> d.enabled)
-        |> List.map (fun (d : patch_doc) -> (d.id, d.utilities, d.cables))
+        |> List.map (fun (d : patch_doc) ->
+               Patchbay_signal.patch_edges ~patch_id:d.id d.cables)
       in
       let active_patches, cycle_refused =
-        match Patchbay_signal.validate_patch_union enabled_entries with
+        match Patchbay_first_class.validate_turnless_cycles enabled_edges with
         | Ok () -> (sorted_docs, [])
         | Error cycles ->
-            let cycles_for pid =
-              List.filter
-                (fun (c : Patchbay_signal.cross_patch_cycle) ->
-                  List.exists (String.equal pid) c.patch_ids)
-                cycles
-            in
             List.fold_right
               (fun (d : patch_doc) (keep, quarantined) ->
                 if not d.enabled then
                   (d :: keep, quarantined)
                 else
-                  match cycles_for d.id with
+                  match cycles_naming ~patch_id:d.id cycles with
                   | [] -> (d :: keep, quarantined)
-                  | cs ->
-                      let detail =
-                        cs
-                        |> List.map
-                             (Patchbay_signal.cross_patch_cycle_to_string
-                                ~for_patch_id:d.id)
-                        |> String.concat "; "
-                      in
+                  | _ :: _ as own ->
                       ( keep,
                         {
                           id_or_file = d.id;
                           reason = Refused_invalid_graph;
-                          detail;
+                          detail = cycles_to_string own;
                         }
                         :: quarantined ))
               sorted_docs ([], [])
@@ -1630,8 +1480,8 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
             | Error err -> Error (parse_error_to_string err)
             | Ok () -> (
                 match
-                  Patchbay_signal.validate_graph ~utilities:doc.utilities
-                    ~cables:doc.cables
+                  Patchbay_signal.validate_graph ~patch_id:valid_id
+                    ~utilities:doc.utilities ~cables:doc.cables
                 with
                 | Error errs ->
                     Error (parse_error_to_string (Invalid_graph errs))
@@ -1669,30 +1519,20 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
                                       && not (String.equal p.id valid_id))
                                     scan.active_patches
                                 in
-                                let union_entries =
-                                  ( valid_id,
-                                    normalized.utilities,
-                                    normalized.cables )
+                                let union_edges =
+                                  Patchbay_signal.patch_edges
+                                    ~patch_id:valid_id normalized.cables
                                   :: List.map
                                        (fun (p : patch_doc) ->
-                                         (p.id, p.utilities, p.cables))
+                                         Patchbay_signal.patch_edges
+                                           ~patch_id:p.id p.cables)
                                        peer_enabled
                                 in
                                 match
-                                  Patchbay_signal.validate_patch_union
-                                    union_entries
+                                  Patchbay_first_class.validate_turnless_cycles union_edges
                                 with
                                 | Ok () -> Ok ()
-                                | Error cycles ->
-                                    let msg =
-                                      cycles
-                                      |> List.map
-                                           (Patchbay_signal
-                                            .cross_patch_cycle_to_string
-                                              ~for_patch_id:valid_id)
-                                      |> String.concat "; "
-                                    in
-                                    Error msg)
+                                | Error cycles -> Error (cycles_to_string cycles))
                         in
                         match union_check with
                         | Error _ as err -> err

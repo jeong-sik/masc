@@ -1,54 +1,7 @@
-type id = string
-
-let max_id_length = 64
-
-let is_slug_alnum = function
-  | 'a' .. 'z' | '0' .. '9' -> true
-  | _ -> false
-
-let validate_id raw =
-  let len = String.length raw in
-  if len = 0 then
-    Error "group id must not be empty"
-  else if len > max_id_length then
-    Error
-      (Printf.sprintf "group id '%s' exceeds maximum length of %d" raw
-         max_id_length)
-  else if raw.[0] = '-' || raw.[len - 1] = '-' then
-    Error
-      (Printf.sprintf "group id '%s' must not start or end with '-'" raw)
-  else
-    let rec check idx prev_hyphen =
-      if idx = len then
-        Ok raw
-      else
-        let ch = raw.[idx] in
-        if ch = '/' || ch = '\\' then
-          Error
-            (Printf.sprintf "group id '%s' must not contain path separators" raw)
-        else if ch = '-' then
-          if prev_hyphen then
-            Error
-              (Printf.sprintf
-                 "group id '%s' must not contain consecutive hyphens" raw)
-          else
-            check (idx + 1) true
-        else if is_slug_alnum ch then
-          check (idx + 1) false
-        else
-          Error
-            (Printf.sprintf
-               "group id '%s' contains invalid character '%c'; allowed: [a-z0-9-]"
-               raw ch)
-    in
-    check 0 false
-
-let id_to_string id = id
-let equal_id a b = String.equal a b
-let compare_id a b = String.compare a b
+module FC = Patchbay_first_class
 
 type t = {
-  id : id;
+  id : FC.slug;
   name : string;
   description : string;
   instructions : string;
@@ -68,15 +21,15 @@ let read_error_to_string = function
 type membership =
   | No_group
   | Member of t
-  | Missing_group of id
+  | Missing_group of FC.slug
   | Invalid_group_reference of string
-  | Unreadable_group of id * read_error
+  | Unreadable_group of FC.slug * read_error
 
 let resolve_membership ~groups ~raw_group =
   match raw_group with
   | None -> No_group
   | Some raw -> (
-      match validate_id raw with
+      match FC.validate_slug raw with
       | Error _ -> Invalid_group_reference raw
       | Ok id -> (
           match Hashtbl.find_opt groups id with
@@ -329,7 +282,7 @@ let to_toml_string (group : t) =
 let groups_dir ~config_root = Filename.concat config_root "groups"
 
 let group_file_path ~config_root ~id =
-  Filename.concat (groups_dir ~config_root) (id ^ ".toml")
+  Filename.concat (groups_dir ~config_root) (FC.slug_to_string id ^ ".toml")
 
 let load_one ~config_root ~id =
   let path = group_file_path ~config_root ~id in
@@ -369,7 +322,7 @@ let load_one ~config_root ~id =
             | Error _ as err -> err))
 
 type directory_scan = {
-  groups : (id * (t, read_error) result) list;
+  groups : (FC.slug * (t, read_error) result) list;
   invalid_files : (string * string) list;
   dir_error : string option;
 }
@@ -415,7 +368,7 @@ let scan_dir ~config_root =
           match strip_toml_suffix filename with
           | None -> ()
           | Some stem -> (
-              match validate_id stem with
+              match FC.validate_slug stem with
               | Error reason -> invalid_acc := (filename, reason) :: !invalid_acc
               | Ok id -> (
                   match load_one ~config_root ~id with
@@ -425,7 +378,7 @@ let scan_dir ~config_root =
         entries;
       {
         groups =
-          List.sort (fun (a, _) (b, _) -> compare_id a b) !groups_acc;
+          List.sort (fun (a, _) (b, _) -> FC.compare_slug a b) !groups_acc;
         invalid_files =
           List.sort (fun (a, _) (b, _) -> String.compare a b) !invalid_acc;
         dir_error = None;
@@ -453,16 +406,16 @@ let save_atomic ~config_root (group : t) =
             Fs_compat.save_file_atomic path (to_toml_string normalized))
 
 type delete_error =
-  | Group_not_found of id
-  | Group_has_members of { id : id; members : string list }
+  | Group_not_found of FC.slug
+  | Group_has_members of { id : FC.slug; members : string list }
   | Delete_io_error of string
 
 let delete_error_to_string = function
   | Group_not_found id ->
-      Printf.sprintf "group '%s' not found" (id_to_string id)
+      Printf.sprintf "group '%s' not found" (FC.slug_to_string id)
   | Group_has_members { id; members } ->
       Printf.sprintf "group '%s' is still referenced by: %s"
-        (id_to_string id) (String.concat ", " members)
+        (FC.slug_to_string id) (String.concat ", " members)
   | Delete_io_error msg -> "delete_io_error: " ^ msg
 
 let delete_group ~config_root ~referenced_by ~id =

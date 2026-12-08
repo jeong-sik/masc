@@ -60,33 +60,9 @@ let json_list_opt = function
 (* Formatting helpers                                                        *)
 (* ------------------------------------------------------------------------- *)
 
-let trigger_fact_to_string = function
-  | Patchbay_signal.Turn_opened -> "turn_opened"
-  | Patchbay_signal.Tool_called { tool_name } -> "tool_called:" ^ tool_name
-  | Patchbay_signal.Tool_succeeded { tool_name } ->
-      "tool_succeeded:" ^ tool_name
-  | Patchbay_signal.Tool_failed { tool_name } -> "tool_failed:" ^ tool_name
-  | Patchbay_signal.Turn_closed -> "turn_closed"
-  | Patchbay_signal.Task_submitted -> "task_submitted"
-  | Patchbay_signal.Task_transitioned { to_status } ->
-      "task_transitioned:" ^ to_status
-  | Patchbay_signal.Goal_phase_changed { to_phase } ->
-      "goal_phase_changed:" ^ to_phase
-  | Patchbay_signal.Verification_verdict verdict ->
-      "verification_verdict:" ^ Patchbay_signal.verdict_to_string verdict
-  | Patchbay_signal.Artifact_published -> "artifact_published"
-  | Patchbay_signal.Addon_output_committed { output_id } ->
-      "addon_output_committed:" ^ output_id
-  | Patchbay_signal.Addon_action_completed { action_id } ->
-      "addon_action_completed:" ^ action_id
-  | Patchbay_signal.Group_all_idle -> "group_all_idle"
-  | Patchbay_signal.Patch_stalled -> "patch_stalled"
-  | Patchbay_signal.Barrier_released -> "barrier_released"
-  | Patchbay_signal.Quorum_settled -> "quorum_settled"
-
-let payload_ref_to_yojson (ref_ : Patchbay_signal.payload_ref) : Yojson.Safe.t =
+let payload_ref_to_yojson (ref_ : Patchbay_first_class.payload_ref) : Yojson.Safe.t =
   `Assoc
-    [ ("kind", `String (Patchbay_signal.payload_ref_kind_to_string ref_.kind))
+    [ ("kind", `String (Patchbay_first_class.payload_ref_kind_to_string ref_.kind))
     ; ("id", `String ref_.id)
     ; ("revision_digest", `String ref_.revision_digest)
     ]
@@ -267,7 +243,7 @@ let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
                 ~raw_group:decl.declared_group
             with
             | Keeper_group_config.Member group ->
-                let gid_str = Keeper_group_config.id_to_string group.id in
+                let gid_str = Patchbay_first_class.slug_to_string group.id in
                 let st = keeper_status ~base_path keeper_name in
                 StringMap.update gid_str
                   (function
@@ -283,7 +259,7 @@ let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
   in
   List.map
     (fun gid ->
-      let gid_str = Keeper_group_config.id_to_string gid in
+      let gid_str = Patchbay_first_class.slug_to_string gid in
       let members =
         Option.value ~default:[] (StringMap.find_opt gid_str by_group)
         |> List.sort (fun (a, _) (b, _) -> String.compare a b)
@@ -322,15 +298,16 @@ let collect_patch_needs acc (patch : Patchbay_toml.patch_doc) =
         | Some cond -> collect_gate_needs a cond
       in
       match cable.to_jack.port with
-      | Patchbay_signal.In_group_route_owner -> { a with needs_tasks = true }
-      | Patchbay_signal.In_keeper_inbox
-      | Patchbay_signal.In_group_dispatch_one
-      | Patchbay_signal.In_group_broadcast
-      | Patchbay_signal.In_group_quorum _
-      | Patchbay_signal.In_addon_refresh
-      | Patchbay_signal.In_addon_act _
-      | Patchbay_signal.In_utility_slot _
-      | Patchbay_signal.In_utility_trigger ->
+      | Patchbay_first_class.In_group_route_owner -> { a with needs_tasks = true }
+      | Patchbay_first_class.In_keeper_inbox
+      | Patchbay_first_class.In_group_dispatch_one
+      | Patchbay_first_class.In_group_broadcast
+      | Patchbay_first_class.In_group_quorum _
+      | Patchbay_first_class.In_fusion_deliberate
+      | Patchbay_first_class.In_addon_refresh
+      | Patchbay_first_class.In_addon_act _
+      | Patchbay_first_class.In_utility_slot _
+      | Patchbay_first_class.In_utility_trigger ->
           a)
     acc patch.cables
 
@@ -364,6 +341,17 @@ let preload_task_owners ~(config : Workspace.config) : string StringMap.t =
          | None -> acc)
        StringMap.empty
 
+let signal_goal_phase : Goal_phase.Kind.t -> Patchbay_signal.goal_phase =
+  function
+  | Goal_phase.Kind.Executing -> Patchbay_signal.Goal_executing
+  | Goal_phase.Kind.Verifying -> Patchbay_signal.Goal_verifying
+  | Goal_phase.Kind.Awaiting_confirmation ->
+      Patchbay_signal.Goal_awaiting_confirmation
+  | Goal_phase.Kind.Completed -> Patchbay_signal.Goal_completed
+  | Goal_phase.Kind.Dropped -> Patchbay_signal.Goal_dropped
+  | Goal_phase.Kind.Paused -> Patchbay_signal.Goal_paused
+  | Goal_phase.Kind.Blocked -> Patchbay_signal.Goal_blocked
+
 let make_eval_gate ~(rosters : Patchbay_engine.group_roster list)
     ~(goals : Goal_store.goal StringMap.t) ~(approvals_clear : bool) :
     Patchbay_signal.gate_condition -> bool =
@@ -371,7 +359,7 @@ let make_eval_gate ~(rosters : Patchbay_engine.group_roster list)
     match
       List.find_opt
         (fun (r : Patchbay_engine.group_roster) ->
-          Keeper_group_config.equal_id r.group_id gid)
+          Patchbay_first_class.equal_slug r.group_id gid)
         rosters
     with
     | None -> false
@@ -389,11 +377,8 @@ let make_eval_gate ~(rosters : Patchbay_engine.group_roster list)
         match StringMap.find_opt goal_id goals with
         | None -> false
         | Some (goal : Goal_store.goal) ->
-            let expected = String.lowercase_ascii (String.trim phase) in
-            let current =
-              Goal_phase.Kind.to_string (Goal_phase.kind goal.phase)
-            in
-            String.equal current expected)
+            Patchbay_signal.equal_goal_phase phase
+              (signal_goal_phase (Goal_phase.kind goal.phase)))
     | Patchbay_signal.Gate_group_has_idle gid -> group_has_idle gid
     | Patchbay_signal.Gate_approval_clear -> approvals_clear
     | Patchbay_signal.Gate_all conds -> List.for_all eval conds
@@ -424,8 +409,8 @@ let broadcast_patchbay_updated ~effect_count =
 
 let build_wake_payload ~keeper_name ~cable_id
     ~(envelope : Patchbay_signal.trigger_envelope) =
-  let source_str = Patchbay_signal.module_addr_to_string envelope.source in
-  let fact_str = trigger_fact_to_string envelope.fact in
+  let source_str = Patchbay_first_class.module_addr_to_string envelope.source in
+  let fact_str = Patchbay_signal.trigger_fact_to_string envelope.fact in
   let digest = Patchbay_signal.envelope_revision_digest envelope in
   let title = Printf.sprintf "Patchbay signal: %s (%s)" cable_id fact_str in
   let message =
@@ -594,10 +579,10 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
                     ; ("event_id", `String envelope.event_id)
                     ; ( "source"
                       , `String
-                          (Patchbay_signal.module_addr_to_string envelope.source)
+                          (Patchbay_first_class.module_addr_to_string envelope.source)
                       )
                     ; ("subject_key", `String envelope.subject_key)
-                    ; ("fact", `String (trigger_fact_to_string envelope.fact))
+                    ; ("fact", `String (Patchbay_signal.trigger_fact_to_string envelope.fact))
                     ; ( "revision_digest"
                       , `String
                           (Patchbay_signal.envelope_revision_digest envelope) )
@@ -725,13 +710,13 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
   match effect_ with
   | Patchbay_engine.Wake_keeper { keeper_name; wake; envelope; cable_id } -> (
       match wake with
-      | Patchbay_signal.Wake_now ->
+      | Patchbay_first_class.Wake_now ->
           enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~cable_id
             ~envelope
-      | Patchbay_signal.Wake_at_tick ->
+      | Patchbay_first_class.Wake_at_tick ->
           enqueue_keeper_wake ~config ~now ~due_at:(tick_due_at now)
             ~keeper_name ~cable_id ~envelope
-      | Patchbay_signal.Wake_carry -> (
+      | Patchbay_first_class.Wake_carry -> (
           match
             persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
               ~envelope
@@ -744,20 +729,20 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
   | Patchbay_engine.Enqueued_group_inbox item ->
       Log.Keeper.debug
         "patchbay_runtime: enqueued group inbox group=%s item=%s cable=%s"
-        (Keeper_group_config.id_to_string item.group_id)
+        (Patchbay_first_class.slug_to_string item.group_id)
         item.item_id item.cable_id
   | Patchbay_engine.Emit_derived_trigger env ->
       Log.Keeper.debug
         "patchbay_runtime: derived trigger event=%s fact=%s subject=%s"
         env.event_id
-        (trigger_fact_to_string env.fact)
+        (Patchbay_signal.trigger_fact_to_string env.fact)
         env.subject_key
   | Patchbay_engine.Quorum_understaffed { group_id; required; eligible; cable_id }
     ->
       Log.Keeper.warn
         "patchbay_runtime: quorum understaffed group=%s cable=%s required=%d \
          eligible=%d"
-        (Keeper_group_config.id_to_string group_id)
+        (Patchbay_first_class.slug_to_string group_id)
         cable_id required eligible
   | Patchbay_engine.Trigger_addon_refresh
       { run_id; installation_id; envelope = _; cable_id } ->
@@ -779,6 +764,21 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
          cable=%s target=%s/%s action=%s subject=%s digest=%s request_id=%s"
         patch_id cable_id run_id installation_id action_id subject_key
         revision_digest request_id
+  | Patchbay_engine.Trigger_fusion_deliberate
+      { patch_id
+      ; authority = Patchbay_engine.Operator_declared
+      ; preset
+      ; subject_key
+      ; revision_digest
+      ; envelope = _
+      ; cable_id
+      } ->
+      Log.Keeper.info
+        "patchbay_runtime: operator-declared fusion deliberate recorded \
+         patch=%s cable=%s preset=%s subject=%s digest=%s"
+        patch_id cable_id
+        (Patchbay_first_class.slug_to_string preset)
+        subject_key revision_digest
 
 (* ------------------------------------------------------------------------- *)
 (* Public routing entrypoints                                                *)
@@ -917,15 +917,15 @@ let emit_best_effort ~label ~config envelope =
 let fact_of_task_action = function
   | Masc_domain.Submit_for_verification -> Patchbay_signal.Task_submitted
   | Masc_domain.Claim ->
-      Patchbay_signal.Task_transitioned { to_status = "claimed" }
+      Patchbay_signal.Task_transitioned Patchbay_signal.Task_claimed
   | Masc_domain.Start ->
-      Patchbay_signal.Task_transitioned { to_status = "in_progress" }
+      Patchbay_signal.Task_transitioned Patchbay_signal.Task_started
   | Masc_domain.Done_action ->
-      Patchbay_signal.Task_transitioned { to_status = "done" }
+      Patchbay_signal.Task_transitioned Patchbay_signal.Task_done
   | Masc_domain.Cancel ->
-      Patchbay_signal.Task_transitioned { to_status = "cancelled" }
+      Patchbay_signal.Task_transitioned Patchbay_signal.Task_cancelled
   | Masc_domain.Release ->
-      Patchbay_signal.Task_transitioned { to_status = "todo" }
+      Patchbay_signal.Task_transitioned Patchbay_signal.Task_released
 
 let observe_task_transition config ~agent_name ~task_id ~transition ~details =
   let action_tag = Masc_domain.task_action_to_string transition in
@@ -939,13 +939,13 @@ let observe_task_transition config ~agent_name ~task_id ~transition ~details =
   let envelope : Patchbay_signal.trigger_envelope =
     {
       event_id;
-      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      source = Patchbay_first_class.Mod_tasks;
       subject_key = task_id;
       fact = fact_of_task_action transition;
       refs =
         [
           {
-            Patchbay_signal.kind = Patchbay_signal.Task_ref;
+            Patchbay_first_class.kind = Patchbay_first_class.Task_ref;
             id = task_id;
             revision_digest;
           };
@@ -970,18 +970,18 @@ let observe_verification_verdict config ~task_id ~authority ~verification_id
   let envelope : Patchbay_signal.trigger_envelope =
     {
       event_id = next_event_id ~prefix:"verdict";
-      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_verifier;
+      source = Patchbay_first_class.Mod_verifier;
       subject_key = task_id;
       fact = Patchbay_signal.Verification_verdict verdict;
       refs =
         [
           {
-            Patchbay_signal.kind = Patchbay_signal.Task_ref;
+            Patchbay_first_class.kind = Patchbay_first_class.Task_ref;
             id = task_id;
             revision_digest = verification_id;
           };
           {
-            Patchbay_signal.kind = Patchbay_signal.Verification_ref;
+            Patchbay_first_class.kind = Patchbay_first_class.Verification_ref;
             id = verification_id;
             revision_digest = decision_tag;
           };
@@ -1134,7 +1134,7 @@ let observe_tool_dispatch outcome result =
               let envelope : Patchbay_signal.trigger_envelope =
                 {
                   event_id;
-                  source = Patchbay_signal.Mod_tool tool_name;
+                  source = Patchbay_first_class.Mod_tool tool_name;
                   subject_key = tool_name;
                   fact;
                   refs = [];
@@ -1189,7 +1189,7 @@ let on_keeper_turn_finished ~base_path ~keeper_name =
               let envelope : Patchbay_signal.trigger_envelope =
                 {
                   event_id = next_event_id ~prefix:"turn";
-                  source = Patchbay_signal.Mod_keeper keeper_name;
+                  source = Patchbay_first_class.Mod_keeper keeper_name;
                   subject_key = keeper_name;
                   fact = Patchbay_signal.Turn_closed;
                   refs = [];

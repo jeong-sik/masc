@@ -550,6 +550,17 @@ let produced_ref_kinds = function
   | Out_addon_output _ -> [ Addon_output_ref ]
   | Out_candle_payout_recorded -> [ Candle_event_ref; Goal_ref ]
 
+type payload_ref = {
+  kind : payload_ref_kind;
+  id : string;
+  revision_digest : string;
+}
+
+let equal_payload_ref (a : payload_ref) (b : payload_ref) =
+  equal_payload_ref_kind a.kind b.kind
+  && String.equal a.id b.id
+  && String.equal a.revision_digest b.revision_digest
+
 type ref_requirement =
   | Req_any
   | Req_all_of of payload_ref_kind list
@@ -620,6 +631,31 @@ let required_refs_of_in_port = function
   | In_utility_slot _
   | In_utility_trigger ->
       Req_any
+
+type wake_mode =
+  | Wake_now
+  | Wake_at_tick
+  | Wake_carry
+
+let wake_mode_to_string = function
+  | Wake_now -> "now"
+  | Wake_at_tick -> "at_tick"
+  | Wake_carry -> "carry"
+
+let wake_mode_of_string = function
+  | "now" -> Some Wake_now
+  | "at_tick" -> Some Wake_at_tick
+  | "carry" -> Some Wake_carry
+  | _ -> None
+
+let equal_wake_mode a b =
+  match (a, b) with
+  | Wake_now, Wake_now | Wake_at_tick, Wake_at_tick | Wake_carry, Wake_carry ->
+      true
+  | Wake_now, (Wake_at_tick | Wake_carry)
+  | Wake_at_tick, (Wake_now | Wake_carry)
+  | Wake_carry, (Wake_now | Wake_at_tick) ->
+      false
 
 type out_jack = {
   owner : module_addr;
@@ -1983,19 +2019,25 @@ let bfs_witness_cycle ~scc_set ~neighbors_of start =
     loop ()
 
 type cycle_error =
-  | Combinational_utility_cycle of string list
+  | Combinational_utility_cycle of {
+      patch_ids : string list;
+      path : string list;
+    }
   | Turnless_async_cycle of {
       patch_ids : string list;
       path : string list;
     }
 
+let quoted_patch_ids patch_ids =
+  patch_ids |> List.map (Printf.sprintf "'%s'") |> String.concat ", "
+
 let cycle_error_to_string = function
-  | Combinational_utility_cycle path ->
-      "combinational utility cycle: " ^ String.concat " -> " path
+  | Combinational_utility_cycle { patch_ids; path } ->
+      Printf.sprintf "combinational utility cycle in patch(es) %s: %s"
+        (quoted_patch_ids patch_ids)
+        (String.concat " -> " path)
   | Turnless_async_cycle { patch_ids; path } ->
-      let ids_s =
-        patch_ids |> List.map (Printf.sprintf "'%s'") |> String.concat ", "
-      in
+      let ids_s = quoted_patch_ids patch_ids in
       Printf.sprintf
         "turnless async cycle across patch(es) %s (must traverse a keeper or group): %s"
         ids_s (String.concat " -> " path)
@@ -2016,8 +2058,10 @@ let rec compare_string_list xs ys =
 
 let compare_cycle_error a b =
   match (a, b) with
-  | Combinational_utility_cycle p1, Combinational_utility_cycle p2 ->
-      compare_string_list p1 p2
+  | ( Combinational_utility_cycle { patch_ids = i1; path = p1 },
+      Combinational_utility_cycle { patch_ids = i2; path = p2 } ) ->
+      let c = compare_string_list i1 i2 in
+      if c <> 0 then c else compare_string_list p1 p2
   | Combinational_utility_cycle _, Turnless_async_cycle _ -> -1
   | Turnless_async_cycle _, Combinational_utility_cycle _ -> 1
   | ( Turnless_async_cycle { patch_ids = i1; path = p1 },
@@ -2113,7 +2157,8 @@ let validate_turnless_cycles entries =
             List.map (turnless_node_label ~multi_patch) [ u; u ]
           in
           match u with
-          | Turnless_utility _ -> Some (Combinational_utility_cycle path)
+          | Turnless_utility _ ->
+              Some (Combinational_utility_cycle { patch_ids = pids; path })
           | Turnless_addon _ | Turnless_fusion _ ->
               Some (Turnless_async_cycle { patch_ids = pids; path }))
         else
@@ -2145,7 +2190,7 @@ let validate_turnless_cycles entries =
         if has_async then
           Some (Turnless_async_cycle { patch_ids = pids; path })
         else
-          Some (Combinational_utility_cycle path)
+          Some (Combinational_utility_cycle { patch_ids = pids; path })
   in
   match !raw_sccs |> List.filter_map classify |> List.sort compare_cycle_error with
   | [] -> Ok ()

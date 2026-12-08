@@ -14,16 +14,16 @@ type member_status =
   | Member_busy
 
 type group_roster = {
-  group_id : Keeper_group_config.id;
+  group_id : Patchbay_first_class.slug;
   members : (string * member_status) list;
 }
 
 type group_inbox_item = {
   item_id : string;
   patch_id : string;
-  group_id : Keeper_group_config.id;
+  group_id : Patchbay_first_class.slug;
   envelope : Patchbay_signal.trigger_envelope;
-  wake : Patchbay_signal.wake_mode;
+  wake : Patchbay_first_class.wake_mode;
   exclude_actor : string option;
   cable_id : string;
 }
@@ -34,14 +34,14 @@ type act_authority =
 type dispatched_effect =
   | Wake_keeper of {
       keeper_name : string;
-      wake : Patchbay_signal.wake_mode;
+      wake : Patchbay_first_class.wake_mode;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
     }
   | Enqueued_group_inbox of group_inbox_item
   | Emit_derived_trigger of Patchbay_signal.trigger_envelope
   | Quorum_understaffed of {
-      group_id : Keeper_group_config.id;
+      group_id : Patchbay_first_class.slug;
       required : int;
       eligible : int;
       cable_id : string;
@@ -64,6 +64,18 @@ type dispatched_effect =
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
     }
+  | Trigger_fusion_deliberate of {
+      (** A cable woke [fusion:<preset>.in.deliberate]. The host derives the
+          request id from these fields with [Patchbay_fusion_receipt]; the
+          engine names none, so there is one derivation. *)
+      patch_id : string;
+      authority : act_authority;
+      preset : Patchbay_first_class.slug;
+      subject_key : string;
+      revision_digest : string;
+      envelope : Patchbay_signal.trigger_envelope;
+      cable_id : string;
+    }
 
 type state
 
@@ -73,7 +85,7 @@ val join_progress :
   patches:Patchbay_toml.patch_doc list ->
   state ->
   patch_id:string ->
-  utility_id:string ->
+  utility_id:Patchbay_first_class.slug ->
   subject_key:string ->
   int * int
 (** Return [(arrived_slots, total_declared_slots)] for a [Join] barrier in the
@@ -82,7 +94,7 @@ val join_progress :
     that patch. *)
 
 val group_inbox :
-  state -> group_id:Keeper_group_config.id -> group_inbox_item list
+  state -> group_id:Patchbay_first_class.slug -> group_inbox_item list
 (** Oldest-first view of durable pending items awaiting an idle eligible member
     of [group_id]. *)
 
@@ -122,24 +134,24 @@ val step_trigger :
 (** Deterministically route an incoming [trigger_envelope] across all enabled
     patches that have a unique [patch.id] among enabled patches and do not
     participate in a turnless cross-patch SCC (defense in depth via
-    {!Patchbay_signal.validate_patch_union}). Any enabled entries sharing a
+    {!Patchbay_first_class.validate_turnless_cycles}). Any enabled entries sharing a
     duplicate [patch.id] are excluded fail-closed so separate in-memory patch
     documents can never merge local utility namespaces, Join barriers, or Sample
     & Hold digests. Join barriers and Sample
-    & Hold digests are scoped by [patch.id]. [Trigger_addon_act] is emitted only
-    for patches carrying [operator_authority = true] (witnessed by
-    [Operator_declared]). For non-[Patch_stalled] deliveries to a [Keeper],
-    [Group], or [Addon], if the envelope's revision digest equals the Sample &
+    & Hold digests are scoped by [patch.id]. [Trigger_addon_act] and
+    [Trigger_fusion_deliberate] are emitted only for patches carrying
+    [operator_authority = true] (witnessed by [Operator_declared]). For non-[Patch_stalled] deliveries to a [Keeper],
+    [Group], [Addon], or [Fusion], if the envelope's revision digest equals the Sample &
     Hold digest already delivered on [(patch.id, cable_id, subject_key)],
     suppresses duplicate delivery and emits a [Patch_stalled] trigger from
     [envelope.source], routing it only to [Out_stalled] cables. Incoming or
     re-injected [Patch_stalled] envelopes are routed strictly with
     [stalled_only = true] and [allow_stall_route = false], so they match only
-    [Out_stalled] cables (never [Out_trigger_all]) and cannot cascade further
+    [Out_stalled] cables (never [Out_all]) and cannot cascade further
     stalls. *)
 
 val drain_group_on_member_idle :
-  group_id:Keeper_group_config.id ->
+  group_id:Patchbay_first_class.slug ->
   keeper_name:string ->
   ?now_unix:float ->
   state ->
@@ -156,13 +168,13 @@ type feedback_outcome =
 
 val evaluate_turn_feedback :
   actor:string ->
-  group_id_opt:Keeper_group_config.id option ->
+  group_id_opt:Patchbay_first_class.slug option ->
   patch_id:string ->
   cable_id:string ->
   subject_key:string ->
   consumed_digest:string ->
   produced_digest_opt:string option ->
-  ?refs:Patchbay_signal.payload_ref list ->
+  ?refs:Patchbay_first_class.payload_ref list ->
   state ->
   state * feedback_outcome
 (** Evaluate a completed feedback turn without any numeric hop cap:
@@ -173,6 +185,11 @@ val evaluate_turn_feedback :
     - Otherwise suppresses re-fire and emits [Feedback_stalled] carrying a
       [Patch_stalled] envelope sourced from [Mod_group gid] (or [Mod_keeper
       actor] when ungrouped). *)
+
+val state_version : int
+(** The [version] {!state_to_yojson} writes and the only one
+    {!state_of_yojson} reads. A state file with another version is an [Error]:
+    no older layout is read. *)
 
 val state_to_yojson : state -> Yojson.Safe.t
 val state_of_yojson : Yojson.Safe.t -> (state, string) result

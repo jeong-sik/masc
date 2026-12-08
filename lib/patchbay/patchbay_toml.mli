@@ -19,7 +19,7 @@ type patch_doc = {
   operator_authority : bool;
   archetype : lane_archetype option;
   cover : string option;
-  utilities : (string * Patchbay_signal.utility_spec) list;
+  utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
   cables : Patchbay_signal.cable list;
   inserts : Patchbay_signal.insert_binding list;
 }
@@ -28,16 +28,13 @@ val validate_patch_id : string -> (string, string) result
 (** Validate a lowercase ASCII slug matching [[a-z0-9]+(-[a-z0-9]+)*] up to 64
     characters. *)
 
-val parse_out_jack : string -> (Patchbay_signal.out_jack, string) result
-val out_jack_to_string : Patchbay_signal.out_jack -> string
-
-val parse_in_jack : string -> (Patchbay_signal.in_jack, string) result
-val in_jack_to_string : Patchbay_signal.in_jack -> string
-
 val parse_filter : string -> (Patchbay_signal.cable_filter, string) result
 val filter_to_string : Patchbay_signal.cable_filter -> string
 
 val parse_gate : string -> (Patchbay_signal.gate_condition, string) result
+(** [goal_phase:<goal_id>=<phase>] takes only a phase
+    {!Patchbay_signal.goal_phase_of_string} knows. *)
+
 val gate_to_string : Patchbay_signal.gate_condition -> string
 
 type parse_error =
@@ -47,16 +44,19 @@ type parse_error =
 
 val parse_error_to_string : parse_error -> string
 
-val has_addon_act_cable : patch_doc -> bool
-(** Return [true] when any cable in [doc.cables] targets
-    [Patchbay_signal.In_addon_act _]. *)
+val has_operator_authority_cable : patch_doc -> bool
+(** Return [true] when any cable in [doc.cables] targets a port for which
+    {!Patchbay_first_class.requires_operator_authority_in_port} holds:
+    [in.act:<action_id>] or [in.deliberate]. *)
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:
     - only [[patch]], [[[utilities]]], [[[cables]]], and [[[inserts]]] top-level keys;
     - no unknown keys inside any table and no embedded [id] in [[patch]];
-    - [[[inserts]]] non-empty or any [in.act:<action_id>] cable requires
-      [operator_authority = true];
+    - jack strings as {!Patchbay_first_class.parse_out_jack} and
+      {!Patchbay_first_class.parse_in_jack} read them;
+    - [[[inserts]]] non-empty or any [in.act:<action_id>] or [in.deliberate]
+      cable requires [operator_authority = true];
     - static graph validity via {!Patchbay_signal.validate_graph}. *)
 
 val to_toml_string : patch_doc -> string
@@ -81,18 +81,20 @@ val authorize_write :
 (** Enforce 2-tier authority:
     - [Keeper _] cannot modify a patch whose [existing] version has
       [operator_authority = true], non-empty [inserts], or any
-      [in.act:<action_id>] cable;
+      [in.act:<action_id>] or [in.deliberate] cable;
     - [Keeper _] cannot set [operator_authority = true], include any
-      [[[inserts]]] bindings, or wire any [in.act:<action_id>] cable;
+      [[[inserts]]] bindings, or wire any [in.act:<action_id>] or
+      [in.deliberate] cable;
     - any caller (including [Operator]) must set [operator_authority = true]
-      when [candidate.inserts <> []] or {!has_addon_act_cable} [candidate]. *)
+      when [candidate.inserts <> []] or {!has_operator_authority_cable}
+      [candidate]. *)
 
 val authorize_delete :
   caller:caller ->
   existing:patch_doc ->
   (unit, auth_error) result
 (** Refuse [Keeper _] deletion when [existing.operator_authority] is [true],
-    [existing.inserts <> []], or {!has_addon_act_cable} [existing]. *)
+    [existing.inserts <> []], or {!has_operator_authority_cable} [existing]. *)
 
 val patches_dir : config_root:string -> string
 val patch_file_path : config_root:string -> id:string -> string
@@ -121,14 +123,13 @@ type scan_result = {
 val scan_dir : config_root:string -> scan_result
 (** Scan [<config_root>/patches] deterministically for [.toml] files, enforcing
     regular-file reads, strict slug filenames, {!parse_toml}, and cross-patch
-    turnless cycle detection via {!Patchbay_signal.validate_patch_union} over
-    all parsed [enabled] patches. Because each patch ID is derived from a unique
-    [<id>.toml] filename stem in [Sys.readdir], every entry passed to
-    {!Patchbay_signal.validate_patch_union} carries a distinct [patch_id]. A
-    missing directory yields empty lists. Any
-    [enabled] patch participating in a cyclic turnless SCC is quarantined into
-    [refused_patches] with [Refused_invalid_graph] naming conflicting peer patch
-    IDs and witness path; unaffected and disabled patches stay in
+    turnless cycle detection via {!Patchbay_first_class.validate_turnless_cycles}
+    over {!Patchbay_signal.patch_edges} of all parsed [enabled] patches.
+    Because each patch ID is derived from a unique [<id>.toml] filename stem in
+    [Sys.readdir], every entry carries a distinct [patch_id]. A missing
+    directory yields empty lists. Any [enabled] patch a cycle names is
+    quarantined into [refused_patches] with [Refused_invalid_graph] and the
+    cycle's patch IDs and witness path; unaffected and disabled patches stay in
     [active_patches]. *)
 
 val save_atomic :
@@ -140,9 +141,9 @@ val save_atomic :
 (** Validate patch id, 2-tier authority, static graph, canonical TOML round-trip
     via {!parse_toml}, and — when [doc.enabled = true] — absence of cross-patch
     turnless cycles against active enabled peer patches via {!scan_dir} and
-    {!Patchbay_signal.validate_patch_union} (excluding any existing peer with
-    the same [id] so every entry carries a distinct [patch_id]) before creating
-    directories or
-    writing atomically via [Fs_compat.save_file_atomic]. When
+    {!Patchbay_first_class.validate_turnless_cycles} (excluding any existing
+    peer with the same [id] so every entry carries a distinct [patch_id])
+    before creating directories or writing atomically via
+    [Fs_compat.save_file_atomic]. When
     [doc.enabled = false], union-graph cycle validation is skipped so callers
     can disable a patch to break an offline cycle. *)

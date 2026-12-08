@@ -128,6 +128,16 @@ val equal_payload_ref_kind : payload_ref_kind -> payload_ref_kind -> bool
 val compare_payload_ref_kind : payload_ref_kind -> payload_ref_kind -> int
 val produced_ref_kinds : out_port -> payload_ref_kind list
 
+type payload_ref = {
+  kind : payload_ref_kind;
+  id : string;
+  revision_digest : string;
+}
+(** What a cable carries: a pointer to one revision of a stored record, never
+    its text. *)
+
+val equal_payload_ref : payload_ref -> payload_ref -> bool
+
 type ref_requirement =
   | Req_any
   | Req_all_of of payload_ref_kind list
@@ -150,6 +160,16 @@ val equal_in_port : in_port -> in_port -> bool
 val compare_in_port : in_port -> in_port -> int
 val requires_operator_authority_in_port : in_port -> bool
 val required_refs_of_in_port : in_port -> ref_requirement
+
+(** When the receiving Keeper is woken for a cable delivery. *)
+type wake_mode =
+  | Wake_now
+  | Wake_at_tick
+  | Wake_carry
+
+val wake_mode_to_string : wake_mode -> string
+val wake_mode_of_string : string -> wake_mode option
+val equal_wake_mode : wake_mode -> wake_mode -> bool
 
 type out_jack = {
   owner : module_addr;
@@ -192,7 +212,10 @@ val validate_cable_payload_refs :
   out_jack -> in_jack -> (unit, jack_error) result
 
 type cycle_error =
-  | Combinational_utility_cycle of string list
+  | Combinational_utility_cycle of {
+      patch_ids : string list;
+      path : string list;
+    }
   | Turnless_async_cycle of {
       patch_ids : string list;
       path : string list;
@@ -210,4 +233,6 @@ val validate_turnless_cycles : patch_edges list -> (unit, cycle_error list) resu
     patches. Edges incident to {!Turn_bearing} modules ([Mod_keeper],
     [Mod_group]) break cycles. [Mod_utility] nodes are scoped by
     [(patch_id, slug)] while [Mod_addon] and [Mod_fusion] are shared globally
-    across patches. *)
+    across patches. Each error names in [patch_ids] the patches whose cables
+    close the cycle; a utility belongs to one patch, so a combinational cycle
+    names one. *)

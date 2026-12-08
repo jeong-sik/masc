@@ -690,7 +690,7 @@ export interface ConnectJackOptions {
 
 /**
  * Pure closed-sum jack compatibility checker mirroring `Patchbay_signal.validate_graph`,
- * `Patchbay_signal.validate_patch_union`, and `Patchbay_toml.authorize_write`.
+ * `Patchbay_first_class.validate_turnless_cycles`, and `Patchbay_toml.authorize_write`.
  *
  * Feedback cycles crossing async Keeper/Group turn boundaries (`keeper:`, `group:`)
  * are allowed (governed by Sample & Hold), while 0-delay utility loops and turnless
@@ -1305,7 +1305,7 @@ export function humanGateLabel(
   if (expr.startsWith('goal_phase:')) {
     const rest = expr.slice('goal_phase:'.length)
     const eq = rest.indexOf('=')
-    if (eq > 0) return `목표 ${rest.slice(0, eq)}가 ${rest.slice(eq + 1)} 단계일 때`
+    if (eq > 0) return `목표 ${rest.slice(0, eq)}가 ${goalPhaseLabelKo(rest.slice(eq + 1))} 단계일 때`
   }
   return expr
 }
@@ -1681,13 +1681,20 @@ export function formatLastActivityKo(
 
 /* ── Zero-DSL Structured Korean Dropdown Codecs (Gate / Filter / Hook) ─ */
 
+/** Phase names a `goal_phase:<id>=<phase>` gate may hold. The server reads
+ * exactly these (`Patchbay_signal.goal_phase_to_string`) and refuses a patch
+ * whose gate spells a phase any other way. */
 export const GOAL_PHASE_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
-  { value: 'Planning', label: '계획' },
-  { value: 'Executing', label: '실행 중' },
-  { value: 'Verifying', label: '검증 중' },
-  { value: 'Blocked', label: '차단됨' },
-  { value: 'Done', label: '완료' },
+  { value: 'executing', label: '실행 중' },
+  { value: 'verifying', label: '검증 중' },
+  { value: 'awaiting_confirmation', label: '확인 대기' },
+  { value: 'blocked', label: '차단됨' },
+  { value: 'paused', label: '일시 정지' },
+  { value: 'completed', label: '완료' },
+  { value: 'dropped', label: '중단' },
 ]
+
+export const DEFAULT_GOAL_PHASE = 'executing'
 
 export function goalPhaseLabelKo(phase: string): string {
   const match = GOAL_PHASE_OPTIONS.find((opt) => opt.value.toLowerCase() === phase.trim().toLowerCase())
@@ -1714,10 +1721,10 @@ export interface ParsedGateExpr {
 export function parseGateExpr(raw: string | null): ParsedGateExpr {
   const trimmed = (raw ?? '').trim()
   if (trimmed === '' || trimmed === 'true') {
-    return { kind: 'always_open', negated: false, groupId: '', goalId: '', phase: 'Executing', raw: trimmed }
+    return { kind: 'always_open', negated: false, groupId: '', goalId: '', phase: DEFAULT_GOAL_PHASE, raw: trimmed }
   }
   if (trimmed === 'false') {
-    return { kind: 'always_closed', negated: false, groupId: '', goalId: '', phase: 'Executing', raw: trimmed }
+    return { kind: 'always_closed', negated: false, groupId: '', goalId: '', phase: DEFAULT_GOAL_PHASE, raw: trimmed }
   }
   let body = trimmed
   let negated = false
@@ -1730,12 +1737,12 @@ export function parseGateExpr(raw: string | null): ParsedGateExpr {
     }
   }
   if (body === 'approval_clear') {
-    return { kind: 'approval_clear', negated, groupId: '', goalId: '', phase: 'Executing', raw: trimmed }
+    return { kind: 'approval_clear', negated, groupId: '', goalId: '', phase: DEFAULT_GOAL_PHASE, raw: trimmed }
   }
   if (body.startsWith('group_has_idle:')) {
     const groupId = body.slice('group_has_idle:'.length).trim()
     if (groupId.length > 0 && !groupId.includes(')') && !groupId.includes(',')) {
-      return { kind: 'group_has_idle', negated, groupId, goalId: '', phase: 'Executing', raw: trimmed }
+      return { kind: 'group_has_idle', negated, groupId, goalId: '', phase: DEFAULT_GOAL_PHASE, raw: trimmed }
     }
   }
   if (body.startsWith('goal_phase:')) {
@@ -1749,7 +1756,7 @@ export function parseGateExpr(raw: string | null): ParsedGateExpr {
       }
     }
   }
-  return { kind: 'custom', negated: false, groupId: '', goalId: '', phase: 'Executing', raw: trimmed }
+  return { kind: 'custom', negated: false, groupId: '', goalId: '', phase: DEFAULT_GOAL_PHASE, raw: trimmed }
 }
 
 export function encodeGateExpr(expr: ParsedGateExpr, optional = false): string | null {
@@ -1770,7 +1777,7 @@ export function encodeGateExpr(expr: ParsedGateExpr, optional = false): string |
     }
     case 'goal_phase': {
       const goalId = expr.goalId.trim()
-      const phase = expr.phase.trim() || 'Executing'
+      const phase = expr.phase.trim() || DEFAULT_GOAL_PHASE
       if (goalId.length === 0) return optional ? null : 'true'
       core = `goal_phase:${goalId}=${phase}`
       break

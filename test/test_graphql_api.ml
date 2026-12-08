@@ -3319,7 +3319,7 @@ let test_patchbay_query_and_state_error () =
   let state_path = Filename.concat config_root "patchbay-state.json" in
   let valid_state_json =
     {|{
-        "version": 1,
+        "version": 2,
         "next_seq": 3,
         "join_arrivals": [
           {
@@ -3331,7 +3331,7 @@ let test_patchbay_query_and_state_error () =
                 "slot": "build",
                 "envelope": {
                   "event_id": "ev-1",
-                  "source": { "kind": "domain", "source": "tasks" },
+                  "source": "domain:tasks",
                   "subject_key": "task-1",
                   "fact": { "kind": "task_submitted" },
                   "refs": [
@@ -3363,7 +3363,7 @@ let test_patchbay_query_and_state_error () =
                 "group_id": "reviewers",
                 "envelope": {
                   "event_id": "ev-2",
-                  "source": { "kind": "tool", "name": "masc_transition" },
+                  "source": "tool:masc_transition",
                   "subject_key": "task-1",
                   "fact": { "kind": "tool_succeeded", "tool_name": "masc_transition" },
                   "refs": [],
@@ -3710,6 +3710,12 @@ cpus = 0.5
 memory_bytes = 67108864
 pids = 16
 max_reply_bytes = 4096
+[world.outputs.report]
+all_lanes = true
+[world.outputs."report.v1"]
+all_lanes = true
+[world.outputs.all]
+all_lanes = true
 |};
   let register run_id keeper =
     Fusion_run_registry.register_running (Fusion_run_registry.global ())
@@ -3806,6 +3812,29 @@ run_id = "gql-patchbay-scope-bob"
         "admin stateError keeps host path" true
         (has_substr ~needle:config_root msg)
   | None -> Alcotest.fail "expected stateError for directory patchbay-state.json");
+  (* The package names three outputs. Only a jack the cable grammar accepts is
+     offered: "report.v1" holds a '.', and "all" is the name of out.all. *)
+  let shared_row =
+    exec_ok ~config ~caller:admin
+      "{ patchbay { availableAddons { installationId outputs inPorts outPorts } } }"
+    |> gql_member "data" |> gql_member "patchbay"
+    |> gql_member "availableAddons" |> gql_list
+    |> List.find (fun row ->
+           String.equal (gql_string (gql_member "installationId" row)) "shared-addon")
+  in
+  let strings field = List.map gql_string (gql_list (gql_member field shared_row)) in
+  Alcotest.(check (list string))
+    "every declared output is listed"
+    [ "all"; "report"; "report.v1" ]
+    (strings "outputs");
+  Alcotest.(check (list string))
+    "offered in jacks"
+    [ "addon:r1/shared-addon.in.refresh" ]
+    (strings "inPorts");
+  Alcotest.(check (list string))
+    "offered out jacks leave out what the grammar refuses"
+    [ "addon:r1/shared-addon.out.report"; "addon:r1/shared-addon.out.all" ]
+    (strings "outPorts");
   let alice_ids, alice_err = query_for alice in
   Alcotest.(check (list string))
     "keeper alice sees Shared and own Keeper_only declaration"
@@ -4209,7 +4238,7 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
      exclude_actor = false\n";
   write_raw (Filename.concat config_root "patchbay-state.json")
     {|{
-        "version": 1,
+        "version": 2,
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],

@@ -27,14 +27,6 @@ val validate_thresholds :
     [private] record, {!resolve_pointer_snap} and {!move_drag} only accept
     validated values. *)
 
-type wake_mode =
-  | Wake_now
-  | Wake_at_tick
-  | Wake_carry
-
-val wake_mode_to_string : wake_mode -> string
-val wake_mode_of_string : string -> wake_mode option
-
 type utility_decl = {
   id : Patchbay_first_class.slug;
   kind : Patchbay_first_class.utility_kind;
@@ -161,7 +153,7 @@ type intake_answer =
 
 type committed_cable_meta = {
   cable : Patchbay_bay_layout.cable_edge;
-  wake : wake_mode;
+  wake : Patchbay_first_class.wake_mode;
   exclude_actor : bool;
 }
 

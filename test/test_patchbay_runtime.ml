@@ -113,13 +113,13 @@ let test_emit_trigger_wake_modes_and_persistence () =
   let env : Patchbay_signal.trigger_envelope =
     {
       event_id = "ev-wake-1";
-      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-42";
       fact = Patchbay_signal.Task_submitted;
       refs =
         [
           {
-            Patchbay_signal.kind = Patchbay_signal.Task_ref;
+            Patchbay_first_class.kind = Patchbay_first_class.Task_ref;
             id = "task-42";
             revision_digest = "rev-1";
           };
@@ -196,7 +196,7 @@ let test_on_keeper_idle_drains_group_inbox () =
   let state_path = Patchbay_runtime.state_file_path ~config_root in
   write_raw state_path
     {|{
-        "version": 1,
+        "version": 2,
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
@@ -212,7 +212,7 @@ let test_on_keeper_idle_drains_group_inbox () =
                 "group_id": "reviewers",
                 "envelope": {
                   "event_id": "ev-inbox-1",
-                  "source": { "kind": "domain", "source": "tasks" },
+                  "source": "domain:tasks",
                   "subject_key": "task-99",
                   "fact": { "kind": "task_submitted" },
                   "refs": [],
@@ -233,7 +233,7 @@ let test_on_keeper_idle_drains_group_inbox () =
   Alcotest.(check int) "drained inbox item enqueues 1 wake" 1
     (List.length schedules);
   let gid =
-    match Keeper_group_config.validate_id "reviewers" with
+    match Patchbay_first_class.validate_slug "reviewers" with
     | Ok g -> g
     | Error e -> Alcotest.fail e
   in
@@ -254,7 +254,7 @@ let test_corrupt_state_refused_without_overwrite () =
   let env : Patchbay_signal.trigger_envelope =
     {
       event_id = "ev-corrupt";
-      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      source = Patchbay_first_class.Mod_tasks;
       subject_key = "task-1";
       fact = Patchbay_signal.Task_submitted;
       refs = [];
@@ -308,13 +308,13 @@ let test_concurrent_emit_trigger_fibers () =
         let env : Patchbay_signal.trigger_envelope =
           {
             event_id = Printf.sprintf "ev-conc-%d" i;
-            source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+            source = Patchbay_first_class.Mod_tasks;
             subject_key = task_id;
             fact = Patchbay_signal.Task_submitted;
             refs =
               [
                 {
-                  Patchbay_signal.kind = Patchbay_signal.Task_ref;
+                  Patchbay_first_class.kind = Patchbay_first_class.Task_ref;
                   id = task_id;
                   revision_digest = "rev-1";
                 };

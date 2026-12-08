@@ -5591,12 +5591,12 @@
 (test
  (name test_patchbay_core)
  (modules test_patchbay_core)
- (libraries alcotest yojson masc.patchbay fs_compat unix))
+ (libraries alcotest yojson masc.patchbay masc.patchbay_stage fs_compat unix))
 
 (test
  (name test_patchbay_runtime)
  (modules test_patchbay_runtime)
- (libraries masc_test_deps masc.patchbay masc_schedule))
+ (libraries masc_test_deps masc.patchbay masc.patchbay_stage masc_schedule))
 
 
 (rule

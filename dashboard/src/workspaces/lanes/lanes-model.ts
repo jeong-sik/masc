@@ -268,6 +268,31 @@ export function scheduleDrive(row: Pick<ScheduleRow, 'status' | 'queueStatus'>):
  *   unknown   — the running turn holds no Task, or the Keeper's turns are not seen.
  * null for a Task that is not held (Todo, AwaitingVerification, Done, Cancelled).
  */
+export interface FoldedRows<T> {
+  /** Every row, the ones that run now first. */
+  readonly ordered: readonly T[]
+  readonly visible: readonly T[]
+  /** How many rows the fold hides. */
+  readonly hidden: number
+}
+
+/**
+ * Folds a Keeper's schedule rows past `limit` unless `expanded`. A row that is due or delivering leads, so a folded
+ * list never hides what moves now; the other rows keep their order.
+ */
+export function foldSchedules<T extends { readonly row: Pick<ScheduleRow, 'status' | 'queueStatus'> }>(
+  items: readonly T[],
+  expanded: boolean,
+  limit: number,
+): FoldedRows<T> {
+  const ordered = [
+    ...items.filter((item) => scheduleDrive(item.row) === 'live'),
+    ...items.filter((item) => scheduleDrive(item.row) !== 'live'),
+  ]
+  const visible = expanded ? ordered : ordered.slice(0, limit)
+  return { ordered, visible, hidden: ordered.length - visible.length }
+}
+
 export type TaskDrive = 'this_turn' | 'not_now' | 'unknown'
 
 export function taskDrive(

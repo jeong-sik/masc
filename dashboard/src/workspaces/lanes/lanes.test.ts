@@ -20,6 +20,7 @@ import {
   buildWorkflowLanes,
   classifyNonUrgentKeeperActivity,
   countTaskDrives,
+  foldSchedules,
   matchesLaneLens,
   keeperActivity,
   laneActivity,
@@ -4804,5 +4805,27 @@ describe('scheduleUntilText: the countdown on a waiting schedule', () => {
     expect(scheduleUntilText(0)).toEqual({ text: '시각 지남', overdue: true })
     expect(scheduleUntilText(-30)).toEqual({ text: '시각 지남', overdue: true })
     expect(scheduleUntilText(Number.NaN)).toEqual({ text: '시각 지남', overdue: true })
+  })
+})
+
+describe('foldSchedules: a long schedule list folds without hiding what runs now', () => {
+  const item = (id: string, status: string | null, queueStatus: 'matched_pending' | null = null) => ({ id, row: { status, queueStatus } })
+  const rows = [
+    item('a', 'scheduled'), item('b', 'scheduled'), item('c', 'scheduled'), item('d', 'scheduled'),
+    item('e', 'scheduled'), item('f', 'due'), item('g', 'scheduled', 'matched_pending'), item('h', 'succeeded'),
+  ]
+
+  it('shows the first rows and counts the rest, with the live rows leading', () => {
+    const folded = foldSchedules(rows, false, 4)
+    expect(folded.visible.map((r) => r.id)).toEqual(['f', 'g', 'a', 'b'])
+    expect(folded.hidden).toBe(4)
+    expect(folded.ordered.map((r) => r.id)).toEqual(['f', 'g', 'a', 'b', 'c', 'd', 'e', 'h'])
+  })
+
+  it('shows every row once expanded, and nothing folds a short list', () => {
+    expect(foldSchedules(rows, true, 4)).toMatchObject({ hidden: 0 })
+    expect(foldSchedules(rows, true, 4).visible).toHaveLength(8)
+    expect(foldSchedules(rows.slice(0, 3), false, 4)).toMatchObject({ hidden: 0 })
+    expect(foldSchedules([], false, 4)).toEqual({ ordered: [], visible: [], hidden: 0 })
   })
 })

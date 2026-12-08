@@ -105,6 +105,7 @@ import {
   classifyNonUrgentKeeperActivity,
   collapseSingleLine,
   countTaskDrives,
+  foldSchedules,
   keeperActivity,
   laneActivity,
   taskDrive,
@@ -144,6 +145,8 @@ const ASKS_CACHE_KEY = 'runtime:lane-addons-asks'
 const SPOTLIGHT_COLLAPSED_LIMIT = 8
 const KEEPERS_COLLAPSED_LIMIT = 5
 const TASKS_COLLAPSED_LIMIT = 4
+/** Schedule rows shown per Keeper before the rest fold: a long list would stretch the whole row of the flow. */
+const SCHEDULES_COLLAPSED_LIMIT = 4
 const UNASSIGNED_TASKS_LIMIT = 6
 const DISCONNECTED_SESSIONS_COLLAPSED_LIMIT = 5
 
@@ -1680,6 +1683,12 @@ function WorkflowsTabBoard(
     ]
     const visibleTasks = tasksExpanded ? orderedTasks : orderedTasks.slice(0, TASKS_COLLAPSED_LIMIT)
     const hiddenTaskCount = k.assignedTasks.length - visibleTasks.length
+
+    const scheduleBucketKey = `schedules:${card.id}::${k.name}`
+    const schedulesExpanded = Boolean(expandedTaskBuckets[scheduleBucketKey])
+    const foldedSchedules = foldSchedules(k.inboundSchedules, schedulesExpanded, SCHEDULES_COLLAPSED_LIMIT)
+    const visibleSchedules = foldedSchedules.visible
+    const hiddenScheduleCount = foldedSchedules.hidden
     const defaultGoalId = k.assignedTasks.find((t) => t.goalId !== null)?.goalId ?? card.goals[0]?.id
 
     const hasQueueDisplay =
@@ -1719,7 +1728,7 @@ function WorkflowsTabBoard(
                 </div>
               `
             : html`
-                ${k.inboundSchedules.map(({ row, directedByKeeper }) => {
+                ${visibleSchedules.map(({ row, directedByKeeper }) => {
                   const [stText, stTone] = scheduleStatus(row.status)
                   const [runText] = runStatus(row.lastWake, row.queueStatus)
                   const peerLaneId = directedByKeeper !== null ? laneIdByKeeper.get(directedByKeeper) : undefined
@@ -1761,6 +1770,19 @@ function WorkflowsTabBoard(
                     </div>
                   `
                 })}
+                ${(hiddenScheduleCount > 0 || (schedulesExpanded && foldedSchedules.ordered.length > SCHEDULES_COLLAPSED_LIMIT)) && html`
+                  <button
+                    key="schedules-toggle"
+                    type="button"
+                    className=${`btn-ghost ln-wake-btn ln-more-btn${hiddenScheduleCount > 0 ? ' tnum' : ''}`}
+                    data-testid=${hiddenScheduleCount > 0 ? `lane-schedules-more-${card.id}-${k.name}` : `lane-schedules-less-${card.id}-${k.name}`}
+                    aria-expanded=${hiddenScheduleCount === 0}
+                    aria-label=${hiddenScheduleCount > 0 ? `${k.name} 예약 +${hiddenScheduleCount}건 더 보기` : `${k.name} 예약 접기`}
+                    onClick=${() => toggleTaskBucket(scheduleBucketKey)}
+                  >
+                    ${hiddenScheduleCount > 0 ? `예약 +${hiddenScheduleCount}건 더 보기` : '예약 접기'}
+                  </button>
+                `}
 
                 ${k.subscriptions.map((patch) => {
                   const state = subscriptionState(patch)

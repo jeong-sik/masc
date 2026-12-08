@@ -478,6 +478,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "session.sse_grace_period_sec", "3600.1234567"
         ; "voice_bridge.http_request_timeout_sec", "35.1234567"
         ; "voice_bridge.audio_test_tone_timeout_sec", "2.1234567"
+        ; "board.flush_interval_sec", "30.1234567"
         ; "process_memory_log.interval_sec", "60.1234567"
         ]
       in
@@ -536,6 +537,8 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_runtime.Voice.http_request_timeout_sec ());
       exact "test tone timeout" 2.1234567
         (Env_config_runtime.Voice.audio_test_tone_timeout_sec ());
+      exact "board flush interval" 30.1234567
+        (Env_config_runtime.Board.flush_interval_sec ());
       exact "process memory log interval" 60.1234567
         (Env_config_runtime.Process_memory_log.interval_sec ())))
 ;;

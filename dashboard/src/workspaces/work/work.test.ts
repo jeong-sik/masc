@@ -49,6 +49,7 @@ import {
   type TaskItem,
   type WorkspacePreconditionSnapshot,
 } from './index'
+import { refreshGoalList } from './goals-tab-reads'
 import { loadTaskSources } from './task-sources'
 import { callMcpToolViaCore, filterTasksByChip, readWorkspacePrecondition } from './types'
 
@@ -603,6 +604,20 @@ describe('workspaces/work', () => {
       again.click()
     }
 
+    // What a query that selects fewer Goal fields writes for a Goal this tab
+    // has not read: the store then no longer answers the tab's query.
+    function addGoalWithFewerFields(id: string, title: string) {
+      commitLocalUpdate(getRelayEnvironment(), (store) => {
+        const list = store.getRoot().getLinkedRecord('goals')
+        if (list === null || list === undefined) throw new Error('the Goal list is not in the Relay store')
+        const globalId = btoa(`Goal:${id}`)
+        const partial = store.create(globalId, 'Goal')
+        partial.setValue(globalId, 'id')
+        partial.setValue(title, 'title')
+        list.setLinkedRecords([...(list.getLinkedRecords('goals') ?? []), partial], 'goals')
+      })
+    }
+
     it('starts both reads on the event that opens the tab, and mounting reads nothing more', async () => {
       // What a pointer or focus on the tab's link, and the route, call.
       await preloadWorkSubroute('goals')
@@ -688,18 +703,62 @@ describe('workspaces/work', () => {
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
 
       goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' }), gqlGoal({ id: 'late', title: 'Came later' })])
-      // What a query that selects fewer Goal fields writes for a Goal this tab has not read.
-      commitLocalUpdate(getRelayEnvironment(), (store) => {
-        const list = store.getRoot().getLinkedRecord('goals')
-        if (list === null || list === undefined) throw new Error('the Goal list is not in the Relay store')
-        const partial = store.create(btoa('Goal:late'), 'Goal')
-        partial.setValue(btoa('Goal:late'), 'id')
-        partial.setValue('Came later', 'title')
-        list.setLinkedRecords([...(list.getLinkedRecords('goals') ?? []), partial], 'goals')
-      })
+      addGoalWithFewerFields('late', 'Came later')
       await vi.waitFor(() => expect(container.querySelectorAll('.wk-goal-row')).toHaveLength(2))
       expect(reads.goals).toBe(2)
       expect(container.textContent).toContain('Came later')
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+    })
+
+    it('waits for the read a change started in place of the reread, and says nothing meanwhile', async () => {
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+
+      // The reread the incomplete store causes stays out.
+      goalsReply = () => new Promise<Response>(() => {})
+      addGoalWithFewerFields('late', 'Came later')
+      await vi.waitFor(() => expect(reads.goals).toBe(2))
+
+      // A change arrives: its read replaces the one that is out.
+      let answer!: (response: Response) => void
+      goalsReply = () => new Promise<Response>((resolve) => { answer = resolve })
+      resourceCache.invalidateTopics(['goal'])
+      void refreshGoalList('sse')
+      await vi.waitFor(() => expect(reads.goals).toBe(3))
+      await flushUi()
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+
+      answer(gqlGoals([gqlGoal({ id: 'g', title: 'Read once' }), gqlGoal({ id: 'late', title: 'Came later' })]))
+      await vi.waitFor(() => expect(container.querySelectorAll('.wk-goal-row')).toHaveLength(2))
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+      expect(reads.goals).toBe(3)
+    })
+
+    it('rereads without an alert once an answer that could not be read was replaced by a whole one', async () => {
+      // A server that leaves out a field this tab selects: the reread ends and says so.
+      const { procedure: _left_out, ...withoutProcedure } = gqlGoal({ id: 'g', title: 'Read once' })
+      goalsReply = () => gqlGoals([withoutProcedure])
+      openTab()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain('응답에서 목표 목록을 확인할 수 없습니다.')
+      })
+
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
+      pressReread()
+      await vi.waitFor(() => expect(container.querySelector('.wk-goal-row')).not.toBeNull())
+      await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).toBeNull())
+
+      // The store is left incomplete again. This reread is a new one, and it is out.
+      const readsBefore = reads.goals
+      let answer!: (response: Response) => void
+      goalsReply = () => new Promise<Response>((resolve) => { answer = resolve })
+      addGoalWithFewerFields('late', 'Came later')
+      await vi.waitFor(() => expect(reads.goals).toBe(readsBefore + 1))
+      await flushUi()
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+
+      answer(gqlGoals([gqlGoal({ id: 'g', title: 'Read once' }), gqlGoal({ id: 'late', title: 'Came later' })]))
+      await vi.waitFor(() => expect(container.querySelectorAll('.wk-goal-row')).toHaveLength(2))
       expect(container.querySelector('[role="alert"]')).toBeNull()
     })
 
@@ -793,14 +852,7 @@ describe('workspaces/work', () => {
       render(null, { container })
 
       goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' }), gqlGoal({ id: 'late', title: 'Came later' })])
-      commitLocalUpdate(getRelayEnvironment(), (store) => {
-        const list = store.getRoot().getLinkedRecord('goals')
-        if (list === null || list === undefined) throw new Error('the Goal list is not in the Relay store')
-        const partial = store.create(btoa('Goal:late'), 'Goal')
-        partial.setValue(btoa('Goal:late'), 'id')
-        partial.setValue('Came later', 'title')
-        list.setLinkedRecords([...(list.getLinkedRecords('goals') ?? []), partial], 'goals')
-      })
+      addGoalWithFewerFields('late', 'Came later')
       // Past the time an answer is kept, so reopening reads.
       const closed = Date.now()
       vi.spyOn(Date, 'now').mockReturnValue(closed + 60_000)

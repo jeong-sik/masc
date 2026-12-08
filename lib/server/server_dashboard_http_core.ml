@@ -79,7 +79,7 @@ let dashboard_shell_light_timeout_s = Env_config_runtime.Dashboard.shell_light_t
 let startup_grace_period_s = 10.0
 
 let dashboard_shell_timeout_for ~light =
-  if light then dashboard_shell_light_timeout_s else dashboard_shell_timeout_s
+  if light then dashboard_shell_light_timeout_s () else dashboard_shell_timeout_s ()
 ;;
 
 let dashboard_shell_cache_prefix (config : Workspace.config) =
@@ -639,7 +639,7 @@ let dashboard_shell_http_json
     let current = Server_startup_state.snapshot () in
     (not (Atomic.get shell_warmed))
     && current.state_ready
-    && Server_startup_state.elapsed_since_start () < dashboard_shell_timeout_s +. startup_grace_period_s
+    && Server_startup_state.elapsed_since_start () < dashboard_shell_timeout_s () +. startup_grace_period_s
   in
   let apply_startup_prewarm_guard = Option.is_some request in
   let startup_prewarm_pending =
@@ -647,6 +647,7 @@ let dashboard_shell_http_json
     && (Atomic.get shell_warming || startup_shell_bootstrap_pending)
     && not (Atomic.get shell_warmed)
   in
+  let shell_timeout_s = dashboard_shell_timeout_for ~light in
   let cache_load () =
     match clock_opt with
     | Some clock ->
@@ -654,7 +655,7 @@ let dashboard_shell_http_json
         cache_key
         ~ttl:shell_surface_cache_ttl_s
         ~clock
-        ~timeout_sec:(dashboard_shell_timeout_for ~light)
+        ~timeout_sec:shell_timeout_s
         compute
     | None -> Dashboard_cache.get_or_compute cache_key ~ttl:shell_surface_cache_ttl_s compute
   in
@@ -668,7 +669,7 @@ let dashboard_shell_http_json
         | Some t -> Server_timing.measure t Cache_lookup cache_load
       in
       if Dashboard_cache.is_timeout_envelope computed
-      then timeout_fallback_payload (dashboard_shell_timeout_for ~light)
+      then timeout_fallback_payload shell_timeout_s
       else (
         remember_dashboard_shell_last_good ~light computed;
         computed))

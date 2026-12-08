@@ -1414,6 +1414,61 @@ let all =
         [ "Server_dashboard_http_execution_surfaces"; "Dashboard_cache.max_wait_sec" ]
       ~category:Dashboard
       "Seconds one execution-trust compute may take"
+  ; shipped_file_setting
+      ~range:(float_range ~min:1.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_runtime.Dashboard.shell_timeout_sec ())))
+      ~env_name:Env_config_runtime.Dashboard.shell_timeout_env
+      ~toml_key:Env_config_runtime.Dashboard.shell_timeout_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Server_dashboard_http_core"; "Server_dashboard_http_namespace_truth"
+        ; "Server_dashboard_snapshot_sources"; "Dashboard_cache.max_wait_sec" ]
+      ~category:Dashboard
+      "Seconds one full shell render may take"
+  ; shipped_file_setting
+      ~range:(float_range ~min:0.5 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime.Dashboard.shell_light_timeout_sec ())))
+      ~env_name:Env_config_runtime.Dashboard.shell_light_timeout_env
+      ~toml_key:Env_config_runtime.Dashboard.shell_light_timeout_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Server_dashboard_http_core"; "Dashboard_cache.max_wait_sec" ]
+      ~category:Dashboard
+      "Seconds one light shell render may take"
+  ; shipped_file_setting
+      ~range:(float_range ~min:1.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_sec ())))
+      ~env_name:Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_env
+      ~toml_key:Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Server_dashboard_http_execution_surfaces.warm_shell_cache"
+        ; "Dashboard_cache.max_wait_sec" ]
+      ~category:Dashboard
+      "Seconds the shell pre-warm's render may take"
+  ; shipped_file_setting
+      ~range:(float_range ~min:5.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ())))
+      ~env_name:Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_env
+      ~toml_key:Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Server_runtime_bootstrap shell pre-warm" ]
+      ~category:Dashboard
+      "Seconds the whole shell pre-warm may take"
   ]
 ;;
 

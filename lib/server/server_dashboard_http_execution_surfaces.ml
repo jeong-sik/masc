@@ -19,7 +19,7 @@ let transport_health_timeout_max_s = 30.0
 (* Routed through Env_config_runtime.Dashboard so operators can raise
    the ceiling on slow-disk deployments without a rebuild. The outer
    wrapper at [server_runtime_bootstrap.ml] uses the matching
-   [shell_prewarm_outer_timeout_sec] env to keep the 5s headroom. *)
+   [shell_prewarm_outer_timeout_sec] key to keep the 5s headroom. *)
 let shell_prewarm_timeout_s = Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_sec
 
 (* Delta push follows the replay commit, not the start or return of a
@@ -376,6 +376,7 @@ let warm_shell_cache (state : Mcp_server.server_state) =
     ~finally:(fun () -> Atomic.set shell_warming false)
     (fun () ->
        let t0 = Time_compat.now () in
+       let prewarm_timeout_s = shell_prewarm_timeout_s () in
        let cache_shell_payload ~light =
          let cache_key =
            dashboard_shell_cache_key ~light scope.config
@@ -390,7 +391,7 @@ let warm_shell_cache (state : Mcp_server.server_state) =
              cache_key
              ~ttl:shell_surface_cache_ttl_s
              ~clock
-             ~timeout_sec:shell_prewarm_timeout_s
+             ~timeout_sec:prewarm_timeout_s
              compute
          | None -> Dashboard_cache.get_or_compute cache_key ~ttl:shell_surface_cache_ttl_s compute
        in
@@ -400,7 +401,7 @@ let warm_shell_cache (state : Mcp_server.server_state) =
           then
             Log.Dashboard.warn
               "light shell cache pre-warm timed out during compute (%.0fs)"
-              shell_prewarm_timeout_s
+              prewarm_timeout_s
           else (
             publish_shell_cache_success ~state ~scope ~light:true light_result;
             Log.Dashboard.info
@@ -418,7 +419,7 @@ let warm_shell_cache (state : Mcp_server.server_state) =
          then
            Log.Dashboard.warn
              "shell cache pre-warm timed out during compute (%.0fs)"
-             shell_prewarm_timeout_s
+             prewarm_timeout_s
          else (
            publish_shell_cache_success ~state ~scope ~light:false result;
            Log.Dashboard.info

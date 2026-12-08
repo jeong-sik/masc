@@ -185,7 +185,7 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
         then Eio.Promise.resolve resolve_shell_settled ()
       in
       let shell_config =
-        { (worker_config "dashboard Shell sources" Env_config_runtime.Dashboard.shell_timeout_sec) with
+        { (worker_config "dashboard Shell sources" (Env_config_runtime.Dashboard.shell_timeout_sec ())) with
           on_failure = Some (fun _ -> mark_shell_settled ()) } in
       Proactive_refresh.start_on_change ~sw ~clock ~changes:shell_changes
         ~config:shell_config

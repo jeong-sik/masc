@@ -4,9 +4,10 @@
     compute) and [server_runtime_bootstrap.ml:1686] (35.0, outer
     wrapper). The properties:
 
-    1. Defaults preserve the pre-extraction literals (regression guard
-       against silent timeout shifts that would silently drop the
-       pre-warm on slow-disk deployments).
+    1. The defaults config/runtime.toml ships under [dashboard] keep the
+       pre-extraction literals (regression guard against silent timeout
+       shifts that would silently drop the pre-warm on slow-disk
+       deployments).
     2. The outer budget MUST strictly exceed the inner budget so the
        inner reports "compute timeout" rather than the fiber being
        killed by the outer wrapper. The default 30/35 split encodes
@@ -26,12 +27,12 @@ let approx = float 0.001
 let test_default_inner () =
   check approx
     "shell_prewarm_inner_timeout_sec default (was inline 30.0)"
-    30.0 D.shell_prewarm_inner_timeout_sec
+    30.0 (D.shell_prewarm_inner_timeout_sec ())
 
 let test_default_outer () =
   check approx
     "shell_prewarm_outer_timeout_sec default (was inline 35.0)"
-    35.0 D.shell_prewarm_outer_timeout_sec
+    35.0 (D.shell_prewarm_outer_timeout_sec ())
 
 (* --- 2. Outer > inner ordering invariant --- *)
 
@@ -40,11 +41,11 @@ let test_outer_strictly_exceeds_inner () =
     "outer must strictly exceed inner (else outer kills fiber before \
      inner reports compute_timeout)"
     true
-    (D.shell_prewarm_outer_timeout_sec > D.shell_prewarm_inner_timeout_sec);
+    (D.shell_prewarm_outer_timeout_sec () > D.shell_prewarm_inner_timeout_sec ());
   check approx
     "default headroom is 5.0s"
     5.0
-    (D.shell_prewarm_outer_timeout_sec -. D.shell_prewarm_inner_timeout_sec)
+    (D.shell_prewarm_outer_timeout_sec () -. D.shell_prewarm_inner_timeout_sec ())
 
 let () =
   run "env_config_dashboard_shell_prewarm"

@@ -400,6 +400,46 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(load).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(1)
   })
+
+  it('draws the workspace again when the address changes under its error card, by the query alone', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ version: '0.81.0' }))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    // A workspace whose view is named by the query, like `#/lanes?view=patchbay`, and one view of it fails.
+    const ViewNamedByTheQuery = () => {
+      if (currentRoute.value.query.view === 'broken') throw new Error('the broken view failed')
+      return h('p', { 'data-testid': 'account-stub' }, 'account')
+    }
+    resetWorkspaceRegistryForTests()
+    vi.spyOn(WORKSPACE_LOADERS.account, 'load').mockResolvedValue({ default: ViewNamedByTheQuery })
+    window.location.hash = '#/account?view=broken'
+    resetRouterForTests('/account?view=broken')
+
+    try {
+      await act(async () => {
+        render(h(App, {}), { container })
+      })
+      const alert = await within(container).findByRole('alert')
+      expect(alert.textContent).toContain('the broken view failed')
+
+      // A link, the back button or the card's own way out: the path stays and the query changes.
+      await act(async () => {
+        navigate('/account')
+      })
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="account-stub"]')).not.toBeNull()
+      })
+      expect(within(container).queryByRole('alert')).toBeNull()
+
+      // While the workspace is drawn, a change of the query alone keeps it mounted.
+      const drawn = container.querySelector('[data-testid="account-stub"]')
+      await act(async () => {
+        navigate('/account?view=other')
+      })
+      expect(container.querySelector('[data-testid="account-stub"]')).toBe(drawn)
+    } finally {
+      resetWorkspaceRegistryForTests()
+    }
+  })
 })
 
 describe('shouldBootstrapCommandPaletteShortcut', () => {

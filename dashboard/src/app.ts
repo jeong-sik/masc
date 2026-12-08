@@ -45,6 +45,7 @@ import {
   initAPlusRouter,
   isRouteLockedForSession,
   navigate,
+  routeAddress,
 } from './routes/router'
 import { getWorkspaceComponent, preloadEntrySubroute, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
 import { WorkspaceLoading } from './workspaces/workspace-loading'
@@ -430,7 +431,7 @@ function WorkspaceHost(): ReactElement {
   const epoch = sessionEpoch.value
   const ActiveWorkspace = getWorkspaceComponent(route.workspace)
   return html`
-    <${WorkspaceErrorBoundary} resetKey=${`${epoch}:${route.path}`}>
+    <${WorkspaceErrorBoundary} resetKey=${`${epoch}:${routeAddress(route)}`}>
       <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
         <${ActiveWorkspace}
           key=${epoch}

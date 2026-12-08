@@ -674,6 +674,22 @@ val scheduled_act :
     the same request id under any instance the declaration owned is returned
     instead, after the read writes its terminal when no live worker owns it. *)
 
+val retained_action :
+  config:Workspace.config -> instance_id:string -> request_id:string ->
+  (Lane_addon_action.receipt option, string) result
+(** The receipt [instance_id] holds for [request_id], [None] when it holds
+    none. Like [Action_status], the read writes the receipt's terminal when no
+    live worker owns the request. Operator-only source: no caller is checked
+    here, so the caller must already act with operator authority. *)
+
+val install_action_settled_observer :
+  (base_path:string -> instance_id:string -> request_id:string -> requester:string -> unit) -> unit
+(** Install the one observer told when a request that [Act] answered as queued
+    reaches a terminal state: the worker finished it, or the worker's lifetime
+    ended first. It is called after that receipt is saved, on the worker's own
+    fiber and with no mutex held, so it must return quickly. A terminal that
+    could not be saved is not announced; {!retained_action} reads it later. *)
+
 val installation_questions :
   config:Workspace.config -> ((string * Lane_addon_asks.row list) list, string) result
 (** Every declaration's questions, by declaration id, in the order asked. *)
@@ -739,6 +755,9 @@ module For_testing : sig
   val machine_live_changed : previous:Yojson.Safe.t option -> current:Yojson.Safe.t -> bool
   val with_inventory_change_observer :
     (base_path:string -> inventory_change -> unit) -> (unit -> 'a) -> 'a
+  val with_action_settled_observer :
+    (base_path:string -> instance_id:string -> request_id:string -> requester:string -> unit) ->
+    (unit -> 'a) -> 'a
   val browser_source_table :
     Browser_configuration.t option -> backend:Browser_lane.Backend.t ->
     'table Browser_configuration.source -> ('table, string) result

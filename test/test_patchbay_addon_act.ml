@@ -1,0 +1,302 @@
+(** A patch cable into [addon:<run>/<installation>.in.act:<action_id>] through
+    the real engine, runtime, Lane add-on runtime and receipt ledger: patch
+    TOML, declaration, reconcile, action queue and receipts are real. Only the
+    worker is replaced, and its action can be held on a barrier. *)
+open Alcotest
+open Masc
+module Runtime = Lane_addon_runtime
+module AC = Patchbay_addon_chain
+
+let () = Mirage_crypto_rng_unix.use_default ()
+
+let unwrap = function Ok value -> value | Error message -> fail message
+let member = Yojson.Safe.Util.member
+let text key json = member key json |> Yojson.Safe.Util.to_string
+let write path bytes =
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
+let with_env name value f =
+  let previous = Sys.getenv_opt name in Unix.putenv name value;
+  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value ~default:"" previous)) f
+
+let obj fields = `Assoc fields
+let str value = `String value
+let object_schema properties =
+  obj [ "type", str "object"; "properties", obj properties
+      ; "required", `List (List.map (fun (name, _) -> str name) properties)
+      ; "additionalProperties", `Bool false ]
+let string_schema = obj [ "type", str "string" ]
+(* The action body a patch cable sends (RFC patch-cable §2 rule 4). A worker
+   whose schema asks for anything else refuses the cable's action. *)
+let action_schema =
+  object_schema
+    [ "context", object_schema [ "instance_id", string_schema; "incarnation", string_schema ]
+    ; "request_id", string_schema
+    ; "action", object_schema
+        [ "action_id", string_schema
+        ; "refs", obj [ "type", str "array"; "items", object_schema
+            [ "kind", string_schema; "id", string_schema; "revision_digest", string_schema ] ]
+        ; "subject_key", string_schema
+        ; "source_event_id", string_schema
+        ; "patch_id", string_schema
+        ; "cable_id", string_schema ] ]
+
+let manifest = {|id="composer-package"
+revision="1"
+title="Patch cable act fixture"
+contributions=["observe","act"]
+image="fixture/image"
+command=["fixture"]
+[world.actions]
+tool="lane_act"
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=65536
+|}
+let declaration ~enabled =
+  Printf.sprintf "id=\"composer\"\nenabled=%b\nrun_id=\"desk\"\nmanifest_path=\"../../package.toml\"\n[binding]\nsources=[]\n"
+    enabled
+
+let patch = {|[patch]
+name = "Act chain"
+description = ""
+enabled = true
+operator_authority = true
+
+[[cables]]
+id = "submitted-acts"
+from = "domain:tasks.out.task_submitted"
+to = "addon:desk/composer.in.act:compose"
+wake = "now"
+exclude_actor = false
+
+[[cables]]
+id = "composed-tells-reader"
+from = "addon:desk/composer.out.action_completed:compose"
+to = "keeper:reader.in.inbox"
+wake = "carry"
+when = "any"
+exclude_actor = false
+|}
+
+(* The worker: the arguments of every action it ran, newest first, and a
+   barrier its action waits on. *)
+type worker = { calls : Yojson.Safe.t list ref; barrier : unit Eio.Promise.t option ref }
+
+let output : Lane_addon_types.output = { rows = []; coverage = [] }
+
+let backend worker : Runtime.For_testing.backend = {
+  start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
+    let connection : Runtime.For_testing.connection = {browser=None;
+        await_exit = (fun () -> Eio.Fiber.await_cancel ());
+        resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
+          | Ok image -> Some image | Error detail -> Alcotest.fail detail);
+      observe = (fun ~binding:_ ~sources:_ -> Ok output);
+      exported_tools = (fun () -> []);
+      call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
+        Error (Lane_addon_call_context.Transport_error "no exported tools"));
+      operator_schema=(fun () -> None);
+      observation_effect=(fun _ -> Lane_addon_call_context.May_change);
+      call_operator=(fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable);
+      action_schema = (fun () -> Some action_schema);
+      act = (fun ~arguments ->
+        worker.calls := arguments :: !(worker.calls);
+        Option.iter Eio.Promise.await !(worker.barrier);
+        Ok { Lane_addon_action.status = Package_confirmed; result = obj [ "composed", `Bool true ]; output });
+      stop = (fun () -> Ok (Lane_addon_lifecycle.Released
+        { engine = Lane_addon_lifecycle.Docker_engine "fixture-engine"; container_id = Some instance_id }));
+      resource = Lane_addon_lifecycle.Container_resource instance_id; host = None } in
+    ignore (on_authority (Lane_addon_lifecycle.Container_authority
+      { runtime = Lane_addon_types.Docker; engine = Lane_addon_lifecycle.Docker_engine "fixture-engine" }));
+    on_created connection; Ok connection);
+  package_ready = (fun ~package:_ -> Ok ());
+  acquire = (fun ~access:_ ~store:_ ~package:_ ~resolve_machine_output:_ ~resolve_lane_output:_ ~read_browser_document:_ ~binding:_ -> Ok (`List []));
+  recover_stop = (fun ~state_owner:_ ~instance_id:_ ~authority ~resource ->
+    match authority, resource with
+    | Lane_addon_lifecycle.Container_authority { engine; _ }, None ->
+      Ok (Lane_addon_lifecycle.Released { engine; container_id = None })
+    | Lane_addon_lifecycle.Container_authority { engine; _ },
+        Some (Lane_addon_lifecycle.Container_resource id) ->
+      Ok (Lane_addon_lifecycle.Released { engine; container_id = Some id })
+    | Lane_addon_lifecycle.Container_authority _, Some (Lane_addon_lifecycle.Native_resource _)
+    | Lane_addon_lifecycle.Native_admission _, (None | Some _) ->
+      Error (Lane_addon_lifecycle.Cleanup_unconfirmed "container fixture cannot release native resources"));
+  condition_met = (fun ~runtime:_ _ -> true);
+  sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok []) }
+
+let await clock predicate =
+  let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
+
+let live_instance config =
+  let inventory = Runtime.inventory ~config in
+  List.find_map (fun (instance : Runtime.inventory_instance) ->
+    match instance.presence, instance.configuration with
+    | Runtime.Live, Some owner when String.equal owner.id "composer" -> Some instance.instance_id
+    | (Runtime.Live | Runtime.Retained), (Some _ | None) -> None) inventory.instances
+
+(* A task submission carrying one revision of the task. *)
+let submitted ~task ~revision : Patchbay_signal.trigger_envelope =
+  { event_id = "ev-" ^ task ^ "-" ^ revision
+  ; source = Patchbay_first_class.Mod_tasks
+  ; subject_key = task
+  ; fact = Patchbay_signal.Task_submitted
+  ; refs = [ { Patchbay_first_class.kind = Patchbay_first_class.Task_ref; id = task; revision_digest = revision } ]
+  ; actor = Some "submitter" }
+
+(* Routes the submission and returns the request id of the one act it fired. *)
+let fire config envelope =
+  let effects = Patchbay_runtime.emit_trigger ~config envelope |> unwrap in
+  match List.filter_map (function
+      | Patchbay_engine.Trigger_addon_act { request_id; cable_id; _ } -> Some (cable_id, request_id)
+      | Patchbay_engine.Wake_keeper _ | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Emit_derived_trigger _ | Patchbay_engine.Quorum_understaffed _
+      | Patchbay_engine.Trigger_addon_refresh _ | Patchbay_engine.Trigger_fusion_deliberate _ -> None) effects with
+  | [ "submitted-acts", request_id ] -> request_id
+  | acts -> failf "expected one act on submitted-acts, got %d" (List.length acts)
+
+type closed = Open | Confirmed | Aborted | Missing
+
+let ledger config request_id =
+  match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
+  | None -> Missing
+  | Some (receipt : AC.chain_receipt) ->
+    match receipt.phase with
+    | AC.Emitted (AC.Action_confirmed _) -> Confirmed
+    | AC.Emitted (AC.Action_aborted _) -> Aborted
+    | AC.Preparing_dispatch | AC.Dispatched_to_worker | AC.Settled_pending_emit _ -> Open
+
+let closed = testable (fun ppf value -> Format.pp_print_string ppf (match value with
+  | Open -> "open" | Confirmed -> "confirmed" | Aborted -> "aborted" | Missing -> "missing")) ( = )
+
+(* The reader's carried deliveries: the cable and the pointer each one holds. *)
+let told_reader ~config_root =
+  let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"reader" |> unwrap in
+  if not (Sys.file_exists path) then []
+  else
+    In_channel.with_open_bin path In_channel.input_all |> Yojson.Safe.from_string
+    |> member "items" |> Yojson.Safe.Util.to_list
+    |> List.map (fun item ->
+      text "cable_id" item,
+      member "refs" item |> Yojson.Safe.Util.to_list |> List.map (fun ref_ -> text "kind" ref_, text "id" ref_))
+
+let completion = [ "composed-tells-reader", [ "addon_output", "desk/composer:act:compose" ] ]
+let delivery = list (pair string (list (pair string string)))
+
+(* A declared installation [composer] on run [desk] with a live worker, the
+   patch above, and the runtime installed as the server installs it. *)
+let with_chain f =
+  let root = Filename.temp_dir "patchbay-addon-act-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    let config_root = Filename.concat root ".masc/config" in
+    let directory = Filename.concat config_root "lane-addons" in
+    write (Filename.concat root ".masc/package.toml") manifest;
+    write (Filename.concat directory "composer.toml") (declaration ~enabled:true);
+    write (Filename.concat config_root "patches/act-chain.toml") patch;
+    with_env "MASC_BASE_PATH" root (fun () ->
+    with_env "MASC_CONFIG_DIR" config_root (fun () ->
+    with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
+      Eio_main.run (fun env ->
+        Fs_compat.set_fs (Eio.Stdenv.fs env);
+        let clock = Eio.Stdenv.clock env in
+        Eio.Time.with_timeout_exn clock 20. (fun () -> Eio.Switch.run (fun sw ->
+          Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+            ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+              Runtime.For_testing.reset ();
+              let config = Workspace.default_config root in
+              ignore (Workspace.init config ~agent_name:(Some "test"));
+              Patchbay_runtime.register_active_config config;
+              Patchbay_runtime.install ();
+              let worker = { calls = ref []; barrier = ref None } in
+              let reconcile () = ignore (Runtime.reconcile_configuration ~config ~directory |> unwrap) in
+              let declare ~enabled =
+                write (Filename.concat directory "composer.toml") (declaration ~enabled);
+                reconcile () in
+              Runtime.For_testing.with_backend (backend worker) (fun () ->
+                reconcile ();
+                await clock (fun () -> Option.is_some (live_instance config));
+                f ~clock ~config ~config_root ~worker ~declare;
+                Sys.remove (Filename.concat directory "composer.toml");
+                reconcile ())))))))))
+
+let test_a_cable_into_in_act_runs_the_action_and_publishes_its_completion () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let hold, release = Eio.Promise.create () in
+    worker.barrier := Some hold;
+    let envelope = submitted ~task:"task-1" ~revision:"rev-1" in
+    let request_id = fire config envelope in
+    await clock (fun () -> List.length !(worker.calls) = 1);
+    let arguments = List.hd !(worker.calls) in
+    check string "the worker is asked under the engine's request id" request_id (text "request_id" arguments);
+    let action = member "action" arguments in
+    check (list string) "the action names its cable and what fired it"
+      [ "compose"; "task-1"; envelope.event_id; "act-chain"; "submitted-acts" ]
+      (List.map (fun key -> text key action) [ "action_id"; "subject_key"; "source_event_id"; "patch_id"; "cable_id" ]);
+    check (list (pair string string)) "and carries the pointer, not the task's text" [ "task", "task-1" ]
+      (member "refs" action |> Yojson.Safe.Util.to_list |> List.map (fun ref_ -> text "kind" ref_, text "id" ref_));
+    check closed "the receipt stays open while the worker runs" Open (ledger config request_id);
+    check delivery "nothing is published before the worker finishes" [] (told_reader ~config_root);
+    Eio.Promise.resolve release ();
+    await clock (fun () -> ledger config request_id = Confirmed);
+    check delivery "the completion reaches the cable after it" completion (told_reader ~config_root);
+    check int "the worker ran the action once" 1 (List.length !(worker.calls)))
+
+let test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare ->
+    let hold, _ = Eio.Promise.create () in
+    worker.barrier := Some hold;
+    let request_id = fire config (submitted ~task:"task-2" ~revision:"rev-1") in
+    await clock (fun () -> List.length !(worker.calls) = 1);
+    declare ~enabled:false;
+    await clock (fun () -> ledger config request_id = Aborted);
+    check delivery "an action whose outcome is unknown publishes no completion" [] (told_reader ~config_root);
+    declare ~enabled:true;
+    await clock (fun () -> Option.is_some (live_instance config));
+    Patchbay_runtime.recover_addon_acts ~config;
+    check int "and it is not sent to the next worker" 1 (List.length !(worker.calls)))
+
+let test_recovery_settles_a_receipt_a_stopped_server_left_open () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    (* A server that stops before it hears the worker finish leaves the receipt
+       as it was when the action was handed over. *)
+    let request_id =
+      Runtime.For_testing.with_action_settled_observer
+        (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
+        (fun () ->
+          let request_id = fire config (submitted ~task:"task-3" ~revision:"rev-1") in
+          let instance_id = Option.get (live_instance config) in
+          await clock (fun () ->
+            match Runtime.retained_action ~config ~instance_id ~request_id |> unwrap with
+            | Some receipt -> receipt.state = Lane_addon_action.Confirmed
+            | None -> false);
+          request_id) in
+    check closed "the receipt is still open" Open (ledger config request_id);
+    check delivery "and its completion was never published" [] (told_reader ~config_root);
+    Patchbay_runtime.recover_addon_acts ~config;
+    check closed "recovery reads the worker's answer" Confirmed (ledger config request_id);
+    check delivery "and publishes the completion" completion (told_reader ~config_root);
+    Patchbay_runtime.recover_addon_acts ~config;
+    check delivery "a second recovery owes nothing" completion (told_reader ~config_root);
+    check int "the worker ran the action once" 1 (List.length !(worker.calls)))
+
+let test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written () =
+  with_chain (fun ~clock ~config ~config_root ~worker ~declare ->
+    declare ~enabled:false;
+    await clock (fun () -> Option.is_none (live_instance config));
+    let request_id = fire config (submitted ~task:"task-4" ~revision:"rev-1") in
+    check closed "no receipt" Missing (ledger config request_id);
+    check int "no action" 0 (List.length !(worker.calls));
+    check delivery "no completion" [] (told_reader ~config_root))
+
+let () =
+  run "Patchbay_addon_act"
+    [ ( "in.act",
+        [ test_case "a cable into in.act runs the action and publishes its completion" `Quick
+            test_a_cable_into_in_act_runs_the_action_and_publishes_its_completion
+        ; test_case "a worker that ends first closes the receipt and publishes nothing" `Quick
+            test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing
+        ; test_case "recovery settles a receipt a stopped server left open" `Quick
+            test_recovery_settles_a_receipt_a_stopped_server_left_open
+        ; test_case "with no live worker nothing is sent and no receipt is written" `Quick
+            test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written ] ) ]

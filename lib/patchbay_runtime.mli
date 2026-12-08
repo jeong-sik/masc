@@ -17,6 +17,12 @@
       [<config_root>/patchbay-carry/<keeper>.json] with no immediate schedule.
     - [Trigger_addon_refresh] -> live [Observe] dispatch via
       {!Lane_addon_runtime} (non-fatal if no worker is running).
+    - [Trigger_addon_act] -> one [Act] to the add-on's live worker through
+      {!Patchbay_addon_host}, recorded in a receipt under
+      [<masc_dir>/patchbay/addon-receipts]. Nothing is sent unless exactly one
+      live instance belongs to the add-on. When the worker confirms the
+      action, [addon:<run_id>/<installation_id>.out.action_completed:<action_id>]
+      is published as a routing pass of its own.
     - Broadcasts an SSE [patchbay_updated] workspace notification after durable
       state changes.
 
@@ -62,7 +68,14 @@ val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks
     ({!Workspace_hooks.observe_task_transition_fn},
     {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
-    installed hooks first, and register the {!Tool_dispatch} dispatch observer. *)
+    installed hooks first, register the {!Tool_dispatch} dispatch observer, and
+    install the Lane add-on runtime's action-settled observer. *)
+
+val recover_addon_acts : config:Workspace.config -> unit
+(** Settles every add-on act receipt a stopped server left open: a confirmed
+    action publishes its completed signal, and a request the worker never
+    received or can no longer answer for is closed without being sent again.
+    Non-fatal on error (logs a warning). *)
 
 val register_active_config : Workspace.config -> unit
 (** Record the active server workspace configuration observed by process-wide

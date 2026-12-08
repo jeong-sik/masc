@@ -1142,6 +1142,19 @@ let save_action_unlocked m (receipt : Lane_addon_action.receipt) =
   offload (fun () -> write ~store:m.store ~instance_id:receipt.instance_id
     ~request_id:receipt.request_id (Lane_addon_action.to_json receipt))
 let save_action m receipt = Eio.Mutex.use_ro m.action_mutex (fun () -> save_action_unlocked m receipt)
+let action_settled_observer =
+  ref (fun ~base_path:_ ~instance_id:_ ~request_id:_ ~requester:_ -> ())
+let install_action_settled_observer observer = action_settled_observer := observer
+(* Called with no mutex held, after the terminal receipt is on disk. The
+   worker's run loop calls it, so an observer that raises must not end the
+   worker. *)
+let notify_action_settled m (receipt : Lane_addon_action.receipt) =
+  try !action_settled_observer ~base_path:m.base_path ~instance_id:receipt.instance_id
+    ~request_id:receipt.request_id ~requester:receipt.requester
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Log.Misc.warn "Lane action settled observer failed request=%s: %s"
+      receipt.request_id (Printexc.to_string exn)
 let finalize_actions m e =
   (* The worker's lifetime owns dispatch. Cleanup never replays work against a
      replacement incarnation. Remaining queued work is known not to have run. *)
@@ -1149,7 +1162,7 @@ let finalize_actions m e =
     let detail = match receipt.detail with None -> detail | Some previous -> previous ^ "; " ^ detail in
     let receipt = {receipt with Lane_addon_action.state; detail = Some detail} in
     match save_action m receipt with
-    | Ok () -> None
+    | Ok () -> notify_action_settled m receipt; None
     | Error message ->
         Log.Misc.error "Lane action finalization persistence: %s" message;
         Some receipt in
@@ -1232,7 +1245,8 @@ let perform_action m e (c : connection) (queued : Lane_addon_action.receipt) =
   | Error message ->
       let receipt = {queued with state = Lane_addon_action.Failed_before_effect;
         detail = Some ("dispatch record could not be persisted: " ^ message)} in
-      (match save_action m receipt with Ok () -> e.current_action <- None
+      (match save_action m receipt with
+       | Ok () -> e.current_action <- None; notify_action_settled m receipt
        | Error error -> raise (Action_persistence_failed error))
   | Ok () ->
       e.current_action <- Some running;
@@ -1285,7 +1299,7 @@ let perform_action m e (c : connection) (queued : Lane_addon_action.receipt) =
             uncertain (Printexc.to_string exn);
             Printexc.raise_with_backtrace exn backtrace) in
       (match saved with
-       | Ok () -> ()
+       | Ok () -> notify_action_settled m finished
        | Error message -> raise (Action_persistence_failed ("action result persistence: " ^ message)))
 
 (* Only an operator-owned TOML declaration may hold record grants. *)
@@ -4866,6 +4880,10 @@ let action_status m args =
     let* receipt = runtime_result (retained_action_unlocked m ~instance_id ~request_id) in
     match receipt with None -> Error (Request_rejected "unknown action request")
     | Some receipt -> Ok (Lane_addon_action.to_json receipt))
+let retained_action ~config ~instance_id ~request_id =
+  Eio_context.run_on_owner_domain (fun () ->
+    let m = manager config in
+    Eio.Mutex.use_ro m.action_mutex (fun () -> retained_action_unlocked m ~instance_id ~request_id))
 let enqueue_action ?caller m args =
   let* instance_id = request_result (text args "instance_id") in
   let* incarnation = request_result (text args "expected_incarnation") in let* request_id = request_result (text args "request_id") in
@@ -6206,6 +6224,10 @@ module For_testing = struct
     let previous = !inventory_change_observer in
     inventory_change_observer := observer;
     Fun.protect ~finally:(fun () -> inventory_change_observer := previous) f
+  let with_action_settled_observer observer f =
+    let previous = !action_settled_observer in
+    action_settled_observer := observer;
+    Fun.protect ~finally:(fun () -> action_settled_observer := previous) f
   let browser_source_table = browser_source_table
   type nonrec visibility = visibility = Shared | Operator_only | Keeper_only of string
   type nonrec 'service document_service = 'service document_service =

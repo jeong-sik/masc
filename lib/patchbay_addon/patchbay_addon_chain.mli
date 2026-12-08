@@ -21,16 +21,16 @@ val sha256_hex : string -> string
 
 (** {1 Pointer-only payload references (RFC §2.3)} *)
 
-type payload_ref =
-  { kind : Patchbay_first_class.payload_ref_kind
-  ; id : string
-  ; revision_digest : string
-  }
+(** The pointer is {!Patchbay_first_class.payload_ref}: the same value the
+    engine carries on a cable. *)
 
-val equal_payload_ref : payload_ref -> payload_ref -> bool
-val validate_payload_ref : payload_ref -> (unit, string) result
-val payload_ref_to_yojson : payload_ref -> Yojson.Safe.t
-val payload_ref_of_yojson : Yojson.Safe.t -> (payload_ref, string) result
+val validate_payload_ref :
+  Patchbay_first_class.payload_ref -> (unit, string) result
+
+val payload_ref_to_yojson : Patchbay_first_class.payload_ref -> Yojson.Safe.t
+
+val payload_ref_of_yojson :
+  Yojson.Safe.t -> (Patchbay_first_class.payload_ref, string) result
 
 (** Canonical action-completion pointer:
     [id = run_id ^ "/" ^ installation_id ^ ":act:" ^ action_id].
@@ -41,7 +41,7 @@ val make_action_completed_ref :
   installation_id:string ->
   action_id:string ->
   revision_digest:string ->
-  (payload_ref, string) result
+  (Patchbay_first_class.payload_ref, string) result
 
 (** Canonical observation-output pointer:
     [id = run_id ^ "/" ^ installation_id ^ ":" ^ output_id].
@@ -52,7 +52,7 @@ val make_observation_output_ref :
   installation_id:string ->
   output_id:string ->
   revision_digest:string ->
-  (payload_ref, string) result
+  (Patchbay_first_class.payload_ref, string) result
 
 (** {1 Request identity & colon-free receipt paths} *)
 
@@ -195,7 +195,7 @@ val acquire_dispatch :
 val build_act_request :
   receipt:chain_receipt ->
   source_event_id:string ->
-  refs:payload_ref list ->
+  refs:Patchbay_first_class.payload_ref list ->
   (Yojson.Safe.t, string) result
 
 (** Builds the closed 2-field [Lane_addon_runtime] [Action_status] argument
@@ -258,7 +258,7 @@ type recovery_action =
   | Reemit_action_completed of
       { receipt : chain_receipt
       ; out_jack : Patchbay_first_class.out_jack
-      ; output_ref : payload_ref
+      ; output_ref : Patchbay_first_class.payload_ref
       }
   | Finalize_aborted of chain_receipt
   | Unreadable_receipt of
@@ -268,6 +268,11 @@ type recovery_action =
       (** A [.json] entry that is not a readable receipt: a name that is not
           64 hex characters, a read failure, broken JSON, another schema
           version, or a body naming another request. *)
+
+(** What one receipt owes now: [None] once it is [Emitted], otherwise the
+    step {!recover_all} lists for it. [Error] when the receipt's own fields do
+    not make a valid completion pointer. *)
+val owed_step : chain_receipt -> (recovery_action option, string) result
 
 (** Scans [<masc_dir>/patchbay/addon-receipts] in sorted filename order,
     skipping dotfiles (including [Fs_compat] [.atomic_*.tmp]), non-[.json],

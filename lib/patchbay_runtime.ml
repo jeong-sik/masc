@@ -606,60 +606,6 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
                 Fs_compat.save_file_atomic_strict path
                   (Yojson.Safe.pretty_to_string doc ^ "\n"))
 
-let matching_live_instance_ids ~run_id ~installation_id (snap_json : Yojson.Safe.t)
-    : string list =
-  match json_assoc_opt snap_json with
-  | None -> []
-  | Some top -> (
-      match Option.bind (List.assoc_opt "instances" top) json_list_opt with
-      | None -> []
-      | Some instances ->
-          List.filter_map
-            (fun inst ->
-              match json_assoc_opt inst with
-              | None -> None
-              | Some fields ->
-                  let is_live =
-                    match
-                      Option.bind
-                        (List.assoc_opt "runtime_presence" fields)
-                        json_string_opt
-                    with
-                    | Some "live" -> true
-                    | Some _ | None -> false
-                  in
-                  let same_run =
-                    match
-                      Option.bind
-                        (List.assoc_opt "run_id" fields)
-                        json_string_opt
-                    with
-                    | Some r -> String.equal r run_id
-                    | None -> false
-                  in
-                  let same_inst =
-                    match
-                      Option.bind
-                        (List.assoc_opt "configuration" fields)
-                        json_assoc_opt
-                    with
-                    | Some cfg -> (
-                        match
-                          Option.bind
-                            (List.assoc_opt "id" cfg)
-                            json_string_opt
-                        with
-                        | Some id -> String.equal id installation_id
-                        | None -> false)
-                    | None -> false
-                  in
-                  if is_live && same_run && same_inst then
-                    Option.bind
-                      (List.assoc_opt "instance_id" fields)
-                      json_string_opt
-                  else None)
-            instances)
-
 let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
     ~cable_id =
   try
@@ -674,14 +620,22 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
           cable_id run_id installation_id
           (Lane_addon_runtime.error_to_string err)
     | Ok snap_json -> (
-        match matching_live_instance_ids ~run_id ~installation_id snap_json with
-        | [] ->
+        match
+          Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id
+            snap_json
+        with
+        | Error detail ->
+            Log.Keeper.warn
+              "patchbay_runtime: addon refresh inspect unreadable cable=%s \
+               %s/%s: %s"
+              cable_id run_id installation_id detail
+        | Ok [] ->
             Log.Keeper.info
               "patchbay_runtime: addon refresh target not live cable=%s %s/%s"
               cable_id run_id installation_id;
             Lane_addon_runtime.notify_activity ~config
               ~activity:Lane_addon_sources.Tool_completed
-        | ids ->
+        | Ok ids ->
             List.iter
               (fun instance_id ->
                 match
@@ -706,6 +660,7 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
         run_id installation_id (Printexc.to_string exn)
 
 let execute_effect ~(config : Workspace.config) ~config_root ~now
+    ~(emit : Patchbay_addon_host.emit)
     (effect_ : Patchbay_engine.dispatched_effect) =
   match effect_ with
   | Patchbay_engine.Wake_keeper { keeper_name; wake; envelope; cable_id } -> (
@@ -756,14 +711,21 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
       ; subject_key
       ; revision_digest
       ; request_id
-      ; envelope = _
+      ; envelope
       ; cable_id
       } ->
-      Log.Keeper.info
-        "patchbay_runtime: operator-declared addon act recorded patch=%s \
-         cable=%s target=%s/%s action=%s subject=%s digest=%s request_id=%s"
-        patch_id cable_id run_id installation_id action_id subject_key
-        revision_digest request_id
+      Patchbay_addon_host.dispatch_act ~config ~emit
+        { Patchbay_addon_driver.request_id
+        ; patch_id
+        ; cable_id
+        ; run_id
+        ; installation_id
+        ; action_id
+        ; subject_key
+        ; input_revision_digest = revision_digest
+        ; source_event_id = envelope.event_id
+        ; refs = envelope.refs
+        }
   | Patchbay_engine.Trigger_fusion_deliberate
       { patch_id
       ; authority = Patchbay_engine.Operator_declared
@@ -784,7 +746,7 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
 (* Public routing entrypoints                                                *)
 (* ------------------------------------------------------------------------- *)
 
-let emit_trigger ~(config : Workspace.config) ?now
+let rec emit_trigger ~(config : Workspace.config) ?now
     (envelope : Patchbay_signal.trigger_envelope) :
     (Patchbay_engine.dispatched_effect list, string) result =
   let config_root = config_root_of config in
@@ -843,10 +805,21 @@ let emit_trigger ~(config : Workspace.config) ?now
       match step_res with
       | Error _ as err -> err
       | Ok (effects, changed) ->
-          List.iter (execute_effect ~config ~config_root ~now) effects;
+          List.iter
+            (execute_effect ~config ~config_root ~now
+               ~emit:(emit_for_addon_host ~config))
+            effects;
           if changed || effects <> [] then
             broadcast_patchbay_updated ~effect_count:(List.length effects);
           Ok effects)
+
+(* What an add-on act publishes when it completes. It starts a routing pass of
+   its own, taken after the pass that dispatched the act has released the
+   state lock. *)
+and emit_for_addon_host ~config envelope =
+  Result.map
+    (fun (_ : Patchbay_engine.dispatched_effect list) -> ())
+    (emit_trigger ~config envelope)
 
 let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
   let now = match now with Some t -> t | None -> Time_compat.now () in
@@ -885,7 +858,8 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
           match drain_res with
           | Ok None -> ()
           | Ok (Some eff) ->
-              execute_effect ~config ~config_root ~now eff;
+              execute_effect ~config ~config_root ~now
+                ~emit:(emit_for_addon_host ~config) eff;
               broadcast_patchbay_updated ~effect_count:1
           | Error detail ->
               Log.Keeper.warn
@@ -1151,6 +1125,31 @@ let rec chain_atomic_hook cell wrap =
 let register_active_config (config : Workspace.config) =
   Atomic.set active_config (Some config)
 
+let active_config_for ~base_path =
+  match Atomic.get active_config with
+  | Some cfg when String.equal cfg.base_path base_path -> Some cfg
+  | Some _ | None -> None
+
+(* The Lane add-on runtime calls this on the worker's own fiber, so the receipt
+   is settled on a fiber of the server instead, which yields first to let the
+   worker go on. With no server switch the receipt keeps what is owed until
+   [recover_addon_acts]. *)
+let on_addon_action_settled ~base_path ~instance_id:_ ~request_id ~requester =
+  if String.equal requester Patchbay_addon_host.requester then
+    match (active_config_for ~base_path, Eio_context.get_root_switch_opt ()) with
+    | Some config, Some sw -> (
+        try
+          Eio.Switch.check sw;
+          Eio.Fiber.fork ~sw (fun () ->
+              Eio.Fiber.yield ();
+              Patchbay_addon_host.settle ~config
+                ~emit:(emit_for_addon_host ~config) ~request_id)
+        with Eio.Cancel.Cancelled _ -> ())
+    | Some _, None | None, Some _ | None, None -> ()
+
+let recover_addon_acts ~(config : Workspace.config) =
+  Patchbay_addon_host.recover ~config ~emit:(emit_for_addon_host ~config)
+
 let install () =
   if Atomic.compare_and_set installed false true then begin
     chain_atomic_hook Workspace_hooks.observe_task_transition_fn
@@ -1170,17 +1169,13 @@ let install () =
         prev config ~task_id ~producer ~authority ~verification_id ~decision;
         observe_verification_verdict config ~task_id ~authority ~verification_id
           ~decision);
-    Tool_dispatch.register_dispatch_observer observe_tool_dispatch
+    Tool_dispatch.register_dispatch_observer observe_tool_dispatch;
+    Lane_addon_runtime.install_action_settled_observer on_addon_action_settled
   end
 
 let on_keeper_turn_finished ~base_path ~keeper_name =
   if Atomic.get installed then
-    let config_opt =
-      match Atomic.get active_config with
-      | Some cfg when String.equal cfg.base_path base_path -> Some cfg
-      | Some _ | None -> None
-    in
-    match (config_opt, Eio_context.get_root_switch_opt ()) with
+    match (active_config_for ~base_path, Eio_context.get_root_switch_opt ()) with
     | Some config, Some sw -> (
         try
           Eio.Switch.check sw;

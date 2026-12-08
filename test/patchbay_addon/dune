@@ -1,0 +1,12 @@
+; Standalone alcotest for masc.patchbay_addon.
+; Links only masc.patchbay_addon and masc.patchbay_stage, not the main masc lib.
+
+(tests
+ (names test_patchbay_addon)
+ (libraries
+  alcotest
+  unix
+  yojson
+  fs_compat
+  masc.patchbay_stage
+  masc.patchbay_addon))

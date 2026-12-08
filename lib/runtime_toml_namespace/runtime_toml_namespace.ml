@@ -41,6 +41,7 @@ type t =
   | Lane_addons
   | Session
   | Voice_bridge
+  | Board
   | Process_memory_log
 [@@deriving enumerate]
 
@@ -87,6 +88,7 @@ let key = function
   | Lane_addons -> "lane_addons"
   | Session -> "session"
   | Voice_bridge -> "voice_bridge"
+  | Board -> "board"
   | Process_memory_log -> "process_memory_log"
 ;;
 

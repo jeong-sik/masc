@@ -1393,9 +1393,10 @@ let from_librarian_point ~window_held_at ~accepted ~history_digest_at ~turn_boun
    request's input limit, the window less the output the request reserves,
    so it moves before the request goes out: to the end of what the
    Librarian read when that lies past the window, else to the turn boundary.
-   At a turn's first request the window is taken to reach what the next turn
-   grows to ([past_max_context]); later in the turn, the provider's count of
-   the request before ([past_max_context_in_turn]). A refusal that is not
+   It is read at a turn's first request, where the window is taken to reach
+   what the next turn grows to ([past_max_context]). A turn that grows past
+   the limit later closes at a tool boundary ([closing_at_input_limit]), and
+   the next turn's first request reads the signal. A refusal that is not
    typed fails the turn instead of moving the window. Every value is one the
    provider counted or the operator declared, and an unknown one gives no
    signal. *)
@@ -1507,28 +1508,6 @@ let past_max_context
     | Some _ as peak -> peak
     | None -> Keeper_model_input_ledger.last_input_tokens ledger
   in
-  window_past_input_limit ~input_limit ~peak_tokens ~continuity ~history_digest_at
-    ~turn_boundary ledger
-;;
-
-(* The size signal later in the turn (#52357). A request later in the turn
-   carries what the request before it carried and the round appended since,
-   so the provider's count of that request is the least this one carries.
-   Nothing else bounds a turn's own growth on a wire that nothing counts
-   before sending (an OpenAI-compatible one): its provider takes requests up
-   to its own window, past what the binding declares. A move changes the
-   prefix, so the provider's cache of the old window is lost on the next
-   request. The moved front opens the ledger's next window, so the turn
-   moves again only while a count passes the limit and there is somewhere
-   left to move before the turn boundary. *)
-let past_max_context_in_turn
-      ~(input_limit : Llm_provider.Input_budget.t option)
-      ~continuity ~history_digest_at ~turn_boundary
-      (ledger : Keeper_model_input_ledger.t option) =
-  let ( let* ) = Option.bind in
-  let* ledger = ledger in
-  let* input_limit = input_limit in
-  let* peak_tokens = Keeper_model_input_ledger.last_input_tokens ledger in
   window_past_input_limit ~input_limit ~peak_tokens ~continuity ~history_digest_at
     ~turn_boundary ledger
 ;;
@@ -2775,13 +2754,12 @@ let bounded_model_input_projection
          | None -> (Lazy.force cold_seed).Keeper_carried_front.seed)
       | None | Some No_read_end -> None
     in
-    (* A turn's first request carries the turn context under a turn boundary
-       the ledger's last request did not run under; a dispatch that takes up
-       the open turn again carries the context a second time and opens no
-       turn. That request reads what the next turn grows to. A later request
-       reads the provider's count of the request before it, which already
-       holds this turn's growth so far. Either way the turn keeps the front
-       the signal moved, held below. *)
+    (* Read at the turn's first request only: the one that carries the turn
+       context under a turn boundary the ledger's last request did not run
+       under. A dispatch that takes up the open turn again carries the
+       context a second time and opens no turn. The turn keeps the front the
+       signal moved, held below. A turn that grows past the limit later
+       closes at a tool boundary instead ([closing_at_input_limit]). *)
     let opens_turn =
       Keeper_model_input_ledger.opens_turn
         !(state.ledger)
@@ -2799,10 +2777,7 @@ let bounded_model_input_projection
         past_max_context ~input_limit:(Lazy.force input_limit) ~finished_turn
           ~continuity:(input_continuity ctx.request_input) ~history_digest_at
           ~turn_boundary:ctx.turn_boundary !(state.ledger)
-      else
-        past_max_context_in_turn ~input_limit:(Lazy.force input_limit)
-          ~continuity:(input_continuity ctx.request_input) ~history_digest_at
-          ~turn_boundary:ctx.turn_boundary !(state.ledger)
+      else None
     in
     (* Read before this request moves the ledger: where a window that stays
        opened, where it last sent its markers and what working state it
@@ -2909,9 +2884,9 @@ let bounded_model_input_projection
         in
         Log.Keeper.info
           ~keeper_name:ctx.keeper_name
-          "model input window moved past input limit runtime=%s opens_turn=%b \
+          "model input window moved past input limit runtime=%s \
            peak_tokens=%d input_limit=%d window_first_atom=%d front=%s"
-          ctx.runtime_id opens_turn signal.peak_tokens
+          ctx.runtime_id signal.peak_tokens
           (Llm_provider.Input_budget.to_int signal.input_limit)
           signal.window_first_atom
           (Yojson.Safe.to_string (Keeper_carried_front.seed_to_json moved));

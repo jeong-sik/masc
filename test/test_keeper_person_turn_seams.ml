@@ -224,19 +224,47 @@ let accepted = function
 ;;
 
 let test_a2_2_person_turn_seams () =
-  (* 1. Unpublished before Access.publish: resolve_turn_walk_owner treats
-        person_caller=None as fleet and rejects explicit person_caller. *)
-  (match
-     Masc.Keeper_agent_run.resolve_turn_walk_owner
+  (* 1. Unpublished before Access.publish: the process has no published Keeper
+        access, so engine_keeper_admission classifies every name as
+        Unregistered_keeper and resolve_turn_walk_owner fails closed for an
+        operator caller (person_caller=None) and a person caller alike. No
+        fleet walk owner is constructed before publication: single-user
+        Operator_mode left with #56530, and a fleet turn resolves only for a
+        registered Operator Keeper after publication. *)
+  let expect_operator_turn_refused label = function
+    | Ok _ -> Alcotest.fail (label ^ ": must not resolve a walk owner before publish")
+    | Error err ->
+      (match Keeper_account_refusal.of_core_error err with
+       | Some Keeper_account_refusal.Operator_turn_refused -> ()
+       | Some other ->
+         Alcotest.failf
+           "%s: expected Operator_turn_refused, got %s"
+           label
+           (Keeper_account_refusal.to_wire other)
+       | None ->
+         Alcotest.failf
+           "%s: expected a typed account refusal, got %s"
+           label
+           (Agent_core.Error.to_string err))
+  in
+  expect_operator_turn_refused
+    "operator caller before publish"
+    (Masc.Keeper_agent_run.resolve_turn_walk_owner
        ~keeper_name:"kp-any"
        ~turn_kind:Turn_record.Direct
        ~wake_reason:(Some Keeper_registry.Chat_request)
-       ~person_caller:None
-   with
-   | Ok (Driver.Fleet_keeper_turn { keeper_name = "kp-any" }) -> ()
-   | Ok _ -> Alcotest.fail "expected Fleet_keeper_turn when unpublished"
-   | Error err ->
-     Alcotest.failf "expected Ok before publish, got %s" (Agent_core.Error.to_string err));
+       ~person_caller:None);
+  expect_operator_turn_refused
+    "person caller before publish"
+    (Masc.Keeper_agent_run.resolve_turn_walk_owner
+       ~keeper_name:"kp-any"
+       ~turn_kind:Turn_record.Direct
+       ~wake_reason:(Some Keeper_registry.Chat_request)
+       ~person_caller:
+         (Some
+            { Payload.user_id = get (User_id.of_string (String.make 32 'c'))
+            ; Payload.stored_scope = Authorization_scope.all
+            }));
   Eio_main.run (fun env ->
     Eio.Switch.run (fun sw ->
       Eio_context.with_test_env

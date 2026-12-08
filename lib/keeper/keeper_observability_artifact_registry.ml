@@ -50,10 +50,10 @@ let retention_owner = function
 
 let retention_policy = function
   | Dated_jsonl_operator_window ->
-    "Operator_window dated JSONL pruning (MASC_JSONL_RETENTION_DAYS)"
-  | Startup_flat_file_mtime -> "MASC_JSONL_RETENTION_DAYS flat-file mtime pruning"
+    "Operator_window dated JSONL pruning (maintenance.jsonl_retention_days)"
+  | Startup_flat_file_mtime -> "maintenance.jsonl_retention_days flat-file mtime pruning"
   | Raw_trace_reachability_window ->
-    "TurnRecord reachability window, plus MASC_JSONL_RETENTION_DAYS mtime fallback"
+    "TurnRecord reachability window, plus maintenance.jsonl_retention_days mtime fallback"
   | Operator_owned_evidence ->
     "Exact referenced failure evidence is retained until explicit operator cleanup"
 ;;

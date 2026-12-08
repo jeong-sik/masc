@@ -10,7 +10,8 @@
 
     How far back the answer reaches is the log's retention window, not this
     module's: the server's prune pass removes the log's day files at the
-    workspace's window ([MASC_JSONL_RETENTION_DAYS], 30 days by default).
+    workspace's window ([maintenance.jsonl_retention_days] in runtime.toml,
+    30 days as shipped).
     Past that the change is gone from disk and no projection can recover it. *)
 
 type location =

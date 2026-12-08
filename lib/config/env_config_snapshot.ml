@@ -97,8 +97,6 @@ let runtime_entries =
     entry ~default:"52428800" "MASC_TELEMETRY_MAX_BYTES"
       "Telemetry JSONL byte cap. Positive values override; non-positive \
        disables byte-cap pruning.";
-    entry ~default:"60.0" "MASC_MAINTENANCE_PULSE_INTERVAL_SEC"
-      "Maintenance Pulse interval for orphan observation and channel dedup";
     entry ~default:"15.0" "MASC_SCHEDULE_RUNNER_INTERVAL_SEC"
       "Schedule runner due-row poll interval (seconds, floor 1.0); \
        stale_after is derived as interval x4";

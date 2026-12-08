@@ -622,6 +622,7 @@ let test_verification_outcome_and_evidence () =
     (verification_outcome (request (Some "superseded") [aggregate]) = Verification_superseded)
 
 let test_wire_work () =
+  (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let valid_goal_graphql =
     parse_json
       {|{
@@ -658,6 +659,7 @@ let test_wire_work () =
   Alcotest.(check bool) "paused resume verifying" true
     (g.phase = Wire_work.Paused Wire_work.Resume_verifying);
   (* Suspended PAUSED goal without resumePhase MUST be rejected *)
+  (* Hand JSON kept: resumePhase is deliberately null, and the payload is in [__typename] wire shape. *)
   let bad_paused_graphql =
     parse_json
       {|{
@@ -1505,28 +1507,41 @@ let test_wire_runtime () =
   Alcotest.(check bool)
     "mcp_clients_path uses GET /graphql?query=" true
     (String.starts_with ~prefix:"/graphql?query=" Wire_runtime.mcp_clients_path);
+  (* Normal mcpClients replies are typed [Mcp_clients_graphql_t.query_root]
+     values encoded with [atdgen] inside the GraphQL [data] envelope. *)
+  let mcp_clients_reply (root : Mcp_clients_graphql_t.query_root) =
+    `Assoc
+      [
+        ( "data",
+          Yojson.Safe.from_string (Mcp_clients_graphql_j.string_of_query_root root)
+        );
+      ]
+  in
   let snap =
     expect_ok "graphql mcpClients"
       (Wire_runtime.decode_mcp_clients
-         (parse_json
-            {|{
-              "data": {
-                "mcpClients": {
-                  "readFailures": [],
-                  "clients": [{
-                    "name": "claude-desktop",
-                    "agentType": "mcp_client",
-                    "keeperName": null,
-                    "keeperId": null,
-                    "status": "ACTIVE",
-                    "currentTask": null,
-                    "sessionBoundAt": "2026-11-21T18:00:00Z",
-                    "lastSeen": "2026-11-21T18:04:00Z",
-                    "capabilities": ["tools"]
-                  }]
-                }
-              }
-            }|}))
+         (mcp_clients_reply
+            Mcp_clients_graphql_t.
+              {
+                mcp_clients =
+                  {
+                    read_failures = [];
+                    clients =
+                      [
+                        {
+                          name = "claude-desktop";
+                          agent_type = "mcp_client";
+                          keeper_name = None;
+                          keeper_id = None;
+                          status = ACTIVE;
+                          current_task = None;
+                          session_bound_at = Some "2026-11-21T18:00:00Z";
+                          last_seen = Some "2026-11-21T18:04:00Z";
+                          capabilities = [ "tools" ];
+                        };
+                      ];
+                  };
+              }))
   in
   Alcotest.(check (list string)) "no readFailures" [] snap.read_failures;
   let first_client = List.hd snap.clients in
@@ -1535,26 +1550,28 @@ let test_wire_runtime () =
   let partial_snap =
     expect_ok "graphql mcpClients partial readFailures"
       (Wire_runtime.decode_mcp_clients
-         (parse_json
-            {|{
-              "data": {
-                "mcpClients": {
-                  "readFailures": ["  keeper_registry: timeout  ", "", "   "],
-                  "clients": []
-                }
-              }
-            }|}))
+         (mcp_clients_reply
+            Mcp_clients_graphql_t.
+              {
+                mcp_clients =
+                  {
+                    read_failures = [ "  keeper_registry: timeout  "; ""; "   " ];
+                    clients = [];
+                  };
+              }))
   in
   Alcotest.(check int) "partial empty clients" 0
     (List.length partial_snap.clients);
   Alcotest.(check (list string)) "readFailures trimmed and non-blank"
     [ "keeper_registry: timeout" ] partial_snap.read_failures;
+  (* Hand JSON kept: an errors-only envelope has no [data], so there is no query_root to encode. *)
   (match
      Wire_runtime.decode_mcp_clients
        (parse_json {|{ "errors": [{ "message": "forbidden" }] }|})
    with
    | Error msg -> Alcotest.(check string) "graphql error message" "forbidden" msg
    | Ok _ -> Alcotest.fail "expected GraphQL errors envelope to fail closed");
+  (* Hand JSON kept: lastSeen is deliberately not a timestamp, the malformed input under test. *)
   (match
      Wire_runtime.decode_mcp_clients
        (parse_json
@@ -2450,6 +2467,7 @@ let test_live_round1_wire_payloads () =
 
   (* P1-2: Live GraphQL Query.planning with criterionReview.state,
      GoalMeasure union variants, and taskBacklog counts object *)
+  (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let live_planning_json =
     parse_json
       {|{
@@ -3428,6 +3446,7 @@ let test_v25_data_pipeline_decoders () =
     (List.hd companies_2d_later).turns_24h;
   Alcotest.(check (float 0.01)) "company cost_24h_usd = 0.35" 0.35 cg.cost_24h_usd;
   (* 6. Planning backlog, Board signal filter, workspace-memory fallback, Config KO/EN labels *)
+  (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let _, backlog =
     expect_ok "decode_planning_graphql backlog counts"
       (Wire_work.decode_planning_graphql ~observed_at:t0
@@ -3435,12 +3454,14 @@ let test_v25_data_pipeline_decoders () =
             {|{ "data": { "planning": { "__typename": "PlanningSnapshot", "goals": [], "taskBacklog": { "todo": 5, "claimed": 2, "inProgress": 3, "awaitingVerification": 0, "done": 9, "cancelled": 1 } } } }|}))
   in
   Alcotest.(check int) "backlog done = 9" 9 backlog.done_total;
+  (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   ignore
     (expect_err "GoalStoreUnavailable returns Error"
        (Wire_work.decode_planning_graphql ~observed_at:t0
           (parse_json
              {|{ "data": { "planning": { "__typename": "GoalStoreUnavailable", "reason": "NOT_JSON", "field": null, "file": "/tmp/goals.json", "mirror": { "status": "MIRROR_ABSENT", "goalCount": null }, "resetStep": "RESET_GOAL_STORE" } } }|}))
       : string);
+  (* Hand JSON kept: [data] is null with an errors list, so there is no query_root to encode. *)
   ignore
     (expect_err "GraphQL errors envelope returns Error"
        (Wire_work.decode_planning_graphql ~observed_at:t0
@@ -7556,26 +7577,66 @@ let test_wave3_live_wire_codecs () =
     (Wire_work.is_valid_notes_hash (String.sub valid_hash 0 63));
   Alcotest.(check bool) "rejects non-hex" false
     (Wire_work.is_valid_notes_hash (String.make 64 'z'));
+  (* The TUI reads harnessHealth over GraphQL (#57836), so the reply is a
+     typed [Harness_health_graphql_t.query_root] encoded with [atdgen] inside
+     the GraphQL [data] envelope, as the test_app stub does (#57860). *)
+  let hh_root : Harness_health_graphql_t.query_root =
+    Harness_health_graphql_t.
+      {
+        harness_health =
+          {
+            generated_at = 1795254000.0;
+            scope_note = "last 7d";
+            overview =
+              {
+                evaluator_status = HEALTHY;
+                fallback_ratio = 0.05;
+                last_signal_at = Some 1795253900.0;
+              };
+            calibration =
+              {
+                total_verdicts = 20;
+                approve_count = 16;
+                reject_count = 4;
+                labeled_count = 10;
+                false_positive_count = 1;
+                false_negative_count = 0;
+                agreement_rate = 0.90;
+                fallback_count = 1;
+                distinct_runtime_count = 2;
+                verdicts_with_generator_runtime = 18;
+                distinct_runtime_rate = Some 0.85;
+                recent_fallback_reasons = [ "timeout" ];
+                unreadable_record_count = 0;
+              };
+            recent_verdicts =
+              [
+                {
+                  timestamp = 1795253900.0;
+                  task_id = "task-1";
+                  task_title = "Ship Wave 3";
+                  agent_name = "alpha";
+                  gate = STRUCTURED_TOOL;
+                  decision = APPROVE;
+                  reason = "";
+                  evaluator_runtime = "opus";
+                  fallback_reason = None;
+                  notes_hash = valid_hash;
+                };
+              ];
+            recent_verdicts_unreadable_count = 0;
+          };
+      }
+  in
   let hh =
     expect_ok "decode_harness_health"
       (Wire_work.decode_harness_health
-         (parse_json
-            (Printf.sprintf
-               {|{
-                 "data": {
-                   "harnessHealth": {
-                     "generatedAt": 1795254000.0,
-                     "scopeNote": "last 7d",
-                     "overview": { "evaluatorStatus": "HEALTHY", "fallbackRatio": 0.05, "lastSignalAt": 1795253900.0 },
-                     "calibration": { "totalVerdicts": 20, "approveCount": 16, "rejectCount": 4, "labeledCount": 10, "falsePositiveCount": 1, "falseNegativeCount": 0, "agreementRate": 0.90, "fallbackCount": 1, "distinctRuntimeCount": 2, "verdictsWithGeneratorRuntime": 18, "distinctRuntimeRate": 0.85, "recentFallbackReasons": ["timeout"], "unreadableRecordCount": 0 },
-                     "recentVerdicts": [
-                       { "timestamp": 1795253900.0, "taskId": "task-1", "taskTitle": "Ship Wave 3", "agentName": "alpha", "gate": "STRUCTURED_TOOL", "decision": "APPROVE", "reason": "", "evaluatorRuntime": "opus", "fallbackReason": null, "notesHash": %S }
-                     ],
-                     "recentVerdictsUnreadableCount": 0
-                   }
-                 }
-               }|}
-               valid_hash)))
+         (`Assoc
+            [
+              ( "data",
+                Yojson.Safe.from_string
+                  (Harness_health_graphql_j.string_of_query_root hh_root) );
+            ]))
   in
   Alcotest.(check string) "harness evaluator_status" "healthy" hh.evaluator_status;
   Alcotest.(check string) "harness gate" "structured_tool"
@@ -8017,6 +8078,7 @@ let test_wave3_live_wire_codecs () =
           (parse_json
              {|{ "result": { "task_id": "t1", "verification_id": "v1", "evidence": { "access": "available", "items": [{ "kind": "mystery" }] } } }|}))
       : string);
+  (* Hand JSON kept: a non-object body is deliberately malformed; no atdgen value encodes it. *)
   ignore
     (expect_err "decode_harness_health malformed non-object rejected"
        (Wire_work.decode_harness_health (parse_json "[]"))
@@ -9431,6 +9493,7 @@ let test_wave4_layer4_wire_codecs () =
   Alcotest.(check string) "exact run detail run_id" "run-99" rd.run_id;
   Alcotest.(check (option string)) "exact run skill evidence" (Some "verified")
     rd.skill_evidence_state;
+  (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let vr =
     expect_ok "decode_verification_runs"
       (Wire_runtime.decode_verification_runs
@@ -9447,6 +9510,7 @@ let test_wave4_layer4_wire_codecs () =
     (List.hd vr.runs).status;
   Alcotest.(check (option string)) "verification run detail" (Some "mismatch")
     (List.hd vr.runs).detail;
+  (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let gvr =
     expect_ok "decode_goal_verification_runs"
       (Wire_runtime.decode_goal_verification_runs

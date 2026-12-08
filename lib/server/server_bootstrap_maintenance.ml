@@ -608,7 +608,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
      match
        Tool_metrics_persist.hydrate
          ~base_path:tool_metrics_base_path
-         ~retention_days:(Env_config_core.jsonl_retention_days ())
+         ~retention_days:(Env_config_runtime_services.Maintenance.jsonl_retention_days ())
      with
      | Ok report ->
        Log.Metrics.info
@@ -905,19 +905,12 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
                Server_runtime_startup_maintenance.prune_jsonl_at_resolved_window
                  ~base_path:config.base_path
              in
-             List.iter
-               (fun diagnostic ->
-                  Log.Server.warn
-                    "periodic JSONL prune: ignoring runtime.toml [maintenance]: %s"
-                    (Server_maintenance_toml_config.diagnostic_to_string diagnostic))
-               outcome.diagnostics;
              if outcome.pruned > 0
              then
                Log.Server.info
-                 "periodic JSONL prune: pruned %d day-files (retention=%dd from %s)"
+                 "periodic JSONL prune: pruned %d day-files (retention=%dd)"
                  outcome.pruned
                  outcome.days
-                 (Server_runtime_startup_maintenance.retention_source_label outcome.source)
            with
            | Eio.Cancel.Cancelled _ as e -> raise e
            | exn ->

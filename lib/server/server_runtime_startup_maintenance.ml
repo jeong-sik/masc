@@ -105,24 +105,14 @@ let prune_shared_jsonl_stores ~days ~masc_root =
 type jsonl_prune_outcome = {
   pruned : int;
   days : int;
-  source : Server_maintenance_toml_config.source;
-  diagnostics : Server_maintenance_toml_config.diagnostic list;
 }
 
-let retention_source_label = function
-  | Server_maintenance_toml_config.Env -> "env"
-  | Server_maintenance_toml_config.Toml -> "runtime.toml"
-  | Server_maintenance_toml_config.Default -> "default"
-
-(* One prune at the workspace's resolved window. The startup pass and the
-   24h periodic pass both call this, so the window comes from the same
-   env -> runtime.toml -> default order in both. *)
+(* One prune at the configured window. The startup pass and the 24h
+   periodic pass both call this, so both read the window from the one
+   [maintenance.jsonl_retention_days] reader. *)
 let prune_jsonl_at_resolved_window ~base_path =
   let masc_root = Common.masc_dir_from_base_path ~base_path in
-  let config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  let days, source, diagnostics =
-    Server_maintenance_toml_config.resolve_retention_days ~config_path
-  in
+  let days = Env_config_runtime_services.Maintenance.jsonl_retention_days () in
   let invalidate = ref true in
   let pruned = Fun.protect ~finally:(fun () ->
     if !invalidate then Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Telemetry)
@@ -130,22 +120,14 @@ let prune_jsonl_at_resolved_window ~base_path =
       let removed = prune_shared_jsonl_stores ~days ~masc_root in
       invalidate := removed > 0;
       removed) in
-  { pruned;
-    days;
-    source;
-    diagnostics }
+  { pruned; days }
 
 let startup_prune_jsonl (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
   let outcome = prune_jsonl_at_resolved_window ~base_path:config.base_path in
-  List.iter
-    (fun diagnostic ->
-       Log.Misc.warn "startup prune: ignoring runtime.toml [maintenance]: %s"
-         (Server_maintenance_toml_config.diagnostic_to_string diagnostic))
-    outcome.diagnostics;
   if outcome.pruned > 0 then
-    Log.Misc.info "startup prune: pruned %d old JSONL day-files (retention=%dd from %s)"
-      outcome.pruned outcome.days (retention_source_label outcome.source)
+    Log.Misc.info "startup prune: pruned %d old JSONL day-files (retention=%dd)"
+      outcome.pruned outcome.days
 
 
 (** Inventory maintenance excludes guest start/adoption through deletion.
@@ -851,8 +833,7 @@ let sweep_stale_temp_orphans
 let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
   let base_path = config.base_path in
-  let config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  let days, _, _ = Server_maintenance_toml_config.resolve_retention_days ~config_path in
+  let days = Env_config_runtime_services.Maintenance.jsonl_retention_days () in
   let atomic, locks, shutdown_res, verifier_res, temp =
     Systhread_host.run ~label:"orphan-hygiene-sweep" (fun () ->
       let atomic = sweep_atomic_orphans ~base_path in

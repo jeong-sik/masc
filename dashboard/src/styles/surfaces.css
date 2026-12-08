@@ -1181,7 +1181,20 @@ body[data-resizing="row"] {
 .rack-module[data-lamp="on"], .rack-facts[data-lamp="on"] { --rack-lamp: var(--ok-fg); }
 .rack-module[data-lamp="busy"], .rack-facts[data-lamp="busy"] { --rack-lamp: var(--warn-fg); }
 .rack-module[data-lamp="trouble"], .rack-facts[data-lamp="trouble"] { --rack-lamp: var(--err-fg); }
-.rack-lamp { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--rack-lamp, var(--fg-3)); }
+/* An LED: off is a hollow ring, the others glow in the lamp colour, and `busy` (starting, cleaning, detaching) blinks
+   because it is the one state where the module itself is changing. */
+.rack-lamp { flex: none; width: 8px; height: 8px; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1px var(--fg-3); }
+.rack-module[data-lamp="on"] .rack-lamp, .rack-facts[data-lamp="on"] .rack-lamp,
+.rack-module[data-lamp="busy"] .rack-lamp, .rack-facts[data-lamp="busy"] .rack-lamp,
+.rack-module[data-lamp="trouble"] .rack-lamp, .rack-facts[data-lamp="trouble"] .rack-lamp {
+  background: var(--rack-lamp);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--rack-lamp) 75%, transparent);
+}
+.rack-module[data-lamp="busy"] .rack-lamp, .rack-facts[data-lamp="busy"] .rack-lamp { animation: rack-lamp-gate 1.2s ease-in-out infinite; }
+@keyframes rack-lamp-gate { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .rack-module[data-lamp="busy"] .rack-lamp, .rack-facts[data-lamp="busy"] .rack-lamp { animation: none; }
+}
 .rack-module-top { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-11); color: var(--fg-2); }
 .rack-module-ask { margin-left: auto; color: var(--warn-fg); }
 .rack-module-title { font-size: var(--fs-13); font-weight: 600; overflow-wrap: anywhere; }

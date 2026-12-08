@@ -171,13 +171,16 @@
 
 .ln-spot-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-1);
   min-width: 0;
 }
 
+/* The name keeps room for itself; the lamps move under it instead of cutting it short. */
 .ln-spot-identity {
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1025,6 +1028,9 @@
   min-width: 0;
 }
 
+.ln-outbound-chip .ln-led,
+.ln-mod-chip .ln-led { margin-right: 0; }
+
 .ln-outbound-chip:hover {
   background: var(--bg-3);
   color: var(--fg-1);
@@ -1059,6 +1065,46 @@
 .ln-task-chip[data-tone="info"] { border-left: 2px solid var(--info-fg, var(--selection-border)); }
 .ln-task-chip[data-tone="warn"] { border-left: 2px solid var(--warn-fg); }
 .ln-task-chip[data-tone="bad"] { border-left: 2px solid var(--err-fg); }
+
+/* A held Task is held by the running turn (gate open) or sits held while nothing turns on it (gate shut).
+   A rejected Task keeps its red stripe: the rejection is not hidden by which turn holds it. */
+.ln-task-chip[data-drive="this_turn"]:not([data-tone="bad"]) {
+  border-color: var(--ok-border, var(--line-2));
+  border-left: 3px solid var(--ok-fg);
+  background: color-mix(in oklch, var(--ok-fg) 8%, var(--bg-2));
+}
+.ln-task-chip[data-drive="this_turn"][data-tone="bad"] { background: color-mix(in oklch, var(--ok-fg) 8%, var(--bg-2)); }
+.ln-task-chip[data-drive="not_now"] { opacity: 0.8; }
+.ln-task-chip[data-drive="not_now"]:hover,
+.ln-task-chip[data-drive="not_now"]:focus-visible { opacity: 1; }
+
+.ln-task-drive {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-size: var(--fs-10);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ln-task-drive[data-drive="this_turn"] { color: var(--ok-fg); }
+.ln-task-drive[data-drive="not_now"] { color: var(--fg-3); }
+
+.ln-task-drive-lamp {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.ln-task-drive[data-drive="this_turn"] .ln-task-drive-lamp {
+  background: var(--ok-fg);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--ok-fg) 75%, transparent);
+  animation: ln-lamp-gate 1.2s ease-in-out infinite;
+}
+.ln-task-drive[data-drive="not_now"] .ln-task-drive-lamp { box-shadow: inset 0 0 0 1px var(--fg-3); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ln-task-drive[data-drive="this_turn"] .ln-task-drive-lamp { animation: none; }
+}
 
 .ln-task-chip-top {
   display: flex;
@@ -1236,6 +1282,124 @@
 .ln-pill[data-tone="info"] { background: var(--info-soft, var(--selection-bg)); border-color: var(--info-border, var(--selection-border)); color: var(--info-fg, var(--fg-1)); }
 .ln-pill[data-tone="err"],
 .ln-pill[data-tone="bad"] { background: var(--err-soft); border-color: var(--err-border); color: var(--err-fg); }
+
+/* Module lamps (module-lamps.ts): ACT (is it running) and ERR (is it at fault) light apart, as on a synth panel. */
+.ln-lamps {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-pill);
+  background: var(--bg-0, var(--bg-1));
+  font-size: var(--fs-10);
+  font-weight: 600;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+
+.ln-lamp {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-2);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--fg-3) 40%, transparent);
+}
+
+.ln-lamps[data-act="pulse"] .ln-lamp[data-lamp="act"],
+.ln-lamps[data-act="lit"] .ln-lamp[data-lamp="act"] {
+  background: var(--ok-fg);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--ok-fg) 75%, transparent);
+}
+.ln-lamps[data-act="pulse"] .ln-lamp[data-lamp="act"] { animation: ln-lamp-gate 1.2s ease-in-out infinite; }
+.ln-lamps[data-act="pulse"] { color: var(--ok-fg); border-color: var(--ok-border); }
+.ln-lamps[data-act="lit"] { color: var(--ok-fg); }
+.ln-lamps[data-act="dim"] .ln-lamp[data-lamp="act"] { background: color-mix(in oklch, var(--ok-fg) 45%, var(--bg-3)); box-shadow: none; }
+.ln-lamps[data-act="amber"] .ln-lamp[data-lamp="act"] { background: var(--warn-fg); box-shadow: none; }
+.ln-lamps[data-act="amber"] { color: var(--warn-fg); }
+.ln-lamps[data-act="changing"] .ln-lamp[data-lamp="act"] {
+  background: var(--warn-fg);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--warn-fg) 70%, transparent);
+  animation: ln-lamp-gate 1.2s ease-in-out infinite;
+}
+.ln-lamps[data-act="changing"] { color: var(--warn-fg); }
+.ln-lamps[data-act="off"] .ln-lamp[data-lamp="act"] { background: transparent; box-shadow: inset 0 0 0 1px var(--fg-3); }
+.ln-lamps[data-act="off"] { color: var(--fg-3); }
+
+/* Gate LED of a schedule row: the same ACT lights as a module lamp, without the written label. */
+.ln-led {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--line-2);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--fg-3) 40%, transparent);
+}
+.ln-led[data-act="pulse"] {
+  background: var(--ok-fg);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--ok-fg) 75%, transparent);
+  animation: ln-lamp-gate 1.2s ease-in-out infinite;
+}
+.ln-led[data-act="lit"] {
+  background: var(--ok-fg);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--ok-fg) 75%, transparent);
+}
+.ln-led[data-act="err"] {
+  background: var(--err-fg);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--err-fg) 80%, transparent);
+}
+.ln-led[data-act="dim"] { background: color-mix(in oklch, var(--ok-fg) 45%, var(--bg-3)); box-shadow: none; }
+.ln-led[data-act="off"] { background: transparent; box-shadow: inset 0 0 0 1px var(--fg-3); }
+
+.ln-goal-moving {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--fg-3);
+}
+.ln-goal-moving[data-moving="true"] { color: var(--ok-fg); }
+
+.ln-sched-tail {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.ln-sched-until {
+  font-size: var(--fs-10);
+  font-weight: 600;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.ln-sched-until[data-overdue="true"] { color: var(--warn-fg); }
+
+.ln-lamp[data-lamp="err"] {
+  margin-left: 4px;
+  background: var(--err-fg);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--err-fg) 80%, transparent);
+}
+.ln-lamp-label[data-lamp="err"] { color: var(--err-fg); }
+.ln-lamps[data-fault="err"] { border-color: var(--err-border); }
+.ln-lamps[data-fault="retry"] { border-color: var(--warn-border); }
+.ln-lamps[data-fault="retry"] .ln-lamp[data-lamp="err"] {
+  background: var(--warn-fg);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--warn-fg) 70%, transparent);
+}
+.ln-lamps[data-fault="retry"] .ln-lamp-label[data-lamp="err"] { color: var(--warn-fg); }
+
+@keyframes ln-lamp-gate {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ln-lamps[data-act="pulse"] .ln-lamp[data-lamp="act"],
+  .ln-lamps[data-act="changing"] .ln-lamp[data-lamp="act"] { animation: none; }
+  .ln-led[data-act="pulse"] { animation: none; }
+}
 
 .ln-pill--interactive {
   display: inline-block;

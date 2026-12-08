@@ -9,7 +9,7 @@ import { markViewSnapshot, resetObserverStateForTests, viewProvenance } from '..
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { observedAbsent } from '../../core/resource-cache'
+import { observedAbsent, observedValue } from '../../core/resource-cache'
 import type { KeeperRosterItem } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
 import { decodeSubscriptionConfig, SUBSCRIPTIONS_PATH } from '../runtime/addon-subscriptions'
@@ -19,11 +19,19 @@ import type { GoalItem, TaskItem } from '../work/types'
 import {
   buildWorkflowLanes,
   classifyNonUrgentKeeperActivity,
+  countTaskDrives,
   matchesLaneLens,
+  keeperActivity,
+  laneActivity,
   matchesLaneQuery,
+  scheduleDrive,
   shortRuntimeLabel,
+  taskDrive,
+  taskDriveSummary,
+  turnViewOf,
 } from './lanes-model'
 import { preloadLanesSubroute } from './index'
+import { addonAct, keeperFaultLight, scheduleUntilText, subscriptionLamp } from './module-lamps'
 import { WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
@@ -598,6 +606,9 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(spotA.statusLabel).toBe('실행 중 · 오류')
     expect(spotA.tone).toBe('bad')
     expect(spotA.whyText).toContain('rate limit reached')
+    // The lamps read it as two facts: a turn runs (ACT) and the fault blocks it (ERR).
+    expect(spotA.activity).toBe('turning')
+    expect(keeperFaultLight(spotA.faultState)).toBe('err')
 
     // Idle Keepers with omitted or 0 holding count + wait_until_due heads stay in idleKeepers.
     expect(snap.idleKeepers.map((k) => k.name)).toEqual(['idle-omitted-holding', 'idle-zero-holding'])
@@ -1838,6 +1849,182 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(guardSnap.addonServices.find((s) => s.moduleId === 'op-obs')?.role).toBe('operator_observation')
     expect(guardSnap.addonServices.find((s) => s.moduleId === 'unresolved-tools')?.role).toBe('unknown_scope_tools')
     expect(guardSnap.addonServices.find((s) => s.moduleId === 'unresolved-obs')?.role).toBe('unknown_observation')
+  })
+})
+
+describe('Keeper lamps: ACT and ERR are read apart', () => {
+  const turn = (activity: string) => ({
+    lane: 'main',
+    started_at_unix: 100,
+    preview: { status_text: 'running', activity, updated_at_unix: 101, preparation: null, open_activities: [], work_context: null, text_tail: '', last_tool: null, last_failure: null, revision: 1 },
+  })
+
+  it('maps the roster fault state one-to-one onto the ERR lamp', () => {
+    expect(keeperFaultLight('none')).toBe('none')
+    expect(keeperFaultLight('active_fault')).toBe('err')
+    expect(keeperFaultLight('recovering_turn')).toBe('retry')
+  })
+
+  it('keeps a running Keeper turning while ERR follows its fault state', () => {
+    const snap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: [
+        makeKeeper('runs-health-fails', { health: 'failing', runtime_blocker_summary: 'auth expired', active_turn: turn('streaming') }),
+        makeKeeper('runs-attempt-fails', { active_turn: turn('failed') }),
+        makeKeeper('runs-clean', { active_turn: turn('streaming') }),
+        makeKeeper('idle-blocked', { runtime_blocker_summary: 'auth expired' }),
+        makeKeeper('paused-keeper', { paused: true }),
+      ],
+      goals: [],
+      // A held Task puts the paused Keeper in a lane, where its lamps are drawn.
+      tasks: [makeTask('t-paused', '멈춘 채 쥔 Task', 'InProgress', 'paused-keeper', null)],
+    })
+    const node = (name: string) => snap.lanes.flatMap((lane) => lane.keepers).find((k) => k.name === name)!
+    const spot = (name: string) => snap.spotlight.find((s) => s.name === name)
+
+    // Past failures with a turn that goes on are a retry (amber); a failed attempt inside the turn is a fault (red).
+    expect(keeperActivity(node('runs-health-fails'), 'live')).toBe('turning')
+    expect(node('runs-health-fails').faultState).toBe('recovering_turn')
+    expect(keeperActivity(node('runs-attempt-fails'), 'live')).toBe('turning')
+    expect(node('runs-attempt-fails').faultState).toBe('active_fault')
+    expect(keeperActivity(node('runs-clean'), 'live')).toBe('turning')
+    expect(node('runs-clean').faultState).toBe('none')
+
+    expect(keeperActivity(node('idle-blocked'), 'live')).toBe('idle')
+    expect(spot('idle-blocked')?.statusKind).toBe('failing')
+
+    expect(keeperActivity(node('paused-keeper'), 'live')).toBe('down')
+
+    // A flow's ACT lamp takes its most active Keeper; a flow with no Keeper draws no lamp.
+    expect(laneActivity([node('paused-keeper'), node('idle-blocked')], 'live')).toBe('idle')
+    expect(laneActivity([node('paused-keeper'), node('runs-clean')], 'live')).toBe('turning')
+    expect(laneActivity([node('paused-keeper')], 'live')).toBe('down')
+    expect(laneActivity([], 'live')).toBeNull()
+  })
+})
+
+describe('turnViewOf: when a turns read counts as not current', () => {
+  it('keeps a read live while it only waits to be refetched, and calls it stale after a failed refresh', () => {
+    const turns = new Map<string, never>()
+    // `stale` alone is routine: an event invalidated the read and nobody refetched it yet.
+    expect(turnViewOf(observedValue(turns, 1_000, true))).toBe('live')
+    expect(turnViewOf(observedValue(turns, 1_000, false))).toBe('live')
+    const failedRefresh = {
+      kind: 'value' as const,
+      data: turns,
+      stale: true,
+      updatedAt: 1_000,
+      refreshError: { kind: 'network' as const, status: null, code: null, message: 'offline', retryable: true },
+    }
+    expect(turnViewOf(failedRefresh)).toBe('stale')
+    expect(turnViewOf({ kind: 'loading' })).toBe('live')
+  })
+})
+
+describe('keeperActivity: every branch of the ACT lamp', () => {
+  const turn = {
+    lane: 'main',
+    started_at_unix: 100,
+    preview: { status_text: 'running', activity: 'streaming', updated_at_unix: 101, preparation: null, open_activities: [], work_context: { task_id: 't-x', start_reasons: [] }, text_tail: '', last_tool: null, last_failure: null, revision: 1 },
+  }
+  const snap = buildWorkflowLanes({
+    rack: null,
+    subscriptions: null,
+    schedules: [],
+    keepers: [makeKeeper('k-base', { active_turn: turn })],
+    goals: [],
+    tasks: [makeTask('t-x', '쥔 Task', 'InProgress', 'k-base', null)],
+  })
+  const turning = snap.lanes.flatMap((lane) => lane.keepers).find((k) => k.name === 'k-base')!
+  const stopped = { ...turning, running: false, resting: false, offline: false, paused: false, needsOperatorStart: false }
+
+  it('reads a running Keeper as turning, and a stopped one by why it is stopped', () => {
+    expect(keeperActivity(turning, 'live')).toBe('turning')
+    expect(keeperActivity(stopped, 'live')).toBe('idle')
+    expect(keeperActivity({ ...stopped, resting: true }, 'live')).toBe('resting')
+    expect(keeperActivity({ ...stopped, offline: true }, 'live')).toBe('down')
+    expect(keeperActivity({ ...stopped, paused: true }, 'live')).toBe('down')
+    expect(keeperActivity({ ...stopped, needsOperatorStart: true }, 'live')).toBe('down')
+  })
+
+  it('puts a stopped state ahead of resting, and a running turn ahead of both', () => {
+    expect(keeperActivity({ ...stopped, resting: true, paused: true }, 'live')).toBe('down')
+    expect(keeperActivity({ ...turning, resting: true, paused: true }, 'live')).toBe('turning')
+  })
+
+  it('does not see the turns of a Keeper without a roster row, or of a stale read', () => {
+    expect(keeperActivity({ ...turning, roster: null }, 'live')).toBe('unobserved')
+    expect(keeperActivity(turning, 'stale')).toBe('unobserved')
+    // A stale read still shows a Keeper that was stopped when it was read.
+    expect(keeperActivity({ ...stopped, paused: true }, 'stale')).toBe('down')
+    expect(laneActivity([turning, { ...stopped, paused: true }], 'stale')).toBe('down')
+    expect(laneActivity([{ ...turning, roster: null }, { ...stopped, resting: true }], 'live')).toBe('resting')
+  })
+})
+
+describe('taskDrive: whether a held Task moves now', () => {
+  it('marks the Task the running turn names, and holds other held Tasks as not moving', () => {
+    const snap = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: [
+        makeKeeper('turning-keeper', {
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 100,
+            preview: { status_text: 'running', activity: 'streaming', updated_at_unix: 101, preparation: null, open_activities: [], work_context: { task_id: 't-now', start_reasons: [] }, text_tail: '', last_tool: null, last_failure: null, revision: 1 },
+          },
+        }),
+        makeKeeper('turning-no-task', {
+          active_turn: {
+            lane: 'main',
+            started_at_unix: 100,
+            preview: { status_text: 'running', activity: 'streaming', updated_at_unix: 101, preparation: null, open_activities: [], work_context: null, text_tail: '', last_tool: null, last_failure: null, revision: 1 },
+          },
+        }),
+        makeKeeper('idle-keeper'),
+      ],
+      goals: [],
+      tasks: [
+        makeTask('t-now', '지금', 'InProgress', 'turning-keeper', null),
+        makeTask('t-held', '쥐고만 있음', 'InProgress', 'turning-keeper', null),
+        makeTask('t-todo', '아직', 'Todo', 'turning-keeper', null),
+        makeTask('t-blind', '턴이 Task 를 안 밝힘', 'Claimed', 'turning-no-task', null),
+        makeTask('t-idle', '멈춘 Keeper', 'InProgress', 'idle-keeper', null),
+      ],
+    })
+    const keeper = (name: string) => snap.lanes.flatMap((lane) => lane.keepers).find((k) => k.name === name)!
+    const drive = (name: string, taskId: string) => {
+      const k = keeper(name)
+      return taskDrive(k.assignedTasks.find((t) => t.id === taskId)!, k, 'live')
+    }
+    expect(drive('turning-keeper', 't-now')).toBe('this_turn')
+    expect(drive('turning-keeper', 't-held')).toBe('not_now')
+    expect(drive('turning-keeper', 't-todo')).toBeNull()
+    expect(drive('turning-no-task', 't-blind')).toBe('unknown')
+    expect(drive('idle-keeper', 't-idle')).toBe('not_now')
+
+    // A flow counts the Tasks its running turns hold, apart from Tasks it cannot tell about.
+    const allKeepers = snap.lanes.flatMap((lane) => lane.keepers)
+    expect(countTaskDrives(allKeepers, 'live')).toEqual({ moving: 1, unknown: 1 })
+    expect(countTaskDrives(allKeepers.filter((k) => k.name !== 'turning-keeper' && k.name !== 'turning-no-task'), 'live')).toEqual({ moving: 0, unknown: 0 })
+    expect(countTaskDrives([], 'live')).toEqual({ moving: 0, unknown: 0 })
+
+    // Turns that are not current are not drawn as running: a Task they held reads unknown, not this_turn.
+    expect(drive('turning-keeper', 't-now')).toBe('this_turn')
+    const turningKeeper = keeper('turning-keeper')
+    expect(taskDrive(turningKeeper.assignedTasks.find((t) => t.id === 't-now')!, turningKeeper, 'stale')).toBe('unknown')
+    expect(countTaskDrives(allKeepers, 'stale').moving).toBe(0)
+  })
+
+  it('writes the footer line from the counts without calling unknown "none"', () => {
+    expect(taskDriveSummary({ moving: 2, unknown: 0 })).toEqual({ light: 'pulse', text: '지금 턴이 잡은 Task 2건' })
+    expect(taskDriveSummary({ moving: 1, unknown: 3 })).toEqual({ light: 'pulse', text: '지금 턴이 잡은 Task 1건 · 확인 안 됨 3건' })
+    expect(taskDriveSummary({ moving: 0, unknown: 2 })).toEqual({ light: 'unseen', text: '확인 안 됨 2건' })
+    expect(taskDriveSummary({ moving: 0, unknown: 0 })).toEqual({ light: 'dim', text: '지금 턴이 잡은 Task 없음' })
   })
 })
 
@@ -3615,7 +3802,9 @@ describe('WorkflowsTab DOM integration', () => {
     // Recovering running Keeper with real Detail_row runtime_blocker_summary renders blue `info` tone without red `차단 · 오류 동반`.
     const spotMsx = container.querySelector('[data-testid="lanes-spotlight-card-msx-bot"]')!
     expect(spotMsx.getAttribute('data-tone')).toBe('info')
-    expect(spotMsx.textContent).toContain('실행 중 · 재시도')
+    // The lamps carry what the running pill used to: a turn runs (ACT pulse) and its earlier failure is a retry (amber ERR), not a fault.
+    expect(spotMsx.querySelector('.ln-lamps[data-act="pulse"][data-fault="retry"]')).not.toBeNull()
+    expect(spotMsx.querySelector('.ln-lamps[data-fault="err"]')).toBeNull()
     expect(spotMsx.textContent).toContain('직전 실패: Provider timeout during stream_idle')
     expect(container.querySelector('[data-testid="lane-keeper-prior-fault-msx-bot"]')?.textContent).toContain('직전 실패: Provider timeout during stream_idle')
     expect(container.textContent).not.toContain('차단 · 오류 동반')
@@ -4491,5 +4680,73 @@ describe('WorkflowsTab DOM integration', () => {
     })
     const kpiAfter = [...container.querySelectorAll('.ln-kpi dd')].map((el) => el.textContent?.trim())
     expect(kpiAfter[4]).toBe('1')
+  })
+})
+
+describe('scheduleDrive: whether a schedule row is moving now', () => {
+  const drive = (status: string | null, queueStatus: 'matched_pending' | null = null) => scheduleDrive({ status, queueStatus })
+
+  it('splits a row that is due or delivering from one set for later and one already settled', () => {
+    expect(drive('due')).toBe('live')
+    expect(drive('running')).toBe('live')
+    expect(drive('scheduled')).toBe('waiting')
+    for (const settled of ['succeeded', 'failed', 'cancelled', 'expired']) expect(drive(settled)).toBe('ended')
+  })
+
+  it('reads a wake waiting in the queue as live whatever the schedule status says', () => {
+    expect(drive('scheduled', 'matched_pending')).toBe('live')
+  })
+
+  it('reads the status without regard to case, as the flow-level live check always did', () => {
+    expect(drive('Due')).toBe('live')
+    expect(drive('RUNNING')).toBe('live')
+  })
+
+  it('does not guess for a missing or unrecognized status', () => {
+    expect(drive(null)).toBe('unknown')
+    expect(drive('paused-by-a-future-server')).toBe('unknown')
+  })
+})
+
+describe('subscriptionLamp: a patch cable reads as lit, dim, cut or unseen', () => {
+  it('lights a cable with new observations, dims a quiet one, and shows a cut or refused cable as an error', () => {
+    expect(subscriptionLamp('unread').light).toBe('lit')
+    expect(subscriptionLamp('read').light).toBe('dim')
+    expect(subscriptionLamp('unavailable')).toEqual({ light: 'err', label: '끊김' })
+    expect(subscriptionLamp('keeper_cannot_read')).toEqual({ light: 'err', label: '권한 없음' })
+    expect(subscriptionLamp('unknown').light).toBe('unseen')
+  })
+
+  it('names every state in words, so a quiet or unknown cable is not told apart by shade alone', () => {
+    for (const state of ['unread', 'read', 'unavailable', 'keeper_cannot_read', 'unknown'] as const) {
+      expect(subscriptionLamp(state).label.length).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('addonAct: what an Add-on lamp claims', () => {
+  it('uses the rack words for on, busy and off', () => {
+    expect(addonAct('on')).toEqual({ light: 'lit', label: '켜짐', fault: 'none' })
+    expect(addonAct('busy')).toEqual({ light: 'changing', label: '바뀌는 중', fault: 'none' })
+    expect(addonAct('off')).toEqual({ light: 'off', label: '꺼짐', fault: 'none' })
+  })
+
+  it('does not say a module with a problem is off: the lamp cannot tell if its worker still runs', () => {
+    expect(addonAct('trouble')).toEqual({ light: 'unseen', label: '가동 미확인', fault: 'err' })
+  })
+})
+
+describe('scheduleUntilText: the countdown on a waiting schedule', () => {
+  it('rounds the last minute up to whole seconds', () => {
+    expect(scheduleUntilText(59.743).text).toBe('1분 후')
+    expect(scheduleUntilText(41.2).text).toBe('42초 후')
+    expect(scheduleUntilText(0.4).text).toBe('1초 후')
+    expect(scheduleUntilText(59.743).overdue).toBe(false)
+  })
+
+  it('says the time has passed when a row still waits after its due time', () => {
+    expect(scheduleUntilText(0)).toEqual({ text: '시각 지남', overdue: true })
+    expect(scheduleUntilText(-30)).toEqual({ text: '시각 지남', overdue: true })
+    expect(scheduleUntilText(Number.NaN)).toEqual({ text: '시각 지남', overdue: true })
   })
 })

@@ -192,6 +192,42 @@ let stated_fact = function
   | Remember_personal _ | Drop _ | Seen _ | Synthesize _ | Molt _ | Promote_to_world _ -> None
 ;;
 
+let normalize_basis = function
+  | Observed _ as basis -> basis
+  | Derived derivations -> Derived (List.map normalize_derivation derivations)
+;;
+
+let materialized_fact ~first_seen ~last_seen ~trace_id (fact : Answer.new_fact) : fact =
+  { claim = fact.claim
+  ; category = fact.category
+  ; first_seen
+  ; last_seen
+  ; origin = { kind = Injected; trace_id }
+  ; basis = normalize_basis fact.basis
+  }
+;;
+
+(* The id a stated fact is kept under: the [memory_id] of the fact it becomes.
+   A Personal fact's id names its scope as well as its claim, so the claim's
+   id alone named no kept fact, and a Revise or Merge into a Personal basis
+   was refused as [Successor_unsupported] (#57958). [memory_id] reads only
+   the claim and the basis. *)
+let stated_id ~at ~trace_id fact =
+  memory_id (materialized_fact ~first_seen:at ~last_seen:at ~trace_id fact)
+;;
+
+(* What a refused op leaves in the record. A refusal at a source boundary
+   leaves no claim: the claim was written from a source the boundary keeps
+   out (a Personal fact merged under a Board basis, a non-public Board post
+   behind a promotion), and the Librarian log would otherwise hold it
+   (#57958). Every other refusal keeps the claim the op stated. *)
+let carried_after_refusal (why : Effects.why_not) (claim : Answer.new_fact option) =
+  match why with
+  | Effects.Promotion_refused | Source_reserved_for_personal_memory -> None
+  | Unknown_ref | Ref_used_twice | Source_outside_question | Removed_during_flight _
+  | Not_valid_alone | Not_valid_in_room | Successor_unsupported -> claim
+;;
+
 (* Refs whose facts are mutated/removed or confirmed — cannot be targeted twice
    by mutating ops in the same answer. Read-only premise citations in
    [Synthesize] and [Promote_to_world] are validated against [current] and
@@ -245,7 +281,7 @@ let screen
   let stated_claim_id =
     match op with
     | Answer.Add fact | Merge { into = fact; _ } | Revise { into = fact; _ } ->
-      Some (memory_id_of_claim fact.claim)
+      Some (stated_id ~at ~trace_id fact)
     | Synthesize { claim; _ } -> Some (memory_id_of_claim claim)
     | Remember_personal _ | Drop _ | Seen _ | Molt _ | Promote_to_world _ -> None
   in
@@ -279,7 +315,7 @@ let screen
       Ok (Some (Seen_again (seen, offsets)), None)
     | Add fact ->
       let* offsets = units fact.from_units in
-      Ok (Some (New_claim (memory_id_of_claim fact.claim, fact, offsets)), None)
+      Ok (Some (New_claim (stated_id ~at ~trace_id fact, fact, offsets)), None)
     | Remember_personal { unit_name; item_index; claim; category } ->
       let* offset = resolve_one (units_of shown) unit_name ~missing:Effects.Source_outside_question in
       let matches source =
@@ -333,7 +369,7 @@ let screen
           then Ok fact
           else Ok { fact with basis = Observed board_src }
       in
-      Ok (Some (New_claim (memory_id_of_claim preserved_fact.claim, preserved_fact, offsets)), None)
+      Ok (Some (New_claim (stated_id ~at ~trace_id preserved_fact, preserved_fact, offsets)), None)
     | Synthesize { claim; category; rule_id; from_units; _ } ->
       let* offsets = units from_units in
       let derivation = normalize_derivation { rule_id; premise_ids = readonly_named } in
@@ -360,28 +396,13 @@ let screen
     | Drop { reason; _ } -> List.map (fun id -> id, Effects.Dropped { reason }) mutating_named
     | Molt { reason; _ } -> List.map (fun id -> id, Effects.Molted { reason }) mutating_named
     | Merge { into; _ } ->
-      let successor = memory_id_of_claim into.claim in
+      let successor = stated_id ~at ~trace_id into in
       replaced mutating_named ~by:successor (Effects.Merged_into successor)
     | Revise { into; _ } ->
-      let successor = memory_id_of_claim into.claim in
+      let successor = stated_id ~at ~trace_id into in
       replaced mutating_named ~by:successor (Effects.Revised_into successor)
   in
   Ok ({ number; removes; states; promotion }, mutating_named)
-;;
-
-let normalize_basis = function
-  | Observed _ as basis -> basis
-  | Derived derivations -> Derived (List.map normalize_derivation derivations)
-;;
-
-let materialized_fact ~first_seen ~last_seen ~trace_id (fact : Answer.new_fact) : fact =
-  { claim = fact.claim
-  ; category = fact.category
-  ; first_seen
-  ; last_seen
-  ; origin = { kind = Injected; trace_id }
-  ; basis = normalize_basis fact.basis
-  }
 ;;
 
 type replaced_span =
@@ -530,7 +551,7 @@ let of_answer
            , List.fold_left (fun ids id -> Ids.add id ids) named_before named
            , promotions_accepted )
          | Error why ->
-           screened, (number, why, stated_fact op) :: refused, named_before, promotions_accepted)
+           screened, (number, why, carried_after_refusal why (stated_fact op)) :: refused, named_before, promotions_accepted)
       ([], [], Ids.empty, 0)
       (List.mapi (fun number op -> number, op) answer.ops)
   in
@@ -648,9 +669,10 @@ let of_answer
                Some
                  ( op.number
                  , why
-                 , match op.states with
-                   | Some (New_claim ((_ : string), fact, (_ : int list))) -> Some fact
-                   | Some (Seen_again _ | New_personal _) | None -> None )
+                 , carried_after_refusal why
+                     (match op.states with
+                      | Some (New_claim ((_ : string), fact, (_ : int list))) -> Some fact
+                      | Some (Seen_again _ | New_personal _) | None -> None) )
              | None -> None)
           screened
       in

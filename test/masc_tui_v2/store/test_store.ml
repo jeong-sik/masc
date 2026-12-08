@@ -3063,6 +3063,22 @@ let test_round2_store_regressions () =
   (match m_status.runtime.keeper_board_attention_status with
    | Observed.Value { data = "beta", read; _ } when read = beta_status -> ()
    | _ -> Alcotest.fail "beta's Board-attention status did not reach the store");
+  (* A failed read stays a failure in the store, so the work tab draws it
+     as a failed read instead of dropping the section. *)
+  let m_status_failed, _ =
+    Update.step ~now:t2 m_ksb_beta
+      (Msg.Http_reply
+         {
+           epoch = m_ksb_beta.epoch;
+           reply =
+             Msg.Reply_keeper_board_attention_status
+               { keeper = "beta"; result = Error (Msg.Transport Health.Timeout) };
+         })
+  in
+  (match m_status_failed.runtime.keeper_board_attention_status with
+   | Observed.Failed _ -> ()
+   | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
+       Alcotest.fail "a failed Board-attention read did not stay a failure in the store");
   let beta_read = Infra_store.keeper_sandbox_read_for ~keeper:"beta" m_ksb_beta.infra in
   Alcotest.(check bool) "beta detail dispatch has an outstanding read" true
     (Option.equal Clock.Mono.equal beta_read.requested_at (Some t2));

@@ -2485,21 +2485,23 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     let now_unix = model.freshness.last_wall_unix in
     let say = Ops_common.say model in
     (* RFC board-attention-failure-reaches-the-keeper D6: the three ways as
-       counts, read only. The read is held for one Keeper at a time, so a
-       read for another Keeper shows nothing here. *)
+       counts, read only. The section always shows, so a read that failed
+       or has not come back is a line here, never an empty screen. The read
+       is held for one Keeper at a time, so a read for another Keeper is
+       still reading for this one. *)
+    push_hairline (say ~ko:"Board 판단" ~en:"Board judging");
     (match model.runtime.keeper_board_attention_status with
      | Observed.Value { data = read_for, status; _ } when String.equal read_for name ->
          let attention = Theme.status_color theme Theme.Status_attention in
          let age at = Ops_common.format_age ~now_unix at ~lang:model.lang in
-         push_hairline (say ~ko:"Board 판단" ~en:"Board judging");
          List.iter
            (fun (keeper : Wire_runtime.board_attention_keeper) ->
-             (match keeper.waiting, keeper.failed, keeper.held with
-              | None, None, [] ->
+             (match keeper.waiting, keeper.failed, keeper.held, status.errors with
+              | None, None, [], [] ->
                   push_line ~fg:theme.text_muted ~attrs:Attr.italic
                     (say ~ko:"기다림·판단 실패·기록 고장 없음"
                        ~en:"Nothing waiting, failed or held")
-              | (Some _ | None), (Some _ | None), ([] | _ :: _) -> ());
+              | (Some _ | None), (Some _ | None), ([] | _ :: _), ([] | _ :: _) -> ());
              Option.iter
                (fun (waiting : Wire_runtime.board_attention_waiting) ->
                  push_line ~fg:theme.text_primary ~attrs:Attr.none
@@ -2521,9 +2523,9 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
              List.iter
                (fun (held : Wire_runtime.board_attention_held) ->
                  push_line ~fg:attention ~attrs:Attr.none
-                   (Printf.sprintf "%s %s %d · %s %s"
+                   (Printf.sprintf "%s %d · %s · %s %s"
                       (say ~ko:"기록 고장" ~en:"Held on a record failure")
-                      held.reason held.count
+                      held.count held.reason
                       (say ~ko:"최근" ~en:"latest")
                       (age held.latest_blocked_at)))
                keeper.held)
@@ -2549,8 +2551,19 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                ~attrs:Attr.none
                (ledger ^ " · " ^ problem))
            status.errors
-     | Observed.Value _ | Observed.Absent | Observed.Unreported | Observed.Loading _
-     | Observed.Failed _ -> ());
+     | Observed.Failed failure ->
+         let tone, label =
+           match Observed.refusal_notice failure with
+           | Some notice -> Theme.Status_attention, Say.resolve model.lang notice
+           | None ->
+               ( Theme.Status_critical,
+                 say ~ko:("Board 판단 조회 실패: " ^ failure.reason)
+                   ~en:("Board judging read failed: " ^ failure.reason) )
+         in
+         push_line ~fg:(Theme.status_color theme tone) ~attrs:Attr.none label
+     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
+         push_line ~fg:theme.text_muted ~attrs:Attr.italic
+           (say ~ko:"읽는 중" ~en:"Reading"));
     push_hairline (say ~ko:"주기" ~en:"Cadence");
     (match Fleet_store.turn_pulse model.fleet name with
      | None ->

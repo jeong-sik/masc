@@ -1011,4 +1011,4 @@ Historical Incidents drawer and `r` to force-refresh.
 
 ### Board judging counts
 
-A Keeper's **Work & Sandbox** tab reads `GET /api/v1/keepers/:name/board-attention/status` and shows three counts: roots waiting for their lane (with the oldest), judgment failures the ledger still holds (with the latest), and roots held on masc's own record failure, per reason. A ledger the server could not read is shown as an error line, never as zero. The view is read only: nothing in the TUI requeues or judges again.
+A Keeper's **Work & Sandbox** tab reads `GET /api/v1/keepers/:name/board-attention/status` and shows three counts: roots waiting for their lane (with the oldest), judgment failures the ledger still holds (with the latest), and roots held on masc's own record failure, per reason. A ledger the server could not read is shown as an error line, never as zero. If the request itself fails, the section shows the failed read; until the counts arrive it says it is reading. The view is read only: nothing in the TUI requeues or judges again.

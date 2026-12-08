@@ -109,6 +109,10 @@
 - Turning a provider or binding off (`enabled = false`) no longer makes every Keeper lane that names it refuse the whole runtime configuration. The lane is left without that candidate and walks the rest in order, as an exact-output lane already does with such a slot, and the load logs which candidates each lane walks without. A lane left with no candidate, an unknown id, or a binding dropped for any other reason is still refused (#57956).
 - A workspace's error card is cleared when the address changes by its query alone, so `Lanes로 이동` leaves a Patchbay that failed to render at `#/lanes?view=patchbay`. The button also clears the card when the address is `Lanes` already, where it used to do nothing (#57957).
 - A dashboard screen that fails to render when it is entered is drawn once and listed as one incident. It was drawn twice and listed twice, on a path change and on a query change such as opening the Patchbay from the `Lanes` list (#57973).
+- Lanes patchbay: a cable is made by dragging an outgoing (↑) jack onto an incoming (↓) jack. Releasing it over nothing, or over a jack that refuses it, puts the cable down. Clicking one jack and then the other still works (#57972).
+- Lanes patchbay: with no patch in the workspace the rack was read-only and a click on a jack did nothing. The first cable now starts an unsaved patch, which is written only by Save (#57972).
+- Lanes patchbay: the Keeper card and each Keeper's inbox jack are always shown. They were hidden until a Keeper cable existed or 「개인 키퍼 보기」 was chosen in the add menu; that menu item is removed (#57972).
+- Lanes patchbay: when the rack cannot be edited, the corridor text and a press on a jack say why (#57972).
 
 ### Performance
 

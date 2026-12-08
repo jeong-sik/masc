@@ -264,6 +264,67 @@ let test_corrupt_state_refused_without_overwrite () =
   | Ok _ -> Alcotest.fail "expected Error on corrupt patchbay-state.json");
   Alcotest.(check string) "corrupt file untouched" corrupt (read_raw state_path)
 
+let read_carry_items path =
+  match Yojson.Safe.from_string (read_raw path) |> json_member "items" with
+  | `List items -> items
+  | other ->
+      Alcotest.failf "expected carry items array, got %s"
+        (Yojson.Safe.to_string other)
+
+let test_concurrent_emit_trigger_fibers () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let patch_path =
+    Filename.concat (Filename.concat config_root "patches") "concurrent.toml"
+  in
+  write_raw patch_path
+    "[patch]\nname = \"Concurrent\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-conc\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:watcher.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let tasks =
+    List.init 4 (fun i () ->
+        let task_id = Printf.sprintf "task-conc-%d" i in
+        let env : Patchbay_signal.trigger_envelope =
+          {
+            event_id = Printf.sprintf "ev-conc-%d" i;
+            source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+            subject_key = task_id;
+            fact = Patchbay_signal.Task_submitted;
+            refs =
+              [
+                {
+                  Patchbay_signal.kind = Patchbay_signal.Task_ref;
+                  id = task_id;
+                  revision_digest = "rev-1";
+                };
+              ];
+            actor = Some "worker-1";
+          }
+        in
+        match
+          Patchbay_runtime.emit_trigger ~config
+            ~now:(1_700_000_200.0 +. float_of_int i)
+            env
+        with
+        | Ok (_ :: _) -> ()
+        | Ok [] -> Alcotest.failf "expected dispatched effect for %s" task_id
+        | Error detail ->
+            Alcotest.failf "concurrent emit_trigger failed for %s: %s" task_id
+              detail)
+  in
+  Eio.Fiber.all tasks;
+  let carry_path =
+    match
+      Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"watcher"
+    with
+    | Ok p -> p
+    | Error e -> Alcotest.fail e
+  in
+  Alcotest.(check int)
+    "all 4 concurrent carry receipts preserved without lost update" 4
+    (List.length (read_carry_items carry_path))
+
 let test_install_chains_prior_task_transition_hook () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   let patch_path = Filename.concat (Filename.concat config_root "patches") "hook.toml" in
@@ -272,23 +333,56 @@ let test_install_chains_prior_task_transition_hook () =
      operator_authority = false\n\n\
      [[cables]]\nid = \"c-hook\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
      to = \"keeper:watcher.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-tool\"\nfrom = \"tool:demo_tool.out.succeeded\"\n\
+     to = \"keeper:toolwatch.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
      exclude_actor = false\n";
   let prior_calls = ref 0 in
-  let saved = Atomic.get Workspace_hooks.observe_task_transition_fn in
+  let saved_task = Atomic.get Workspace_hooks.observe_task_transition_fn in
+  let saved_verdict =
+    Atomic.get Workspace_hooks.verification_notify_verdict_fn
+  in
   Fun.protect
     ~finally:(fun () ->
-      Atomic.set Workspace_hooks.observe_task_transition_fn saved)
+      Atomic.set Workspace_hooks.observe_task_transition_fn saved_task;
+      Atomic.set Workspace_hooks.verification_notify_verdict_fn saved_verdict)
     (fun () ->
       Atomic.set Workspace_hooks.observe_task_transition_fn
         (fun _cfg ~agent_name:_ ~task_id:_ ~transition:_ ~details:_ ->
           incr prior_calls);
+      Patchbay_runtime.register_active_config config;
       Patchbay_runtime.install ();
       (* Idempotent second call must not double-wrap. *)
       Patchbay_runtime.install ();
-      (Atomic.get Workspace_hooks.observe_task_transition_fn)
-        config ~agent_name:"worker-1" ~task_id:"task-7"
-        ~transition:Masc_domain.Submit_for_verification ~details:`Null;
-      Alcotest.(check int) "prior hook invoked exactly once" 1 !prior_calls;
+      let details_v1 =
+        `Assoc
+          [ ("from_status", `String "in_progress")
+          ; ("to_status", `String "awaiting_verification")
+          ; ("notes", `String "rev-1")
+          ; ("duration_ms", `Int 120)
+          ]
+      in
+      let details_v1_volatile_reordered =
+        `Assoc
+          [ ("timestamp", `String "2026-12-08T00:00:00Z")
+          ; ("notes", `String "rev-1")
+          ; ("duration_ms", `Int 999)
+          ; ("to_status", `String "awaiting_verification")
+          ; ("from_status", `String "in_progress")
+          ]
+      in
+      let details_v2 =
+        `Assoc
+          [ ("from_status", `String "in_progress")
+          ; ("to_status", `String "awaiting_verification")
+          ; ("notes", `String "rev-2")
+          ; ("duration_ms", `Int 150)
+          ]
+      in
+      let hook = Atomic.get Workspace_hooks.observe_task_transition_fn in
+      hook config ~agent_name:"worker-1" ~task_id:"task-7"
+        ~transition:Masc_domain.Submit_for_verification ~details:details_v1;
+      Alcotest.(check int) "prior hook invoked once" 1 !prior_calls;
       let carry_path =
         match
           Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"watcher"
@@ -296,8 +390,55 @@ let test_install_chains_prior_task_transition_hook () =
         | Ok p -> p
         | Error e -> Alcotest.fail e
       in
+      let items1 = read_carry_items carry_path in
+      Alcotest.(check int) "initial submission wrote 1 receipt" 1
+        (List.length items1);
+      (* Identical semantic details with different volatile keys must yield the
+         exact same revision_digest so Sample & Hold suppresses duplicate wakes. *)
+      hook config ~agent_name:"worker-1" ~task_id:"task-7"
+        ~transition:Masc_domain.Submit_for_verification
+        ~details:details_v1_volatile_reordered;
+      Alcotest.(check int) "prior hook invoked twice" 2 !prior_calls;
+      Alcotest.(check int)
+        "duplicate task transition suppressed by Sample & Hold" 1
+        (List.length (read_carry_items carry_path));
+      (* Changed semantic notes must advance revision_digest and deliver. *)
+      hook config ~agent_name:"worker-1" ~task_id:"task-7"
+        ~transition:Masc_domain.Submit_for_verification ~details:details_v2;
+      Alcotest.(check int) "prior hook invoked thrice" 3 !prior_calls;
+      let items2 = read_carry_items carry_path in
+      Alcotest.(check int)
+        "updated task transition advances Sample & Hold" 2 (List.length items2);
+      let d1 = json_string (json_member "revision_digest" (List.nth items2 0)) in
+      let d2 = json_string (json_member "revision_digest" (List.nth items2 1)) in
       Alcotest.(check bool)
-        "chained hook wrote carry receipt" true (Sys.file_exists carry_path))
+        "distinct semantic details yield distinct digests" true
+        (not (String.equal d1 d2));
+      (* Tool_result.Deferred must NOT collapse into Tool_succeeded. *)
+      let tool_carry_path =
+        match
+          Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"toolwatch"
+        with
+        | Ok p -> p
+        | Error e -> Alcotest.fail e
+      in
+      let deferred_res =
+        Tool_result.make_deferred ~tool_name:"demo_tool"
+          ~start_time:(Tool_timing.start ()) ()
+      in
+      Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled
+        (Some deferred_res);
+      Alcotest.(check bool)
+        "Deferred tool result does not trigger out.succeeded" false
+        (Sys.file_exists tool_carry_path);
+      let ok_res =
+        Tool_result.make_ok ~tool_name:"demo_tool"
+          ~start_time:(Tool_timing.start ()) ()
+      in
+      Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled (Some ok_res);
+      Alcotest.(check int)
+        "Completed tool result triggers out.succeeded" 1
+        (List.length (read_carry_items tool_carry_path)))
 
 let () =
   Alcotest.run "Patchbay_runtime"
@@ -312,7 +453,10 @@ let () =
             test_on_keeper_idle_drains_group_inbox
         ; Alcotest.test_case "corrupt patchbay-state.json refused without overwrite"
             `Quick test_corrupt_state_refused_without_overwrite
-        ; Alcotest.test_case "install chains prior observe_task_transition_fn"
+        ; Alcotest.test_case "concurrent Eio fibers serialize without deadlock"
+            `Quick test_concurrent_emit_trigger_fibers
+        ; Alcotest.test_case
+            "install chains hooks, deduplicates task digests, ignores Deferred"
             `Quick test_install_chains_prior_task_transition_hook
         ] )
     ]

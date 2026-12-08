@@ -3,12 +3,11 @@ module StringMap = Map.Make (String)
 let tick_grid_sec = 300.0
 let sse_event_type = "patchbay_updated"
 
-(* Per-process serializer for patchbay-state.json read-step-write cycles and
-   patchbay-carry/<keeper>.json read-append-write cycles. Uses Stdlib.Mutex so
-   callers both inside and outside Eio_main.run work safely; external effects
-   (schedule creation, lane-addon RPC, SSE) always run outside the lock. *)
-let state_mutex = Stdlib.Mutex.create ()
-let carry_mutex = Stdlib.Mutex.create ()
+(* Durable per-file locking uses File_lock_eio.with_durable_lock_observed
+   (Cross_context_mutex + non-blocking flock with unbounded cooperative retry),
+   so neither Eio fibers nor non-Eio callers ever hold a Stdlib.Mutex across
+   yielding I/O. External effects (schedule creation, lane-addon RPC, SSE) and
+   workspace preloads (goals, approvals, tasks) always run outside the lock. *)
 let installed : bool Atomic.t = Atomic.make false
 let active_config : Workspace.config option Atomic.t = Atomic.make None
 let event_seq : int Atomic.t = Atomic.make 0
@@ -134,6 +133,74 @@ let ensure_dir dir =
       Error (Printf.sprintf "mkdir %s: %s" dir (Unix.error_message code))
   | exception Sys_error msg -> Error msg
 
+let with_durable_path_lock ~dir ~path (f : unit -> ('a, string) result) :
+    ('a, string) result =
+  match ensure_dir dir with
+  | Error _ as err -> err
+  | Ok () -> (
+      let lock_path = File_lock_eio.lock_file_path path in
+      match File_lock_eio.with_durable_lock_observed ~lock_path f with
+      | File_lock_eio.Lock_not_acquired err ->
+          Error (File_lock_eio.durable_lock_error_to_string err)
+      | File_lock_eio.Body_completed { value; release_error } ->
+          (match release_error with
+          | None -> ()
+          | Some err ->
+              Log.Keeper.warn
+                "patchbay_runtime: lock release warning lock=%s: %s" lock_path
+                (File_lock_eio.durable_lock_error_to_string err));
+          value)
+
+let sha256_hex_parts (parts : string list) : string =
+  let total =
+    List.fold_left (fun acc s -> acc + String.length s + 12) 0 parts
+  in
+  let buf = Buffer.create total in
+  List.iter
+    (fun part ->
+      Buffer.add_string buf (string_of_int (String.length part));
+      Buffer.add_char buf ':';
+      Buffer.add_string buf part;
+      Buffer.add_char buf '|')
+    parts;
+  Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
+
+let is_volatile_digest_key = function
+  | "duration_ms"
+  | "timestamp"
+  | "ts"
+  | "ts_unix"
+  | "recorded_at"
+  | "updated_at"
+  | "event_id"
+  | "nonce" ->
+      true
+  | _ -> false
+
+let rec canonicalize_json_for_digest (json : Yojson.Safe.t) : Yojson.Safe.t =
+  match json with
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `String _ -> json
+  | `Float f ->
+      if not (Float.is_finite f) then `Null
+      else if f = 0.0 then `Float 0.0
+      else `Float f
+  | `List items -> `List (List.map canonicalize_json_for_digest items)
+  | `Assoc fields ->
+      let kept =
+        List.filter_map
+          (fun (k, v) ->
+            if is_volatile_digest_key k then None
+            else Some (k, canonicalize_json_for_digest v))
+          fields
+        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+      in
+      `Assoc kept
+
+let task_transition_revision_digest ~task_id ~action_tag
+    ~(details : Yojson.Safe.t) : string =
+  let canonical = Yojson.Safe.to_string (canonicalize_json_for_digest details) in
+  action_tag ^ ":" ^ sha256_hex_parts [ task_id; action_tag; canonical ]
+
 let load_state_unlocked ~config_root : (Patchbay_engine.state, string) result =
   let path = state_file_path ~config_root in
   match read_regular_file path with
@@ -224,41 +291,82 @@ let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
       { Patchbay_engine.group_id = gid; members })
     valid_ids
 
-let make_eval_gate ~(config : Workspace.config)
-    ~(rosters : Patchbay_engine.group_roster list) :
+type preload_needs = {
+  needs_goals : bool;
+  needs_approvals : bool;
+  needs_tasks : bool;
+}
+
+let rec collect_gate_needs acc = function
+  | Patchbay_signal.Gate_const _ | Patchbay_signal.Gate_group_has_idle _ -> acc
+  | Patchbay_signal.Gate_goal_phase_is _ -> { acc with needs_goals = true }
+  | Patchbay_signal.Gate_approval_clear -> { acc with needs_approvals = true }
+  | Patchbay_signal.Gate_all conds ->
+      List.fold_left collect_gate_needs acc conds
+  | Patchbay_signal.Gate_not inner -> collect_gate_needs acc inner
+
+let collect_patch_needs acc (patch : Patchbay_toml.patch_doc) =
+  let acc =
+    List.fold_left
+      (fun a (_, spec) ->
+        match spec with
+        | `Gate cond -> collect_gate_needs a cond
+        | `Join _ | `Switch _ -> a)
+      acc patch.utilities
+  in
+  List.fold_left
+    (fun a (cable : Patchbay_signal.cable) ->
+      let a =
+        match cable.gate with
+        | None -> a
+        | Some cond -> collect_gate_needs a cond
+      in
+      match cable.to_jack.port with
+      | Patchbay_signal.In_group_route_owner -> { a with needs_tasks = true }
+      | Patchbay_signal.In_keeper_inbox
+      | Patchbay_signal.In_group_dispatch_one
+      | Patchbay_signal.In_group_broadcast
+      | Patchbay_signal.In_group_quorum _
+      | Patchbay_signal.In_addon_refresh
+      | Patchbay_signal.In_addon_act _
+      | Patchbay_signal.In_utility_slot _
+      | Patchbay_signal.In_utility_trigger ->
+          a)
+    acc patch.cables
+
+let preload_needs_of_patches (patches : Patchbay_toml.patch_doc list) =
+  List.fold_left collect_patch_needs
+    { needs_goals = false; needs_approvals = false; needs_tasks = false }
+    patches
+
+let preload_goals ~(config : Workspace.config) : Goal_store.goal StringMap.t =
+  match Goal_store.list_goals_result config () with
+  | Error _ -> StringMap.empty
+  | Ok goals ->
+      List.fold_left
+        (fun acc (g : Goal_store.goal) -> StringMap.add g.id g acc)
+        StringMap.empty goals
+
+let preload_approvals_clear ~(config : Workspace.config) : bool =
+  match
+    Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+      ~base_path:config.base_path
+  with
+  | Ok [] -> true
+  | Ok (_ :: _) | Error _ -> false
+
+let preload_task_owners ~(config : Workspace.config) : string StringMap.t =
+  Workspace.get_tasks_safe config
+  |> List.fold_left
+       (fun acc (task : Masc_domain.task) ->
+         match Masc_domain.task_performer_of_status task.task_status with
+         | Some performer -> StringMap.add task.id performer acc
+         | None -> acc)
+       StringMap.empty
+
+let make_eval_gate ~(rosters : Patchbay_engine.group_roster list)
+    ~(goals : Goal_store.goal StringMap.t) ~(approvals_clear : bool) :
     Patchbay_signal.gate_condition -> bool =
-  let goals_cache = ref None in
-  let approvals_clear_cache = ref None in
-  let load_goals () =
-    match !goals_cache with
-    | Some m -> m
-    | None ->
-        let m =
-          match Goal_store.list_goals_result config () with
-          | Error _ -> StringMap.empty
-          | Ok goals ->
-              List.fold_left
-                (fun acc (g : Goal_store.goal) -> StringMap.add g.id g acc)
-                StringMap.empty goals
-        in
-        goals_cache := Some m;
-        m
-  in
-  let approvals_clear () =
-    match !approvals_clear_cache with
-    | Some b -> b
-    | None ->
-        let b =
-          match
-            Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-              ~base_path:config.base_path
-          with
-          | Ok [] -> true
-          | Ok (_ :: _) | Error _ -> false
-        in
-        approvals_clear_cache := Some b;
-        b
-  in
   let group_has_idle gid =
     match
       List.find_opt
@@ -278,7 +386,7 @@ let make_eval_gate ~(config : Workspace.config)
   let rec eval = function
     | Patchbay_signal.Gate_const b -> b
     | Patchbay_signal.Gate_goal_phase_is { goal_id; phase } -> (
-        match StringMap.find_opt goal_id (load_goals ()) with
+        match StringMap.find_opt goal_id goals with
         | None -> false
         | Some (goal : Goal_store.goal) ->
             let expected = String.lowercase_ascii (String.trim phase) in
@@ -287,35 +395,18 @@ let make_eval_gate ~(config : Workspace.config)
             in
             String.equal current expected)
     | Patchbay_signal.Gate_group_has_idle gid -> group_has_idle gid
-    | Patchbay_signal.Gate_approval_clear -> approvals_clear ()
+    | Patchbay_signal.Gate_approval_clear -> approvals_clear
     | Patchbay_signal.Gate_all conds -> List.for_all eval conds
     | Patchbay_signal.Gate_not inner -> not (eval inner)
   in
   eval
 
-let make_owner_of_subject ~(config : Workspace.config) :
+let make_owner_of_subject ~(task_owners : string StringMap.t) :
     subject_key:string -> string option =
-  let tasks_cache = ref None in
-  let load_tasks () =
-    match !tasks_cache with
-    | Some m -> m
-    | None ->
-        let m =
-          Workspace.get_tasks_safe config
-          |> List.fold_left
-               (fun acc (task : Masc_domain.task) ->
-                 match Masc_domain.task_performer_of_status task.task_status with
-                 | Some performer -> StringMap.add task.id performer acc
-                 | None -> acc)
-               StringMap.empty
-        in
-        tasks_cache := Some m;
-        m
-  in
-  fun ~subject_key -> StringMap.find_opt subject_key (load_tasks ())
+  fun ~subject_key -> StringMap.find_opt subject_key task_owners
 
 (* ------------------------------------------------------------------------- *)
-(* Effect executors (run strictly outside state_mutex)                       *)
+(* Effect executors (run strictly outside the durable state lock)            *)
 (* ------------------------------------------------------------------------- *)
 
 let broadcast_patchbay_updated ~effect_count =
@@ -370,10 +461,11 @@ let build_wake_payload ~keeper_name ~cable_id
             (Schedule_payload_projection.creation_rejection_message rej))
 
 let schedule_id_for_wake ~keeper_name ~cable_id ~event_id ~due_at =
-  let key =
-    Printf.sprintf "%s|%s|%s|%.0f" keeper_name cable_id event_id due_at
+  let due_str =
+    if Float.is_finite due_at then Printf.sprintf "%.0f" due_at
+    else "nonfinite"
   in
-  let hex = Digest.to_hex (Digest.string key) in
+  let hex = sha256_hex_parts [ keeper_name; cable_id; event_id; due_str ] in
   "patchbay-wake-" ^ String.sub hex 0 24
 
 let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
@@ -459,7 +551,7 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
   match carry_file_path ~config_root ~keeper_name with
   | Error _ as err -> err
   | Ok path ->
-      Stdlib.Mutex.protect carry_mutex (fun () ->
+      with_durable_path_lock ~dir:(carry_dir_path ~config_root) ~path (fun () ->
           let existing_res =
             match read_regular_file path with
             | Absent -> Ok []
@@ -515,7 +607,8 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
                       , match envelope.actor with
                         | None -> `Null
                         | Some a -> `String a )
-                    ; ("recorded_at", `Float now)
+                    ; ( "recorded_at"
+                      , if Float.is_finite now then `Float now else `Null )
                     ]
                 in
                 let doc : Yojson.Safe.t =
@@ -525,11 +618,8 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
                     ; ("items", `List (existing @ [ entry ]))
                     ]
                 in
-                (match ensure_dir (carry_dir_path ~config_root) with
-                | Error _ as err -> err
-                | Ok () ->
-                    Fs_compat.save_file_atomic_strict path
-                      (Yojson.Safe.pretty_to_string doc ^ "\n")))
+                Fs_compat.save_file_atomic_strict path
+                  (Yojson.Safe.pretty_to_string doc ^ "\n"))
 
 let matching_live_instance_ids ~run_id ~installation_id (snap_json : Yojson.Safe.t)
     : string list =
@@ -705,16 +795,31 @@ let emit_trigger ~(config : Workspace.config) ?now
       (fun (p : Patchbay_toml.patch_doc) -> p.enabled)
       scan.active_patches
   in
+  let state_path = state_file_path ~config_root in
   let step_res =
     match enabled_patches with
     | [] ->
-        Stdlib.Mutex.protect state_mutex (fun () ->
+        File_lock_eio.with_mutex state_path (fun () ->
             Result.map (fun _ -> ([], false)) (load_state_unlocked ~config_root))
     | _ :: _ ->
+        (* Preload all external workspace reads strictly outside the durable
+           patchbay-state lock to avoid nested I/O or lock-order inversion. *)
         let rosters = load_rosters ~base_path:config.base_path ~config_root in
-        let eval_gate = make_eval_gate ~config ~rosters in
-        let owner_of_subject = make_owner_of_subject ~config in
-        Stdlib.Mutex.protect state_mutex (fun () ->
+        let needs = preload_needs_of_patches enabled_patches in
+        let goals =
+          if needs.needs_goals then preload_goals ~config else StringMap.empty
+        in
+        let approvals_clear =
+          if needs.needs_approvals then preload_approvals_clear ~config
+          else false
+        in
+        let task_owners =
+          if needs.needs_tasks then preload_task_owners ~config
+          else StringMap.empty
+        in
+        let eval_gate = make_eval_gate ~rosters ~goals ~approvals_clear in
+        let owner_of_subject = make_owner_of_subject ~task_owners in
+        with_durable_path_lock ~dir:config_root ~path:state_path (fun () ->
             match load_state_unlocked ~config_root with
             | Error _ as err -> err
             | Ok prev_state ->
@@ -761,7 +866,8 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name : unit =
       with
       | Keeper_group_config.Member group -> (
           let drain_res =
-            Stdlib.Mutex.protect state_mutex (fun () ->
+            with_durable_path_lock ~dir:config_root
+              ~path:(state_file_path ~config_root) (fun () ->
                 match load_state_unlocked ~config_root with
                 | Error _ as err -> err
                 | Ok prev_state -> (
@@ -824,9 +930,12 @@ let fact_of_task_action = function
   | Masc_domain.Release ->
       Patchbay_signal.Task_transitioned { to_status = "todo" }
 
-let observe_task_transition config ~agent_name ~task_id ~transition =
+let observe_task_transition config ~agent_name ~task_id ~transition ~details =
   let action_tag = Masc_domain.task_action_to_string transition in
   let event_id = next_event_id ~prefix:"task" in
+  let revision_digest =
+    task_transition_revision_digest ~task_id ~action_tag ~details
+  in
   let actor =
     if String.equal (String.trim agent_name) "" then None else Some agent_name
   in
@@ -841,7 +950,7 @@ let observe_task_transition config ~agent_name ~task_id ~transition =
           {
             Patchbay_signal.kind = Patchbay_signal.Task_ref;
             id = task_id;
-            revision_digest = action_tag ^ ":" ^ event_id;
+            revision_digest;
           };
         ];
       actor;
@@ -894,27 +1003,34 @@ let observe_tool_dispatch outcome result =
   | Dispatch_outcome.Handled, Some r -> (
       match Atomic.get active_config with
       | None -> ()
-      | Some config ->
+      | Some config -> (
           let tool_name = Tool_result.tool_name r in
-          let fact =
+          (* Do not collapse Tool_result.Deferred into Tool_succeeded
+             (lib/tool_types/tool_result.mli: deferred calls have not settled). *)
+          let fact_opt =
             match r with
-            | Tool_result.Completed _ | Tool_result.Deferred _ ->
-                Patchbay_signal.Tool_succeeded { tool_name }
-            | Tool_result.Failed _ -> Patchbay_signal.Tool_failed { tool_name }
+            | Tool_result.Completed _ ->
+                Some (Patchbay_signal.Tool_succeeded { tool_name })
+            | Tool_result.Deferred _ -> None
+            | Tool_result.Failed _ ->
+                Some (Patchbay_signal.Tool_failed { tool_name })
           in
-          let actor = current_keeper_safe () in
-          let event_id = next_event_id ~prefix:"tool" in
-          let envelope : Patchbay_signal.trigger_envelope =
-            {
-              event_id;
-              source = Patchbay_signal.Mod_tool tool_name;
-              subject_key = tool_name;
-              fact;
-              refs = [];
-              actor;
-            }
-          in
-          emit_best_effort ~label:"tool_dispatch" ~config envelope)
+          match fact_opt with
+          | None -> ()
+          | Some fact ->
+              let actor = current_keeper_safe () in
+              let event_id = next_event_id ~prefix:"tool" in
+              let envelope : Patchbay_signal.trigger_envelope =
+                {
+                  event_id;
+                  source = Patchbay_signal.Mod_tool tool_name;
+                  subject_key = tool_name;
+                  fact;
+                  refs = [];
+                  actor;
+                }
+              in
+              emit_best_effort ~label:"tool_dispatch" ~config envelope))
 
 let rec chain_atomic_hook cell wrap =
   let prev = Atomic.get cell in
@@ -929,7 +1045,7 @@ let install () =
     chain_atomic_hook Workspace_hooks.observe_task_transition_fn
       (fun prev config ~agent_name ~task_id ~transition ~details ->
         prev config ~agent_name ~task_id ~transition ~details;
-        observe_task_transition config ~agent_name ~task_id ~transition);
+        observe_task_transition config ~agent_name ~task_id ~transition ~details);
     chain_atomic_hook Workspace_hooks.verification_notify_verdict_fn
       (fun
         prev

@@ -1,8 +1,9 @@
 (** Patchbay_runtime — Stage 2 live runtime executor for the unified MASC
     modular patchbay.
 
-    Owns mutex-serialized atomic persistence of
-    [<config_root>/patchbay-state.json] via {!Fs_compat.save_file_atomic_strict},
+    Owns cooperatively lock-serialized atomic persistence of
+    [<config_root>/patchbay-state.json] via {!File_lock_eio} and
+    {!Fs_compat.save_file_atomic_strict},
     evaluates {!Patchbay_engine.step_trigger} and
     {!Patchbay_engine.drain_group_on_member_idle} against live workspace
     rosters, goals, approvals, and task ownership, and dispatches resulting
@@ -40,7 +41,7 @@ val emit_trigger :
   (Patchbay_engine.dispatched_effect list, string) result
 (** Route [envelope] across all active enabled patches, atomically persist
     updated engine state to [<config_root>/patchbay-state.json], execute
-    dispatched effects outside the state mutex, and broadcast an SSE refresh
+    dispatched effects outside the durable state lock, and broadcast an SSE refresh
     event when state changed or effects were dispatched.
 
     Returns [Error detail] if [<config_root>/patchbay-state.json] is corrupt /

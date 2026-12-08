@@ -253,12 +253,6 @@ let test_a_fold_from_start_forgets_the_rows_before () =
     let in_memory = Index.empty_provenance_index () in
     unwrap (Index.add_scanned_provenances in_memory second);
     check_same "after a fold from the start" ~in_memory ~sidecar:(Sidecar.index sidecar);
-    unwrap (Sidecar.forget sidecar);
-    check_same
-      "after forget"
-      ~in_memory:(Index.empty_provenance_index ())
-      ~sidecar:(Sidecar.index sidecar);
-    check bool "no end after forget" true (Option.is_none (unwrap (Sidecar.read_end sidecar)));
     Sidecar.close sidecar)
 ;;
 

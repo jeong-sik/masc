@@ -530,8 +530,6 @@ let fold t ~from_start scanned transcript_end =
     write_end t transcript_end)
 ;;
 
-let forget t = in_transaction t (fun () -> clear t)
-
 let single_int t ~operation sql =
   let* rows = query t ~operation sql [] in
   let no_single_number () =

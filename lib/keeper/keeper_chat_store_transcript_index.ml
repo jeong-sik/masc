@@ -105,6 +105,17 @@ let update_indexed_transcript path decide =
       | Ok sidecar -> Sidecar.close sidecar
       | Error (_ : string) -> ()
     in
+    (* The index file is thrown away, not mended: the next update folds the
+       transcript from its first row into a new file. Removing it also covers
+       a file whose pages SQLite cannot read, where a DELETE would fail too. *)
+    let discard sidecar reason =
+      note ("removed: " ^ reason);
+      next_hashed := None;
+      Sidecar.close sidecar;
+      match Sidecar.remove index_path with
+      | Ok () -> ()
+      | Error detail -> note detail
+    in
     (* Under the lock: the index's end, when the bytes before it are the
        bytes it folded. *)
     let after (file : Fs_compat.private_jsonl_locked_file) =
@@ -145,12 +156,10 @@ let update_indexed_transcript path decide =
           true, 0, Agent_core_sha256.init ()
       in
       match scan_transcript_rows ~first_line:(row_count + 1) file.Fs_compat.rows with
-      | Error _ as unreadable ->
-        (* Nothing of these rows is folded, and the index is forgotten: the
+      | Error detail as unreadable ->
+        (* Nothing of these rows is folded, and the index is thrown away: the
            next update reads the whole transcript again. *)
-        (match Sidecar.forget sidecar with
-         | Ok () -> ()
-         | Error detail -> note detail);
+        discard sidecar detail;
         decide unreadable
       | Ok rows ->
         let context = Agent_core_sha256.feed_string context file.Fs_compat.rows in
@@ -165,7 +174,9 @@ let update_indexed_transcript path decide =
         in
         (match Sidecar.fold sidecar ~from_start rows.scanned transcript_end with
          | Error detail ->
-           note detail;
+           (* The rows before the end are not in hand here once the read
+              started after it, so this update cannot fold them again. *)
+           discard sidecar detail;
            decide (Error detail)
          | Ok () ->
            next_hashed
@@ -177,12 +188,7 @@ let update_indexed_transcript path decide =
                 };
            let answered = decide (Ok (Sidecar.index sidecar)) in
            if Sidecar.read_failed sidecar
-           then (
-             note "forgotten: a stored value could not be read";
-             next_hashed := None;
-             match Sidecar.forget sidecar with
-             | Ok () -> ()
-             | Error detail -> note detail);
+           then discard sidecar "a stored value could not be read";
            answered)
     in
     let outcome =

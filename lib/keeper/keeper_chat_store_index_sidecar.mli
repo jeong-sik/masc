@@ -17,7 +17,10 @@
     effect. *)
 
 val schema_version : int64
-(** [PRAGMA user_version] of a file this build reads. *)
+(** [PRAGMA user_version] of a file this build reads. A file outlives the
+    build that folded it, so a change to what the folding rules of
+    {!Keeper_chat_store_provenance_index} keep ([add_scanned_provenance]) or
+    to how a table stores a value raises this number. *)
 
 type transcript_end =
   { device : int
@@ -54,9 +57,6 @@ val fold :
 (** In one transaction: with [from_start], forgets every row and the end;
     adds the rows in order; records [transcript_end]. A fold that fails keeps
     nothing of itself. *)
-
-val forget : t -> (unit, string) result
-(** In one transaction, forgets every row and the end. *)
 
 val index : t -> Keeper_chat_store_provenance_index.provenance_index
 (** The tables as lookups and folds see them. Each [find] and [replace] is one

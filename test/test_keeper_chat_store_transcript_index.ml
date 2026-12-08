@@ -794,6 +794,74 @@ let test_an_index_that_does_not_match_is_folded_again () =
     cases
 ;;
 
+(* The root page of [table] in the index file, overwritten with bytes that
+   are no b-tree page. SQLite still opens the file and reads its header, its
+   schema and its other tables; every statement that reads [table] fails as a
+   malformed image. The page size and the root page are read from the file:
+   both are part of the documented file format. *)
+let spoil_index_table ~base_dir table =
+  let file = index_path ~base_dir in
+  let db = Sqlite3.db_open file in
+  let single sql =
+    let stmt = Sqlite3.prepare db sql in
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t))
+      (fun () ->
+         match Sqlite3.step stmt with
+         | Sqlite3.Rc.ROW -> Int64.to_int (Sqlite3.column_int64 stmt 0)
+         | rc -> fail (sql ^ ": " ^ Sqlite3.Rc.to_string rc))
+  in
+  let page_size, root =
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.db_close db : bool))
+      (fun () ->
+         ( single "PRAGMA page_size"
+         , single
+             (Printf.sprintf "SELECT rootpage FROM sqlite_master WHERE name = '%s'" table) ))
+  in
+  (* The last connection to close copied the write-ahead log into the file and
+     removed it, so the page in the file is the page SQLite reads. *)
+  check bool "no write-ahead log is left" false (Sys.file_exists (file ^ "-wal"));
+  let fd = Unix.openfile file [ Unix.O_WRONLY ] 0o600 in
+  Fun.protect
+    ~finally:(fun () -> Unix.close fd)
+    (fun () ->
+       ignore (Unix.lseek fd ((root - 1) * page_size) Unix.SEEK_SET : int);
+       let written = Unix.write fd (Bytes.make page_size 'x') 0 page_size in
+       check int "the whole page is overwritten" page_size written)
+;;
+
+(* T3, an index whose table SQLite cannot read although the file opens and
+   its end reads: the update that meets it is refused and removes the file,
+   and the next one folds the transcript from its first row into a new file
+   and answers as a whole read does. With no row to fold the lookup fails;
+   with another writer's row to fold the fold fails. *)
+let test_an_index_with_an_unreadable_table_is_removed () =
+  List.iter
+    (fun (label, before) ->
+       with_store (fun base_dir ->
+         warm ~base_dir;
+         spoil_index_table ~base_dir "valid_provenance";
+         before ~base_dir;
+         (match question "warm" ~base_dir with
+          | Refused (_ : string) -> ()
+          | (Appended | Present _) as answered ->
+            failf "%s: the update that met the spoiled table: %a" label pp_answer answered);
+         check bool (label ^ ": the index file is removed") false
+           (Sys.file_exists (index_path ~base_dir));
+         List.iter
+           (fun (asked, deliver) ->
+              let whole_read = in_copy ~base_dir deliver in
+              check answer_testable (label ^ ": " ^ asked) whole_read (deliver ~base_dir))
+           [ "a question it holds", question "warm"
+           ; "a reply it holds", reply "warm"
+           ; "a question it never held", question "never"
+           ]))
+    [ "a lookup fails", (fun ~base_dir:_ -> ())
+    ; "a fold fails", (fun ~base_dir -> append_raw ~base_dir (rows_of (question "other")))
+    ]
+;;
+
 (* T3, the check alone: a process that has not hashed the bytes before the
    end hashes them all, and refuses bytes edited by hand while no process
    ran. A process that has hashed them hashes only what came after. *)
@@ -992,6 +1060,10 @@ let () =
             "an index that does not match is folded again"
             `Quick
             test_an_index_that_does_not_match_is_folded_again
+        ; test_case
+            "an index with an unreadable table is removed"
+            `Quick
+            test_an_index_with_an_unreadable_table_is_removed
         ; test_case
             "a new process refuses a prefix edited by hand"
             `Quick

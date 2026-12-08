@@ -13,9 +13,12 @@
     is not the file that was folded (another device or inode), is shorter
     than the end, has no row starting at the end, or has other bytes before
     the end than the ones folded; and when the index file cannot be read as
-    this build's index. It is forgotten by an update that met a row it could
-    not read: while a transcript has one, each update reads the whole file,
-    and so does the first update after its repair.
+    this build's index. The index file is removed by an update that met a
+    row it could not read, could not fold its rows into the file, or could
+    not read a stored value back: that update is refused, and the next one
+    folds the whole transcript into a new file. While a transcript has a row
+    that cannot be read, each update reads the whole file, and so does the
+    first update after its repair.
 
     A row is a line that ends with its newline. Bytes after the last newline
     are an append that stopped part way, whether or not they read as a row:

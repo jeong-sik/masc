@@ -6764,6 +6764,49 @@ describe('workspaces/runtime', () => {
     expect(gqlCallCount).toBe(3)
   })
 
+  it('EfficiencyTab screen refresh replaces a cacheStats read that is out, and the replaced read never draws', async () => {
+    let gqlCallCount = 0
+    let resolveSecond!: (response: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        if (gqlCallCount === 1) return jsonResponse(makeCacheStatsPayload({ entryKey: 'initial:cache:key' }))
+        if (gqlCallCount === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveSecond = resolve
+          })
+        }
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'pressed:cache:key' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('initial:cache:key')
+    })
+
+    fireEvent.click(container.querySelector('[data-testid="efficiency-cache-stats-refresh-btn"]') as HTMLButtonElement)
+    await waitFor(() => expect(gqlCallCount).toBe(2))
+
+    // The screen's button is never disabled: a press while a read is out
+    // starts the read again.
+    fireEvent.click(container.querySelector('.ov-head button.refresh-btn') as HTMLButtonElement)
+    await waitFor(() => {
+      expect(gqlCallCount).toBe(3)
+      expect(container.textContent).toContain('pressed:cache:key')
+    })
+
+    resolveSecond(jsonResponse(makeCacheStatsPayload({ entryKey: 'stale-during-press:cache:key' })))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(container.textContent).toContain('pressed:cache:key')
+    expect(container.textContent).not.toContain('stale-during-press:cache:key')
+    expect(gqlCallCount).toBe(3)
+  })
+
   it('EfficiencyTab cacheStats read carries the GET timeout the transport applies to every read', async () => {
     const transportGet = vi.spyOn(transport, 'apiGet')
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

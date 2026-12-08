@@ -7,6 +7,8 @@ import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import * as transport from '../../core/transport'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   buildTaskLoopRows,
@@ -384,6 +386,47 @@ describe('pulse/pulse-task-loop', () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
     expect(verdictsText(view.container)).toBe('승인 19 · 반려 1 (반려 5%)')
     expect(calls).toBe(2)
+  })
+
+  it('replaces a request that is out when the card is refreshed by hand, and the replaced request never draws', async () => {
+    let calls = 0
+    let resolveInitial!: (res: Response) => void
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls += 1
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => { resolveInitial = resolve })
+      }
+      return jsonResponse({ data: { taskLoop: { ...snapshot, approved: 8, rejected: 2 } } })
+    }))
+
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => expect(calls).toBe(1))
+
+    act(() => {
+      void refreshTaskLoop('7d', 'manual')
+    })
+    await waitFor(() => {
+      expect(calls).toBe(2)
+      expect(verdictsText(view.container)).toBe('승인 8 · 반려 2 (반려 20%)')
+    })
+
+    resolveInitial(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 3, rejected: 2 } } }))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(verdictsText(view.container)).toBe('승인 8 · 반려 2 (반려 20%)')
+    expect(calls).toBe(2)
+  })
+
+  it('reads with the GET timeout the transport applies to every read', async () => {
+    const transportGet = vi.spyOn(transport, 'apiGet')
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => jsonResponse({ data: { taskLoop: snapshot } })))
+
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)')
+    })
+    const graphqlReads = transportGet.mock.calls.filter(([path]) => String(path).includes('pulseTaskLoopQuery'))
+    expect(graphqlReads).toHaveLength(1)
+    expect(graphqlReads[0]?.[1]?.timeoutMs).toBe(DEFAULT_GET_TIMEOUT_MS)
   })
 
   function stubWindowReads(

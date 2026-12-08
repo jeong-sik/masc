@@ -1070,88 +1070,170 @@ let test_the_signal_reads_the_turn_in_hand_as_the_next_turn_will_send_it () =
   check (option int) "left as markers, nothing watches it" None (held Ledger.Left_as_markers)
 ;;
 
-(* #52357: a binding declares a 500,000-token window on a wire nothing counts
-   before sending, and its provider takes more. The window opened at atom 4,
-   the last completed turn ended at atom 8, and this turn's requests grew
-   to 520,000 by the provider's count. The request after that one opens at
-   the turn boundary instead of growing on to the provider's own window. *)
-let test_a_request_later_in_the_turn_reads_the_count_before_it () =
-  let history = exchanges ~from:0 10 in
+(* RFC turn-rolls-over-when-one-turn-overflows-the-window, §6. A turn
+   rolled over and left its last round open, so the turn that takes the work
+   up has its boundary at that round: atom 4 of a history where atoms 0 and
+   1 are an earlier turn, atom 2 the rolled turn's ask, atom 3 a tool round
+   the model read, and atom 4 the round it did not. *)
+let rolled_tool_round ~id ~payload : Types.message list =
+  [ { Types.origin = Llm_provider.Types.Conversation
+    ; role = Types.Assistant
+    ; content = [ Types.ToolUse { id; name = "masc_probe"; input = `Assoc [] } ]
+    ; name = None
+    ; tool_call_id = None
+    ; metadata = []
+    }
+  ; { Types.origin = Llm_provider.Types.Conversation
+    ; role = Types.Tool
+    ; content =
+        [ Types.ToolResult
+            { tool_use_id = id
+            ; content = payload
+            ; outcome = Types.Tool_succeeded
+            ; json = None
+            ; content_blocks = None
+            }
+        ]
+    ; name = None
+    ; tool_call_id = Some id
+    ; metadata = []
+    }
+  ]
+;;
+
+let rolled_history () =
+  let body tag = tag ^ ":" ^ String.make (Try_provider.aged_result_min_bytes + 1024) 'A' in
+  let read_round = rolled_tool_round ~id:"call-read" ~payload:(body "read") in
+  let last_round = rolled_tool_round ~id:"call-unread" ~payload:(body "unread") in
+  exchanges ~from:0 1 @ [ text_message Types.User "ask 2" ] @ read_round @ last_round, read_round,
+  last_round
+;;
+
+let boundary_4 = Front.Turn_boundary { end_atom = 4 }
+
+let tool_result_of (message : Types.message) =
+  List.find_map
+    (function
+      | Types.ToolResult { content; _ } -> Some content
+      | Types.Text _ | Types.Thinking _ | Types.RedactedThinking _ | Types.ReasoningDetails _
+      | Types.ToolUse _ | Types.ToolReference _ | Types.Image _ | Types.Document _ | Types.Audio _ ->
+        None)
+    message.content
+;;
+
+let carried_result composed id =
+  List.find_map
+    (fun (message : Types.message) ->
+       match message.tool_call_id with
+       | Some call when String.equal call id -> tool_result_of message
+       | Some _ | None -> None)
+    composed.Try_provider.projection.Window.messages
+;;
+
+let compose_continuation ?compaction_anchor ?continuity ?past_max_context ?accepted ~base_path
+      ~front history
+  =
+  let measure = Masc.Keeper_context_core.message_measurer () in
+  Try_provider.For_testing.compose_carried_model_input ?compaction_anchor ?continuity
+    ?past_max_context ~finished_turn_results:Try_provider.Finished_turns_as_markers
+    ~measure_message_bytes:measure ~measure_wire_bytes:(fun message -> Some (measure message))
+    ~front:(Some front) ~accepted ~history_digest_at:(Window.atom_opening_digest history)
+    ~current_turn_results:Try_provider.Current_turn_verbatim ~base_path ~turn_boundary:boundary_4
+    history
+;;
+
+(* The continuing turn's first request carries the rolled turn's read round
+   as a marker, a finished turn's result, and its unread round verbatim, the
+   continuing turn's own. *)
+let test_a_continuing_turn_reads_the_rolled_turn_as_markers_and_its_last_round_whole () =
+  let history, read_round, last_round = rolled_history () in
+  let base_path = Filename.temp_dir "masc-rollover-markers-" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
+    (fun () ->
+       let composed =
+         compose_continuation ~base_path ~front:(accepted_at ~source:Front.Ledger history 0) history
+       in
+       check int "the range carries the earlier turn" 0
+         composed.Try_provider.projection.Window.dropped_atoms;
+       check bool "the read round's result goes as a marker" true
+         (carried_result composed "call-read" <> tool_result_of (List.nth read_round 1));
+       check (option string) "the unread round's result goes whole"
+         (tool_result_of (List.nth last_round 1)) (carried_result composed "call-unread"))
+;;
+
+(* The size signal moves the window to the turn boundary, which is the unread
+   round: the move leaves that round in the request. With no Librarian point,
+   the compaction anchor stands in for what the move left out, and so it does
+   under a working state the Librarian wrote before the window (11-24, what
+   to stop before rollover, 1). The forecast opens where the request does. *)
+let test_a_window_move_keeps_the_last_round_and_brings_the_anchor () =
+  let history, _read_round, last_round = rolled_history () in
   let history_digest_at = Window.atom_opening_digest history in
-  let declared_500k = input_limit_of (Some 500_000) in
-  (match declared_500k with
-   | Some limit -> check int "the declared window is the input limit" 500_000 (limit :> int)
-   | None -> fail "a declared 500,000 window resolves an input limit");
-  let this_turn = [ true, 450_000; false, 480_000; false, 520_000 ] in
-  let in_turn ?(input_limit = declared_500k) ?(turn_boundary = boundary_8) ?continuity
-        ?(history = history) ledger =
-    Try_provider.past_max_context_in_turn ~input_limit ~continuity
-      ~history_digest_at:(Window.atom_opening_digest history) ~turn_boundary ledger
+  let ledger = window_ledger ~history ~first_atom:2 [ true, 2_000; false, 3_100 ] in
+  let signal ?continuity () =
+    Try_provider.past_max_context ~input_limit:(input_limit_of (Some 3_000))
+      ~finished_turn:Ledger.Carried_whole ~continuity ~history_digest_at ~turn_boundary:boundary_4
+      ledger
   in
-  let ledger = window_ledger ~history ~first_atom:4 this_turn in
-  let signal = in_turn ledger in
-  (match signal with
-   | Some signal ->
-     check int "it moves the window that opened at 4" 4 signal.window_first_atom;
-     check int "to the turn boundary" 8 signal.moved_to.Front.first_atom;
-     check int "on the provider's count of the request before" 520_000 signal.peak_tokens;
-     check string "named for the signal" "turn_start_at_max_context"
-       (Front.source_to_string signal.moved_to.Front.source)
-   | None -> fail "a count past the declared window moves the window before the next request");
-  (match in_turn ~continuity:(absorbed_at ~point:6) ledger with
-   | Some signal ->
-     check int "a Librarian point past the window takes the move" 6
-       signal.moved_to.Front.first_atom;
-     check string "named for the point" "librarian_point_at_max_context"
-       (Front.source_to_string signal.moved_to.Front.source)
-   | None -> fail "a count past the declared window moves to the Librarian point");
-  let none label signal = check bool label true (Option.is_none signal) in
-  none "a count at the declared window stays"
-    (in_turn (window_ledger ~history ~first_atom:4 [ true, 450_000; false, 500_000 ]));
-  none "an uncounted request says nothing"
-    (in_turn (window_ledger ~history ~first_atom:4 [ true, 450_000; false, 0 ]));
-  none "no declared window, no signal" (in_turn ~input_limit:None ledger);
-  none "no ledger, no signal" (in_turn None);
-  none "an unknown boundary names nowhere to move"
-    (in_turn ~turn_boundary:(Front.Turn_boundary_unknown { reason = "test" }) ledger);
-  none "a window at the turn boundary never cuts into the turn in hand"
-    (in_turn (window_ledger ~history ~first_atom:8 this_turn));
-  none "a ledger this history does not hold moves nothing"
-    (in_turn ~history:(exchanges ~from:100 10) ledger);
-  (* Where the request opens. Later in the turn the window holds where the
-     last request opened it; the signal moves it, and the moved front is
-     named for the driver to hold for the rest of the turn. *)
-  let start ~front ledger past_max_context =
-    let choice =
-      Try_provider.choose_range_start ~past_max_context
-        ~held_window:
-          (Try_provider.held_window ~opens_turn:false ~input_limit:declared_500k
-             ~finished_turn:Ledger.Carried_whole ~history_digest_at ledger)
-        ~continuity:None ~front:(Some front) ~accepted:None ~history_digest_at
-        ~turn_boundary:boundary_8 ~this_turn_start:None
-    in
-    ( opens choice.Try_provider.start
-    , Option.map (fun (seed : Front.seed) -> seed.first_atom) choice.moved_at_max_context )
-  in
-  let opened = pair int (option int) in
-  let ledger_4 = accepted_at ~source:Front.Ledger history 4 in
-  check opened "without the signal the request keeps the window at 4" (4, None)
-    (start ~front:ledger_4 ledger None);
-  check opened "with it the request opens at the boundary and names the move" (8, Some 8)
-    (start ~front:ledger_4 ledger signal);
-  let after_move = window_ledger ~history ~first_atom:8 [ false, 130_000 ] in
-  let held_8 = (Option.get signal).Try_provider.moved_to in
-  check opened "the next request opens at the held front and moves nothing" (8, None)
-    (start ~front:held_8 after_move (in_turn after_move));
-  (* The forecast asks the same rule. *)
-  let forecast =
-    Masc.Keeper_next_request_forecast.carry ?past_max_context:signal
-      ~measure:(Masc.Keeper_context_core.message_measurer ())
-      ~continuity:(Some Try_provider.No_read_end) ~front:(Some ledger_4) ~accepted:None
-      ~turn_start:boundary_8 ~this_turn_start:None
-      ~counted_tokens:(Some 520_000) history
-  in
-  check int "the forecast opens where the request will" 8 forecast.first_atom
+  let base_path = Filename.temp_dir "masc-rollover-anchor-" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
+    (fun () ->
+       let anchor =
+         match
+           Masc.Keeper_compaction.compact_evicted_messages
+             ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+             ~keeper_id:"rollover-keeper"
+             ~trigger:
+               (Masc.Keeper_compaction.Explicit_hard_limit
+                  { capacity_bytes = 3_000; observed_bytes = 3_100 })
+             ~frame:Masc.Keeper_compaction_atom.Message_history ~messages:history
+             ~eviction:{ Masc.Keeper_compaction_atom.prefix = 4; later = [] }
+             ()
+         with
+         | Ok (Some anchor) -> anchor
+         | Ok None -> fail "expected a committed compaction anchor"
+         | Error error -> fail (Masc.Keeper_compaction.store_error_to_string error)
+       in
+       let front = accepted_at ~source:Front.Ledger history 2 in
+       let moved ?continuity ?accepted () =
+         let past_max_context = signal ?continuity () in
+         check bool "a count past the limit moves the window" true
+           (Option.is_some past_max_context);
+         compose_continuation ~compaction_anchor:anchor ?continuity ?past_max_context ?accepted
+           ~base_path ~front history
+       in
+       let no_point = moved () in
+       check (option int) "the window moves to the unread round" (Some 4)
+         (Option.map
+            (fun (seed : Front.seed) -> seed.first_atom)
+            no_point.Try_provider.moved_at_max_context);
+       check int "the request opens at the unread round" 4
+         no_point.Try_provider.projection.Window.dropped_atoms;
+       check (option string) "the unread round's result stays whole"
+         (tool_result_of (List.nth last_round 1)) (carried_result no_point "call-unread");
+       check bool "with no Librarian point the anchor rides" true no_point.Try_provider.anchor_ahead;
+       (* The Librarian read to atom 1, before the window; the turn record
+          accepted the window's start, atom 2. *)
+       let stale =
+         moved
+           ~continuity:
+             (Try_provider.Covered
+                { Try_provider.end_atom = 1; working_state = Some "the work before the window" })
+           ~accepted:front ()
+       in
+       check int "a working state before the window does not stop the move" 4
+         stale.Try_provider.projection.Window.dropped_atoms;
+       check bool "under that working state the anchor rides too" true
+         stale.Try_provider.anchor_ahead;
+       let forecast =
+         Masc.Keeper_next_request_forecast.carry ?past_max_context:(signal ())
+           ~measure:(Masc.Keeper_context_core.message_measurer ())
+           ~continuity:(Some Try_provider.No_read_end) ~front:(Some front) ~accepted:None
+           ~turn_start:boundary_4 ~this_turn_start:None ~counted_tokens:(Some 3_100) history
+       in
+       check int "the forecast opens where the request does" 4 forecast.first_atom)
 ;;
 
 (* P0-1b: Mid-turn current-turn tool demotion, deterministic preview fallback
@@ -1585,8 +1667,11 @@ let () =
             test_the_size_signal_reads_the_ledger_and_the_declaration
         ; test_case "it moves only a window that stays" `Quick
             test_the_size_signal_moves_only_a_window_that_stays
-        ; test_case "a request later in the turn reads the count before it" `Quick
-            test_a_request_later_in_the_turn_reads_the_count_before_it
+        ; test_case "a continuing turn reads the rolled turn as markers and its last round whole"
+            `Quick
+            test_a_continuing_turn_reads_the_rolled_turn_as_markers_and_its_last_round_whole
+        ; test_case "a window move keeps the last round and brings the anchor" `Quick
+            test_a_window_move_keeps_the_last_round_and_brings_the_anchor
         ] )
     ; ( "held window watch"
       , [ test_case "a window holds only while the size signal watches" `Quick

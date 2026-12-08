@@ -185,10 +185,9 @@ val carry
     over these values, projected by
     {!Keeper_turn_driver_try_provider.project_range_start}. [counted_tokens]
     rides along only when the range opens on a ledger [front].
-    [past_max_context] is the size signal the driver reads before the request
-    ({!Keeper_turn_driver_try_provider.past_max_context} at a turn's first,
-    {!Keeper_turn_driver_try_provider.past_max_context_in_turn} later);
-    omitted, no window moves for size. [held_window] is the window
+    [past_max_context] is the size signal the driver reads at a turn's first
+    request ({!Keeper_turn_driver_try_provider.past_max_context}); omitted,
+    no window moves for size. [held_window] is the window
     the driver holds at that request
     ({!Keeper_turn_driver_try_provider.held_window}); omitted, nothing is
     held. *)

@@ -2453,7 +2453,9 @@ let manage_tab t ~tab_id operation =
 
 (* ego's Profiles and every task space it lists, read without a TaskSpace
    handle: nothing is opened, made or claimed, and the bound Space is neither
-   read nor changed. The script passes on the named fields only. *)
+   read nor changed. The script picks the named fields of each row that is an
+   object; the readers below refuse a listing or a row of another shape, so
+   only those fields reach the caller. *)
 let list_spaces_script = frame ~step:"space.list" ~args:(obj []) [
   "  const pick = (rows, keys) => Array.isArray(rows)";
   "    ? rows.map(row => row !== null && typeof row === \"object\"";
@@ -2466,38 +2468,49 @@ let list_spaces_script = frame ~step:"space.list" ~args:(obj []) [
   "    spaces: pick(spaceRows, [\"id\", \"name\", \"ownership\", \"profileId\", \"profileName\"])}});" ]
 (* Each row is read field by field and written again, so a field ego adds to
    a row, such as the tab titles it keeps, does not reach the caller. A row
-   that lacks what identifies it refuses the whole listing: a listing with a
-   row left out would read as that Profile or Space not existing. A Space
-   whose Profile ego does not name keeps null there. *)
+   is known by its id: one without it refuses the whole listing, because a
+   listing with the row left out would read as that Profile or Space not
+   existing. What ego does not say about a row stays null. A value of another
+   type refuses the listing, as a row this reader does not understand. A
+   refusal names the row by its place in ego's list. *)
 let listed_rows ~what row = function
   | `List rows ->
-    List.fold_left (fun read value -> let* read=read in let* value=row value in Ok (value::read)) (Ok []) rows
-    |> Result.map List.rev
+    let rec read place read_rows = function
+      | [] -> Ok (List.rev read_rows)
+      | value::rest ->
+        (match row value with
+         | Ok value -> read (place+1) (value::read_rows) rest
+         | Error detail -> Error (Printf.sprintf "ego's %s listing, row %d: %s" what place detail)) in
+    read 1 [] rows
   | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`Assoc _ -> Error ("ego's " ^ what ^ " listing is not an array")
+let listed_text fields key = match List.assoc_opt key fields with
+  | None|Some `Null -> Ok `Null
+  | Some (`String value) -> Ok (str value)
+  | Some (`Bool _|`Int _|`Intlit _|`Float _|`List _|`Assoc _) -> Error (key ^ " is not text")
 let listed_profile = function
   | `Assoc fields ->
-    (match List.assoc_opt "id" fields,List.assoc_opt "name" fields,List.assoc_opt "isDefault" fields with
-     | Some (`String id),Some (`String name),Some (`Bool is_default) when String.trim id<>"" ->
-       Ok (obj ["id",str id;"name",str name;"isDefault",`Bool is_default])
-     | (None|Some _),(None|Some _),(None|Some _) ->
-       Error "ego listed a Profile without a text id, a text name and isDefault")
-  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "ego listed a Profile that is not an object"
+    (match List.assoc_opt "id" fields with
+     | Some (`String id) when String.trim id<>"" ->
+       let* name=listed_text fields "name" in
+       let* is_default=match List.assoc_opt "isDefault" fields with
+         | None|Some `Null -> Ok `Null
+         | Some (`Bool value) -> Ok (`Bool value)
+         | Some (`Int _|`Intlit _|`Float _|`String _|`List _|`Assoc _) -> Error "isDefault is not a boolean" in
+       Ok (obj ["id",str id;"name",name;"isDefault",is_default])
+     | None|Some _ -> Error "the Profile has no text id")
+  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "the row is not an object"
 let listed_space = function
   | `Assoc fields ->
-    let profile_text key=match List.assoc_opt key fields with
-      | None|Some `Null -> Ok `Null
-      | Some (`String value) -> Ok (str value)
-      | Some (`Bool _|`Int _|`Intlit _|`Float _|`List _|`Assoc _) ->
-        Error (Printf.sprintf "ego listed a task space whose %s is not text" key) in
-    (match List.assoc_opt "id" fields,List.assoc_opt "name" fields,List.assoc_opt "ownership" fields with
-     | Some (`Int id),Some (`String name),Some (`String ownership) ->
-       let* profile_id=profile_text "profileId" in
-       let* profile_name=profile_text "profileName" in
-       Ok (obj ["id",`Int id;"name",str name;"ownership",str ownership;
+    (match List.assoc_opt "id" fields with
+     | Some (`Int id) ->
+       let* name=listed_text fields "name" in
+       let* ownership=listed_text fields "ownership" in
+       let* profile_id=listed_text fields "profileId" in
+       let* profile_name=listed_text fields "profileName" in
+       Ok (obj ["id",`Int id;"name",name;"ownership",ownership;
          "profileId",profile_id;"profileName",profile_name])
-     | (None|Some _),(None|Some _),(None|Some _) ->
-       Error "ego listed a task space without an integer id, a text name and a text ownership")
-  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "ego listed a task space that is not an object"
+     | None|Some _ -> Error "the task space has no integer id")
+  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "the row is not an object"
 let list_spaces t =
   match run_native_script t list_spaces_script with
   | Error failure -> Error (Live.Before_effect (step_failure_message failure))
@@ -2690,8 +2703,8 @@ let admit_after_finish t ~verb args =
     match (verb : Live.verb) with
     | Browser_info -> Ok ()
     | Page_act -> (match Browser_lane.Action.parse args with
-        | Ok (Control (Space_status|List_spaces|Finish_space _)) -> Ok ()
-        | Ok (Open_tab _|Control (Hand_off|Take_over|Wait_for_control _|Adopt_tab _|Release_tab _)|On_tab _)
+        | Ok (Control (Space_status|Finish_space _)) -> Ok ()
+        | Ok (Open_tab _|Control (Hand_off|Take_over|List_spaces|Wait_for_control _|Adopt_tab _|Release_tab _)|On_tab _)
         | Error _ -> Error (Live.Before_effect "Space completion is terminal or uncertain; former Page/control work is refused; use space_status to reconcile"))
     | Tabs_list|Page_read|Page_elements|Page_scene|Page_capture|Page_goto|Page_context|Page_snapshot
     | Page_downloads|Page_cookies|Page_network|Page_console|Page_interact|Page_native_workflow ->

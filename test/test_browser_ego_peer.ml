@@ -4474,7 +4474,8 @@ let test_list_spaces_reads_profiles_and_spaces () =
   and space_rows=ref (String.concat "," [
     "[{id:51,name:'SDK Space',ownership:'agent',createdBy:'agent',profileId:'Default',profileName:'Work',pinned:false,recentTabTitles:['a private title']}";
     "{id:7,name:'',ownership:'user',profileId:'Profile 2',profileName:'Personal'}";
-    "{id:9,name:'No profile',ownership:'agent'}]"])
+    "{id:9,name:'No profile',ownership:'agent'}";
+    "{id:12}]"])
   and unavailable=ref false and output=ref "" in
   let run ~window_s script =
     let sent=sent_of ~window_s script in
@@ -4510,25 +4511,35 @@ const listTaskSpaces=async()=>{seen.push('listTaskSpaces');return %s;};
       obj ["id",str "Default";"name",str "Work";"isDefault",`Bool true];
       obj ["id",str "Profile 2";"name",str "Personal";"isDefault",`Bool false]]))
     (Yojson.Safe.to_string (field "profiles" value));
-  check string "every task space is listed with its Profile; tab titles are not passed on, an unnamed space keeps its empty name, and a Profile ego does not name is null"
+  check string "every task space is listed with its Profile; tab titles are not passed on, an unnamed space keeps its empty name, and what ego does not say about a space is null"
     (Yojson.Safe.to_string (`List [
       obj ["id",`Int 51;"name",str "SDK Space";"ownership",str "agent";"profileId",str "Default";"profileName",str "Work"];
       obj ["id",`Int 7;"name",str "";"ownership",str "user";"profileId",str "Profile 2";"profileName",str "Personal"];
-      obj ["id",`Int 9;"name",str "No profile";"ownership",str "agent";"profileId",`Null;"profileName",`Null]]))
+      obj ["id",`Int 9;"name",str "No profile";"ownership",str "agent";"profileId",`Null;"profileName",`Null];
+      obj ["id",`Int 12;"name",`Null;"ownership",`Null;"profileId",`Null;"profileName",`Null]]))
     (Yojson.Safe.to_string (field "spaces" value));
   check bool "only the two listings are asked of ego" true
     (contains !output "seen [\"profiles\",\"listTaskSpaces\"]");
   check string "the bound Space is not rebound by a listing" "SDK Space" (Peer.space peer).name;
   let kept = !space_rows in
-  space_rows:="[{name:'no id',ownership:'agent'}]";
-  ignore (before_effect "a task space row without its id refuses the whole listing" (listing ()));
+  space_rows:="[{id:1,name:'listed',ownership:'agent'},{name:'no id',ownership:'agent'}]";
+  check bool "a task space row without its id refuses the whole listing and is named by its place" true
+    (contains (before_effect "a task space row without its id" (listing ())) "task space listing, row 2");
   space_rows:="[{id:5,name:'odd Profile',ownership:'agent',profileId:3}]";
   ignore (before_effect "a Profile id that is not text refuses the listing" (listing ()));
   space_rows:="{}";
   ignore (before_effect "a task space listing that is not an array is refused" (listing ()));
   space_rows:=kept;
-  profile_rows:="[{id:'Default',name:'Work'}]";
-  ignore (before_effect "a Profile row without its default mark refuses the whole listing" (listing ()));
+  profile_rows:="[{name:'no id',isDefault:true}]";
+  ignore (before_effect "a Profile row without its id refuses the whole listing" (listing ()));
+  profile_rows:="[{id:'Default',isDefault:'yes'}]";
+  ignore (before_effect "a default mark that is not a boolean refuses the listing" (listing ()));
+  profile_rows:="[{id:'Default'}]";
+  (match listing () with
+   | Ok value -> check string "what ego does not say about a Profile is null"
+       (Yojson.Safe.to_string (`List [obj ["id",str "Default";"name",`Null;"isDefault",`Null]]))
+       (Yojson.Safe.to_string (field "profiles" value))
+   | Error _ -> fail "a Profile known only by its id was refused");
   profile_rows:="[]";
   (match listing () with
    | Ok value -> check string "a browser that lists no Profile answers an empty list" "[]" (Yojson.Safe.to_string (field "profiles" value))
@@ -4612,6 +4623,7 @@ let test_explicit_completion_is_terminal_and_never_replayed () =
     check int "finish dispatched exactly once" 1 !calls;
     ignore (before_effect "former Page work" (dispatch peer Live.Tabs_list (obj [])));
     ignore (before_effect "takeover after completion" (dispatch peer Live.Page_act (obj ["action",str "take_over"])));
+    ignore (before_effect "the browser listing after completion" (dispatch peer Live.Page_act (obj ["action",str "list_spaces"])));
     peer,first,second in
   let receipt ?(closed=true) ?(kept=[]) ?(removed=[]) ()=obj ["spaceId",`Int 51;"closedSpace",`Bool closed;
     "keptManagedLabels",`List (List.map str kept);"closedManagedLabels",`List (List.map str removed);"preservedUnmanagedCount",`Int 0] in

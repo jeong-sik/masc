@@ -105,16 +105,18 @@ Space는 한 Profile 안에 있는 탭 묶음이다. 같은 Profile의 Space는 
 
 `BrowserTabs mode=connections`는 지금 연결된 Space만 보여 준다. 거기에 없다고 브라우저에
 없는 것이 아니다. 브라우저 전체는 BrowserAct `{"action":"list_spaces","clientId":"<ego 연결>"}`로
-읽는다. ego 연결이면 어느 것으로 물어도 답이 같고, 운영자가 그 Space를 쥐고 있어도 읽힌다.
+읽는다. 같은 브라우저의 ego 연결이면 어느 것으로 물어도 되고, 운영자가 그 Space를 쥐고 있어도 읽힌다.
 
 - `profiles`: Profile마다 `id`, `name`, `isDefault`.
-- `spaces`: Space마다 `id`, `name`, `ownership`, `profileId`, `profileName`. 연결되지 않은 Space도 나온다.
+- `spaces`: ego가 나열하는 Space마다 `id`, `name`, `ownership`, `profileId`, `profileName`. 연결되지 않은 Space도 나온다.
+  이름이 빈 Space가 있고, ego가 주지 않은 값은 `null`이다.
 - `spaceId`: 물어본 연결이 맡은 Space의 번호다.
 
 이름을 찾을 때는 두 목록을 모두 본다. 찾는 이름이 Profile이면 그 Profile의 로그인을 쓰는
-것이 목적이다. 운영자의 Space에 연결하려 하지 말고, 내 이름의 Space를 그 Profile의 `id`로 연다
-(아래 절). `ownership`이 `user`인 Space는 운영자가 만든 것이라 그 이름으로는 열리지 않는다.
-목록은 읽은 시점의 사실이고, 어떤 Space를 써도 된다는 허락이 아니다.
+것이 목적이다. 그때는 내 이름의 Space를 그 Profile의 `id`로 연다(아래 절). 운영자의 Space는
+운영자가 쓰는 대로 둔다. `ownership`이 `user`인 Space는 운영자 것이다. 운영자가 만들었거나,
+Keeper가 끝내면서 탭을 남겨 운영자에게 넘어간 것이다. 그 이름으로는 열리지 않는다.
+목록은 읽은 시점의 사실이고, 허락은 따로다.
 
 ## 이름으로 Space 열기
 

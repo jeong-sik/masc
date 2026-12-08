@@ -19,6 +19,12 @@ description: "Reads and operates the requested browser page, reusing its observe
 그곳에서 새로 관측한다. BrowserGoto도 반환된 lane으로 이어간다.
 명시한 lane/clientId는 자동 선택보다 우선한다.
 
+운영자가 Profile이나 Space를 이름으로 말하면 두 목록에서 찾는다. Profile은 로그인 묶음이고
+Space는 한 Profile 안의 탭 묶음이다. 연결 목록에는 지금 연결된 Space만 나오니, 거기에 없는
+이름은 BrowserAct `list_spaces`(ego 연결의 clientId)가 읽어 주는 Profile·Space 목록에서 찾는다.
+다른 Profile의 로그인이 필요하면 내 이름의 Space를 그 Profile의 id로 `open_space`해서 쓴다.
+id는 그 목록에 있다. 자세한 것은 [연결과 소유권](references/connection.md).
+
 ## Ego Lite에서 관측하고 입력하기
 
 선택한 연결이 `ego_task_space`이면 `BrowserRead mode=snapshot`을 기본으로 쓴다.

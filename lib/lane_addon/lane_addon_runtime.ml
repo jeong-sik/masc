@@ -4327,9 +4327,9 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
               (match List.sort_uniq String.compare (List.filter_map declared_profile operators) with
                | [declared] -> Ok declared
                | [] -> refused
-                   "open_space needs a profile here: no ego Space the operator declared names a browser Profile to open another Space in; give the id of a browser Profile, such as Default"
+                   "open_space needs a profile here: no ego Space the operator declared names a browser Profile to open another Space in; give the id of a browser Profile, such as Default; list_spaces on an ego connection lists the ids"
                | several -> refused (Printf.sprintf
-                   "open_space needs a profile here: the ego Spaces the operator declared are in Profiles %s; give the one whose sign-ins this Space should use"
+                   "open_space needs a profile here: the ego Spaces the operator declared are in Profiles %s; give the one whose sign-ins this Space should use; list_spaces on an ego connection lists every Profile with its name"
                    (String.concat ", " (List.map (Printf.sprintf "%S") several)))) in
           let* () = checked profile_id in
           let binding = `Assoc ["sources", `List [];
@@ -4464,7 +4464,7 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
           | Some profile_id -> Printf.sprintf " in Profile %S" profile_id
           | None -> "" in
         Error (Ego_space_start_failed (Printf.sprintf
-          "ego Space %S did not open%s: %s. %s. A worker that started says why in the server log under instance %s. ego does not open a Space whose name a Space the operator made holds, one that already lives in another Profile, or one in a Profile id it does not list"
+          "ego Space %S did not open%s: %s. %s. A worker that started says why in the server log under instance %s. ego does not open a Space whose name a Space the operator made holds, one that already lives in another Profile, or one in a Profile id it does not list. list_spaces on an ego connection lists the Profile ids and the Spaces ego has"
           name in_profile cause removal e.instance_id)) in
   answer ()) with
   | answer -> answer

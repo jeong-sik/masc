@@ -116,7 +116,7 @@ let control_identity ~sw ~owner =
       check (option bool) "explicit ego control succeeds" (Some false)
         (Eio.Promise.await_exn pending).is_error)
       [B.Action.Hand_off;Take_over;Wait_for_control {interval_ms=None;timeout_ms=None};
-       Adopt_tab {tab_id=7;label=Some "login"};Release_tab 7];
+       Adopt_tab {tab_id=7;label=Some "login"};Release_tab 7;List_spaces];
     check bool "refused controls never entered the browser queue" true
       (match send (W.Poll {client;window_sec=0.001}) with
        | W.Poll_result {command=None;_} -> true | _ -> false)

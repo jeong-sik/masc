@@ -112,7 +112,7 @@ val of_record : Authz_record.t -> (entry option, error) result
 `Authz_state.apply` 의 production 호출처는 이 둘이 전부다. main 의 `authz_zone.ml` 에서 재생 한 곳, 쓰기 한 곳이고, 나머지 호출은 시험이다(9).
 
 - 위치: `Authz_state` 옆의 모듈 `Authz_change_view`. 고리는 게시되는 스냅숏(`{ state; head }`)의 필드다. 그래야 3.1 이 답하는 `head.seq`·`head.hash` 와 항목 목록이 같은 시점을 가리킨다. 따로 두면 Atomic 둘 사이에서 머리와 목록이 어긋날 수 있다. 재생 쪽에서는 `Replay.t` 가 같은 고리를 들고, 재생이 끝나면 첫 스냅숏에 넣는다.
-- 크기: 최근 N개의 고리(ring). N 은 코드 상수가 아니라 TOML 값이다(8 의 3).
+- 크기: 최근 N개의 고리(ring). N 은 코드 상수가 아니라 `config/runtime.toml` 의 `[dashboard] access_change_ring_entries` 다(8 의 3). 서버가 부팅할 때 읽어 빈 고리를 만들고 `Authz_zone.open_at_start ~changes` 로 넘긴다. 1 미만이면 부팅이 멈춘다. 명령줄 도구와 시험은 고리 없이(`~changes:None`) 연다.
 - 메모리 밖에서 읽는 일은 하지 않는다. 고리보다 오래된 기록은 `authz.jsonl` 에 있고, 화면은 그렇다고 알려 준다.
 
 이 고리는 파생 상태다. 서버를 다시 켜면 처음부터 다시 만들어진다. 새로 정해 둔 진실이 아니라서 어긋날 곳이 없다.
@@ -207,7 +207,7 @@ Account 의 관리자 탭 「활동 기록」. 새 줄이 위에 온다.
 3. **고리 크기 N**: 500 으로 시작한다. 근거는 이 설치의 인증 기록을 12-08 에 잰 값이다(종류별 개수만 셌다).
    - 162줄, 77KB, 5.3일치. 종류별로 `session` 114, `operator_keeper` 31, `pat` 11, `invite` 2, `admission` 2, `mode_event` 1, `keeper` 1.
    - 화면에 나올 접근 변경은 5줄(3%)이고 하루 약 1줄이다. 이 속도면 500개는 1년 넘게 담긴다.
-   - 값은 코드 상수가 아니라 TOML 에 둔다. 운영 값은 코드에 두지 않는다는 규칙을 따른다. 어느 파일의 어떤 키인지는 층 1b 에서 정한다.
+   - 값은 코드 상수가 아니라 TOML 에 둔다. 운영 값은 코드에 두지 않는다는 규칙을 따른다. 키는 `config/runtime.toml` 의 `[dashboard] access_change_ring_entries` 이고 최솟값은 1 이다.
    - 잰 곳은 이 한 설치뿐이다. 더 큰 설치에서는 다시 본다.
 4. **작성자 표시**: 짧은 ID(앞 여덟 자)와 복사 버튼을 쓰고, 전체 값은 마우스를 올리면 보인다. 로컬 운영자와 시스템 작성자는 한국어 이름으로 보인다. 표시 이름이 생기면 같은 자리에서 이름으로 바뀐다.
 

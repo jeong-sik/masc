@@ -5585,7 +5585,7 @@
 (test
  (name test_patchbay_core)
  (modules test_patchbay_core)
- (libraries alcotest masc.patchbay fs_compat unix))
+ (libraries alcotest yojson masc.patchbay fs_compat unix))
 
 
 (rule

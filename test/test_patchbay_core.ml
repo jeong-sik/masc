@@ -212,15 +212,16 @@ let test_group_store_and_delete_guard () =
       | _ -> Alcotest.fail "expected Group_not_found on second delete")
 
 let make_cable ~id ~from_owner ~from_port ~to_target ~to_port
-    ?(filter = Patchbay_signal.Filter_any) () : Patchbay_signal.cable =
+    ?(filter = Patchbay_signal.Filter_any) ?(wake = Patchbay_signal.Wake_now)
+    ?(exclude_actor = true) ?(gate = None) () : Patchbay_signal.cable =
   {
     id;
     from_jack = { owner = from_owner; port = from_port };
     to_jack = { target = to_target; port = to_port };
-    wake = Patchbay_signal.Wake_now;
+    wake;
     filter;
-    exclude_actor = true;
-    gate = None;
+    exclude_actor;
+    gate;
   }
 
 let test_signal_allows_group_feedback_cycle () =
@@ -958,6 +959,2399 @@ let test_signal_union_tarjan_scc () =
              | _ -> false)
            errs)
 
+(* --- Layer 2: Patchbay_toml tests --- *)
+
+let must_parse_patch ~id toml =
+  match Patchbay_toml.parse_toml ~id toml with
+  | Ok doc -> doc
+  | Error err ->
+      Alcotest.failf "expected valid patch '%s', got %s" id
+        (Patchbay_toml.parse_error_to_string err)
+
+let test_patchbay_toml_round_trip () =
+  let builders = must_id "builders" in
+  let reviewers = must_id "reviewers" in
+  let planners = must_id "planners" in
+  let nested_gate =
+    Patchbay_signal.Gate_all
+      [
+        Patchbay_signal.Gate_approval_clear;
+        Patchbay_signal.Gate_not (Patchbay_signal.Gate_group_has_idle builders);
+        Patchbay_signal.Gate_goal_phase_is
+          { goal_id = "g1"; phase = "active" };
+      ]
+  in
+  let doc : Patchbay_toml.patch_doc =
+    {
+      id = "build-review-loop";
+      name = "빌드-리뷰 루프";
+      description = "Full round-trip with \"quotes\"\nand newline";
+      enabled = true;
+      operator_authority = true;
+      archetype = None;
+      cover = None;
+      utilities =
+        [
+          ("release-join", `Join [ "build"; "qa"; "docs" ]);
+          ("review-gate", `Gate nested_gate);
+          ( "verdict-sw",
+            `Switch
+              [
+                ( "ok",
+                  Patchbay_signal.Filter_verdict
+                    Patchbay_signal.Verdict_approved );
+                ( "fix",
+                  Patchbay_signal.Filter_verdict
+                    Patchbay_signal.Verdict_rejected );
+              ] );
+        ];
+      cables =
+        [
+          make_cable ~id:"submit-to-review"
+            ~from_owner:(Patchbay_signal.Mod_group builders)
+            ~from_port:Patchbay_signal.Out_task_submitted
+            ~to_target:(Patchbay_signal.Mod_group reviewers)
+            ~to_port:Patchbay_signal.In_group_dispatch_one
+            ~wake:Patchbay_signal.Wake_now
+            ~filter:(Patchbay_signal.Filter_has_ref Patchbay_signal.Task_ref)
+            ~exclude_actor:true ();
+          make_cable ~id:"reject-to-owner"
+            ~from_owner:(Patchbay_signal.Mod_group reviewers)
+            ~from_port:Patchbay_signal.Out_verdict_rejected
+            ~to_target:(Patchbay_signal.Mod_group builders)
+            ~to_port:Patchbay_signal.In_group_route_owner
+            ~wake:Patchbay_signal.Wake_now
+            ~filter:
+              (Patchbay_signal.Filter_verdict Patchbay_signal.Verdict_rejected)
+            ~exclude_actor:true ();
+          make_cable ~id:"addon-to-alice"
+            ~from_owner:
+              (Patchbay_signal.Mod_addon
+                 { run_id = "run1"; installation_id = "wkbl" })
+            ~from_port:(Patchbay_signal.Out_addon_output "boxscore")
+            ~to_target:(Patchbay_signal.Mod_keeper "alice")
+            ~to_port:Patchbay_signal.In_keeper_inbox
+            ~wake:Patchbay_signal.Wake_carry ~exclude_actor:false ();
+          make_cable ~id:"domain-to-broadcast"
+            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+            ~from_port:Patchbay_signal.Out_task_submitted
+            ~to_target:(Patchbay_signal.Mod_group builders)
+            ~to_port:Patchbay_signal.In_group_broadcast
+            ~wake:Patchbay_signal.Wake_at_tick ~exclude_actor:false
+            ~gate:(Some Patchbay_signal.Gate_approval_clear) ();
+          make_cable ~id:"join-to-planners"
+            ~from_owner:(Patchbay_signal.Mod_utility "release-join")
+            ~from_port:Patchbay_signal.Out_utility_fire
+            ~to_target:(Patchbay_signal.Mod_group planners)
+            ~to_port:(Patchbay_signal.In_group_quorum 3)
+            ~wake:Patchbay_signal.Wake_at_tick ~exclude_actor:false ();
+          make_cable ~id:"sw-ok-to-slot"
+            ~from_owner:(Patchbay_signal.Mod_utility "verdict-sw")
+            ~from_port:(Patchbay_signal.Out_switch_branch "ok")
+            ~to_target:(Patchbay_signal.Mod_utility "release-join")
+            ~to_port:(Patchbay_signal.In_utility_slot "qa")
+            ~exclude_actor:false ();
+        ];
+      inserts =
+        [
+          {
+            id = "schema-guard";
+            target_scope = `Group builders;
+            point =
+              Patchbay_signal.Before_tool
+                { tool_filter = Some "masc_transition" };
+            handler_addon =
+              Some
+                {
+                  run_id = "run1";
+                  installation_id = "policy-worker";
+                  tool_name = "check_transition";
+                };
+            gate = Some Patchbay_signal.Gate_approval_clear;
+          };
+        ];
+    }
+  in
+  let rendered = Patchbay_toml.to_toml_string doc in
+  let reparsed = must_parse_patch ~id:"build-review-loop" rendered in
+  let rerendered = Patchbay_toml.to_toml_string reparsed in
+  Alcotest.(check string) "canonical toml stable" rendered rerendered;
+  Alcotest.(check int) "utilities count" 3 (List.length reparsed.utilities);
+  Alcotest.(check int) "cables count" 6 (List.length reparsed.cables);
+  Alcotest.(check int) "inserts count" 1 (List.length reparsed.inserts)
+
+let test_patchbay_toml_strict_rejections () =
+  let expect_schema label toml =
+    match Patchbay_toml.parse_toml ~id:"p1" toml with
+    | Error (Patchbay_toml.Invalid_schema _) -> ()
+    | Error other ->
+        Alcotest.failf "%s: expected Invalid_schema, got %s" label
+          (Patchbay_toml.parse_error_to_string other)
+    | Ok _ -> Alcotest.failf "%s: expected failure, got Ok" label
+  in
+  expect_schema "unknown top-level key" "[patch]\nname = \"x\"\n[foo]\na = 1\n";
+  expect_schema "embedded patch id" "[patch]\nid = \"p1\"\nname = \"x\"\n";
+  expect_schema "unknown patch key" "[patch]\nname = \"x\"\nextra = 1\n";
+  expect_schema "unknown cable key"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"keeper:a.in.inbox\"\nbogus = 1\n";
+  expect_schema "unknown utility key"
+    "[patch]\nname = \"x\"\n[[utilities]]\nid = \"u\"\nkind = \"join\"\nslots = [\"a\"]\ngate = \"true\"\n";
+  expect_schema "inserts without operator_authority"
+    "[patch]\nname = \"x\"\noperator_authority = false\n[[inserts]]\nid = \"g\"\nscope = \"all\"\npoint = \"before_turn\"\ngate = \"approval_clear\"\n";
+  expect_schema "insert missing addon and gate"
+    "[patch]\nname = \"x\"\noperator_authority = true\n[[inserts]]\nid = \"g\"\nscope = \"all\"\npoint = \"before_turn\"\n";
+  expect_schema "duplicate insert id"
+    "[patch]\nname = \"x\"\noperator_authority = true\n[[inserts]]\nid = \"g\"\nscope = \"all\"\npoint = \"before_turn\"\ngate = \"true\"\n[[inserts]]\nid = \"g\"\nscope = \"all\"\npoint = \"before_transition\"\ngate = \"true\"\n";
+  expect_schema "bad jack prefix"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"unknown:x.out.all\"\nto = \"keeper:a.in.inbox\"\n";
+  expect_schema "bad quorum zero"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.all\"\nto = \"group:g.in.quorum:0\"\n";
+  expect_schema "unknown wake mode"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.all\"\nto = \"keeper:a.in.inbox\"\nwake = \"later\"\n"
+
+let test_patchbay_two_tier_authority () =
+  let base_doc : Patchbay_toml.patch_doc =
+    {
+      id = "team-patch";
+      name = "Team patch";
+      description = "";
+      enabled = true;
+      operator_authority = false;
+      archetype = None;
+      cover = None;
+      utilities = [];
+      cables =
+        [
+          make_cable ~id:"c1"
+            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+            ~from_port:Patchbay_signal.Out_task_submitted
+            ~to_target:(Patchbay_signal.Mod_keeper "alice")
+            ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ];
+      inserts = [];
+    }
+  in
+  let guard_insert : Patchbay_signal.insert_binding =
+    {
+      id = "ins-1";
+      target_scope = `All_keepers;
+      point = Patchbay_signal.Before_turn;
+      handler_addon = None;
+      gate = Some Patchbay_signal.Gate_approval_clear;
+    }
+  in
+  let protected_doc =
+    { base_doc with operator_authority = true; inserts = [ guard_insert ] }
+  in
+  let keeper = Patchbay_toml.Keeper "alice" in
+  let op = Patchbay_toml.Operator in
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper ~existing:None
+       ~candidate:base_doc
+   with
+  | Ok () -> ()
+  | Error e ->
+      Alcotest.failf "keeper should save ordinary patch: %s"
+        (Patchbay_toml.auth_error_to_string e));
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper ~existing:None
+       ~candidate:{ base_doc with operator_authority = true }
+   with
+  | Error (Patchbay_toml.Operator_authority_required _) -> ()
+  | _ -> Alcotest.fail "keeper must not set operator_authority = true");
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper ~existing:None
+       ~candidate:{ base_doc with inserts = [ guard_insert ] }
+   with
+  | Error (Patchbay_toml.Operator_authority_required _) -> ()
+  | _ -> Alcotest.fail "keeper must not wire [[inserts]]");
+  (match
+     Patchbay_toml.authorize_write ~caller:op ~existing:None
+       ~candidate:{ base_doc with inserts = [ guard_insert ] }
+   with
+  | Error (Patchbay_toml.Operator_authority_required _) -> ()
+  | _ ->
+      Alcotest.fail
+        "even operator must set operator_authority = true when adding [[inserts]]");
+  (match
+     Patchbay_toml.authorize_write ~caller:op ~existing:None
+       ~candidate:protected_doc
+   with
+  | Ok () -> ()
+  | Error e ->
+      Alcotest.failf "operator should save protected insert patch: %s"
+        (Patchbay_toml.auth_error_to_string e));
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper
+       ~existing:(Some protected_doc)
+       ~candidate:{ base_doc with enabled = false }
+   with
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | _ -> Alcotest.fail "keeper must not disable/overwrite operator patch");
+  (match Patchbay_toml.authorize_delete ~caller:keeper ~existing:protected_doc with
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | _ -> Alcotest.fail "keeper must not delete operator patch");
+  (match Patchbay_toml.authorize_delete ~caller:keeper ~existing:base_doc with
+  | Ok () -> ()
+  | Error e ->
+      Alcotest.failf "keeper should delete unprotected patch: %s"
+        (Patchbay_toml.auth_error_to_string e));
+  let act_cable =
+    make_cable ~id:"act-1"
+      ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_verifier)
+      ~from_port:Patchbay_signal.Out_verdict_approved
+      ~to_target:
+        (Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "pub" })
+      ~to_port:(Patchbay_signal.In_addon_act "publish_card") ()
+  in
+  let unauth_act_doc = { base_doc with cables = [ act_cable ] } in
+  let auth_act_doc =
+    { base_doc with operator_authority = true; cables = [ act_cable ] }
+  in
+  Alcotest.(check bool)
+    "base doc has no addon act cable" false
+    (Patchbay_toml.has_addon_act_cable base_doc);
+  Alcotest.(check bool)
+    "act doc has addon act cable" true
+    (Patchbay_toml.has_addon_act_cable auth_act_doc);
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper ~existing:None
+       ~candidate:unauth_act_doc
+   with
+  | Error (Patchbay_toml.Operator_authority_required _) -> ()
+  | _ -> Alcotest.fail "keeper must not wire in.act without operator_authority");
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper ~existing:None
+       ~candidate:auth_act_doc
+   with
+  | Error (Patchbay_toml.Operator_authority_required _) -> ()
+  | _ -> Alcotest.fail "keeper must not wire in.act with operator_authority");
+  (match
+     Patchbay_toml.authorize_write ~caller:op ~existing:None
+       ~candidate:unauth_act_doc
+   with
+  | Error (Patchbay_toml.Operator_authority_required _) -> ()
+  | _ ->
+      Alcotest.fail
+        "operator must set operator_authority = true when adding in.act");
+  (match
+     Patchbay_toml.authorize_write ~caller:op ~existing:None
+       ~candidate:auth_act_doc
+   with
+  | Ok () -> ()
+  | Error e ->
+      Alcotest.failf "operator should save in.act patch with authority: %s"
+        (Patchbay_toml.auth_error_to_string e));
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper ~existing:(Some auth_act_doc)
+       ~candidate:{ base_doc with enabled = false }
+   with
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | _ -> Alcotest.fail "keeper must not modify existing in.act patch");
+  (match
+     Patchbay_toml.authorize_write ~caller:keeper
+       ~existing:(Some unauth_act_doc)
+       ~candidate:{ base_doc with enabled = false }
+   with
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | _ -> Alcotest.fail "is_protected must guard existing in.act even when flag false");
+  (match Patchbay_toml.authorize_delete ~caller:keeper ~existing:auth_act_doc with
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | _ -> Alcotest.fail "keeper must not delete existing in.act patch");
+  (match Patchbay_toml.authorize_delete ~caller:keeper ~existing:unauth_act_doc with
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | _ -> Alcotest.fail "keeper must not delete unflagged in.act patch");
+  with_temp_dir (fun config_root ->
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None
+           base_doc
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "save_atomic failed: %s" msg);
+      let path =
+        Patchbay_toml.patch_file_path ~config_root ~id:"team-patch"
+      in
+      let loaded = must_parse_patch ~id:"team-patch" (Fs_compat.load_file path) in
+      Alcotest.(check string) "loaded name" "Team patch" loaded.name)
+
+(* --- Layer 2: Patchbay_engine end-to-end tests --- *)
+
+let task_ref id rev : Patchbay_signal.payload_ref =
+  { kind = Patchbay_signal.Task_ref; id; revision_digest = rev }
+
+let artifact_ref id rev : Patchbay_signal.payload_ref =
+  { kind = Patchbay_signal.Artifact_ref; id; revision_digest = rev }
+
+let verification_ref id rev : Patchbay_signal.payload_ref =
+  { kind = Patchbay_signal.Verification_ref; id; revision_digest = rev }
+
+let woke_keepers effects =
+  List.filter_map
+    (function
+      | Patchbay_engine.Wake_keeper { keeper_name; _ } -> Some keeper_name
+      | _ -> None)
+    effects
+
+let test_engine_dispatch_one_exclude_actor_and_work_stealing () =
+  let builders = must_id "builders" in
+  let reviewers = must_id "reviewers" in
+  let patch =
+    must_parse_patch ~id:"review-dispatch"
+      {|
+[patch]
+name = "Dispatch review"
+
+[[cables]]
+id = "submit-to-review"
+from = "group:builders.out.task_submitted"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+when = "has_ref:task"
+exclude_actor = true
+|}
+  in
+  let patches = [ patch ] in
+  let eval_gate _ = true in
+  let owner_of_subject ~subject_key:_ = None in
+  (* Author "r1" is idle in reviewers but excluded -> picks "r2" *)
+  let rosters_idle : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = reviewers;
+        members =
+          [
+            ("r1", Patchbay_engine.Member_idle);
+            ("r2", Patchbay_engine.Member_idle);
+            ("r3", Patchbay_engine.Member_idle);
+          ];
+      };
+    ]
+  in
+  let env1 : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "e1";
+      source = Patchbay_signal.Mod_group builders;
+      subject_key = "task-1";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "task-1" "rev1" ];
+      actor = Some "r1";
+    }
+  in
+  let st1, fx1 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject Patchbay_engine.empty_state env1
+  in
+  Alcotest.(check (list string))
+    "excludes author r1 and picks r2" [ "r2" ] (woke_keepers fx1);
+  (* Next task with author None round-robins past cursor *)
+  let env2 : Patchbay_signal.trigger_envelope =
+    {
+      env1 with
+      event_id = "e2";
+      subject_key = "task-2";
+      refs = [ task_ref "task-2" "rev1" ];
+      actor = Some "r1";
+    }
+  in
+  let st2, fx2 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject st1 env2
+  in
+  Alcotest.(check (list string)) "round-robin picks r3" [ "r3" ] (woke_keepers fx2);
+  (* All eligible reviewers busy -> enqueued into durable group_inboxes *)
+  let rosters_busy : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = reviewers;
+        members =
+          [
+            ("r1", Patchbay_engine.Member_idle);
+            ("r2", Patchbay_engine.Member_busy);
+            ("r3", Patchbay_engine.Member_busy);
+          ];
+      };
+    ]
+  in
+  let env3 : Patchbay_signal.trigger_envelope =
+    {
+      env1 with
+      event_id = "e3";
+      subject_key = "task-3";
+      refs = [ task_ref "task-3" "rev1" ];
+      actor = Some "r1";
+    }
+  in
+  let st3, fx3 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
+      ~owner_of_subject st2 env3
+  in
+  (match fx3 with
+  | [ Patchbay_engine.Enqueued_group_inbox item ] ->
+      Alcotest.(check string) "queued patch_id" "review-dispatch" item.patch_id;
+      Alcotest.(check string) "queued task-3" "task-3" item.envelope.subject_key;
+      Alcotest.(check (option string))
+        "exclude_actor preserved" (Some "r1") item.exclude_actor
+  | _ -> Alcotest.fail "expected single Enqueued_group_inbox");
+  Alcotest.(check int)
+    "inbox depth 1" 1
+    (List.length (Patchbay_engine.group_inbox st3 ~group_id:reviewers));
+  (* Durable group_inboxes + group_rr_cursor JSON round-trip *)
+  let st3_json = Patchbay_engine.state_to_yojson st3 in
+  let st3 =
+    match Patchbay_engine.state_of_yojson st3_json with
+    | Ok restored ->
+        Alcotest.(check string)
+          "inbox+cursor JSON stable"
+          (Yojson.Safe.to_string st3_json)
+          (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored));
+        restored
+    | Error msg -> Alcotest.failf "inbox state_of_yojson failed: %s" msg
+  in
+  (* Excluded author r1 turning idle must NOT steal own review *)
+  let st3b, drained_author =
+    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+      ~keeper_name:"r1" st3
+  in
+  Alcotest.(check bool) "author gets None" true (Option.is_none drained_author);
+  (* Eligible r3 finishing first steals task-3 *)
+  let st4, drained_r3 =
+    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+      ~keeper_name:"r3" st3b
+  in
+  (match drained_r3 with
+  | Some
+      (Patchbay_engine.Wake_keeper
+        { keeper_name = "r3"; cable_id = "submit-to-review"; envelope; _ }) ->
+      Alcotest.(check string) "stole task-3" "task-3" envelope.subject_key
+  | _ -> Alcotest.fail "expected Wake_keeper for r3");
+  Alcotest.(check int)
+    "inbox drained to 0" 0
+    (List.length (Patchbay_engine.group_inbox st4 ~group_id:reviewers))
+
+let test_engine_route_owner_broadcast_and_quorum () =
+  let builders = must_id "builders" in
+  let reviewers = must_id "reviewers" in
+  let planners = must_id "planners" in
+  let patch =
+    must_parse_patch ~id:"poly-jacks"
+      {|
+[patch]
+name = "Polyphonic jacks"
+
+[[cables]]
+id = "reject-to-owner"
+from = "group:reviewers.out.verdict_rejected"
+to = "group:builders.in.route_owner"
+wake = "now"
+when = "verdict:rejected"
+exclude_actor = true
+
+[[cables]]
+id = "bcast"
+from = "domain:artifacts.out.artifact_published"
+to = "group:builders.in.broadcast"
+wake = "at_tick"
+exclude_actor = true
+
+[[cables]]
+id = "quorum-2"
+from = "domain:tasks.out.task_submitted"
+to = "group:planners.in.quorum:2"
+wake = "now"
+exclude_actor = true
+|}
+  in
+  let patches = [ patch ] in
+  let eval_gate _ = true in
+  let rosters : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = builders;
+        members =
+          [
+            ("b1", Patchbay_engine.Member_idle);
+            ("b2", Patchbay_engine.Member_busy);
+          ];
+      };
+      {
+        group_id = planners;
+        members =
+          [
+            ("p1", Patchbay_engine.Member_idle);
+            ("p2", Patchbay_engine.Member_busy);
+            ("p3", Patchbay_engine.Member_idle);
+          ];
+      };
+    ]
+  in
+  (* Sticky route_owner picks b2 even though b2 is busy *)
+  let rej_env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "r1";
+      source = Patchbay_signal.Mod_group reviewers;
+      subject_key = "task-9";
+      fact = Patchbay_signal.Verification_verdict Patchbay_signal.Verdict_rejected;
+      refs = [ verification_ref "v1" "vr1" ];
+      actor = Some "rev-a";
+    }
+  in
+  let st1, fx_owner =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> Some "b2")
+      Patchbay_engine.empty_state rej_env
+  in
+  Alcotest.(check (list string)) "sticky owner b2" [ "b2" ] (woke_keepers fx_owner);
+  (* Missing owner falls back to dispatch_one (picks idle b1) *)
+  let rej_env2 = { rej_env with event_id = "r2"; subject_key = "task-10" } in
+  let st2, fx_fb =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> Some "outsider")
+      st1 rej_env2
+  in
+  Alcotest.(check (list string)) "fallback idle b1" [ "b1" ] (woke_keepers fx_fb);
+  (* Broadcast excludes actor b1 *)
+  let bcast_env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "bc1";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_artifacts;
+      subject_key = "g-1";
+      fact = Patchbay_signal.Artifact_published;
+      refs = [ artifact_ref "a1" "ar1" ];
+      actor = Some "b1";
+    }
+  in
+  let st3, fx_bc =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      st2 bcast_env
+  in
+  Alcotest.(check (list string)) "broadcast excludes b1" [ "b2" ] (woke_keepers fx_bc);
+  (* Quorum:2 picks 2 idle planners p1, p3 *)
+  let q_env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "q1";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "qt-1";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "qt-1" "rev1" ];
+      actor = None;
+    }
+  in
+  let st4, fx_q =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      st3 q_env
+  in
+  Alcotest.(check (list string))
+    "quorum prefers idle p1, p3" [ "p1"; "p3" ] (woke_keepers fx_q);
+  (* Quorum:2 understaffed when roster has only 1 eligible member *)
+  let small_roster : Patchbay_engine.group_roster list =
+    [ { group_id = planners; members = [ ("p1", Patchbay_engine.Member_idle) ] } ]
+  in
+  let q_env2 = { q_env with event_id = "q2"; subject_key = "qt-2" } in
+  let st5, fx_under =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:small_roster
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      st4 q_env2
+  in
+  (match fx_under with
+  | [
+      Patchbay_engine.Quorum_understaffed
+        { required = 2; eligible = 1; cable_id = "quorum-2"; _ };
+    ] ->
+      ()
+  | _ -> Alcotest.fail "expected Quorum_understaffed");
+  Alcotest.(check (option string))
+    "understaffed does not record sample_hold digest" None
+    (Patchbay_engine.last_sample_hold_digest st5 ~patch_id:"poly-jacks"
+       ~cable_id:"quorum-2" ~subject_key:"qt-2");
+  (* Duplicate roster entries are deduplicated before quorum sizing *)
+  let dup_roster : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = planners;
+        members =
+          [
+            ("p1", Patchbay_engine.Member_idle);
+            ("p1", Patchbay_engine.Member_idle);
+          ];
+      };
+    ]
+  in
+  let _, fx_dup =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:dup_roster
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      st5 { q_env with event_id = "q3"; subject_key = "qt-1" }
+  in
+  match fx_dup with
+  | [
+      Patchbay_engine.Quorum_understaffed
+        { required = 2; eligible = 1; cable_id = "quorum-2"; _ };
+    ] ->
+      ()
+  | _ ->
+      Alcotest.fail
+        "expected duplicate roster entry to deduplicate and report Quorum_understaffed before S&H"
+
+let test_engine_sample_and_hold_dual_point () =
+  let builders = must_id "builders" in
+  let reviewers = must_id "reviewers" in
+  let architects = must_id "architects" in
+  let patch =
+    must_parse_patch ~id:"feedback-loop"
+      {|
+[patch]
+name = "Build-review feedback with stall escalation"
+
+[[cables]]
+id = "submit-to-review"
+from = "group:builders.out.task_submitted"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+when = "has_ref:task"
+exclude_actor = true
+
+[[cables]]
+id = "stalled-to-architects"
+from = "group:builders.out.stalled"
+to = "group:architects.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+|}
+  in
+  let patches = [ patch ] in
+  let eval_gate _ = true in
+  let owner_of_subject ~subject_key:_ = None in
+  let rosters : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = reviewers;
+        members = [ ("rev-1", Patchbay_engine.Member_idle) ];
+      };
+      {
+        group_id = architects;
+        members = [ ("arch-1", Patchbay_engine.Member_idle) ];
+      };
+    ]
+  in
+  let submit_d1 : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "s1";
+      source = Patchbay_signal.Mod_group builders;
+      subject_key = "t1";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "t1" "d1" ];
+      actor = Some "bob";
+    }
+  in
+  (* 1. Initial submit d1 wakes rev-1 *)
+  let st1, fx1 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+      Patchbay_engine.empty_state submit_d1
+  in
+  Alcotest.(check (list string)) "initial submit wakes rev-1" [ "rev-1" ]
+    (woke_keepers fx1);
+  (* 2. Re-submitting UNCHANGED d1 suppresses rev-1 and auto-routes Out_stalled -> arch-1 *)
+  let st2, fx2 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+      st1 { submit_d1 with event_id = "s2" }
+  in
+  Alcotest.(check (list string))
+    "duplicate d1 escalates to arch-1 instead of rev-1" [ "arch-1" ]
+    (woke_keepers fx2);
+  let emitted_stalled =
+    List.exists
+      (function
+        | Patchbay_engine.Emit_derived_trigger
+            { fact = Patchbay_signal.Patch_stalled; _ } ->
+            true
+        | _ -> false)
+      fx2
+  in
+  Alcotest.(check bool) "emitted Patch_stalled" true emitted_stalled;
+  (* 3. Submitting NEW revision d2 advances and wakes rev-1 *)
+  let st3, fx3 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+      st2 { submit_d1 with event_id = "s3"; refs = [ task_ref "t1" "d2" ] }
+  in
+  Alcotest.(check (list string)) "new rev d2 wakes rev-1" [ "rev-1" ]
+    (woke_keepers fx3);
+  (* 4. Turn-boundary evaluate_turn_feedback uses separate turn_feedback_digests:
+        advancing on outbound cable_id 'submit-to-review' must NOT pre-stall step_trigger! *)
+  let d3_env =
+    { submit_d1 with event_id = "s4"; refs = [ task_ref "t1" "d3" ] }
+  in
+  let d3_digest = Patchbay_signal.envelope_revision_digest d3_env in
+  let st4, fb1 =
+    Patchbay_engine.evaluate_turn_feedback ~actor:"bob"
+      ~group_id_opt:(Some builders) ~patch_id:"feedback-loop"
+      ~cable_id:"submit-to-review" ~subject_key:"t1" ~consumed_digest:"d2"
+      ~produced_digest_opt:(Some d3_digest) st3
+  in
+  (match fb1 with
+  | Patchbay_engine.Feedback_advance { next_digest } ->
+      Alcotest.(check string) "advanced digest" d3_digest next_digest
+  | _ -> Alcotest.fail "expected Feedback_advance d3");
+  Alcotest.(check (option string))
+    "recorded in turn_feedback_digests" (Some d3_digest)
+    (Patchbay_engine.last_turn_feedback_digest st4 ~patch_id:"feedback-loop"
+       ~cable_id:"submit-to-review" ~subject_key:"t1");
+  let st4 =
+    let j = Patchbay_engine.state_to_yojson st4 in
+    match Patchbay_engine.state_of_yojson j with
+    | Ok restored ->
+        Alcotest.(check string)
+          "turn_feedback_digests JSON stable" (Yojson.Safe.to_string j)
+          (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored));
+        restored
+    | Error msg -> Alcotest.failf "turn_feedback state_of_yojson failed: %s" msg
+  in
+  let st4b, fx4b =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+      st4 d3_env
+  in
+  Alcotest.(check (list string))
+    "outbound step_trigger not pre-stalled by turn_feedback_digests" [ "rev-1" ]
+    (woke_keepers fx4b);
+  let st5, fb2 =
+    Patchbay_engine.evaluate_turn_feedback ~actor:"bob"
+      ~group_id_opt:(Some builders) ~patch_id:"feedback-loop"
+      ~cable_id:"submit-to-review" ~subject_key:"t1" ~consumed_digest:d3_digest
+      ~produced_digest_opt:(Some d3_digest) st4b
+  in
+  match fb2 with
+  | Patchbay_engine.Feedback_stalled stalled_env ->
+      let _, fx_esc =
+        Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
+          ~owner_of_subject st5 stalled_env
+      in
+      Alcotest.(check (list string))
+        "turn stall escalates to arch-1" [ "arch-1" ] (woke_keepers fx_esc)
+  | Patchbay_engine.Feedback_advance _ ->
+      Alcotest.fail "expected Feedback_stalled on unchanged d3"
+
+let test_engine_join_gate_switch_and_json_round_trip () =
+  let reviewers = must_id "reviewers" in
+  let patch =
+    must_parse_patch ~id:"utilities-e2e"
+      {|
+[patch]
+name = "Join, gate, and switch"
+
+[[utilities]]
+id = "release-join"
+kind = "join"
+slots = ["build", "qa", "docs"]
+
+[[utilities]]
+id = "ok-gate"
+kind = "gate"
+gate = "approval_clear"
+
+[[utilities]]
+id = "verdict-sw"
+kind = "switch"
+branches = ["ok=verdict:approved", "fix=verdict:rejected"]
+
+[[cables]]
+id = "build-slot"
+from = "keeper:ci-bot.out.artifact_published"
+to = "utility:release-join.in.slot:build"
+wake = "now"
+
+[[cables]]
+id = "qa-slot"
+from = "keeper:qa-bot.out.artifact_published"
+to = "utility:release-join.in.slot:qa"
+wake = "now"
+
+[[cables]]
+id = "docs-slot"
+from = "keeper:doc-bot.out.artifact_published"
+to = "utility:release-join.in.slot:docs"
+wake = "now"
+
+[[cables]]
+id = "join-out"
+from = "utility:release-join.out.fire"
+to = "utility:ok-gate.in.trigger"
+wake = "now"
+
+[[cables]]
+id = "gate-out"
+from = "utility:ok-gate.out.fire"
+to = "keeper:release-mgr.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "verdict-in"
+from = "group:reviewers.out.all"
+to = "utility:verdict-sw.in.trigger"
+wake = "now"
+
+[[cables]]
+id = "sw-fix"
+from = "utility:verdict-sw.out.branch:fix"
+to = "keeper:fixer.in.inbox"
+wake = "now"
+|}
+  in
+  let patches = [ patch ] in
+  let eval_gate _ = true in
+  let rosters = [] in
+  let owner_of_subject ~subject_key:_ = None in
+  let check_prog label st expected =
+    let got =
+      Patchbay_engine.join_progress ~patches st ~patch_id:"utilities-e2e"
+        ~utility_id:"release-join" ~subject_key:"rel-1"
+    in
+    Alcotest.(check (pair int int)) label expected got
+  in
+  let mk_art bot ev aid =
+    {
+      Patchbay_signal.event_id = ev;
+      source = Patchbay_signal.Mod_keeper bot;
+      subject_key = "rel-1";
+      fact = Patchbay_signal.Artifact_published;
+      refs = [ artifact_ref aid ("sha-" ^ aid) ];
+      actor = Some bot;
+    }
+  in
+  check_prog "initial 0/3" Patchbay_engine.empty_state (0, 3);
+  let st1, fx1 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+      Patchbay_engine.empty_state (mk_art "ci-bot" "e1" "build-pkg")
+  in
+  Alcotest.(check int) "no fire at 1/3" 0 (List.length fx1);
+  check_prog "after build 1/3" st1 (1, 3);
+  let st2, fx2 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+      st1 (mk_art "qa-bot" "e2" "qa-report")
+  in
+  Alcotest.(check int) "no fire at 2/3" 0 (List.length fx2);
+  check_prog "after qa 2/3" st2 (2, 3);
+  (* Switch routes rejected verdict to fixer *)
+  let st2b, fx_sw =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+      st2
+      {
+        event_id = "v-rej";
+        source = Patchbay_signal.Mod_group reviewers;
+        subject_key = "rel-1";
+        fact =
+          Patchbay_signal.Verification_verdict Patchbay_signal.Verdict_rejected;
+        refs = [ verification_ref "v1" "vr1" ];
+        actor = Some "rev-a";
+      }
+  in
+  Alcotest.(check (list string)) "switch fix branch" [ "fixer" ]
+    (woke_keepers fx_sw);
+  (* JSON state round-trip while barrier is at [2/3] with sample_hold populated *)
+  let json = Patchbay_engine.state_to_yojson st2b in
+  let st_restored =
+    match Patchbay_engine.state_of_yojson json with
+    | Ok s -> s
+    | Error msg -> Alcotest.failf "state_of_yojson failed: %s" msg
+  in
+  Alcotest.(check string)
+    "canonical JSON round-trip"
+    (Yojson.Safe.to_string json)
+    (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson st_restored));
+  check_prog "restored 2/3" st_restored (2, 3);
+  (* Unknown field in JSON rejected strictly *)
+  (match json with
+  | `Assoc fields -> (
+      match
+        Patchbay_engine.state_of_yojson (`Assoc (("extra", `Bool true) :: fields))
+      with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail "expected unknown JSON field rejection")
+  | _ -> Alcotest.fail "expected JSON object");
+  (* 3rd slot completes barrier, emits bundled Barrier_released with all 3 refs, passes Gate -> release-mgr *)
+  let st3, fx3 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+      st_restored (mk_art "doc-bot" "e3" "release-notes")
+  in
+  check_prog "cleared after release 0/3" st3 (0, 3);
+  Alcotest.(check (list string))
+    "woke release-mgr via gate" [ "release-mgr" ] (woke_keepers fx3);
+  let bundled_ref_ids =
+    List.find_map
+      (function
+        | Patchbay_engine.Emit_derived_trigger
+            { fact = Patchbay_signal.Barrier_released; refs; _ } ->
+            Some (List.map (fun (r : Patchbay_signal.payload_ref) -> r.id) refs)
+        | _ -> None)
+      fx3
+  in
+  Alcotest.(check (option (list string)))
+    "bundled 3 artifact refs in slot order"
+    (Some [ "build-pkg"; "qa-report"; "release-notes" ])
+    bundled_ref_ids
+
+let test_patchbay_toml_tool_and_addon_jacks () =
+  let raw =
+    {|
+[patch]
+name = "Tool and bidirectional addon wiring"
+operator_authority = true
+
+[[cables]]
+id = "tool-refresh"
+from = "tool:masc_transition.out.succeeded"
+to = "addon:run1/wkbl.in.refresh"
+wake = "now"
+when = "tool:masc_transition"
+exclude_actor = false
+
+[[cables]]
+id = "tool-called-audit"
+from = "tool:masc_transition.out.called"
+to = "keeper:auditor.in.inbox"
+wake = "carry"
+exclude_actor = false
+
+[[cables]]
+id = "tool-failed-alert"
+from = "tool:masc_transition.out.failed"
+to = "keeper:oncall.in.inbox"
+wake = "now"
+exclude_actor = false
+
+[[cables]]
+id = "publish-card-act"
+from = "domain:artifacts.out.artifact_published"
+to = "addon:run1/pub.in.act:publish_card"
+wake = "now"
+exclude_actor = false
+
+[[cables]]
+id = "action-done-review"
+from = "addon:run1/pub.out.action_completed:publish_card"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+exclude_actor = true
+|}
+  in
+  let doc = must_parse_patch ~id:"tool-addon-wiring" raw in
+  let rendered = Patchbay_toml.to_toml_string doc in
+  let reparsed = must_parse_patch ~id:"tool-addon-wiring" rendered in
+  Alcotest.(check string)
+    "tool/addon canonical toml stable" rendered
+    (Patchbay_toml.to_toml_string reparsed);
+  Alcotest.(check int) "5 cables parsed" 5 (List.length reparsed.cables);
+  Alcotest.(check bool)
+    "has_addon_act_cable true" true
+    (Patchbay_toml.has_addon_act_cable reparsed);
+  (* Reject tool: as to_jack.target (output-only module) *)
+  (match
+     Patchbay_toml.parse_toml ~id:"bad-tool-target"
+       "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"tool:masc_transition.in.refresh\"\n"
+   with
+  | Error
+      (Patchbay_toml.Invalid_graph
+        [ Patchbay_signal.Incompatible_module_port { cable_id = "c"; _ } ]) ->
+      ()
+  | Error other ->
+      Alcotest.failf "expected Invalid_graph Incompatible_module_port, got %s"
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "expected tool: as to_jack.target to be rejected");
+  let expect_schema label toml =
+    match Patchbay_toml.parse_toml ~id:"bad-schema" toml with
+    | Error (Patchbay_toml.Invalid_schema _) -> ()
+    | Error other ->
+        Alcotest.failf "%s: expected Invalid_schema, got %s" label
+          (Patchbay_toml.parse_error_to_string other)
+    | Ok _ -> Alcotest.failf "%s: expected Invalid_schema, got Ok" label
+  in
+  expect_schema "blank tool name"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"tool:  .out.called\"\nto = \"addon:run1/wkbl.in.refresh\"\n";
+  expect_schema "invalid tool out port"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.task_submitted\"\nto = \"addon:run1/wkbl.in.refresh\"\n";
+  expect_schema "blank addon action_completed"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"addon:run1/pub.out.action_completed: \"\nto = \"keeper:alice.in.inbox\"\n";
+  expect_schema "blank addon act"
+    "[patch]\nname = \"x\"\noperator_authority = true\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.succeeded\"\nto = \"addon:run1/pub.in.act:\"\n";
+  expect_schema "in.act requires operator_authority = true"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:artifacts.out.artifact_published\"\nto = \"addon:run1/pub.in.act:publish_card\"\n"
+
+let test_engine_tool_addon_actuation_and_json_round_trip () =
+  let builders = must_id "builders" in
+  let reviewers = must_id "reviewers" in
+  let architects = must_id "architects" in
+  let patch =
+    must_parse_patch ~id:"tool-addon-e2e"
+      {|
+[patch]
+name = "Tools and bidirectional addon routing"
+operator_authority = true
+
+[[cables]]
+id = "tool-refresh"
+from = "tool:masc_transition.out.succeeded"
+to = "addon:run1/wkbl.in.refresh"
+wake = "now"
+when = "tool:masc_transition"
+exclude_actor = false
+
+[[cables]]
+id = "tool-failed-queue"
+from = "tool:masc_transition.out.failed"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+when = "tool:masc_transition"
+exclude_actor = false
+
+[[cables]]
+id = "tool-ok-queue"
+from = "tool:masc_transition.out.succeeded"
+to = "group:reviewers.in.dispatch_one"
+wake = "carry"
+when = "tool:masc_transition"
+exclude_actor = false
+
+[[cables]]
+id = "builder-act-pub"
+from = "group:builders.out.artifact_published"
+to = "addon:run1/pub.in.act:publish_card"
+wake = "now"
+exclude_actor = false
+
+[[cables]]
+id = "builder-stalled-esc"
+from = "group:builders.out.stalled"
+to = "group:architects.in.dispatch_one"
+wake = "now"
+exclude_actor = false
+
+[[cables]]
+id = "pub-done-review"
+from = "addon:run1/pub.out.action_completed:publish_card"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+exclude_actor = false
+|}
+  in
+  let patches = [ patch ] in
+  let eval_gate _ = true in
+  let owner_of_subject ~subject_key:_ = None in
+  let rosters_idle : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = reviewers;
+        members = [ ("rev-1", Patchbay_engine.Member_idle) ];
+      };
+      {
+        group_id = architects;
+        members = [ ("arch-1", Patchbay_engine.Member_idle) ];
+      };
+    ]
+  in
+  let rosters_busy : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = reviewers;
+        members = [ ("rev-1", Patchbay_engine.Member_busy) ];
+      };
+      {
+        group_id = architects;
+        members = [ ("arch-1", Patchbay_engine.Member_idle) ];
+      };
+    ]
+  in
+  (* 1. tool:masc_transition.out.succeeded -> Trigger_addon_refresh *)
+  let tool_ok_env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "te-1";
+      source = Patchbay_signal.Mod_tool "masc_transition";
+      subject_key = "task-42";
+      fact = Patchbay_signal.Tool_succeeded { tool_name = "masc_transition" };
+      refs = [ task_ref "task-42" "rev-1" ];
+      actor = Some "bob";
+    }
+  in
+  let st1, fx1 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
+      ~owner_of_subject Patchbay_engine.empty_state tool_ok_env
+  in
+  let has_refresh fx =
+    List.exists
+      (function
+        | Patchbay_engine.Trigger_addon_refresh
+            { run_id = "run1"; installation_id = "wkbl"; cable_id = "tool-refresh"; _ }
+          ->
+            true
+        | _ -> false)
+      fx
+  in
+  Alcotest.(check bool) "emits Trigger_addon_refresh" true (has_refresh fx1);
+  Alcotest.(check (option string))
+    "records sample_hold digest for addon refresh"
+    (Some "task:7:task-42@5:rev-1")
+    (Patchbay_engine.last_sample_hold_digest st1 ~patch_id:"tool-addon-e2e"
+       ~cable_id:"tool-refresh" ~subject_key:"task-42");
+  (* 2. Duplicate digest on tool-refresh suppresses Trigger_addon_refresh and emits Patch_stalled *)
+  let st2, fx2 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
+      ~owner_of_subject st1 { tool_ok_env with event_id = "te-2" }
+  in
+  Alcotest.(check bool) "duplicate refresh suppressed" false (has_refresh fx2);
+  let has_stalled fx =
+    List.exists
+      (function
+        | Patchbay_engine.Emit_derived_trigger
+            { fact = Patchbay_signal.Patch_stalled; _ } ->
+            true
+        | _ -> false)
+      fx
+  in
+  Alcotest.(check bool) "duplicate refresh emits Patch_stalled" true
+    (has_stalled fx2);
+  (* 3. Advancing digest re-enables Trigger_addon_refresh *)
+  let st3, fx3 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject st2
+      { tool_ok_env with event_id = "te-3"; refs = [ task_ref "task-42" "rev-2" ] }
+  in
+  Alcotest.(check bool) "new digest fires Trigger_addon_refresh" true
+    (has_refresh fx3);
+  (* 4. group:builders.out.artifact_published -> Trigger_addon_act + S&H out.stalled escalation *)
+  let art_env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ae-1";
+      source = Patchbay_signal.Mod_group builders;
+      subject_key = "card-7";
+      fact = Patchbay_signal.Artifact_published;
+      refs = [ artifact_ref "card-7" "sha-1" ];
+      actor = Some "bob";
+    }
+  in
+  let st4, fx4 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject st3 art_env
+  in
+  let extract_acts fx =
+    List.filter_map
+      (function
+        | Patchbay_engine.Trigger_addon_act
+            {
+              patch_id;
+              authority;
+              run_id;
+              installation_id;
+              action_id;
+              subject_key;
+              revision_digest;
+              request_id;
+              cable_id;
+              envelope = _;
+            } ->
+            Some
+              ( patch_id,
+                authority,
+                run_id,
+                installation_id,
+                action_id,
+                subject_key,
+                revision_digest,
+                request_id,
+                cable_id )
+        | Patchbay_engine.Wake_keeper _
+        | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Emit_derived_trigger _
+        | Patchbay_engine.Quorum_understaffed _
+        | Patchbay_engine.Trigger_addon_refresh _ ->
+            None)
+      fx
+  in
+  let act4_req_id =
+    match extract_acts fx4 with
+    | [
+        ( patch_id,
+          authority,
+          run_id,
+          installation_id,
+          action_id,
+          subject_key,
+          revision_digest,
+          request_id,
+          cable_id );
+      ] ->
+        Alcotest.(check string) "act patch_id" "tool-addon-e2e" patch_id;
+        Alcotest.(check bool) "act authority is Operator_declared" true
+          (match authority with Patchbay_engine.Operator_declared -> true);
+        Alcotest.(check string) "act run_id" "run1" run_id;
+        Alcotest.(check string) "act installation_id" "pub" installation_id;
+        Alcotest.(check string) "act action_id" "publish_card" action_id;
+        Alcotest.(check string) "act cable_id" "builder-act-pub" cable_id;
+        Alcotest.(check string) "act subject_key" "card-7" subject_key;
+        Alcotest.(check string) "act revision_digest"
+          "artifact:6:card-7@5:sha-1" revision_digest;
+        Alcotest.(check bool) "act request_id has patchbay: prefix" true
+          (String.starts_with ~prefix:"patchbay:" request_id);
+        Alcotest.(check int) "act request_id sha256 hex length" (9 + 64)
+          (String.length request_id);
+        request_id
+    | other ->
+        Alcotest.failf "expected exactly 1 Trigger_addon_act, got %d"
+          (List.length other)
+  in
+  let _, fx4_fresh =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject Patchbay_engine.empty_state
+      { art_env with event_id = "ae-replay-after-restart" }
+  in
+  (match extract_acts fx4_fresh with
+  | [ (_, _, _, _, _, _, _, fresh_req_id, _) ] ->
+      Alcotest.(check string)
+        "deterministic request_id across fresh states" act4_req_id fresh_req_id
+  | other ->
+      Alcotest.failf "expected 1 fresh Trigger_addon_act, got %d"
+        (List.length other));
+  let _, fx4_next_rev =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject Patchbay_engine.empty_state
+      { art_env with event_id = "ae-rev2"; refs = [ artifact_ref "card-7" "sha-2" ] }
+  in
+  (match extract_acts fx4_next_rev with
+  | [ (_, _, _, _, _, _, _, rev2_req_id, _) ] ->
+      Alcotest.(check bool)
+        "distinct request_id for distinct revision" false
+        (String.equal act4_req_id rev2_req_id)
+  | other ->
+      Alcotest.failf "expected 1 rev2 Trigger_addon_act, got %d"
+        (List.length other));
+  let has_act fx = extract_acts fx <> [] in
+  let st5, fx5 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject st4 { art_env with event_id = "ae-2" }
+  in
+  Alcotest.(check bool) "duplicate addon act suppressed" false (has_act fx5);
+  Alcotest.(check (list string))
+    "addon act stall escalates via out.stalled to arch-1" [ "arch-1" ]
+    (woke_keepers fx5);
+  (* 4b. Re-injected Patch_stalled cannot fire out.all -> in.act / in.refresh *)
+  let stall_guard_patch =
+    must_parse_patch ~id:"stall-reentry-guard"
+      {|
+[patch]
+name = "Stall re-entry guard"
+operator_authority = true
+
+[[cables]]
+id = "addon-all-to-act"
+from = "addon:run1/wkbl.out.all"
+to = "addon:run1/pub.in.act:publish_card"
+wake = "now"
+
+[[cables]]
+id = "group-all-to-refresh"
+from = "group:builders.out.all"
+to = "addon:run1/wkbl.in.refresh"
+wake = "now"
+
+[[cables]]
+id = "group-stalled-esc"
+from = "group:builders.out.stalled"
+to = "group:architects.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let _, fx_stall_addon =
+    Patchbay_engine.step_trigger ~patches:[ stall_guard_patch ] ~eval_gate
+      ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
+      {
+        event_id = "st-addon";
+        source =
+          Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "wkbl" };
+        subject_key = "card-7";
+        fact = Patchbay_signal.Patch_stalled;
+        refs = [ artifact_ref "card-7" "sha-1" ];
+        actor = None;
+      }
+  in
+  Alcotest.(check int)
+    "re-injected Patch_stalled does not fire addon out.all -> in.act" 0
+    (List.length fx_stall_addon);
+  let _, fx_stall_group =
+    Patchbay_engine.step_trigger ~patches:[ stall_guard_patch ] ~eval_gate
+      ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
+      {
+        event_id = "st-group";
+        source = Patchbay_signal.Mod_group builders;
+        subject_key = "card-7";
+        fact = Patchbay_signal.Patch_stalled;
+        refs = [ artifact_ref "card-7" "sha-1" ];
+        actor = None;
+      }
+  in
+  Alcotest.(check bool)
+    "re-injected Patch_stalled does not fire group out.all -> in.refresh" false
+    (List.exists
+       (function
+         | Patchbay_engine.Trigger_addon_refresh _ -> true
+         | _ -> false)
+       fx_stall_group);
+  Alcotest.(check (list string))
+    "re-injected Patch_stalled still routes to Out_stalled" [ "arch-1" ]
+    (woke_keepers fx_stall_group);
+  (* 5. addon:run1/pub.out.action_completed:publish_card -> group:reviewers.in.dispatch_one *)
+  let act_other_env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ac-0";
+      source =
+        Patchbay_signal.Mod_addon { run_id = "run1"; installation_id = "pub" };
+      subject_key = "card-7";
+      fact = Patchbay_signal.Addon_action_completed { action_id = "other" };
+      refs = [ artifact_ref "card-7" "sha-1" ];
+      actor = None;
+    }
+  in
+  let st5b, fx_other =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject st5 act_other_env
+  in
+  Alcotest.(check int) "other action_id ignored" 0 (List.length fx_other);
+  let act_done_env =
+    {
+      act_other_env with
+      event_id = "ac-1";
+      fact =
+        Patchbay_signal.Addon_action_completed { action_id = "publish_card" };
+    }
+  in
+  let st6, fx6 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+      ~owner_of_subject st5b act_done_env
+  in
+  Alcotest.(check (list string))
+    "action_completed wakes rev-1" [ "rev-1" ] (woke_keepers fx6);
+  (* 6. Queue Tool_failed and Addon_action_completed envelopes into inbox for full JSON round-trip *)
+  let tool_fail_env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "tf-1";
+      source = Patchbay_signal.Mod_tool "masc_transition";
+      subject_key = "task-99";
+      fact = Patchbay_signal.Tool_failed { tool_name = "masc_transition" };
+      refs = [ task_ref "task-99" "rev-1" ];
+      actor = Some "bob";
+    }
+  in
+  let st7, _ =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
+      ~owner_of_subject st6 tool_fail_env
+  in
+  let st8, _ =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
+      ~owner_of_subject st7
+      {
+        act_done_env with
+        event_id = "ac-2";
+        subject_key = "card-8";
+        refs = [ artifact_ref "card-8" "sha-2" ];
+      }
+  in
+  (* Inbox now holds Tool_succeeded (from st1), Tool_failed (st7), Addon_action_completed (st8) *)
+  Alcotest.(check int)
+    "3 queued envelopes in reviewers inbox" 3
+    (List.length (Patchbay_engine.group_inbox st8 ~group_id:reviewers));
+  let json = Patchbay_engine.state_to_yojson st8 in
+  let restored =
+    match Patchbay_engine.state_of_yojson json with
+    | Ok s -> s
+    | Error msg -> Alcotest.failf "tool/addon state_of_yojson failed: %s" msg
+  in
+  Alcotest.(check string)
+    "Mod_tool + new facts canonical JSON round-trip"
+    (Yojson.Safe.to_string json)
+    (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored));
+  (* 7. Programmatic cable targeting Mod_tool is output-only no-op in engine *)
+  let tool_target_patch : Patchbay_toml.patch_doc =
+    {
+      id = "prog-tool-target";
+      name = "Programmatic tool target";
+      description = "";
+      enabled = true;
+      operator_authority = false;
+      archetype = None;
+      cover = None;
+      utilities = [];
+      cables =
+        [
+          make_cable ~id:"noop-tool"
+            ~from_owner:(Patchbay_signal.Mod_tool "masc_transition")
+            ~from_port:Patchbay_signal.Out_tool_succeeded
+            ~to_target:(Patchbay_signal.Mod_tool "other_tool")
+            ~to_port:Patchbay_signal.In_addon_refresh ();
+        ];
+      inserts = [];
+    }
+  in
+  let _, fx_noop =
+    Patchbay_engine.step_trigger ~patches:[ tool_target_patch ] ~eval_gate
+      ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state tool_ok_env
+  in
+  Alcotest.(check int) "Mod_tool target is no-op" 0 (List.length fx_noop)
+
+let test_engine_multi_patch_scoping_stall_isolation_and_strict_json () =
+  (* Two enabled patches sharing identical cable/utility ids stay isolated *)
+  let make_p id =
+    must_parse_patch ~id
+      {|
+[patch]
+name = "Scoped patch"
+
+[[utilities]]
+id = "j"
+kind = "join"
+slots = ["a", "b"]
+
+[[cables]]
+id = "c-all"
+from = "keeper:alice.out.all"
+to = "keeper:bob.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "c-join-a"
+from = "keeper:alice.out.artifact_published"
+to = "utility:j.in.slot:a"
+wake = "now"
+|}
+  in
+  let p1 = make_p "patch-one" in
+  let p2 = make_p "patch-two" in
+  let p_off = { (make_p "patch-off") with enabled = false } in
+  let patches = [ p1; p2; p_off ] in
+  let eval_gate _ = true in
+  let owner_of_subject ~subject_key:_ = None in
+  let env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "e1";
+      source = Patchbay_signal.Mod_keeper "alice";
+      subject_key = "s1";
+      fact = Patchbay_signal.Artifact_published;
+      refs = [ artifact_ref "a1" "r1" ];
+      actor = Some "alice";
+    }
+  in
+  let st1, fx1 =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:[]
+      ~owner_of_subject Patchbay_engine.empty_state env
+  in
+  (* Both enabled patches wake bob independently; disabled patch skipped *)
+  Alcotest.(check (list string))
+    "two enabled patches wake bob" [ "bob"; "bob" ] (woke_keepers fx1);
+  Alcotest.(check (pair int int))
+    "patch-one join 1/2" (1, 2)
+    (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-one"
+       ~utility_id:"j" ~subject_key:"s1");
+  Alcotest.(check (pair int int))
+    "patch-two join 1/2" (1, 2)
+    (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-two"
+       ~utility_id:"j" ~subject_key:"s1");
+  Alcotest.(check (pair int int))
+    "disabled patch join returns 0/0" (0, 0)
+    (Patchbay_engine.join_progress ~patches st1 ~patch_id:"patch-off"
+       ~utility_id:"j" ~subject_key:"s1");
+  (* Derived Patch_stalled does NOT re-wake Out_trigger_all cable 'c-all' *)
+  let _, fx_dup =
+    Patchbay_engine.step_trigger ~patches:[ p1 ] ~eval_gate ~rosters:[]
+      ~owner_of_subject st1 { env with event_id = "e2" }
+  in
+  Alcotest.(check (list string))
+    "Out_trigger_all not re-woken by derived Patch_stalled" []
+    (woke_keepers fx_dup);
+  (* Duplicate keys and blank identifiers rejected by state_of_yojson *)
+  let dup_digest_json : Yojson.Safe.t =
+    `Assoc
+      [
+        ("version", `Int 1);
+        ("next_seq", `Int 1);
+        ("join_arrivals", `List []);
+        ( "sample_hold_digests",
+          `List
+            [
+              `Assoc
+                [
+                  ("patch_id", `String "p1");
+                  ("cable_id", `String "c1");
+                  ("subject_key", `String "s1");
+                  ("digest", `String "d1");
+                ];
+              `Assoc
+                [
+                  ("patch_id", `String "p1");
+                  ("cable_id", `String "c1");
+                  ("subject_key", `String "s1");
+                  ("digest", `String "d2");
+                ];
+            ] );
+        ("turn_feedback_digests", `List []);
+        ("cable_activity", `List []);
+        ("group_rr_cursor", `List []);
+        ("group_inboxes", `List []);
+      ]
+  in
+  (match Patchbay_engine.state_of_yojson dup_digest_json with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected duplicate sample_hold_digests rejected");
+  let blank_digest_json : Yojson.Safe.t =
+    `Assoc
+      [
+        ("version", `Int 1);
+        ("next_seq", `Int 1);
+        ("join_arrivals", `List []);
+        ("sample_hold_digests", `List []);
+        ( "turn_feedback_digests",
+          `List
+            [
+              `Assoc
+                [
+                  ("patch_id", `String "p1");
+                  ("cable_id", `String "  ");
+                  ("subject_key", `String "s1");
+                  ("digest", `String "d1");
+                ];
+            ] );
+        ("cable_activity", `List []);
+        ("group_rr_cursor", `List []);
+        ("group_inboxes", `List []);
+      ]
+  in
+  (match Patchbay_engine.state_of_yojson blank_digest_json with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected blank cable_id in turn_feedback_digests rejected");
+  (* save_atomic validates canonical TOML round-trip before touching filesystem *)
+  with_temp_dir (fun config_root ->
+      let bad_insert_doc : Patchbay_toml.patch_doc =
+        {
+          id = "bad-ins";
+          name = "Bad insert";
+          description = "";
+          enabled = true;
+          operator_authority = true;
+          archetype = None;
+          cover = None;
+          utilities = [];
+          cables = [];
+          inserts =
+            [
+              {
+                id = "   ";
+                target_scope = `All_keepers;
+                point = Patchbay_signal.Before_turn;
+                handler_addon = None;
+                gate = Some Patchbay_signal.Gate_approval_clear;
+              };
+            ];
+        }
+      in
+      match
+        Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+          ~existing:None bad_insert_doc
+      with
+      | Error _ ->
+          Alcotest.(check bool)
+            "patches dir not created on rejected save" false
+            (Sys.file_exists (Patchbay_toml.patches_dir ~config_root))
+      | Ok () -> Alcotest.fail "expected blank insert id rejected by save_atomic")
+
+let test_cross_patch_union_save_scan_and_engine () =
+  let has_sub ~sub text =
+    let sl = String.length sub and tl = String.length text in
+    let rec loop i =
+      if i > tl - sl then false
+      else if String.equal (String.sub text i sl) sub then true
+      else loop (i + 1)
+    in
+    sl = 0 || (tl >= sl && loop 0)
+  in
+  let a = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "a" } in
+  let b = Patchbay_signal.Mod_addon { run_id = "r"; installation_id = "b" } in
+  let p1 : Patchbay_toml.patch_doc =
+    {
+      id = "p1";
+      name = "P1 a to b";
+      description = "";
+      enabled = true;
+      operator_authority = false;
+      archetype = None;
+      cover = None;
+      utilities = [];
+      cables =
+        [
+          make_cable ~id:"ab" ~from_owner:a
+            ~from_port:(Patchbay_signal.Out_addon_output "x") ~to_target:b
+            ~to_port:Patchbay_signal.In_addon_refresh ();
+        ];
+      inserts = [];
+    }
+  in
+  let p2 : Patchbay_toml.patch_doc =
+    {
+      id = "p2";
+      name = "P2 b to a";
+      description = "";
+      enabled = true;
+      operator_authority = false;
+      archetype = None;
+      cover = None;
+      utilities = [];
+      cables =
+        [
+          make_cable ~id:"ba" ~from_owner:b
+            ~from_port:(Patchbay_signal.Out_addon_output "y") ~to_target:a
+            ~to_port:Patchbay_signal.In_addon_refresh ();
+        ];
+      inserts = [];
+    }
+  in
+  let p3 : Patchbay_toml.patch_doc =
+    {
+      id = "p3";
+      name = "P3 healthy";
+      description = "";
+      enabled = true;
+      operator_authority = false;
+      archetype = None;
+      cover = None;
+      utilities = [];
+      cables =
+        [
+          make_cable ~id:"tk"
+            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+            ~from_port:Patchbay_signal.Out_task_submitted
+            ~to_target:(Patchbay_signal.Mod_keeper "alice")
+            ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ];
+      inserts = [];
+    }
+  in
+  let keeper = Patchbay_toml.Keeper "alice" in
+  with_temp_dir (fun config_root ->
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None p1
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "save p1 failed: %s" msg);
+      (* Enabled p2 closing cycle with p1 is refused naming 'p1' *)
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None p2
+       with
+      | Ok () -> Alcotest.fail "expected cross-patch cycle save p2 to fail"
+      | Error msg ->
+          Alcotest.(check bool)
+            "save error names peer 'p1'" true (has_sub ~sub:"'p1'" msg);
+          Alcotest.(check bool)
+            "p2.toml not written on rejection" false
+            (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"p2")));
+      (* Disabled p2 skips union-graph check and succeeds *)
+      let p2_disabled = { p2 with enabled = false } in
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None
+           p2_disabled
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "save disabled p2 failed: %s" msg);
+      (* Toggling p2 enabled = false -> true is refused naming 'p1' *)
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper
+           ~existing:(Some p2_disabled) p2
+       with
+      | Ok () -> Alcotest.fail "expected re-enable p2 to fail"
+      | Error msg ->
+          Alcotest.(check bool)
+            "re-enable error names peer 'p1'" true (has_sub ~sub:"'p1'" msg));
+      (* Offline cyclic p1.toml + p2.toml quarantined by scan_dir; p3 stays active *)
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None p3
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "save p3 failed: %s" msg);
+      (match
+         Fs_compat.save_file_atomic
+           (Patchbay_toml.patch_file_path ~config_root ~id:"p2")
+           (Patchbay_toml.to_toml_string p2)
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "offline write p2 failed: %s" msg);
+      let scan = Patchbay_toml.scan_dir ~config_root in
+      Alcotest.(check (list string))
+        "scan_dir keeps only unrelated p3 active" [ "p3" ]
+        (List.map (fun (d : Patchbay_toml.patch_doc) -> d.id) scan.active_patches);
+      let find_refused id =
+        List.find_opt
+          (fun (r : Patchbay_toml.refused_patch) -> String.equal r.id_or_file id)
+          scan.refused_patches
+      in
+      (match find_refused "p1" with
+      | Some { reason = Patchbay_toml.Refused_invalid_graph; detail; _ } ->
+          Alcotest.(check bool)
+            "quarantined p1 names 'p2'" true (has_sub ~sub:"'p2'" detail)
+      | _ -> Alcotest.fail "expected p1 quarantined with Refused_invalid_graph");
+      (match find_refused "p2" with
+      | Some { reason = Patchbay_toml.Refused_invalid_graph; detail; _ } ->
+          Alcotest.(check bool)
+            "quarantined p2 names 'p1'" true (has_sub ~sub:"'p1'" detail)
+      | _ -> Alcotest.fail "expected p2 quarantined with Refused_invalid_graph"));
+  (* step_trigger defense-in-depth skips cyclic p1/p2 while routing healthy p3 *)
+  let eval_gate _ = true in
+  let owner_of_subject ~subject_key:_ = None in
+  let _, fx_cyc =
+    Patchbay_engine.step_trigger ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
+      ~owner_of_subject Patchbay_engine.empty_state
+      {
+        event_id = "ev-cyc";
+        source = a;
+        subject_key = "s1";
+        fact = Patchbay_signal.Addon_output_committed { output_id = "x" };
+        refs = [];
+        actor = None;
+      }
+  in
+  Alcotest.(check int)
+    "step_trigger excludes cyclic p1/p2" 0 (List.length fx_cyc);
+  let _, fx_ok =
+    Patchbay_engine.step_trigger ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
+      ~owner_of_subject Patchbay_engine.empty_state
+      {
+        event_id = "ev-ok";
+        source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+        subject_key = "t1";
+        fact = Patchbay_signal.Task_submitted;
+        refs = [ task_ref "t1" "r1" ];
+        actor = None;
+      }
+  in
+  Alcotest.(check (list string))
+    "step_trigger still routes healthy p3" [ "alice" ] (woke_keepers fx_ok);
+  (* Unflagged in-memory in.act patch fails closed in step_trigger *)
+  let unflagged_act : Patchbay_toml.patch_doc =
+    {
+      p3 with
+      id = "unflagged";
+      operator_authority = false;
+      cables =
+        [
+          make_cable ~id:"bad-act"
+            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+            ~from_port:Patchbay_signal.Out_task_submitted ~to_target:b
+            ~to_port:(Patchbay_signal.In_addon_act "do_it") ();
+        ];
+    }
+  in
+  let _, fx_unflagged =
+    Patchbay_engine.step_trigger ~patches:[ unflagged_act ] ~eval_gate
+      ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state
+      {
+        event_id = "ev-unflagged";
+        source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+        subject_key = "t2";
+        fact = Patchbay_signal.Task_submitted;
+        refs = [ task_ref "t2" "r1" ];
+        actor = None;
+      }
+  in
+  Alcotest.(check int)
+    "unflagged in-memory in.act emits no effect" 0 (List.length fx_unflagged);
+  (* Duplicate patch.id among enabled in-memory patches fails closed *)
+  let dup_a : Patchbay_toml.patch_doc =
+    {
+      p3 with
+      id = "dup-patch";
+      cables =
+        [
+          make_cable ~id:"dup-a-wake"
+            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+            ~from_port:Patchbay_signal.Out_task_submitted
+            ~to_target:(Patchbay_signal.Mod_keeper "bob")
+            ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ];
+    }
+  in
+  let dup_b : Patchbay_toml.patch_doc =
+    {
+      p3 with
+      id = "dup-patch";
+      cables =
+        [
+          make_cable ~id:"dup-b-wake"
+            ~from_owner:(Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks)
+            ~from_port:Patchbay_signal.Out_task_submitted
+            ~to_target:(Patchbay_signal.Mod_keeper "carol")
+            ~to_port:Patchbay_signal.In_keeper_inbox ();
+        ];
+    }
+  in
+  let dup_env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ev-dup";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "t3";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "t3" "r1" ];
+      actor = None;
+    }
+  in
+  let _, fx_dup =
+    Patchbay_engine.step_trigger ~patches:[ dup_a; dup_b; p3 ] ~eval_gate
+      ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state dup_env
+  in
+  Alcotest.(check (list string))
+    "duplicate patch.id excluded while distinct p3 still routes" [ "alice" ]
+    (woke_keepers fx_dup)
+
+let test_engine_cable_last_activity_and_json_compat () =
+  let reviewers = must_id "reviewers" in
+  let activity_testable =
+    Alcotest.(option (triple string string (option (float 0.0))))
+  in
+  let patch_a =
+    must_parse_patch ~id:"act-alpha"
+      {|
+[patch]
+name = "Activity alpha"
+
+[[utilities]]
+id = "gate-u"
+kind = "gate"
+gate = "approval_clear"
+
+[[cables]]
+id = "c-direct"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:alice.in.inbox"
+wake = "now"
+exclude_actor = true
+
+[[cables]]
+id = "c-filtered"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:bob.in.inbox"
+when = "goal:only-g9"
+wake = "now"
+
+[[cables]]
+id = "c-gated"
+from = "domain:tasks.out.task_submitted"
+to = "utility:gate-u.in.trigger"
+wake = "now"
+
+[[cables]]
+id = "c-after-gate"
+from = "utility:gate-u.out.fire"
+to = "keeper:carol.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "c-group"
+from = "domain:tasks.out.task_submitted"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+exclude_actor = true
+|}
+  in
+  let patch_b =
+    must_parse_patch ~id:"act-beta"
+      {|
+[patch]
+name = "Activity beta"
+
+[[cables]]
+id = "c-direct"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:dave.in.inbox"
+wake = "now"
+|}
+  in
+  let owner_of_subject ~subject_key:_ = None in
+  let env1 : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "act-e1";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "task-1";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "task-1" "r1" ];
+      actor = Some "alice";
+    }
+  in
+  let d1 = Patchbay_signal.envelope_revision_digest env1 in
+  (* 1. Closed gate + filtered-out + excluded actor do NOT record activity;
+        patch_b.c-direct records None timestamp when ~now_unix is omitted. *)
+  let rosters_busy : Patchbay_engine.group_roster list =
+    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
+  in
+  let st1, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a; patch_b ]
+      ~eval_gate:(fun _ -> false) ~rosters:rosters_busy ~owner_of_subject
+      Patchbay_engine.empty_state env1
+  in
+  Alcotest.check activity_testable
+    "excluded actor alice leaves act-alpha/c-direct None" None
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-alpha"
+       ~cable_id:"c-direct");
+  Alcotest.check activity_testable
+    "filtered-out cable leaves None" None
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-alpha"
+       ~cable_id:"c-filtered");
+  Alcotest.check activity_testable
+    "closed gate utility cable leaves None" None
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-alpha"
+       ~cable_id:"c-gated");
+  Alcotest.check activity_testable
+    "downstream of closed gate leaves None" None
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-alpha"
+       ~cable_id:"c-after-gate");
+  Alcotest.check activity_testable
+    "act-beta/c-direct scoped separately with fired_at=None"
+    (Some ("task-1", d1, None))
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-beta"
+       ~cable_id:"c-direct");
+  Alcotest.check activity_testable
+    "enqueued group cable records activity with fired_at=None"
+    (Some ("task-1", d1, None))
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-alpha"
+       ~cable_id:"c-group");
+  (* 2. Open gate + non-excluded actor with ~now_unix populates fired_at *)
+  let env2 : Patchbay_signal.trigger_envelope =
+    { env1 with event_id = "act-e2"; actor = Some "erin" }
+  in
+  let st2, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a; patch_b ]
+      ~eval_gate:(fun _ -> true) ~rosters:rosters_busy ~owner_of_subject
+      ~now_unix:1700000100.5 st1 env2
+  in
+  Alcotest.check activity_testable
+    "act-alpha/c-direct records Some timestamp"
+    (Some ("task-1", d1, Some 1700000100.5))
+    (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-alpha"
+       ~cable_id:"c-direct");
+  Alcotest.check activity_testable
+    "open gate incoming cable records timestamp"
+    (Some ("task-1", d1, Some 1700000100.5))
+    (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-alpha"
+       ~cable_id:"c-gated");
+  Alcotest.check activity_testable
+    "open gate outgoing cable records timestamp"
+    (Some ("task-1", d1, Some 1700000100.5))
+    (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-alpha"
+       ~cable_id:"c-after-gate");
+  (* act-beta/c-direct was suppressed by Sample & Hold (same digest d1) -> keeps fired_at=None! *)
+  Alcotest.check activity_testable
+    "sample-hold suppressed cable keeps original activity unchanged"
+    (Some ("task-1", d1, None))
+    (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-beta"
+       ~cable_id:"c-direct");
+  (* 3. Sample-hold suppression on act-alpha/c-direct at later time does NOT overwrite timestamp *)
+  let st3, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a ]
+      ~eval_gate:(fun _ -> true) ~rosters:rosters_busy ~owner_of_subject
+      ~now_unix:1700000999.0 st2 { env2 with event_id = "act-e3" }
+  in
+  Alcotest.check activity_testable
+    "suppressed duplicate leaves 1700000100.5 intact"
+    (Some ("task-1", d1, Some 1700000100.5))
+    (Patchbay_engine.cable_last_activity st3 ~patch_id:"act-alpha"
+       ~cable_id:"c-direct");
+  (* 4. drain_group_on_member_idle updates fired_at when ~now_unix is supplied, preserves when omitted *)
+  let st4, drained_opt =
+    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+      ~keeper_name:"rev-1" ~now_unix:1700000250.25 st3
+  in
+  Alcotest.(check bool) "drained queued task-1" true (Option.is_some drained_opt);
+  Alcotest.check activity_testable
+    "drain ~now_unix updates act-alpha/c-group fired_at"
+    (Some ("task-1", d1, Some 1700000250.25))
+    (Patchbay_engine.cable_last_activity st4 ~patch_id:"act-alpha"
+       ~cable_id:"c-group");
+  (* Enqueue task-2 with timestamp 1700000300.0, then drain WITHOUT ~now_unix -> preserves 1700000300.0 *)
+  let env_t2 : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "act-e4";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "task-2";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "task-2" "r2" ];
+      actor = Some "erin";
+    }
+  in
+  let d2 = Patchbay_signal.envelope_revision_digest env_t2 in
+  let st5, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a ]
+      ~eval_gate:(fun _ -> false) ~rosters:rosters_busy ~owner_of_subject
+      ~now_unix:1700000300.0 st4 env_t2
+  in
+  let st6, drained2 =
+    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+      ~keeper_name:"rev-1" st5
+  in
+  Alcotest.(check bool) "drained queued task-2" true (Option.is_some drained2);
+  Alcotest.check activity_testable
+    "drain without ~now_unix preserves fired_at 1700000300.0"
+    (Some ("task-2", d2, Some 1700000300.0))
+    (Patchbay_engine.cable_last_activity st6 ~patch_id:"act-alpha"
+       ~cable_id:"c-group");
+  (* 5. state_to_yojson / state_of_yojson round-trip preserves cable_activity *)
+  let st6_json = Patchbay_engine.state_to_yojson st6 in
+  let restored =
+    match Patchbay_engine.state_of_yojson st6_json with
+    | Ok s -> s
+    | Error msg -> Alcotest.failf "cable_activity round-trip failed: %s" msg
+  in
+  Alcotest.(check string)
+    "canonical JSON with cable_activity stable"
+    (Yojson.Safe.to_string st6_json)
+    (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored));
+  Alcotest.check activity_testable
+    "restored act-alpha/c-group"
+    (Some ("task-2", d2, Some 1700000300.0))
+    (Patchbay_engine.cable_last_activity restored ~patch_id:"act-alpha"
+       ~cable_id:"c-group");
+  Alcotest.check activity_testable
+    "restored act-beta/c-direct fired_at=None"
+    (Some ("task-1", d1, None))
+    (Patchbay_engine.cable_last_activity restored ~patch_id:"act-beta"
+       ~cable_id:"c-direct");
+  (* 6. Missing required "cable_activity" field is strictly rejected *)
+  let missing_activity_json : Yojson.Safe.t =
+    `Assoc
+      [
+        ("version", `Int 1);
+        ("next_seq", `Int 1);
+        ("join_arrivals", `List []);
+        ("sample_hold_digests", `List []);
+        ("turn_feedback_digests", `List []);
+        ("group_rr_cursor", `List []);
+        ("group_inboxes", `List []);
+      ]
+  in
+  (match Patchbay_engine.state_of_yojson missing_activity_json with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected missing required cable_activity rejected");
+  (* 7. Strictly reject duplicate (patch_id, cable_id) and unknown key inside cable_activity *)
+  let mk_state_with_activity rows : Yojson.Safe.t =
+    `Assoc
+      [
+        ("version", `Int 1);
+        ("next_seq", `Int 1);
+        ("join_arrivals", `List []);
+        ("sample_hold_digests", `List []);
+        ("turn_feedback_digests", `List []);
+        ("cable_activity", `List rows);
+        ("group_rr_cursor", `List []);
+        ("group_inboxes", `List []);
+      ]
+  in
+  let valid_row : Yojson.Safe.t =
+    `Assoc
+      [
+        ("patch_id", `String "act-alpha");
+        ("cable_id", `String "c-direct");
+        ("subject_key", `String "task-1");
+        ("digest", `String "d1");
+        ("fired_at", `Int 1700000000);
+      ]
+  in
+  (match Patchbay_engine.state_of_yojson (mk_state_with_activity [ valid_row ]) with
+  | Ok s ->
+      Alcotest.check activity_testable
+        "integer JSON timestamp decoded as float"
+        (Some ("task-1", "d1", Some 1700000000.0))
+        (Patchbay_engine.cable_last_activity s ~patch_id:"act-alpha"
+           ~cable_id:"c-direct")
+  | Error msg -> Alcotest.failf "expected int fired_at accepted, got: %s" msg);
+  (match
+     Patchbay_engine.state_of_yojson
+       (mk_state_with_activity [ valid_row; valid_row ])
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected duplicate (patch_id, cable_id) rejected");
+  let unknown_key_row : Yojson.Safe.t =
+    `Assoc
+      [
+        ("patch_id", `String "act-alpha");
+        ("cable_id", `String "c-direct");
+        ("subject_key", `String "task-1");
+        ("digest", `String "d1");
+        ("fired_at", `Null);
+        ("extra", `Bool true);
+      ]
+  in
+  match
+    Patchbay_engine.state_of_yojson (mk_state_with_activity [ unknown_key_row ])
+  with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected unknown key in cable_activity row rejected"
+
+let test_engine_cross_patch_shared_cable_id_drain () =
+  let reviewers = must_id "reviewers" in
+  let activity_testable =
+    Alcotest.(option (triple string string (option (float 0.0))))
+  in
+  let patch_a =
+    must_parse_patch ~id:"patch-a"
+      {|
+[patch]
+name = "Patch A"
+
+[[cables]]
+id = "c"
+from = "domain:tasks.out.task_submitted"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let patch_b =
+    must_parse_patch ~id:"patch-b"
+      {|
+[patch]
+name = "Patch B"
+
+[[cables]]
+id = "c"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:dave.in.inbox"
+wake = "now"
+|}
+  in
+  let eval_gate _ = true in
+  let owner_of_subject ~subject_key:_ = None in
+  let rosters_busy : Patchbay_engine.group_roster list =
+    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
+  in
+  let env_r1 : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ev-r1";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "task-1";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "task-1" "r1" ];
+      actor = None;
+    }
+  in
+  let d1 = Patchbay_signal.envelope_revision_digest env_r1 in
+  (* Step 1: Both patch-a and patch-b receive r1 (task-1): A queues, B dispatches to dave *)
+  let st1, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a; patch_b ] ~eval_gate
+      ~rosters:rosters_busy ~owner_of_subject ~now_unix:1700001000.0
+      Patchbay_engine.empty_state env_r1
+  in
+  (* Step 2: Only patch-a receives r2 (task-1): hold(patch-a,c,task-1)=d2; inbox holds r1, r2 *)
+  let env_r2 =
+    { env_r1 with event_id = "ev-r2"; refs = [ task_ref "task-1" "r2" ] }
+  in
+  let st2, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a ] ~eval_gate
+      ~rosters:rosters_busy ~owner_of_subject ~now_unix:1700001100.0 st1 env_r2
+  in
+  Alcotest.(check int)
+    "patch-a inbox holds r1 and r2" 2
+    (List.length (Patchbay_engine.group_inbox st2 ~group_id:reviewers));
+  (* Step 3: drain pops r1 with t_drain -> updates patch-a/c, leaves patch-b/c untouched! *)
+  let st2_json = Patchbay_engine.state_to_yojson st2 in
+  let st2_restored =
+    match Patchbay_engine.state_of_yojson st2_json with
+    | Ok s -> s
+    | Error msg -> Alcotest.failf "shared-cable state round-trip failed: %s" msg
+  in
+  let t_drain = 1700001500.5 in
+  let st3, drained =
+    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+      ~keeper_name:"rev-1" ~now_unix:t_drain st2_restored
+  in
+  (match drained with
+  | Some (Patchbay_engine.Wake_keeper { envelope; cable_id = "c"; _ }) ->
+      Alcotest.(check string) "popped r1 first" "ev-r1" envelope.event_id
+  | _ -> Alcotest.fail "expected Wake_keeper for r1");
+  Alcotest.check activity_testable
+    "patch-a/c updated to t_drain with d1"
+    (Some ("task-1", d1, Some t_drain))
+    (Patchbay_engine.cable_last_activity st3 ~patch_id:"patch-a" ~cable_id:"c");
+  Alcotest.check activity_testable
+    "patch-b/c untouched at 1700001000.0"
+    (Some ("task-1", d1, Some 1700001000.0))
+    (Patchbay_engine.cable_last_activity st3 ~patch_id:"patch-b" ~cable_id:"c");
+  (* Reject blank or missing patch_id in group_inboxes JSON *)
+  let bad_inbox_item ~with_patch_id : Yojson.Safe.t =
+    let base_fields =
+      [
+        ("item_id", `String "ginbox-1");
+        ("group_id", `String "reviewers");
+        ( "envelope",
+          `Assoc
+            [
+              ("event_id", `String "ev-r1");
+              ( "source",
+                `Assoc [ ("kind", `String "domain"); ("source", `String "tasks") ]
+              );
+              ("subject_key", `String "task-1");
+              ("fact", `Assoc [ ("kind", `String "task_submitted") ]);
+              ("refs", `List []);
+              ("actor", `Null);
+            ] );
+        ("wake", `String "now");
+        ("exclude_actor", `Null);
+        ("cable_id", `String "c");
+      ]
+    in
+    let item_fields =
+      match with_patch_id with
+      | None -> base_fields
+      | Some pid -> ("patch_id", `String pid) :: base_fields
+    in
+    `Assoc
+      [
+        ("version", `Int 1);
+        ("next_seq", `Int 2);
+        ("join_arrivals", `List []);
+        ("sample_hold_digests", `List []);
+        ("turn_feedback_digests", `List []);
+        ("cable_activity", `List []);
+        ("group_rr_cursor", `List []);
+        ( "group_inboxes",
+          `List
+            [
+              `Assoc
+                [
+                  ("group_id", `String "reviewers");
+                  ("items", `List [ `Assoc item_fields ]);
+                ];
+            ] );
+      ]
+  in
+  (match Patchbay_engine.state_of_yojson (bad_inbox_item ~with_patch_id:None) with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected missing inbox item patch_id rejected");
+  match
+    Patchbay_engine.state_of_yojson (bad_inbox_item ~with_patch_id:(Some "  "))
+  with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected blank inbox item patch_id rejected"
+
+let test_patchbay_toml_archetype_and_cover () =
+  (* All 4 closed-sum lane_archetype constructors round-trip *)
+  List.iter
+    (fun (wire, expected) ->
+      match Patchbay_toml.parse_lane_archetype wire with
+      | Ok parsed ->
+          Alcotest.(check string)
+            ("archetype wire " ^ wire) wire
+            (Patchbay_toml.lane_archetype_to_string parsed);
+          Alcotest.(check bool)
+            ("archetype matches " ^ wire) true (parsed = expected)
+      | Error msg -> Alcotest.failf "expected archetype '%s': %s" wire msg)
+    [
+      ("goal", Patchbay_toml.Archetype_goal);
+      ("pipeline", Patchbay_toml.Archetype_pipeline);
+      ("watch", Patchbay_toml.Archetype_watch);
+      ("solo", Patchbay_toml.Archetype_solo);
+    ];
+  (* Omission round-trip: neither archetype nor cover emitted when None *)
+  let minimal = must_parse_patch ~id:"plain" "[patch]\nname = \"Plain\"\n" in
+  Alcotest.(check bool) "archetype absent" true (Option.is_none minimal.archetype);
+  Alcotest.(check (option string)) "cover absent" None minimal.cover;
+  let rendered_min = Patchbay_toml.to_toml_string minimal in
+  let has_substr needle hay =
+    let nlen = String.length needle in
+    let hlen = String.length hay in
+    let rec loop i =
+      if i + nlen > hlen then
+        false
+      else if String.equal (String.sub hay i nlen) needle then
+        true
+      else
+        loop (i + 1)
+    in
+    loop 0
+  in
+  Alcotest.(check bool)
+    "omits archetype when None" false (has_substr "archetype =" rendered_min);
+  Alcotest.(check bool)
+    "omits cover when None" false (has_substr "cover =" rendered_min);
+  (* Valid slugs & root-relative paths round-trip without operator_authority *)
+  let valid_covers =
+    [
+      ("goal", "it-studio");
+      ("pipeline", "publishing-house");
+      ("watch", "music-studio");
+      ("solo", "goal-campaign");
+      ("goal", "/assets/covers/it-studio.svg");
+      ("pipeline", "/img/foo..bar_1.0-x.png");
+      ("solo", "/" ^ String.make 255 'a');
+    ]
+  in
+  List.iter
+    (fun (arch_s, cov_s) ->
+      let raw =
+        Printf.sprintf
+          "[patch]\nname = \"Decorated\"\narchetype = \"%s\"\ncover = \"%s\"\n"
+          arch_s cov_s
+      in
+      let doc = must_parse_patch ~id:"decorated" raw in
+      Alcotest.(check bool)
+        "operator_authority stays false" false doc.operator_authority;
+      Alcotest.(check (option string))
+        "archetype string" (Some arch_s)
+        (Option.map Patchbay_toml.lane_archetype_to_string doc.archetype);
+      Alcotest.(check (option string)) "cover preserved" (Some cov_s) doc.cover;
+      let rendered = Patchbay_toml.to_toml_string doc in
+      let reparsed = must_parse_patch ~id:"decorated" rendered in
+      Alcotest.(check string)
+        "canonical toml round-trip" rendered
+        (Patchbay_toml.to_toml_string reparsed);
+      match
+        Patchbay_toml.authorize_write ~caller:(Patchbay_toml.Keeper "alice")
+          ~existing:None ~candidate:doc
+      with
+      | Ok () -> ()
+      | Error e ->
+          Alcotest.failf "keeper should set archetype/cover: %s"
+            (Patchbay_toml.auth_error_to_string e))
+    valid_covers;
+  (* Invalid covers and archetypes rejected with Invalid_schema *)
+  let expect_schema label toml =
+    match Patchbay_toml.parse_toml ~id:"bad-meta" toml with
+    | Error (Patchbay_toml.Invalid_schema _) -> ()
+    | Error other ->
+        Alcotest.failf "%s: expected Invalid_schema, got %s" label
+          (Patchbay_toml.parse_error_to_string other)
+    | Ok _ -> Alcotest.failf "%s: expected Invalid_schema, got Ok" label
+  in
+  expect_schema "unknown archetype"
+    "[patch]\nname = \"x\"\narchetype = \"daemon\"\n";
+  expect_schema "blank archetype" "[patch]\nname = \"x\"\narchetype = \"\"\n";
+  expect_schema "non-string archetype"
+    "[patch]\nname = \"x\"\narchetype = 1\n";
+  expect_schema "non-string cover" "[patch]\nname = \"x\"\ncover = true\n";
+  List.iter
+    (fun (label, bad_cov) ->
+      let raw =
+        Printf.sprintf "[patch]\nname = \"x\"\ncover = \"%s\"\n" bad_cov
+      in
+      expect_schema ("bad cover: " ^ label) raw)
+    [
+      ("relative parent", "../x");
+      ("root parent", "/../x");
+      ("mid parent segment", "/a/../b.png");
+      ("trailing parent segment", "/a/..");
+      ("protocol-relative", "//evil/a.png");
+      ("mid double slash", "/a//b.png");
+      ("bare root slash", "/");
+      ("https scheme", "https://evil.example/x.png");
+      ("http scheme", "http://evil.example/x.png");
+      ("javascript scheme", "javascript:alert(1)");
+      ("data scheme", "data:image/png;base64,AA");
+      ("empty", "");
+      ("blank whitespace", "   ");
+      ("space in path", "/a b.png");
+      ("query string", "/a.png?x=1");
+      ("uppercase slug", "ItStudio");
+      ("slug over 64", String.make 65 'a');
+      ("path over 256", "/" ^ String.make 256 'a');
+    ]
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -984,5 +3378,44 @@ let () =
             test_signal_tool_and_bidirectional_addon_jacks;
           Alcotest.test_case "union graph Tarjan SCC cycles" `Quick
             test_signal_union_tarjan_scc;
+        ] );
+      ( "patchbay_toml",
+        [
+          Alcotest.test_case "full TOML round-trip" `Quick
+            test_patchbay_toml_round_trip;
+          Alcotest.test_case "strict schema rejections" `Quick
+            test_patchbay_toml_strict_rejections;
+          Alcotest.test_case "2-tier authority enforcement" `Quick
+            test_patchbay_two_tier_authority;
+          Alcotest.test_case "tool and bidirectional addon TOML" `Quick
+            test_patchbay_toml_tool_and_addon_jacks;
+          Alcotest.test_case "optional archetype and CSP-safe cover" `Quick
+            test_patchbay_toml_archetype_and_cover;
+        ] );
+      ( "patchbay_engine",
+        [
+          Alcotest.test_case "dispatch_one, exclude_actor, work-stealing drain"
+            `Quick test_engine_dispatch_one_exclude_actor_and_work_stealing;
+          Alcotest.test_case "route_owner, broadcast, quorum" `Quick
+            test_engine_route_owner_broadcast_and_quorum;
+          Alcotest.test_case "dual-point sample & hold feedback guard" `Quick
+            test_engine_sample_and_hold_dual_point;
+          Alcotest.test_case "join barrier, gate, switch, JSON round-trip"
+            `Quick test_engine_join_gate_switch_and_json_round_trip;
+          Alcotest.test_case "tool, addon actuation, S&H, JSON round-trip"
+            `Quick test_engine_tool_addon_actuation_and_json_round_trip;
+          Alcotest.test_case
+            "multi-patch scoping, stall isolation, strict JSON, save round-trip"
+            `Quick
+            test_engine_multi_patch_scoping_stall_isolation_and_strict_json;
+          Alcotest.test_case
+            "cross-patch union save_atomic, scan_dir quarantine, engine defense"
+            `Quick test_cross_patch_union_save_scan_and_engine;
+          Alcotest.test_case
+            "per-cable last activity, ?now_unix, strict cable_activity" `Quick
+            test_engine_cable_last_activity_and_json_compat;
+          Alcotest.test_case
+            "cross-patch shared cable_id inbox drain activity" `Quick
+            test_engine_cross_patch_shared_cable_id_drain;
         ] );
     ]

@@ -1,7 +1,11 @@
-type reason = Ended_turn
+type reason =
+  | Ended_turn
+  | Same_as of { tool_use_id : string option }
 
 let reason_text = function
   | Ended_turn -> "ended_turn"
+  | Same_as { tool_use_id = None } -> "same_as"
+  | Same_as { tool_use_id = Some tool_use_id } -> Printf.sprintf "same_as tool_use_id=%s" tool_use_id
 ;;
 
 (* The argument of [keeper_image_read] that takes an image's SHA-256
@@ -78,4 +82,65 @@ let ended_turns ~before messages =
         labelled
     in
     if !changed then rewritten else messages)
+;;
+
+(* An image is the same image when its bytes and its media type are. *)
+module Seen = Map.Make (struct
+    type t = string * string
+
+    let compare (left_sha256, left_type) (right_sha256, right_type) =
+      match String.compare left_sha256 right_sha256 with
+      | 0 -> String.compare left_type right_type
+      | order -> order
+  end)
+
+(* [seen] holds each image already sent as pixels, with the tool result that
+   carried it ([None] for a message body). The first pixels of an image are
+   recorded; every later one becomes a handle naming that result. *)
+let rec repeat_blocks ~result seen blocks =
+  let seen, reversed, changed =
+    List.fold_left
+      (fun (seen, reversed, changed) (block : Agent_core.Types.content_block) ->
+         match block with
+         | Image { media_type; source = Stored stored } ->
+           let key = stored.sha256, media_type in
+           (match Seen.find_opt key seen with
+            | Some tool_use_id ->
+              ( seen
+              , Agent_core.Types.Text (handle_text (Same_as { tool_use_id }) ~media_type stored)
+                :: reversed
+              , true )
+            | None -> Seen.add key result seen, block :: reversed, changed)
+         | ToolResult ({ content_blocks = Some nested; tool_use_id; _ } as tool_result) ->
+           (match repeat_blocks ~result:(Some tool_use_id) seen nested with
+            | seen, Some nested ->
+              ( seen
+              , Agent_core.Types.ToolResult { tool_result with content_blocks = Some nested }
+                :: reversed
+              , true )
+            | seen, None -> seen, block :: reversed, changed)
+         | Image { source = Url _ | File_id _; media_type = _ }
+         | ToolResult { content_blocks = None; _ }
+         | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _
+         | ToolReference _ | Document _ | Audio _ -> seen, block :: reversed, changed)
+      (seen, [], false)
+      blocks
+  in
+  seen, if changed then Some (List.rev reversed) else None
+;;
+
+let repeats ~is_transmitted messages =
+  let _, _, reversed, changed =
+    List.fold_left
+      (fun (index, seen, reversed, changed) (message : Agent_core.Types.message) ->
+         if not (is_transmitted index)
+         then index + 1, seen, message :: reversed, changed
+         else (
+           match repeat_blocks ~result:None seen message.content with
+           | seen, Some content -> index + 1, seen, { message with content } :: reversed, true
+           | seen, None -> index + 1, seen, message :: reversed, changed))
+      (0, Seen.empty, [], false)
+      messages
+  in
+  if changed then List.rev reversed else messages
 ;;

@@ -22,10 +22,7 @@ import {
   mapRelayGoalStoreUnavailable,
   relayGoalStoreUnavailableError,
 } from '../workspaces/work/planning-relay'
-import {
-  mapRelayAgentStatus,
-  mapRelayCacheStats,
-} from '../workspaces/runtime/runtime-relay'
+import { mapRelayAgentStatus } from '../workspaces/runtime/runtime-relay'
 import testAwaitingGoalFragment, {
   type ShellAwaitingGoal_goal$key,
 } from '../__generated__/ShellAwaitingGoal_goal.graphql'
@@ -452,51 +449,11 @@ describe('Relay schema, artifacts, and transport contract', () => {
     view.unmount()
   })
 
-  it('maps Relay Runtime AgentStatus & cacheStats snapshots and fails closed on unknown enums/unions', () => {
+  it('maps Relay Runtime AgentStatus and fails closed on unknown enum values', () => {
+    expect(mapRelayAgentStatus('ACTIVE')).toBe('active')
     expect(mapRelayAgentStatus('LISTENING')).toBe('listening')
     expect(mapRelayAgentStatus('BUSY')).toBe('busy')
+    expect(mapRelayAgentStatus('INACTIVE')).toBe('inactive')
     expect(() => mapRelayAgentStatus('BOGUS')).toThrow(/AgentStatus/)
-
-    const cache = mapRelayCacheStats({
-      entries: 2,
-      fresh: 1,
-      stale: 0,
-      expired: 0,
-      computing: 1,
-      maxEntries: 64,
-      hitsTotal: 3,
-      missesTotal: 1,
-      hitRatio: 0.75,
-      timeoutCircuitOpen: 0,
-      timeoutCircuitTracked: 2,
-      entriesTruncatedTo: 50,
-      entryDetails: [
-        { __typename: 'DashboardCacheReadyEntry', key: 'k1', state: 'FRESH', ttlRemainingMs: 1000, staleRemainingMs: 5000 },
-        { __typename: 'DashboardCacheComputingEntry', key: 'k2', computingForMs: 250, hasStaleFallback: false },
-      ],
-    })
-    expect(cache.ready_fresh).toBe(1)
-    expect(cache.entry_details).toEqual([
-      { key: 'k1', kind: 'fresh', ttl_remaining_ms: 1000, stale_remaining_ms: 5000 },
-      { key: 'k2', kind: 'computing', computing_for_ms: 250, has_stale_fallback: false },
-    ])
-
-    expect(() =>
-      mapRelayCacheStats({
-        entries: 1,
-        fresh: 0,
-        stale: 0,
-        expired: 0,
-        computing: 0,
-        maxEntries: 64,
-        hitsTotal: 0,
-        missesTotal: 0,
-        hitRatio: 0,
-        timeoutCircuitOpen: 0,
-        timeoutCircuitTracked: 0,
-        entriesTruncatedTo: 50,
-        entryDetails: [{ __typename: 'FutureEntryVariant' }],
-      }),
-    ).toThrow(/DashboardCacheEntry/)
   })
 })

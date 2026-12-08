@@ -32,7 +32,8 @@ import {
   timeWindow,
   type TimeWindow,
 } from '../../core/time-window'
-import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { getRelayEnvironment } from '../../core/relay-environment'
 import { useLateRead } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -41,7 +42,7 @@ import { ShellIcon, type ShellIconName } from '../../shell/icons'
 import type { WorkspaceViewProps } from '../types'
 import { OperatorBroadcast } from './operator-broadcast'
 import { PulseObservabilityPanel } from './pulse-observability-panel'
-import { loadPulseBundle, PULSE_OBSERVER_TOPICS, readPulseBundle } from './pulse-data'
+import { loadPulseBundle, PULSE_OBSERVER_TOPICS, PULSE_TASK_LOOP_TOPICS, readPulseBundle } from './pulse-data'
 import { formatUsd } from '../runtime/types'
 import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
 import {
@@ -59,7 +60,7 @@ import {
   UNANSWERED_REJECTIONS_LABEL,
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
-import { PulseTaskLoopCard } from './pulse-task-loop'
+import { preloadPulseTaskLoop, PulseTaskLoopCard } from './pulse-task-loop'
 import {
   buildWaitingDecisionRows,
   waitingDecisionSourceNotes,
@@ -266,6 +267,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
   const [attentionExpanded, setAttentionExpanded] = useState(false)
+  const taskLoopRefreshRef = useRef<((mode?: 'manual' | 'observer') => void) | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -275,9 +277,24 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     }
   }, [])
 
-  const refresh = useCallback(async (reason: 'mount' | 'route' | 'sse' | 'manual') => {
+  const refresh = useCallback(async (
+    reason: 'mount' | 'route' | 'sse' | 'manual',
+    sseTopics?: ReadonlySet<string>,
+  ) => {
     const startEpoch = currentSessionEpoch()
     const refreshWindow = timeWindow.peek()
+    if (reason === 'manual') {
+      taskLoopRefreshRef.current?.('manual')
+    } else if (reason === 'sse') {
+      const shouldRefreshTaskLoop =
+        sseTopics === undefined
+        || Array.from(sseTopics).some((topic) => PULSE_TASK_LOOP_TOPICS.has(topic))
+      if (shouldRefreshTaskLoop) {
+        taskLoopRefreshRef.current?.('observer')
+      }
+    } else if (canAccessMemberWorkspace(authSession.peek())) {
+      preloadPulseTaskLoop(refreshWindow, getRelayEnvironment())
+    }
     await loadPulseBundle(refreshWindow, reason)
     if (!mountedRef.current || currentSessionEpoch() !== startEpoch || timeWindow.peek() !== refreshWindow) return
     setObservedAtSec(Math.floor(Date.now() / 1000))
@@ -300,20 +317,24 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
+    let pendingTopics = new Set<string>()
     const unsub = subscribeObserverFrames((frame) => {
       const topics = extractObserverTopics(frame)
       let relevant = false
       for (let i = 0; i < topics.length; i++) {
-        if (PULSE_OBSERVER_TOPICS.has(topics[i]!)) {
+        const topic = topics[i]!
+        if (PULSE_OBSERVER_TOPICS.has(topic)) {
           relevant = true
-          break
+          pendingTopics.add(topic)
         }
       }
       if (!relevant) return
       if (timer) return
       timer = setTimeout(() => {
         timer = null
-        void refresh('sse')
+        const firedTopics = pendingTopics
+        pendingTopics = new Set<string>()
+        void refresh('sse', firedTopics)
       }, 450)
     })
     const unsubReconnect = subscribeObserverReconnect(() => {
@@ -1000,7 +1021,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                   `}
           </section>
 
-          <${PulseTaskLoopCard} loop=${bundle.taskLoop} win=${win} onNavigate=${props.onNavigate} />
+          <${PulseTaskLoopCard} win=${win} onNavigate=${props.onNavigate} refreshHandleRef=${taskLoopRefreshRef} />
 
           <!-- World Memory & Candle Pulse Digest (flat cards, no nested h2 or double padding) -->
           ${(() => {

@@ -54,6 +54,7 @@ import {
   type RuntimeResolution,
 } from './types'
 import { decodeToolsCatalogPayload, preloadToolsTabMcpClients, ToolsTab } from './tools-tab'
+import { EfficiencyTab, preloadEfficiencyCacheStats } from './efficiency-tab'
 import { loadRuntimeAccounts, OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
 
 /** The words a server 403 carries; a view that shows the failed read shows them. */
@@ -6117,5 +6118,244 @@ describe('workspaces/runtime', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+
+  function makeCacheStatsPayload(overrides?: {
+    readonly entries?: number
+    readonly fresh?: number
+    readonly hitRatio?: number
+    readonly entryKey?: string
+    readonly entryState?: 'FRESH' | 'STALE' | 'EXPIRED'
+  }) {
+    return {
+      data: {
+        cacheStats: {
+          entries: overrides?.entries ?? 4,
+          fresh: overrides?.fresh ?? 3,
+          stale: 1,
+          expired: 0,
+          computing: 1,
+          maxEntries: 64,
+          hitsTotal: 30,
+          missesTotal: 10,
+          hitRatio: overrides?.hitRatio ?? 0.75,
+          timeoutCircuitOpen: 0,
+          timeoutCircuitTracked: 2,
+          entriesTruncatedTo: 50,
+          entryDetails: [
+            {
+              __typename: 'DashboardCacheReadyEntry',
+              key: overrides?.entryKey ?? 'shell:overview',
+              state: overrides?.entryState ?? 'FRESH',
+              ttlRemainingMs: 1200,
+              staleRemainingMs: 5000,
+            },
+            {
+              __typename: 'DashboardCacheComputingEntry',
+              key: 'models:metrics',
+              computingForMs: 320,
+              hasStaleFallback: true,
+            },
+          ],
+        },
+      },
+    }
+  }
+
+  function mockEfficiencyAuxUrl(url: string): Response | null {
+    if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
+    if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+    if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
+    if (url.startsWith('/api/v1/keeper-efficiency')) return jsonResponse({ keepers: [] })
+    if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ points: [] })
+    if (url.startsWith('/api/v1/exact-lane/runs')) return jsonResponse({ runs: [] })
+    return null
+  }
+
+  it('preloadEfficiencyCacheStats() + EfficiencyTab mount consumes preloaded query in 1 GET /graphql fetch total', async () => {
+    const gqlCalls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCalls.push(url)
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'preloaded:cache:key', hitRatio: 0.88 }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    preloadEfficiencyCacheStats()
+    expect(gqlCalls).toHaveLength(1)
+    expect(gqlCalls[0]).toContain('/graphql?query=')
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="efficiency-cache-stats-summary"]')?.textContent)
+        .toContain('88.0%')
+      expect(container.textContent).toContain('preloaded:cache:key')
+    })
+    expect(gqlCalls).toHaveLength(1)
+  })
+
+  it('EfficiencyTab cacheStats mount -> unmount -> remount sends a 2nd GET /graphql fetch and updates rendered row', async () => {
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        return jsonResponse(
+          makeCacheStatsPayload(
+            gqlCallCount === 1
+              ? { entryKey: 'cache-key-v1', hitRatio: 0.5 }
+              : { entryKey: 'cache-key-v2', hitRatio: 0.92 },
+          ),
+        )
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const first = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(first.container.textContent).toContain('cache-key-v1')
+    })
+    expect(gqlCallCount).toBe(1)
+
+    first.unmount()
+
+    const second = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    try {
+      await waitFor(() => {
+        expect(second.container.textContent).toContain('cache-key-v2')
+        expect(second.container.textContent).toContain('92.0%')
+      })
+      expect(gqlCallCount).toBe(2)
+    } finally {
+      second.unmount()
+    }
+  })
+
+  it('EfficiencyTab cacheStats initial fetch failure -> unmount -> remount retries and recovers automatically', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        if (gqlCallCount === 1) {
+          return jsonResponse({ errors: [{ message: 'cacheStats backend down' }] })
+        }
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'recovered:cache:key', hitRatio: 0.81 }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    try {
+      const first = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      await waitFor(() => {
+        expect(first.container.querySelector('[data-testid="efficiency-cache-stats-error"]')?.textContent)
+          .toContain('cacheStats backend down')
+      })
+      expect(gqlCallCount).toBe(1)
+
+      first.unmount()
+
+      const second = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      try {
+        await waitFor(() => {
+          expect(second.container.textContent).toContain('recovered:cache:key')
+          expect(second.container.textContent).toContain('81.0%')
+        })
+        expect(gqlCallCount).toBe(2)
+      } finally {
+        second.unmount()
+      }
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('EfficiencyTab cacheStats updates rendered rows live via commitLocalUpdate with 0 network requests', async () => {
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'live:cache:key', entryState: 'FRESH', hitRatio: 0.7 }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('live:cache:key')
+      expect(container.textContent).toContain('70.0%')
+    })
+    expect(gqlCallCount).toBe(1)
+
+    act(() => {
+      commitLocalUpdate(getRelayEnvironment(), (store) => {
+        const stats = store.getRoot().getLinkedRecord('cacheStats')
+        stats?.setValue(0.95, 'hitRatio')
+        const details = stats?.getLinkedRecords('entryDetails')
+        details?.[0]?.setValue('STALE', 'state')
+      })
+    })
+
+    await waitFor(() => {
+      expect(container.textContent).toContain('95.0%')
+      expect(container.querySelector('[data-cache-key="live:cache:key"]')?.textContent).toContain('stale')
+    })
+    expect(gqlCallCount).toBe(1)
+  })
+
+  it('EfficiencyTab cacheStats keeps existing rows mounted during in-flight refresh without Suspense unmount and updates on resolve', async () => {
+    let gqlCallCount = 0
+    let resolveSecond!: (response: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        if (gqlCallCount === 1) {
+          return jsonResponse(makeCacheStatsPayload({ entryKey: 'before:cache:refresh', hitRatio: 0.65 }))
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSecond = resolve
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('before:cache:refresh')
+    })
+    const tableBefore = container.querySelector('[data-testid="efficiency-cache-entries-table"]')
+    expect(tableBefore).not.toBeNull()
+
+    const refreshBtn = container.querySelector('[data-testid="efficiency-cache-stats-refresh-btn"]') as HTMLButtonElement
+    fireEvent.click(refreshBtn)
+
+    await waitFor(() => expect(gqlCallCount).toBe(2))
+    expect(container.querySelector('[data-testid="efficiency-cache-entries-table"]')).toBe(tableBefore)
+    expect(container.querySelector('[data-testid="efficiency-cache-stats-loading"]')).toBeNull()
+    expect(container.textContent).toContain('before:cache:refresh')
+    expect(refreshBtn.disabled).toBe(true)
+
+    resolveSecond(jsonResponse(makeCacheStatsPayload({ entryKey: 'after:cache:refresh', hitRatio: 0.99 })))
+
+    await waitFor(() => {
+      expect(container.textContent).toContain('after:cache:refresh')
+      expect(container.textContent).toContain('99.0%')
+    })
+    expect(refreshBtn.disabled).toBe(false)
   })
 })

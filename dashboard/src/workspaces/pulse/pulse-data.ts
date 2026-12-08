@@ -4,8 +4,7 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  *
  * Respects all 3 wire envelopes from #36:
  * - V2Envelope (`apiGetV2`): `/api/v1/memory/world`, `/api/v1/candle/ledger`
- * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`),
- *   `Query.taskLoop` (`pulseTaskLoopQuery`)
+ * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`)
  * - Flat JSON (`apiGet`): `/api/v1/dashboard/shell`, `/api/v1/gate/keepers`,
  *   `/api/v1/dashboard/keeper-costs`, `/api/v1/dashboard/provider-usage-history`,
  *   `/api/v1/keepers/tool-approvals`, `/api/v1/keepers/asks`,
@@ -39,7 +38,6 @@ import {
 } from '../runtime/operator-accounts-read'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { timeWindowProviderDays, type TimeWindow } from '../../core/time-window'
-import { fetchPulseTaskLoop, type TaskLoopReading } from './pulse-task-loop'
 import type {
   PulseApprovalItem,
   PulseAskItem,
@@ -594,7 +592,6 @@ export const PULSE_CACHE_KEYS = {
   keepers: 'pulse:keepers',
   costs: 'pulse:costs:24h',
   usage: (win: TimeWindow) => `pulse:usage:${win}`,
-  taskLoop: (win: TimeWindow) => `pulse:task-loop:${win}`,
   runtimeResolved: 'runtime:resolved',
   runtimeMetrics24h: 'runtime:metrics:24h',
   approvals: 'pulse:approvals',
@@ -623,7 +620,6 @@ export interface PulseLoadBundle {
   readonly board: Observed<readonly PulseBoardPost[]>
   readonly worldMemory: Observed<PulseWorldMemoryDigest>
   readonly candle: Observed<PulseCandleDigest>
-  readonly taskLoop: Observed<TaskLoopReading>
 }
 
 export function readPulseBundle(win: TimeWindow): PulseLoadBundle {
@@ -647,7 +643,6 @@ export function readPulseBundle(win: TimeWindow): PulseLoadBundle {
     board: resourceCache.observe<readonly PulseBoardPost[]>(PULSE_CACHE_KEYS.board).value,
     worldMemory: resourceCache.observe<PulseWorldMemoryDigest>(PULSE_CACHE_KEYS.worldMemory).value,
     candle: resourceCache.observe<PulseCandleDigest>(PULSE_CACHE_KEYS.candle).value,
-    taskLoop: resourceCache.observe<TaskLoopReading>(PULSE_CACHE_KEYS.taskLoop(win)).value,
   }
 }
 
@@ -669,6 +664,10 @@ const PULSE_RESOURCE_TOPICS = {
   taskLoop: ['task'],
   candle: ['candle', 'goal'],
 } as const
+
+export const PULSE_TASK_LOOP_TOPICS: ReadonlySet<string> = new Set<string>(
+  PULSE_RESOURCE_TOPICS.taskLoop,
+)
 
 export const PULSE_OBSERVER_TOPICS: ReadonlySet<string> = new Set<string>([
   ...PULSE_RESOURCE_TOPICS.shell,
@@ -752,11 +751,6 @@ export async function loadPulseBundle(
       PULSE_CACHE_KEYS.board,
       (signal) => wrapResult(apiGet('/api/v1/dashboard/board?sort_by=recent&limit=24&exclude_system=true', { signal, decode: decodeBoardPosts })),
       { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.board, reason, retainOnRetryableError: true },
-    ),
-    resourceCache.fetch<TaskLoopReading>(
-      PULSE_CACHE_KEYS.taskLoop(win),
-      (signal) => wrapResult(fetchPulseTaskLoop(win, signal)),
-      { ttlMs: 60_000, topics: PULSE_RESOURCE_TOPICS.taskLoop, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<PulseWorldMemoryDigest>(
       PULSE_CACHE_KEYS.worldMemory,

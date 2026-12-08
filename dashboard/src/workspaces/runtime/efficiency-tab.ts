@@ -15,19 +15,39 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { graphql } from 'relay-runtime'
+import {
+  Component,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react'
+import {
+  RelayEnvironmentProvider,
+  loadQuery,
+  useFragment,
+  usePreloadedQuery,
+  type PreloadedQuery,
+} from 'react-relay'
+import { fetchQuery, graphql, type Environment } from 'relay-runtime'
 import type { EfficiencyTabCacheStatsQuery } from '../../__generated__/EfficiencyTabCacheStatsQuery.graphql'
+import type { EfficiencyTabCacheStats_stats$key } from '../../__generated__/EfficiencyTabCacheStats_stats.graphql'
+import type { EfficiencyTabCacheEntryRow_entry$key } from '../../__generated__/EfficiencyTabCacheEntryRow_entry.graphql'
 import type uPlot from 'uplot'
-import { fetchRelayQuery } from '../../core/relay-environment'
-import type { ApiError } from '../../core/transport'
-import { err, ok, type Result } from '../../lib/result'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { getRelayEnvironment } from '../../core/relay-environment'
 import {
   acquireViewStream,
   apiGet,
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
+  currentSessionEpoch,
   extractObserverTopics,
   formatObserved,
   isEpochCurrent,
@@ -74,7 +94,6 @@ import {
   openViewSseStream,
   snapshotUnavailableReason,
   toObservedNumber,
-  type CacheStatsPayload,
   type KeeperCostsPayload,
   type KeeperEfficiencyPayload,
   type ModelsMetricsPayload,
@@ -85,56 +104,547 @@ import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
 import { laneRunPassReading } from './lane-run-view'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
 import { ROUTE } from '../../routes/paths'
-import { mapRelayCacheStats } from './runtime-relay'
 
 const efficiencyTabCacheStatsQuery = graphql`
   query EfficiencyTabCacheStatsQuery {
     cacheStats {
-      entries
-      fresh
-      stale
-      expired
-      computing
-      maxEntries
-      hitsTotal
-      missesTotal
-      hitRatio
-      timeoutCircuitOpen
-      timeoutCircuitTracked
-      entriesTruncatedTo
-      entryDetails {
-        __typename
-        ... on DashboardCacheReadyEntry {
-          key
-          state
-          ttlRemainingMs
-          staleRemainingMs
-        }
-        ... on DashboardCacheComputingEntry {
-          key
-          computingForMs
-          hasStaleFallback
-        }
-      }
+      ...EfficiencyTabCacheStats_stats
     }
   }
 `
 
-async function fetchCacheStats(signal: AbortSignal): Promise<Result<CacheStatsPayload, ApiError>> {
-  const res = await fetchRelayQuery<EfficiencyTabCacheStatsQuery>(efficiencyTabCacheStatsQuery, {}, { signal })
-  if (!res.ok) return res
-  try {
-    return ok(mapRelayCacheStats(res.value.cacheStats))
-  } catch (error: unknown) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'cache_stats_decode_error',
-      message: error instanceof Error ? error.message : String(error),
-      retryable: false,
-      cause: error,
-    })
+const efficiencyTabCacheStatsFragment = graphql`
+  fragment EfficiencyTabCacheStats_stats on DashboardCacheStats {
+    entries
+    fresh
+    stale
+    expired
+    computing
+    maxEntries
+    hitsTotal
+    missesTotal
+    hitRatio
+    timeoutCircuitOpen
+    timeoutCircuitTracked
+    entriesTruncatedTo
+    entryDetails {
+      __typename
+      ... on DashboardCacheReadyEntry {
+        key
+      }
+      ... on DashboardCacheComputingEntry {
+        key
+      }
+      ...EfficiencyTabCacheEntryRow_entry
+    }
   }
+`
+
+const efficiencyTabCacheEntryRowFragment = graphql`
+  fragment EfficiencyTabCacheEntryRow_entry on DashboardCacheEntry {
+    __typename
+    ... on DashboardCacheReadyEntry {
+      key
+      state
+      ttlRemainingMs
+      staleRemainingMs
+    }
+    ... on DashboardCacheComputingEntry {
+      key
+      computingForMs
+      hasStaleFallback
+    }
+  }
+`
+
+const preloadedCacheStatsByEnvironment = new WeakMap<
+  Environment,
+  PreloadedQuery<EfficiencyTabCacheStatsQuery>
+>()
+
+/**
+ * Starts (or reuses) the Relay `loadQuery` for `Query.cacheStats` on the active
+ * epoch's `Environment`. Keyed by `Environment` identity in a `WeakMap` so
+ * `sessionEpoch` changes and `resetRelayEnvironmentForTest()` drop stale refs.
+ */
+export function preloadEfficiencyCacheStats(
+  environment: Environment = getRelayEnvironment(),
+  options: { readonly force?: boolean } = {},
+): PreloadedQuery<EfficiencyTabCacheStatsQuery> {
+  const existing = preloadedCacheStatsByEnvironment.get(environment)
+  if (!options.force && existing && !existing.isDisposed) {
+    return existing
+  }
+  if (existing && !existing.isDisposed) {
+    existing.dispose()
+  }
+  const next = loadQuery<EfficiencyTabCacheStatsQuery>(
+    environment,
+    efficiencyTabCacheStatsQuery,
+    {},
+    {
+      fetchPolicy: 'network-only',
+      networkCacheConfig: {
+        metadata: { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+      },
+    },
+  )
+  preloadedCacheStatsByEnvironment.set(environment, next)
+  return next
+}
+
+export function disposePreloadedEfficiencyCacheStats(
+  environment: Environment = getRelayEnvironment(),
+): void {
+  const existing = preloadedCacheStatsByEnvironment.get(environment)
+  if (existing) {
+    preloadedCacheStatsByEnvironment.delete(environment)
+    if (!existing.isDisposed) {
+      existing.dispose()
+    }
+  }
+}
+
+interface CacheStatsHeaderSummary {
+  readonly hitRatio: number
+  readonly entries: number
+  readonly maxEntries: number
+  readonly fresh: number
+}
+
+function mapCacheReadyState(state: string): 'fresh' | 'stale' | 'expired' {
+  switch (state) {
+    case 'FRESH':
+      return 'fresh'
+    case 'STALE':
+      return 'stale'
+    case 'EXPIRED':
+      return 'expired'
+    default:
+      throw new Error(`알 수 없는 DashboardCacheReadyState 값: ${state}`)
+  }
+}
+
+interface CacheStatsErrorBoundaryProps {
+  readonly onError: (reason: string) => void
+  readonly children: ReactNode
+}
+
+interface CacheStatsErrorBoundaryState {
+  readonly errorReason: string | null
+}
+
+class CacheStatsErrorBoundary extends Component<
+  CacheStatsErrorBoundaryProps,
+  CacheStatsErrorBoundaryState
+> {
+  override state: CacheStatsErrorBoundaryState = { errorReason: null }
+
+  static getDerivedStateFromError(error: unknown): CacheStatsErrorBoundaryState {
+    const reason = error instanceof Error && error.message.trim().length > 0
+      ? error.message
+      : '캐시 통계 조회 실패'
+    return { errorReason: reason }
+  }
+
+  override componentDidCatch(error: unknown) {
+    const reason = error instanceof Error && error.message.trim().length > 0
+      ? error.message
+      : '캐시 통계 조회 실패'
+    this.props.onError(reason)
+  }
+
+  override render() {
+    if (this.state.errorReason !== null) {
+      return html`
+        <div className="ap-error" role="alert" data-testid="efficiency-cache-stats-error">
+          대시보드 캐시 통계 조회 실패: ${this.state.errorReason}
+        </div>
+      `
+    }
+    return this.props.children
+  }
+}
+
+function EfficiencyTabCacheEntryRow(props: {
+  readonly entryRef: EfficiencyTabCacheEntryRow_entry$key
+}) {
+  const entry = useFragment(efficiencyTabCacheEntryRowFragment, props.entryRef)
+  if (entry.__typename === 'DashboardCacheReadyEntry') {
+    const state = mapCacheReadyState(entry.state)
+    return html`
+      <tr data-testid="efficiency-cache-entry-row" data-cache-key=${entry.key}>
+        <td className="mono">${entry.key}</td>
+        <td>${state}</td>
+        <td className="dtable-num mono tnum">TTL ${formatMs(entry.ttlRemainingMs)} · Stale ${formatMs(entry.staleRemainingMs)}</td>
+      </tr>
+    `
+  }
+  if (entry.__typename === 'DashboardCacheComputingEntry') {
+    return html`
+      <tr data-testid="efficiency-cache-entry-row" data-cache-key=${entry.key}>
+        <td className="mono">${entry.key}</td>
+        <td>computing</td>
+        <td className="dtable-num mono tnum">
+          ${formatMs(entry.computingForMs)}${entry.hasStaleFallback ? ' · stale 폴백' : ''}
+        </td>
+      </tr>
+    `
+  }
+  throw new Error(`알 수 없는 DashboardCacheEntry union 분기: ${entry.__typename}`)
+}
+
+function EfficiencyTabCacheStatsBody(props: {
+  readonly statsRef: EfficiencyTabCacheStats_stats$key
+  readonly refreshError: string | null
+  readonly refreshing: boolean
+  readonly onRefresh: () => void
+  readonly onSummary: (summary: CacheStatsHeaderSummary) => void
+}) {
+  const stats = useFragment(efficiencyTabCacheStatsFragment, props.statsRef)
+
+  const { onSummary } = props
+  useLayoutEffect(() => {
+    onSummary({
+      hitRatio: stats.hitRatio,
+      entries: stats.entries,
+      maxEntries: stats.maxEntries,
+      fresh: stats.fresh,
+    })
+  }, [onSummary, stats.hitRatio, stats.entries, stats.maxEntries, stats.fresh])
+
+  return html`
+    <section className="wka-card" data-testid="efficiency-cache-stats" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+      <div className="wka-h">
+        <span className="mono tnum" data-testid="efficiency-cache-stats-summary" style=${{ fontSize: 'var(--fs-12)' }}>
+          API 캐시 적중 ${(stats.hitRatio * 100).toFixed(1)}% · 항목 ${stats.entries}/${stats.maxEntries}
+          (신선 ${stats.fresh} · stale ${stats.stale} · 만료 ${stats.expired} · 계산 중 ${stats.computing})
+          · 적중 ${stats.hitsTotal} / 미스 ${stats.missesTotal}
+        </span>
+        <button
+          type="button"
+          className="btn-ghost btn-compact"
+          data-testid="efficiency-cache-stats-refresh-btn"
+          disabled=${props.refreshing}
+          onClick=${props.onRefresh}
+        >
+          ${props.refreshing ? '캐시 새로고침 중…' : '캐시 새로고침'}
+        </button>
+      </div>
+      ${props.refreshError !== null && html`
+        <div className="ap-error" role="status" data-testid="efficiency-cache-stats-refresh-error">
+          캐시 통계 새로고침 실패: ${props.refreshError}
+        </div>
+      `}
+      ${stats.entryDetails.length > 0 && html`
+        <details className="ap-disclosure" data-testid="efficiency-cache-entries-details" open>
+          <summary className="ap-disclosure-trigger">
+            <span>캐시 항목 상세 (${stats.entryDetails.length}개 표시 · 상한 ${stats.entriesTruncatedTo})</span>
+            <span aria-hidden="true">▸</span>
+          </summary>
+          <div className="ap-disclosure-body">
+            <div className="dtable-scroll ap-scroll-shadow" style=${{ maxHeight: '240px' }}>
+              <table className="dtable" aria-label="대시보드 캐시 항목" data-testid="efficiency-cache-entries-table">
+                <thead>
+                  <tr>
+                    <th scope="col">키</th>
+                    <th scope="col">상태</th>
+                    <th scope="col" className="dtable-num">잔여 / 소요</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${stats.entryDetails.map((entry, idx) => {
+                    const rowKey = 'key' in entry && typeof entry.key === 'string'
+                      ? `${entry.__typename}:${entry.key}`
+                      : `${entry.__typename}:${idx}`
+                    return html`<${EfficiencyTabCacheEntryRow} key=${rowKey} entryRef=${entry} />`
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+      `}
+    </section>
+  `
+}
+
+function EfficiencyTabCacheStatsReader(props: {
+  readonly queryRef: PreloadedQuery<EfficiencyTabCacheStatsQuery>
+  readonly refreshError: string | null
+  readonly refreshing: boolean
+  readonly onRefresh: () => void
+  readonly onSummary: (summary: CacheStatsHeaderSummary) => void
+}) {
+  const data = usePreloadedQuery<EfficiencyTabCacheStatsQuery>(
+    efficiencyTabCacheStatsQuery,
+    props.queryRef,
+  )
+  return html`
+    <${EfficiencyTabCacheStatsBody}
+      statsRef=${data.cacheStats}
+      refreshError=${props.refreshError}
+      refreshing=${props.refreshing}
+      onRefresh=${props.onRefresh}
+      onSummary=${props.onSummary}
+    />
+  `
+}
+
+function EfficiencyCacheStatsLoadingFallback() {
+  return html`
+    <div className="wka-card dtable-absent" data-testid="efficiency-cache-stats-loading">
+      캐시 통계 불러오는 중…
+    </div>
+  `
+}
+
+type CacheStatsRefreshMode = 'manual' | 'observer'
+
+function EfficiencyCacheStatsSection(props: {
+  readonly refreshHandleRef: MutableRefObject<((mode?: CacheStatsRefreshMode) => void) | null>
+  readonly onSummary: (summary: CacheStatsHeaderSummary | null) => void
+}) {
+  const epoch = sessionEpoch.value
+  const env = getRelayEnvironment()
+
+  const [refreshState, setRefreshState] = useState<{
+    readonly env: Environment
+    readonly refreshing: boolean
+    readonly error: string | null
+  }>(() => ({ env, refreshing: false, error: null }))
+  const [boundaryState, setBoundaryState] = useState<{
+    readonly env: Environment
+    readonly failed: boolean
+  }>(() => ({ env, failed: false }))
+  const [boundaryVersion, setBoundaryVersion] = useState(0)
+  const [activeQuery, setActiveQuery] = useState<{
+    readonly env: Environment
+    readonly ref: PreloadedQuery<EfficiencyTabCacheStatsQuery>
+  } | null>(() => {
+    const existing = preloadedCacheStatsByEnvironment.get(env)
+    return existing && !existing.isDisposed ? { env, ref: existing } : null
+  })
+
+  const mountedRef = useRef(true)
+  const refreshSubRef = useRef<{ unsubscribe: () => void } | null>(null)
+  const refreshingRef = useRef(false)
+  const inFlightInitialRef = useRef(true)
+  const pendingRefreshRef = useRef(false)
+  const boundaryFailedRef = useRef(false)
+  const currentQueryRef = useRef<PreloadedQuery<EfficiencyTabCacheStatsQuery> | null>(
+    activeQuery?.ref ?? null,
+  )
+
+  const effectiveRefreshing = refreshState.env === env ? refreshState.refreshing : false
+  const effectiveRefreshError = refreshState.env === env ? refreshState.error : null
+  const effectiveBoundaryFailed = boundaryState.env === env ? boundaryState.failed : false
+  boundaryFailedRef.current = effectiveBoundaryFailed
+
+  const effectiveQueryRef: PreloadedQuery<EfficiencyTabCacheStatsQuery> | null = (() => {
+    if (activeQuery && activeQuery.env === env && !activeQuery.ref.isDisposed) {
+      return activeQuery.ref
+    }
+    const existing = preloadedCacheStatsByEnvironment.get(env)
+    return existing && !existing.isDisposed ? existing : null
+  })()
+
+  useEffect(() => {
+    mountedRef.current = true
+    refreshingRef.current = false
+    inFlightInitialRef.current = true
+    pendingRefreshRef.current = false
+    boundaryFailedRef.current = false
+    setRefreshState({ env, refreshing: false, error: null })
+    setBoundaryState({ env, failed: false })
+    const existing = preloadedCacheStatsByEnvironment.get(env)
+    const ref = existing && !existing.isDisposed
+      ? existing
+      : preloadEfficiencyCacheStats(env)
+    currentQueryRef.current = ref
+    setActiveQuery({ env, ref })
+    return () => {
+      mountedRef.current = false
+      refreshingRef.current = false
+      inFlightInitialRef.current = false
+      pendingRefreshRef.current = false
+      refreshSubRef.current?.unsubscribe()
+      refreshSubRef.current = null
+      const cached = preloadedCacheStatsByEnvironment.get(env)
+      if (cached) {
+        preloadedCacheStatsByEnvironment.delete(env)
+        if (!cached.isDisposed) {
+          cached.dispose()
+        }
+      }
+      const current = currentQueryRef.current
+      currentQueryRef.current = null
+      if (current && !current.isDisposed) {
+        current.dispose()
+      }
+    }
+  }, [env])
+
+  const startRefreshFetch = useCallback((targetEnv: Environment) => {
+    refreshSubRef.current?.unsubscribe()
+    refreshSubRef.current = null
+    const startEpoch = currentSessionEpoch()
+    refreshingRef.current = true
+    setRefreshState({ env: targetEnv, refreshing: true, error: null })
+
+    const settle = (errorReason: string | null) => {
+      refreshSubRef.current = null
+      refreshingRef.current = false
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (pendingRefreshRef.current) {
+        pendingRefreshRef.current = false
+        queueMicrotask(() => {
+          if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+          startRefreshFetch(getRelayEnvironment())
+        })
+        return
+      }
+      setRefreshState({ env: targetEnv, refreshing: false, error: errorReason })
+    }
+
+    const observable = fetchQuery<EfficiencyTabCacheStatsQuery>(
+      targetEnv,
+      efficiencyTabCacheStatsQuery,
+      {},
+      {
+        fetchPolicy: 'network-only',
+        networkCacheConfig: {
+          force: true,
+          metadata: { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+        },
+      },
+    )
+    refreshSubRef.current = observable.subscribe({
+      error: (err: unknown) => {
+        const reason = err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : '캐시 통계 조회 실패'
+        settle(reason)
+      },
+      complete: () => {
+        settle(null)
+      },
+    })
+  }, [])
+
+  const handleRefresh = useCallback((mode: CacheStatsRefreshMode = 'manual') => {
+    const targetEnv = getRelayEnvironment()
+
+    if (boundaryFailedRef.current || currentQueryRef.current === null || currentQueryRef.current.isDisposed) {
+      pendingRefreshRef.current = false
+      refreshingRef.current = false
+      inFlightInitialRef.current = true
+      boundaryFailedRef.current = false
+      setRefreshState({ env: targetEnv, refreshing: false, error: null })
+      setBoundaryState({ env: targetEnv, failed: false })
+      const nextRef = preloadEfficiencyCacheStats(targetEnv, { force: true })
+      currentQueryRef.current = nextRef
+      setActiveQuery({ env: targetEnv, ref: nextRef })
+      setBoundaryVersion((v) => v + 1)
+      return
+    }
+
+    if (inFlightInitialRef.current) {
+      pendingRefreshRef.current = true
+      return
+    }
+
+    if (refreshingRef.current) {
+      if (mode === 'observer') {
+        pendingRefreshRef.current = true
+        return
+      }
+      pendingRefreshRef.current = false
+    }
+
+    startRefreshFetch(targetEnv)
+  }, [startRefreshFetch])
+
+  const { onSummary } = props
+  const handleBoundaryError = useCallback(() => {
+    inFlightInitialRef.current = false
+    boundaryFailedRef.current = true
+    if (pendingRefreshRef.current) {
+      pendingRefreshRef.current = false
+      queueMicrotask(() => {
+        if (!mountedRef.current) return
+        handleRefresh('observer')
+      })
+      return
+    }
+    setBoundaryState({ env, failed: true })
+    onSummary(null)
+  }, [env, handleRefresh, onSummary])
+
+  const handleSummary = useCallback((summary: CacheStatsHeaderSummary) => {
+    const wasInitial = inFlightInitialRef.current
+    inFlightInitialRef.current = false
+    boundaryFailedRef.current = false
+    setBoundaryState((prev) => (prev.env === env && !prev.failed ? prev : { env, failed: false }))
+    onSummary(summary)
+    if (wasInitial && pendingRefreshRef.current) {
+      pendingRefreshRef.current = false
+      queueMicrotask(() => {
+        if (!mountedRef.current) return
+        handleRefresh('observer')
+      })
+    }
+  }, [env, handleRefresh, onSummary])
+
+  useEffect(() => {
+    props.refreshHandleRef.current = handleRefresh
+    return () => {
+      if (props.refreshHandleRef.current === handleRefresh) {
+        props.refreshHandleRef.current = null
+      }
+    }
+  }, [handleRefresh, props.refreshHandleRef])
+
+  const handleManualRefresh = useCallback(() => {
+    handleRefresh('manual')
+  }, [handleRefresh])
+
+  return html`
+    <${RelayEnvironmentProvider} environment=${env}>
+      <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+        ${effectiveBoundaryFailed && html`
+          <div style=${{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="btn-ghost btn-compact"
+              data-testid="efficiency-cache-stats-retry-btn"
+              onClick=${handleManualRefresh}
+            >
+              캐시 다시 시도
+            </button>
+          </div>
+        `}
+        <${CacheStatsErrorBoundary}
+          key=${`${epoch}:${boundaryVersion}`}
+          onError=${handleBoundaryError}
+        >
+          <${Suspense} fallback=${html`<${EfficiencyCacheStatsLoadingFallback} />`}>
+            ${effectiveQueryRef !== null
+              ? html`
+                  <${EfficiencyTabCacheStatsReader}
+                    queryRef=${effectiveQueryRef}
+                    refreshError=${effectiveRefreshError}
+                    refreshing=${effectiveRefreshing}
+                    onRefresh=${handleManualRefresh}
+                    onSummary=${handleSummary}
+                  />
+                `
+              : html`<${EfficiencyCacheStatsLoadingFallback} />`}
+          <//>
+        <//>
+      </div>
+    <//>
+  `
 }
 
 function windowToModelsParams(win: TimeWindow): { windowMinutes: number; bucketMinutes: number; sinceHours: number; bucket: 'hour' | 'day' } {
@@ -189,18 +699,22 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const [streamLive, setStreamLive] = useState(false)
   const [streamError, setStreamError] = useState<string | null>(null)
   const [streamDecodeError, setStreamDecodeError] = useState<string | null>(null)
+  const [cacheSummaryState, setCacheSummaryState] = useState<{
+    readonly epoch: number
+    readonly summary: CacheStatsHeaderSummary | null
+  }>(() => ({ epoch, summary: null }))
+  const cacheSummary = canReadMember && cacheSummaryState.epoch === epoch ? cacheSummaryState.summary : null
+  const cacheStatsRefreshRef = useRef<((mode?: CacheStatsRefreshMode) => void) | null>(null)
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const utcOffsetMin = localUtcOffsetMin()
 
   const modelsKey = `runtime:models-metrics:${win}`
-  const cacheStatsKey = 'runtime:cache-stats'
   const toolSeriesKey = `runtime:tool-series-snap:${win}`
   const exactRunsKey = 'runtime:exact-runs-snap'
   const costsKey = 'runtime:keeper-costs:24h'
   const effKey = 'runtime:keeper-efficiency'
 
   const modelsObs = resourceCache.observe<ModelsMetricsPayload>(modelsKey).value
-  const cacheObs = resourceCache.observe<CacheStatsPayload>(cacheStatsKey).value
   const historyObs = readProviderUsageHistory(providerDays)
   const historyAdminOnly = !canReadOperatorAccounts(session)
   const toolSeriesObs = resourceCache.observe<ToolMetricsSeriesPayload>(toolSeriesKey).value
@@ -208,17 +722,26 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const costsObs = resourceCache.observe<KeeperCostsPayload>(costsKey).value
   const effObs = resourceCache.observe<KeeperEfficiencyPayload>(effKey).value
 
-  const loadSnapshots = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
+  const loadSnapshots = (
+    reason: 'mount' | 'sse' | 'manual' = 'mount',
+    sseTopics?: ReadonlySet<string>,
+  ) => {
     const curSession = authSession.peek()
     if (!canAccessMemberWorkspace(curSession)) return Promise.resolve()
 
     const startEpoch = epoch
+    if (reason === 'manual') {
+      cacheStatsRefreshRef.current?.('manual')
+    } else if (reason === 'sse') {
+      const cacheStatsTopics = new Set(['cache_stats', 'model_metrics', 'telemetry', 'dataset_invalidation'])
+      const shouldRefreshCacheStats =
+        sseTopics === undefined
+        || Array.from(sseTopics).some((topic) => cacheStatsTopics.has(topic))
+      if (shouldRefreshCacheStats) {
+        cacheStatsRefreshRef.current?.('observer')
+      }
+    }
     const jobs: Promise<unknown>[] = [
-      resourceCache.fetch<CacheStatsPayload>(
-        cacheStatsKey,
-        fetchCacheStats,
-        { ttlMs: 15_000, topics: ['cache_stats', 'model_metrics', 'telemetry'], reason },
-      ),
       resourceCache.fetch<ModelsMetricsPayload>(
         modelsKey,
         (signal) => apiGet<ModelsMetricsPayload>(
@@ -322,6 +845,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   // Observer SSE debounced invalidation for secondary bands (Panel 3 & Panel 4) — ZERO 2nd view SSE
   useEffect(() => {
     const watchedTopics = new Set([
+      'cache_stats',
       'provider_usage',
       'tool_metrics',
       'exact_lane_runs',
@@ -332,11 +856,16 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       'keeper_turns',
       'dataset_invalidation',
     ])
+    let pendingTopics = new Set<string>()
     const unsub = subscribeObserverFrames((frame) => {
-      if (extractObserverTopics(frame).some((topic) => watchedTopics.has(topic))) {
+      const matched = extractObserverTopics(frame).filter((topic) => watchedTopics.has(topic))
+      if (matched.length > 0) {
+        for (const topic of matched) pendingTopics.add(topic)
         if (debounceTimerRef.current !== null) clearTimeout(debounceTimerRef.current)
         debounceTimerRef.current = setTimeout(() => {
-          void loadSnapshots('sse')
+          const topics = pendingTopics
+          pendingTopics = new Set<string>()
+          void loadSnapshots('sse', topics)
         }, 600)
       }
     })
@@ -596,7 +1125,23 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     },
   ], [])
 
-  const cacheStats = cacheObs.kind === 'value' ? cacheObs.data : null
+  const handleCacheSummary = useCallback((summary: CacheStatsHeaderSummary | null) => {
+    setCacheSummaryState((prev) => {
+      if (prev.epoch === epoch && prev.summary === summary) return prev
+      if (
+        prev.epoch === epoch
+        && prev.summary !== null
+        && summary !== null
+        && prev.summary.hitRatio === summary.hitRatio
+        && prev.summary.entries === summary.entries
+        && prev.summary.maxEntries === summary.maxEntries
+        && prev.summary.fresh === summary.fresh
+      ) {
+        return prev
+      }
+      return { epoch, summary }
+    })
+  }, [epoch])
 
   return html`
     <div className="ov" data-testid="runtime-efficiency-tab">
@@ -651,9 +1196,9 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         <${UPlotChart}
           id="eff-panel-1-cache"
           title="1. Prompt Cache Hit % & 대시보드 캐시"
-          subtitle=${cacheStats
+          subtitle=${cacheSummary
             ? html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                ${cacheBucketCoverage} · API 캐시 적중 ${(cacheStats.hit_ratio * 100).toFixed(1)}% · 항목 ${cacheStats.entries}/${cacheStats.max_entries} (신선 ${cacheStats.fresh})
+                ${cacheBucketCoverage} · API 캐시 적중 ${(cacheSummary.hitRatio * 100).toFixed(1)}% · 항목 ${cacheSummary.entries}/${cacheSummary.maxEntries} (신선 ${cacheSummary.fresh})
               </span>`
             : html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${cacheBucketCoverage} · 스냅샷</span>`}
           data=${cacheChartData}
@@ -730,6 +1275,13 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
             : '도구 오류 시계열 없음'}
         />
       </section>
+
+      ${canReadMember && html`
+        <${EfficiencyCacheStatsSection}
+          refreshHandleRef=${cacheStatsRefreshRef}
+          onSummary=${handleCacheSummary}
+        />
+      `}
 
       <!-- Virtualized Keeper Spend & Prompt Cache Outcomes Table -->
       <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>

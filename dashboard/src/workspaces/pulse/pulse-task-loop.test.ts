@@ -1,9 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+// @vitest-environment jsdom
+
+import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { commitLocalUpdate } from 'relay-runtime'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { html } from '../../lib/html'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   buildTaskLoopRows,
-  fetchPulseTaskLoop,
   mapRelayTaskLoop,
+  preloadPulseTaskLoop,
+  PulseTaskLoopCard,
   taskLoopIsEmpty,
   taskLoopNotes,
   taskLoopWindowOf,
@@ -31,9 +39,25 @@ const snapshot = {
 
 const reading: TaskLoopReading = mapRelayTaskLoop(snapshot)
 
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
 describe('pulse/pulse-task-loop', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+  })
+
   afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    resetAuthStateForTests()
     resetRelayEnvironmentForTest()
   })
 
@@ -81,52 +105,6 @@ describe('pulse/pulse-task-loop', () => {
     expect(() => mapRelayTaskLoop({ ...snapshot, unreadableRows: undefined })).toThrow()
   })
 
-  it('fetches Query.taskLoop with the JSON enum variable over GET /graphql', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ data: { taskLoop: snapshot } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const res = await fetchPulseTaskLoop('7d', new AbortController().signal)
-    expect(res.ok).toBe(true)
-    if (res.ok) expect(res.value).toEqual(reading)
-
-    const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '')
-    const parsed = new URL(calledUrl, 'http://localhost')
-    expect(parsed.pathname).toBe('/graphql')
-    expect(parsed.searchParams.get('operationName')).toBe('pulseTaskLoopQuery')
-    expect(JSON.parse(parsed.searchParams.get('variables') ?? '{}')).toEqual({ window: 'WEEK' })
-  })
-
-  it('returns an err Result with task_loop_unreadable when TaskLoopUnreadable is returned', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          data: {
-            taskLoop: {
-              __typename: 'TaskLoopUnreadable',
-              windowDays: 7,
-              generatedAt: '2026-12-06T00:00:00Z',
-              error: 'permission denied',
-            },
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const res = await fetchPulseTaskLoop('7d', new AbortController().signal)
-    expect(res.ok).toBe(false)
-    if (!res.ok) {
-      expect(res.error.code).toBe('task_loop_unreadable')
-      expect(res.error.message).toBe('이벤트 기록을 읽지 못했습니다: permission denied')
-    }
-  })
-
   it('builds one row per measure, with the share of rejections among the verdicts', () => {
     expect(buildTaskLoopRows(reading)).toEqual([
       { id: 'verdicts', label: '판정', value: '승인 6 · 반려 4 (반려 40%)' },
@@ -148,11 +126,336 @@ describe('pulse/pulse-task-loop', () => {
   it('says what the rows leave out', () => {
     const answered: TaskLoopReading = { ...reading, afterRejection: { ...reading.afterRejection, unanswered: 0 } }
     expect(taskLoopNotes(answered)).toEqual([])
-    // The waits leave out a rejection nobody has answered: it has no wait yet.
     expect(taskLoopNotes(reading)).toEqual(['아직 답 없는 반려 1건은 위 시간에 들어 있지 않습니다.'])
     expect(taskLoopNotes({ ...answered, verdictsWithoutSubmission: 2, unreadableRows: 3 })).toEqual([
       '판정 2건은 제출 기록이 이 기간보다 앞이라 시간을 재지 못했습니다.',
       '이벤트 3줄을 읽지 못해 빠졌습니다.',
     ])
+  })
+
+  it('preloadPulseTaskLoop() + PulseTaskLoopCard mount consumes preloaded query in 1 GET /graphql fetch total', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ data: { taskLoop: snapshot } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    preloadPulseTaskLoop('7d')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '')
+    const parsed = new URL(calledUrl, 'http://localhost')
+    expect(parsed.pathname).toBe('/graphql')
+    expect(parsed.searchParams.get('operationName')).toBe('pulseTaskLoopQuery')
+    expect(JSON.parse(parsed.searchParams.get('variables') ?? '{}')).toEqual({ window: 'WEEK' })
+
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 6 · 반려 4 (반려 40%)')
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('mount -> unmount -> remount sends a 2nd GET /graphql fetch and updates rendered rows', async () => {
+    let calls = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls += 1
+      return jsonResponse({
+        data: {
+          taskLoop: {
+            ...snapshot,
+            approved: calls === 1 ? 6 : 12,
+            rejected: calls === 1 ? 4 : 3,
+          },
+        },
+      })
+    }))
+
+    const first = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(first.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 6 · 반려 4 (반려 40%)')
+    })
+    expect(calls).toBe(1)
+
+    first.unmount()
+
+    const second = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(second.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 12 · 반려 3 (반려 20%)')
+    })
+    expect(calls).toBe(2)
+  })
+
+  it('initial TaskLoopUnreadable failure -> unmount -> remount retries and recovers automatically', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let calls = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls += 1
+      if (calls === 1) {
+        return jsonResponse({
+          data: {
+            taskLoop: {
+              __typename: 'TaskLoopUnreadable',
+              windowDays: 7,
+              generatedAt: '2026-12-06T00:00:00Z',
+              error: 'permission denied',
+            },
+          },
+        })
+      }
+      return jsonResponse({ data: { taskLoop: snapshot } })
+    }))
+
+    try {
+      const first = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+      await waitFor(() => {
+        expect(first.container.querySelector('[data-testid="pulse-task-loop-error"]')?.textContent)
+          .toContain('이벤트 기록을 읽지 못했습니다: permission denied')
+      })
+      expect(calls).toBe(1)
+
+      first.unmount()
+
+      const second = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+      await waitFor(() => {
+        expect(second.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+          .toBe('승인 6 · 반려 4 (반려 40%)')
+      })
+      expect(calls).toBe(2)
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('updates rendered rows live via commitLocalUpdate with 0 network requests', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ data: { taskLoop: snapshot } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 6 · 반려 4 (반려 40%)')
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      commitLocalUpdate(getRelayEnvironment(), (store) => {
+        const loop = store.getRoot().getLinkedRecord('taskLoop', { window: 'WEEK' })
+        loop?.setValue(9, 'approved')
+        loop?.setValue(1, 'rejected')
+      })
+    })
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 9 · 반려 1 (반려 10%)')
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps existing rows mounted during in-flight refresh without Suspense flash and updates on resolve', async () => {
+    let calls = 0
+    let resolveSecond!: (res: Response) => void
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls += 1
+      if (calls === 1) return jsonResponse({ data: { taskLoop: snapshot } })
+      return new Promise<Response>((resolve) => { resolveSecond = resolve })
+    }))
+
+    const refreshRef: { current: (() => void) | null } = { current: null }
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} refreshHandleRef=${refreshRef} />`)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 6 · 반려 4 (반려 40%)')
+    })
+    const primaryBefore = view.container.querySelector('[data-testid="pulse-task-loop-primary"]')
+    expect(primaryBefore).not.toBeNull()
+
+    act(() => {
+      refreshRef.current?.()
+    })
+
+    await waitFor(() => expect(calls).toBe(2))
+    expect(view.container.querySelector('[data-testid="pulse-task-loop-primary"]')).toBe(primaryBefore)
+    expect(view.container.querySelector('[data-testid="pulse-task-loop-loading"]')).toBeNull()
+
+    resolveSecond(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 15, rejected: 5 } } }))
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 15 · 반려 5 (반려 25%)')
+    })
+  })
+
+  it('keeps previous window rows mounted during smooth window switch until new window resolves', async () => {
+    let calls = 0
+    let resolveMonth!: (res: Response) => void
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls += 1
+      if (calls === 1) return jsonResponse({ data: { taskLoop: snapshot } })
+      return new Promise<Response>((resolve) => { resolveMonth = resolve })
+    }))
+
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 6 · 반려 4 (반려 40%)')
+    })
+
+    view.rerender(html`<${PulseTaskLoopCard} win="30d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => expect(calls).toBe(2))
+    // Previous rows stay visible while 30d window is in-flight (no Suspense blank-out).
+    expect(view.container.querySelector('[data-testid="pulse-task-loop-loading"]')).toBeNull()
+    expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+      .toBe('승인 6 · 반려 4 (반려 40%)')
+    expect(view.container.querySelector('.pulse-card-head .pulse-pill')?.textContent).toBe('7d')
+
+    resolveMonth(jsonResponse({
+      data: { taskLoop: { ...snapshot, windowDays: 30, approved: 20, rejected: 0 } },
+    }))
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 20 · 반려 0 (반려 0%)')
+      expect(view.container.querySelector('.pulse-card-head .pulse-pill')?.textContent).toBe('30d')
+    })
+  })
+
+  it('queues an observer task change arriving while request #1 is in-flight and runs request #2 after #1 settles', async () => {
+    let calls = 0
+    let resolveInitial!: (res: Response) => void
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls += 1
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => { resolveInitial = resolve })
+      }
+      return jsonResponse({ data: { taskLoop: { ...snapshot, approved: 19, rejected: 1 } } })
+    }))
+
+    const refreshRef: { current: ((mode?: 'manual' | 'observer') => void) | null } = { current: null }
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} refreshHandleRef=${refreshRef} />`)
+
+    await waitFor(() => expect(calls).toBe(1))
+    expect(refreshRef.current).not.toBeNull()
+
+    // Observer task signal arrives while initial preload #1 is still in-flight
+    act(() => {
+      refreshRef.current?.('observer')
+    })
+    expect(calls).toBe(1)
+
+    // Initial request #1 resolves with pre-signal counts -> queued follow-up #2 fires automatically
+    resolveInitial(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 3, rejected: 2 } } }))
+
+    await waitFor(() => {
+      expect(calls).toBe(2)
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 19 · 반려 1 (반려 5%)')
+    })
+  })
+
+  it('fetches fresh data on 24h -> 7d -> 24h window round-trip (3 total GET /graphql requests)', async () => {
+    const requestedWindows: string[] = []
+    let dayCalls = 0
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input: RequestInfo | URL) => {
+      const parsed = new URL(String(input), 'http://localhost')
+      const vars = JSON.parse(parsed.searchParams.get('variables') ?? '{}') as { window?: string }
+      const winVar = vars.window ?? ''
+      requestedWindows.push(winVar)
+      if (winVar === 'DAY') {
+        dayCalls += 1
+        return jsonResponse({
+          data: {
+            taskLoop: dayCalls === 1
+              ? { ...snapshot, windowDays: 1, approved: 4, rejected: 1 }
+              : { ...snapshot, windowDays: 1, approved: 11, rejected: 0 },
+          },
+        })
+      }
+      return jsonResponse({
+        data: { taskLoop: { ...snapshot, windowDays: 7, approved: 6, rejected: 4 } },
+      })
+    }))
+
+    const view = render(html`<${PulseTaskLoopCard} win="24h" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 4 · 반려 1 (반려 20%)')
+    })
+    expect(requestedWindows).toEqual(['DAY'])
+
+    view.rerender(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 6 · 반려 4 (반려 40%)')
+    })
+    expect(requestedWindows).toEqual(['DAY', 'WEEK'])
+
+    view.rerender(html`<${PulseTaskLoopCard} win="24h" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 11 · 반려 0 (반려 0%)')
+    })
+    expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY'])
+  })
+
+  it('recovers ErrorBoundary when switching windows after a failure and refetches when returning to the failed window', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const requestedWindows: string[] = []
+    let dayCalls = 0
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input: RequestInfo | URL) => {
+      const parsed = new URL(String(input), 'http://localhost')
+      const vars = JSON.parse(parsed.searchParams.get('variables') ?? '{}') as { window?: string }
+      const winVar = vars.window ?? ''
+      requestedWindows.push(winVar)
+      if (winVar === 'DAY') {
+        dayCalls += 1
+        if (dayCalls === 1) {
+          return jsonResponse({
+            data: {
+              taskLoop: {
+                __typename: 'TaskLoopUnreadable',
+                windowDays: 1,
+                generatedAt: '2026-12-06T00:00:00Z',
+                error: 'day log unreadable',
+              },
+            },
+          })
+        }
+        return jsonResponse({
+          data: { taskLoop: { ...snapshot, windowDays: 1, approved: 8, rejected: 2 } },
+        })
+      }
+      return jsonResponse({
+        data: { taskLoop: { ...snapshot, windowDays: 7, approved: 6, rejected: 4 } },
+      })
+    }))
+
+    try {
+      const view = render(html`<${PulseTaskLoopCard} win="24h" onNavigate=${vi.fn()} />`)
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-testid="pulse-task-loop-error"]')?.textContent)
+          .toContain('day log unreadable')
+      })
+      expect(requestedWindows).toEqual(['DAY'])
+
+      // Switch to 7d: ErrorBoundary remounts cleanly and renders 7d data.
+      view.rerender(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-testid="pulse-task-loop-error"]')).toBeNull()
+        expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+          .toBe('승인 6 · 반려 4 (반려 40%)')
+      })
+      expect(requestedWindows).toEqual(['DAY', 'WEEK'])
+
+      // Switch back to 24h: evicted failed ref triggers a fresh GET /graphql and recovers.
+      view.rerender(html`<${PulseTaskLoopCard} win="24h" onNavigate=${vi.fn()} />`)
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+          .toBe('승인 8 · 반려 2 (반려 20%)')
+      })
+      expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY'])
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
   })
 })

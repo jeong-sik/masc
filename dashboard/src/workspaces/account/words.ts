@@ -1,4 +1,19 @@
-import type { AllowlistStatus, InviteRole, InviteStatus, MemberRole, PatStatus } from './wire'
+import {
+  formatIdentity,
+  type AccessChange,
+  type AllowlistStatus,
+  type ChangeAuthor,
+  type ChangeCause,
+  type ChangeMode,
+  type ChangeSubject,
+  type ChangeThrough,
+  type InviteRole,
+  type InviteStatus,
+  type MemberRole,
+  type PatStatus,
+  type PlainSubjectKind,
+  type RevokeAdminCause,
+} from './wire'
 
 /** The role words of every Account screen. A closed table: a new role fails to compile until it has words. */
 export const ROLE_WORDS: Readonly<Record<MemberRole, string>> = Object.freeze({
@@ -45,5 +60,160 @@ export function allowlistStatusWords(status: AllowlistStatus): string {
     case 'removed': return '제거됨'
     case 'consumed': return '사용됨'
     case 'unrecognised': return '알 수 없는 상태'
+  }
+}
+
+/** Why an Admin was taken down, in the words of the Members tab and of the activity log. */
+export const CAUSE_WORDS: Readonly<Record<RevokeAdminCause, string>> = Object.freeze({
+  security_incident: '보안 사고 대응',
+  operational: '운영 권한 조정',
+})
+
+const UNKNOWN_CHANGE_WORDS = '알 수 없는 변경'
+
+const MODE_WORDS: Readonly<Record<ChangeMode, string>> = Object.freeze({
+  fresh_bootstrap: '계정 기능을 처음 설정했어요',
+  off: '계정 기능을 껐어요',
+  reactivate: '계정 기능을 다시 켰어요',
+  unrecognised: '계정 기능의 모드를 알 수 없는 값으로 바꿨어요',
+})
+
+function causeWords(cause: ChangeCause): string {
+  return cause === 'unrecognised' ? '알 수 없는 사유' : CAUSE_WORDS[cause]
+}
+
+function joinedWords(through: ChangeThrough): string {
+  switch (through.kind) {
+    case 'invite': return '초대로 가입했어요'
+    case 'registration': return '허용 목록으로 가입했어요'
+    case 'unrecognised': return '알 수 없는 경로로 가입했어요'
+  }
+}
+
+/** The subject of a revocation, named by its kind. */
+const SUBJECT_WORDS: Readonly<Record<PlainSubjectKind, string>> = Object.freeze({
+  grant: 'Grant',
+  credential: 'Provider 계정',
+  human: '사용자',
+  service: '서비스',
+  runtime: 'Runtime',
+  session: '세션',
+  pat: 'Personal Access Token',
+  service_credential: '서비스 자격 증명',
+  player_credential: '플레이어 자격 증명',
+  invite: '초대',
+  registration: '허용 목록',
+  policy: 'Policy',
+})
+
+/** A time to the minute, in UTC. The word says so: the other Account tabs show UTC without it, and a reader in
+ *  another zone would take the log for an hour that is not theirs. */
+export function formatChangeTime(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+}
+
+/**
+ * What a change says, without who made it and without any ID. The row draws the author and the IDs of
+ * {@link changeRefs} beside it, because an ID is read short and copied whole (ShortId).
+ */
+export function changeWords(change: AccessChange): string {
+  switch (change.kind) {
+    case 'mode_changed': return MODE_WORDS[change.mode]
+    case 'invite_issued': return `${ROLE_WORDS[change.role]} 초대를 만들었어요 (만료 ${formatChangeTime(change.expiresAtMs)})`
+    case 'invite_revoked': return '초대를 해지했어요'
+    case 'person_joined': return `${joinedWords(change.through)} (${formatIdentity(change.identity)})`
+    case 'admin_granted': return '관리자로 올렸어요'
+    case 'admin_revoked': return `관리자에서 내렸어요 (${causeWords(change.cause)})`
+    case 'person_disabled': return '비활성화했어요'
+    case 'person_enabled': return '다시 켰어요'
+    case 'person_deleted': return `삭제했어요 (${formatIdentity(change.identity)})`
+    case 'allowlist_registered': return `허용 목록에 등록했어요 (${formatIdentity(change.identity)})`
+    case 'allowlist_removed': return '허용 목록에서 제거했어요'
+    case 'permission_set_created': return '권한 묶음을 만들었어요'
+    case 'permission_set_revised': return '권한 묶음을 고쳤어요'
+    case 'permission_set_deleted': return '권한 묶음을 지웠어요'
+    case 'permission_set_attached': return '구성원에게 권한 묶음을 붙였어요'
+    case 'permission_set_detached': return '구성원에게서 권한 묶음을 뗐어요'
+    case 'permission_revoked': return change.subject.kind === 'unrecognised' ? '권한을 회수했어요 (알 수 없는 대상)' : '권한을 회수했어요'
+    case 'block_cancelled': return change.subject.kind === 'unrecognised' ? '중단된 회수로 막힌 대상을 풀었어요 (알 수 없는 대상)' : '중단된 회수로 막힌 대상을 풀었어요'
+    case 'recovery_recorded': return '로컬 복구를 기록했어요'
+    case 'unrecognised': return UNKNOWN_CHANGE_WORDS
+  }
+}
+
+/** An ID a change is about, with the noun that tells the reader what it names. */
+export interface ChangeRef {
+  readonly label: string
+  readonly id: string
+}
+
+const MEMBER_LABEL = '구성원'
+const INVITE_LABEL = '초대'
+const REGISTRATION_LABEL = '허용 목록'
+const PERMISSION_SET_LABEL = '권한 묶음'
+
+function subjectRefs(subject: ChangeSubject): readonly ChangeRef[] {
+  switch (subject.kind) {
+    case 'keeper_conversation':
+      return [{ label: '소유자', id: subject.owner }, { label: 'Keeper 대화', id: subject.id }]
+    case 'unrecognised':
+      return []
+    case 'grant':
+    case 'credential':
+    case 'human':
+    case 'service':
+    case 'runtime':
+    case 'session':
+    case 'pat':
+    case 'service_credential':
+    case 'player_credential':
+    case 'invite':
+    case 'registration':
+    case 'policy':
+      return [{ label: SUBJECT_WORDS[subject.kind], id: subject.id }]
+  }
+}
+
+/** The IDs a change is about, in the order its sentence names them. */
+export function changeRefs(change: AccessChange): readonly ChangeRef[] {
+  switch (change.kind) {
+    case 'mode_changed': return []
+    case 'invite_issued': return [{ label: INVITE_LABEL, id: change.inviteId }]
+    case 'invite_revoked': return [{ label: INVITE_LABEL, id: change.inviteId }]
+    case 'person_joined': return [{ label: MEMBER_LABEL, id: change.userId }]
+    case 'admin_granted': return [{ label: MEMBER_LABEL, id: change.userId }]
+    case 'admin_revoked': return [{ label: MEMBER_LABEL, id: change.userId }]
+    case 'person_disabled': return [{ label: MEMBER_LABEL, id: change.userId }]
+    case 'person_enabled': return [{ label: MEMBER_LABEL, id: change.userId }]
+    case 'person_deleted': return [{ label: MEMBER_LABEL, id: change.userId }]
+    case 'allowlist_registered': return [{ label: REGISTRATION_LABEL, id: change.registrationId }]
+    case 'allowlist_removed': return [{ label: REGISTRATION_LABEL, id: change.registrationId }]
+    case 'permission_set_created': return [{ label: PERMISSION_SET_LABEL, id: change.permissionSetId }]
+    case 'permission_set_revised': return [{ label: PERMISSION_SET_LABEL, id: change.permissionSetId }]
+    case 'permission_set_deleted': return [{ label: PERMISSION_SET_LABEL, id: change.permissionSetId }]
+    case 'permission_set_attached':
+      return [{ label: MEMBER_LABEL, id: change.userId }, { label: PERMISSION_SET_LABEL, id: change.permissionSetId }]
+    case 'permission_set_detached': return [{ label: MEMBER_LABEL, id: change.userId }]
+    case 'permission_revoked': return subjectRefs(change.subject)
+    case 'block_cancelled': return subjectRefs(change.subject)
+    case 'recovery_recorded': return []
+    case 'unrecognised': return []
+  }
+}
+
+/** Who made a change: the words and, for a person or a service, the ID the row draws as a ShortId after them. */
+export interface AuthorWords {
+  readonly label: string
+  readonly id: string | null
+}
+
+export function authorWords(author: ChangeAuthor): AuthorWords {
+  switch (author.kind) {
+    case 'human': return { label: '사용자', id: author.userId }
+    case 'service': return { label: '서비스', id: author.serviceId }
+    case 'local_operator': return { label: '운영자(로컬)', id: null }
+    case 'system_cron': return { label: '시스템(주기 작업)', id: null }
+    case 'system_maintenance': return { label: '시스템(정리)', id: null }
+    case 'unrecognised': return { label: '알 수 없는 작성자', id: null }
   }
 }

@@ -440,6 +440,62 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       resetWorkspaceRegistryForTests()
     }
   })
+
+  it('lets `Lanes로 이동` leave the error card when the address is Lanes already', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/health') {
+        return jsonResponse({
+          account_mode: 'Multi_account',
+          auth_methods: { google: true, github: true, local_operator: false },
+        })
+      }
+      if (url === '/auth/session') {
+        return jsonResponse({ user_id: 'u-worker', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: 'u-worker' }, role: 'worker' })
+      }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
+      if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
+      if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
+      if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+      if (url === '/api/v1/verification/requests?view=awaiting') return jsonResponse({ requests: [] })
+      return jsonResponse({ ok: true })
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let failing = true
+    const LanesThatFails = () => {
+      if (failing) throw new Error('the list failed')
+      return h('p', { 'data-testid': 'lanes-stub' }, 'lanes')
+    }
+    resetWorkspaceRegistryForTests()
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'load').mockResolvedValue({ default: LanesThatFails })
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'preloadSubroute').mockResolvedValue(undefined)
+    const card = () => container.querySelector<HTMLElement>('.ap-gate[role="alert"]')
+
+    try {
+      await act(async () => {
+        render(h(App, {}), { container })
+      })
+      await waitFor(() => {
+        expect(card()?.textContent).toContain('the list failed')
+      })
+      expect(window.location.hash).toBe('#/lanes')
+
+      failing = false
+      fireEvent.click(within(card() as HTMLElement).getByRole('button', { name: 'Lanes로 이동' }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="lanes-stub"]')).not.toBeNull()
+      })
+      expect(card()).toBeNull()
+    } finally {
+      resetWorkspaceRegistryForTests()
+    }
+  })
 })
 
 describe('shouldBootstrapCommandPaletteShortcut', () => {

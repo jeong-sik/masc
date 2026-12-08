@@ -174,7 +174,11 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
               }}>
                 ${loadFailed ? '새로고침' : '다시 시도'}
               </button>
-              <button type="button" className="btn-ghost" onClick=${() => navigate(ROUTE.lanes)}>
+              <button type="button" className="btn-ghost" onClick=${() => {
+                navigate(ROUTE.lanes)
+                // When the address is Lanes already, nothing changes above: the card is cleared here.
+                this.setState({ error: null })
+              }}>
                 Lanes로 이동
               </button>
             </div>

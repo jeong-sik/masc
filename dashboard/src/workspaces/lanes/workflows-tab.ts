@@ -2278,25 +2278,25 @@ function WorkflowsTabBoard(
       <header className="ln-hero">
         <div className="ln-hero-left">
           <h1 className="ln-hero-title">Lanes</h1>
-          <div className="ln-view-switch" role="group" aria-label="Lanes view">
+          <div className="ln-view-switch" role="group" aria-label="보기 전환">
             <button
               type="button"
-              className="ln-view-btn mono"
+              className="ln-view-btn"
               data-testid="lanes-view-patchbay"
               aria-pressed=${viewMode === 'patchbay'}
               onClick=${() => setViewMode('patchbay')}
             >
               <span className="ln-view-dot" aria-hidden="true"></span>
-              PATCHBAY
+              패치베이
             </button>
             <button
               type="button"
-              className="ln-view-btn mono"
+              className="ln-view-btn"
               data-testid="lanes-view-flows"
               aria-pressed=${viewMode === 'flows'}
               onClick=${() => setViewMode('flows')}
             >
-              FLOWS
+              목록
             </button>
           </div>
         </div>

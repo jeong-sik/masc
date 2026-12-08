@@ -112,6 +112,8 @@ export interface PatchbayCable {
   readonly excludeActor: boolean
   readonly gate: string | null
   readonly lastDigest: string | null
+  readonly lastSubjectKey?: string | null
+  readonly lastFiredAt?: number | null
 }
 
 export interface PatchbayInsert {
@@ -168,6 +170,7 @@ export interface PatchbaySnapshot {
   readonly refusedPatches: readonly PatchbayRefusedFile[]
   readonly availableTools: readonly PatchbayToolPort[]
   readonly availableAddons: readonly PatchbayAddonPort[]
+  readonly configuredKeeperNames?: readonly string[]
   readonly goalThroughput: PatchbayGoalThroughput
   readonly stateError: string | null
 }
@@ -225,7 +228,6 @@ export type JackRejectReason =
   | 'invalid_to_jack'
   | 'output_only_target'
   | 'incompatible_module_port'
-  | 'operator_authority_required'
   | 'invalid_quorum'
   | 'undeclared_utility'
   | 'undeclared_join_slot'
@@ -235,6 +237,7 @@ export type JackRejectReason =
   | 'turnless_addon_cycle'
   | 'conflicting_tool_filter'
   | 'incompatible_payload_ref'
+  | 'operator_authority_required'
 
 export type JackCompatibility =
   | { readonly ok: true }
@@ -258,17 +261,17 @@ export const DOMAIN_SOURCES: readonly {
   readonly label: string
   readonly ports: readonly string[]
 }[] = [
-  { source: 'tasks', label: 'TASKS', ports: ['task_submitted', 'all'] },
-  { source: 'goals', label: 'GOALS', ports: ['all'] },
-  { source: 'verifier', label: 'VERIFIER', ports: ['verdict_approved', 'verdict_rejected'] },
-  { source: 'artifacts', label: 'ARTIFACTS', ports: ['artifact_published'] },
-  { source: 'board', label: 'BOARD', ports: ['all'] },
+  { source: 'tasks', label: '작업', ports: ['task_submitted', 'all'] },
+  { source: 'goals', label: '목표', ports: ['all'] },
+  { source: 'verifier', label: '검증', ports: ['verdict_approved', 'verdict_rejected'] },
+  { source: 'artifacts', label: '산출물', ports: ['artifact_published'] },
+  { source: 'board', label: '보드', ports: ['all'] },
 ]
 
 export const WAKE_OPTIONS: readonly { readonly mode: PatchbayWakeMode; readonly label: string; readonly toml: string }[] = [
-  { mode: 'NOW', label: 'NOW', toml: 'now' },
-  { mode: 'AT_TICK', label: 'TICK', toml: 'at_tick' },
-  { mode: 'CARRY', label: 'CARRY', toml: 'carry' },
+  { mode: 'NOW', label: '즉시 깨움', toml: 'now' },
+  { mode: 'AT_TICK', label: '주기마다 모아서', toml: 'at_tick' },
+  { mode: 'CARRY', label: '다음 턴에 동봉', toml: 'carry' },
 ]
 
 export const FILTER_PRESETS: readonly string[] = [
@@ -553,31 +556,8 @@ export function parseSwitchBranches(utility: PatchbayUtility): readonly { readon
   })
 }
 
-/**
- * Return true when any cable targets an add-on actuator (`addon:<run>/<inst>.in.act:<action_id>`).
- * Mirrors `Patchbay_toml.has_addon_act_cable`.
- */
-export function hasAddonActCable(cables: readonly Pick<PatchbayCable, 'toJack'>[]): boolean {
-  return cables.some((cable) => {
-    const parsed = parseInJack(cable.toJack)
-    return parsed !== null && parsed.target.kind === 'addon' && parsed.port.kind === 'addon_act'
-  })
-}
-
-/**
- * Return true when editing/deleting `patch` requires Operator (`CanAdmin`) authority.
- * Mirrors `Patchbay_toml.is_protected`.
- */
-export function isPatchOperatorProtected(
-  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'inserts' | 'cables'>,
-): boolean {
-  return patch.operatorAuthority || patch.inserts.length > 0 || hasAddonActCable(patch.cables)
-}
-
-type TurnlessNodeKind = 'utility' | 'addon'
-
 interface TurnlessNode {
-  readonly kind: TurnlessNodeKind
+  readonly kind: 'utility' | 'addon'
   readonly key: string
 }
 
@@ -594,8 +574,7 @@ function turnlessNodeOf(addr: ParsedModuleAddr, scope: string): TurnlessNode | n
       // never collide with each other or with shared add-on vertices.
       return { kind: 'utility', key: `u:${scope.length}:${scope}:${addr.id}` }
     case 'addon':
-      // Add-ons are shared across patches; length-prefix runId so arbitrary
-      // characters (including `/`) never collide or need re-splitting.
+      // Add-ons are shared across enabled peer patches; length-prefix runId.
       return { kind: 'addon', key: `a:${addr.runId.length}:${addr.runId}:${addr.installationId}` }
     case 'keeper':
     case 'group':
@@ -673,7 +652,6 @@ function detectTurnlessCycle(
     addScopedTurnlessEdges(peer.cables, peerPatchScope(peer.id), allAdj, null)
   }
 
-  // Prefer classifying pure same-patch utility loops as `combinational_cycle` when both exist.
   if (utilAdj !== null && canReach(toNode.key, fromNode.key, utilAdj)) {
     return 'combinational_cycle'
   }
@@ -683,16 +661,30 @@ function detectTurnlessCycle(
   return null
 }
 
+export function hasAddonActCable(cables: readonly Pick<PatchbayCable, 'toJack'>[]): boolean {
+  return cables.some((c) => parseInJack(c.toJack)?.port.kind === 'addon_act')
+}
+
+export function patchRequiresOperatorAuthority(
+  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'inserts' | 'cables'>,
+): boolean {
+  return patch.operatorAuthority || patch.inserts.length > 0 || hasAddonActCable(patch.cables)
+}
+
+export interface ConnectJackOptions {
+  readonly isAdmin?: boolean
+  readonly peerEnabledPatches?: readonly PatchbayPatch[]
+}
+
 /**
  * Pure closed-sum jack compatibility checker mirroring `Patchbay_signal.validate_graph`,
- * `Patchbay_signal.validate_patch_union`, and `Patchbay_toml.authorize_write`
- * (`in.act:<action_id>` requires Operator authority).
+ * `Patchbay_signal.validate_patch_union`, and `Patchbay_toml.authorize_write`.
  *
- * Feedback cycles crossing turn-bearing actor boundaries (`keeper:`, `group:`)
- * are explicitly allowed (governed by runtime Sample & Hold), while 0-delay
- * `utility: -> ... -> utility:` combinational cycles and turnless cycles composed
- * solely of `addon:` / `utility:` nodes (including across enabled peer patches via
- * shared `addon:` nodes) are rejected.
+ * Feedback cycles crossing async Keeper/Group turn boundaries (`keeper:`, `group:`)
+ * are allowed (governed by Sample & Hold), while 0-delay utility loops and turnless
+ * `addon:` / `utility:` cycles (including across enabled peer patches via shared
+ * `addon:` vertices) are rejected. Connecting to `addon:...in.act:<action>` requires
+ * operator authority (`isAdmin`).
  */
 export function canConnectJacks(
   fromJack: string,
@@ -700,8 +692,7 @@ export function canConnectJacks(
   utilities: readonly PatchbayUtility[] = [],
   existingCables: readonly PatchbayCable[] = [],
   whenFilter = 'any',
-  isAdmin = true,
-  peerEnabledPatches: readonly PatchbayPatch[] = [],
+  options?: ConnectJackOptions,
 ): JackCompatibility {
   const from = parseOutJack(fromJack)
   if (from === null) {
@@ -765,7 +756,7 @@ export function canConnectJacks(
       if (to.port.kind !== 'addon_refresh' && to.port.kind !== 'addon_act') {
         return { ok: false, reason: 'incompatible_module_port' }
       }
-      if (to.port.kind === 'addon_act' && !isAdmin) {
+      if (to.port.kind === 'addon_act' && options?.isAdmin === false) {
         return { ok: false, reason: 'operator_authority_required' }
       }
       break
@@ -793,7 +784,12 @@ export function canConnectJacks(
     return { ok: false, reason: 'duplicate_cable' }
   }
 
-  const cycleReason = detectTurnlessCycle(from.owner, to.target, existingCables, peerEnabledPatches)
+  const cycleReason = detectTurnlessCycle(
+    from.owner,
+    to.target,
+    existingCables,
+    options?.peerEnabledPatches ?? [],
+  )
   if (cycleReason !== null) {
     return { ok: false, reason: cycleReason }
   }
@@ -825,33 +821,33 @@ export function canConnectJacks(
 export function rejectReasonCode(reason: JackRejectReason): string {
   switch (reason) {
     case 'invalid_from_jack':
-      return 'BAD OUT'
+      return '잘못된 출력 포트'
     case 'invalid_to_jack':
-      return 'BAD IN'
+      return '잘못된 입력 포트'
     case 'output_only_target':
-      return 'OUT-ONLY'
+      return '출력 전용 모듈'
     case 'incompatible_module_port':
-      return 'PORT MISMATCH'
-    case 'operator_authority_required':
-      return 'ADMIN ONLY'
+      return '포트 형식 불일치'
     case 'invalid_quorum':
-      return 'Q >= 1'
+      return '합동 인원 1명 이상'
     case 'undeclared_utility':
-      return 'NO UTIL'
+      return '미등록 제어 모듈'
     case 'undeclared_join_slot':
-      return 'NO SLOT'
+      return '미등록 합류 항목'
     case 'undeclared_switch_branch':
-      return 'NO BRANCH'
+      return '미등록 분기'
     case 'duplicate_cable':
-      return 'WIRED'
+      return '이미 연결됨'
     case 'combinational_cycle':
-      return '0-DELAY LOOP'
+      return '즉시 순환 금지'
     case 'turnless_addon_cycle':
-      return 'NO TURN'
+      return '플러그인 즉시 순환 금지'
     case 'conflicting_tool_filter':
-      return 'TOOL MATCH'
+      return '도구 필터 불일치'
     case 'incompatible_payload_ref':
-      return 'REF DISJOINT'
+      return '참조 데이터 불일치'
+    case 'operator_authority_required':
+      return '운영자 전용 액션'
   }
 }
 
@@ -1025,11 +1021,11 @@ function renderTomlStringArray(items: readonly string[]): string {
  * Invariants preserved:
  * - Never emits `id` inside `[patch]` (id comes from filename / mutation arg).
  * - Forces `operator_authority = true` whenever `patch.inserts` is non-empty
- *   or any cable targets `addon:<run>/<inst>.in.act:<action_id>`.
+ *   or any cable targets `addon:...in.act:<action>`.
  * - Emits strictly allowed keys per utility kind (`join` -> `slots`, `gate` -> `gate`, `switch` -> `branches`).
  */
 export function renderPatchToml(patch: PatchbayPatch): string {
-  const effectiveAuthority = isPatchOperatorProtected(patch)
+  const effectiveAuthority = patchRequiresOperatorAuthority(patch)
   const lines: string[] = [
     '[patch]',
     `name = ${quoteTomlString(patch.name.trim() || patch.id)}`,
@@ -1180,64 +1176,345 @@ export function nextUniqueSlug(prefix: string, existing: Iterable<string>): stri
   return `${cleanPrefix}-${n}`
 }
 
-export function shortPortLabel(port: string): string {
-  switch (port) {
-    case 'task_submitted':
-      return 'SUB'
-    case 'verdict_approved':
-      return 'APPR'
-    case 'verdict_rejected':
-      return 'REJ'
-    case 'artifact_published':
-      return 'ARTF'
-    case 'turn_closed':
-      return 'CLOSE'
-    case 'all_idle':
-      return 'IDLE'
-    case 'stalled':
-      return 'STALL'
-    case 'all':
-      return 'ALL'
-    case 'fire':
-      return 'FIRE'
-    case 'called':
-      return 'CALL'
-    case 'succeeded':
-      return 'OK'
-    case 'failed':
-      return 'ERR'
-    case 'inbox':
-      return 'INBOX'
-    case 'dispatch_one':
-      return 'DISP_1'
-    case 'route_owner':
-      return 'OWNER'
-    case 'broadcast':
-      return 'BCAST'
-    case 'trigger':
-      return 'TRIG'
-    case 'refresh':
-      return 'REFR'
+function humanTokenLabel(token: string): string {
+  switch (token) {
+    case 'build':
+      return '빌드'
+    case 'qa':
+      return 'QA'
+    case 'docs':
+      return '문서'
+    case 'review':
+      return '리뷰'
+    case 'ci':
+      return 'CI'
+    case 'proof':
+      return '교열'
+    case 'layout':
+      return '조판'
+    case 'phrase':
+      return '프레이즈'
+    case 'edit':
+      return '편집'
+    case 'ok':
+      return '승인'
+    case 'fix':
+      return '수정'
+    case 'bounce':
+      return '바운스'
+    case 'remix':
+      return '리믹스'
+    case 'summary':
+      return '요약'
     default:
-      if (port.startsWith('quorum:')) return `Q:${port.slice('quorum:'.length)}`
-      if (port.startsWith('slot:')) return port.slice('slot:'.length).toUpperCase()
-      if (port.startsWith('branch:')) return port.slice('branch:'.length).toUpperCase()
-      if (port.startsWith('act:')) return `ACT:${port.slice('act:'.length)}`
-      if (port.startsWith('action_completed:')) return `DONE:${port.slice('action_completed:'.length)}`
-      return port
+      return token
   }
 }
 
-export function shortJackLabel(jack: string): string {
-  const outIdx = jack.lastIndexOf('.out.')
-  if (outIdx > 0) {
-    return `${jack.slice(0, outIdx).replace(/^(domain|group|keeper|utility|tool|addon):/, '')}.${shortPortLabel(jack.slice(outIdx + 5))}`
+export function utilityKindLabel(kind: PatchbayUtilityKind): string {
+  switch (kind) {
+    case 'JOIN':
+      return '합류 대기'
+    case 'GATE':
+      return '통과 조건'
+    case 'SWITCH':
+      return '판정 분기'
   }
-  const inIdx = jack.lastIndexOf('.in.')
-  if (inIdx > 0) {
-    return `${jack.slice(0, inIdx).replace(/^(domain|group|keeper|utility|tool|addon):/, '')}.${shortPortLabel(jack.slice(inIdx + 4))}`
+}
+
+export function domainSourceLabel(source: PatchbayDomainSource): string {
+  switch (source) {
+    case 'tasks':
+      return '작업'
+    case 'goals':
+      return '목표'
+    case 'verifier':
+      return '검증'
+    case 'artifacts':
+      return '산출물'
+    case 'board':
+      return '보드'
+  }
+}
+
+export function humanFilterLabel(filter: string): string {
+  switch (filter.trim()) {
+    case '':
+    case 'any':
+      return '모든 신호'
+    case 'verdict:approved':
+      return '승인 판정만'
+    case 'verdict:rejected':
+      return '반려 판정만'
+    case 'has_ref:task':
+      return '작업 참조 포함'
+    case 'has_ref:goal':
+      return '목표 참조 포함'
+    case 'has_ref:verification':
+      return '검증 참조 포함'
+    case 'has_ref:artifact':
+      return '산출물 포함'
+    case 'has_ref:addon_output':
+      return '플러그인 출력 포함'
+    case 'has_ref:board_post':
+      return '보드 글 포함'
+    case 'has_ref:turn_receipt':
+      return '턴 기록 포함'
+    default:
+      return filter
+  }
+}
+
+export function humanGateLabel(
+  raw: string | null,
+  groupNameById?: ReadonlyMap<string, string>,
+): string {
+  if (raw === null) return '항상 통과'
+  const expr = raw.trim()
+  if (expr === '' || expr === 'true') return '항상 통과'
+  if (expr === 'false') return '항상 차단'
+  if (expr === 'approval_clear') return '승인 완료 시 통과'
+  if (expr.startsWith('group_has_idle:')) {
+    const gid = expr.slice('group_has_idle:'.length).trim()
+    const name = groupNameById?.get(gid) ?? gid
+    return `${name}에 빈 담당자 있을 때`
+  }
+  if (expr.startsWith('not(') && expr.endsWith(')')) {
+    return `제외: ${humanGateLabel(expr.slice(4, -1), groupNameById)}`
+  }
+  if (expr.startsWith('goal_phase:')) {
+    const rest = expr.slice('goal_phase:'.length)
+    const eq = rest.indexOf('=')
+    if (eq > 0) return `목표 ${rest.slice(0, eq)}가 ${rest.slice(eq + 1)} 단계일 때`
+  }
+  return expr
+}
+
+export function shortPortLabel(port: string): string {
+  switch (port) {
+    case 'task_submitted':
+      return '작업 제출'
+    case 'verdict_approved':
+      return '검증 승인'
+    case 'verdict_rejected':
+      return '검증 반려'
+    case 'artifact_published':
+      return '산출물 완료'
+    case 'turn_closed':
+      return '턴 종료'
+    case 'all_idle':
+      return '전원 대기'
+    case 'stalled':
+      return '진전 없음'
+    case 'all':
+      return '모든 이벤트'
+    case 'fire':
+      return '통과'
+    case 'called':
+      return '실행'
+    case 'succeeded':
+      return '성공'
+    case 'failed':
+      return '실패'
+    case 'inbox':
+      return '받은함'
+    case 'dispatch_one':
+      return '빈 담당 1명'
+    case 'route_owner':
+      return '원 작성자'
+    case 'broadcast':
+      return '팀 전체'
+    case 'trigger':
+      return '입력'
+    case 'refresh':
+      return '새로고침'
+    default:
+      if (port.startsWith('quorum:')) return `${port.slice('quorum:'.length)}명 합동`
+      if (port.startsWith('slot:')) return humanTokenLabel(port.slice('slot:'.length))
+      if (port.startsWith('branch:')) return humanTokenLabel(port.slice('branch:'.length))
+      if (port.startsWith('act:')) return `실행: ${port.slice('act:'.length)}`
+      if (port.startsWith('action_completed:')) return `완료: ${port.slice('action_completed:'.length)}`
+      return humanTokenLabel(port)
+  }
+}
+
+export function humanModuleTitle(
+  addr: ParsedModuleAddr,
+  groupNameById?: ReadonlyMap<string, string>,
+  utilById?: ReadonlyMap<string, PatchbayUtility>,
+): string {
+  switch (addr.kind) {
+    case 'domain':
+      return domainSourceLabel(addr.source)
+    case 'group':
+      return groupNameById?.get(addr.id) ?? addr.id
+    case 'keeper':
+      return addr.name
+    case 'tool':
+      return addr.name.replace(/^(masc_|music_)/, '').replace(/_/g, ' ')
+    case 'addon':
+      return addr.installationId
+    case 'utility': {
+      const util = utilById?.get(addr.id)
+      return util ? utilityKindLabel(util.kind) : addr.id
+    }
+  }
+}
+
+export function shortJackLabel(
+  jack: string,
+  groupNameById?: ReadonlyMap<string, string>,
+  utilById?: ReadonlyMap<string, PatchbayUtility>,
+): string {
+  const out = parseOutJack(jack)
+  if (out !== null) {
+    const portSuffix = jack.slice(jack.lastIndexOf('.out.') + 5)
+    const mod = humanModuleTitle(out.owner, groupNameById, utilById)
+    const port = shortPortLabel(portSuffix)
+    if (out.owner.kind === 'domain') return portSuffix === 'all' ? `${mod} 전체` : port
+    return `${mod} · ${port}`
+  }
+  const inp = parseInJack(jack)
+  if (inp !== null) {
+    const portSuffix = jack.slice(jack.lastIndexOf('.in.') + 4)
+    const mod = humanModuleTitle(inp.target, groupNameById, utilById)
+    const port = shortPortLabel(portSuffix)
+    if (inp.target.kind === 'group') return `${mod} (${port})`
+    if (inp.target.kind === 'utility' && portSuffix === 'trigger') return mod
+    return `${mod} · ${port}`
   }
   return jack
+}
+
+export function describeCableFlow(
+  cable: PatchbayCable,
+  groupNameById: ReadonlyMap<string, string>,
+  utilById: ReadonlyMap<string, PatchbayUtility>,
+): string {
+  const fromText = shortJackLabel(cable.fromJack, groupNameById, utilById)
+  const toText = shortJackLabel(cable.toJack, groupNameById, utilById)
+  return `${fromText} → ${toText}`
+}
+
+export interface FlowSummaryChip {
+  readonly id: string
+  readonly index: number
+  readonly label: string
+  readonly detail: string
+  readonly primaryCableId: string
+  readonly cableIds: readonly string[]
+  readonly signal: PatchbaySignalKind
+}
+
+/**
+ * Derive concise, plain-Korean at-a-glance workflow summary chips for a patch.
+ * Collapses single-hop `GATE` passthrough pairs (`A -> gate -> B`) into one readable
+ * end-to-end chip while keeping every cable covered for hover/click path isolation.
+ */
+export function buildFlowSummaryChips(
+  cables: readonly PatchbayCable[],
+  groups: readonly PatchbayGroup[],
+  utilities: readonly PatchbayUtility[],
+): readonly FlowSummaryChip[] {
+  const groupNameById = new Map(groups.map((g) => [g.id, g.name || g.id]))
+  const utilById = new Map(utilities.map((u) => [u.id, u]))
+  const consumed = new Set<string>()
+  const chips: FlowSummaryChip[] = []
+
+  const incomingByUtil = new Map<string, PatchbayCable[]>()
+  const outgoingByUtil = new Map<string, PatchbayCable[]>()
+  for (const cable of cables) {
+    const inp = parseInJack(cable.toJack)
+    if (inp?.target.kind === 'utility') {
+      const list = incomingByUtil.get(inp.target.id) ?? []
+      list.push(cable)
+      incomingByUtil.set(inp.target.id, list)
+    }
+    const out = parseOutJack(cable.fromJack)
+    if (out?.owner.kind === 'utility') {
+      const list = outgoingByUtil.get(out.owner.id) ?? []
+      list.push(cable)
+      outgoingByUtil.set(out.owner.id, list)
+    }
+  }
+
+  const compactFrom = (jack: string): string => {
+    const out = parseOutJack(jack)
+    if (out === null) return jack
+    const suffix = jack.slice(jack.lastIndexOf('.out.') + 5)
+    const port = shortPortLabel(suffix)
+    if (out.owner.kind === 'domain') return suffix === 'all' ? `${domainSourceLabel(out.owner.source)} 전체` : port
+    if (out.owner.kind === 'utility') {
+      const util = utilById.get(out.owner.id)
+      if (util?.kind === 'JOIN') return `${util.slots.map(humanTokenLabel).join('+')} 합류`
+      if (util?.kind === 'SWITCH') return `${port} 분기`
+      return '조건 통과'
+    }
+    if (out.owner.kind === 'tool') return `${humanModuleTitle(out.owner)} ${port}`
+    if (out.owner.kind === 'addon') return `${out.owner.installationId} ${port}`
+    if (suffix === 'all') return `${humanModuleTitle(out.owner, groupNameById)} 결과`
+    return port
+  }
+
+  const compactTo = (jack: string): string => {
+    const inp = parseInJack(jack)
+    if (inp === null) return jack
+    const suffix = jack.slice(jack.lastIndexOf('.in.') + 4)
+    const port = shortPortLabel(suffix)
+    if (inp.target.kind === 'group') {
+      const name = groupNameById.get(inp.target.id) ?? inp.target.id
+      if (inp.port.kind === 'group_route_owner') return `${name} (원 작성자)`
+      if (inp.port.kind === 'group_quorum') return `${name} (${inp.port.required}명 합동)`
+      if (inp.port.kind === 'group_broadcast') return `${name} (팀 전체)`
+      return `${name} (빈 담당 1명)`
+    }
+    if (inp.target.kind === 'utility') {
+      const util = utilById.get(inp.target.id)
+      if (util?.kind === 'JOIN') return `합류 (${port})`
+      return util ? utilityKindLabel(util.kind) : inp.target.id
+    }
+    if (inp.target.kind === 'addon') return `${inp.target.installationId} ${port}`
+    return humanModuleTitle(inp.target, groupNameById, utilById)
+  }
+
+  for (const cable of cables) {
+    if (consumed.has(cable.id)) continue
+    const inp = parseInJack(cable.toJack)
+    // Collapse 1-to-1 GATE passthrough (`src -> gate -> dst`) into one readable flow chip.
+    if (inp?.target.kind === 'utility') {
+      const util = utilById.get(inp.target.id)
+      const ins = incomingByUtil.get(inp.target.id) ?? []
+      const outs = outgoingByUtil.get(inp.target.id) ?? []
+      if (util?.kind === 'GATE' && ins.length === 1 && outs.length === 1 && !consumed.has(outs[0]!.id)) {
+        const nextCable = outs[0]!
+        consumed.add(cable.id)
+        consumed.add(nextCable.id)
+        chips.push({
+          id: `${cable.id}+${nextCable.id}`,
+          index: chips.length + 1,
+          label: `${compactFrom(cable.fromJack)} → ${compactTo(nextCable.toJack)}`,
+          detail: `${describeCableFlow(cable, groupNameById, utilById)} → ${shortJackLabel(nextCable.toJack, groupNameById, utilById)}`,
+          primaryCableId: cable.id,
+          cableIds: [cable.id, nextCable.id],
+          signal: classifyCableSignal(cable, utilities),
+        })
+        continue
+      }
+    }
+
+    consumed.add(cable.id)
+    chips.push({
+      id: cable.id,
+      index: chips.length + 1,
+      label: `${compactFrom(cable.fromJack)} → ${compactTo(cable.toJack)}`,
+      detail: describeCableFlow(cable, groupNameById, utilById),
+      primaryCableId: cable.id,
+      cableIds: [cable.id],
+      signal: classifyCableSignal(cable, utilities),
+    })
+  }
+
+  return chips
 }
 
 export function createEmptyPatch(id: string, name?: string): PatchbayPatch {
@@ -1253,4 +1530,399 @@ export function createEmptyPatch(id: string, name?: string): PatchbayPatch {
     inserts: [],
   }
   return { ...base, toml: renderPatchToml(base) }
+}
+
+/* ── Honest 4-State Temporal Signal Flow Classifier ─────────────────── */
+
+export const LIVE_SIGNAL_WINDOW_SEC = 45
+
+export type CableFlowState = 'live' | 'warm' | 'standby' | 'blocked' | 'stalled'
+
+export interface TemporalFlowContext {
+  readonly nowSec: number
+  readonly isPulsing: boolean
+  readonly groups: readonly PatchbayGroup[]
+}
+
+function isTargetBusyOnSubject(
+  toJack: string,
+  subjectKey: string | null,
+  groups: readonly PatchbayGroup[],
+): boolean {
+  if (subjectKey === null || subjectKey.trim().length === 0) return false
+  const parsed = parseInJack(toJack)
+  if (parsed === null) return false
+  if (parsed.target.kind === 'group') {
+    const groupId = parsed.target.id
+    const group = groups.find((g) => g.id === groupId)
+    if (group === undefined) return false
+    const hasBusy = group.members.some((m) => m.status === 'BUSY')
+    if (!hasBusy) return false
+    return group.inboxItems.some((it) => it.subjectKey === subjectKey)
+  }
+  if (parsed.target.kind === 'keeper') {
+    const keeperName = parsed.target.name
+    for (const g of groups) {
+      if (
+        g.members.some((m) => m.name === keeperName && m.status === 'BUSY')
+        && g.inboxItems.some((it) => it.subjectKey === subjectKey)
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * Classifies a cable's honest visual flow state without 24/7 fake moving dots:
+ * - `blocked`: closed Gate condition.
+ * - `live`: active `PULSE` simulation, fired within `LIVE_SIGNAL_WINDOW_SEC` (45s),
+ *   or target Group/Keeper is `BUSY` with `lastSubjectKey` in-flight.
+ * - `stalled`: `.out.stalled` cable with an observed stall record.
+ * - `warm`: has prior firing history (`lastFiredAt`, `lastDigest`, or `lastSubjectKey`),
+ *   rendered as a crisp static curve with NO moving beads.
+ * - `standby`: connected, awaiting its first signal.
+ */
+export function classifyCableTemporalState(
+  cable: Pick<PatchbayCable, 'toJack' | 'lastDigest' | 'lastSubjectKey' | 'lastFiredAt'>,
+  kind: PatchbaySignalKind,
+  gateState: PatchbayGateState,
+  ctx: TemporalFlowContext,
+): CableFlowState {
+  if (kind === 'gate' && gateState === 'closed') return 'blocked'
+  if (ctx.isPulsing) return 'live'
+
+  const firedAt = typeof cable.lastFiredAt === 'number' && Number.isFinite(cable.lastFiredAt)
+    ? cable.lastFiredAt
+    : null
+  const subject = cable.lastSubjectKey != null && cable.lastSubjectKey.trim().length > 0
+    ? cable.lastSubjectKey.trim()
+    : null
+  const hasHistory = firedAt !== null || cable.lastDigest !== null || subject !== null
+
+  if (kind === 'stalled' && hasHistory) return 'stalled'
+
+  if (firedAt !== null) {
+    const ageSec = ctx.nowSec - firedAt
+    if (ageSec >= -5 && ageSec <= LIVE_SIGNAL_WINDOW_SEC) return 'live'
+  }
+  if (isTargetBusyOnSubject(cable.toJack, subject, ctx.groups)) return 'live'
+  if (hasHistory) return 'warm'
+  return 'standby'
+}
+
+export function cableFlowStateLabel(state: CableFlowState): string {
+  switch (state) {
+    case 'live':
+      return '지금 흐름'
+    case 'warm':
+      return '통과 이력'
+    case 'standby':
+      return '첫 신호 대기'
+    case 'blocked':
+      return '차단됨'
+    case 'stalled':
+      return '정체 알림'
+  }
+}
+
+export function formatRelativeTimeKo(
+  firedAtSec: number | null | undefined,
+  nowSec: number,
+): string | null {
+  if (typeof firedAtSec !== 'number' || !Number.isFinite(firedAtSec)) return null
+  const diff = Math.max(0, Math.floor(nowSec - firedAtSec))
+  if (diff < 5) return '방금 전'
+  if (diff < 60) return `${diff}초 전`
+  const mins = Math.floor(diff / 60)
+  if (mins < 60) return `${mins}분 전`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}시간 전`
+  return `${Math.floor(hours / 24)}일 전`
+}
+
+export function formatLastActivityKo(
+  cable: Pick<PatchbayCable, 'lastDigest' | 'lastSubjectKey' | 'lastFiredAt'>,
+  nowSec: number,
+): string | null {
+  const subject = cable.lastSubjectKey != null && cable.lastSubjectKey.trim().length > 0
+    ? cable.lastSubjectKey.trim()
+    : null
+  const rel = formatRelativeTimeKo(cable.lastFiredAt, nowSec)
+  if (subject !== null && rel !== null) return `마지막 통과: ${subject} · ${rel}`
+  if (subject !== null) return `마지막 통과: ${subject}`
+  if (rel !== null) return `마지막 통과: ${rel}`
+  if (cable.lastDigest !== null) return '통과 이력 있음'
+  return null
+}
+
+/* ── Zero-DSL Structured Korean Dropdown Codecs (Gate / Filter / Hook) ─ */
+
+export const GOAL_PHASE_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
+  { value: 'Planning', label: '계획' },
+  { value: 'Executing', label: '실행 중' },
+  { value: 'Verifying', label: '검증 중' },
+  { value: 'Blocked', label: '차단됨' },
+  { value: 'Done', label: '완료' },
+]
+
+export function goalPhaseLabelKo(phase: string): string {
+  const match = GOAL_PHASE_OPTIONS.find((opt) => opt.value.toLowerCase() === phase.trim().toLowerCase())
+  return match?.label ?? phase
+}
+
+export type ParsedGateKind =
+  | 'always_open'
+  | 'always_closed'
+  | 'approval_clear'
+  | 'group_has_idle'
+  | 'goal_phase'
+  | 'custom'
+
+export interface ParsedGateExpr {
+  readonly kind: ParsedGateKind
+  readonly negated: boolean
+  readonly groupId: string
+  readonly goalId: string
+  readonly phase: string
+  readonly raw: string
+}
+
+export function parseGateExpr(raw: string | null): ParsedGateExpr {
+  const trimmed = (raw ?? '').trim()
+  if (trimmed === '' || trimmed === 'true') {
+    return { kind: 'always_open', negated: false, groupId: '', goalId: '', phase: 'Executing', raw: trimmed }
+  }
+  if (trimmed === 'false') {
+    return { kind: 'always_closed', negated: false, groupId: '', goalId: '', phase: 'Executing', raw: trimmed }
+  }
+  let body = trimmed
+  let negated = false
+  if (body.startsWith('not(') && body.endsWith(')')) {
+    const inner = body.slice(4, -1).trim()
+    const parts = splitTopLevelCommas(inner)
+    if (parts !== null && parts.length === 1) {
+      body = inner
+      negated = true
+    }
+  }
+  if (body === 'approval_clear') {
+    return { kind: 'approval_clear', negated, groupId: '', goalId: '', phase: 'Executing', raw: trimmed }
+  }
+  if (body.startsWith('group_has_idle:')) {
+    const groupId = body.slice('group_has_idle:'.length).trim()
+    if (groupId.length > 0 && !groupId.includes(')') && !groupId.includes(',')) {
+      return { kind: 'group_has_idle', negated, groupId, goalId: '', phase: 'Executing', raw: trimmed }
+    }
+  }
+  if (body.startsWith('goal_phase:')) {
+    const rest = body.slice('goal_phase:'.length)
+    const eq = rest.indexOf('=')
+    if (eq > 0 && !rest.includes(')') && !rest.includes(',')) {
+      const goalId = rest.slice(0, eq).trim()
+      const phase = rest.slice(eq + 1).trim()
+      if (goalId.length > 0 && phase.length > 0) {
+        return { kind: 'goal_phase', negated, groupId: '', goalId, phase, raw: trimmed }
+      }
+    }
+  }
+  return { kind: 'custom', negated: false, groupId: '', goalId: '', phase: 'Executing', raw: trimmed }
+}
+
+export function encodeGateExpr(expr: ParsedGateExpr, optional = false): string | null {
+  let core: string
+  switch (expr.kind) {
+    case 'always_open':
+      return optional && !expr.negated ? null : (expr.negated ? 'false' : 'true')
+    case 'always_closed':
+      return expr.negated ? 'true' : 'false'
+    case 'approval_clear':
+      core = 'approval_clear'
+      break
+    case 'group_has_idle': {
+      const gid = expr.groupId.trim()
+      if (gid.length === 0) return optional ? null : 'true'
+      core = `group_has_idle:${gid}`
+      break
+    }
+    case 'goal_phase': {
+      const goalId = expr.goalId.trim()
+      const phase = expr.phase.trim() || 'Executing'
+      if (goalId.length === 0) return optional ? null : 'true'
+      core = `goal_phase:${goalId}=${phase}`
+      break
+    }
+    case 'custom': {
+      const custom = expr.raw.trim()
+      return custom.length === 0 ? (optional ? null : 'true') : custom
+    }
+  }
+  return expr.negated ? `not(${core})` : core
+}
+
+export type ParsedFilterKind =
+  | 'any'
+  | 'verdict_approved'
+  | 'verdict_rejected'
+  | 'has_ref_task'
+  | 'has_ref_goal'
+  | 'has_ref_artifact'
+  | 'has_ref_verification'
+  | 'has_ref_addon_output'
+  | 'tool'
+  | 'goal'
+  | 'custom'
+
+export interface ParsedFilterExpr {
+  readonly kind: ParsedFilterKind
+  readonly value: string
+  readonly raw: string
+}
+
+export function parseFilterExpr(raw: string): ParsedFilterExpr {
+  const trimmed = raw.trim()
+  switch (trimmed) {
+    case '':
+    case 'any':
+      return { kind: 'any', value: '', raw: 'any' }
+    case 'verdict:approved':
+      return { kind: 'verdict_approved', value: '', raw: trimmed }
+    case 'verdict:rejected':
+      return { kind: 'verdict_rejected', value: '', raw: trimmed }
+    case 'has_ref:task':
+      return { kind: 'has_ref_task', value: '', raw: trimmed }
+    case 'has_ref:goal':
+      return { kind: 'has_ref_goal', value: '', raw: trimmed }
+    case 'has_ref:artifact':
+      return { kind: 'has_ref_artifact', value: '', raw: trimmed }
+    case 'has_ref:verification':
+      return { kind: 'has_ref_verification', value: '', raw: trimmed }
+    case 'has_ref:addon_output':
+      return { kind: 'has_ref_addon_output', value: '', raw: trimmed }
+    default:
+      if (trimmed.startsWith('tool:')) {
+        return { kind: 'tool', value: trimmed.slice('tool:'.length).trim(), raw: trimmed }
+      }
+      if (trimmed.startsWith('goal:')) {
+        return { kind: 'goal', value: trimmed.slice('goal:'.length).trim(), raw: trimmed }
+      }
+      return { kind: 'custom', value: trimmed, raw: trimmed }
+  }
+}
+
+export function encodeFilterExpr(expr: ParsedFilterExpr): string {
+  switch (expr.kind) {
+    case 'any':
+      return 'any'
+    case 'verdict_approved':
+      return 'verdict:approved'
+    case 'verdict_rejected':
+      return 'verdict:rejected'
+    case 'has_ref_task':
+      return 'has_ref:task'
+    case 'has_ref_goal':
+      return 'has_ref:goal'
+    case 'has_ref_artifact':
+      return 'has_ref:artifact'
+    case 'has_ref_verification':
+      return 'has_ref:verification'
+    case 'has_ref_addon_output':
+      return 'has_ref:addon_output'
+    case 'tool':
+      return expr.value.trim().length > 0 ? `tool:${expr.value.trim()}` : 'any'
+    case 'goal':
+      return expr.value.trim().length > 0 ? `goal:${expr.value.trim()}` : 'any'
+    case 'custom':
+      return expr.raw.trim() || 'any'
+  }
+}
+
+export type HookPointKind =
+  | 'before_tool'
+  | 'after_tool'
+  | 'before_turn'
+  | 'after_turn'
+  | 'before_transition'
+  | 'custom'
+
+export const HOOK_POINT_OPTIONS: readonly { readonly kind: Exclude<HookPointKind, 'custom'>; readonly label: string; readonly needsTool: boolean }[] = [
+  { kind: 'before_tool', label: '도구 실행 전', needsTool: true },
+  { kind: 'after_tool', label: '도구 실행 후', needsTool: true },
+  { kind: 'before_turn', label: '턴 시작 전', needsTool: false },
+  { kind: 'after_turn', label: '턴 종료 후', needsTool: false },
+  { kind: 'before_transition', label: '상태 변경 전', needsTool: false },
+]
+
+export interface ParsedHookPoint {
+  readonly kind: HookPointKind
+  readonly toolName: string
+  readonly raw: string
+}
+
+export function parseHookPoint(raw: string): ParsedHookPoint {
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('before_tool:')) {
+    return { kind: 'before_tool', toolName: trimmed.slice('before_tool:'.length).trim(), raw: trimmed }
+  }
+  if (trimmed.startsWith('after_tool:')) {
+    return { kind: 'after_tool', toolName: trimmed.slice('after_tool:'.length).trim(), raw: trimmed }
+  }
+  if (trimmed === 'before_turn' || trimmed === 'after_turn' || trimmed === 'before_transition') {
+    return { kind: trimmed, toolName: '', raw: trimmed }
+  }
+  return { kind: 'custom', toolName: '', raw: trimmed }
+}
+
+export function encodeHookPoint(parsed: ParsedHookPoint): string {
+  switch (parsed.kind) {
+    case 'before_tool':
+      return parsed.toolName.trim() ? `before_tool:${parsed.toolName.trim()}` : 'before_tool:*'
+    case 'after_tool':
+      return parsed.toolName.trim() ? `after_tool:${parsed.toolName.trim()}` : 'after_tool:*'
+    case 'before_turn':
+    case 'after_turn':
+    case 'before_transition':
+      return parsed.kind
+    case 'custom':
+      return parsed.raw.trim() || 'before_turn'
+  }
+}
+
+export function humanHookPointLabel(raw: string): string {
+  const p = parseHookPoint(raw)
+  const cleanTool = (name: string) => (name === '*' || name === '' ? '모든 도구' : name.replace(/^(masc_|music_)/, '').replace(/_/g, ' '))
+  switch (p.kind) {
+    case 'before_tool':
+      return `도구 실행 전 · ${cleanTool(p.toolName)}`
+    case 'after_tool':
+      return `도구 실행 후 · ${cleanTool(p.toolName)}`
+    case 'before_turn':
+      return '턴 시작 전'
+    case 'after_turn':
+      return '턴 종료 후'
+    case 'before_transition':
+      return '상태 변경 전'
+    case 'custom':
+      return p.raw || '사용자 지정 시점'
+  }
+}
+
+export function humanHookScopeLabel(
+  scope: string,
+  groupNameById?: ReadonlyMap<string, string>,
+): string {
+  const trimmed = scope.trim()
+  if (trimmed === 'workspace' || trimmed === '*' || trimmed === '') return '전체 워크스페이스'
+  if (trimmed.startsWith('group:')) {
+    const gid = trimmed.slice('group:'.length)
+    return groupNameById?.get(gid) ?? gid
+  }
+  if (trimmed.startsWith('tool:')) {
+    return `도구 · ${trimmed.slice('tool:'.length).replace(/^(masc_|music_)/, '').replace(/_/g, ' ')}`
+  }
+  if (trimmed.startsWith('keeper:')) {
+    return `키퍼 · ${trimmed.slice('keeper:'.length)}`
+  }
+  return trimmed
 }

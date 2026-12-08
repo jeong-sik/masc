@@ -1,43 +1,43 @@
 /**
- * DOM-measured SVG overlay for Eurorack catenary Bezier patch cables.
+ * DOM-measured SVG overlay for matte silicone patch cords routed strictly
+ * inside the Central Open Patch Corridor between Row 1 (top shelf) and
+ * Row 2 (bottom shelf).
  *
- * Measures exact centers of `[data-pb-jack]` sockets relative to the chassis
- * container (matching `addon-rack-view.ts` measurement discipline via
- * `useLayoutEffect` + `ResizeObserver`), routes forward cables gracefully
- * through column gutters and feedback loops along clean return arcs, and
- * animates electric signal flow respecting `prefers-reduced-motion`.
+ * Because every cubic Bezier lies inside the convex hull of its four control
+ * points and every control point `y` is clamped within `[from.y / to.y]` and
+ * the open corridor bounds, cords can never intersect Row 1 upper control
+ * zones, Row 2 lower voice zones, or port text labels.
  */
 
 import { html } from '../../lib/html'
 import { useLayoutEffect, useState, type CSSProperties } from 'react'
 import {
+  cableFlowStateLabel,
   classifyCableSignal,
+  classifyCableTemporalState,
+  describeCableFlow,
   evaluateGateState,
-  shortJackLabel,
+  formatLastActivityKo,
+  WAKE_OPTIONS,
   type GateEvalContext,
   type PatchbayCable,
   type PatchbayGateState,
+  type PatchbayGroup,
   type PatchbaySignalKind,
   type PatchbayUtility,
 } from './patchbay-model'
 import type { SignalHop, SignalWave } from './patchbay-signal-flow'
+
+export type JackShelf = 'top' | 'bot'
 
 export interface Point2D {
   readonly x: number
   readonly y: number
 }
 
-export interface DrawnPatchCable {
-  readonly cable: PatchbayCable
-  readonly from: Point2D
-  readonly to: Point2D
-  readonly pathD: string
-  readonly mid: Point2D
-  readonly kind: PatchbaySignalKind
-  readonly gateState: PatchbayGateState
-  readonly isFeedback: boolean
-  readonly isActive: boolean
-  readonly laneOffset: number
+export interface CorridorBounds {
+  readonly top: number
+  readonly bottom: number
 }
 
 export interface GhostWireState {
@@ -51,9 +51,14 @@ export interface PatchbayCablesSvgProps {
   readonly chassisEl: HTMLDivElement | null
   readonly cables: readonly PatchbayCable[]
   readonly utilities: readonly PatchbayUtility[]
+  readonly groups: readonly PatchbayGroup[]
+  readonly groupNameById: ReadonlyMap<string, string>
   readonly gateContext: GateEvalContext
+  readonly nowSec: number
   readonly selectedCableId: string | null
   readonly hoveredCableId: string | null
+  readonly focusedCableIds: ReadonlySet<string> | null
+  readonly unsavedCableIds: ReadonlySet<string>
   readonly ghostWire: GhostWireState | null
   readonly activeWave: SignalWave | null
   readonly layoutSignature: string
@@ -69,275 +74,356 @@ function fmt(n: number): string {
   return (Math.round(n * 10) / 10).toString()
 }
 
+function cubicPointAndAngle(
+  p0: Point2D,
+  p1: Point2D,
+  p2: Point2D,
+  p3: Point2D,
+  t: number,
+): { readonly x: number; readonly y: number; readonly deg: number } {
+  const mt = 1 - t
+  const x = mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x + 3 * mt * t * t * p2.x + t * t * t * p3.x
+  const y = mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y + 3 * mt * t * t * p2.y + t * t * t * p3.y
+  const dx = 3 * mt * mt * (p1.x - p0.x) + 6 * mt * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x)
+  const dy = 3 * mt * mt * (p1.y - p0.y) + 6 * mt * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y)
+  const deg = (Math.atan2(dy, dx) * 180) / Math.PI
+  return { x, y, deg }
+}
+
 /**
- * Pure catenary-inspired cubic Bezier path builder.
+ * Pure corridor cubic Bezier cable router with convex-hull containment.
  *
- * - Forward left-to-right cables hang with realistic gravity sag proportional
- *   to span, pulling taut when hovered or selected (`tensionLift`).
- * - Same-column vertical jumps and right-to-left feedback loops sweep out into
- *   the right/lower return gutter so cords never cut across module labels.
+ * - `top -> top`: exits straight downward, hangs in a calm U-curve in the upper corridor.
+ * - `bot -> bot`: exits straight upward, arches in an inverted U-curve in the lower corridor.
+ * - `top -> bot`: exits downward and glides in a gentle S-curve across the open corridor.
+ * - `bot -> top`: feedback return S-curve rising cleanly across the open corridor.
  */
 export function computeCableGeometry(
   from: Point2D,
   to: Point2D,
+  fromShelf: JackShelf,
+  toShelf: JackShelf,
   laneIndex: number,
-  chassisRight: number,
+  corridor: CorridorBounds,
   tensionLift: boolean,
-  toCardTop?: number,
-): { readonly pathD: string; readonly mid: Point2D; readonly isFeedback: boolean } {
+): {
+  readonly pathD: string
+  readonly mid: Point2D
+  readonly arrow: { readonly x: number; readonly y: number; readonly deg: number }
+  readonly isFeedback: boolean
+} {
   const dx = to.x - from.x
-  const dy = to.y - from.y
-  const span = Math.hypot(dx, dy)
-  const liftFactor = tensionLift ? 0.58 : 1
-  const fan = (laneIndex - 0.5) * 12
+  const absDx = Math.abs(dx)
+  const corridorH = Math.max(48, corridor.bottom - corridor.top)
+  const lift = tensionLift ? 0.78 : 1
 
-  // Same-column or right-to-left feedback loop (Col 2 util->util or Col 3 group->group).
-  if (dx < 24) {
-    const isSameColLoop =
-      Math.abs(dy) > 10
-      && (toCardTop !== undefined || from.x > chassisRight * 0.52)
-      && (chassisRight <= 0 || Math.abs(dx) < chassisRight * 0.42)
-    if (isSameColLoop) {
-      // Route smoothly out into the column's right return gutter, drop to the open horizontal
-      // gap directly above the destination module, glide across, and plug into `to`.
-      const maxX = chassisRight > 0 ? Math.max(from.x + 8, chassisRight - 8) : from.x + 28
-      const channelX = Math.max(from.x + 8, Math.min(maxX, from.x + 20 + laneIndex * 8))
-      const gapY = toCardTop !== undefined
-        ? toCardTop - 6 - (laneIndex % 4) * 4
-        : (from.y + to.y) / 2
-      const leftEntryX = Math.max(8, to.x - 18 - laneIndex * 7)
-      const r1 = Math.max(0, Math.min(10, Math.abs(gapY - from.y) / 2, Math.abs(channelX - from.x) / 2))
-      const r2 = Math.max(0, Math.min(10, Math.abs(to.y - gapY) / 2, Math.abs(to.x - leftEntryX) / 2))
-      const goingDown = gapY >= from.y
-      const vDir = goingDown ? 1 : -1
-      const intoDown = to.y >= gapY
-      const eDir = intoDown ? 1 : -1
-      const pathD = [
-        `M ${fmt(from.x)} ${fmt(from.y)}`,
-        `L ${fmt(channelX - r1)} ${fmt(from.y)}`,
-        `Q ${fmt(channelX)} ${fmt(from.y)}, ${fmt(channelX)} ${fmt(from.y + vDir * r1)}`,
-        `L ${fmt(channelX)} ${fmt(gapY - vDir * r1)}`,
-        `Q ${fmt(channelX)} ${fmt(gapY)}, ${fmt(channelX - r1)} ${fmt(gapY)}`,
-        `L ${fmt(leftEntryX + r2)} ${fmt(gapY)}`,
-        `Q ${fmt(leftEntryX)} ${fmt(gapY)}, ${fmt(leftEntryX)} ${fmt(gapY + eDir * r2)}`,
-        `L ${fmt(leftEntryX)} ${fmt(to.y - eDir * r2)}`,
-        `Q ${fmt(leftEntryX)} ${fmt(to.y)}, ${fmt(leftEntryX + r2)} ${fmt(to.y)}`,
-        `L ${fmt(to.x)} ${fmt(to.y)}`,
-      ].join(' ')
-      const mid = { x: (channelX + leftEntryX) / 2, y: gapY }
-      return { pathD, mid, isFeedback: true }
+  const pack = (c1: Point2D, c2: Point2D, isFeedback: boolean) => {
+    const midPt = cubicPointAndAngle(from, c1, c2, to, 0.5)
+    return {
+      pathD: `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(c1.x)} ${fmt(c1.y)}, ${fmt(c2.x)} ${fmt(c2.y)}, ${fmt(to.x)} ${fmt(to.y)}`,
+      mid: { x: midPt.x, y: midPt.y },
+      arrow: cubicPointAndAngle(from, c1, c2, to, 0.68),
+      isFeedback,
     }
-    const drop = clamp(44 + Math.abs(dx) * 0.14 + laneIndex * 14, 44, 128) * liftFactor
-    const outKick = clamp(28 + laneIndex * 8, 26, 60)
-    const c1x = from.x + outKick
-    const c1y = Math.max(from.y, to.y) + drop
-    const c2x = to.x - outKick
-    const c2y = Math.max(from.y, to.y) + drop
-    const pathD = `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(c1x)} ${fmt(c1y)}, ${fmt(c2x)} ${fmt(c2y)}, ${fmt(to.x)} ${fmt(to.y)}`
-    const mid = cubicMidpoint(from, { x: c1x, y: c1y }, { x: c2x, y: c2y }, to)
-    return { pathD, mid, isFeedback: true }
   }
 
-  // Forward left-to-right catenary curve with proportional gravity sag.
-  const baseSag = clamp(span * 0.13 + 12, 16, 78) * liftFactor
-  const sag = baseSag + fan * 0.5
-  const handleX = clamp(dx * 0.42, 28, 165)
-  const c1x = from.x + handleX
-  const c1y = from.y + sag + dy * 0.08
-  const c2x = to.x - handleX
-  const c2y = to.y + sag - dy * 0.08
-  const pathD = `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(c1x)} ${fmt(c1y)}, ${fmt(c2x)} ${fmt(c2y)}, ${fmt(to.x)} ${fmt(to.y)}`
-  const mid = cubicMidpoint(from, { x: c1x, y: c1y }, { x: c2x, y: c2y }, to)
-  return { pathD, mid, isFeedback: false }
-}
-
-function cubicMidpoint(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D): Point2D {
-  return {
-    x: 0.125 * p0.x + 0.375 * p1.x + 0.375 * p2.x + 0.125 * p3.x,
-    y: 0.125 * p0.y + 0.375 * p1.y + 0.375 * p2.y + 0.125 * p3.y,
+  if (fromShelf === 'top' && toShelf === 'top') {
+    const baseDepth = clamp(28 + absDx * 0.08 + laneIndex * 12, 26, corridorH * 0.72) * lift
+    const lowY = Math.max(from.y, to.y)
+    const maxY = Math.max(lowY + 12, corridor.bottom - 8)
+    const ctrlY = clamp(corridor.top + baseDepth, lowY + 12, maxY)
+    return pack({ x: from.x, y: ctrlY }, { x: to.x, y: ctrlY }, dx < 0)
   }
+
+  if (fromShelf === 'bot' && toShelf === 'bot') {
+    const baseDepth = clamp(28 + absDx * 0.08 + laneIndex * 12, 26, corridorH * 0.72) * lift
+    const highY = Math.min(from.y, to.y)
+    const minY = Math.min(highY - 12, corridor.top + 8)
+    const ctrlY = clamp(corridor.bottom - baseDepth, minY, highY - 12)
+    return pack({ x: from.x, y: ctrlY }, { x: to.x, y: ctrlY }, dx < 0)
+  }
+
+  if (fromShelf === 'top' && toShelf === 'bot') {
+    const vSpan = Math.max(24, to.y - from.y)
+    const stagger = ((laneIndex % 5) - 2) * 0.05
+    const r1 = clamp((tensionLift ? 0.38 : 0.48) + stagger, 0.28, 0.68)
+    const r2 = clamp((tensionLift ? 0.38 : 0.48) - stagger, 0.28, 0.68)
+    const c1 = { x: from.x, y: clamp(from.y + vSpan * r1, from.y, to.y) }
+    const c2 = { x: to.x, y: clamp(to.y - vSpan * r2, from.y, to.y) }
+    return pack(c1, c2, false)
+  }
+
+  // `bot -> top` feedback S-curve rising strictly within `[to.y, from.y]`.
+  const vSpan = Math.max(24, from.y - to.y)
+  const stagger = ((laneIndex % 5) - 2) * 0.05
+  const r1 = clamp((tensionLift ? 0.38 : 0.48) + stagger, 0.28, 0.68)
+  const r2 = clamp((tensionLift ? 0.38 : 0.48) - stagger, 0.28, 0.68)
+  const c1 = { x: from.x, y: clamp(from.y - vSpan * r1, to.y, from.y) }
+  const c2 = { x: to.x, y: clamp(to.y + vSpan * r2, to.y, from.y) }
+  return pack(c1, c2, true)
 }
 
 interface SocketMeasurement {
   readonly point: Point2D
-  readonly cardTop: number | undefined
+  readonly shelf: JackShelf
 }
 
-interface MeasuredSockets {
+interface MeasuredLayout {
   readonly width: number
   readonly height: number
+  readonly corridor: CorridorBounds
   readonly sockets: ReadonlyMap<string, SocketMeasurement>
 }
 
-const EMPTY_SOCKETS: MeasuredSockets = { width: 0, height: 0, sockets: new Map() }
+const EMPTY_LAYOUT: MeasuredLayout = {
+  width: 0,
+  height: 0,
+  corridor: { top: 200, bottom: 320 },
+  sockets: new Map(),
+}
 
 function useMeasuredSockets(
   chassis: HTMLDivElement | null,
   signature: string,
-): MeasuredSockets {
-  const [measured, setMeasured] = useState<MeasuredSockets>(EMPTY_SOCKETS)
+): MeasuredLayout {
+  const [measured, setMeasured] = useState<MeasuredLayout>(EMPTY_LAYOUT)
 
   useLayoutEffect(() => {
     if (chassis === null) return undefined
 
+    let rafId: number | null = null
     const measure = () => {
+      rafId = null
       const origin = chassis.getBoundingClientRect()
+      const corridorEl = chassis.querySelector<HTMLElement>('[data-pb-corridor]')
+      const cRect = corridorEl?.getBoundingClientRect()
       const sockets = new Map<string, SocketMeasurement>()
+      let topMaxY = 0
+      let botMinY = origin.height
+
       for (const el of chassis.querySelectorAll<HTMLElement>('[data-pb-jack]')) {
         const jack = el.dataset.pbJack
         if (!jack) continue
         const r = el.getBoundingClientRect()
         if (r.width === 0 && r.height === 0) continue
-        const modEl = el.closest<HTMLElement>('.pb-mod')
-        const cardTop = modEl ? modEl.getBoundingClientRect().top - origin.top : undefined
-        sockets.set(jack, {
-          point: {
-            x: r.left + r.width / 2 - origin.left,
-            y: r.top + r.height / 2 - origin.top,
-          },
-          cardTop,
-        })
+        const shelf: JackShelf = el.dataset.pbShelf === 'bot' ? 'bot' : 'top'
+        const x = r.left - origin.left + r.width / 2
+        const y = r.top - origin.top + r.height / 2
+        sockets.set(jack, { point: { x, y }, shelf })
+        if (shelf === 'top') topMaxY = Math.max(topMaxY, y)
+        else botMinY = Math.min(botMinY, y)
       }
+
+      const corridor: CorridorBounds = cRect && cRect.height > 0
+        ? { top: cRect.top - origin.top, bottom: cRect.bottom - origin.top }
+        : {
+            top: topMaxY > 0 ? topMaxY + 8 : origin.height * 0.42,
+            bottom: botMinY < origin.height ? botMinY - 8 : origin.height * 0.62,
+          }
+
       setMeasured({
-        width: origin.width,
-        height: origin.height,
+        width: Math.max(origin.width, chassis.scrollWidth),
+        height: Math.max(origin.height, chassis.scrollHeight),
+        corridor,
         sockets,
       })
     }
 
+    const scheduleMeasure = () => {
+      if (rafId === null) rafId = window.requestAnimationFrame(measure)
+    }
+
     measure()
-    const rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(measure) : 0
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
-    ro?.observe(chassis)
-    window.addEventListener('resize', measure)
+    const scrollables = [...chassis.querySelectorAll<HTMLElement>('[data-pb-shelf-scroll]')]
+    for (const el of scrollables) el.addEventListener('scroll', scheduleMeasure, { passive: true })
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(scheduleMeasure)
+      ro.observe(chassis)
+      for (const el of scrollables) ro.observe(el)
+      window.addEventListener('resize', scheduleMeasure)
+      return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId)
+        ro.disconnect()
+        window.removeEventListener('resize', scheduleMeasure)
+        for (const el of scrollables) el.removeEventListener('scroll', scheduleMeasure)
+      }
+    }
+
+    window.addEventListener('resize', scheduleMeasure)
     return () => {
-      if (rafId !== 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
-      ro?.disconnect()
-      window.removeEventListener('resize', measure)
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      window.removeEventListener('resize', scheduleMeasure)
+      for (const el of scrollables) el.removeEventListener('scroll', scheduleMeasure)
     }
   }, [chassis, signature])
 
   return measured
 }
 
-function wakeBadge(mode: PatchbayCable['wake']): string {
-  switch (mode) {
-    case 'NOW':
-      return 'NOW'
-    case 'AT_TICK':
-      return 'TICK'
-    case 'CARRY':
-      return 'CARRY'
-  }
-}
-
-function resolveCableGateState(
+function cableGateState(
   cable: PatchbayCable,
   utilities: readonly PatchbayUtility[],
-  ctx: GateEvalContext,
+  gateContext: GateEvalContext,
 ): PatchbayGateState {
   if (cable.gate !== null && cable.gate.trim().length > 0) {
-    return evaluateGateState(cable.gate, ctx)
+    return evaluateGateState(cable.gate, gateContext)
   }
   const fromUtil = cable.fromJack.startsWith('utility:')
-    ? cable.fromJack.slice('utility:'.length, cable.fromJack.indexOf('.out.'))
+    ? cable.fromJack.slice('utility:'.length).split('.out.')[0]
     : null
-  const toUtil = cable.toJack.startsWith('utility:')
-    ? cable.toJack.slice('utility:'.length, cable.toJack.indexOf('.in.'))
+  if (fromUtil) {
+    const util = utilities.find((u) => u.id === fromUtil)
+    if (util?.kind === 'GATE') return evaluateGateState(util.gate, gateContext)
+  }
+  return 'open'
+}
+
+function cableColorTone(
+  cable: PatchbayCable,
+  kind: PatchbaySignalKind,
+  utilById: ReadonlyMap<string, PatchbayUtility>,
+): 'orange' | 'blue' | 'ochre' | 'green' | 'stalled' {
+  if (kind === 'stalled') return 'stalled'
+  if (kind === 'gate') return 'green'
+  if (kind === 'join' || kind === 'tool') return 'ochre'
+  if (kind === 'addon') return 'blue'
+  if (cable.toJack.includes('.in.quorum:')) return 'blue'
+  const fromUtilId = cable.fromJack.startsWith('utility:')
+    ? cable.fromJack.slice('utility:'.length).split('.out.')[0]
     : null
-  const gateUtil = utilities.find(
-    (u) => u.kind === 'GATE' && (u.id === fromUtil || u.id === toUtil),
-  )
-  return gateUtil ? evaluateGateState(gateUtil.gate, ctx) : 'open'
+  const toUtilId = cable.toJack.startsWith('utility:')
+    ? cable.toJack.slice('utility:'.length).split('.in.')[0]
+    : null
+  if (
+    (fromUtilId && utilById.get(fromUtilId)?.kind === 'SWITCH')
+    || (toUtilId && utilById.get(toUtilId)?.kind === 'SWITCH')
+  ) {
+    return 'blue'
+  }
+  return 'orange'
+}
+
+function wakeLabel(mode: PatchbayCable['wake']): string {
+  return WAKE_OPTIONS.find((w) => w.mode === mode)?.label ?? mode
 }
 
 export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
-  const { chassisEl, cables, utilities, gateContext, selectedCableId, hoveredCableId, ghostWire, activeWave } = props
-  const cableSig = cables.map((c) => `${c.id}:${c.fromJack}>${c.toJack}:${c.gate ?? ''}:${c.lastDigest ?? ''}`).join('|')
-  const measured = useMeasuredSockets(chassisEl, `${props.layoutSignature}::${cableSig}`)
+  const layout = useMeasuredSockets(props.chassisEl, props.layoutSignature)
+  const hasFocus = props.selectedCableId !== null
+    || props.hoveredCableId !== null
+    || (props.focusedCableIds !== null && props.focusedCableIds.size > 0)
 
-  const hopByCableId = new Map<string, SignalHop>()
-  if (activeWave !== null) {
-    for (const hop of activeWave.hops) {
-      hopByCableId.set(hop.cableId, hop)
+  const utilById = new Map(props.utilities.map((u) => [u.id, u]))
+  const hopByCable = new Map<string, SignalHop>()
+  if (props.activeWave !== null) {
+    for (const hop of props.activeWave.hops) {
+      if (!hopByCable.has(hop.cableId)) hopByCable.set(hop.cableId, hop)
     }
   }
 
-  // Spread cables sharing the same source jack (and same-column feedback channels targeting the same card).
-  const fanCounter = new Map<string, number>()
-  const feedbackGapCounter = new Map<string, number>()
-  const drawn: DrawnPatchCable[] = []
-  for (const cable of cables) {
-    const fromRec = measured.sockets.get(cable.fromJack)
-    const toRec = measured.sockets.get(cable.toJack)
-    if (fromRec === undefined || toRec === undefined) continue
-    const from = fromRec.point
-    const to = toRec.point
-    const isLoop = to.x - from.x < 24 && toRec.cardTop !== undefined
-    let laneOffset: number
-    if (isLoop) {
-      const bucket = `${Math.round(to.x / 120)}:${Math.round(toRec.cardTop! / 8)}`
-      laneOffset = feedbackGapCounter.get(bucket) ?? 0
-      feedbackGapCounter.set(bucket, laneOffset + 1)
+  // Assign staggered depth lanes per shelf-pair bucket so adjacent cords never stack.
+  let topLoopLane = 0
+  let botLoopLane = 0
+  let downLane = 0
+  let upLane = 0
+
+  const drawn = props.cables.flatMap((cable) => {
+    const fromSock = layout.sockets.get(cable.fromJack)
+    const toSock = layout.sockets.get(cable.toJack)
+    if (fromSock === undefined || toSock === undefined) return []
+
+    let lane = 0
+    if (fromSock.shelf === 'top' && toSock.shelf === 'top') {
+      lane = topLoopLane
+      topLoopLane += 1
+    } else if (fromSock.shelf === 'bot' && toSock.shelf === 'bot') {
+      lane = botLoopLane
+      botLoopLane += 1
+    } else if (fromSock.shelf === 'top' && toSock.shelf === 'bot') {
+      lane = downLane
+      downLane += 1
     } else {
-      laneOffset = fanCounter.get(cable.fromJack) ?? 0
-      fanCounter.set(cable.fromJack, laneOffset + 1)
+      lane = upLane
+      upLane += 1
     }
-    const isFocused = selectedCableId === cable.id || hoveredCableId === cable.id
-    const { pathD, mid, isFeedback } = computeCableGeometry(
-      from,
-      to,
-      laneOffset,
-      measured.width,
-      isFocused,
-      toRec.cardTop,
-    )
-    const kind = classifyCableSignal(cable, utilities)
-    const gateState = resolveCableGateState(cable, utilities, gateContext)
-    drawn.push({
-      cable,
-      from,
-      to,
-      pathD,
-      mid,
-      kind,
-      gateState,
-      isFeedback,
-      isActive: cable.lastDigest !== null && cable.lastDigest.length > 0,
-      laneOffset,
-    })
-  }
 
-  // Order focused/pulsing cables last so they render crisply on top.
+    const isSelected = props.selectedCableId === cable.id
+    const isHovered = props.hoveredCableId === cable.id
+    const isChipFocused = props.focusedCableIds?.has(cable.id) ?? false
+    const geom = computeCableGeometry(
+      fromSock.point,
+      toSock.point,
+      fromSock.shelf,
+      toSock.shelf,
+      lane,
+      layout.corridor,
+      isSelected || isHovered || isChipFocused,
+    )
+    const kind = classifyCableSignal(cable, props.utilities)
+    const tone = cableColorTone(cable, kind, utilById)
+    const gateState = cableGateState(cable, props.utilities, props.gateContext)
+    const hop = hopByCable.get(cable.id) ?? null
+    const flowState = classifyCableTemporalState(cable, kind, gateState, {
+      nowSec: props.nowSec,
+      isPulsing: hop !== null,
+      groups: props.groups,
+    })
+    const isUnsaved = props.unsavedCableIds.has(cable.id)
+
+    return [{
+      cable,
+      from: fromSock.point,
+      to: toSock.point,
+      ...geom,
+      kind,
+      tone,
+      gateState,
+      hop,
+      isSelected,
+      isHovered,
+      isChipFocused,
+      flowState,
+      isUnsaved,
+    }]
+  })
+
+  // Draw highlighted/pulsing/live cords on top of warm/standby cords.
   const ordered = [...drawn].sort((a, b) => {
-    const score = (item: DrawnPatchCable) => {
-      if (item.cable.id === selectedCableId) return 4
-      if (item.cable.id === hoveredCableId) return 3
-      if (hopByCableId.has(item.cable.id)) return 2
-      if (item.kind === 'stalled') return 1
-      return 0
-    }
+    const score = (x: typeof a) =>
+      (x.isSelected ? 8 : 0)
+      + (x.isHovered ? 6 : 0)
+      + (x.isChipFocused ? 4 : 0)
+      + (x.hop ? 3 : 0)
+      + (x.flowState === 'live' ? 2 : x.flowState === 'warm' || x.flowState === 'stalled' ? 1 : 0)
     return score(a) - score(b)
   })
 
-  const hasFocus = selectedCableId !== null || hoveredCableId !== null
-  const waveKey = activeWave?.waveId ?? 0
-
-  let ghostPath: { readonly d: string; readonly from: Point2D; readonly to: Point2D; readonly snapped: boolean; readonly compatible: boolean } | null = null
-  if (ghostWire !== null) {
-    const from = measured.sockets.get(ghostWire.fromJack)?.point
-    const to = ghostWire.snappedInJack !== null
-      ? (measured.sockets.get(ghostWire.snappedInJack)?.point ?? ghostWire.pointer)
-      : ghostWire.pointer
-    if (from !== undefined && to !== null) {
-      const geom = computeCableGeometry(from, to, 0, measured.width, true)
-      ghostPath = {
-        d: geom.pathD,
-        from,
-        to,
-        snapped: ghostWire.snappedInJack !== null,
-        compatible: ghostWire.compatible,
-      }
+  // Live rubber-band ghost cord when click-to-patch is armed.
+  let ghostPath: string | null = null
+  let ghostEnd: Point2D | null = null
+  let ghostStart: Point2D | null = null
+  if (props.ghostWire !== null) {
+    const startSock = layout.sockets.get(props.ghostWire.fromJack)
+    const snapSock = props.ghostWire.snappedInJack
+      ? layout.sockets.get(props.ghostWire.snappedInJack)
+      : undefined
+    const targetPt = snapSock?.point ?? props.ghostWire.pointer
+    if (startSock !== undefined && targetPt !== null) {
+      ghostStart = startSock.point
+      ghostEnd = targetPt
+      const targetShelf: JackShelf = snapSock
+        ? snapSock.shelf
+        : (targetPt.y >= (layout.corridor.top + layout.corridor.bottom) / 2 ? 'bot' : 'top')
+      ghostPath = computeCableGeometry(
+        startSock.point,
+        targetPt,
+        startSock.shelf,
+        targetShelf,
+        0,
+        layout.corridor,
+        true,
+      ).pathD
     }
   }
 
@@ -345,168 +431,189 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     <svg
       className="pb-cables-svg"
       data-testid="patchbay-cables-svg"
-      width=${measured.width > 0 ? measured.width : undefined}
-      height=${measured.height > 0 ? measured.height : undefined}
-      aria-label="Patch cables"
+      width=${layout.width || undefined}
+      height=${layout.height || undefined}
+      viewBox=${layout.width > 0 && layout.height > 0 ? `0 0 ${fmt(layout.width)} ${fmt(layout.height)}` : undefined}
+      aria-label="연결 케이블"
     >
-      <defs>
-        <filter id="pb-glow-soft" x="-25%" y="-25%" width="150%" height="150%">
-          <feGaussianBlur stdDeviation="2.8" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-        <filter id="pb-glow-hot" x="-60%" y="-60%" width="220%" height="220%">
-          <feGaussianBlur stdDeviation="4.2" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-
       ${ordered.map((item) => {
-        const { cable, from, to, pathD, mid, kind, gateState, isFeedback, isActive } = item
-        const selected = selectedCableId === cable.id
-        const hovered = hoveredCableId === cable.id
-        const hop = hopByCableId.get(cable.id)
-        const pulsing = hop !== undefined
-        const dimmed = hasFocus && !selected && !hovered && !pulsing
-        const isClosedGate = kind === 'gate' && gateState === 'closed'
-        const beadStyle: CSSProperties = pulsing
-          ? {
-              offsetPath: `path("${pathD}")`,
-              animationDelay: `${hop.delayMs}ms`,
-              animationDuration: `${hop.durationMs}ms`,
-            }
-          : {
-              offsetPath: `path("${pathD}")`,
-              animationDelay: `${(item.laneOffset % 4) * 350}ms`,
-            }
-        const surgeStyle: CSSProperties | undefined = pulsing
-          ? {
-              animationDelay: `${hop.delayMs}ms`,
-              animationDuration: `${hop.durationMs}ms`,
-            }
-          : undefined
-        const gClass = [
+        const highlighted = item.isSelected || item.isHovered || item.isChipFocused || item.hop !== null
+        const dimmed = hasFocus && !highlighted
+        const pathId = `pb-path-${item.cable.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+        const { flowState } = item
+        const isClosedGate = flowState === 'blocked'
+        const isLive = flowState === 'live'
+        const isWarm = flowState === 'warm'
+        const isStandby = flowState === 'standby'
+        const isStalled = flowState === 'stalled'
+        const isPulsing = item.hop !== null
+        const hopDelay = item.hop ? `${item.hop.delayMs}ms` : '0ms'
+        const style: CSSProperties = { ['--pb-hop-delay' as string]: hopDelay }
+        const classes = [
           'pb-cable',
-          `pb-cable--${kind}`,
-          selected ? 'pb-cable--selected' : '',
-          hovered ? 'pb-cable--hovered' : '',
-          dimmed ? 'pb-cable--dimmed' : '',
-          isActive && !isClosedGate ? 'pb-cable--live' : '',
+          `pb-cable--${item.tone}`,
+          `pb-cable--state-${flowState}`,
           isClosedGate ? 'pb-cable--closed' : '',
-          isFeedback ? 'pb-cable--feedback' : '',
-          pulsing ? 'pb-cable--pulsing' : '',
-          hop?.blockedByGate ? 'pb-cable--blocked' : '',
+          isStandby ? 'pb-cable--standby' : '',
+          isWarm ? 'pb-cable--warm' : '',
+          isLive ? 'pb-cable--live' : '',
+          item.isSelected ? 'pb-cable--selected' : '',
+          item.isHovered ? 'pb-cable--hovered' : '',
+          item.isChipFocused ? 'pb-cable--focused' : '',
+          item.isUnsaved ? 'pb-cable--unsaved' : '',
+          dimmed ? 'pb-cable--dimmed' : '',
+          isPulsing ? 'pb-cable--pulsing' : '',
         ].filter(Boolean).join(' ')
+        const stateLabel = cableFlowStateLabel(flowState)
+        const activityText = formatLastActivityKo(item.cable, props.nowSec)
+        const humanLabel = describeCableFlow(item.cable, props.groupNameById, utilById)
+        const beadDurSec = item.tone === 'ochre' ? 2.4 : 2.0
+        const beadDur = `${beadDurSec}s`
+        const beadHalfBegin = `-${(beadDurSec / 2).toFixed(2)}s`
+        const tagText = wakeLabel(item.cable.wake)
+        const tagW = Math.max(54, tagText.replace(/\s+/g, '').length * 11 + 20)
+        const titleParts = [humanLabel, tagText, stateLabel, activityText].filter((s): s is string => s !== null && s.length > 0)
 
         return html`
           <g
-            key=${`${cable.id}-${pulsing ? waveKey : 'idle'}`}
-            className=${gClass}
-            data-testid=${`patchbay-cable-${cable.id}`}
-            data-cable-id=${cable.id}
-            data-signal=${kind}
-            data-gate-state=${gateState}
-            data-selected=${selected ? 'true' : 'false'}
-            data-pulsing=${pulsing ? 'true' : 'false'}
-            data-hop=${hop !== undefined ? String(hop.hopIndex) : undefined}
+            key=${item.cable.id}
+            className=${classes}
+            style=${style}
+            data-cable-id=${item.cable.id}
+            data-testid=${`patchbay-cable-${item.cable.id}`}
+            data-signal=${item.kind}
+            data-flow-state=${flowState}
+            data-unsaved=${item.isUnsaved ? 'true' : 'false'}
+            data-pulsing=${isPulsing ? 'true' : 'false'}
+            data-hop=${item.hop ? String(item.hop.hopIndex) : undefined}
           >
-            <title>${`${cable.fromJack} → ${cable.toJack} [${wakeBadge(cable.wake)}]${cable.whenFilter !== 'any' ? ` when:${cable.whenFilter}` : ''}${cable.lastDigest ? ` rev:${cable.lastDigest}` : ''}`}</title>
-            <path className="pb-cable-shadow" d=${pathD} />
-            <path
-              className="pb-cable-aura"
-              d=${pathD}
-              filter=${selected || pulsing || (kind === 'gate' && gateState === 'open') || kind === 'stalled' ? 'url(#pb-glow-soft)' : undefined}
-            />
-            <path className="pb-cable-jacket" d=${pathD} />
-            <path className="pb-cable-carrier" d=${pathD} pathLength="100" />
-
-            ${isActive && !isClosedGate && !pulsing && html`
-              <circle
-                className="pb-ambient-bead"
-                r=${kind === 'stalled' ? '3.4' : '2.7'}
-                style=${beadStyle}
-                filter="url(#pb-glow-soft)"
-              />
+            <path className="pb-cable-shadow" d=${item.pathD} />
+            ${isLive && html`
+              <path className="pb-cable-glow" d=${item.pathD} />
+            `}
+            <path id=${pathId} className="pb-cable-core" d=${item.pathD} />
+            ${isLive && html`
+              <path className="pb-cable-flow" d=${item.pathD} pathLength="100" />
             `}
 
-            ${pulsing && html`
-              <path
-                className="pb-cable-surge"
-                d=${pathD}
-                pathLength="100"
-                style=${surgeStyle}
-                filter="url(#pb-glow-hot)"
-              />
-              <circle
-                className="pb-pulse-halo"
-                r="8"
-                style=${beadStyle}
-              />
-              <circle
-                className="pb-pulse-bead"
-                r="4.2"
-                style=${beadStyle}
-                filter="url(#pb-glow-hot)"
-              />
+            ${isLive && !isPulsing && html`
+              <g className="pb-bead-group">
+                <g>
+                  <rect className="pb-comet-tail" x="-11" y="-1.8" width="11" height="3.6" rx="1.8" />
+                  <circle className="pb-bead-halo" cx="0" cy="0" r="5.5" />
+                  <circle className="pb-bead pb-bead--idle" cx="0" cy="0" r="2.7" />
+                  <animateMotion dur=${beadDur} begin="-0.35s" repeatCount="indefinite" rotate="auto">
+                    <mpath href=${`#${pathId}`} />
+                  </animateMotion>
+                </g>
+                <g>
+                  <rect className="pb-comet-tail" x="-9" y="-1.5" width="9" height="3" rx="1.5" />
+                  <circle className="pb-bead pb-bead--idle" cx="0" cy="0" r="2.2" />
+                  <animateMotion dur=${beadDur} begin=${beadHalfBegin} repeatCount="indefinite" rotate="auto">
+                    <mpath href=${`#${pathId}`} />
+                  </animateMotion>
+                </g>
+              </g>
             `}
 
-            <g className="pb-plug" transform=${`translate(${fmt(from.x)}, ${fmt(from.y)})`}>
-              <circle className="pb-plug-collar" r="5.6" />
-              <circle className="pb-plug-ring" r="3.4" />
-              <circle className="pb-plug-core" r="1.7" />
-            </g>
-            <g className="pb-plug" transform=${`translate(${fmt(to.x)}, ${fmt(to.y)})`}>
-              <circle className="pb-plug-collar" r="5.6" />
-              <circle className="pb-plug-ring" r="3.4" />
-              <circle className="pb-plug-core" r="1.7" />
-            </g>
+            ${isPulsing && item.hop !== null && props.activeWave !== null && html`
+              <g key=${`wave-${props.activeWave.waveId}-${item.cable.id}`} className="pb-pulse-packet">
+                <g>
+                  <rect className="pb-comet-tail pb-comet-tail--pulse" x="-16" y="-2.4" width="16" height="4.8" rx="2.4" />
+                  <circle className="pb-bead-halo pb-bead-halo--pulse" cx="0" cy="0" r="8.5" />
+                  <circle className="pb-bead pb-bead--pulse" cx="0" cy="0" r="3.4" />
+                  <animateMotion
+                    dur="0.68s"
+                    begin=${`${item.hop.delayMs}ms`}
+                    repeatCount="2"
+                    fill="freeze"
+                    rotate="auto"
+                  >
+                    <mpath href=${`#${pathId}`} />
+                  </animateMotion>
+                </g>
+              </g>
+            `}
 
-            ${(selected || hovered) && html`
-              <g className="pb-cable-tag" transform=${`translate(${fmt(mid.x)}, ${fmt(mid.y)})`}>
-                <rect x="-26" y="-9" width="52" height="18" rx="9" />
-                <text textAnchor="middle" dominantBaseline="central">${wakeBadge(cable.wake)}</text>
+            ${isClosedGate
+              ? html`
+                  <g
+                    className="pb-stop-mark"
+                    transform=${`translate(${fmt(item.mid.x)}, ${fmt(item.mid.y)})`}
+                    aria-hidden="true"
+                  >
+                    <circle r="6" />
+                    <line x1="-2.3" y1="-2.3" x2="2.3" y2="2.3" />
+                    <line x1="2.3" y1="-2.3" x2="-2.3" y2="2.3" />
+                  </g>
+                `
+              : isStalled
+                ? html`
+                    <g
+                      className="pb-stall-mark"
+                      transform=${`translate(${fmt(item.arrow.x)}, ${fmt(item.arrow.y)})`}
+                      aria-hidden="true"
+                    >
+                      <circle r="6.2" />
+                      <line x1="0" y1="-2.9" x2="0" y2="0.6" />
+                      <circle className="pb-stall-dot" cx="0" cy="2.8" r="0.95" />
+                    </g>
+                  `
+                : html`
+                    <g
+                      className=${`pb-dir-arrow pb-dir-arrow--${flowState}`}
+                      transform=${`translate(${fmt(item.arrow.x)}, ${fmt(item.arrow.y)}) rotate(${fmt(item.arrow.deg)})`}
+                      aria-hidden="true"
+                    >
+                      <polygon points="-4.4,-3.8 5.2,0 -4.4,3.8 -2.1,0" />
+                    </g>
+                  `}
+
+            <circle className="pb-plug-dot" cx=${fmt(item.from.x)} cy=${fmt(item.from.y)} r="3.1" />
+            <circle className="pb-plug-dot" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="3.1" />
+
+            ${(item.isSelected || item.isHovered) && html`
+              <g className="pb-cable-tag" transform=${`translate(${fmt(item.mid.x)}, ${fmt(item.mid.y)})`}>
+                <rect x=${fmt(-tagW / 2)} y="-10" width=${fmt(tagW)} height="20" rx="4" />
+                <text textAnchor="middle" dominantBaseline="central">${tagText}</text>
               </g>
             `}
 
             <path
               className="pb-cable-hit"
-              d=${pathD}
+              d=${item.pathD}
               role="button"
-              tabIndex="0"
-              aria-label=${`Cable ${shortJackLabel(cable.fromJack)} to ${shortJackLabel(cable.toJack)}`}
-              onMouseEnter=${() => props.onHoverCable(cable.id)}
+              tabIndex=${0}
+              aria-label=${`${humanLabel} (${tagText}, ${stateLabel})`}
+              aria-pressed=${item.isSelected}
+              onMouseEnter=${() => props.onHoverCable(item.cable.id)}
               onMouseLeave=${() => props.onHoverCable(null)}
-              onClick=${(event: MouseEvent) => {
-                event.stopPropagation()
-                props.onSelectCable(cable.id)
+              onClick=${(e: MouseEvent) => {
+                e.stopPropagation()
+                props.onSelectCable(item.cable.id)
               }}
-              onKeyDown=${(event: KeyboardEvent) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault()
-                  props.onSelectCable(cable.id)
+              onKeyDown=${(e: KeyboardEvent) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  props.onSelectCable(item.cable.id)
                 }
               }}
-            />
+            >
+              <title>${titleParts.join(' · ')}</title>
+            </path>
           </g>
         `
       })}
 
-      ${ghostPath !== null && html`
+      ${ghostPath !== null && ghostStart !== null && ghostEnd !== null && props.ghostWire !== null && html`
         <g
-          className="pb-ghost-cable"
-          data-testid="patchbay-ghost-cable"
-          data-snapped=${ghostPath.snapped ? 'true' : 'false'}
-          data-compatible=${ghostPath.compatible ? 'true' : 'false'}
+          className=${`pb-ghost ${props.ghostWire.compatible ? 'pb-ghost--ok' : 'pb-ghost--bad'}`}
+          data-testid="patchbay-ghost-wire"
         >
-          <path className="pb-ghost-aura" d=${ghostPath.d} />
-          <path className="pb-ghost-line" d=${ghostPath.d} pathLength="100" />
-          <circle className="pb-ghost-plug" cx=${fmt(ghostPath.from.x)} cy=${fmt(ghostPath.from.y)} r="5.5" />
-          <circle className="pb-ghost-plug" cx=${fmt(ghostPath.to.x)} cy=${fmt(ghostPath.to.y)} r=${ghostPath.snapped ? '6.5' : '4'} />
+          <path className="pb-ghost-path" d=${ghostPath} />
+          <circle className="pb-ghost-dot" cx=${fmt(ghostStart.x)} cy=${fmt(ghostStart.y)} r="3.5" />
+          <circle className="pb-ghost-dot" cx=${fmt(ghostEnd.x)} cy=${fmt(ghostEnd.y)} r="4" />
         </g>
       `}
     </svg>

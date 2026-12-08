@@ -30,6 +30,7 @@ import patchbayPatchFragment, {
 import type { PatchbayRelayQuery } from '../../__generated__/PatchbayRelayQuery.graphql'
 import type { PatchbayRelaySaveKeeperGroupMutation } from '../../__generated__/PatchbayRelaySaveKeeperGroupMutation.graphql'
 import type { PatchbayRelaySavePatchMutation } from '../../__generated__/PatchbayRelaySavePatchMutation.graphql'
+import type { PatchbayRelaySetKeeperGroupMutation } from '../../__generated__/PatchbayRelaySetKeeperGroupMutation.graphql'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   fetchRelayQuery,
@@ -81,6 +82,12 @@ export type DeleteGroupOutcome =
   | { readonly kind: 'validation_failure'; readonly reason: string }
   | { readonly kind: 'authority_denied'; readonly reason: string }
 
+export type SetKeeperGroupOutcome =
+  | { readonly kind: 'updated'; readonly keeperName: string; readonly groupId: string | null }
+  | { readonly kind: 'group_not_found'; readonly reason: string }
+  | { readonly kind: 'keeper_not_found'; readonly reason: string }
+  | { readonly kind: 'validation_failure'; readonly reason: string }
+
 export interface SaveGroupInput {
   readonly id: string
   readonly name: string
@@ -95,6 +102,7 @@ export interface PatchbayTransport {
   readonly deletePatch: (id: string) => Promise<Result<DeletePatchOutcome, ApiError>>
   readonly saveGroup: (input: SaveGroupInput) => Promise<Result<SaveGroupOutcome, ApiError>>
   readonly deleteGroup: (id: string) => Promise<Result<DeleteGroupOutcome, ApiError>>
+  readonly setKeeperGroup?: (keeperName: string, groupId: string | null) => Promise<Result<SetKeeperGroupOutcome, ApiError>>
 }
 
 const patchbayRelayGroupFragment = graphql`
@@ -155,6 +163,8 @@ const patchbayRelayPatchFragment = graphql`
       excludeActor
       gate
       lastDigest
+      lastSubjectKey
+      lastFiredAt
     }
     inserts {
       id
@@ -217,6 +227,7 @@ const patchbayRelayQuery = graphql`
         linkedGoalIds
       }
       stateError
+      configuredKeeperNames
     }
   }
 `
@@ -301,6 +312,27 @@ const patchbayDeleteKeeperGroupMutation = graphql`
       }
       ... on KeeperGroupNotFound {
         id
+      }
+      ... on KeeperGroupValidationFailure {
+        reason
+      }
+    }
+  }
+`
+
+const patchbaySetKeeperGroupMutation = graphql`
+  mutation PatchbayRelaySetKeeperGroupMutation($groupId: String, $keeperName: String!) {
+    setKeeperGroup(groupId: $groupId, keeperName: $keeperName) {
+      __typename
+      ... on SetKeeperGroupSuccess {
+        keeperName
+        groupId
+      }
+      ... on KeeperGroupNotFound {
+        id
+      }
+      ... on KeeperProfileNotFound {
+        keeperName
       }
       ... on KeeperGroupValidationFailure {
         reason
@@ -412,6 +444,8 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     excludeActor: c.excludeActor,
     gate: c.gate ?? null,
     lastDigest: c.lastDigest ?? null,
+    lastSubjectKey: c.lastSubjectKey ?? null,
+    lastFiredAt: c.lastFiredAt ?? null,
   }))
   const inserts: PatchbayInsert[] = p.inserts.map((ins) => ({
     id: ins.id,
@@ -475,6 +509,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     refusedPatches: data.refusedPatches.map(mapRefused),
     availableTools,
     availableAddons,
+    configuredKeeperNames: [...data.configuredKeeperNames],
     goalThroughput: {
       activeGoalCount: data.goalThroughput.activeGoalCount,
       patchedGroupCount: data.goalThroughput.patchedGroupCount,
@@ -669,6 +704,31 @@ export const defaultPatchbayTransport: PatchbayTransport = {
         return ok({ kind: 'validation_failure', reason: payload.reason })
       default:
         return err(failClosedDecode(`Unknown DeleteKeeperGroupResult: ${payload.__typename}`))
+    }
+  },
+
+  async setKeeperGroup(keeperName, groupId) {
+    const res = await commitRelayMutation<PatchbayRelaySetKeeperGroupMutation>(
+      patchbaySetKeeperGroupMutation,
+      { groupId, keeperName },
+    )
+    if (!res.ok) return res
+    const payload = res.value.setKeeperGroup
+    switch (payload.__typename) {
+      case 'SetKeeperGroupSuccess':
+        return ok({
+          kind: 'updated',
+          keeperName: payload.keeperName,
+          groupId: payload.groupId ?? null,
+        })
+      case 'KeeperGroupNotFound':
+        return ok({ kind: 'group_not_found', reason: `팀을 찾을 수 없습니다: ${payload.id}` })
+      case 'KeeperProfileNotFound':
+        return ok({ kind: 'keeper_not_found', reason: `키퍼를 찾을 수 없습니다: ${payload.keeperName}` })
+      case 'KeeperGroupValidationFailure':
+        return ok({ kind: 'validation_failure', reason: payload.reason })
+      default:
+        return err(failClosedDecode(`Unknown SetKeeperGroupResult: ${payload.__typename}`))
     }
   },
 }

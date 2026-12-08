@@ -1642,6 +1642,7 @@ let prepare_prompt_internal
     ?(workspace_memory = Workspace_memory_ledger.Missing)
     ?(wiki_contents = Keeper_wiki_contents.Off)
     ?scheduled_wake_prior_attempts
+    ?(continuation = Keeper_turn_log_store.No_rolled_over_turn)
     ~(observation : Keeper_world_observation.world_observation)
     () : prepared_prompt
   =
@@ -2025,8 +2026,17 @@ let prepare_prompt_internal
   let common_layers = List.fold_left (fun layers layer ->
     Layer_map.add layer (prepared_of layer) layers)
       Layer_map.empty Keeper_context_layers.ordered in
+  (* A turn that takes up a rolled-over one reads that fact first: the inputs
+     in the frame and the message are the ones the closed turn received (RFC
+     turn-rolls-over-when-one-turn-overflows-the-window, D4). *)
+  let continues_line =
+    match continuation with
+    | Keeper_turn_log_store.Continues_a_rolled_over_turn ->
+      render_fragment Prompt_names.keeper_world_frame_continues_rolled_over_turn [] ^ "\n\n"
+    | Keeper_turn_log_store.No_rolled_over_turn -> ""
+  in
   let frame = Keeper_context_layers.prepare_content
-      (render_fragment Prompt_names.keeper_world_frame_frame [] ^ "\n\n") in
+      (render_fragment Prompt_names.keeper_world_frame_frame [] ^ "\n\n" ^ continues_line) in
   (* Delivered requests and answers are conversation input, not changing world
      observations. Dynamic context disappears after a tool round. Preserve only
      admitted typed stimuli here, never the standing schedule list or the full
@@ -2139,6 +2149,7 @@ let prepare_prompt
       ?wiki_contents
       ?lane_updates
       ?scheduled_wake_prior_attempts
+      ?continuation
       ~observation
       ()
   =
@@ -2151,6 +2162,7 @@ let prepare_prompt
     ?wiki_contents
     ?lane_updates
     ?scheduled_wake_prior_attempts
+    ?continuation
     ~observation
     ()
 ;;

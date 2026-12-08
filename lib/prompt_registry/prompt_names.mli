@@ -203,6 +203,11 @@ val keeper_context_approval_authority_footer : string
 
 val keeper_world_frame_frame : string
 
+val keeper_world_frame_continues_rolled_over_turn : string
+(** The line a turn that takes up a rolled-over turn gets after the frame
+    preamble: the previous turn closed at the input limit, and the inputs
+    below are the ones it received. *)
+
 val keeper_world_frame_unchanged_sections : string
 val keeper_world_frame_held_rows_sections : string
 (** The line a resumed official-client session gets in place of the World State

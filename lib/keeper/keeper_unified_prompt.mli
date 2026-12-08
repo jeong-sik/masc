@@ -212,12 +212,17 @@ val prepare_prompt :
   ?wiki_contents:Keeper_wiki_contents.t ->
   ?lane_updates:(Yojson.Safe.t, string) result ->
   ?scheduled_wake_prior_attempts:(string * Keeper_reaction_ledger.turn_attempt list) list ->
+  ?continuation:Keeper_turn_log_store.continuation ->
   observation:Keeper_world_observation.world_observation ->
   unit -> prepared_prompt
 (** Render common layers, frame provenance and durable user input once from
     this exact turn's data and prompt fragments. No process-global cache or
     permission result is retained. Tool-dependent layers are deferred to
-    {!project_prompt}; new preparations observe current inputs/fragments. *)
+    {!project_prompt}; new preparations observe current inputs/fragments.
+    [continuation] is what the turn log says of the last unit
+    ({!Keeper_turn_log_store.continuation}); a turn that takes up a
+    rolled-over one says so after the frame preamble. A caller that read no
+    turn log passes nothing, and no line is added. *)
 
 val project_prompt :
   prepared_prompt ->

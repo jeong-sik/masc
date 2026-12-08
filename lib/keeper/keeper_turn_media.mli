@@ -86,6 +86,12 @@ val prepare_request :
     Only content blocks change; message occurrences
     and canonical history stay intact. *)
 
+val takes_images_directly : Runtime_instance.t -> Agent_core.Types.message list -> bool
+(** Whether a request over [messages] to this runtime carries its images as
+    pixels: the branch of {!prepare_request} that captures no image reading.
+    A request over fewer of these messages, or with fewer images, needs no
+    more media kinds, so it takes its images as pixels too. *)
+
 val retained_media_reader :
   ?source_reader:Keeper_media_reading.source_reader ->
   input_source:Keeper_request_source.t ->

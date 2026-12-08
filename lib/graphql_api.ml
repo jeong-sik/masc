@@ -66,8 +66,12 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
+  ; ("Query", "tasks", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
+  ; ("Node", "Task", Masc_domain.CanReadState)
+  ; ("Node", "VerificationRun", Masc_domain.CanReadState)
+  ; ("Node", "KeeperGroup", Masc_domain.CanReadState)
   ]
 
 (* ------------------------------------------------------------------------- *)
@@ -79,6 +83,9 @@ let field_permissions : (string * string * Masc_domain.permission) list =
 type node_type =
   | Goal_node
   | Mcp_client_node
+  | Task_node
+  | Verification_run_node
+  | Keeper_group_node
 [@@deriving enumerate]
 
 let all_node_types = all_of_node_type
@@ -88,9 +95,26 @@ let all_node_types = all_of_node_type
 let node_type_name = function
   | Goal_node -> "Goal"
   | Mcp_client_node -> "McpClient"
+  | Task_node -> "Task"
+  | Verification_run_node -> "VerificationRun"
+  | Keeper_group_node -> "KeeperGroup"
 
 let encode_global_id node_type raw_id =
   Base64.encode_string (node_type_name node_type ^ ":" ^ raw_id)
+
+let keeper_group_domain_id = function
+  | Some name -> "named:" ^ name
+  | None -> "ungrouped"
+
+let parse_keeper_group_domain_id raw =
+  if String.equal raw "ungrouped" then Some None
+  else if String.starts_with ~prefix:"named:" raw then
+    let name = String.sub raw 6 (String.length raw - 6) in
+    if String.length name > 0 then Some (Some name) else None
+  else None
+
+let keeper_group_node_id group_name =
+  encode_global_id Keeper_group_node (keeper_group_domain_id group_name)
 
 let decode_global_id encoded =
   match Base64.decode encoded with
@@ -614,6 +638,70 @@ type mcp_clients_snapshot = {
   mcp_read_failures : string list;
 }
 
+type keeper_group_row = Keeper_types_profile.keeper_group = {
+  group_name : string option;
+  keepers : string list;
+}
+
+type keeper_groups_snapshot = {
+  groups : keeper_group_row list;
+  configured_keeper_names : string list;
+}
+
+let load_keeper_groups_snapshot (config : Workspace_utils.config) :
+    keeper_groups_snapshot =
+  let snapshot =
+    Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
+  in
+  let configured_keeper_names =
+    Keeper_types_profile.snapshot_configured_keeper_names snapshot
+  in
+  let groups =
+    Keeper_types_profile.snapshot_keeper_groups snapshot
+      configured_keeper_names
+  in
+  { groups; configured_keeper_names }
+
+type memoized_goals = {
+  mg_goals : Goal_store.goal list;
+  mg_by_id : Goal_store.goal StringMap.t;
+}
+
+type memoized_tasks = {
+  mt_tasks : Masc_domain.task list;
+  mt_by_id : Masc_domain.task StringMap.t;
+}
+
+type memoized_verification_runs = {
+  mvr_runs : Verification_run_registry.run list;
+  mvr_by_id : Verification_run_registry.run StringMap.t;
+}
+
+type memoized_keeper_groups = {
+  mkg_snapshot : keeper_groups_snapshot;
+  mkg_named : keeper_group_row StringMap.t;
+  mkg_ungrouped : keeper_group_row option;
+}
+
+let memo_load_observer : (string -> unit) option Atomic.t = Atomic.make None
+
+module For_testing = struct
+  let with_memo_load_observer fn f =
+    let prev = Atomic.exchange memo_load_observer (Some fn) in
+    Fun.protect ~finally:(fun () -> Atomic.set memo_load_observer prev) f
+end
+
+let memoize (label : string) (slot : 'a option ref) (f : unit -> 'a) : 'a =
+  match !slot with
+  | Some v -> v
+  | None ->
+      (match Atomic.get memo_load_observer with
+       | Some obs -> obs label
+       | None -> ());
+      let v = f () in
+      slot := Some v;
+      v
+
 type live_ctx = {
   workspace_config : Workspace_utils.config;
   caller : Auth_gate.authenticated option;
@@ -626,6 +714,14 @@ type live_ctx = {
     Lazy.t;
   goal_links_lookup : (goal_links_table, string) result Lazy.t;
   goal_activity_lookup : (Goal_store.goal -> goal_activity_view, string) result Lazy.t;
+  goals_cache : (memoized_goals, Goal_store.unavailable) result option ref;
+  tasks_cache : (memoized_tasks, string) result option ref;
+  task_goal_map_cache :
+    (string list Workspace_goal_index.Task_id_map.t, string) result option ref;
+  verification_runs_cache : memoized_verification_runs option ref;
+  goal_verification_runs_cache :
+    Goal_verification_run_registry.row list option ref;
+  keeper_groups_cache : memoized_keeper_groups option ref;
 }
 
 type ctx =
@@ -653,27 +749,50 @@ let invalidate_planning_cache ?base_path () =
   | None -> Atomic.set planning_cache StringMap.empty
   | Some path -> atomic_update_cache (fun m -> StringMap.remove path m)
 
+let compute_task_backlog_counts (tasks : Masc_domain.task list) :
+    task_backlog_counts =
+  List.fold_left
+    (fun acc (task : Masc_domain.task) ->
+      match task.task_status with
+      | Masc_domain.Todo -> { acc with todo = acc.todo + 1 }
+      | Masc_domain.Claimed _ -> { acc with claimed = acc.claimed + 1 }
+      | Masc_domain.InProgress _ ->
+          { acc with in_progress = acc.in_progress + 1 }
+      | Masc_domain.AwaitingVerification _ ->
+          { acc with awaiting_verification = acc.awaiting_verification + 1 }
+      | Masc_domain.Done _ -> { acc with done_count = acc.done_count + 1 }
+      | Masc_domain.Cancelled _ -> { acc with cancelled = acc.cancelled + 1 })
+    {
+      todo = 0;
+      claimed = 0;
+      in_progress = 0;
+      awaiting_verification = 0;
+      done_count = 0;
+      cancelled = 0;
+    }
+    tasks
+
 let compute_task_backlog config =
-  Workspace.get_tasks_safe config
-  |> List.fold_left
-       (fun acc (task : Masc_domain.task) ->
-         match task.task_status with
-         | Masc_domain.Todo -> { acc with todo = acc.todo + 1 }
-         | Masc_domain.Claimed _ -> { acc with claimed = acc.claimed + 1 }
-         | Masc_domain.InProgress _ ->
-             { acc with in_progress = acc.in_progress + 1 }
-         | Masc_domain.AwaitingVerification _ ->
-             { acc with awaiting_verification = acc.awaiting_verification + 1 }
-         | Masc_domain.Done _ -> { acc with done_count = acc.done_count + 1 }
-         | Masc_domain.Cancelled _ -> { acc with cancelled = acc.cancelled + 1 })
-       {
-         todo = 0;
-         claimed = 0;
-         in_progress = 0;
-         awaiting_verification = 0;
-         done_count = 0;
-         cancelled = 0;
-       }
+  compute_task_backlog_counts (Workspace.get_tasks_safe config)
+
+let load_tasks_uncached (config : Workspace_utils.config) :
+    (memoized_tasks, string) result =
+  let tasks_res =
+    if not (Workspace.is_initialized config) then Ok []
+    else
+      Result.map
+        (fun (b : Masc_domain.backlog) -> b.tasks)
+        (Workspace_backlog.read_backlog_observation_r config)
+  in
+  Result.map
+    (fun mt_tasks ->
+      let mt_by_id =
+        List.fold_left
+          (fun acc (t : Masc_domain.task) -> StringMap.add t.id t acc)
+          StringMap.empty mt_tasks
+      in
+      { mt_tasks; mt_by_id })
+    tasks_res
 
 let load_planning_cached (config : Workspace_utils.config) =
   let now = Time_compat.now () in
@@ -869,15 +988,18 @@ let approval_goal_ids approval_json =
   in
   StringSet.of_list all_ids
 
-let project_goal_links config pending_approvals_lookup =
+let project_goal_links config pending_approvals_lookup load_tasks =
   match Lazy.force pending_approvals_lookup with
   | Error err ->
       Error (Keeper_approval_queue_result.storage_error_to_string err)
   | Ok pending_approvals -> (
       match Workspace_goal_index.read_goal_task_links_authoritative_r config with
       | Error detail -> Error detail
-      | Ok goal_task_links ->
-          let tasks = Workspace.get_tasks_safe config in
+      | Ok goal_task_links -> (
+          match load_tasks () with
+          | Error detail -> Error detail
+          | Ok (mt : memoized_tasks) ->
+              let tasks = mt.mt_tasks in
           let task_goal_index =
             Workspace_goal_index.build_task_goal_index ~goal_task_links ()
           in
@@ -976,7 +1098,7 @@ let project_goal_links config pending_approvals_lookup =
                   acc)
               all_goal_ids StringMap.empty
           in
-          Ok { tasks; keeper_metas; entries })
+          Ok { tasks; keeper_metas; entries }))
 
 let read_keeper_runtime_trust_safe ~config
     ~(meta : Keeper_meta_contract.keeper_meta) =
@@ -1160,13 +1282,17 @@ let project_goal_activity config goal_links_lookup =
       Ok lookup
 
 let make_live_ctx ~(config : Workspace_utils.config) ?caller ?read_cache_stats () =
+  let tasks_cache = ref None in
+  let load_tasks () =
+    memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
+  in
   let pending_approvals_lookup =
     lazy
       (Keeper_approval_queue.list_pending_dashboard_json_for_workspace
          ~base_path:config.base_path)
   in
   let goal_links_lookup =
-    lazy (project_goal_links config pending_approvals_lookup)
+    lazy (project_goal_links config pending_approvals_lookup load_tasks)
   in
   let goal_activity_lookup =
     lazy (project_goal_activity config goal_links_lookup)
@@ -1182,7 +1308,75 @@ let make_live_ctx ~(config : Workspace_utils.config) ?caller ?read_cache_stats (
       pending_approvals_lookup;
       goal_links_lookup;
       goal_activity_lookup;
+      goals_cache = ref None;
+      tasks_cache;
+      task_goal_map_cache = ref None;
+      verification_runs_cache = ref None;
+      goal_verification_runs_cache = ref None;
+      keeper_groups_cache = ref None;
     }
+
+let load_goals_memoized (live : live_ctx) :
+    (memoized_goals, Goal_store.unavailable) result =
+  memoize "goals" live.goals_cache (fun () ->
+      Result.map
+        (fun mg_goals ->
+          let mg_by_id =
+            List.fold_left
+              (fun acc (g : Goal_store.goal) -> StringMap.add g.id g acc)
+              StringMap.empty mg_goals
+          in
+          { mg_goals; mg_by_id })
+        (Goal_store.list_goals_result live.workspace_config ()))
+
+let load_tasks_memoized (live : live_ctx) : (memoized_tasks, string) result =
+  memoize "tasks" live.tasks_cache (fun () ->
+      load_tasks_uncached live.workspace_config)
+
+let load_task_goal_map_memoized (live : live_ctx) :
+    (string list Workspace_goal_index.Task_id_map.t, string) result =
+  memoize "task_goal_map" live.task_goal_map_cache (fun () ->
+      Result.map
+        (fun goal_task_links ->
+          Workspace_goal_index.build_task_goal_map ~goal_task_links ())
+        (Workspace_goal_index.read_goal_task_links_r live.workspace_config))
+
+let load_verification_runs_memoized (live : live_ctx) :
+    memoized_verification_runs =
+  memoize "verification_runs" live.verification_runs_cache (fun () ->
+      let mvr_runs =
+        Verification_run_registry.list_runs
+          (Verification_run_registry.global ())
+      in
+      let mvr_by_id =
+        List.fold_left
+          (fun acc (r : Verification_run_registry.run) ->
+            StringMap.add r.verification_id r acc)
+          StringMap.empty mvr_runs
+      in
+      { mvr_runs; mvr_by_id })
+
+let load_goal_verification_runs_memoized (live : live_ctx) :
+    Goal_verification_run_registry.row list =
+  memoize "goal_verification_runs" live.goal_verification_runs_cache (fun () ->
+      Goal_verification_run_registry.list_runs
+        (Goal_verification_run_registry.global ()))
+
+let load_keeper_groups_memoized (live : live_ctx) : memoized_keeper_groups =
+  memoize "keeper_groups" live.keeper_groups_cache (fun () ->
+      let mkg_snapshot =
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            load_keeper_groups_snapshot live.workspace_config)
+      in
+      let mkg_named, mkg_ungrouped =
+        List.fold_left
+          (fun (named, ungrouped) (g : keeper_group_row) ->
+            match g.group_name with
+            | Some name -> (StringMap.add name g named, ungrouped)
+            | None -> (named, Some g))
+          (StringMap.empty, None) mkg_snapshot.groups
+      in
+      { mkg_snapshot; mkg_named; mkg_ungrouped })
 
 let ordered_seconds start finish =
   match start, finish with
@@ -2204,34 +2398,15 @@ let goals_as_task_links_unavailable =
 let goals_as_snapshot =
   Schema.add_type goals_result_typ goals_snapshot_typ
 
-type keeper_group_row = Keeper_types_profile.keeper_group = {
-  group_name : string option;
-  keepers : string list;
-}
-
-type keeper_groups_snapshot = {
-  groups : keeper_group_row list;
-  configured_keeper_names : string list;
-}
-
-let load_keeper_groups_snapshot (config : Workspace_utils.config) :
-    keeper_groups_snapshot =
-  let snapshot =
-    Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
-  in
-  let configured_keeper_names =
-    Keeper_types_profile.snapshot_configured_keeper_names snapshot
-  in
-  let groups =
-    Keeper_types_profile.snapshot_keeper_groups snapshot
-      configured_keeper_names
-  in
-  { groups; configured_keeper_names }
-
 let keeper_group_typ =
-  Schema.obj "KeeperGroup"
+  Schema.obj (node_type_name Keeper_group_node)
     ~fields:
-      [ Schema.field "name"
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.guid)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : keeper_group_row) ->
+            keeper_group_node_id g.group_name)
+      ; Schema.field "name"
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (g : keeper_group_row) -> g.group_name)
@@ -2240,6 +2415,8 @@ let keeper_group_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (g : keeper_group_row) -> g.keepers)
       ]
+
+let keeper_group_as_node = Schema.add_type node_typ keeper_group_typ
 
 let keeper_groups_snapshot_typ =
   Schema.obj "KeeperGroupsSnapshot"
@@ -2511,9 +2688,14 @@ let vr_state_as_running =
   Schema.add_type verification_run_state_typ verification_run_running_typ
 
 let verification_run_typ =
-  Schema.obj "VerificationRun"
+  Schema.obj (node_type_name Verification_run_node)
     ~fields:
-      [ Schema.field "verificationId"
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.guid)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Verification_run_registry.run) ->
+            encode_global_id Verification_run_node r.verification_id)
+      ; Schema.field "verificationId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Verification_run_registry.run) ->
@@ -2556,6 +2738,8 @@ let verification_run_typ =
                     vr_tools = tools;
                   })
       ]
+
+let verification_run_as_node = Schema.add_type node_typ verification_run_typ
 
 (* ------------------------------------------------------------------------- *)
 (* Relay Cursor Connections (https://relay.dev/graphql/connections.htm)      *)
@@ -2735,6 +2919,354 @@ let verification_runs_snapshot_typ =
           ~map_node:Fun.id ~conn_typ:verification_run_connection_typ
           ~items:(fun (s : verification_runs_snapshot) -> s.vr_runs)
       ]
+
+(* ------------------------------------------------------------------------- *)
+(* Tasks (closed-sum TaskLifecycle, Task Node, Query.tasks)                  *)
+(* ------------------------------------------------------------------------- *)
+
+type task_claimed_view = {
+  tc_assignee : string;
+  tc_claimed_at : string;
+}
+
+type task_in_progress_view = {
+  tip_assignee : string;
+  tip_started_at : string;
+}
+
+type task_awaiting_verification_view = {
+  tav_assignee : string;
+  tav_started_at : string;
+  tav_submitted_at : string;
+  tav_verification_id : string;
+}
+
+type task_done_view = {
+  td_assignee : string;
+  td_completed_at : string;
+  td_notes : string option;
+}
+
+type task_cancelled_view = {
+  tcan_cancelled_by : string;
+  tcan_cancelled_at : string;
+  tcan_reason : string option;
+}
+
+type tasks_snapshot = {
+  ts_generated_at : string;
+  ts_tasks : Masc_domain.task list;
+  ts_backlog : task_backlog_counts;
+}
+
+let task_todo_typ =
+  Schema.obj "TaskTodo"
+    ~fields:
+      [ Schema.field "todo"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let task_claimed_typ =
+  Schema.obj "TaskClaimed"
+    ~fields:
+      [ Schema.field "assignee"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_assignee)
+      ; Schema.field "claimedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_claimed_at)
+      ]
+
+let task_in_progress_typ =
+  Schema.obj "TaskInProgress"
+    ~fields:
+      [ Schema.field "assignee"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_assignee)
+      ; Schema.field "startedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_started_at)
+      ]
+
+let task_awaiting_verification_typ =
+  Schema.obj "TaskAwaitingVerification"
+    ~fields:
+      [ Schema.field "assignee"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_awaiting_verification_view) ->
+            v.tav_assignee)
+      ; Schema.field "startedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_awaiting_verification_view) ->
+            v.tav_started_at)
+      ; Schema.field "submittedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_awaiting_verification_view) ->
+            v.tav_submitted_at)
+      ; Schema.field "verificationId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_awaiting_verification_view) ->
+            v.tav_verification_id)
+      ]
+
+let task_done_typ =
+  Schema.obj "TaskDone"
+    ~fields:
+      [ Schema.field "assignee"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_done_view) -> v.td_assignee)
+      ; Schema.field "completedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_done_view) -> v.td_completed_at)
+      ; Schema.field "notes"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_done_view) -> v.td_notes)
+      ]
+
+let task_cancelled_typ =
+  Schema.obj "TaskCancelled"
+    ~fields:
+      [ Schema.field "cancelledBy"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_cancelled_view) -> v.tcan_cancelled_by)
+      ; Schema.field "cancelledAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_cancelled_view) -> v.tcan_cancelled_at)
+      ; Schema.field "reason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_cancelled_view) -> v.tcan_reason)
+      ]
+
+let task_lifecycle_typ : (ctx, [ `TaskLifecycle ]) Schema.abstract_typ =
+  Schema.union "TaskLifecycle"
+
+let lifecycle_as_todo = Schema.add_type task_lifecycle_typ task_todo_typ
+let lifecycle_as_claimed = Schema.add_type task_lifecycle_typ task_claimed_typ
+
+let lifecycle_as_in_progress =
+  Schema.add_type task_lifecycle_typ task_in_progress_typ
+
+let lifecycle_as_awaiting_verification =
+  Schema.add_type task_lifecycle_typ task_awaiting_verification_typ
+
+let lifecycle_as_done = Schema.add_type task_lifecycle_typ task_done_typ
+
+let lifecycle_as_cancelled =
+  Schema.add_type task_lifecycle_typ task_cancelled_typ
+
+let wrap_task_lifecycle = function
+  | Masc_domain.Todo -> lifecycle_as_todo ()
+  | Masc_domain.Claimed { assignee; claimed_at } ->
+      lifecycle_as_claimed
+        { tc_assignee = assignee; tc_claimed_at = claimed_at }
+  | Masc_domain.InProgress { assignee; started_at } ->
+      lifecycle_as_in_progress
+        { tip_assignee = assignee; tip_started_at = started_at }
+  | Masc_domain.AwaitingVerification
+      { assignee; started_at; submitted_at; verification_id } ->
+      lifecycle_as_awaiting_verification
+        {
+          tav_assignee = assignee;
+          tav_started_at = started_at;
+          tav_submitted_at = submitted_at;
+          tav_verification_id = verification_id;
+        }
+  | Masc_domain.Done { assignee; completed_at; notes } ->
+      lifecycle_as_done
+        { td_assignee = assignee; td_completed_at = completed_at; td_notes = notes }
+  | Masc_domain.Cancelled { cancelled_by; cancelled_at; reason } ->
+      lifecycle_as_cancelled
+        {
+          tcan_cancelled_by = cancelled_by;
+          tcan_cancelled_at = cancelled_at;
+          tcan_reason = reason;
+        }
+
+let task_contract_typ =
+  Schema.obj "TaskContract"
+    ~fields:
+      [ Schema.field "completionContract"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
+            c.completion_contract)
+      ; Schema.field "requiredEvidence"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Masc_domain.task_contract) -> c.required_evidence)
+      ; Schema.field "inspectGateEvidence"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
+            c.inspect_gate_evidence)
+      ; Schema.field "verifyGateEvidence"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
+            c.verify_gate_evidence)
+      ]
+
+let task_typ =
+  Schema.obj (node_type_name Task_node)
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.guid)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Masc_domain.task) ->
+            encode_global_id Task_node t.id)
+      ; Schema.field "taskId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Masc_domain.task) -> t.id)
+      ; Schema.field "title"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Masc_domain.task) -> t.title)
+      ; Schema.field "description"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Masc_domain.task) -> t.description)
+      ; Schema.field "priority"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Masc_domain.task) -> t.priority)
+      ; Schema.field "createdAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Masc_domain.task) -> t.created_at)
+      ; Schema.field "lastTransitionAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Masc_domain.task) ->
+            Masc_domain.task_last_transition_at t)
+      ; Schema.io_field "goalId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun info (t : Masc_domain.task) ->
+            let live = require_live info.ctx in
+            Result.map
+              (fun task_goal_map ->
+                match
+                  Workspace_goal_index.goals_for_task_in_map task_goal_map
+                    ~task_id:t.id
+                with
+                | goal_id :: _ -> Some goal_id
+                | [] -> None)
+              (load_task_goal_map_memoized live))
+      ; Schema.field "lifecycle"
+          ~typ:(Schema.non_null task_lifecycle_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Masc_domain.task) ->
+            wrap_task_lifecycle t.task_status)
+      ; Schema.field "contract"
+          ~typ:task_contract_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Masc_domain.task) -> t.contract)
+      ]
+
+let task_as_node = Schema.add_type node_typ task_typ
+
+let task_key_codec : (string * string) Graphql_relay_connection.key_codec =
+  {
+    prefix = "Task";
+    encode_key =
+      (fun (created_at, task_id) ->
+        Base64.encode_string created_at ^ ":" ^ task_id);
+    decode_key =
+      (fun raw ->
+        match String.index_opt raw ':' with
+        | None -> Error "Missing Task cursor separator"
+        | Some sep ->
+            let b64_ts = String.sub raw 0 sep in
+            let task_id =
+              String.sub raw (sep + 1) (String.length raw - sep - 1)
+            in
+            if String.length task_id = 0 then Error "Empty Task cursor id"
+            else
+              (match Base64.decode b64_ts with
+               | Error _ -> Error "Invalid Task cursor timestamp"
+               | Ok created_at -> Ok (created_at, task_id)));
+    equal_key =
+      (fun (c1, id1) (c2, id2) ->
+        String.equal c1 c2 && String.equal id1 id2);
+    compare_key =
+      (fun (c1, id1) (c2, id2) ->
+        match String.compare c2 c1 with
+        | 0 -> String.compare id2 id1
+        | order -> order);
+  }
+
+let sort_tasks_for_connection (tasks : Masc_domain.task list) :
+    Masc_domain.task list =
+  List.sort
+    (fun (a : Masc_domain.task) (b : Masc_domain.task) ->
+      task_key_codec.compare_key (a.created_at, a.id) (b.created_at, b.id))
+    tasks
+
+let task_connection_typ =
+  make_connection_typ ~prefix:"Task"
+    ~total_count_doc:"Count of tasks in this backlog snapshot."
+    task_typ
+
+let tasks_snapshot_typ =
+  Schema.obj "TasksSnapshot"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : tasks_snapshot) -> s.ts_generated_at)
+      ; Schema.field "tasks"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null task_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : tasks_snapshot) -> s.ts_tasks)
+      ; Schema.field "backlog"
+          ~typ:(Schema.non_null task_backlog_counts_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : tasks_snapshot) -> s.ts_backlog)
+      ; keyset_connection_field
+          ~doc:
+            "Relay cursor connection over workspace backlog tasks, ordered \
+             newest-first by (createdAt, taskId) with identity-anchored keyset \
+             cursors; totalCount reflects this backlog snapshot."
+          ~name:"tasksConnection" ~codec:task_key_codec
+          ~key_of:(fun (t : Masc_domain.task) -> (t.created_at, t.id))
+          ~map_node:Fun.id ~conn_typ:task_connection_typ
+          ~items:(fun (s : tasks_snapshot) ->
+            sort_tasks_for_connection s.ts_tasks)
+      ]
+
+let tasks_backlog_unavailable_typ =
+  Schema.obj "TasksBacklogUnavailable"
+    ~fields:
+      [ Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (detail : string) -> detail)
+      ]
+
+let tasks_result_typ : (ctx, [ `TasksResult ]) Schema.abstract_typ =
+  Schema.union "TasksResult"
+
+let tasks_as_snapshot = Schema.add_type tasks_result_typ tasks_snapshot_typ
+
+let tasks_as_backlog_unavailable =
+  Schema.add_type tasks_result_typ tasks_backlog_unavailable_typ
 
 let goal_verification_review_kind_typ =
   Schema.enum "GoalVerificationReviewKind"
@@ -5142,14 +5674,12 @@ let schema : ctx Schema.schema =
                     | Ok _ ->
                         (match node_type with
                          | Goal_node ->
-                             (match
-                                Goal_store.find_goal live.workspace_config
-                                  ~goal_id:domain_id
-                              with
-                              | Goal_store.Goal_found goal ->
-                                  Ok (Some (goal_as_node goal))
-                              | Goal_store.Goal_absent -> Ok None
-                              | Goal_store.Store_unavailable unavailable ->
+                             (match load_goals_memoized live with
+                              | Ok mg ->
+                                  Ok
+                                    (Option.map goal_as_node
+                                       (StringMap.find_opt domain_id mg.mg_by_id))
+                              | Error unavailable ->
                                   Error
                                     (Goal_store.unavailable_to_string
                                        unavailable))
@@ -5171,7 +5701,31 @@ let schema : ctx Schema.schema =
                                   (match read_failures with
                                    | [] -> Ok None
                                    | failures ->
-                                       Error (String.concat "; " failures)))))))
+                                       Error (String.concat "; " failures)))
+                         | Task_node ->
+                             (match load_tasks_memoized live with
+                              | Error detail -> Error detail
+                              | Ok mt ->
+                                  Ok
+                                    (Option.map task_as_node
+                                       (StringMap.find_opt domain_id mt.mt_by_id)))
+                         | Verification_run_node ->
+                             let vr = load_verification_runs_memoized live in
+                             Ok
+                               (Option.map verification_run_as_node
+                                  (StringMap.find_opt domain_id vr.mvr_by_id))
+                         | Keeper_group_node ->
+                             (match parse_keeper_group_domain_id domain_id with
+                              | None -> Ok None
+                              | Some group_name_opt ->
+                                  let kg = load_keeper_groups_memoized live in
+                                  let found =
+                                    match group_name_opt with
+                                    | Some name ->
+                                        StringMap.find_opt name kg.mkg_named
+                                    | None -> kg.mkg_ungrouped
+                                  in
+                                  Ok (Option.map keeper_group_as_node found))))))
     ; Schema.io_field "planning"
         ~typ:(Schema.non_null planning_result_typ)
         ~args:Arg.[]
@@ -5192,10 +5746,10 @@ let schema : ctx Schema.schema =
               match Lazy.force live.pending_approvals_lookup with
               | Error err -> Ok (goals_as_approval_queue_unavailable err)
               | Ok pending_approvals -> (
-                  match Goal_store.list_goals_result live.workspace_config () with
+                  match load_goals_memoized live with
                   | Error unavailable ->
                       Ok (goals_as_store_unavailable unavailable)
-                  | Ok goals -> (
+                  | Ok { mg_goals = goals; _ } -> (
                       match Lazy.force live.goal_links_lookup with
                       | Error detail ->
                           Ok
@@ -5227,11 +5781,7 @@ let schema : ctx Schema.schema =
             authorize_entry info.ctx ~parent:"Query" ~field:"keeperGroups"
           with
           | Error msg -> Error msg
-          | Ok live ->
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     load_keeper_groups_snapshot live.workspace_config)))
+          | Ok live -> Ok (load_keeper_groups_memoized live).mkg_snapshot)
     ; Schema.io_field "verificationRuns"
         ~typ:(Schema.non_null verification_runs_snapshot_typ)
         ~args:Arg.[]
@@ -5240,13 +5790,11 @@ let schema : ctx Schema.schema =
             authorize_entry info.ctx ~parent:"Query" ~field:"verificationRuns"
           with
           | Error msg -> Error msg
-          | Ok _live ->
+          | Ok live ->
               Ok
                 {
                   vr_generated_at = Masc_domain.now_iso ();
-                  vr_runs =
-                    Verification_run_registry.list_runs
-                      (Verification_run_registry.global ());
+                  vr_runs = (load_verification_runs_memoized live).mvr_runs;
                 })
     ; Schema.io_field "goalVerificationRuns"
         ~typ:(Schema.non_null goal_verification_runs_snapshot_typ)
@@ -5257,13 +5805,11 @@ let schema : ctx Schema.schema =
               ~field:"goalVerificationRuns"
           with
           | Error msg -> Error msg
-          | Ok _live ->
+          | Ok live ->
               Ok
                 {
                   gvr_generated_at = Masc_domain.now_iso ();
-                  gvr_rows =
-                    Goal_verification_run_registry.list_runs
-                      (Goal_verification_run_registry.global ());
+                  gvr_rows = load_goal_verification_runs_memoized live;
                 })
     ; Schema.io_field "runtimeObservables"
         ~typ:(Schema.non_null runtime_observables_snapshot_typ)
@@ -5391,6 +5937,23 @@ let schema : ctx Schema.schema =
                                      }
                                  else None);
                              snapshot)))))
+    ; Schema.io_field "tasks"
+        ~typ:(Schema.non_null tasks_result_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"tasks" with
+          | Error msg -> Error msg
+          | Ok live ->
+              (match load_tasks_memoized live with
+               | Error detail -> Ok (tasks_as_backlog_unavailable detail)
+               | Ok mt ->
+                   Ok
+                     (tasks_as_snapshot
+                        {
+                          ts_generated_at = Masc_domain.now_iso ();
+                          ts_tasks = mt.mt_tasks;
+                          ts_backlog = compute_task_backlog_counts mt.mt_tasks;
+                        })))
     ]
 
 (* ------------------------------------------------------------------------- *)

@@ -168,10 +168,10 @@ describe('Relay schema, artifacts, and transport contract', () => {
           data: {
             keeperGroups: {
               groups: [
-                { name: 'General', keepers: ['k-general'] },
-                { name: 'alpha', keepers: ['k-a1', 'k-a2'] },
-                { name: 'ungrouped', keepers: ['k-literal'] },
-                { name: null, keepers: ['k-none'] },
+                { id: 'S2VlcGVyR3JvdXA6bmFtZWQ6R2VuZXJhbA==', name: 'General', keepers: ['k-general'] },
+                { id: 'S2VlcGVyR3JvdXA6bmFtZWQ6YWxwaGE=', name: 'alpha', keepers: ['k-a1', 'k-a2'] },
+                { id: 'S2VlcGVyR3JvdXA6bmFtZWQ6dW5ncm91cGVk', name: 'ungrouped', keepers: ['k-literal'] },
+                { id: 'S2VlcGVyR3JvdXA6dW5ncm91cGVk', name: null, keepers: ['k-none'] },
               ],
               configuredKeeperNames: ['k-a1', 'k-a2', 'k-general', 'k-literal', 'k-none', 'unreadable'],
             },

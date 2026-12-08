@@ -10,8 +10,9 @@
     [mcpClients : McpClientsSnapshot!],
     [cacheStats : DashboardCacheStats!],
     [runtimeDefaults : RuntimeDefaultsSnapshot!],
-    [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!], and
-    [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
+    [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!],
+    [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!], and
+    [tasks : TasksResult!],
     built with closed-sum enums and unions (no payload-carrying enum types, no
     flat status strings).
 
@@ -81,6 +82,9 @@ val field_permissions : (string * string * Masc_domain.permission) list
 type node_type =
   | Goal_node
   | Mcp_client_node
+  | Task_node
+  | Verification_run_node
+  | Keeper_group_node
 
 val all_node_types : node_type list
 
@@ -90,6 +94,11 @@ val node_type_name : node_type -> string
 val encode_global_id : node_type -> string -> string
 (** [encode_global_id node_type raw_id] returns
     Base64(["<node_type_name node_type>:<raw_id>"]). *)
+
+val keeper_group_node_id : string option -> string
+(** Canonical [Node.id] for a [KeeperGroup]: encodes ["named:<name>"] for a
+    named group and ["ungrouped"] for [None], avoiding collisions with an
+    explicit group literally named ["ungrouped"]. *)
 
 val decode_global_id : string -> (node_type * string) option
 (** [decode_global_id encoded] reverses {!encode_global_id}. [None] when the
@@ -166,3 +175,11 @@ val handle_request :
   response
 (** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}])
     and dispatch to {!handle_query}. Rejects non-object [variables]. *)
+
+module For_testing : sig
+  val with_memo_load_observer : (string -> unit) -> (unit -> 'a) -> 'a
+  (** Observe per-request memoization cache misses ([label] is one of
+      ["goals"], ["tasks"], ["task_goal_map"], ["verification_runs"],
+      ["goal_verification_runs"], ["keeper_groups"]). Production never installs
+      an observer. *)
+end

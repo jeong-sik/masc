@@ -145,7 +145,7 @@ let read_marker store ~previous =
     | Error rejection -> diagnostics := [Deletion_workspace_diagnostic rejection];
       refuse (Deletion_workspace_refused rejection)
     | Ok before ->
-      match Fs_compat.private_jsonl_snapshot_success_receipt (read_file store) with
+      match Fs_compat.private_jsonl_read_success_receipt (read_file store) with
       | Error error -> diagnostics := [Deletion_file_diagnostic error];
         refuse (Deletion_transaction_failed error)
       | Ok receipt ->
@@ -157,7 +157,8 @@ let read_marker store ~previous =
           | Error rejection -> diagnostics := !diagnostics @ [Deletion_workspace_diagnostic rejection];
             refuse (Deletion_workspace_refused rejection)
           | Ok decision_workspace ->
-            let observation = { decision_path = path store; decision_snapshot = receipt.value; decision_workspace } in
+            let observation = { decision_path = path store;
+              decision_snapshot = Fs_compat.snapshot_of_read receipt.value; decision_workspace } in
             let missing = Fs_compat.Private_jsonl_cursor.is_missing receipt.value.cursor in
             let disappeared = match previous with
               | None -> false
@@ -269,10 +270,10 @@ let retain_guard_diagnostics store diagnostics = match store.deletion_state with
   | Deletion_unobserved | Deletion_pending _ | Deletion_unsettled _
   | Deletion_refused _ | Deletion_projection_failed _ -> ()
 
-let perform store ~before ~attempt ~bytes operation =
+let perform store ~before ~attempt ~content operation =
   let fail ~unknown failure diagnostics =
     if unknown then (
-      store.deletion_state <- Deletion_unsettled { before; attempt; intended_bytes = bytes; failure; diagnostics };
+      store.deletion_state <- Deletion_unsettled { before; attempt; intended_content = content; failure; diagnostics };
       Unknown diagnostics)
     else (
       let refused () = store.deletion_state <- Deletion_refused {
@@ -293,7 +294,7 @@ let perform store ~before ~attempt ~bytes operation =
             (Deletion_transaction_failed error) (Deletion_file_diagnostic error :: guard_diagnostics)
         | Ok success ->
           let diagnostics = receipt_diagnostics success.settlement_error @ guard_diagnostics in
-          let observation = { before with decision_snapshot = { Fs_compat.bytes = bytes; cursor = success.value } } in
+          let observation = { before with decision_snapshot = { Fs_compat.content; cursor = success.value } } in
           match attempt with
           | Recording_decision decision ->
             let receipt = { decision; decision_after = observation; decision_cleanup = diagnostics } in
@@ -394,7 +395,8 @@ let record store ~readset plan = match store.deletion_state with
        | Ok () ->
          let bytes = encode plan in
          let deletion_io = store.deletion_source_io in
-         perform store ~before:observation ~attempt:(Recording_decision plan) ~bytes
+         perform store ~before:observation ~attempt:(Recording_decision plan)
+           ~content:(Fs_compat.Private_jsonl_content.of_read bytes)
            (fun () ->
              Deletion_readset_io (guard_readset scopes
                (fun () -> rewrite_with_io deletion_io observation bytes))))
@@ -403,15 +405,21 @@ let record store ~readset plan = match store.deletion_state with
 
 let fence_recovery store = match store.deletion_state with
   | Deletion_readable { observation; plan = Some plan; _ } ->
-    let bytes = observation.decision_snapshot.bytes in
-    perform store ~before:observation ~attempt:(Recording_decision plan) ~bytes
-      (fun () -> Direct_io (rewrite store observation bytes))
+    (* The marker is one decision row. Copying it out is the payload of the
+       rewrite that fences it, not a copy kept beside the snapshot. *)
+    let content = observation.decision_snapshot.content in
+    let marker = Bytes.create (Fs_compat.Private_jsonl_content.length content) in
+    Fs_compat.Private_jsonl_content.blit content ~src_offset:0 marker ~dst_offset:0
+      ~len:(Bytes.length marker);
+    perform store ~before:observation ~attempt:(Recording_decision plan) ~content
+      (fun () -> Direct_io (rewrite store observation (Bytes.unsafe_to_string marker)))
   | Deletion_unobserved | Deletion_readable { plan = None; _ }
   | Deletion_pending _ | Deletion_unsettled _ | Deletion_refused _ | Deletion_projection_failed _ -> Not_written []
 
 let clear store receipt = match store.deletion_state with
   | Deletion_pending work when work.deletion_progress = Sources_written && work.decision_receipt == receipt ->
-    perform store ~before:receipt.decision_after ~attempt:(Retiring_decision receipt) ~bytes:""
+    perform store ~before:receipt.decision_after ~attempt:(Retiring_decision receipt)
+      ~content:(Fs_compat.Private_jsonl_content.of_read "")
       (fun () -> Direct_io (purge store receipt.decision_after))
   | Deletion_unobserved | Deletion_readable _ | Deletion_pending _
   | Deletion_unsettled _ | Deletion_refused _ | Deletion_projection_failed _ -> Not_written []

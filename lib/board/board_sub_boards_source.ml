@@ -117,7 +117,7 @@ let read store = match store.sub_boards_source with
       | Error rejection -> diagnostics := [Policy_workspace_diagnostic rejection];
         unavailable (Policy_workspace_refused rejection)
       | Ok before ->
-        match Fs_compat.private_jsonl_snapshot_success_receipt (read_file store path) with
+        match Fs_compat.private_jsonl_read_success_receipt (read_file store path) with
         | Error error ->
           diagnostics := [Policy_file_diagnostic error];
           saw_present := Fs_compat.private_jsonl_transaction_error_is_incomplete_tail error;
@@ -145,7 +145,8 @@ let read store = match store.sub_boards_source with
                        | None -> errors := Invalid_policy_row { line = index + 1 } :: !errors)
                     | exception Yojson.Json_error detail ->
                       errors := Invalid_policy_json { line = index + 1; detail } :: !errors);
-                let observation = { policy_path = path; policy_snapshot = receipt.value; policy_workspace } in
+                let observation = { policy_path = path;
+                  policy_snapshot = Fs_compat.snapshot_of_read receipt.value; policy_workspace } in
                 match List.rev !errors with
                 | [] -> Complete { observation; rows = List.rev !rows; diagnostics = !diagnostics; entries }
                 | errors ->
@@ -230,18 +231,18 @@ let observe_guard_refusal store observation failure =
   | Policy_unobserved | Policy_readable _ | Policy_publishing _
   | Policy_refused _ | Policy_unsettled _ -> ()
 
-let write store ~before ~kind ~bytes perform =
-  let pending = { policy_before = before; policy_kind = kind; policy_intended_bytes = bytes } in
+let write store ~before ~kind ~content perform =
+  let pending = { policy_before = before; policy_kind = kind; policy_intended_content = content } in
   let unknown failure diagnostics =
     store.sub_boards_source <- Policy_unsettled {
       policy_pending = pending; policy_failure = failure; policy_diagnostics = diagnostics };
     Unknown { failure; diagnostics } in
   try
-    match Fs_compat.private_jsonl_cursor_success_receipt (perform ()) with
-    | Ok receipt ->
+    match perform () with
+    | Ok (receipt : Fs_compat.private_jsonl_snapshot Fs_compat.private_jsonl_success_receipt) ->
       let diagnostics = receipt_diagnostics receipt.settlement_error in
       let publication = {
-        policy_after = { before with policy_snapshot = { Fs_compat.bytes = bytes; cursor = receipt.value } };
+        policy_after = { before with policy_snapshot = receipt.value };
         policy_cleanup = diagnostics } in
       store.sub_boards_source <- Policy_publishing publication;
       Written { publication; diagnostics }
@@ -279,20 +280,23 @@ let append store row = before_write store (fun before ->
   | Error (exception_, backtrace) -> not_written (Policy_raised { exception_; backtrace })
       [Policy_raised_diagnostic { exception_; backtrace }]
   | Ok suffix ->
-    write store ~before ~kind:Policy_append ~bytes:(before.policy_snapshot.bytes ^ suffix)
-      (fun () -> match store.sub_boards_source_io with
+    write store ~before ~kind:Policy_append
+      ~content:(Fs_compat.Private_jsonl_content.append before.policy_snapshot.content suffix)
+      (fun () -> Fs_compat.private_jsonl_snapshot_success_receipt (match store.sub_boards_source_io with
        | None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
            before.policy_path ~expected:before.policy_snapshot suffix
        | Some io -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-           ~io before.policy_path ~expected:before.policy_snapshot suffix))
+           ~io before.policy_path ~expected:before.policy_snapshot suffix)))
 
 let rewrite store bytes = before_write store (fun before ->
-  write store ~before ~kind:Policy_rewrite ~bytes (fun () -> match store.sub_boards_source_io with
+  let content = Fs_compat.Private_jsonl_content.of_read bytes in
+  write store ~before ~kind:Policy_rewrite ~content (fun () ->
+    Board_posts_rows.rewrite_snapshot_receipt ~content (match store.sub_boards_source_io with
     | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
         before.policy_path ~expected:before.policy_snapshot bytes
     | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
         ~io ~before_sync_rewrite_parent:io.before_sync_parent
-        before.policy_path ~expected:before.policy_snapshot bytes))
+        before.policy_path ~expected:before.policy_snapshot bytes)))
 
 let acknowledge_publication store receipt = match store.sub_boards_source with
   | Policy_publishing current when current == receipt ->

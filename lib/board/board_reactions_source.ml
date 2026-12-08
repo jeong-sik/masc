@@ -123,7 +123,7 @@ let read store = match store.reactions_source with
       | Error rejection -> diagnostics := [Reaction_workspace_diagnostic rejection];
         unavailable (Reactions_workspace_refused rejection)
       | Ok before ->
-        match Fs_compat.private_jsonl_snapshot_success_receipt (read_file store path) with
+        match Fs_compat.private_jsonl_read_success_receipt (read_file store path) with
         | Error error ->
           diagnostics := [Reaction_file_diagnostic error];
           saw_present := Fs_compat.private_jsonl_transaction_error_is_incomplete_tail error;
@@ -151,7 +151,8 @@ let read store = match store.reactions_source with
                        | None -> errors := Invalid_reaction_row { line = index + 1 } :: !errors)
                     | exception Yojson.Json_error detail ->
                       errors := Invalid_reaction_json { line = index + 1; detail } :: !errors);
-                let observation = { reaction_path = path; reaction_snapshot = receipt.value; reaction_workspace } in
+                let observation = { reaction_path = path;
+                  reaction_snapshot = Fs_compat.snapshot_of_read receipt.value; reaction_workspace } in
                 match List.rev !errors with
                 | [] -> Complete { observation; rows = List.rev !rows; diagnostics = !diagnostics; entries }
                 | errors ->
@@ -227,25 +228,27 @@ let refusal store = match store.reactions_source with
 
 let not_written failure diagnostics = Not_written { failure; diagnostics }
 
-type file_result = (Fs_compat.Private_jsonl_cursor.t, Fs_compat.private_jsonl_transaction_error) result
+type file_result =
+  (Fs_compat.private_jsonl_snapshot Fs_compat.private_jsonl_success_receipt,
+   Fs_compat.private_jsonl_transaction_error) result
 type write_io =
   | Direct_io of file_result
   | Admitted_io of Board_target_admission.t * file_result Board_target_admission.guarded
 
 let guard_diagnostics failures = List.map (fun failure -> Reaction_guard_diagnostic failure) failures
 
-let write store ~before ~bytes perform =
-  let pending = { reaction_before = before; reaction_intended_bytes = bytes } in
+let write store ~before ~content perform =
+  let pending = { reaction_before = before; reaction_intended_content = content } in
   let unknown failure diagnostics =
     store.reactions_source <- Reactions_unsettled {
       reaction_pending = pending; reaction_failure = failure; reaction_diagnostics = diagnostics };
     Unknown { failure; diagnostics } in
-  let classify result parent_diagnostics =
-    match Fs_compat.private_jsonl_cursor_success_receipt result with
+  let classify (result : file_result) parent_diagnostics =
+    match result with
     | Ok receipt ->
       let diagnostics = receipt_diagnostics receipt.settlement_error @ parent_diagnostics in
       let publication = {
-        reaction_after = { before with reaction_snapshot = { Fs_compat.bytes = bytes; cursor = receipt.value } };
+        reaction_after = { before with reaction_snapshot = receipt.value };
         reaction_cleanup = diagnostics } in
       store.reactions_source <- Reactions_publishing publication;
       Written { publication; diagnostics }
@@ -286,12 +289,14 @@ let before_write store f = match expected store with
 
 let rewrite store bytes = before_write store (fun before ->
   let io = store.reactions_source_io in
-  write store ~before ~bytes (fun () -> Direct_io (match io with
+  let content = Fs_compat.Private_jsonl_content.of_read bytes in
+  write store ~before ~content (fun () -> Direct_io
+    (Board_posts_rows.rewrite_snapshot_receipt ~content (match io with
     | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
         before.reaction_path ~expected:before.reaction_snapshot bytes
     | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
         ~io ~before_sync_rewrite_parent:io.before_sync_parent
-        before.reaction_path ~expected:before.reaction_snapshot bytes)))
+        before.reaction_path ~expected:before.reaction_snapshot bytes))))
 
 let rewrite_admitted store ~admission bytes = before_write store (fun before ->
   match Board_target_admission.revalidate store admission with
@@ -303,13 +308,15 @@ let rewrite_admitted store ~admission bytes = before_write store (fun before ->
   | Ok () ->
     let io = store.reactions_source_io in
     let posts_io = store.posts_source_io.posts and comments_io = store.comments_source_io in
-    write store ~before ~bytes (fun () -> Admitted_io (admission,
-      Board_target_admission.guard admission ~posts_io ~comments_io ~f:(fun () -> match io with
+    let content = Fs_compat.Private_jsonl_content.of_read bytes in
+    write store ~before ~content (fun () -> Admitted_io (admission,
+      Board_target_admission.guard admission ~posts_io ~comments_io ~f:(fun () ->
+        Board_posts_rows.rewrite_snapshot_receipt ~content (match io with
         | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
             before.reaction_path ~expected:before.reaction_snapshot bytes
         | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
             ~io ~before_sync_rewrite_parent:io.before_sync_parent
-            before.reaction_path ~expected:before.reaction_snapshot bytes))))
+            before.reaction_path ~expected:before.reaction_snapshot bytes)))))
 
 let acknowledge_publication store receipt = match store.reactions_source with
   | Reactions_publishing current when current == receipt ->

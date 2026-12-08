@@ -70,7 +70,7 @@ let filter_policy_snapshot (snapshot : Fs_compat.private_jsonl_snapshot) ~keep =
            | None -> Error (Io_error "Board data is unavailable.")
            | Some board -> rows (if keep board.id then text :: reversed else reversed) remaining)
         | exception Yojson.Json_error _ -> Error (Io_error "Board data is unavailable.") in
-  rows [] (String.split_on_char '\n' snapshot.bytes)
+  rows [] (Board_posts_rows.content_lines snapshot.content)
 
 let policy_jsonl store =
   let* observation = policy_observation store in
@@ -155,7 +155,7 @@ let policy_in_snapshot (snapshot : Fs_compat.private_jsonl_snapshot) =
              let id = Sub_board_id.to_string board.id in
              rows (String_map.add id board by_id) (String_map.add board.slug id by_slug) remaining)
         | exception Yojson.Json_error _ -> Error (Io_error "Board data is unavailable.") in
-  rows String_map.empty String_map.empty (String.split_on_char '\n' snapshot.bytes)
+  rows String_map.empty String_map.empty (Board_posts_rows.content_lines snapshot.content)
 
 let children_in_snapshot = Board_comments_source.children_in_snapshot
 
@@ -177,7 +177,7 @@ let has_post_votes ~post_id (snapshot : Fs_compat.private_jsonl_snapshot) =
               Still decode the entire source, including rows after a match. *)
            rows (found || matching) remaining)
       | exception Yojson.Json_error _ -> Error (Io_error "Board data is unavailable.") in
-  rows false (String.split_on_char '\n' snapshot.bytes)
+  rows false (Board_posts_rows.content_lines snapshot.content)
 
 let cleanup_admission store ~authorization ~(post : post) ~children = match authorization with
   | Operator_deletion | Author_deletion _ -> Ok None
@@ -321,7 +321,8 @@ let apply_sub_board store ~deleted_sub_board ~deleted_slug ~unlinked_posts =
   let* policy = policy_observation store in
   let* remaining_bytes = filter_policy_snapshot policy.policy_snapshot ~keep:(fun candidate ->
     not (String.equal (Sub_board_id.to_string candidate) id)) in
-  let* _, remaining_slugs = policy_in_snapshot { policy.policy_snapshot with bytes = remaining_bytes } in
+  let* _, remaining_slugs = policy_in_snapshot
+      { policy.policy_snapshot with content = Fs_compat.Private_jsonl_content.of_read remaining_bytes } in
   Hashtbl.remove store.sub_boards id;
   Hashtbl.clear store.sub_boards_by_slug;
   String_map.iter (fun slug owner -> Hashtbl.replace store.sub_boards_by_slug slug owner) remaining_slugs;

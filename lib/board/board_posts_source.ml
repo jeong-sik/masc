@@ -215,7 +215,7 @@ let read_source store =
         let result = match store.posts_source_io.posts with
           | None -> Fs_compat.read_private_jsonl_durable_locked_result path ~after:None
           | Some io -> Fs_compat.read_private_jsonl_durable_locked_with_io_for_testing ~io path ~after:None in
-        match Fs_compat.private_jsonl_snapshot_success_receipt result with
+        match Fs_compat.private_jsonl_read_success_receipt result with
         | Error error -> add (File_diagnostic { file = Posts_file; error });
           unavailable (Posts_transaction_failed error)
         | Ok receipt ->
@@ -270,10 +270,11 @@ let read_source store =
                          errors := error :: !errors);
                 let posts = List.rev !posts and errors = List.rev !errors in
                 let observation : posts_source_observation =
-                  { source_path = path; snapshot = receipt.value; workspace_observation } in
+                  { source_path = path; snapshot = Fs_compat.snapshot_of_read receipt.value;
+                    workspace_observation } in
                 match errors with
                 | [] ->
-                  Board_posts_rows.register_snapshot ~bytes:raw_bytes
+                  Board_posts_rows.register_snapshot ~content:observation.snapshot.content
                     ~by_id:!by_id ~slices:!slices ~covered_bytes:!covered_bytes;
                   Posts_complete { observation; posts; diagnostics = !diagnostics; entries }
                 | errors -> Posts_partial { observation; posts; errors; diagnostics = !diagnostics; entries }
@@ -309,7 +310,8 @@ let rec definitely_not_written = function
   | Transaction_append_failed { rollback_failures; _ } -> rollback_failures = []
   | Transaction_settlement_failed { primary = Transaction_failed error; _ } -> definitely_not_written error
   | Transaction_settlement_failed { primary = Transaction_succeeded (Cursor_precondition_succeeded _); _ } -> true
-  | Transaction_settlement_failed { primary = Transaction_succeeded (Snapshot_succeeded _ | Cursor_succeeded _); _ }
+  | Transaction_settlement_failed { primary = Transaction_succeeded
+      (Read_succeeded _ | Snapshot_succeeded _ | Cursor_succeeded _); _ }
   | Rewrite_published_durability_unknown _ -> false
   | Private_jsonl_operation_failed { operation; _ } ->
     (match operation with
@@ -339,13 +341,21 @@ let rec contradicts_observation = function
   | Transaction_settlement_failed { primary = Transaction_succeeded _; _ }
   | Transaction_append_failed _ -> false
 
-let classify_write store ~pre_write ~kind ~workspace_observation ~bytes ~diagnostics result =
-  match Fs_compat.private_jsonl_cursor_success_receipt result with
+type file_result =
+  (Fs_compat.private_jsonl_snapshot Fs_compat.private_jsonl_success_receipt,
+   Fs_compat.private_jsonl_transaction_error) result
+
+(* [on_written] receives the snapshot the store now holds, before it is
+   published, so an append can carry the posts index over to it. *)
+let classify_write store ~pre_write ~kind ~workspace_observation ~content ~diagnostics ~on_written
+    (result : file_result) =
+  match result with
   | Ok receipt ->
     let diagnostics = (match receipt.settlement_error with None -> []
       | Some error -> [File_diagnostic { file = Posts_file; error }]) @ diagnostics in
     let observation : posts_source_observation = { source_path = Board_paths.persist_path store;
-      snapshot = { Fs_compat.bytes = bytes; cursor = receipt.value }; workspace_observation } in
+      snapshot = receipt.value; workspace_observation } in
+    on_written receipt.value;
     store.posts_source <- Posts_readable { observation; diagnostics };
     Posts_written { diagnostics }
   | Error error ->
@@ -357,20 +367,22 @@ let classify_write store ~pre_write ~kind ~workspace_observation ~bytes ~diagnos
       Posts_not_written { failure; diagnostics })
     else
       let pending : posts_unsettled_write =
-        { expected = pre_write; kind; intended_bytes = bytes } in
+        { expected = pre_write; kind; intended_content = content } in
       (unsettled store ~pending failure diagnostics; Posts_write_unknown { failure; diagnostics })
 
-let write_raised store ~pre_write ~kind ~bytes ~diagnostics exception_ backtrace =
+let write_raised store ~pre_write ~kind ~content ~diagnostics exception_ backtrace =
   let diagnostics = diagnostics @ [Raised_diagnostic { stage = Write_posts; exception_; backtrace }] in
   let failure = Posts_raised { exception_; backtrace } in
   let pending : posts_unsettled_write =
-    { expected = pre_write; kind; intended_bytes = bytes } in
+    { expected = pre_write; kind; intended_content = content } in
   unsettled store ~pending failure diagnostics; Posts_write_unknown { failure; diagnostics }
 
-let write store ~pre_write ~kind ~workspace_observation ~bytes ~diagnostics perform =
-  try classify_write store ~pre_write ~kind ~workspace_observation ~bytes ~diagnostics (perform ())
+let write store ~pre_write ~kind ~workspace_observation ~content ~diagnostics ~on_written perform =
+  try
+    classify_write store ~pre_write ~kind ~workspace_observation ~content ~diagnostics ~on_written
+      (perform ())
   with exception_ ->
-    write_raised store ~pre_write ~kind ~bytes ~diagnostics
+    write_raised store ~pre_write ~kind ~content ~diagnostics
       exception_ (Printexc.get_raw_backtrace ())
 
 (* #55449, #55465: what a refusal's cause says of the next read
@@ -445,26 +457,23 @@ let prepare_append store post = match expected store with
         Error (not_written (Posts_raised { exception_; backtrace }) diagnostics)
       | Ok suffix -> Ok (observation, suffix)
 
+let register_append_of ~(before : posts_source_observation) ~line post
+    (after : Fs_compat.private_jsonl_snapshot) =
+  Board_posts_rows.register_append ~before:before.snapshot.content ~after:after.content ~line post
+
 let append store post = match prepare_append store post with
   | Error outcome -> outcome
   | Ok (observation, suffix) ->
-        let before_bytes = observation.snapshot.bytes in
-        let bytes = before_bytes ^ suffix in
-        let outcome =
-          write store ~pre_write:observation ~kind:Append_write
-            ~workspace_observation:observation.workspace_observation ~bytes ~diagnostics:[]
-            (fun () -> match store.posts_source_io.posts with
+        write store ~pre_write:observation ~kind:Append_write
+          ~workspace_observation:observation.workspace_observation
+          ~content:(Fs_compat.Private_jsonl_content.append observation.snapshot.content suffix)
+          ~diagnostics:[] ~on_written:(register_append_of ~before:observation ~line:suffix post)
+          (fun () -> Fs_compat.private_jsonl_snapshot_success_receipt
+            (match store.posts_source_io.posts with
             | None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
                 observation.source_path ~expected:observation.snapshot suffix
             | Some io -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-                ~io observation.source_path ~expected:observation.snapshot suffix)
-        in
-        (match outcome with
-         | Posts_written _ ->
-           Board_posts_rows.register_append ~before_bytes ~after_bytes:bytes
-             ~offset:(String.length before_bytes) ~length:(String.length suffix) post
-         | Posts_not_written _ | Posts_write_unknown _ -> ());
-        outcome
+                ~io observation.source_path ~expected:observation.snapshot suffix))
 
 type creation_append =
   | Creation_append_outcome of posts_write_outcome
@@ -487,8 +496,7 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
     match workspace with
     | Error rejection -> ordinary (workspace_not_written store rejection)
     | Ok () ->
-      let before_bytes = observation.snapshot.bytes in
-      let bytes = before_bytes ^ suffix in
+      let content = Fs_compat.Private_jsonl_content.append observation.snapshot.content suffix in
       let posts_io = store.posts_source_io.posts in
       let policy_io = store.sub_boards_source_io in
       let diagnostics failures = List.map (fun failure -> Posts_guard_diagnostic failure) failures in
@@ -524,49 +532,67 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
             value = Fs_compat.Dependency_guarded (Fs_compat.Guard_executed {
               value; cleanup_failures = policy_cleanup });
             cleanup_failures = posts_cleanup } ->
-          let outcome =
-            classify_write store ~pre_write:observation ~kind:Append_write
-              ~workspace_observation:observation.workspace_observation ~bytes
-              ~diagnostics:(diagnostics (policy_cleanup @ posts_cleanup)) value
-          in
-          (match outcome with
-           | Posts_written _ ->
-             Board_posts_rows.register_append ~before_bytes ~after_bytes:bytes
-               ~offset:(String.length before_bytes) ~length:(String.length suffix) post
-           | Posts_not_written _ | Posts_write_unknown _ -> ());
-          ordinary outcome
+          ordinary (classify_write store ~pre_write:observation ~kind:Append_write
+            ~workspace_observation:observation.workspace_observation ~content
+            ~diagnostics:(diagnostics (policy_cleanup @ posts_cleanup))
+            ~on_written:(register_append_of ~before:observation ~line:suffix post)
+            (Fs_compat.private_jsonl_snapshot_success_receipt value))
       with exception_ ->
-        ordinary (write_raised store ~pre_write:observation ~kind:Append_write ~bytes
+        ordinary (write_raised store ~pre_write:observation ~kind:Append_write ~content
           ~diagnostics:[] exception_ (Printexc.get_raw_backtrace ()))
 
-type snapshot = { expected : (posts_source_observation, posts_source_failure) result; bytes : string }
+type snapshot =
+  (posts_source_observation * Board_posts_rows.rendered, posts_source_failure) result
 
-let capture ?replacement store =
-  let expected = expected store in
-  let bytes = match expected with
-    | Error _ -> ""
-    | Ok observation ->
-      Board_posts_rows.render_snapshot ?replacement
-        ~base_bytes:observation.snapshot.bytes store.posts in
-  { expected; bytes }
+let capture ?replacement store : snapshot =
+  expected store |> Result.map (fun (observation : posts_source_observation) ->
+    observation,
+    Board_posts_rows.render_snapshot ?replacement ~base:observation.snapshot.content store.posts)
 
-let rewrite store snapshot = match snapshot.expected, expected store with
+(* The table holds exactly the observed rows, so the file already has the
+   bytes a rewrite would publish. Keep the exact-snapshot fence a rewrite
+   checks, without copying the observed content into one string. *)
+let confirm_unchanged store (captured : posts_source_observation) =
+  let guarded = match store.posts_source_io.posts with
+    | None -> Fs_compat.with_private_jsonl_snapshot_guard_result
+        captured.source_path ~expected:captured.snapshot ~f:ignore
+    | Some io -> Fs_compat.with_private_jsonl_snapshot_guard_with_io_for_testing ~io
+        captured.source_path ~expected:captured.snapshot ~f:ignore in
+  match guarded with
+  | Fs_compat.Guard_executed { value = (); cleanup_failures } ->
+    let diagnostics = List.map (fun failure -> Posts_guard_diagnostic failure) cleanup_failures in
+    retain_trace store diagnostics;
+    Posts_written { diagnostics }
+  | Fs_compat.Guard_refused failure ->
+    let diagnostics = [Posts_guard_diagnostic failure] in
+    let cause = Posts_transaction_failed failure.guard_error in
+    if contradicts_observation failure.guard_error
+    then refused store ~seen:Source_file.Unread cause diagnostics
+    else retain_trace store diagnostics;
+    not_written cause diagnostics
+
+let rewrite store (snapshot : snapshot) = match snapshot, expected store with
   | Error failure, _ | _, Error failure -> not_written failure []
-  | Ok captured, Ok current ->
+  | Ok (captured, rendered), Ok current ->
     if not (String.equal captured.source_path current.source_path) then
       not_written Posts_source_binding_mismatch []
     else if not (Fs_compat.Private_jsonl_cursor.equal captured.snapshot.cursor current.snapshot.cursor
-      && String.equal captured.snapshot.bytes current.snapshot.bytes) then
+      && Fs_compat.Private_jsonl_content.equal captured.snapshot.content current.snapshot.content) then
       not_written Posts_snapshot_stale []
     else
       match revalidate_observation store captured with
       | Error rejection -> workspace_not_written store rejection
       | Ok () ->
-        write store ~pre_write:captured ~kind:Rewrite_write
-          ~workspace_observation:current.workspace_observation ~bytes:snapshot.bytes ~diagnostics:[]
-          (fun () -> match store.posts_source_io.posts with
-          | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
-              captured.source_path ~expected:captured.snapshot snapshot.bytes
-          | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-              ~io ~before_sync_rewrite_parent:io.before_sync_parent
-              captured.source_path ~expected:captured.snapshot snapshot.bytes)
+        match rendered with
+        | Board_posts_rows.Unchanged -> confirm_unchanged store captured
+        | Board_posts_rows.Rendered { bytes; content } ->
+          write store ~pre_write:captured ~kind:Rewrite_write
+            ~workspace_observation:current.workspace_observation ~content ~diagnostics:[]
+            ~on_written:ignore
+            (fun () ->
+              Board_posts_rows.rewrite_snapshot_receipt ~content (match store.posts_source_io.posts with
+              | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
+                  captured.source_path ~expected:captured.snapshot bytes
+              | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
+                  ~io ~before_sync_rewrite_parent:io.before_sync_parent
+                  captured.source_path ~expected:captured.snapshot bytes))

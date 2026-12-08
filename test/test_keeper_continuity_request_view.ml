@@ -674,6 +674,81 @@ let test_failed_externalization_keeps_raw_body () =
     (encode (wire projected |> without_working_state |> without_preamble))
 ;;
 
+(* The images of the turns that ended reach the wire as handles and the
+   running turn's as their pixels; the next request sends the same messages
+   ahead of the one it appends (#48999). *)
+let test_finished_turn_images_reach_the_wire_as_handles () =
+  let store = Agent_core.History.Memory_store.create () in
+  let stored i =
+    match store.put ~media_type:"image/png" ~raw:(Printf.sprintf "pixels of screen %d" i) with
+    | Ok stored -> stored
+    | Error error -> fail (Agent_core.Error.to_string (Agent_core.Error.Media error))
+  in
+  let image stored = T.Image { media_type = "image/png"; source = T.Stored stored } in
+  let call id = message T.Assistant [T.ToolUse {id; name = "masc_dos_screen"; input = `Assoc []}] in
+  let screen id stored =
+    { (message T.Tool [T.ToolResult {tool_use_id = id; content = "screen"; outcome = T.Tool_succeeded;
+        json = None; content_blocks = Some [T.Text "screen"; image stored]}]) with tool_call_id = Some id }
+  in
+  let e1, e2, e3, r1, r2 = stored 1, stored 2, stored 3, stored 4, stored 5 in
+  let ended =
+    [ message T.User [T.Text "Show both screens."; image e1];
+      call "s1"; screen "s1" e2; call "s2"; screen "s2" e3; text T.Assistant "Both read." ] in
+  let running = [text T.User "Again."; call "s3"; screen "s3" r1; call "s4"; screen "s4" r2] in
+  let turn_end = snd (Window.annotate ended) in
+  let request messages =
+    let history_digest_at = Window.atom_opening_digest messages in
+    let front : Front.seed =
+      {first_atom = 0; front = Model_input_front.At_atom (Option.get (history_digest_at 0)); source = Front.Ledger} in
+    match
+      Driver.For_testing.request_view ~images:Masc.Keeper_model_input_image_handle.Images_as_handles
+        ~continuity:Driver.No_read_end
+        ~prepare_request_media:(fun _selected -> Ok (fun messages -> Ok messages))
+        ~provider_config ~measure_message_bytes:measure
+        ~measure_wire_bytes:(Masc.Keeper_model_input_wire_bytes.measurer ~config:provider_config)
+        ~front:(Some front) ~accepted:None ~history_digest_at
+        ~current_turn_results:Driver.Current_turn_verbatim ~base_path:""
+        ~turn_boundary:(Front.Turn_boundary { end_atom = turn_end })
+        ~materialize:(fun ~pending:_ messages -> messages)
+        ~to_wire:(Agent_core.History.to_wire_message store) messages
+    with
+    | Ok view -> view
+    | Error error -> fail (Agent_core.Error.to_string error)
+  in
+  let rec on_the_wire (blocks : Agent_core.Llm_provider.Types.content_block list) =
+    List.fold_right (fun (block : Agent_core.Llm_provider.Types.content_block) (pixels, texts) ->
+      match block with
+      | Image { source = Base64 data; media_type = _ } -> Base64.decode_exn data :: pixels, texts
+      | Text body -> pixels, body :: texts
+      | ToolResult { content_blocks = Some nested; _ } ->
+        let nested_pixels, nested_texts = on_the_wire nested in
+        nested_pixels @ pixels, nested_texts @ texts
+      | Image { source = Url _ | File_id _; media_type = _ }
+      | ToolResult { content_blocks = None; _ }
+      | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolReference _
+      | Document _ | Audio _ -> pixels, texts)
+      blocks ([], [])
+  in
+  let wire_of (view : Driver.request_view) =
+    on_the_wire (List.concat_map (fun (m : Agent_core.Llm_provider.Types.message) -> m.content) view.carried_wire)
+  in
+  let first = request (ended @ running) in
+  let pixels, texts = wire_of first in
+  check (list string) "the running turn's two images go as their pixels"
+    [Printf.sprintf "pixels of screen %d" 4; Printf.sprintf "pixels of screen %d" 5] pixels;
+  check int "and only their bytes" (r1.Agent_core.History.bytes + r2.bytes)
+    (List.fold_left (fun sum raw -> sum + String.length raw) 0 pixels);
+  let handle stored =
+    Masc.Keeper_model_input_image_handle.(handle_text Ended_turn ~media_type:"image/png" stored) in
+  let handles = [handle e1; handle e2; handle e3] in
+  check (list string) "the ended turns' three images go as handles"
+    handles (List.filter (fun body -> List.mem body handles) texts);
+  let next = request (ended @ running @ [text T.Assistant "Read again."]) in
+  check bool "the next request sends the same messages ahead of the appended one" true
+    (List.filteri (fun index _ -> index < List.length first.carried_wire) next.carried_wire
+     = first.carried_wire)
+;;
+
 let () = run "continuity request projection"
   ["request", [
         test_case "completed bodies go raw until a size refusal" `Quick test_completed_bodies_go_raw_until_a_size_refusal;
@@ -693,4 +768,6 @@ let () = run "continuity request projection"
         test_case "a start past the read end carries the anchor over the gap" `Quick
           test_a_start_past_the_read_end_carries_the_anchor_over_the_gap;
         test_case "a window that stays keeps its working state" `Quick
-          test_a_window_that_stays_keeps_its_working_state]]
+          test_a_window_that_stays_keeps_its_working_state;
+        test_case "finished-turn images reach the wire as handles" `Quick
+          test_finished_turn_images_reach_the_wire_as_handles]]

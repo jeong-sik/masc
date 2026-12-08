@@ -91,6 +91,7 @@ type this_turn_opening =
 type turn_starts =
   { boundary : Keeper_carried_front.turn_start
   ; this_turn : int option
+  ; continues : Keeper_turn_log_store.continuation
   }
 
 let turn_starts ~config ~keeper_name ~trace_id ~messages =
@@ -103,17 +104,23 @@ let turn_starts ~config ~keeper_name ~trace_id ~messages =
   let atom_after closed_messages =
     Runtime_model_input_tail_window.first_atom_at_or_after messages ~message_index:closed_messages
   in
-  match Keeper_turn_log_store.read_tail path with
+  match Keeper_turn_log_store.read_tail_and_unit_end path with
   | Error error ->
     { boundary =
         unknown
           (Keeper_turn_log_recorder.not_recorded_to_string
              (Keeper_turn_log_recorder.Tail_unread error))
     ; this_turn = None
+    ; continues = Keeper_turn_log_store.No_rolled_over_turn
     }
-  | Ok Keeper_turn_log_store.Nothing_written ->
-    { boundary = Keeper_carried_front.Turn_boundary { end_atom = 0 }; this_turn = None }
-  | Ok (Keeper_turn_log_store.Written { point; open_turn; rows_end = _; last = _ }) ->
+  | Ok ((Keeper_turn_log_store.Nothing_written as tail), unit_end) ->
+    { boundary = Keeper_carried_front.Turn_boundary { end_atom = 0 }
+    ; this_turn = None
+    ; continues = Keeper_turn_log_store.continuation ~trace_id tail unit_end
+    }
+  | Ok
+      (( Keeper_turn_log_store.Written { point; open_turn; rows_end = _; last = _ } as tail )
+      , unit_end ) ->
     let boundary =
       if not (String.equal point.Keeper_turn_log.trace trace_id)
       then unknown (Printf.sprintf "the turn log's last unit ends on trace %s" point.trace)
@@ -134,7 +141,10 @@ let turn_starts ~config ~keeper_name ~trace_id ~messages =
         then Some (atom_after baseline.closed_messages)
         else None
     in
-    { boundary; this_turn }
+    { boundary
+    ; this_turn
+    ; continues = Keeper_turn_log_store.continuation ~trace_id tail unit_end
+    }
 ;;
 
 let working_state_text working_state =
@@ -232,6 +242,52 @@ let input_trace_id = function
 let input_continuity = function
   | Keeper_history { continuity; _ } -> Some continuity
   | Completion_review -> None
+
+(* What a turn does once a request it sent passes the input limit (RFC
+   turn-rolls-over-when-one-turn-overflows-the-window, D8). *)
+type past_input_limit =
+  | Rolls_over
+  | Runs_to_size_refusal
+
+(* What an attempt has seen for the rollover (R2, R3, R7). *)
+type answer =
+  | No_answer_this_invocation
+  | Answered_with of int option
+
+type opening_answer =
+  | Opening_not_answered
+  | Opening_answered of int option
+
+type opening =
+  | Opening_not_composed
+  | Opening_composed of
+      { on_ledger : bool
+      ; answer : opening_answer
+      }
+
+type rollover_watch =
+  { mutable last_answer : answer
+  ; mutable opening : opening
+  }
+
+let rollover_watch () = { last_answer = No_answer_this_invocation; opening = Opening_not_composed }
+
+let watch_invocation_started watch = watch.last_answer <- No_answer_this_invocation
+
+let watch_composed watch ~opens_turn ~on_ledger =
+  match watch.opening, opens_turn with
+  | Opening_not_composed, true ->
+    watch.opening <- Opening_composed { on_ledger; answer = Opening_not_answered }
+  | Opening_not_composed, false | Opening_composed _, (true | false) -> ()
+;;
+
+let watch_answered watch ~input_tokens =
+  watch.last_answer <- Answered_with input_tokens;
+  match watch.opening with
+  | Opening_composed { on_ledger; answer = Opening_not_answered } ->
+    watch.opening <- Opening_composed { on_ledger; answer = Opening_answered input_tokens }
+  | Opening_composed { answer = Opening_answered _; _ } | Opening_not_composed -> ()
+;;
 
 type try_provider_ctx =
   { (* Runtime identity *)
@@ -336,6 +392,8 @@ type try_provider_ctx =
   ; enable_thinking : bool option
   ; preserve_thinking : bool option
   ; cooperative_yield_probe : Runtime_agent.cooperative_yield_probe option
+  ; past_input_limit : past_input_limit
+  ; continues : Keeper_turn_log_store.continuation
   ; agent_core_checkpoint : Agent_core.Checkpoint.t option
   ; on_request_evidence : (Request_observation.evidence -> unit) option
   ; on_request_execution_ready : (runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result) option
@@ -922,6 +980,10 @@ type attempt_state =
            [settle_in_run_answer] when the run ends. *)
   ; last_history_messages : Agent_core.Types.message list option ref
   ; last_input_limit : int option ref
+  ; rollover : rollover_watch
+        (* The provider's count of the request a tool boundary follows, and
+           how this turn's opening request was composed and answered (RFC
+           turn-rolls-over-when-one-turn-overflows-the-window, R3, R7). *)
   }
 
 let keepers_dir_for_base_path base_path =
@@ -1219,6 +1281,7 @@ let new_attempt_state (ctx : try_provider_ctx) =
   ; in_run_answer = ref None
   ; last_history_messages = ref None
   ; last_input_limit = ref None
+  ; rollover = rollover_watch ()
   }
 ;;
 
@@ -1470,28 +1533,51 @@ let past_max_context_in_turn
 ;;
 
 (* The rollover (RFC turn-rolls-over-when-one-turn-overflows-the-window,
-   R1-R3, D1). A turn whose window already opens at its own boundary has
-   nowhere to move, so it grows past the input limit until the provider
+   R1-R3, R7, D1, D8). A turn whose window already opens at its own boundary
+   has nowhere to move, so it grows past the input limit until the provider
    refuses it. At a tool boundary, after the tool results and the checkpoint
-   were saved, the turn closes instead once the provider's count of the
-   request it had just answered passes the limit; the next turn's first
+   were saved, a heartbeat turn closes instead once the provider's count of
+   the request it had just answered passes the limit; the next turn's first
    request shrinks what it carries. The probe the turn brought decides first:
    a deferred result, a terminal tool or a wait for a receipt ends the turn as
-   it does now. No count or no declared limit closes nothing, and a count
-   equal to the limit fits. A completion review has no Keeper history and no
-   next turn, so it does not roll over. *)
+   it does now. No count, no declared limit, or a count equal to the limit
+   closes nothing. A completion review has no Keeper history and no next turn,
+   and a chat operation would end its stream with no answer, so neither rolls
+   over.
+
+   A turn that continues a rolled-over one does not roll over again when its
+   opening request read a ledger and still passed the limit: the turn-start
+   rules shrank it as far as they can, and the next turn would open the same
+   size (R7). Without a ledger at that request (a restart, another candidate)
+   the size signal never ran, so the turn rolls over once more (D7). *)
 let closing_at_input_limit
       ~keeper_name
       ~runtime_id
       ~(request_input : request_input)
+      ~(past_input_limit : past_input_limit)
+      ~(continues : Keeper_turn_log_store.continuation)
       ~(input_limit : Llm_provider.Input_budget.t option Lazy.t)
-      ~(answered_input_tokens : unit -> int option)
+      ~(watch : rollover_watch)
       (probe : Runtime_agent.cooperative_yield_probe option)
   : Runtime_agent.cooperative_yield_probe option
   =
-  match request_input, probe with
-  | Completion_review, (Some _ | None) | Keeper_history _, None -> probe
-  | Keeper_history _, Some probe ->
+  match request_input, past_input_limit, probe with
+  | Completion_review, (Rolls_over | Runs_to_size_refusal), (Some _ | None)
+  | Keeper_history _, Runs_to_size_refusal, (Some _ | None)
+  | Keeper_history _, Rolls_over, None -> probe
+  | Keeper_history _, Rolls_over, Some probe ->
+    let stayed_reported = ref false in
+    let opened_past limit =
+      match continues, watch.opening with
+      | ( Keeper_turn_log_store.Continues_a_rolled_over_turn
+        , Opening_composed { on_ledger = true; answer = Opening_answered (Some first) } ) ->
+        if first > limit then Some first else None
+      | ( Keeper_turn_log_store.Continues_a_rolled_over_turn
+        , ( Opening_not_composed
+          | Opening_composed { on_ledger = false; _ }
+          | Opening_composed { on_ledger = true; answer = Opening_not_answered | Opening_answered None } ) )
+      | Keeper_turn_log_store.No_rolled_over_turn, (Opening_not_composed | Opening_composed _) -> None
+    in
     Some
       (fun boundary ->
          match probe boundary with
@@ -1502,18 +1588,30 @@ let closing_at_input_limit
                 | Runtime_agent.Input_limit_passed _ ))
          | Error _ as decided -> decided
          | Ok Runtime_agent.Continue ->
-           (match Lazy.force input_limit, answered_input_tokens () with
-            | Some limit, Some peak_tokens
+           (match Lazy.force input_limit, watch.last_answer with
+            | Some limit, Answered_with (Some peak_tokens)
               when peak_tokens > Llm_provider.Input_budget.to_int limit ->
               let input_limit = Llm_provider.Input_budget.to_int limit in
-              Log.Keeper.info ~keeper_name
-                "turn rolled over at input limit runtime=%s peak_tokens=%d input_limit=%d"
-                runtime_id peak_tokens input_limit;
-              Ok
-                (Runtime_agent.Yield
-                   (Runtime_agent.Input_limit_passed { peak_tokens; input_limit }))
-            | Some _, Some _ | Some _, None | None, (Some _ | None) ->
-              Ok Runtime_agent.Continue))
+              (match opened_past input_limit with
+               | Some first_tokens ->
+                 if not !stayed_reported
+                 then (
+                   stayed_reported := true;
+                   Log.Keeper.info ~keeper_name
+                     "turn did not roll over again at input limit runtime=%s \
+                      first_tokens=%d peak_tokens=%d input_limit=%d"
+                     runtime_id first_tokens peak_tokens input_limit);
+                 Ok Runtime_agent.Continue
+               | None ->
+                 Log.Keeper.info ~keeper_name
+                   "turn rolled over at input limit runtime=%s peak_tokens=%d input_limit=%d"
+                   runtime_id peak_tokens input_limit;
+                 Ok
+                   (Runtime_agent.Yield
+                      (Runtime_agent.Input_limit_passed { peak_tokens; input_limit })))
+            | Some _, Answered_with (Some _)
+            | Some _, (Answered_with None | No_answer_this_invocation)
+            | None, (Answered_with _ | No_answer_this_invocation) -> Ok Runtime_agent.Continue))
 ;;
 
 (* What a window that stays keeps where it last sent it. *)
@@ -2667,6 +2765,7 @@ let bounded_model_input_projection
         ~turn_context:(List.exists Runtime_model_input_tail_window.is_extra_context messages)
         ~turn_boundary:(turn_boundary_for_ledger ctx.turn_boundary)
     in
+    watch_composed state.rollover ~opens_turn ~on_ledger:(Option.is_some !(state.ledger));
     let finished_turn =
       finished_turn_for_ledger ~finished_turn_results ~base_path:demotion_base_path
         ~turn_boundary:ctx.turn_boundary
@@ -3609,6 +3708,10 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                        ~usage
                    in
                    state.ledger := Some observation.Keeper_model_input_ledger.ledger;
+                   watch_answered state.rollover
+                     ~input_tokens:
+                       (Keeper_model_input_ledger.last_input_tokens
+                          observation.Keeper_model_input_ledger.ledger);
                    let line =
                      Yojson.Safe.to_string
                        (Keeper_model_input_ledger.observation_to_json observation)
@@ -3636,7 +3739,9 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                         "model input ledger runtime=%s %s"
                         ctx.runtime_id
                         line)
-                 | None -> ());
+                 (* A response to no request this attempt composed: its count
+                    is not the boundary's, and the boundary closes nothing. *)
+                 | None -> watch_answered state.rollover ~input_tokens:None);
                 Agent_core.Hooks.Continue
               | Agent_core.Hooks.AfterRestoredTurn _
               | Agent_core.Hooks.BeforeTurn _
@@ -4068,21 +4173,17 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                  (compose messages))
       }
     in
-    (* The ledger's AfterTurn hook records the provider's count of each
-       request before its tools run, so at the tool boundary its last count is
-       the request the boundary follows. A boundary this invocation reached
-       without an AfterTurn of its own follows a restored response, whose
-       count the ledger may not hold; it closes nothing. *)
+    (* The ledger's AfterTurn hook tells the watch the provider's count of
+       each request before its tools run, so at a tool boundary the watch holds
+       the count of the request the boundary follows. Each invocation starts
+       with no answer: a boundary it reaches before an AfterTurn of its own
+       follows a restored response and closes nothing. *)
     let cooperative_yield_probe =
       closing_at_input_limit ~keeper_name:ctx.keeper_name ~runtime_id:ctx.runtime_id
-        ~request_input:ctx.request_input
+        ~request_input:ctx.request_input ~past_input_limit:ctx.past_input_limit
+        ~continues:ctx.continues
         ~input_limit:(lazy (input_limit_of_provider_config config.Runtime_agent.provider_cfg))
-        ~answered_input_tokens:(fun () ->
-          match !observed_provider_turn_ordinal with
-          | None -> None
-          | Some (_ : int) ->
-            Option.bind !(state.ledger) Keeper_model_input_ledger.last_input_tokens)
-        ctx.cooperative_yield_probe
+        ~watch:state.rollover ctx.cooperative_yield_probe
     in
     (* Explicit stream stall detection is handled by AGENT_CORE's
        [stream_idle_timeout_s]. No separate liveness FSM for the common
@@ -4148,6 +4249,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
           let prepared = Result.map
             (fun (config, checkpoint, input) ->
               observed_provider_turn_ordinal := None;
+              watch_invocation_started state.rollover;
               saved_provider_turn_ordinal := None;
               preparing_provider_turn := None;
               serialized_request := None;

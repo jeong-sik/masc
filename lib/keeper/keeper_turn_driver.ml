@@ -2047,6 +2047,7 @@ let run_named
         | None ->
           { Keeper_turn_driver_try_provider.boundary = Keeper_carried_front.Turn_boundary { end_atom = 0 }
           ; this_turn = None
+          ; continues = Keeper_turn_log_store.No_rolled_over_turn
           }) in
       let turn_boundary = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
         (Eio.Lazy.force turn_starts).Keeper_turn_driver_try_provider.boundary) in
@@ -3645,6 +3646,18 @@ let run_named
             ; enable_thinking = inference_policy.attempt_enable_thinking
             ; preserve_thinking = inference_policy.attempt_preserve_thinking
             ; cooperative_yield_probe
+            ; (* Only the heartbeat lane rolls a turn over: its next cycle is
+                 a new turn that takes the work up. A chat operation would end
+                 its stream with no answer, and a run with no lane has no next
+                 cycle (RFC turn-rolls-over-when-one-turn-overflows-the-window,
+                 D8). *)
+              past_input_limit =
+                (match runtime_retry_deferral with
+                 | Some { continuation = Restart_cycle; on_deferred = _ } ->
+                   Keeper_turn_driver_try_provider.Rolls_over
+                 | Some { continuation = Resume_operation_checkpoint _; on_deferred = _ } | None ->
+                   Keeper_turn_driver_try_provider.Runs_to_size_refusal)
+            ; continues = (Eio.Lazy.force turn_starts).Keeper_turn_driver_try_provider.continues
             ; agent_core_checkpoint
             ; on_request_evidence
             ; on_request_execution_ready

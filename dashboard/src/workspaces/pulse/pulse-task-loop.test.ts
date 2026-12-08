@@ -607,6 +607,27 @@ describe('pulse/pulse-task-loop', () => {
     })
   })
 
+  it('says the refresh failed, and keeps the earlier figures, when a reread after an answer finds no such route', async () => {
+    let calls = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls += 1
+      if (calls === 1) return jsonResponse({ data: { taskLoop: snapshot } })
+      return jsonResponse({ error: 'no such route' }, 404)
+    }))
+
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)'))
+
+    act(() => {
+      void refreshTaskLoop('7d', 'manual')
+    })
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-testid="pulse-task-loop-refresh-error"]')?.textContent)
+        .toContain('검증 루프 새로고침 실패')
+    })
+    expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)')
+  })
+
   it('shows the answer a window already holds, and reads nothing, when it is chosen again within the TTL', async () => {
     const requestedWindows = stubWindowReads((winVar) => jsonResponse({
       data: {

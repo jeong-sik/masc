@@ -192,7 +192,7 @@ export type StoreReadOpening<Q extends OperationType> =
       readonly environment: Environment
       readonly queryRef: PreloadedQuery<Q>
       readonly refreshing: boolean
-      readonly refreshError: ApiError | null
+      readonly refreshError: string | null
     }
 
 function openingBeforeAnswer<Q extends OperationType>(recorded: Observed<StoreReadReceipt>): StoreReadOpening<Q> {
@@ -208,14 +208,17 @@ function openingBeforeAnswer<Q extends OperationType>(recorded: Observed<StoreRe
   }
 }
 
-function refreshErrorOf(recorded: Observed<StoreReadReceipt>): ApiError | null {
+/** The words of what became of the last read when it did not answer. */
+function refreshErrorOf(recorded: Observed<StoreReadReceipt>): string | null {
   switch (recorded.kind) {
     case 'failed':
-      return recorded.error
-    case 'value':
-    case 'loading':
+      return recorded.error.message
+    // A read that finds nothing (a 404) is no answer either.
     case 'absent':
     case 'unreported':
+      return recorded.reason ?? null
+    case 'value':
+    case 'loading':
       return null
   }
 }

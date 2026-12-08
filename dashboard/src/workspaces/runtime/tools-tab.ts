@@ -327,7 +327,7 @@ function ToolsMcpClientsSection() {
               <${Suspense} fallback=${html`<${ToolsMcpClientsLoadingFallback} />`}>
                 <${ToolsTabMcpClientsReader}
                   queryRef=${opening.queryRef}
-                  refreshError=${opening.refreshError === null ? null : opening.refreshError.message}
+                  refreshError=${opening.refreshError}
                   refreshing=${opening.refreshing}
                   onRefresh=${readAgain}
                 />

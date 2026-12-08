@@ -462,7 +462,7 @@ export function PulseTaskLoopCard(props: {
               <${Suspense} fallback=${html`<${PulseTaskLoopLoadingFallback} />`}>
                 <${PulseTaskLoopReader}
                   queryRef=${opening.queryRef}
-                  refreshError=${opening.refreshError === null ? null : opening.refreshError.message}
+                  refreshError=${opening.refreshError}
                 />
               <//>
             <//>

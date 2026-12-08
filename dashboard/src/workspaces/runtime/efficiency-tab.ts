@@ -369,7 +369,7 @@ function EfficiencyCacheStatsSection(props: {
               <${Suspense} fallback=${html`<${EfficiencyCacheStatsLoadingFallback} />`}>
                 <${EfficiencyTabCacheStatsReader}
                   queryRef=${opening.queryRef}
-                  refreshError=${opening.refreshError === null ? null : opening.refreshError.message}
+                  refreshError=${opening.refreshError}
                   refreshing=${opening.refreshing}
                   onRefresh=${readAgain}
                   onSummary=${onSummary}

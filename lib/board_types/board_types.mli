@@ -699,19 +699,19 @@ type posts_source_failure =
 type posts_unsettled_write_kind =
   | Append_write
   | Rewrite_write
-(** How the unknown write attempted to publish [intended_bytes]: appended
+(** How the unknown write attempted to publish [intended_content]: appended
     after [expected]'s cursor, or a full-file replacement of it. *)
 
 type posts_unsettled_write = {
   expected : posts_source_observation;
   kind : posts_unsettled_write_kind;
-  intended_bytes : string;
+  intended_content : Fs_compat.Private_jsonl_content.t;
 }
 (** Settlement evidence retained when a write outcome is unknown. [expected]
     is the pre-write observation the write was issued against, and
-    [intended_bytes] is the exact full-file content the write attempted to
+    [intended_content] is the exact full-file content the write attempted to
     publish. A nonwrite verdict must consult the recorded transaction
-    failure together with both [expected]'s bytes and [intended_bytes];
+    failure together with both [expected]'s content and [intended_content];
     comparing current bytes against one earlier snapshot alone cannot rule
     out a late completion from a cancelled call's worker. *)
 
@@ -822,7 +822,7 @@ type comments_write_kind = Comments_append | Comments_rewrite
 type comments_unsettled_write = {
   expected : comments_source_observation;
   kind : comments_write_kind;
-  intended_bytes : string;
+  intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type comments_recovery_receipt = {
@@ -904,7 +904,7 @@ type sub_boards_write_kind = Policy_append | Policy_rewrite
 type sub_boards_pending_write = {
   policy_before : sub_boards_source_observation;
   policy_kind : sub_boards_write_kind;
-  policy_intended_bytes : string;
+  policy_intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type sub_boards_publication = {
@@ -969,7 +969,7 @@ type reactions_source_failure =
 
 type reactions_pending_write = {
   reaction_before : reactions_source_observation;
-  reaction_intended_bytes : string;
+  reaction_intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type reactions_publication = {
@@ -1089,7 +1089,7 @@ type deletion_state =
   | Deletion_unsettled of {
       before : deletion_observation;
       attempt : deletion_attempt;
-      intended_bytes : string;
+      intended_content : Fs_compat.Private_jsonl_content.t;
       failure : deletion_failure;
       diagnostics : deletion_diagnostic list;
     }
@@ -1149,7 +1149,7 @@ type votes_write_kind = Vote_append | Vote_rewrite
 type votes_pending_write = {
   vote_before : votes_source_observation;
   vote_kind : votes_write_kind;
-  vote_intended_bytes : string;
+  vote_intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type votes_publication = {

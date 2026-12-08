@@ -11,26 +11,17 @@ type row =
       diagnostics : Board_content_json.diagnostic list;
     }
 
-module Snapshot_bytes_cache = struct
-  module Bytes_key = struct
-    type t = string
+module Content = Fs_compat.Private_jsonl_content
 
-    let equal (a : string) (b : string) = a == b
+module Snapshot_content_cache = struct
+  module Content_key = struct
+    type t = Content.t
 
-    let hash (s : string) =
-      let len = String.length s in
-      if len = 0 then 0
-      else if len <= 64 then Hashtbl.hash s
-      else begin
-        let h = ref len in
-        for i = len - 64 to len - 1 do
-          h := (!h * 31) + Char.code (String.unsafe_get s i)
-        done;
-        !h
-      end
+    let equal (a : t) (b : t) = a == b
+    let hash = Content.length
   end
 
-  module Table = Ephemeron.K1.Make (Bytes_key)
+  module Table = Ephemeron.K1.Make (Content_key)
 
   type 'a t = {
     mu : Stdlib.Mutex.t;
@@ -57,8 +48,8 @@ type posts_index = {
   covered_bytes : int;
 }
 
-let posts_cache : posts_index Snapshot_bytes_cache.t =
-  Snapshot_bytes_cache.create 8
+let posts_cache : posts_index Snapshot_content_cache.t =
+  Snapshot_content_cache.create 8
 
 let is_whitespace = function
   | ' ' | '\012' | '\n' | '\r' | '\t' -> true
@@ -98,6 +89,40 @@ let iter_lines_with_offsets bytes f =
   in
   loop 1 0
 
+(* A line that started in an earlier piece waits in [carry] until its newline
+   or the end of the content; only such a line is copied. *)
+let iter_content_lines content f =
+  let line_number = ref 1 in
+  let emit ~offset text ~start ~stop ~has_newline =
+    f ~line_number:!line_number ~offset ~text ~start ~stop ~has_newline;
+    incr line_number
+  in
+  let carry = Buffer.create 0 and carry_offset = ref 0 in
+  Content.fold_pieces content ~init:() ~f:(fun () ~offset piece ->
+    let len = String.length piece in
+    let rec loop pos =
+      if pos < len then
+        match String.index_from_opt piece pos '\n' with
+        | Some nl ->
+          if Buffer.length carry = 0
+          then emit ~offset:(offset + pos) piece ~start:pos ~stop:nl ~has_newline:true
+          else begin
+            Buffer.add_substring carry piece pos (nl - pos);
+            let text = Buffer.contents carry in
+            Buffer.clear carry;
+            emit ~offset:!carry_offset text ~start:0 ~stop:(String.length text) ~has_newline:true
+          end;
+          loop (nl + 1)
+        | None ->
+          if Buffer.length carry = 0 then carry_offset := offset + pos;
+          Buffer.add_substring carry piece pos (len - pos)
+    in
+    loop 0);
+  if Buffer.length carry > 0 then begin
+    let text = Buffer.contents carry in
+    emit ~offset:!carry_offset text ~start:0 ~stop:(String.length text) ~has_newline:false
+  end
+
 let decode ~line text =
   if not (slice_has_content text ~start:0 ~stop:(String.length text)) then Blank
   else
@@ -116,11 +141,28 @@ let decode ~line text =
         diagnostics = [];
       }
 
-let register_snapshot ~bytes ~by_id ~slices ~covered_bytes =
-  Snapshot_bytes_cache.replace posts_cache bytes { by_id; slices; covered_bytes }
+let content_lines content =
+  let lines = ref [] and ends_in_fragment = ref false in
+  iter_content_lines content (fun ~line_number:_ ~offset:_ ~text ~start ~stop ~has_newline ->
+    lines := String.sub text start (stop - start) :: !lines;
+    ends_in_fragment := not has_newline);
+  List.rev (if !ends_in_fragment then !lines else "" :: !lines)
 
-let register_append ~before_bytes ~after_bytes ~offset ~length (post : Board_types.post) =
-  match Snapshot_bytes_cache.find_opt posts_cache before_bytes with
+let rewrite_snapshot_receipt ~content result =
+  Fs_compat.private_jsonl_cursor_success_receipt result
+  |> Result.map (fun (receipt : Fs_compat.Private_jsonl_cursor.t
+                       Fs_compat.private_jsonl_success_receipt) ->
+    { Fs_compat.value = { Fs_compat.content; cursor = receipt.value };
+      settlement_error = receipt.settlement_error })
+
+let register_snapshot ~content ~by_id ~slices ~covered_bytes =
+  Snapshot_content_cache.replace posts_cache content { by_id; slices; covered_bytes }
+
+let line_is_canonical line =
+  is_canonical_slice line ~start:0 ~stop:(String.length line - 1) ~has_newline:true
+
+let register_append ~before ~after ~line (post : Board_types.post) =
+  match Snapshot_content_cache.find_opt posts_cache before with
   | None -> ()
   | Some prev ->
     let id = Board_types.Post_id.to_string post.id in
@@ -130,29 +172,31 @@ let register_append ~before_bytes ~after_bytes ~offset ~length (post : Board_typ
       | None -> 0
     in
     let by_id = String_map.add id post prev.by_id in
+    let offset = Content.length before and length = String.length line in
+    let canonical = line_is_canonical line in
     let slices =
-      if is_canonical_slice after_bytes ~start:offset ~stop:(offset + length - 1) ~has_newline:true
+      if canonical
       then String_map.add id { offset; length } prev.slices
       else String_map.remove id prev.slices
     in
     let covered_bytes =
-      if is_canonical_slice after_bytes ~start:offset ~stop:(offset + length - 1) ~has_newline:true
+      if canonical
       then prev.covered_bytes - prev_slice_len + length
       else prev.covered_bytes - prev_slice_len
     in
-    Snapshot_bytes_cache.replace posts_cache after_bytes { by_id; slices; covered_bytes }
+    Snapshot_content_cache.replace posts_cache after { by_id; slices; covered_bytes }
 
-let parse_snapshot_index bytes =
+let parse_snapshot_index content =
   let by_id = ref String_map.empty in
   let slices = ref String_map.empty in
   let covered = ref 0 in
   let rejected = ref false in
   let exception Bad_row in
   (try
-     iter_lines_with_offsets bytes (fun ~line_number ~start ~stop ~has_newline ->
-       if slice_has_content bytes ~start ~stop then begin
-         let text = String.sub bytes start (stop - start) in
-         match decode ~line:line_number text with
+     iter_content_lines content (fun ~line_number ~offset ~text ~start ~stop ~has_newline ->
+       if slice_has_content text ~start ~stop then begin
+         let line = String.sub text start (stop - start) in
+         match decode ~line:line_number line with
          | Blank -> ()
          | Rejected _ ->
            rejected := true;
@@ -165,9 +209,9 @@ let parse_snapshot_index bytes =
              | Some s -> s.length
              | None -> 0
            in
-           if is_canonical_slice bytes ~start ~stop ~has_newline then begin
+           if is_canonical_slice text ~start ~stop ~has_newline then begin
              let length = stop - start + 1 in
-             slices := String_map.add id { offset = start; length } !slices;
+             slices := String_map.add id { offset; length } !slices;
              covered := !covered - prev_len + length
            end else begin
              slices := String_map.remove id !slices;
@@ -178,13 +222,13 @@ let parse_snapshot_index bytes =
   if !rejected then Error (Board_types.Io_error "Board data is unavailable.")
   else
     let index = { by_id = !by_id; slices = !slices; covered_bytes = !covered } in
-    Snapshot_bytes_cache.replace posts_cache bytes index;
+    Snapshot_content_cache.replace posts_cache content index;
     Ok index
 
 let get_index (snapshot : Fs_compat.private_jsonl_snapshot) =
-  match Snapshot_bytes_cache.find_opt posts_cache snapshot.bytes with
+  match Snapshot_content_cache.find_opt posts_cache snapshot.content with
   | Some index -> Ok index
-  | None -> parse_snapshot_index snapshot.bytes
+  | None -> parse_snapshot_index snapshot.content
 
 let all_in_snapshot snapshot =
   match get_index snapshot with
@@ -203,15 +247,19 @@ type planned_post_row =
   | Reuse_slice of { key : string; post : Board_types.post; offset : int; length : int }
   | Fresh_line of { key : string; post : Board_types.post; line : string }
 
-let render_snapshot ?replacement ~base_bytes (table : (string, Board_types.post) Hashtbl.t) =
-  let index_opt = Snapshot_bytes_cache.find_opt posts_cache base_bytes in
+type rendered =
+  | Unchanged
+  | Rendered of { bytes : string; content : Content.t }
+
+let render_snapshot ?replacement ~base (table : (string, Board_types.post) Hashtbl.t) =
+  let index_opt = Snapshot_content_cache.find_opt posts_cache base in
   let replacement_id =
     Option.map (fun (p : Board_types.post) -> Board_types.Post_id.to_string p.id) replacement
   in
   let unchanged_fast_path =
     match replacement, index_opt with
     | None, Some idx
-      when idx.covered_bytes = String.length base_bytes
+      when idx.covered_bytes = Content.length base
            && Hashtbl.length table = String_map.cardinal idx.by_id ->
       let all_match = ref true in
       Hashtbl.iter
@@ -224,7 +272,7 @@ let render_snapshot ?replacement ~base_bytes (table : (string, Board_types.post)
       !all_match
     | None, _ | Some _, _ -> false
   in
-  if unchanged_fast_path then base_bytes
+  if unchanged_fast_path then Unchanged
   else
     let total_len, rows_rev =
       Hashtbl.fold
@@ -257,8 +305,9 @@ let render_snapshot ?replacement ~base_bytes (table : (string, Board_types.post)
         (0, [])
     in
     if total_len = 0 then begin
-      register_snapshot ~bytes:"" ~by_id:String_map.empty ~slices:String_map.empty ~covered_bytes:0;
-      ""
+      let content = Content.of_read "" in
+      register_snapshot ~content ~by_id:String_map.empty ~slices:String_map.empty ~covered_bytes:0;
+      Rendered { bytes = ""; content }
     end else begin
       let out = Bytes.create total_len in
       let by_id = ref String_map.empty in
@@ -267,7 +316,7 @@ let render_snapshot ?replacement ~base_bytes (table : (string, Board_types.post)
         | [] -> ()
         | Reuse_slice { key; post; offset; length } :: rest ->
           let start = dst - length in
-          Bytes.blit_string base_bytes offset out start length;
+          Content.blit base ~src_offset:offset out ~dst_offset:start ~len:length;
           by_id := String_map.add key post !by_id;
           slices := String_map.add key { offset = start; length } !slices;
           blit start rest
@@ -281,6 +330,7 @@ let render_snapshot ?replacement ~base_bytes (table : (string, Board_types.post)
       in
       blit total_len rows_rev;
       let bytes = Bytes.unsafe_to_string out in
-      register_snapshot ~bytes ~by_id:!by_id ~slices:!slices ~covered_bytes:total_len;
-      bytes
+      let content = Content.of_read bytes in
+      register_snapshot ~content ~by_id:!by_id ~slices:!slices ~covered_bytes:total_len;
+      Rendered { bytes; content }
     end

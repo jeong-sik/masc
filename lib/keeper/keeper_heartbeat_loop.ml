@@ -225,6 +225,10 @@ let due_schedule_service_of_cycle ~cycle_status ~stimuli_acked ~batch_has_due_sc
   | Turn_cycle_rested -> No_due_schedule_served
 ;;
 
+type turn_rollover =
+  | Turn_was_rolled_over
+  | No_rollover
+
 type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
@@ -241,6 +245,9 @@ type keepalive_turn_outcome = {
           admission failure has no channel for idle accounting. *)
   wake : Keeper_world_observation.cycle_wake;
       (** Read when the turn started, or when the cycle ended without one. *)
+  rollover : turn_rollover;
+      (** The next cycle starts at once after a rolled-over turn (RFC
+          turn-rolls-over-when-one-turn-overflows-the-window, R4). *)
 }
 
 (* The loop-local hint is the in-process view of
@@ -465,6 +472,7 @@ let after_failure_of_cycle_outcome ~now
   | Some
       ( Cycle.Completed _
       | Cycle.Checkpointed _
+      | Cycle.Rolled_over _
       | Cycle.Input_required _
       | Cycle.Cancelled _
       | Cycle.Skipped _ )
@@ -619,6 +627,7 @@ let interrupted_cycle_outcome ~(meta : keeper_meta) ~decided_channel ~wake =
   ; due_schedule = No_due_schedule_served
   ; decided_channel
   ; wake
+  ; rollover = No_rollover
   }
 ;;
 
@@ -646,6 +655,7 @@ let handle_cycle_exception
     ; due_schedule = No_due_schedule_served
     ; decided_channel
     ; wake
+    ; rollover = No_rollover
     })
 ;;
 
@@ -797,6 +807,10 @@ let batch_disposition_of_cycle_outcome
   | Some
       ( Cycle.Failed _
       | Cycle.Rested _
+      (* The turn that takes the work up receives the whole batch again,
+         attention included (RFC turn-rolls-over-when-one-turn-overflows-the-window,
+         R6). *)
+      | Cycle.Rolled_over _
       | Cycle.Input_required _
       | Cycle.Cancelled _
       | Cycle.Skipped _ )
@@ -838,6 +852,10 @@ let continuation_settlement_of_cycle_outcome
   | Some (Cycle.Rested _) ->
     (* The provider refused the request that carried the evidence, so the
        model never saw it; a fresh turn after the rest carries it again. *)
+    Continuation_unsettled
+  | Some (Cycle.Rolled_over _) ->
+    (* The turn that takes the work up carries the evidence again and
+       settles it when it ends. *)
     Continuation_unsettled
   | Some
       ( Cycle.Completed _
@@ -1043,10 +1061,15 @@ let pending_at_tick_stimulus_remains ~ctx ~keeper_name =
    plain cadence start one only when the cycle acked its batch and more
    stimuli are pending; a wake does not cut a resting path's wait short
    (#34653). *)
-let next_cycle_starts_now ~after_failure ~stimuli_acked ~pending_stimulus =
-  match after_failure with
-  | Some (Continue_on_deferred_lane _) -> true
-  | Some (Wait_for_path_release _) | None ->
+let next_cycle_starts_now ~after_failure ~rollover ~stimuli_acked ~pending_stimulus =
+  match after_failure, rollover with
+  | Some (Continue_on_deferred_lane _), (Turn_was_rolled_over | No_rollover) -> true
+  (* The turn that takes up a rolled-over one runs at once (RFC
+     turn-rolls-over-when-one-turn-overflows-the-window, R4). A rolled-over
+     cycle leaves no wait; one that did would keep it. *)
+  | None, Turn_was_rolled_over -> true
+  | Some (Wait_for_path_release _), (Turn_was_rolled_over | No_rollover)
+  | None, No_rollover ->
     stimuli_acked && pending_stimulus ()
 ;;
 
@@ -1220,6 +1243,7 @@ let run_keepalive_unified_turn
     ; due_schedule = No_due_schedule_served
     ; decided_channel = None
     ; wake = !outcome_wake
+    ; rollover = No_rollover
     })
   else
     (* Only a reactive turn that actually opens can pull the next self-wake
@@ -1270,6 +1294,7 @@ let run_keepalive_unified_turn
       | Some
           ( Cycle.Completed _
           | Cycle.Checkpointed _
+          | Cycle.Rolled_over _
           | Cycle.Input_required _
           | Cycle.Cancelled _
           | Cycle.Skipped _
@@ -1700,7 +1725,8 @@ let run_keepalive_unified_turn
             Keeper_turn_broadcast.succeeded
               ~keeper_name:meta.name ~elapsed_ms:meta.runtime.usage.last_latency_ms;
             Turn_cycle_turn_succeeded
-          | Some (Cycle.Checkpointed _ | Cycle.Input_required _) -> Turn_cycle_turn_succeeded
+          | Some (Cycle.Checkpointed _ | Cycle.Rolled_over _ | Cycle.Input_required _) ->
+            Turn_cycle_turn_succeeded
           | Some (Cycle.Failed _) -> Turn_cycle_turn_failed
           (* The phase gate ended the cycle before a turn ran. *)
           | Some (Cycle.Cancelled _ | Cycle.Skipped _)
@@ -1722,6 +1748,18 @@ let run_keepalive_unified_turn
                  (Keeper_heartbeat_source_batch.selections !source_batch))
       ; decided_channel = !decided_channel
       ; wake
+      ; rollover =
+          (match !cycle_outcome_ref with
+           | Some (Cycle.Rolled_over _) -> Turn_was_rolled_over
+           | Some
+               ( Cycle.Completed _
+               | Cycle.Checkpointed _
+               | Cycle.Input_required _
+               | Cycle.Cancelled _
+               | Cycle.Skipped _
+               | Cycle.Failed _
+               | Cycle.Rested _ )
+           | None -> No_rollover)
       }
     with
     | exn when Keeper_registry_types.is_operator_interrupt exn ->
@@ -1769,6 +1807,7 @@ let run_keepalive_unified_turn
     ; due_schedule = No_due_schedule_served
     ; decided_channel = None
     ; wake = !outcome_wake
+    ; rollover = No_rollover
     }
   | Ok
       (`Busy
@@ -1782,6 +1821,7 @@ let run_keepalive_unified_turn
     ; due_schedule = No_due_schedule_served
     ; decided_channel = None
     ; wake = !outcome_wake
+    ; rollover = No_rollover
     }
   | Error error ->
     let cycle_status = owner_turn_rejection_cycle_status error in
@@ -1802,6 +1842,7 @@ let run_keepalive_unified_turn
     ; due_schedule = No_due_schedule_served
     ; decided_channel = None
     ; wake = !outcome_wake
+    ; rollover = No_rollover
     }
 ;;
 
@@ -2009,6 +2050,7 @@ let run_heartbeat_loop
                     (deferred_runtime_lane
                        ~assignment_id:
                          (Keeper_meta_contract.runtime_id_of_meta meta_current))
+            ; rollover = No_rollover
             })
           else (
             (* Cycle 43: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
@@ -2144,14 +2186,20 @@ let run_heartbeat_loop
            41 minutes, 2026-09-09, #34653). The queue keeps the stimulus; the
            wakeup is consumed when the wait ends. *)
         let cycle_now = cadence_now () in
-        adaptive_idle :=
-          adaptive_idle_after_cycle
-            ~wake:turn_outcome.wake
-            ~cycle_status:turn_outcome.cycle_status
-            ~decided_channel:turn_outcome.decided_channel
-            ~due_schedule:turn_outcome.due_schedule
-            ~now:cycle_now
-            !adaptive_idle;
+        (* A rolled-over turn did not finish the work its wake was for. The
+           boundary stays as it was, so the turn that takes the work up at once
+           runs under the same wake. *)
+        (match turn_outcome.rollover with
+         | Turn_was_rolled_over -> ()
+         | No_rollover ->
+           adaptive_idle :=
+             adaptive_idle_after_cycle
+               ~wake:turn_outcome.wake
+               ~cycle_status:turn_outcome.cycle_status
+               ~decided_channel:turn_outcome.decided_channel
+               ~due_schedule:turn_outcome.due_schedule
+               ~now:cycle_now
+               !adaptive_idle);
         (match turn_outcome.after_failure with
          | Some (Continue_on_deferred_lane { next_runtime_id }) ->
            Log.Keeper.info
@@ -2233,6 +2281,7 @@ let run_heartbeat_loop
         let next_cycle_now =
           next_cycle_starts_now
             ~after_failure:turn_outcome.after_failure
+            ~rollover:turn_outcome.rollover
             ~stimuli_acked:turn_outcome.stimuli_acked
             ~pending_stimulus:(fun () ->
               pending_stimulus_remains ~ctx ~keeper_name:m.name)

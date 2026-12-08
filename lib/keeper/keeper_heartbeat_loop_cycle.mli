@@ -3,6 +3,10 @@
 type cycle_outcome =
   | Completed of { meta : Keeper_meta_contract.keeper_meta }
   | Checkpointed of { meta : Keeper_meta_contract.keeper_meta }
+  | Rolled_over of { meta : Keeper_meta_contract.keeper_meta }
+      (** {!Keeper_unified_turn.Turn_rolled_over}: the next cycle runs at once
+          and takes the same inputs (RFC
+          turn-rolls-over-when-one-turn-overflows-the-window, R4, R6). *)
   | Input_required of Keeper_meta_contract.keeper_meta
   | Cancelled of Keeper_meta_contract.keeper_meta
   | Skipped of Keeper_meta_contract.keeper_meta

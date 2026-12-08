@@ -37,6 +37,7 @@ module Observations = Keeper_heartbeat_loop_observations
 type cycle_outcome =
   | Completed of { meta : keeper_meta }
   | Checkpointed of { meta : keeper_meta }
+  | Rolled_over of { meta : keeper_meta }
   | Input_required of keeper_meta
   | Cancelled of keeper_meta
   | Skipped of keeper_meta
@@ -54,7 +55,8 @@ let turn_disposition outcome =
   let module D = Keeper_reaction_ledger.Turn_disposition in
   match outcome with
   | Completed _ -> D.Completed
-  | Checkpointed _ -> D.Checkpointed
+  (* The rolled-over turn saved its tool results as a checkpoint does. *)
+  | Checkpointed _ | Rolled_over _ -> D.Checkpointed
   | Input_required _ -> D.Input_required
   | Cancelled _ -> D.Cancelled
   | Skipped _ -> D.Skipped
@@ -65,6 +67,7 @@ let turn_disposition outcome =
 let meta = function
   | Completed { meta; _ }
   | Checkpointed { meta; _ }
+  | Rolled_over { meta; _ }
   | Input_required meta
   | Cancelled meta
   | Skipped meta
@@ -76,12 +79,13 @@ let meta = function
 let deferred_runtime_lane = function
   | Failed { failure; _ } -> failure.Keeper_unified_turn.deferred_runtime_lane
   | Rested { deferred_runtime_lane; _ } -> deferred_runtime_lane
-  | Completed _ | Checkpointed _ | Input_required _ | Cancelled _ | Skipped _ ->
+  | Completed _ | Checkpointed _ | Rolled_over _ | Input_required _ | Cancelled _ | Skipped _ ->
     None
 ;;
 
 let recorded_pulse ~turn_started = function
-  | Completed _ | Checkpointed _ | Input_required _ | Failed _ | Rested _ -> turn_started
+  | Completed _ | Checkpointed _ | Rolled_over _ | Input_required _ | Failed _ | Rested _ ->
+    turn_started
   | Cancelled _ | Skipped _ -> false
 ;;
 
@@ -207,6 +211,9 @@ let run_keeper_cycle_admitted
   | Ok (Keeper_unified_turn.Turn_checkpointed { meta }) ->
     record_pulse Keeper_turn_pulse.Turn_ok;
     Checkpointed { meta }
+  | Ok (Keeper_unified_turn.Turn_rolled_over { meta }) ->
+    record_pulse Keeper_turn_pulse.Turn_ok;
+    Rolled_over { meta }
   | Ok (Keeper_unified_turn.Turn_input_required updated) ->
     record_pulse Keeper_turn_pulse.Turn_ok;
     Input_required updated

@@ -73,6 +73,7 @@ let turn_failure_of_error
 type turn_success =
   | Turn_completed of { meta : keeper_meta }
   | Turn_checkpointed of { meta : keeper_meta }
+  | Turn_rolled_over of { meta : keeper_meta }
   | Turn_input_required of keeper_meta
   | Turn_cancelled of keeper_meta
   | Turn_skipped of keeper_meta
@@ -84,9 +85,9 @@ type turn_success =
 
 let turn_success_of_stop_reason ~meta = function
   | Runtime_agent.Completed _ -> Turn_completed { meta }
-  | Runtime_agent.Yielded_to_durable_stimulus _
-  | Runtime_agent.Rolled_over _ ->
+  | Runtime_agent.Yielded_to_durable_stimulus _ ->
     Turn_checkpointed { meta }
+  | Runtime_agent.Rolled_over _ -> Turn_rolled_over { meta }
   | Runtime_agent.InputRequired _ -> Turn_input_required meta
 ;;
 
@@ -515,6 +516,25 @@ let run_keeper_cycle
                    ~not_before:(Time_compat.now ())
                    observation.pending_board_events
                in
+               (* Whether this turn takes up one that rolled over at the input
+                  limit: the turn log's last unit says so, before and after
+                  this turn's admission alike (RFC
+                  turn-rolls-over-when-one-turn-overflows-the-window, D4). A
+                  log this process cannot read says no. *)
+               let continuation =
+                 match
+                   Keeper_turn_log_store.read_tail_and_unit_end
+                     (Keeper_turn_log_store.path_for_keepers_dir
+                        ~keepers_dir:(Workspace.keepers_runtime_dir config)
+                        ~keeper_id:meta.name)
+                 with
+                 | Ok (tail, unit_end) ->
+                   Keeper_turn_log_store.continuation
+                     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+                     tail unit_end
+                 | Error (_ : Keeper_turn_log_store.read_error) ->
+                   Keeper_turn_log_store.No_rolled_over_turn
+               in
                let render_prompt,prompt_parts =
                  Keeper_turn_preview.with_preparation ~writer:(Some preview)
                    ~turn_ref:(Some preparation_turn_ref) ~phase:Keeper_turn_preview.Prompt_preparation (fun () ->
@@ -528,6 +548,7 @@ let run_keeper_cycle
                      ~wiki_contents
                      ~lane_updates
                      ~scheduled_wake_prior_attempts
+                     ~continuation
                      ~observation
                      () in
                  let render_prompt ?workspace_memory_access own_recent_actions tools =
@@ -1306,7 +1327,7 @@ let run_keeper_cycle
        let outcome : Keeper_transition_audit.completed_turn_outcome option =
          match success with
          | Turn_completed _ -> Some Turn_substantive
-         | Turn_checkpointed _ | Turn_input_required _ -> Some Turn_deferred
+         | Turn_checkpointed _ | Turn_rolled_over _ | Turn_input_required _ -> Some Turn_deferred
          | Turn_rested _ -> Some Keeper_transition_audit.Turn_rested
          | Turn_cancelled _ | Turn_skipped _ -> None
        in

@@ -4878,13 +4878,18 @@ describe('WorkflowsTab DOM integration', () => {
     })
   })
 
-  it('keeps the Patchbay editor mounted across awaiting_answer -> answered, so the rack is read once and what it holds stays', async () => {
+  it('keeps the Patchbay editor mounted across awaiting_answer -> answered and hands it the goals each later read brings', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-patchbay-host' })
     let resolveGraphql!: (res: Response) => void
     const pendingGraphql = new Promise<Response>((resolve) => {
       resolveGraphql = resolve
     })
+    let workflowsQueryCalls = 0
     let patchbayQueryCalls = 0
+    // Every query that reads `planning` writes the same record of the Relay store, so they all answer from one list.
+    let serverGoals = [jsonGoal('g-late', '뒤늦게 도착한 목표', 'EXECUTING')]
+    const planningAnswer = () =>
+      planningResponse({ __typename: 'PlanningSnapshot', goals: serverGoals }, { clients: [] })
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -4896,7 +4901,18 @@ describe('WorkflowsTab DOM integration', () => {
           return jsonResponse({
             data: {
               patchbay: {
-                groups: [],
+                groups: [
+                  {
+                    id: 'builders',
+                    name: 'builders',
+                    description: '',
+                    instructions: '',
+                    goals: ['g-late', 'g-later'],
+                    members: [{ name: 'k-rack', status: 'IDLE' }],
+                    inboxDepth: 0,
+                    inboxItems: [],
+                  },
+                ],
                 refusedGroups: [],
                 unresolvedKeepers: [],
                 patches: [],
@@ -4904,7 +4920,7 @@ describe('WorkflowsTab DOM integration', () => {
                 availableTools: [],
                 availableAddons: [],
                 goalThroughput: {
-                  activeGoalCount: 0,
+                  activeGoalCount: 2,
                   patchedGroupCount: 0,
                   idleVoiceCount: 1,
                   busyVoiceCount: 0,
@@ -4914,14 +4930,17 @@ describe('WorkflowsTab DOM integration', () => {
                   linkedGoalIds: [],
                 },
                 stateError: null,
-                configuredKeeperNames: [],
+                configuredKeeperNames: ['k-rack'],
                 aiCoverAvailable: false,
               },
             },
           })
         }
-        if (combined.includes('WorkflowsTabQuery')) return pendingGraphql
-        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+        if (combined.includes('WorkflowsTabQuery')) {
+          workflowsQueryCalls += 1
+          if (workflowsQueryCalls === 1) return pendingGraphql
+        }
+        return planningAnswer()
       }
       if (url === '/api/v1/lane-addons') {
         return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
@@ -4944,6 +4963,8 @@ describe('WorkflowsTab DOM integration', () => {
       return jsonResponse({})
     })
 
+    const goalTags = () => [...container.querySelectorAll('.pb-goal-tag')].map((el) => el.textContent?.trim())
+
     await act(async () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
@@ -4955,29 +4976,33 @@ describe('WorkflowsTab DOM integration', () => {
       expect(el).not.toBeNull()
       return el
     })
+    // No goal has been read yet, so the group's goal tags can only show ids.
     await waitFor(() => {
-      expect(patchbayQueryCalls).toBe(1)
+      expect(goalTags()).toEqual(['g-late', 'g-later'])
     })
+    expect(patchbayQueryCalls).toBe(1)
     expect(workflowsQueryPreparation.value.kind).not.toBe('answered')
 
     await act(async () => {
-      resolveGraphql(
-        planningResponse(
-          { __typename: 'PlanningSnapshot', goals: [jsonGoal('g-late', '뒤늦게 도착한 목표', 'EXECUTING')] },
-          { clients: [] },
-        ),
-      )
+      resolveGraphql(planningAnswer())
     })
     await waitFor(() => {
-      expect(workflowsQueryPreparation.value.kind).toBe('answered')
+      expect(goalTags()).toEqual(['뒤늦게 도착한 목표', 'g-later'])
     })
-    await act(async () => {
-      await Promise.resolve()
-    })
-
+    expect(workflowsQueryPreparation.value.kind).toBe('answered')
     expect(container.querySelectorAll('[data-testid="patchbay-rack-root"]')).toHaveLength(1)
     expect(container.querySelector('[data-testid="patchbay-rack-root"]')).toBe(rackBefore)
     expect(patchbayQueryCalls).toBe(1)
+
+    // A later read of the Lanes query reaches the editor too, and still does not replace it.
+    serverGoals = [...serverGoals, jsonGoal('g-later', '새로 읽어 온 목표', 'EXECUTING')]
+    await act(async () => {
+      fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(goalTags()).toEqual(['뒤늦게 도착한 목표', '새로 읽어 온 목표'])
+    })
+    expect(container.querySelector('[data-testid="patchbay-rack-root"]')).toBe(rackBefore)
   })
 })
 

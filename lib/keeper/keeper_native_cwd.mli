@@ -41,3 +41,17 @@ val codex_home
     operator installed for their own use (#55195). MASC writes nothing in
     it. The login is not here: the account home stays the client's
     [CODEX_HOME]. *)
+
+val muse_home
+  :  config_dir:string option
+  -> base_path:string
+  -> keeper_name:string
+  -> (string, string) result
+(** The HOME a Muse Code Keeper's host starts with:
+    [<config_dir>/official-clients/<sha256 of the canonical base path>/muse-homes/<sha256 of the Keeper name>],
+    made as {!resolve} makes a private cwd and refused for the same reasons,
+    whatever the Keeper's sandbox. With the server's HOME the host loaded the
+    operator's muse settings, plugins, skills and rules (#54680). It is kept
+    across starts, so the host's sessions stay where a resumed session looks.
+    The host's start places the links to the operator's sign-in in it
+    ({!Runtime_muse_home.prepare}). *)

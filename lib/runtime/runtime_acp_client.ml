@@ -3402,9 +3402,10 @@ let muse_skills_off_args ~key names =
    and [full] run in the Keeper's repository, [none] in a fresh empty
    temporary directory (the host also walks up to an ancestor that has a VCS
    marker, so a temporary directory under a repository would load that
-   ancestor's [.mcp.json]). MASC gives the host no settings of its own, so
-   the operator's muse settings ([mcpServers]) and those [.mcp.json] files
-   stay loaded. A server named [masc] there does not conflict with the
+   ancestor's [.mcp.json]). The host's HOME is its own
+   ({!Runtime_muse_home}), so the operator's muse settings ([mcpServers]) do
+   not load; those [.mcp.json] files do. A server named [masc] there does
+   not conflict with the
    bridge (see [bridge_naming] in the Muse profile); under [none] and
    [read] the toolset below leaves its tools out, under [full] the host
    offers them. A repeated [-c] key makes the host refuse to run ("one
@@ -3559,7 +3560,8 @@ let foreground_process_mgr ~clock ?(grace_seconds = default_reap_grace_seconds) 
   Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds
 ;;
 
-let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture ?grok_host_use () =
+let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture ?grok_host_use
+    ?muse_home () =
   let profile = profile_of_driver config.driver in
   if String.trim config.cli_path = ""
   then Error (Invalid_config "cli_path must be non-empty")
@@ -3638,7 +3640,23 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
          | Error detail, (Ok _ | Error _) | Ok _, Error detail ->
            cleanup_gemini_dir ();
            Error (Invalid_config detail))
-      | Antigravity | Kimi_code | Mistral_vibe | Muse_code -> Ok (env, None, None)
+      | Muse_code ->
+        (* A Keeper's host gets its Keeper's HOME, kept across starts; any
+           other host an empty one that goes with it. *)
+        let* home =
+          match muse_home with
+          | Some home -> Ok home
+          | None -> create_isolated_workspace ~sw ~prefix:"muse-home" ()
+        in
+        (match
+           Result.bind (Runtime_muse_home.operator_sign_in ~env:server_env) (fun sign_in ->
+             Runtime_muse_home.prepare ~home sign_in)
+         with
+         | Ok () -> Ok (Runtime_muse_home.host_environment ~home env, None, None)
+         | Error detail ->
+           cleanup_gemini_dir ();
+           Error (Invalid_config detail))
+      | Antigravity | Kimi_code | Mistral_vibe -> Ok (env, None, None)
     in
     let* host_args =
       match grok_agent_profile with

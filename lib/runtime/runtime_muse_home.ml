@@ -1,0 +1,174 @@
+let ( let* ) = Result.bind
+
+type sign_in =
+  { settings_folder : string
+  ; login_keychain : string option
+  }
+
+let muse_folder = "muse"
+let auth_file = "auth.json"
+let auth_lock_file = ".auth.json.lock"
+let host_settings_folder = Filename.concat ".config" muse_folder
+
+let keychain_relative_path =
+  Filename.concat (Filename.concat "Library" "Keychains") "login.keychain-db"
+;;
+
+let variables_left_out =
+  [ "XDG_CONFIG_HOME"
+  ; "XDG_DATA_HOME"
+  ; "XDG_STATE_HOME"
+  ; "CODEX_HOME"
+  ; "CLAUDE_CONFIG_DIR"
+  ; "TBH_USER_SKILLS_HOME"
+  ]
+;;
+
+let entry_name entry =
+  match String.index_opt entry '=' with
+  | Some index -> String.sub entry 0 index
+  | None -> entry
+;;
+
+let absolute_variable ~env name =
+  let prefix = name ^ "=" in
+  Array.find_map
+    (fun entry ->
+       if String.starts_with ~prefix entry
+       then (
+         let value =
+           String.sub entry (String.length prefix) (String.length entry - String.length prefix)
+         in
+         if value <> "" && not (Filename.is_relative value) then Some value else None)
+       else None)
+    env
+;;
+
+let is_file path =
+  match Unix.stat path with
+  | st -> st.Unix.st_kind = Unix.S_REG
+  | exception Unix.Unix_error _ -> false
+;;
+
+let operator_sign_in ~env =
+  let home = absolute_variable ~env "HOME" in
+  let* settings_parent =
+    match absolute_variable ~env "XDG_CONFIG_HOME", home with
+    | Some config_home, (Some _ | None) -> Ok config_home
+    | None, Some home -> Ok (Filename.concat home ".config")
+    | None, None ->
+      Error
+        "ACP driver muse_code needs an absolute XDG_CONFIG_HOME or HOME in the server's \
+         environment to find the operator's sign-in"
+  in
+  let login_keychain =
+    Option.bind home (fun home ->
+      let path = Filename.concat home keychain_relative_path in
+      if is_file path then Some path else None)
+  in
+  Ok { settings_folder = Filename.concat settings_parent muse_folder; login_keychain }
+;;
+
+let links sign_in =
+  [ ( Filename.concat host_settings_folder auth_file
+    , Filename.concat sign_in.settings_folder auth_file )
+  ; ( Filename.concat host_settings_folder auth_lock_file
+    , Filename.concat sign_in.settings_folder auth_lock_file )
+  ]
+  @
+  match sign_in.login_keychain with
+  | Some keychain -> [ keychain_relative_path, keychain ]
+  | None -> []
+;;
+
+let is_folder path =
+  match Unix.lstat path with
+  | st -> st.Unix.st_kind = Unix.S_DIR
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+;;
+
+(* Each folder of [relative] under [home], made [0700] when it is missing. A
+   folder another start made at the same moment counts as made. *)
+let ensure_folders ~home relative =
+  List.fold_left
+    (fun made name ->
+       let* parent = made in
+       let path = Filename.concat parent name in
+       (match Unix.lstat path with
+        | (_ : Unix.stats) -> ()
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+          (try Unix.mkdir path 0o700 with
+           | Unix.Unix_error (Unix.EEXIST, _, _) -> ()));
+       if is_folder path then Ok path else Error (Printf.sprintf "%s is not a folder" path))
+    (Ok home)
+    (String.split_on_char '/' relative)
+  |> Result.map ignore
+;;
+
+let staged_links = Atomic.make 0
+
+(* A new link under a name of its own, renamed over [path]: a host that
+   starts at the same moment sees the old entry or the link, never neither. *)
+let replace_with_link ~path ~target =
+  let staged =
+    Printf.sprintf
+      "%s.masc-link-%d-%d"
+      path
+      (Unix.getpid ())
+      (Atomic.fetch_and_add staged_links 1)
+  in
+  Unix.symlink target staged;
+  match Unix.rename staged path with
+  | () -> Ok ()
+  | exception (Unix.Unix_error _ as exn) ->
+    (try Unix.unlink staged with
+     | Unix.Unix_error _ -> ());
+    raise exn
+;;
+
+let place_link ~path ~target =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> replace_with_link ~path ~target
+  | st ->
+    (match st.Unix.st_kind with
+     | Unix.S_DIR ->
+       Error (Printf.sprintf "%s is a folder, where MASC places a link to %s" path target)
+     | Unix.S_LNK when String.equal (Unix.readlink path) target -> Ok ()
+     | Unix.S_LNK | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
+       replace_with_link ~path ~target)
+;;
+
+let prepare ~home sign_in =
+  let place (relative, target) =
+    let* () = ensure_folders ~home (Filename.dirname relative) in
+    place_link ~path:(Filename.concat home relative) ~target
+  in
+  try
+    if not (is_folder home)
+    then Error (Printf.sprintf "the Muse host HOME %s is not a folder" home)
+    else
+      List.fold_left
+        (fun placed link ->
+           let* () = placed in
+           place link)
+        (Ok ())
+        (links sign_in)
+  with
+  | Unix.Unix_error (error, fn, arg) ->
+    Error
+      (Printf.sprintf
+         "could not prepare the Muse host HOME %s (%s: %s %s)"
+         home
+         (Unix.error_message error)
+         fn
+         arg)
+  | Sys_error detail ->
+    Error (Printf.sprintf "could not prepare the Muse host HOME %s: %s" home detail)
+;;
+
+let host_environment ~home env =
+  Array.to_list env
+  |> List.filter (fun entry -> not (List.mem (entry_name entry) variables_left_out))
+  |> Array.of_list
+  |> Runtime_child_environment.set [ "HOME", home ]
+;;

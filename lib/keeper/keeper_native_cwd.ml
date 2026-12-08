@@ -28,7 +28,14 @@
    profile. It is not the cwd: the cwd can be a checkout (a host tree), and
    the tools a Keeper runs would leave their dot folders in it.
    The login stays where it was: Codex keeps it in [$CODEX_HOME/auth.json]
-   by default, and [CODEX_HOME] is still the account home. *)
+   by default, and [CODEX_HOME] is still the account home.
+
+   A Muse Code Keeper starts with a HOME of its own under [muse-homes] for
+   the same reason: muse reads the operator's settings, plugins, skills and
+   rules through HOME (#54680). It stays across starts, so a session the
+   Keeper resumes is still in the host's session folder there. The host's
+   links back to the operator's sign-in are placed in it on every start
+   ([Runtime_muse_home]). *)
 
 type client =
   | Codex_app_server
@@ -42,6 +49,7 @@ let private_workspaces = function
 ;;
 
 let codex_homes = "codex-homes"
+let muse_homes = "muse-homes"
 
 let client_label = function
   | Codex_app_server -> "Codex"
@@ -161,4 +169,9 @@ let codex_home ~config_dir ~base_path ~keeper_name =
     private_folder ~config_dir ~base_path ~keeper_name
       ~what:(client_label Codex_app_server ^ " home")
       ~folder:codex_homes)
+;;
+
+let muse_home ~config_dir ~base_path ~keeper_name =
+  catching_file_errors (fun () ->
+    private_folder ~config_dir ~base_path ~keeper_name ~what:"Muse home" ~folder:muse_homes)
 ;;

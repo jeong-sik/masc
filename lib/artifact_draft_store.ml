@@ -339,7 +339,7 @@ let prepare ~base_path =
 
 let load_history ~base_path artifact_id =
   let file = path ~base_path artifact_id in
-  let* snapshot =
+  let* read =
     Fs_compat.read_owned_private_jsonl_durable_locked_result
       ~owner_uid:(Unix.geteuid ())
       ~ownership_root:base_path
@@ -354,6 +354,7 @@ let load_history ~base_path artifact_id =
       | Owned_transaction_failed err ->
         Journal_tx err)
   in
+  let snapshot = Fs_compat.snapshot_of_read read in
   if Fs_compat.Private_jsonl_cursor.is_missing snapshot.cursor then
     Ok (snapshot, None)
   else
@@ -366,7 +367,7 @@ let load_history ~base_path artifact_id =
         reason;
       Error (Journal_undecodable reason)
     in
-    match Draft.fold_jsonl snapshot.bytes with
+    match Draft.fold_jsonl read.bytes with
     | Error reason -> undecodable reason
     | Ok history ->
       let cur = Draft.current history in
@@ -387,7 +388,7 @@ let rec classify_append_error = function
   | Transaction_append_failed { rollback_failures = []; _ } as err ->
     Failed err
   | Transaction_settlement_failed
-      { primary = Transaction_succeeded (Cursor_succeeded _); _ } ->
+      { primary = Transaction_succeeded (Snapshot_succeeded _); _ } ->
     Uncertain
   | (Transaction_settlement_failed
        { primary = Transaction_failed inner; _ } as settlement) ->
@@ -397,7 +398,7 @@ let rec classify_append_error = function
   | (Transaction_settlement_failed
        { primary =
            Transaction_succeeded
-             (Snapshot_succeeded _ | Cursor_precondition_succeeded _)
+             (Read_succeeded _ | Cursor_succeeded _ | Cursor_precondition_succeeded _)
        ; _
        }
     | Stable_lock_contended _

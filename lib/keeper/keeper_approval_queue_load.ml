@@ -30,13 +30,13 @@ let read_pending_log_unlocked
   let log_result =
     match
       Fs_compat.read_private_jsonl_durable_locked_result path ~after:None
-      |> Fs_compat.private_jsonl_snapshot_success_receipt
+      |> Fs_compat.private_jsonl_read_success_receipt
     with
     | Ok receipt -> Ok (receipt, false)
     | Error error when Fs_compat.private_jsonl_transaction_error_is_incomplete_tail error ->
       (match
          Fs_compat.recover_private_jsonl_durable_locked_result path
-         |> Fs_compat.private_jsonl_snapshot_success_receipt
+         |> Fs_compat.private_jsonl_read_success_receipt
        with
        | Ok receipt -> Ok (receipt, true)
        | Error error -> Error error)

@@ -333,7 +333,7 @@ let observe_settlement_warning ~ledger_path error =
 ;;
 
 let snapshot_result ~ledger_path result =
-  match Fs_compat.private_jsonl_snapshot_success_receipt result with
+  match Fs_compat.private_jsonl_read_success_receipt result with
   | Error error -> Error (store_error error)
   | Ok { value; settlement_error } ->
     Option.iter (observe_settlement_warning ~ledger_path) settlement_error;

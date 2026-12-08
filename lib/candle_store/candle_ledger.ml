@@ -173,13 +173,13 @@ let parse_rows ~path bytes =
 ;;
 
 type snapshot_outcome =
-  | Snapshot_read of Fs_compat.private_jsonl_snapshot
+  | Snapshot_read of Fs_compat.private_jsonl_read
   | Snapshot_locked
   | Snapshot_changed of string
   | Snapshot_failed of string
 
 let snapshot_outcome ~path result =
-  match Fs_compat.private_jsonl_snapshot_success_receipt result with
+  match Fs_compat.private_jsonl_read_success_receipt result with
   | Error error ->
     (match contention error with
      | Lock_held_by_another_process -> Snapshot_locked
@@ -214,7 +214,7 @@ let parse_rows_cached ~path bytes =
      | Error _ as err -> err)
 ;;
 
-let view_of_snapshot ~path (snapshot : Fs_compat.private_jsonl_snapshot) =
+let view_of_snapshot ~path (snapshot : Fs_compat.private_jsonl_read) =
   Result.map
     (fun events -> { events; cursor = snapshot.cursor })
     (parse_rows_cached ~path snapshot.bytes)

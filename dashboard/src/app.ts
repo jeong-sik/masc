@@ -45,6 +45,7 @@ import {
   initAPlusRouter,
   isRouteLockedForSession,
   navigate,
+  routeAddress,
 } from './routes/router'
 import { getWorkspaceComponent, preloadEntrySubroute, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
 import { WorkspaceLoading } from './workspaces/workspace-loading'
@@ -173,7 +174,11 @@ class WorkspaceErrorBoundary extends Component<BoundaryProps, BoundaryState> {
               }}>
                 ${loadFailed ? '새로고침' : '다시 시도'}
               </button>
-              <button type="button" className="btn-ghost" onClick=${() => navigate(ROUTE.lanes)}>
+              <button type="button" className="btn-ghost" onClick=${() => {
+                navigate(ROUTE.lanes)
+                // When the address is Lanes already, nothing changes above: the card is cleared here.
+                this.setState({ error: null })
+              }}>
                 Lanes로 이동
               </button>
             </div>
@@ -430,7 +435,7 @@ function WorkspaceHost(): ReactElement {
   const epoch = sessionEpoch.value
   const ActiveWorkspace = getWorkspaceComponent(route.workspace)
   return html`
-    <${WorkspaceErrorBoundary} resetKey=${`${epoch}:${route.path}`}>
+    <${WorkspaceErrorBoundary} resetKey=${`${epoch}:${routeAddress(route)}`}>
       <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>
         <${ActiveWorkspace}
           key=${epoch}

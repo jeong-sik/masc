@@ -400,6 +400,102 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(load).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(1)
   })
+
+  it('draws the workspace again when the address changes under its error card, by the query alone', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ version: '0.81.0' }))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    // A workspace whose view is named by the query, like `#/lanes?view=patchbay`, and one view of it fails.
+    const ViewNamedByTheQuery = () => {
+      if (currentRoute.value.query.view === 'broken') throw new Error('the broken view failed')
+      return h('p', { 'data-testid': 'account-stub' }, 'account')
+    }
+    resetWorkspaceRegistryForTests()
+    vi.spyOn(WORKSPACE_LOADERS.account, 'load').mockResolvedValue({ default: ViewNamedByTheQuery })
+    window.location.hash = '#/account?view=broken'
+    resetRouterForTests('/account?view=broken')
+
+    try {
+      await act(async () => {
+        render(h(App, {}), { container })
+      })
+      const alert = await within(container).findByRole('alert')
+      expect(alert.textContent).toContain('the broken view failed')
+
+      // A link, the back button or the card's own way out: the path stays and the query changes.
+      await act(async () => {
+        navigate('/account')
+      })
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="account-stub"]')).not.toBeNull()
+      })
+      expect(within(container).queryByRole('alert')).toBeNull()
+
+      // While the workspace is drawn, a change of the query alone keeps it mounted.
+      const drawn = container.querySelector('[data-testid="account-stub"]')
+      await act(async () => {
+        navigate('/account?view=other')
+      })
+      expect(container.querySelector('[data-testid="account-stub"]')).toBe(drawn)
+    } finally {
+      resetWorkspaceRegistryForTests()
+    }
+  })
+
+  it('lets `Lanes로 이동` leave the error card when the address is Lanes already', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/health') {
+        return jsonResponse({
+          account_mode: 'Multi_account',
+          auth_methods: { google: true, github: true, local_operator: false },
+        })
+      }
+      if (url === '/auth/session') {
+        return jsonResponse({ user_id: 'u-worker', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: 'u-worker' }, role: 'worker' })
+      }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
+      if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
+      if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
+      if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+      if (url === '/api/v1/verification/requests?view=awaiting') return jsonResponse({ requests: [] })
+      return jsonResponse({ ok: true })
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let failing = true
+    const LanesThatFails = () => {
+      if (failing) throw new Error('the list failed')
+      return h('p', { 'data-testid': 'lanes-stub' }, 'lanes')
+    }
+    resetWorkspaceRegistryForTests()
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'load').mockResolvedValue({ default: LanesThatFails })
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'preloadSubroute').mockResolvedValue(undefined)
+    const card = () => container.querySelector<HTMLElement>('.ap-gate[role="alert"]')
+
+    try {
+      await act(async () => {
+        render(h(App, {}), { container })
+      })
+      await waitFor(() => {
+        expect(card()?.textContent).toContain('the list failed')
+      })
+      expect(window.location.hash).toBe('#/lanes')
+
+      failing = false
+      fireEvent.click(within(card() as HTMLElement).getByRole('button', { name: 'Lanes로 이동' }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="lanes-stub"]')).not.toBeNull()
+      })
+      expect(card()).toBeNull()
+    } finally {
+      resetWorkspaceRegistryForTests()
+    }
+  })
 })
 
 describe('shouldBootstrapCommandPaletteShortcut', () => {

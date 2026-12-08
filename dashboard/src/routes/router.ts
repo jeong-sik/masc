@@ -574,13 +574,17 @@ export const currentRoute: ReadonlySignal<ResolvedRoute> = currentRouteSignal
 
 let hashListenerInstalled = false
 
+/** A route's address as the hash carries it, without the `#`: the path, then the query when there is one. */
+export function routeAddress(route: Pick<ResolvedRoute, 'path' | 'query'>): string {
+  const queryEntries = Object.entries(route.query)
+  return queryEntries.length > 0
+    ? `${route.path}?${new URLSearchParams(queryEntries).toString()}`
+    : route.path
+}
+
 export function navigate(rawPath: string, opts: { readonly replace?: boolean } = {}): ResolvedRoute {
   const next = resolveRoute(rawPath)
-  const queryEntries = Object.entries(next.query)
-  const qs = queryEntries.length > 0
-    ? `?${new URLSearchParams(queryEntries).toString()}`
-    : ''
-  const nextHash = `#${next.path}${qs}`
+  const nextHash = `#${routeAddress(next)}`
 
   currentRouteSignal.value = next
 

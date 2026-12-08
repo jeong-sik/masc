@@ -77,7 +77,8 @@ type change =
   | Permission_set_changed of { set_id : ...; how : Created | Revised | Deleted }
   | Permission_set_attached of { user_id : User_id.t; set_id : ... }
   | Permission_set_detached of { user_id : User_id.t; set_id : ... }
-  | Block_cancelled
+  | Permission_revoked of { subject : Authz_records.Subject.t }
+  | Block_cancelled of { subject : Authz_records.Subject.t }
   | Recovery_recorded
 
 type entry = { seq : int; at_ms : int; author : Authz_records.Author.t; change : change }

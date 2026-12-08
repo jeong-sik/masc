@@ -191,18 +191,19 @@ export interface WorkflowLaneCard {
 }
 
 /**
- * Whether the turns on screen are current. A refresh that fails keeps the last value, so a turn read before
- * the failure may have ended since; it is not drawn as running. A read that is only waiting to be refetched
- * is `live`.
+ * Whether the turns behind the Keepers are read and current.
+ *   live   — a turns read is held and no refresh failed after it.
+ *   unseen — there is no read (loading, failed, absent) or the last refresh failed, so the value may be out of
+ *            date. Keeper rows then carry no turn, which means "not read", not "no turn runs".
  */
-export type TurnView = 'live' | 'stale'
+export type TurnView = 'live' | 'unseen'
 
 /**
- * The turn view of a turns read. `stale` on the cache entry also marks a read that an event invalidated and nobody
- * has refetched yet, which is routine; only a failed refresh (`refreshError`) leaves a value that may be out of date.
+ * The turn view of a turns read. `stale` on the cache entry is not what it keys on: an event that invalidates a
+ * read marks it stale before anyone refetches it, which is routine and the value is still the latest read.
  */
 export function turnViewOf(turns: Observed<unknown>): TurnView {
-  return turns.kind === 'value' && turns.refreshError !== undefined ? 'stale' : 'live'
+  return turns.kind === 'value' && turns.refreshError === undefined ? 'live' : 'unseen'
 }
 
 type ActivityFields = Pick<LaneKeeperNode, 'roster' | 'running' | 'resting' | 'offline' | 'paused' | 'needsOperatorStart'>
@@ -215,13 +216,16 @@ type ActivityFields = Pick<LaneKeeperNode, 'roster' | 'running' | 'resting' | 'o
  *   resting    — its runtime path waits for the provider's stated reset.
  *   down       — not taking turns: offline, paused, or waiting for an operator to start it. The detail pill says which.
  *   unobserved — its turns are not seen: no roster row (an external agent, or the roster is not read yet),
- *                or the turns on screen are stale.
+ *                or the turns are not read now (`TurnView` `unseen`).
  */
 export type LaneActivity = 'turning' | 'idle' | 'resting' | 'down' | 'unobserved'
 
 export function keeperActivity(k: ActivityFields, turns: TurnView): LaneActivity {
   if (k.roster === null) return 'unobserved'
-  if (k.running) return turns === 'live' ? 'turning' : 'unobserved'
+  // Without a turns read a row has no turn, and `running` and `offline` (which reads the turn) say nothing. What the
+  // listing says by itself still holds: a paused Keeper, or one that waits for an operator, takes no turn.
+  if (turns === 'unseen') return k.paused || k.needsOperatorStart ? 'down' : 'unobserved'
+  if (k.running) return 'turning'
   if (k.needsOperatorStart || k.offline || k.paused) return 'down'
   if (k.resting) return 'resting'
   return 'idle'

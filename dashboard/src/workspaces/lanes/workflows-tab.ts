@@ -2036,7 +2036,8 @@ function WorkflowsTabBoard(
     // The lamps carry `running` and `blocked`; the pulse pill stays for what they do not say (attention, standby, dormant).
     const flowActivity = laneActivity(card.keepers, turnView)
     const isLive = card.flowPulse === 'running' || card.stageActivity.triggerActive || card.stageActivity.addonActive
-    const driveSummary = taskDriveSummary(countTaskDrives(card.keepers, turnView))
+    const drives = countTaskDrives(card.keepers, turnView)
+    const driveSummary = taskDriveSummary(drives)
     const keepersSeen = card.keepers.filter((k) => keeperActivity(k, turnView) !== 'unobserved').length
     const donePct = card.taskCounts.total > 0
       ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
@@ -2294,7 +2295,7 @@ function WorkflowsTabBoard(
                 <div className="ln-progress" aria-hidden="true">
                   <div className="ln-progress-bar" style=${{ width: `${donePct}%` }}></div>
                 </div>
-                ${card.taskCounts.inProgress > 0 && html`
+                ${(card.taskCounts.inProgress > 0 || drives.moving > 0 || drives.unknown > 0) && html`
                   <span className="ln-goal-moving tnum" data-moving=${driveSummary.light === 'pulse' ? 'true' : 'false'}>
                     <${GateLed} light=${driveSummary.light} />
                     ${driveSummary.text}

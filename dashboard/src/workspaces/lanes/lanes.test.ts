@@ -1905,21 +1905,24 @@ describe('Keeper lamps: ACT and ERR are read apart', () => {
   })
 })
 
-describe('turnViewOf: when a turns read counts as not current', () => {
-  it('keeps a read live while it only waits to be refetched, and calls it stale after a failed refresh', () => {
+describe('turnViewOf: when the turns behind the Keepers count as read', () => {
+  const networkError = { kind: 'network' as const, status: null, code: null, message: 'offline', retryable: true }
+
+  it('keeps a read live while it only waits to be refetched', () => {
     const turns = new Map<string, never>()
     // `stale` alone is routine: an event invalidated the read and nobody refetched it yet.
     expect(turnViewOf(observedValue(turns, 1_000, true))).toBe('live')
     expect(turnViewOf(observedValue(turns, 1_000, false))).toBe('live')
-    const failedRefresh = {
-      kind: 'value' as const,
-      data: turns,
-      stale: true,
-      updatedAt: 1_000,
-      refreshError: { kind: 'network' as const, status: null, code: null, message: 'offline', retryable: true },
-    }
-    expect(turnViewOf(failedRefresh)).toBe('stale')
-    expect(turnViewOf({ kind: 'loading' })).toBe('live')
+  })
+
+  it('calls the turns unseen when nothing was read, the read failed, or a refresh failed after it', () => {
+    const turns = new Map<string, never>()
+    // The turns source is read without keeping the last value, so a failed read is `failed` and a retry is `loading`.
+    expect(turnViewOf({ kind: 'loading' })).toBe('unseen')
+    expect(turnViewOf({ kind: 'failed', error: networkError, retryable: true })).toBe('unseen')
+    expect(turnViewOf({ kind: 'absent' })).toBe('unseen')
+    expect(turnViewOf({ kind: 'unreported' })).toBe('unseen')
+    expect(turnViewOf({ kind: 'value', data: turns, stale: true, updatedAt: 1_000, refreshError: networkError })).toBe('unseen')
   })
 })
 
@@ -1954,12 +1957,17 @@ describe('keeperActivity: every branch of the ACT lamp', () => {
     expect(keeperActivity({ ...turning, resting: true, paused: true }, 'live')).toBe('turning')
   })
 
-  it('does not see the turns of a Keeper without a roster row, or of a stale read', () => {
+  it('does not see the turns of a Keeper without a roster row, or when the turns are not read', () => {
     expect(keeperActivity({ ...turning, roster: null }, 'live')).toBe('unobserved')
-    expect(keeperActivity(turning, 'stale')).toBe('unobserved')
-    // A stale read still shows a Keeper that was stopped when it was read.
-    expect(keeperActivity({ ...stopped, paused: true }, 'stale')).toBe('down')
-    expect(laneActivity([turning, { ...stopped, paused: true }], 'stale')).toBe('down')
+    // Without a turns read a row has no turn: it reads unobserved whether or not `running` or `offline` are set.
+    expect(keeperActivity(turning, 'unseen')).toBe('unobserved')
+    expect(keeperActivity(stopped, 'unseen')).toBe('unobserved')
+    expect(keeperActivity({ ...stopped, offline: true }, 'unseen')).toBe('unobserved')
+    expect(keeperActivity({ ...stopped, resting: true }, 'unseen')).toBe('unobserved')
+    // What the listing says by itself still holds.
+    expect(keeperActivity({ ...stopped, paused: true }, 'unseen')).toBe('down')
+    expect(keeperActivity({ ...stopped, needsOperatorStart: true }, 'unseen')).toBe('down')
+    expect(laneActivity([turning, { ...stopped, paused: true }], 'unseen')).toBe('down')
     expect(laneActivity([{ ...turning, roster: null }, { ...stopped, resting: true }], 'live')).toBe('resting')
   })
 })
@@ -2013,11 +2021,11 @@ describe('taskDrive: whether a held Task moves now', () => {
     expect(countTaskDrives(allKeepers.filter((k) => k.name !== 'turning-keeper' && k.name !== 'turning-no-task'), 'live')).toEqual({ moving: 0, unknown: 0 })
     expect(countTaskDrives([], 'live')).toEqual({ moving: 0, unknown: 0 })
 
-    // Turns that are not current are not drawn as running: a Task they held reads unknown, not this_turn.
+    // Turns that are not read are not drawn as running: a Task they held reads unknown, not this_turn.
     expect(drive('turning-keeper', 't-now')).toBe('this_turn')
     const turningKeeper = keeper('turning-keeper')
-    expect(taskDrive(turningKeeper.assignedTasks.find((t) => t.id === 't-now')!, turningKeeper, 'stale')).toBe('unknown')
-    expect(countTaskDrives(allKeepers, 'stale').moving).toBe(0)
+    expect(taskDrive(turningKeeper.assignedTasks.find((t) => t.id === 't-now')!, turningKeeper, 'unseen')).toBe('unknown')
+    expect(countTaskDrives(allKeepers, 'unseen').moving).toBe(0)
   })
 
   it('writes the footer line from the counts without calling unknown "none"', () => {
@@ -2367,6 +2375,54 @@ describe('WorkflowsTab DOM integration', () => {
       expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('Goal 목록:')
       expect(container.querySelector('[data-testid="lanes-source-warnings"]')?.textContent).toContain('goals.json')
     })
+  })
+
+  const mountKeeperWithTurns = async (turnsAnswer: () => Response) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [{
+            name: 'researcher',
+            status: 'active',
+            phase: 'ready',
+            health: 'ok',
+            paused: false,
+            keepalive_running: true,
+            activation_mode: 'always',
+            runtime_id: 'rt-1',
+          }],
+        })
+      }
+      if (url.includes('/turns')) return turnsAnswer()
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [{ id: 't-1', title: '쥔 Task', status: 'InProgress', priority: 2, assignee: 'researcher', goal_id: null }],
+        })
+      }
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      return jsonResponse({})
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-workflow-card"] .ln-actor-badges .ln-lamps')).not.toBeNull()
+    })
+    return container.querySelector('[data-testid="lane-workflow-card"] .ln-actor-badges .ln-lamps')!
+  }
+
+  it('draws a Keeper as unobserved, not as having no turn, while the turns cannot be read', async () => {
+    const lamps = await mountKeeperWithTurns(() => new Response('turns are down', { status: 500 }))
+    expect(lamps.getAttribute('data-act')).toBe('unseen')
+    expect(container.querySelector('[data-testid="lane-task-t-1"]')?.getAttribute('data-drive')).toBe('unknown')
+    expect(container.querySelector('.ln-goal-moving')?.getAttribute('data-moving')).toBe('false')
+  })
+
+  it('draws the same Keeper as idle once the turns are read and none runs', async () => {
+    const lamps = await mountKeeperWithTurns(() => jsonResponse({ keepers: [] }))
+    expect(lamps.getAttribute('data-act')).toBe('dim')
+    expect(container.querySelector('[data-testid="lane-task-t-1"]')?.getAttribute('data-drive')).toBe('not_now')
   })
 
   it('keeps the lanes it drew and names each source when a refresh fails for a reason that may pass', async () => {

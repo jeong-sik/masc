@@ -261,8 +261,12 @@ let process ~base_path ~prepare ~execute =
   process_at ~now:(fun () -> 3.0) ~base_path ~prepare ~execute
 ;;
 
-let deliver_failed_roots ~base_path =
-  W.For_testing.deliver_failed_roots ~base_path ~keeper_name:"alpha"
+(* One pass over the Failed roots that leaves no failure waiting for its
+   delivery. *)
+let deliver_failed_roots ~base_path label =
+  match ok label (W.For_testing.deliver_failed_roots ~base_path ~keeper_name:"alpha") with
+  | None -> ()
+  | Some candidate_id -> Alcotest.failf "%s: the failure of %s still waits" label candidate_id
 ;;
 
 (* The Board-attention events a Keeper's queue holds, with the admission and
@@ -999,7 +1003,7 @@ let test_setup_error_stops_before_claim_without_hot_retry () =
      Alcotest.fail "unexpected drain_error variant on pre-claim Network_unavailable"
    | Ok
        ( W.Drained _ | W.Retry_later _ | W.Lane_deferred _
-       | W.Awaiting_registry_fence _ ) ->
+       | W.Awaiting_registry_fence _ | W.Failure_delivery_waiting _ ) ->
      Alcotest.fail "setup-unavailable drain returned normally");
   Alcotest.(check int) "one setup attempt" 1 !calls;
   Alcotest.(check int) "setup failure did not yield into a retry" 0 !yields;
@@ -1040,7 +1044,7 @@ let test_registry_fence_parks_drain_before_claim () =
    | Ok (W.Awaiting_registry_fence { progress = { judgments = 0; steps = 0 } }) -> ()
    | Ok
        ( W.Awaiting_registry_fence _ | W.Drained _ | W.Retry_later _
-       | W.Lane_deferred _ ) ->
+       | W.Lane_deferred _ | W.Failure_delivery_waiting _ ) ->
      Alcotest.fail "fenced setup did not park the drain on the fence"
    | Error detail -> Alcotest.failf "fenced setup stopped the worker: %s" detail);
   Alcotest.(check int) "one setup attempt" 1 !calls;
@@ -1371,6 +1375,7 @@ let test_rescan_later_reaches_delayed_run_rearm () =
     ok
       "drain changed selection"
       (W.For_testing.drain_available_with_process
+         ~waiting:None
          ~yield:(fun () -> incr yields)
          ~process:(fun () ->
            incr process_calls;
@@ -1393,6 +1398,7 @@ let test_rescan_later_reaches_delayed_run_rearm () =
    | W.Drained _
    | W.Lane_deferred _
    | W.Awaiting_registry_fence _
+   | W.Failure_delivery_waiting _
    | W.Retry_later { reason = W.Exact_claim_contended; _ } ->
      Alcotest.fail "changed selection did not reach typed delayed rescan");
   Alcotest.(check int) "no same-turn rescan" 1 !process_calls;
@@ -2149,7 +2155,8 @@ let test_a_failed_walk_reaches_the_keeper_once () =
        "execution error"
        (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
    with
-   | W.Partition_failed { candidate_id; detail }
+   | W.Partition_failed
+       { candidate_id; detail; delivery = W.Failure_delivered_and_settled }
      when String.equal candidate_id persisted.candidate_id
           && String.equal detail "provider refused the request" -> ()
    | _ -> Alcotest.fail "a walk that can fail on its input did not fail its root");
@@ -2205,17 +2212,9 @@ let test_a_failed_walk_reaches_the_keeper_once () =
    intake. The candidate keeps the failure with the refusal as its last
    delivery failure and the root stays Failed. The next drain puts the fact
    in and settles. *)
-let test_a_refused_failure_fact_waits_for_the_next_drain () =
-  with_temp_base "board-attention-worker-failure-refused" @@ fun base_path ->
-  let persisted = record ~base_path (candidate ()) in
-  let execute ~before_visit ~on_advance:_ _candidate =
-    walk_recorded "bind" (before_visit (P.Http_visit (provenance "refused")));
-    Error
-      (E.Lane_exhausted
-         { standing = Masc.Exact_lane_walk.Not_every_slot_resting
-         ; detail = "provider refused the request"
-         })
-  in
+(* Fence the Keeper's durable intake as a shutdown does, so its queue
+   refuses every event until [release_queue]. *)
+let hold_queue ~base_path =
   let operation_id = Masc.Keeper_shutdown_types.Operation_id.generate () in
   (match
      Masc.Keeper_shutdown_intake_fence.begin_shutdown
@@ -2226,10 +2225,43 @@ let test_a_refused_failure_fact_waits_for_the_next_drain () =
    | Masc.Keeper_shutdown_intake_fence.Reserved _ -> ()
    | Masc.Keeper_shutdown_intake_fence.Already_reserved _ ->
      Alcotest.fail "a fresh Keeper is already shutdown-fenced");
-  ignore
-    (ok "walk while the queue is held"
-       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
-     : W.step);
+  operation_id
+;;
+
+let release_queue ~base_path operation_id =
+  match
+    Masc.Keeper_shutdown_intake_fence.rollback_shutdown
+      ~base_path
+      ~keeper_name:"alpha"
+      ~operation_id
+  with
+  | Masc.Keeper_shutdown_intake_fence.Rolled_back -> ()
+  | Masc.Keeper_shutdown_intake_fence.Not_reserved
+  | Masc.Keeper_shutdown_intake_fence.Reserved_by_other _ ->
+    Alcotest.fail "the shutdown reservation did not roll back"
+;;
+
+(* A walk that passed a slot which did not rest: its root fails. *)
+let input_failure_walk ~before_visit ~on_advance:_ (candidate : A.candidate) =
+  walk_recorded "bind" (before_visit (P.Http_visit (provenance candidate.candidate_id)));
+  Error
+    (E.Lane_exhausted
+       { standing = Masc.Exact_lane_walk.Not_every_slot_resting
+       ; detail = "provider refused the request"
+       })
+;;
+
+let test_a_refused_failure_fact_waits_for_the_next_drain () =
+  with_temp_base "board-attention-worker-failure-refused" @@ fun base_path ->
+  let persisted = record ~base_path (candidate ()) in
+  let operation_id = hold_queue ~base_path in
+  (match
+     ok
+       "walk while the queue is held"
+       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute:input_failure_walk)
+   with
+   | W.Partition_failed { delivery = W.Failure_waiting_for_delivery; _ } -> ()
+   | _ -> Alcotest.fail "the walk's failure did not wait for its delivery");
   (match (load_one_candidate ~base_path).status with
    | A.Judgment_failed
        { last_delivery_failure = Some { kind = A.Durable_delivery_unavailable; _ }; _ } -> ()
@@ -2243,16 +2275,7 @@ let test_a_refused_failure_fact_waits_for_the_next_drain () =
     "nothing in the held queue"
     0
     (List.length (attention_events ~base_path ~keeper_name:"alpha"));
-  (match
-     Masc.Keeper_shutdown_intake_fence.rollback_shutdown
-       ~base_path
-       ~keeper_name:"alpha"
-       ~operation_id
-   with
-   | Masc.Keeper_shutdown_intake_fence.Rolled_back -> ()
-   | Masc.Keeper_shutdown_intake_fence.Not_reserved
-   | Masc.Keeper_shutdown_intake_fence.Reserved_by_other _ ->
-     Alcotest.fail "the shutdown reservation did not roll back");
+  release_queue ~base_path operation_id;
   (match
      ok
        "next drain"
@@ -2267,7 +2290,8 @@ let test_a_refused_failure_fact_waits_for_the_next_drain () =
             Alcotest.fail "a failed candidate was walked again"))
    with
    | W.Drained _ -> ()
-   | W.Retry_later _ | W.Lane_deferred _ | W.Awaiting_registry_fence _ ->
+   | W.Retry_later _ | W.Lane_deferred _ | W.Awaiting_registry_fence _
+   | W.Failure_delivery_waiting _ ->
      Alcotest.fail "the next drain did not finish");
   (match failure_delivery_of (load_one_candidate ~base_path) with
    | Some A.Failure_enqueued_to_keeper_lane -> ()
@@ -2283,6 +2307,69 @@ let test_a_refused_failure_fact_waits_for_the_next_drain () =
   | [ (candidate_id, Event_queue.Judgment_failed, _) ]
     when String.equal candidate_id persisted.candidate_id -> ()
   | _ -> Alcotest.fail "the next drain did not put one failure fact in"
+;;
+
+(* On a quiet Board no new signal wakes the worker. The drain that leaves a
+   failure waiting arms the maintenance-pulse wake; the drain that wake
+   brings delivers the failure and cancels the wake. *)
+let test_a_waiting_failure_arms_the_maintenance_wake () =
+  with_temp_base "board-attention-worker-failure-rearm" @@ fun base_path ->
+  let persisted = record ~base_path (candidate ()) in
+  let tasks = Queue.create () in
+  let wakes = ref 0 in
+  let scheduler =
+    W.For_testing.make_deferred_rearm_scheduler
+      ~fork:(fun task -> Queue.add task tasks)
+      ~sleep:(fun _ -> ())
+      ~request:(fun () ->
+        incr wakes;
+        Ok Wake.Signaled)
+      ~delay_s:60.0
+  in
+  let drain label execute =
+    ok
+      label
+      (W.For_testing.drain_available
+         ~yield:(fun () -> ())
+         ~now:(fun () -> 3.0)
+         ~worker_epoch:(P.Worker_epoch.generate ())
+         ~base_path
+         ~keeper_name:"alpha"
+         ~prepare:(fun candidate -> Ok candidate)
+         ~execute)
+  in
+  let operation_id = hold_queue ~base_path in
+  let waiting = drain "drain while the queue is held" input_failure_walk in
+  (match waiting with
+   | W.Failure_delivery_waiting { candidate_id; progress = { judgments = 0; steps = 1 } }
+     when String.equal candidate_id persisted.candidate_id -> ()
+   | W.Failure_delivery_waiting _ | W.Drained _ | W.Retry_later _ | W.Lane_deferred _
+   | W.Awaiting_registry_fence _ ->
+     Alcotest.fail "a refused failure fact did not leave the drain waiting");
+  W.For_testing.apply_deferred_rearm scheduler waiting;
+  Alcotest.(check int) "one maintenance wake armed" 1 (Queue.length tasks);
+  release_queue ~base_path operation_id;
+  Queue.take tasks ();
+  Alcotest.(check int) "the maintenance wake fired" 1 !wakes;
+  let delivered =
+    drain "the woken drain" (fun ~before_visit:_ ~on_advance:_ _ ->
+      Alcotest.fail "a failed candidate was walked again")
+  in
+  (match delivered with
+   | W.Drained { judgments = 0; steps = 0 } -> ()
+   | W.Drained _ | W.Retry_later _ | W.Lane_deferred _ | W.Awaiting_registry_fence _
+   | W.Failure_delivery_waiting _ -> Alcotest.fail "the woken drain did not finish");
+  (match failure_delivery_of (load_one_candidate ~base_path) with
+   | Some A.Failure_enqueued_to_keeper_lane -> ()
+   | Some (A.Parent_not_discoverable | A.Keeper_authored_not_forwarded) | None ->
+     Alcotest.fail "the woken drain did not deliver the failure");
+  W.For_testing.apply_deferred_rearm scheduler delivered;
+  (* A wake skipped on a metadata read re-arms only while deferred work is
+     left, so this shows the delivered failure cancelled it. *)
+  W.For_testing.rearm_deferred_after_skipped_wake
+    scheduler
+    (W.Keeper_meta_read_failed "transient metadata read");
+  Alcotest.(check int) "no wake left after the delivery" 0 (Queue.length tasks)
 ;;
 
 (* A comment whose parent no Keeper may discover delivers no failure fact:
@@ -2483,7 +2570,8 @@ let test_a_spent_lane_defers_and_the_next_drain_judges_the_candidate () =
    | W.Lane_deferred { candidate_id; progress = { judgments = 0; steps = 1 } }
      when String.equal candidate_id persisted.candidate_id -> ()
    | W.Lane_deferred _ | W.Drained _ | W.Retry_later _
-   | W.Awaiting_registry_fence _ ->
+   | W.Awaiting_registry_fence _
+   | W.Failure_delivery_waiting _ ->
      Alcotest.fail "a spent lane did not end the drain as deferred");
   Alcotest.(check int)
     "the drain stopped instead of claiming the deferred root again"
@@ -2509,7 +2597,8 @@ let test_a_spent_lane_defers_and_the_next_drain_judges_the_candidate () =
   (match drain answered with
    | W.Drained { judgments = 1; steps = 1 } -> ()
    | W.Drained _ | W.Lane_deferred _ | W.Retry_later _
-   | W.Awaiting_registry_fence _ ->
+   | W.Awaiting_registry_fence _
+   | W.Failure_delivery_waiting _ ->
      Alcotest.fail "the next drain did not judge the deferred candidate");
   (match (load_one_candidate ~base_path).status with
    | A.Consumed { resolution = A.Judged_and_delivered { delivery = A.Not_relevant; _ }; _ } -> ()
@@ -2553,7 +2642,8 @@ let test_a_held_lane_defers_without_binding () =
    with
    | W.Lane_deferred { candidate_id; progress = { judgments = 0; steps = 1 } }
      when String.equal candidate_id persisted.candidate_id -> ()
-   | W.Lane_deferred _ | W.Drained _ | W.Retry_later _ | W.Awaiting_registry_fence _ ->
+   | W.Lane_deferred _ | W.Drained _ | W.Retry_later _ | W.Awaiting_registry_fence _
+   | W.Failure_delivery_waiting _ ->
      Alcotest.fail "a held lane did not end the drain as deferred");
   Alcotest.(check int) "the lane ran once" 1 !calls;
   (match (load_one_candidate ~base_path).status with
@@ -2635,7 +2725,8 @@ let test_a_root_that_needs_no_lane_is_not_held_behind_a_spent_one () =
    | W.Lane_deferred { candidate_id; progress = { judgments = 0; steps = 2 } }
      when String.equal candidate_id waiting.candidate_id -> ()
    | W.Lane_deferred _ | W.Drained _ | W.Retry_later _
-   | W.Awaiting_registry_fence _ ->
+   | W.Awaiting_registry_fence _
+   | W.Failure_delivery_waiting _ ->
      Alcotest.fail "the drain did not settle the lane-free root before deferring");
   Alcotest.(check (list string))
     "only the waiting candidate needed the lane"
@@ -3380,9 +3471,9 @@ let test_each_typed_walk_result_takes_one_of_three_ways () =
    [Pending]. While the ledger does not show the candidate, the drain leaves
    the root as it is. Once it does, the drain records the failure, delivers
    it once and settles the root; a second pass changes nothing. *)
-let test_a_drain_delivers_the_failure_a_crash_left_on_its_root () =
-  with_temp_base "board-attention-worker-crash-left-failure" @@ fun base_path ->
-  let persisted = record ~base_path (candidate ()) in
+(* Mint the candidate's root, claim it and fail it the way a walk does, and
+   stop there: the candidate is left as it was. *)
+let fail_a_root ~base_path (persisted : A.candidate) =
   ignore (ok "mint a root" (P.ensure_roots ~base_path ~keeper_name:"alpha" [ persisted ]) : int);
   let owner = P.Worker_epoch.generate () in
   let ready = load_one_partition ~base_path in
@@ -3401,11 +3492,15 @@ let test_a_drain_delivers_the_failure_a_crash_left_on_its_root () =
     | Some claimed -> claimed
     | None -> Alcotest.fail "the Ready root was not claimed"
   in
-  let failed =
-    match (ok "fail the walk" (P.fail ~now:3.0 ~worker_epoch:owner ~base_path ~partition:claimed)) with
-    | { P.partition; write_outcome = P.Fsync_completed; _ } -> partition
-    | { write_outcome = P.Visible_sync_unconfirmed detail; _ } -> Alcotest.fail detail
-  in
+  match (ok "fail the walk" (P.fail ~now:3.0 ~worker_epoch:owner ~base_path ~partition:claimed)) with
+  | { P.partition; write_outcome = P.Fsync_completed; _ } -> partition
+  | { write_outcome = P.Visible_sync_unconfirmed detail; _ } -> Alcotest.fail detail
+;;
+
+let test_a_drain_delivers_the_failure_a_crash_left_on_its_root () =
+  with_temp_base "board-attention-worker-crash-left-failure" @@ fun base_path ->
+  let persisted = record ~base_path (candidate ()) in
+  let failed = fail_a_root ~base_path persisted in
   (match (load_one_candidate ~base_path).status with
    | A.Pending _ -> ()
    | A.Judged _ | A.Judgment_failed _ | A.Consumed _ ->
@@ -3413,12 +3508,12 @@ let test_a_drain_delivers_the_failure_a_crash_left_on_its_root () =
   let ledger = A.ledger_path ~base_path ~keeper_name:"alpha" in
   let held = ledger ^ ".held" in
   Sys.rename ledger held;
-  ok "drain with the candidate gone" (deliver_failed_roots ~base_path);
+  deliver_failed_roots ~base_path "drain with the candidate gone";
   (match load_one_partition ~base_path with
    | partition when partition = failed -> ()
    | _ -> Alcotest.fail "a gone candidate moved its Failed root");
   Sys.rename held ledger;
-  ok "drain over the crash" (deliver_failed_roots ~base_path);
+  deliver_failed_roots ~base_path "drain over the crash";
   let consumed = load_one_candidate ~base_path in
   (match consumed.status with
    | A.Consumed
@@ -3438,9 +3533,61 @@ let test_a_drain_delivers_the_failure_a_crash_left_on_its_root () =
    | P.Settled _ -> ()
    | P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _ ->
      Alcotest.fail "the delivered failure did not settle its root");
-  ok "repeat the drain" (deliver_failed_roots ~base_path);
+  deliver_failed_roots ~base_path "repeat the drain";
   Alcotest.(check bool)
     "a second pass changes nothing"
+    true
+    (load_one_candidate ~base_path = consumed);
+  Alcotest.(check int)
+    "one failure fact"
+    1
+    (List.length (attention_events ~base_path ~keeper_name:"alpha"))
+;;
+
+(* A crash after the failure was consumed and before its root settled leaves
+   the candidate [Consumed] and the root [Failed]. The next drain settles the
+   root and puts no second event in the queue. *)
+let test_a_drain_settles_the_root_a_crash_left_after_consumption () =
+  with_temp_base "board-attention-worker-consumed-before-settle" @@ fun base_path ->
+  let persisted = record ~base_path (candidate ()) in
+  let failed = fail_a_root ~base_path persisted in
+  let failure : A.judgment_failure =
+    match failed.state with
+    | P.Failed { last_visit; failed_at } ->
+      { last_visit
+      ; partition_id = failed.partition_id
+      ; partition_generation = failed.generation
+      ; failed_at
+      }
+    | P.Ready | P.Running _ | P.Completed _ | P.Settled _ | P.Blocked _ ->
+      Alcotest.fail "the fixture root did not fail"
+  in
+  let recorded =
+    ok "record the failure" (A.record_judgment_failure ~base_path ~candidate:persisted failure)
+  in
+  let failed_state =
+    match recorded.status with
+    | A.Judgment_failed failed_state -> failed_state
+    | A.Pending _ | A.Judged _ | A.Consumed _ ->
+      Alcotest.fail "the candidate did not record the failure"
+  in
+  let consumed =
+    match ok "consume the failure" (A.consume_failed ~base_path recorded failed_state) with
+    | A.Failure_consumed { candidate; wake = _ } -> candidate
+    | A.Failure_delivery_failed _ | A.Failure_parent_unreadable _ ->
+      Alcotest.fail "the queue did not take the failure"
+  in
+  (* The crash: nothing settled the root. *)
+  (match load_one_partition ~base_path with
+   | partition when partition = failed -> ()
+   | _ -> Alcotest.fail "consuming the failure moved its root");
+  deliver_failed_roots ~base_path "drain after the crash";
+  (match (load_one_partition ~base_path).state with
+   | P.Settled _ -> ()
+   | P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _ ->
+     Alcotest.fail "the drain did not settle the consumed failure's root");
+  Alcotest.(check bool)
+    "the candidate stays as it was consumed"
     true
     (load_one_candidate ~base_path = consumed);
   Alcotest.(check int)
@@ -3656,6 +3803,7 @@ let test_drain_outcome_carries_the_work_it_did () =
   let drive steps =
     let remaining = ref steps in
     W.For_testing.drain_available_with_process
+      ~waiting:None
       ~yield:(fun () -> ())
       ~process:(fun () ->
         match !remaining with
@@ -3770,6 +3918,7 @@ let test_drain_outcome_labels_stay_distinct () =
           ; progress = no_progress
           }
       ; W.Lane_deferred { candidate_id = "c"; progress = no_progress }
+      ; W.Failure_delivery_waiting { candidate_id = "c"; progress = no_progress }
       ]
   in
   Alcotest.(check (list string))
@@ -3778,11 +3927,12 @@ let test_drain_outcome_labels_stay_distinct () =
     ; "retry_claim_contended"
     ; "retry_generation_changed"
     ; "deferred_lane_exhausted"
+    ; "failure_delivery_waiting"
     ]
     labels;
   Alcotest.(check int)
     "no two verdicts share a token"
-    4
+    5
     (List.length (List.sort_uniq compare labels))
 ;;
 
@@ -3829,7 +3979,12 @@ let test_undrained_outcomes_are_not_routine () =
   Alcotest.(check string)
     "a deferred lane is not routine"
     "warn"
-    (level_name (W.Lane_deferred { candidate_id = "c"; progress = no_progress }))
+    (level_name (W.Lane_deferred { candidate_id = "c"; progress = no_progress }));
+  Alcotest.(check string)
+    "a waiting failure delivery is not routine"
+    "warn"
+    (level_name
+       (W.Failure_delivery_waiting { candidate_id = "c"; progress = no_progress }))
 ;;
 
 (* #48785: the drain claimed a Ready root whose candidate the ledger did not
@@ -3869,7 +4024,8 @@ let test_drain_blocks_a_root_whose_candidate_is_gone_and_judges_the_next () =
   (match outcome with
    | W.Drained { judgments = 1; steps = 2 } -> ()
    | W.Drained _ | W.Retry_later _ | W.Lane_deferred _
-   | W.Awaiting_registry_fence _ ->
+   | W.Awaiting_registry_fence _
+   | W.Failure_delivery_waiting _ ->
      Alcotest.fail "the drain did not block one root and judge the other");
   Alcotest.(check (list string))
     "only the live candidate reached the lane"
@@ -3930,7 +4086,8 @@ let test_drain_keeps_a_root_blocked_when_the_ledger_holds_an_unreadable_row () =
   (match outcome with
    | W.Drained { judgments = 1; steps = 2 } -> ()
    | W.Drained _ | W.Retry_later _ | W.Lane_deferred _
-   | W.Awaiting_registry_fence _ ->
+   | W.Awaiting_registry_fence _
+   | W.Failure_delivery_waiting _ ->
      Alcotest.fail "the drain did not block one root and judge the other");
   Alcotest.(check (list string))
     "only the live candidate reached the lane"
@@ -4098,6 +4255,10 @@ let () =
             `Quick
             test_a_refused_failure_fact_waits_for_the_next_drain
         ; Alcotest.test_case
+            "a waiting failure arms the maintenance wake"
+            `Quick
+            test_a_waiting_failure_arms_the_maintenance_wake
+        ; Alcotest.test_case
             "a failure under an Unlisted parent sends no event"
             `Quick
             test_a_failure_under_an_unlisted_parent_sends_no_event
@@ -4209,6 +4370,10 @@ let () =
             "a drain delivers the failure a crash left on its root"
             `Quick
             test_a_drain_delivers_the_failure_a_crash_left_on_its_root
+        ; Alcotest.test_case
+            "a drain settles the root a crash left after consumption"
+            `Quick
+            test_a_drain_settles_the_root_a_crash_left_after_consumption
         ; Alcotest.test_case
             "a resting lane starts no reply chain"
             `Quick

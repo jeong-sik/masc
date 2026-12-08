@@ -21,6 +21,20 @@ type contention =
   ; generation : Keeper_board_attention_partition.Generation.t
   }
 
+(** How one pass left a [Failed] root's failure (RFC R4). *)
+type failed_root_delivery =
+  | Failure_delivered_and_settled
+      (** The candidate is [Consumed] and the root [Settled]: the event went
+          to the Keeper queue, or the failure was consumed without one. *)
+  | Failure_waiting_for_delivery
+      (** The queue refused the event or the parent post could not be read.
+          The candidate stays [Judgment_failed], the root [Failed], and the
+          next drain tries again. *)
+  | Failure_kept_on_root
+      (** The ledger does not show the candidate, so the root keeps the
+          failure. No timer helps: the row is gone or behind unreadable
+          rows. *)
+
 type step =
   | Idle
   | Contended of contention
@@ -40,13 +54,13 @@ type step =
   | Partition_failed of
       { candidate_id : string
       ; detail : string
+      ; delivery : failed_root_delivery
       }
       (** The walk passed every slot and not every slot it passed rested.
           The root is [Failed] and the candidate records the failure with
           the last visit the walk bound. The failure then goes to the Keeper
-          in place of a judgment and the root settles; a delivery the queue
-          refused, or a candidate the ledger cannot show, waits for the next
-          drain. [detail] is the walk's sentence, the one its run record
+          in place of a judgment and the root settles; [delivery] says how
+          far it got. [detail] is the walk's sentence, the one its run record
           closed with. *)
   | Judgment_deferred of
       { candidate_id : string
@@ -90,6 +104,10 @@ type drain_outcome =
       ; progress : drain_progress
       }
   | Awaiting_registry_fence of { progress : drain_progress }
+  | Failure_delivery_waiting of
+      { candidate_id : string
+      ; progress : drain_progress
+      }
 (** [Drained] clears the contention re-arms; [Retry_later] keeps the durable
     partition undrained and re-arms the contention timer, so the same worker
     re-inspects it (see [apply_drain_rearm]). A generation that moved under the
@@ -111,7 +129,13 @@ type drain_outcome =
     [Awaiting_registry_fence] ends the drain at the first [Registry_fenced]
     step and arms no timer. The worker subscribes to the Board lane for its
     whole run, and the end of the configuration write wakes every subscriber
-    once {!Runtime_exact_output_registry.current} has refused a reader. *)
+    once {!Runtime_exact_output_registry.current} has refused a reader.
+
+    [Failure_delivery_waiting] is a drain that would have been [Drained]
+    while a failure delivery it tried waits ([Failure_waiting_for_delivery]);
+    [candidate_id] is the first such candidate. It arms the same
+    maintenance-pulse wake as [Lane_deferred], so a quiet Board does not
+    leave the failure undelivered. *)
 
 type rearm_schedule =
   | Rearm_scheduled of { delay_s : float }
@@ -266,10 +290,12 @@ module For_testing : sig
   val deliver_failed_roots :
     base_path:string ->
     keeper_name:string ->
-    (unit, string) result
+    (string option, string) result
   (** The pass each drain starts with: every [Failed] root records its
-      failure on its candidate, delivers it once, and settles. Exposed so a
-      test can drive it without standing up the full Eio worker lifecycle. *)
+      failure on its candidate, delivers it once, and settles. Returns the
+      first candidate whose delivery waits ([Failure_waiting_for_delivery]).
+      Exposed so a test can drive it without standing up the full Eio worker
+      lifecycle. *)
 
   val drain_outcome_label : drain_outcome -> string
   (** The drain verdict as one token, as logged. Retry_later keeps its reason
@@ -390,9 +416,12 @@ module For_testing : sig
       the root [Ready] and its candidate Pending. *)
 
   val drain_available_with_process :
+    waiting:string option ->
     yield:(unit -> unit) ->
     process:(unit -> (step, string) result) ->
     (drain_outcome, string) result
+  (** [waiting] is the first candidate whose failure delivery waits from
+      {!deliver_failed_roots}; the loop adds the ones its steps report. *)
 
   val make_contention_rearm_scheduler :
     fork:((unit -> unit) -> unit) ->
@@ -426,6 +455,10 @@ module For_testing : sig
 
   val schedule_deferred_rearm : deferred_rearm_scheduler -> unit
   val reset_deferred_rearm : deferred_rearm_scheduler -> unit
+  val apply_deferred_rearm : deferred_rearm_scheduler -> drain_outcome -> unit
+  (** The maintenance-pulse wake the worker arms or cancels after a drain:
+      [Lane_deferred] and [Failure_delivery_waiting] arm it, every other
+      verdict cancels it. *)
   val rearm_deferred_after_skipped_wake :
     deferred_rearm_scheduler -> wake_skip_reason -> unit
 

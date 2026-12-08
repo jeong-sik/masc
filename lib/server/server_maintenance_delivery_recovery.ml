@@ -40,7 +40,7 @@ let observe ~base_path ~kind ~reserved_ns phase =
 let log_settlement = function
   | Goal_settled (Ok ()) -> ()
   | Goal_settled (Error detail) ->
-      Log.Server.warn "goal effect outbox delivery deferred: %s" detail
+      Log.Server.warn "goal audit outbox flush deferred: %s" detail
   | Broadcast_settled (Error detail) ->
       Log.Server.warn "broadcast mention reconciliation unavailable: %s" detail
   | Broadcast_settled (Ok report) ->
@@ -74,7 +74,7 @@ let pulse ~sw ~config supervisor kind =
             Eio.Fiber.yield ();
             observe Started;
             let settlement = match kind with
-              | Goal_effects -> Goal_settled (Goal_delivery.flush config)
+              | Goal_effects -> Goal_settled (Goal_store.flush_pending_events config)
               | Broadcast_mentions -> Broadcast_settled (Workspace_broadcast.reconcile_pending_mentions config) in
             observe Settled;
             log_settlement settlement;

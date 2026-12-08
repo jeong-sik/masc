@@ -383,9 +383,8 @@ function ToolsMcpClientsSection(props: {
   const refreshSubRef = useRef<{ unsubscribe: () => void } | null>(null)
   const refreshingRef = useRef(false)
   // The read that has answered or failed. While the current read differs from
-  // it, that read is still in flight. This section mounts when its sub-tab is
-  // opened, often after the preload has answered, so the answer is reported
-  // before the mount effect below runs.
+  // it, that read is still in flight. Comparing refs does not depend on whether
+  // the child's effects or this component's mount effect run first.
   const settledQueryRef = useRef<PreloadedQuery<ToolsTabMcpClientsQuery> | null>(null)
   const pendingRefreshRef = useRef(false)
   const boundaryFailedRef = useRef(false)

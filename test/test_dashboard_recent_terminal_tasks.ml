@@ -9,7 +9,7 @@
 open Alcotest
 open Masc_domain
 
-module DE = Dashboard_execution
+module Visibility = Masc.Task_visibility
 
 (* 2026-08-04T00:00:00Z, so the fixtures below read as wall-clock times rather
    than offsets from a moving [now]. *)
@@ -60,7 +60,7 @@ let cancelled_at ~id ~offset =
 
 let ids tasks = List.map (fun (t : task) -> t.id) tasks
 
-let select tasks = DE.recent_terminal_tasks ~cutoff tasks
+let select tasks = Visibility.recent_terminal ~cutoff tasks
 
 let test_orders_newest_first_regardless_of_backlog_order () =
   (* Backlog order is insertion order and says nothing about when a task ended:
@@ -80,7 +80,7 @@ let test_orders_newest_first_regardless_of_backlog_order () =
 let test_truncation_keeps_the_newest_not_the_first_inserted () =
   (* One more than the limit inside the window: the dropped row must be the
      oldest, not whichever happened to be appended last. *)
-  let overflow = DE.recent_terminal_limit + 1 in
+  let overflow = Visibility.recent_terminal_limit + 1 in
   let tasks =
     List.init overflow (fun i ->
       (* Index 0 is the oldest and is inserted first, mirroring append order. *)
@@ -89,7 +89,7 @@ let test_truncation_keeps_the_newest_not_the_first_inserted () =
         ~offset:(-80_000.0 +. (float_of_int i *. 60.0)))
   in
   let selected = select tasks in
-  check int "bounded by the limit" DE.recent_terminal_limit (List.length selected);
+  check int "bounded by the limit" Visibility.recent_terminal_limit (List.length selected);
   check string "head is the newest" (Printf.sprintf "task-%02d" (overflow - 1))
     (List.hd (ids selected));
   check bool "the oldest is the one dropped" false

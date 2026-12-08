@@ -992,6 +992,7 @@ type Task implements Node {
   lifecycle: TaskLifecycle!
   contract: TaskContract
   goal: Goal
+  unansweredRejection: TaskUnansweredRejection
 }
 
 type TaskAwaitingVerification {
@@ -1096,6 +1097,11 @@ enum TaskLoopWindow {
   MONTH
 }
 
+enum TaskRejectionDelivery {
+  AWAITING_DELIVERY
+  DELIVERED
+}
+
 enum TaskStatusKind {
   TODO
   CLAIMED
@@ -1109,6 +1115,11 @@ type TaskTodo {
   todo: Boolean!
 }
 
+type TaskUnansweredRejection {
+  committedAt: String!
+  delivery: TaskRejectionDelivery!
+}
+
 type TasksBacklogUnavailable {
   detail: String!
 }
@@ -1118,6 +1129,7 @@ union TasksResult = TasksBacklogUnavailable | TasksSnapshot
 type TasksSnapshot {
   generatedAt: String!
   tasks: [Task!]!
+  currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
 }

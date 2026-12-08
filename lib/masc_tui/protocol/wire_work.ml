@@ -5,7 +5,7 @@ open Wire_common
 let ( let* ) = Result.bind
 
 let planning_path = Planning_graphql_query.get_path
-let execution_tasks_path = "/api/v1/dashboard/execution?light=true&view=planning"
+let execution_tasks_path = Tasks_graphql_query.get_path
 let goal_confirmation_path = "/api/v1/goals/confirmation"
 
 let goal_confirmation_get_path ~goal_id =
@@ -1137,10 +1137,126 @@ let decode_planning_graphql ~observed_at:_ json =
       in
       Ok ({ goals; tasks = [] }, counts)
 
-let decode_execution_tasks json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* task_items = required_list_field body "tasks" in
-  decode_list "tasks" decode_task task_items
+let require_task_nonblank field s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then
+    Error (Printf.sprintf "task.%s must not be blank" field)
+  else Ok trimmed
+
+let map_graphql_task (n : Tasks_graphql_t.task_node) : (task, string) result =
+  let* id = require_task_nonblank "taskId" n.Tasks_graphql_t.task_id in
+  let* title = require_task_nonblank "title" n.Tasks_graphql_t.title in
+  let description = nonblank_opt (Some n.Tasks_graphql_t.description) in
+  let priority = n.Tasks_graphql_t.priority in
+  let created_at = nonblank_opt (Some n.Tasks_graphql_t.created_at) in
+  let updated_at = nonblank_opt (Some n.Tasks_graphql_t.last_transition_at) in
+  let goal_link =
+    match nonblank_opt n.Tasks_graphql_t.goal_id with
+    | None -> Unlinked
+    | Some gid -> Linked gid
+  in
+  let* status =
+    match n.Tasks_graphql_t.lifecycle with
+    | Tasks_graphql_t.TaskTodo _ -> Ok Todo
+    | Tasks_graphql_t.TaskClaimed c ->
+        let* claimed_at =
+          require_task_nonblank "claimedAt" c.Tasks_graphql_t.claimed_at
+        in
+        Ok (Claimed { assignee = c.Tasks_graphql_t.assignee; claimed_at })
+    | Tasks_graphql_t.TaskInProgress p ->
+        let* started_at =
+          require_task_nonblank "startedAt" p.Tasks_graphql_t.started_at
+        in
+        Ok (InProgress { assignee = p.Tasks_graphql_t.assignee; started_at })
+    | Tasks_graphql_t.TaskAwaitingVerification v ->
+        let* started_at =
+          require_task_nonblank "startedAt" v.Tasks_graphql_t.started_at
+        in
+        let* submitted_at =
+          require_task_nonblank "submittedAt" v.Tasks_graphql_t.submitted_at
+        in
+        let* verification_id =
+          require_task_nonblank "verificationId"
+            v.Tasks_graphql_t.verification_id
+        in
+        Ok
+          (AwaitingVerification
+             {
+               assignee = v.Tasks_graphql_t.assignee;
+               started_at;
+               submitted_at;
+               verification_id;
+             })
+    | Tasks_graphql_t.TaskDone d ->
+        let* completed_at =
+          require_task_nonblank "completedAt" d.Tasks_graphql_t.completed_at
+        in
+        Ok
+          (Done
+             {
+               assignee = d.Tasks_graphql_t.assignee;
+               completed_at;
+               notes = nonblank_opt d.Tasks_graphql_t.notes;
+             })
+    | Tasks_graphql_t.TaskCancelled c ->
+        let* cancelled_at =
+          require_task_nonblank "cancelledAt" c.Tasks_graphql_t.cancelled_at
+        in
+        Ok
+          (Cancelled
+             {
+               cancelled_by = c.Tasks_graphql_t.cancelled_by;
+               cancelled_at;
+               reason = nonblank_opt c.Tasks_graphql_t.reason;
+             })
+  in
+  let* unanswered_rejection =
+    match n.Tasks_graphql_t.unanswered_rejection with
+    | None -> Ok None
+    | Some r ->
+        let* committed_at =
+          require_task_nonblank "unansweredRejection.committedAt"
+            r.Tasks_graphql_t.committed_at
+        in
+        let delivery =
+          match r.Tasks_graphql_t.delivery with
+          | Tasks_graphql_t.AWAITING_DELIVERY -> Awaiting_delivery
+          | Tasks_graphql_t.DELIVERED -> Delivered
+        in
+        Ok (Some { committed_at; delivery })
+  in
+  Ok
+    {
+      id;
+      title;
+      description;
+      priority;
+      status;
+      goal_link;
+      created_at;
+      updated_at;
+      unanswered_rejection;
+    }
+
+let decode_tasks_graphql json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Tasks_graphql_t.query_root) =
+    try
+      Ok
+        (Tasks_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("tasks GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("tasks GraphQL JSON error: " ^ msg)
+  in
+  match root.Tasks_graphql_t.tasks with
+  | Tasks_graphql_t.TasksBacklogUnavailable u ->
+      Error ("tasks backlog unavailable: " ^ u.Tasks_graphql_t.detail)
+  | Tasks_graphql_t.TasksSnapshot snap ->
+      decode_list "tasks.currentTasks" map_graphql_task
+        snap.Tasks_graphql_t.current_tasks
 
 type review_observation_state =
   | Review_unobserved

@@ -1,0 +1,371 @@
+(** TUI GraphQL [Query.tasks] contract tests (RFC #57418 §3.4 & §5).
+
+    Exercises the exact query generated from
+    [lib/masc_tui/protocol/tasks_graphql.atd] against live
+    [Masc.Graphql_api.handle_query] and decodes the server's JSON response
+    through [Masc_tui_protocol.Wire_work.decode_tasks_graphql]. *)
+
+module Graphql_api = Masc.Graphql_api
+module Workspace = Masc.Workspace
+module Wire_work = Masc_tui_protocol.Wire_work
+module Tasks_query = Masc_tui_protocol.Tasks_graphql_query
+module Tasks_t = Masc_tui_protocol.Tasks_graphql_t
+module Tasks_j = Masc_tui_protocol.Tasks_graphql_j
+module Norm = Masc_tui_protocol.Planning_graphql_normalize
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_tui_graphql_tasks_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o755;
+  dir
+
+let cleanup_dir dir =
+  let rec rm path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then (
+        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
+        Unix.rmdir path)
+      else Unix.unlink path
+  in
+  try rm dir with _ -> ()
+
+let with_workspace f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_path)
+    (fun () ->
+      let config = Workspace_utils.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      f ~config)
+
+let write_raw path content =
+  Out_channel.with_open_bin path (fun oc -> output_string oc content)
+
+let ok_or_fail label = function
+  | Ok v -> v
+  | Error msg -> Alcotest.failf "%s: %s" label msg
+
+let contains_substring ~needle haystack =
+  let nlen = String.length needle in
+  let hlen = String.length haystack in
+  if nlen = 0 then true
+  else
+    let rec loop i =
+      if i + nlen > hlen then false
+      else if String.equal (String.sub haystack i nlen) needle then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let read_first_existing candidates =
+  match List.find_opt Sys.file_exists candidates with
+  | Some path -> In_channel.with_open_bin path In_channel.input_all
+  | None ->
+      Alcotest.failf "file not found in candidates: %s"
+        (String.concat ", " candidates)
+
+let make_task ~id ~title ?(description = "") ?(priority = 2) ~created_at
+    task_status : Masc_domain.task =
+  {
+    id;
+    title;
+    description;
+    task_status;
+    priority;
+    files = [];
+    created_at;
+    created_by = None;
+    predecessor_task_id = None;
+    contract = None;
+    handoff_context = None;
+    cycle_count = 0;
+    execution_links = Masc_domain.no_execution_links;
+  }
+
+let test_generated_query_covers_atd_and_fits_get_budget () =
+  Alcotest.(check bool)
+    "execution_tasks_path uses GET /graphql?query=" true
+    (String.starts_with ~prefix:"/graphql?query=" Wire_work.execution_tasks_path);
+  Alcotest.(check bool)
+    "execution_tasks_path well under 7500-char GET limit" true
+    (String.length Wire_work.execution_tasks_path < 7500);
+  Alcotest.(check string)
+    "operation_name" "TuiTasksQuery" Tasks_query.operation_name;
+  let atd =
+    read_first_existing
+      [ "../lib/masc_tui/protocol/tasks_graphql.atd"
+      ; "lib/masc_tui/protocol/tasks_graphql.atd"
+      ]
+  in
+  let required_wire_tokens =
+    [ "tasks"
+    ; "TasksSnapshot"
+    ; "TasksBacklogUnavailable"
+    ; "currentTasks"
+    ; "taskId"
+    ; "title"
+    ; "description"
+    ; "priority"
+    ; "createdAt"
+    ; "lastTransitionAt"
+    ; "goalId"
+    ; "lifecycle"
+    ; "TaskTodo"
+    ; "TaskClaimed"
+    ; "claimedAt"
+    ; "TaskInProgress"
+    ; "startedAt"
+    ; "TaskAwaitingVerification"
+    ; "submittedAt"
+    ; "verificationId"
+    ; "TaskDone"
+    ; "completedAt"
+    ; "notes"
+    ; "TaskCancelled"
+    ; "cancelledBy"
+    ; "cancelledAt"
+    ; "reason"
+    ; "unansweredRejection"
+    ; "committedAt"
+    ; "delivery"
+    ; "detail"
+    ]
+  in
+  List.iter
+    (fun tok ->
+      Alcotest.(check bool)
+        ("atd mentions " ^ tok) true
+        (contains_substring ~needle:tok atd);
+      Alcotest.(check bool)
+        ("generated query selects " ^ tok) true
+        (contains_substring ~needle:tok Tasks_query.query))
+    required_wire_tokens;
+  Alcotest.(check bool)
+    "no clock field, so an unchanged list keeps its ETag" false
+    (contains_substring ~needle:"generatedAt" Tasks_query.query)
+
+let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
+  with_workspace @@ fun ~config ->
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Tasks pass"))
+  in
+  ignore
+    (match
+       Goal_store.upsert_goal_with_events config ~actor:"tester"
+         ~id:"goal-tui-1" ~title:"TUI Tasks Goal" ~measure
+         ~procedure:"Decode Query.tasks" ~priority:1 ()
+     with
+     | Ok v -> v
+     | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
+  let mk_rejection ~task_id ~committed_at :
+      Masc_domain.pending_completion_rejection =
+    {
+      task_id;
+      verification_id = "vrf-" ^ task_id;
+      producer = "keeper-a";
+      reason = "recheck required";
+      authority = Masc_domain.Human_operator { operator_id = "op-1" };
+      committed_at;
+    }
+  in
+  (* [currentTasks] drops a Task that ended more than a day ago, so the two
+     that must be listed end just before this run. *)
+  let seconds_ago s =
+    Masc_domain.iso8601_of_unix_seconds (Unix.gettimeofday () -. s)
+  in
+  let done_at = seconds_ago 120.0 in
+  let cancelled_at = seconds_ago 60.0 in
+  let long_ago = seconds_ago (3.0 *. 86_400.0) in
+  let seeded =
+    [ make_task ~id:"t-old" ~title:"Ended days ago" ~priority:3
+        ~created_at:"2026-12-01T00:00:00Z"
+        (Masc_domain.Done
+           { assignee = "keeper-d"; completed_at = long_ago; notes = None })
+    ; make_task ~id:"t-todo" ~title:"Todo item" ~description:"" ~priority:1
+        ~created_at:"2026-12-01T00:00:01Z" Masc_domain.Todo
+    ; make_task ~id:"t-claim" ~title:"Claimed item" ~description:"Details here"
+        ~priority:2 ~created_at:"2026-12-01T00:00:02Z"
+        (Masc_domain.Claimed
+           { assignee = "keeper-c"; claimed_at = "2026-12-01T00:01:00Z" })
+    ; make_task ~id:"t-prog" ~title:"Running item" ~priority:2
+        ~created_at:"2026-12-01T00:00:03Z"
+        (Masc_domain.InProgress
+           { assignee = "keeper-p"; started_at = "2026-12-01T00:02:00Z" })
+    ; make_task ~id:"t-verify" ~title:"Awaiting item" ~priority:1
+        ~created_at:"2026-12-01T00:00:04Z"
+        (Masc_domain.AwaitingVerification
+           {
+             assignee = "keeper-v";
+             started_at = "2026-12-01T00:02:30Z";
+             submitted_at = "2026-12-01T00:03:00Z";
+             verification_id = "vrf-99";
+           })
+    ; make_task ~id:"t-done" ~title:"Done item" ~priority:3
+        ~created_at:"2026-12-01T00:00:05Z"
+        (Masc_domain.Done
+           {
+             assignee = "keeper-d";
+             completed_at = done_at;
+             notes = Some "verified";
+           })
+    ; make_task ~id:"t-cancel" ~title:"Cancelled item" ~priority:4
+        ~created_at:"2026-12-01T00:00:06Z"
+        (Masc_domain.Cancelled
+           {
+             cancelled_by = "operator";
+             cancelled_at;
+             reason = Some "superseded";
+           })
+    ]
+  in
+  let current = Workspace_backlog.read_backlog config in
+  Workspace_backlog.write_backlog config
+    {
+      current with
+      tasks = seeded;
+      pending_completion_rejections =
+        [ mk_rejection ~task_id:"t-claim" ~committed_at:"2026-12-01T00:01:15Z" ];
+      delivered_completion_rejections =
+        [ mk_rejection ~task_id:"t-prog" ~committed_at:"2026-12-01T00:02:40Z" ];
+    };
+  ok_or_fail "link t-todo"
+    (Workspace_goal_index.link_task_to_goal_result config
+       ~goal_id:"goal-tui-1" ~task_id:"t-todo");
+  let run_query () =
+    let resp =
+      Graphql_api.handle_query ~config ~allow_mutations:false
+        ~query:Tasks_query.compact_query ()
+    in
+    (match resp.status with
+     | `OK -> ()
+     | `Bad_request ->
+         Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
+    Yojson.Safe.from_string resp.body
+  in
+  let decoded =
+    ok_or_fail "decode_tasks_graphql"
+      (Wire_work.decode_tasks_graphql (run_query ()))
+  in
+  Alcotest.(check (list string))
+    "not ended in backlog order, then recently ended newest first"
+    [ "t-todo"; "t-claim"; "t-prog"; "t-verify"; "t-cancel"; "t-done" ]
+    (List.map (fun (t : Wire_work.task) -> t.id) decoded);
+  let find tid =
+    List.find (fun (t : Wire_work.task) -> String.equal t.id tid) decoded
+  in
+  let r_todo = find "t-todo" in
+  Alcotest.(check (option string)) "blank description -> None" None
+    r_todo.description;
+  (match r_todo.goal_link with
+   | Wire_work.Linked gid ->
+       Alcotest.(check string) "t-todo goal link" "goal-tui-1" gid
+   | Wire_work.Unlinked -> Alcotest.fail "expected t-todo Linked");
+  (match r_todo.status with
+   | Wire_work.Todo -> ()
+   | Wire_work.Claimed _ | Wire_work.InProgress _
+   | Wire_work.AwaitingVerification _ | Wire_work.Done _
+   | Wire_work.Cancelled _ ->
+       Alcotest.fail "expected Todo");
+  Alcotest.(check bool) "t-todo no unanswered_rejection" true
+    (Option.is_none r_todo.unanswered_rejection);
+  let r_claim = find "t-claim" in
+  Alcotest.(check (option string)) "nonblank description" (Some "Details here")
+    r_claim.description;
+  (match r_claim.goal_link with
+   | Wire_work.Unlinked -> ()
+   | Wire_work.Linked g -> Alcotest.failf "expected Unlinked, got %s" g);
+  (match r_claim.status with
+   | Wire_work.Claimed { assignee; claimed_at } ->
+       Alcotest.(check string) "claim assignee" "keeper-c" assignee;
+       Alcotest.(check string) "claimed_at" "2026-12-01T00:01:00Z" claimed_at
+   | Wire_work.Todo | Wire_work.InProgress _
+   | Wire_work.AwaitingVerification _ | Wire_work.Done _
+   | Wire_work.Cancelled _ ->
+       Alcotest.fail "expected Claimed");
+  (match r_claim.unanswered_rejection with
+   | Some { committed_at; delivery = Wire_work.Awaiting_delivery } ->
+       Alcotest.(check string) "claim rej at" "2026-12-01T00:01:15Z" committed_at
+   | Some { delivery = Wire_work.Delivered; _ } | None ->
+       Alcotest.fail "expected Awaiting_delivery for t-claim");
+  let r_prog = find "t-prog" in
+  (match r_prog.unanswered_rejection with
+   | Some { committed_at; delivery = Wire_work.Delivered } ->
+       Alcotest.(check string) "delivered rej at"
+         "2026-12-01T00:02:40Z" committed_at
+   | Some { delivery = Wire_work.Awaiting_delivery; _ } | None ->
+       Alcotest.fail "expected Delivered for t-prog");
+  (match (find "t-verify").status with
+   | Wire_work.AwaitingVerification
+       { assignee; started_at; submitted_at; verification_id } ->
+       Alcotest.(check string) "verify assignee" "keeper-v" assignee;
+       Alcotest.(check string) "verify started_at" "2026-12-01T00:02:30Z"
+         started_at;
+       Alcotest.(check string) "verify submitted_at" "2026-12-01T00:03:00Z"
+         submitted_at;
+       Alcotest.(check string) "verification_id" "vrf-99" verification_id
+   | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
+   | Wire_work.Done _ | Wire_work.Cancelled _ ->
+       Alcotest.fail "expected AwaitingVerification");
+  (match (find "t-done").status with
+   | Wire_work.Done { assignee; completed_at; notes } ->
+       Alcotest.(check string) "done assignee" "keeper-d" assignee;
+       Alcotest.(check string) "completed_at" done_at completed_at;
+       Alcotest.(check (option string)) "notes" (Some "verified") notes
+   | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
+   | Wire_work.AwaitingVerification _ | Wire_work.Cancelled _ ->
+       Alcotest.fail "expected Done");
+  (match (find "t-cancel").status with
+   | Wire_work.Cancelled { cancelled_by; cancelled_at = decoded_at; reason } ->
+       Alcotest.(check string) "cancelled_by" "operator" cancelled_by;
+       Alcotest.(check string) "cancelled_at" cancelled_at decoded_at;
+       Alcotest.(check (option string)) "reason" (Some "superseded") reason
+   | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
+   | Wire_work.AwaitingVerification _ | Wire_work.Done _ ->
+       Alcotest.fail "expected Cancelled");
+  (* Corrupt backlog -> TasksBacklogUnavailable fails closed *)
+  let recovery_path = Workspace_backlog.backlog_recovery_path config in
+  if Sys.file_exists recovery_path then Unix.unlink recovery_path;
+  write_raw (Workspace_backlog.backlog_path config) "{corrupt";
+  Workspace_backlog.invalidate_backlog_cache config;
+  match Wire_work.decode_tasks_graphql (run_query ()) with
+  | Ok _ -> Alcotest.fail "expected Error on TasksBacklogUnavailable"
+  | Error msg ->
+      Alcotest.(check bool)
+        "mentions tasks backlog unavailable" true
+        (contains_substring ~needle:"tasks backlog unavailable" msg)
+
+let test_atd_writer_denormalize_roundtrip () =
+  let root : Tasks_t.query_root =
+    {
+      Tasks_t.tasks =
+        Tasks_t.TasksBacklogUnavailable { Tasks_t.detail = "disk offline" };
+    }
+  in
+  let envelope =
+    Tasks_j.string_of_query_root root
+    |> Yojson.Safe.from_string
+    |> Norm.wrap_graphql_data
+  in
+  match Wire_work.decode_tasks_graphql envelope with
+  | Ok _ -> Alcotest.fail "expected Error"
+  | Error msg ->
+      Alcotest.(check bool) "contains detail" true
+        (contains_substring ~needle:"disk offline" msg)
+
+let () =
+  let open Alcotest in
+  run "Tui_graphql_tasks"
+    [ ( "query"
+      , [ test_case "generated query covers ATD fields and fits GET budget"
+            `Quick test_generated_query_covers_atd_and_fits_get_budget
+        ] )
+    ; ( "roundtrip"
+      , [ test_case "live Graphql_api tasks decodes all 6 lifecycles, unansweredRejection, and unavailable union"
+            `Quick test_live_graphql_roundtrip_all_lifecycles_and_rejections
+        ; test_case "atdgen TasksBacklogUnavailable writer round-trips through wrap_graphql_data"
+            `Quick test_atd_writer_denormalize_roundtrip
+        ] )
+    ]

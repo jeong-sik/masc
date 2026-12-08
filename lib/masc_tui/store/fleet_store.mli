@@ -368,11 +368,6 @@ val path_rest_for :
 
 val turn_pulse : t -> string -> Wire_fleet.turn_pulse option
 (** The named keeper's turn pulse, [None] when the last roster read sent none. *)
-val apply_execution_enrichments :
-  observed_at:Clock.Mono.t ->
-  Wire_fleet.execution_keeper_enrichment list * Wire_fleet.candle_observation option ->
-  t ->
-  t
 val enrich_scorecard :
   (Wire_fleet.daily_scorecard -> Wire_fleet.daily_scorecard) -> t -> t
 val observe_worked : keeper:string -> at_unix:float -> elapsed_ms:int -> t -> t

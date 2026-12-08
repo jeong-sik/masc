@@ -321,9 +321,6 @@ type http_reply =
       started_at : Clock.Mono.t;
       result : (Wire_fleet.named_roster_row * Wire_fleet.candle_observation option, http_error) result;
     }
-  | Reply_execution_enrichments of
-      (Wire_fleet.execution_keeper_enrichment list
-      * Wire_fleet.candle_observation option)
   | Reply_keeper_turns of {
       started_at : Clock.Mono.t;
       result : (Wire_fleet.keeper_turn_row list * string option, http_error) result;

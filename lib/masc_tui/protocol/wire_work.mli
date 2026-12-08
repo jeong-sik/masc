@@ -304,8 +304,11 @@ val decode_planning_graphql :
     alongside aggregate [taskBacklog] counts, or an explicit error on GraphQL
     errors or [GoalStoreUnavailable]. *)
 
-val decode_execution_tasks : Yojson.Safe.t -> (task list, string) result
-(** Decode the [tasks] array from the execution planning view. *)
+val decode_tasks_graphql : Yojson.Safe.t -> (task list, string) result
+(** Decode a [GET /graphql?query=...] response for {!Tasks_graphql_query.query}
+    via {!Planning_graphql_normalize} and the [atdgen] reader generated from
+    [tasks_graphql.atd], returning an explicit error on GraphQL errors or
+    [TasksBacklogUnavailable]. *)
 
 val enrich_planning_with_tasks :
   observed_at:Clock.Mono.t ->

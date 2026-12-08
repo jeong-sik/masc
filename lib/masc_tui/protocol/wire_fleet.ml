@@ -571,12 +571,6 @@ type named_roster_row =
   | Declared_only of declared_keeper
   | Not_listed
 
-type execution_keeper_enrichment = {
-  keeper_name : string;
-  sandbox_profile : keeper_sandbox_profile option;
-  total_turns : int option;
-}
-
 type company_group = {
   company : string;
   keepers : keeper_summary list;
@@ -1949,75 +1943,6 @@ let decode_named_roster_row ~keeper ~observer_instance_id ~observed_at json =
              Error "Keeper row identity mismatch")
     | _, _ -> Error "Expected one Keeper row or confirmed absence" in
     Ok (row, candle)
-
-let decode_execution_keeper_enrichments json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* candle_summary = decode_candle_observation_opt body in
-  let* items = optional_list_field body "keepers" in
-  let nonblank_str_opt = function
-    | `String s ->
-        let trimmed = String.trim s in
-        if String.equal trimmed "" then None else Some trimmed
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
-        None
-  in
-  let nonneg_int_opt = function
-    | `Int n when n >= 0 -> Some n
-    | `Intlit raw -> (
-        match int_of_string_opt raw with
-        | Some n when n >= 0 -> Some n
-        | Some _ | None -> None)
-    | `Null | `Bool _ | `Int _ | `Float _ | `String _ | `Assoc _ | `List _ ->
-        None
-  in
-  let enrichments =
-    List.filter_map
-      (function
-        | `Assoc fields -> (
-            let f_name = ref None in
-            let f_sandbox = ref None in
-            let f_meta = ref None in
-            let f_total_turns = ref None in
-            let f_turn_count = ref None in
-            List.iter
-              (fun (k, v) ->
-                match k with
-                | "name" -> if Option.is_none !f_name then f_name := Some v
-                | "sandbox_profile" ->
-                    if Option.is_none !f_sandbox then f_sandbox := Some v
-                | "meta" -> if Option.is_none !f_meta then f_meta := Some v
-                | "total_turns" ->
-                    if Option.is_none !f_total_turns then
-                      f_total_turns := Some v
-                | "turn_count" ->
-                    if Option.is_none !f_turn_count then f_turn_count := Some v
-                | _ -> ())
-              fields;
-            match Option.bind !f_name nonblank_str_opt with
-            | None -> None
-            | Some keeper_name ->
-                let sandbox_profile =
-                  match Option.bind !f_sandbox nonblank_str_opt with
-                  | Some s -> Some (sandbox_profile_of_string s)
-                  | None -> (
-                      match !f_meta with
-                      | Some (`Assoc _ as meta) -> (
-                          match optional_nonblank_string meta "sandbox_profile" with
-                          | Ok (Some s) -> Some (sandbox_profile_of_string s)
-                          | Ok None | Error _ -> None)
-                      | Some _ | None -> None)
-                in
-                let total_turns =
-                  match Option.bind !f_total_turns nonneg_int_opt with
-                  | Some _ as n -> n
-                  | None -> Option.bind !f_turn_count nonneg_int_opt
-                in
-                Some { keeper_name; sandbox_profile; total_turns })
-        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-            None)
-      items
-  in
-  Ok (enrichments, candle_summary)
 
 type turn_usage_scope =
   | Usage_per_request

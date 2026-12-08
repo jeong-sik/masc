@@ -231,6 +231,8 @@ let test_enum_exhaustiveness () =
       , [ "NOT_A_DIRECTORY"; "ROOT_READ_FAILED" ] )
     ; ( "TaskLoopWindow"
       , [ "DAY"; "WEEK"; "MONTH" ] )
+    ; ( "TaskRejectionDelivery"
+      , [ "AWAITING_DELIVERY"; "DELIVERED" ] )
     ; ( "TaskStatusKind"
       , [ "TODO"
         ; "CLAIMED"
@@ -2418,7 +2420,27 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
            })
     ]
   in
-  write_test_tasks config tasks;
+  let mk_rejection ~task_id ~committed_at :
+      Masc_domain.pending_completion_rejection =
+    {
+      task_id;
+      verification_id = "vrf-" ^ task_id;
+      producer = "keeper-p";
+      reason = "needs evidence";
+      authority = Masc_domain.Human_operator { operator_id = "op-test" };
+      committed_at;
+    }
+  in
+  let current_backlog = Workspace_backlog.read_backlog config in
+  Workspace_backlog.write_backlog config
+    {
+      current_backlog with
+      tasks;
+      pending_completion_rejections =
+        [ mk_rejection ~task_id:"t-claimed" ~committed_at:"2026-01-01T00:01:30Z" ];
+      delivered_completion_rejections =
+        [ mk_rejection ~task_id:"t-inprog" ~committed_at:"2026-01-01T00:02:45Z" ];
+    };
   ok_or_fail "link task to goal"
     (Workspace_goal_index.link_task_to_goal_result config
        ~goal_id:"goal-tasks-1" ~task_id:"t-todo");
@@ -2429,6 +2451,7 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
           ... on TasksSnapshot {
             generatedAt
             backlog { todo claimed inProgress awaitingVerification done cancelled }
+            currentTasks { taskId }
             tasks {
               id
               taskId
@@ -2455,6 +2478,10 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
                 ... on TaskDone { assignee completedAt notes }
                 ... on TaskCancelled { cancelledBy cancelledAt reason }
               }
+              unansweredRejection {
+                committedAt
+                delivery
+              }
             }
           }
           ... on TasksBacklogUnavailable { detail }
@@ -2477,6 +2504,11 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     (backlog |> member "cancelled" |> to_int);
   let rows = snap |> member "tasks" |> to_list in
   Alcotest.(check int) "6 tasks returned" 6 (List.length rows);
+  Alcotest.(check (list string))
+    "currentTasks leaves out the two that ended long ago"
+    [ "t-todo"; "t-claimed"; "t-inprog"; "t-await" ]
+    (snap |> member "currentTasks" |> to_list
+     |> List.map (fun r -> r |> member "taskId" |> to_string));
   let find_row tid =
     List.find (fun r -> r |> member "taskId" |> to_string = tid) rows
   in
@@ -2519,6 +2551,18 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     (r_cancel |> member "lifecycle" |> member "__typename" |> to_string);
   Alcotest.(check (option string)) "t-cancel reason" (Some "superseded")
     (r_cancel |> member "lifecycle" |> member "reason" |> to_string_option);
+  Alcotest.(check bool) "t-todo unansweredRejection is null" true
+    (r_todo |> member "unansweredRejection" = `Null);
+  let r_claim_rej = find_row "t-claimed" |> member "unansweredRejection" in
+  Alcotest.(check string) "t-claimed rejection committedAt"
+    "2026-01-01T00:01:30Z" (r_claim_rej |> member "committedAt" |> to_string);
+  Alcotest.(check string) "t-claimed rejection delivery"
+    "AWAITING_DELIVERY" (r_claim_rej |> member "delivery" |> to_string);
+  let r_prog_rej = find_row "t-inprog" |> member "unansweredRejection" in
+  Alcotest.(check string) "t-inprog rejection committedAt"
+    "2026-01-01T00:02:45Z" (r_prog_rej |> member "committedAt" |> to_string);
+  Alcotest.(check string) "t-inprog rejection delivery"
+    "DELIVERED" (r_prog_rej |> member "delivery" |> to_string);
   (* Corrupt primary & recovery backlog -> TasksBacklogUnavailable *)
   let recovery_path = Workspace_backlog.backlog_recovery_path config in
   if Sys.file_exists recovery_path then Unix.unlink recovery_path;

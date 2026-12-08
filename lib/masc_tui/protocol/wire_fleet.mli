@@ -449,12 +449,6 @@ type named_roster_row =
   | Declared_only of declared_keeper
   | Not_listed
 
-type execution_keeper_enrichment = {
-  keeper_name : string;
-  sandbox_profile : keeper_sandbox_profile option;
-  total_turns : int option;
-}
-
 type company_group = {
   company : string;
   keepers : keeper_summary list;
@@ -575,12 +569,6 @@ val decode_named_roster_row :
   (named_roster_row * candle_observation option, string) result
 (** The requested row and the workspace-wide Candle observation on the same
     response. A missing Candle projection conveys no Gate balance access. *)
-
-val decode_execution_keeper_enrichments :
-  Yojson.Safe.t ->
-  (execution_keeper_enrichment list * candle_observation option, string) result
-(** Decode per-keeper [sandbox_profile] / turn count and the top-level
-    [candle] observation from the execution planning view. *)
 
 (** {1 Keeper Turn Records ([GET /api/v1/keepers/:name/turn-records])} *)
 

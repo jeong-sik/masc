@@ -1,0 +1,94 @@
+(* TUI read model for GraphQL [Query.tasks] (RFC #57418 §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [tasks_graphql_query.ml] and [tasks_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here: atdgen's type-field
+   adapter also wraps payload-less enums and changes writers. Instead,
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type task_rejection_delivery = [
+  | AWAITING_DELIVERY <json name="AWAITING_DELIVERY">
+  | DELIVERED <json name="DELIVERED">
+] <ocaml repr="classic">
+
+type task_unanswered_rejection = {
+  committed_at <json name="committedAt"> : string;
+  delivery : task_rejection_delivery;
+}
+
+type task_todo = {
+  todo : bool;
+}
+
+type task_claimed = {
+  assignee : string;
+  claimed_at <json name="claimedAt"> : string;
+}
+
+type task_in_progress = {
+  assignee : string;
+  started_at <json name="startedAt"> : string;
+}
+
+type task_awaiting_verification = {
+  assignee : string;
+  started_at <json name="startedAt"> : string;
+  submitted_at <json name="submittedAt"> : string;
+  verification_id <json name="verificationId"> : string;
+}
+
+type task_done = {
+  assignee : string;
+  completed_at <json name="completedAt"> : string;
+  notes : string nullable;
+}
+
+type task_cancelled = {
+  cancelled_by <json name="cancelledBy"> : string;
+  cancelled_at <json name="cancelledAt"> : string;
+  reason : string nullable;
+}
+
+type task_lifecycle = [
+  | TaskTodo <json name="TaskTodo"> of task_todo
+  | TaskClaimed <json name="TaskClaimed"> of task_claimed
+  | TaskInProgress <json name="TaskInProgress"> of task_in_progress
+  | TaskAwaitingVerification <json name="TaskAwaitingVerification"> of task_awaiting_verification
+  | TaskDone <json name="TaskDone"> of task_done
+  | TaskCancelled <json name="TaskCancelled"> of task_cancelled
+] <ocaml repr="classic">
+
+type task_node = {
+  task_id <json name="taskId"> : string;
+  title : string;
+  description : string;
+  priority : int;
+  created_at <json name="createdAt"> : string;
+  last_transition_at <json name="lastTransitionAt"> : string;
+  goal_id <json name="goalId"> : string nullable;
+  lifecycle : task_lifecycle;
+  unanswered_rejection <json name="unansweredRejection"> : task_unanswered_rejection nullable;
+}
+
+(* No [generatedAt] here: the reply's ETag is a hash of its body, so a clock
+   field would turn every revalidation into a full reply. *)
+type tasks_snapshot = {
+  current_tasks <json name="currentTasks"> : task_node list;
+}
+
+type tasks_backlog_unavailable = {
+  detail : string;
+}
+
+type tasks_result = [
+  | TasksSnapshot <json name="TasksSnapshot"> of tasks_snapshot
+  | TasksBacklogUnavailable <json name="TasksBacklogUnavailable"> of tasks_backlog_unavailable
+] <ocaml repr="classic">
+
+type query_root = {
+  tasks : tasks_result;
+}

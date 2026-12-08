@@ -5,7 +5,7 @@ status: Draft
 created: 2026-11-16
 updated: 2026-12-08
 author: claude
-related: ["a-keeper-takes-every-waiting-message-in-one-turn", "arrived-stimuli-reach-the-running-turn", "backlog-never-preempts-a-running-turn", "turn-rolls-over-when-one-turn-overflows-the-window"]
+related: ["a-keeper-takes-every-waiting-message-in-one-turn", "arrived-stimuli-reach-the-running-turn", "backlog-never-preempts-a-running-turn"]
 ---
 
 # RFC: 턴은 모델이 typed 로 알린 끝에서 닫힌다
@@ -121,7 +121,7 @@ raw trace `code-reviewer-uncle/raw-traces/turn-1794762495928-88eb-000000.jsonl`.
 | 끝 행동 여럿(서로 다른 id) | 각자 결과를 받는다. 하나라도 성공하면 닫는다. |
 | 등록되지 않은 이름, 잘못된 인자 | 지금 admission 규칙대로 거절된다(`agent_tools.ml:292`). 끝 권한이 없다. |
 | `MaxTokens`, `Refusal` 같은 provider 종단 응답 | provider 종단 뜻이 이긴다. 도구 블록을 실행하지 않는 지금 규칙을 따른다. |
-| 같은 경계에서 넘김 조건도 참(방금 응답한 요청이 입력 한도를 넘음, `RFC-turn-rolls-over-when-one-turn-overflows-the-window` R3) | 끝 행동이 이긴다. 무도구 정상 끝과 같게 닫고 넘기지 않는다. 입력은 지금처럼 ACK 한다. 다음 턴 첫 요청의 크기 신호가 줄인다. 넘김은 시간이나 라운드 수가 아니라 선언 한도로 닫는다. 그래서 §1 결정과 부딪치지 않는다(11-24 결정 I). |
+| 같은 경계에서 넘김 조건도 참(방금 응답한 요청을 공급자가 센 입력이 입력 한도를 넘음, 턴 넘기기 #52357) | 끝 행동이 이긴다. 무도구 정상 끝과 같게 닫고 넘기지 않는다. 입력은 지금처럼 ACK 한다. 다음 턴 첫 요청의 크기 신호가 줄인다. 넘김은 시간이나 라운드 수가 아니라 선언 한도로 닫는다. 그래서 §1 결정과 부딪치지 않는다(11-24 결정 I). |
 
 **완료 확정 시점.** 무도구 정상 끝과 같다. Keeper finalize 의 턴 닫기 저장(`keeper_agent_run_finalize_response.ml:266`)이 끝나야 완료다. 필수 저장과 관측 기록의 구분도 지금 무도구 정상 끝과 같다.
 그 전에 온 운영자 중단은 지금 중단 경로를 따른다. 저장된 도구 결과는 남고 끝 의사는 효력이 없다. 그 뒤에 온 중단은 이미 끝난 턴에 닿지 않는다.

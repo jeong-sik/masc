@@ -3,14 +3,14 @@ rfc: "tool-results-age-out-of-context"
 title: "도구 결과는 만든 턴에서만 원문이다 — 히스토리에 남은 누적을 닫는다"
 status: Draft
 created: 2026-09-03
-updated: 2026-12-07
+updated: 2026-12-08
 author: claude
 supersedes: []
 superseded_by: null
 related:
   - RFC-0363
   - RFC-0510
-implementation_prs: ["#49185", "#51657"]
+implementation_prs: ["#49185", "#51657", "#57897", "#57901", "#57902"]
 ---
 
 # RFC: 도구 결과는 만든 턴에서만 원문이다
@@ -342,7 +342,7 @@ I. 턴 안에서 제공자가 센 입력이 그 레인의 선언 한도에 닿�
 | MASC task | 일 | 확인 |
 |---|---|---|
 | task-4040 | J | `test_keeper_carried_range_eviction`·`test_keeper_continuity_request_view` 갱신. 배포 뒤 저장된 요청에서 끝난 턴 원문 바이트 비율 |
-| task-4041 | I 직접 HTTP + 막을 것 1 ~ 4 | 한도 교차 → 넘기기 → 새 턴 첫 요청 크기와 인계 포함 시험. 배포 뒤 직접 HTTP 요청 최대 크기, 50M 넘는 턴 수, 실패 턴 몫을 11-24 와 비교 |
+| task-4041 | I Agent Core 하트비트 턴 + 막을 것 1 ~ 4 | 구현: #57897·#57901·#57902, 턴 중간 창 옮기기 삭제(이슈 #52357). 직접(채팅) 턴은 넘기지 않는다. 답 없이 stream 이 끝나기 때문이다. 배포 뒤 확인은 #52357 의 닫는 조건(하루치 cost 원장)이다 |
 | task-4042 | I 공식 클라이언트·ACP | 레인별 요청 단위 크기 전달 시험 |
 | task-4043 | 숫자 지우기 | `rg` 로 해당 리터럴이 남지 않거나 판정 근거가 PR 에 있음 |
 

@@ -33,7 +33,7 @@ let resolve_state_file_path ~base_path () =
   | None -> { path = default_state_file_path ~base_path; source = Default }
 ;;
 
-let poll_interval_sec = Env_config_core.host_fd_pressure_poll_interval_sec
+let poll_interval_sec = Env_config_runtime_services.Host_pressure.fd_poll_interval_sec
 
 (* sysmon emits compact numeric offsets such as [+0900]. This is the sole
    production caller that explicitly opts into Ptime's non-strict ISO-8601

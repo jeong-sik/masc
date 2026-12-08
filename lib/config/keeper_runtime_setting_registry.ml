@@ -50,6 +50,8 @@ type category =
   | Transport
   | Sandbox
   | Web_search
+  | Operator
+  | Host_pressure
   | Otel
   | Lane_addons
   | Session
@@ -419,6 +421,45 @@ let all =
         [ "Server_runtime_bootstrap.initialize_owner_state_blocking"; "Server_memory_log.run" ]
       ~category:Diagnostics
       "Seconds between two server memory log lines"
+  ; shipped_file_setting
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_runtime_services.Operator.cache_ttl_sec ())))
+      ~env_name:Env_config_runtime_services.Operator.cache_ttl_env
+      ~toml_key:Env_config_runtime_services.Operator.cache_ttl_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Operator_control_snapshot"; "Operator_control_snapshot_cache.max_wait_sec" ]
+      ~category:Operator
+      "Seconds a cached operator snapshot is served as fresh"
+  ; shipped_file_setting
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime_services.Operator.cache_stale_grace_factor ())))
+      ~env_name:Env_config_runtime_services.Operator.cache_stale_grace_factor_env
+      ~toml_key:Env_config_runtime_services.Operator.cache_stale_grace_factor_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Operator_control_snapshot_cache" ]
+      ~category:Operator
+      "Multiple of the TTL a stale operator snapshot is served while it is recomputed"
+  ; shipped_file_setting
+      ~range:(float_range ~min:0.5 ~max:60.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime_services.Host_pressure.fd_poll_interval_sec ())))
+      ~env_name:Env_config_runtime_services.Host_pressure.fd_poll_interval_env
+      ~toml_key:Env_config_runtime_services.Host_pressure.fd_poll_interval_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Host_fd_pressure_poller.start" ]
+      ~category:Host_pressure
+      "Seconds between reads of the host fd pressure state file"
   ; shipped_file_setting
       ~range:
         (int_range
@@ -1597,6 +1638,8 @@ let category_label = function
   | Transport -> "transport"
   | Sandbox -> "sandbox"
   | Web_search -> "web_search"
+  | Operator -> "operator"
+  | Host_pressure -> "host_pressure"
   | Otel -> "otel"
   | Lane_addons -> "lane_addons"
   | Session -> "session"

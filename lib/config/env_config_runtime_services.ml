@@ -113,20 +113,48 @@ end
 (** {1 Operator Snapshot Cache Configuration} *)
 
 module Operator = struct
-  (** Operator snapshot cache TTL (seconds). Default: 30. *)
-  let cache_ttl_sec = get_float ~default:30.0 "MASC_OPERATOR_CACHE_TTL"
+  let cache_ttl_env = "MASC_OPERATOR_CACHE_TTL"
+  let cache_ttl_toml_key = "operator.cache_ttl_sec"
+
+  (** Operator snapshot cache TTL (seconds). *)
+  let cache_ttl_sec () =
+    get_float ~default:(Shipped_runtime_toml.float cache_ttl_toml_key) cache_ttl_env
+
+  let cache_stale_grace_factor_env = "MASC_OPERATOR_CACHE_STALE_GRACE_FACTOR"
+  let cache_stale_grace_factor_toml_key = "operator.cache_stale_grace_factor"
 
   (** Stale-while-revalidate grace factor. After the TTL expires, the
       previous snapshot is still served for [ttl * factor] seconds while a
-      background fiber recomputes. Default: 3.0 (max 90 s stale at default TTL).
+      background fiber recomputes. The shipped 3.0 serves at most 90 s of
+      stale snapshot at the shipped TTL.
       @category Timeouts
       @ops_class operator *)
-  let cache_stale_grace_factor =
-    Float.max 0.0 (get_float ~default:3.0 "MASC_OPERATOR_CACHE_STALE_GRACE_FACTOR")
+  let cache_stale_grace_factor () =
+    Float.max 0.0
+      (get_float
+         ~default:(Shipped_runtime_toml.float cache_stale_grace_factor_toml_key)
+         cache_stale_grace_factor_env)
 
   (** Enable background revalidation when serving stale snapshots.
       Default: true. Disabling makes stale entries behave like the old
       blocking TTL cache, which is useful for tests or strict-freshness mode. *)
   let cache_background_revalidate =
     get_bool ~default:true "MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE"
+end
+
+(** {1 Host pressure} *)
+
+module Host_pressure = struct
+  let fd_poll_interval_env = "MASC_HOST_FD_PRESSURE_POLL_INTERVAL_SEC"
+  let fd_poll_interval_toml_key = "host_pressure.fd_poll_interval_sec"
+
+  (* Not in Env_config_core with the other host pressure names: its default
+     comes from Shipped_runtime_toml, which raises Env_config_core's
+     Config_error and so sits above it. *)
+  let fd_poll_interval_sec () =
+    get_float
+      ~default:(Shipped_runtime_toml.float fd_poll_interval_toml_key)
+      fd_poll_interval_env
+    |> Float.max 0.5
+    |> Float.min 60.0
 end

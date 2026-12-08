@@ -519,12 +519,13 @@ let config_category_title = function
 let category_of_registry_category : Registry.category -> config_category = function
   | Registry.Turn | Registry.Bootstrap | Registry.Lifecycle | Registry.Heartbeat ->
     Cat_keepers_autonomy
-  | Registry.Sandbox | Registry.Transport | Registry.Session | Registry.Lane_addons ->
+  | Registry.Sandbox | Registry.Transport | Registry.Session | Registry.Lane_addons
+  | Registry.Host_pressure ->
     Cat_sandbox_infra
   | Registry.Memory | Registry.Web_search | Registry.Board -> Cat_memory_knowledge
   | Registry.Media | Registry.Voice -> Cat_economy_connectors
   | Registry.Diagnostics | Registry.Supervisor | Registry.Metrics | Registry.Otel
-  | Registry.Dashboard | Registry.Maintenance ->
+  | Registry.Dashboard | Registry.Maintenance | Registry.Operator ->
     Cat_observability_ops
 ;;
 

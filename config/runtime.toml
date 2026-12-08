@@ -222,6 +222,21 @@ jsonl_retention_days = 30
 # later.
 pulse_interval_sec = 60.0
 
+# Operator snapshot cache.
+[operator]
+# Seconds a cached operator snapshot is served as fresh, at least 0.
+cache_ttl_sec = 30.0
+# After the TTL, the stale snapshot is still served for cache_ttl_sec times this
+# factor while a background recompute runs. At least 0; 0 serves no stale
+# snapshot.
+cache_stale_grace_factor = 3.0
+
+# Host fd pressure poller.
+[host_pressure]
+# Seconds between reads of the host fd pressure state file, from 0.5 to 60.
+# Read when the poller starts.
+fd_poll_interval_sec = 1.0
+
 [transport]
 # Restart-scoped H2 listener resources. Both H2-only and Auto use these.
 # Stream count is per connection; pending payload bytes are shared by all H2

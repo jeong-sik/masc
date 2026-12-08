@@ -77,17 +77,33 @@ end
 (** {1 Operator snapshot cache} *)
 
 module Operator : sig
-  val cache_ttl_sec : float
-  (** [MASC_OPERATOR_CACHE_TTL] (default [30.0]).  Operator
-      snapshot cache TTL. *)
+  val cache_ttl_env : string
+  val cache_ttl_toml_key : string
 
-  val cache_stale_grace_factor : float
-  (** [MASC_OPERATOR_CACHE_STALE_GRACE_FACTOR] (default [3.0]).
-      Multiplier applied to [cache_ttl_sec] to determine how long a
-      stale snapshot is served while recomputing in the background. *)
+  val cache_ttl_sec : unit -> float
+  (** [operator.cache_ttl_sec]: operator snapshot cache TTL. *)
+
+  val cache_stale_grace_factor_env : string
+  val cache_stale_grace_factor_toml_key : string
+
+  val cache_stale_grace_factor : unit -> float
+  (** [operator.cache_stale_grace_factor], at least 0. Multiplier applied
+      to [cache_ttl_sec] to determine how long a stale snapshot is served
+      while recomputing in the background. *)
 
   val cache_background_revalidate : bool
   (** [MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE] feature flag
       (default [true]). When [false], stale entries block on recompute
       like the original TTL cache. *)
+end
+
+(** {1 Host pressure} *)
+
+module Host_pressure : sig
+  val fd_poll_interval_env : string
+  val fd_poll_interval_toml_key : string
+
+  val fd_poll_interval_sec : unit -> float
+  (** [host_pressure.fd_poll_interval_sec]: seconds between host fd pressure
+      polls, clamped to [0.5, 60]. *)
 end

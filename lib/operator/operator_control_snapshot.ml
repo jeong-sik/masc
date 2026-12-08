@@ -847,7 +847,7 @@ let snapshot_read
         (List.rev !timing_records));
     {Dashboard_projection_read.json = result; next_deadline_unix = !next_deadline; completeness = !completeness}
   in
-  let ttl = Env_config_runtime_services.Operator.cache_ttl_sec in
+  let ttl = Env_config_runtime_services.Operator.cache_ttl_sec () in
   match read_policy with
   | Dashboard_projection_read.Current -> Dashboard_projection_cache.Observed (compute_snapshot ())
   | Reuse -> Dashboard_projection_cache.Cached_json

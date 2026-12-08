@@ -670,6 +670,7 @@ type memoized_goals = {
 type memoized_tasks = {
   mt_tasks : Masc_domain.task list;
   mt_by_id : Masc_domain.task StringMap.t;
+  mt_unanswered_by_task_id : Workspace.unanswered_rejection StringMap.t;
 }
 
 type memoized_verification_runs = {
@@ -779,22 +780,36 @@ let compute_task_backlog config =
 
 let load_tasks_uncached (config : Workspace_utils.config) :
     (memoized_tasks, string) result =
-  let tasks_res =
-    if not (Workspace.is_initialized config) then Ok []
-    else
-      Result.map
-        (fun (b : Masc_domain.backlog) -> b.tasks)
-        (Workspace_backlog.read_backlog_observation_r config)
-  in
-  Result.map
-    (fun mt_tasks ->
-      let mt_by_id =
-        List.fold_left
-          (fun acc (t : Masc_domain.task) -> StringMap.add t.id t acc)
-          StringMap.empty mt_tasks
-      in
-      { mt_tasks; mt_by_id })
-    tasks_res
+  if not (Workspace.is_initialized config) then
+    Ok
+      {
+        mt_tasks = [];
+        mt_by_id = StringMap.empty;
+        mt_unanswered_by_task_id = StringMap.empty;
+      }
+  else
+    Result.map
+      (fun (b : Masc_domain.backlog) ->
+        let mt_by_id =
+          List.fold_left
+            (fun acc (t : Masc_domain.task) -> StringMap.add t.id t acc)
+            StringMap.empty b.tasks
+        in
+        let mt_unanswered_by_task_id =
+          let with_pending =
+            List.fold_left
+              (fun acc (r : Masc_domain.pending_completion_rejection) ->
+                StringMap.add r.task_id
+                  (Workspace.Rejection_awaiting_delivery r) acc)
+              StringMap.empty b.pending_completion_rejections
+          in
+          List.fold_left
+            (fun acc (r : Masc_domain.pending_completion_rejection) ->
+              StringMap.add r.task_id (Workspace.Rejection_delivered r) acc)
+            with_pending b.delivered_completion_rejections
+        in
+        { mt_tasks = b.tasks; mt_by_id; mt_unanswered_by_task_id })
+      (Workspace_backlog.read_backlog_observation_r config)
 
 let load_planning_cached (config : Workspace_utils.config) =
   let now = Time_compat.now () in
@@ -2639,6 +2654,36 @@ type entity_graph_types = {
     (ctx, Verification_run_registry.run option) Schema.typ;
 }
 
+type task_rejection_delivery =
+  | Task_rejection_awaiting_delivery
+  | Task_rejection_delivered
+
+let task_rejection_delivery_typ =
+  Schema.enum "TaskRejectionDelivery"
+    ~values:
+      [ Schema.enum_value "AWAITING_DELIVERY"
+          ~value:Task_rejection_awaiting_delivery
+      ; Schema.enum_value "DELIVERED" ~value:Task_rejection_delivered
+      ]
+
+let task_unanswered_rejection_typ =
+  Schema.obj "TaskUnansweredRejection"
+    ~fields:
+      [ Schema.field "committedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Workspace.unanswered_rejection) ->
+            (Workspace.rejection_of_unanswered u).committed_at)
+      ; Schema.field "delivery"
+          ~typ:(Schema.non_null task_rejection_delivery_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (u : Workspace.unanswered_rejection) ->
+            match u with
+            | Workspace.Rejection_awaiting_delivery _ ->
+                Task_rejection_awaiting_delivery
+            | Workspace.Rejection_delivered _ -> Task_rejection_delivered)
+      ]
+
 (* Goal, Task, TaskConnection, and VerificationRun fields are defined inside
    this [Schema.fix] block so their cross-entity edges can reference one
    another without cycles. *)
@@ -2802,6 +2847,15 @@ let entity_graph : entity_graph_types =
                                                unavailable)
                                       | Ok mg ->
                                           Ok (StringMap.find_opt goal_id mg.mg_by_id))))))
+            ; Schema.io_field "unansweredRejection"
+                ~typ:task_unanswered_rejection_typ
+                ~args:Arg.[]
+                ~resolve:(fun info (t : Masc_domain.task) ->
+                  let live = require_live info.ctx in
+                  Result.map
+                    (fun mt ->
+                      StringMap.find_opt t.id mt.mt_unanswered_by_task_id)
+                    (load_tasks_memoized live))
             ])
       in
       let task_edge_typ =

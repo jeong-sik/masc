@@ -2570,43 +2570,52 @@ let test_live_round1_wire_payloads () =
   | Wire_work.Criterion_unavailable _ ->
       Alcotest.fail "expected state=needs_revision -> Criterion_invalid");
 
-  (* Live /api/v1/dashboard/execution?light=true tasks + linked_task_count enrichment *)
-  let live_exec_json =
+  (* Live GraphQL Query.tasks + linked_task_count enrichment *)
+  let live_tasks_graphql_json =
     parse_json
       {|{
-        "generated_at": "2026-11-22T06:00:00Z",
-        "tasks": [
-          {
-            "id": "task-101",
-            "title": "Fix PTY EAGAIN",
-            "description": "",
-            "priority": 1,
-            "files": [],
-            "created_at": "2026-11-22T01:00:00Z",
-            "updated_at": "2026-11-22T05:00:00Z",
-            "status": "in_progress",
-            "assignee": "visual-polish-1",
-            "started_at": "2026-11-22T04:00:00Z",
-            "goal_id": "g-count"
-          },
-          {
-            "id": "task-102",
-            "title": "Unlinked task",
-            "description": "Details",
-            "priority": 2,
-            "files": [],
-            "created_at": "2026-11-22T02:00:00Z",
-            "updated_at": "2026-11-22T02:00:00Z",
-            "status": "todo",
-            "assignee": null,
-            "goal_id": null
+        "data": {
+          "tasks": {
+            "__typename": "TasksSnapshot",
+            "generatedAt": "2026-11-22T06:00:00Z",
+            "tasks": [
+              {
+                "taskId": "task-101",
+                "title": "Fix PTY EAGAIN",
+                "description": "",
+                "priority": 1,
+                "createdAt": "2026-11-22T01:00:00Z",
+                "lastTransitionAt": "2026-11-22T05:00:00Z",
+                "goalId": "g-count",
+                "lifecycle": {
+                  "__typename": "TaskInProgress",
+                  "assignee": "visual-polish-1",
+                  "startedAt": "2026-11-22T04:00:00Z"
+                },
+                "unansweredRejection": null
+              },
+              {
+                "taskId": "task-102",
+                "title": "Unlinked task",
+                "description": "Details",
+                "priority": 2,
+                "createdAt": "2026-11-22T02:00:00Z",
+                "lastTransitionAt": "2026-11-22T02:00:00Z",
+                "goalId": null,
+                "lifecycle": {
+                  "__typename": "TaskTodo",
+                  "todo": true
+                },
+                "unansweredRejection": null
+              }
+            ]
           }
-        ]
+        }
       }|}
   in
   let tasks =
-    expect_ok "live execution tasks"
-      (Wire_work.decode_execution_tasks live_exec_json)
+    expect_ok "live GraphQL tasks"
+      (Wire_work.decode_tasks_graphql live_tasks_graphql_json)
   in
   Alcotest.(check int) "2 live tasks decoded" 2 (List.length tasks);
   let enriched = Wire_work.enrich_planning_with_tasks ~observed_at:t0 snap tasks in

@@ -738,6 +738,7 @@ type Task implements Node {
   lifecycle: TaskLifecycle!
   contract: TaskContract
   goal: Goal
+  unansweredRejection: TaskUnansweredRejection
 }
 
 type TaskAwaitingVerification {
@@ -842,6 +843,11 @@ enum TaskLoopWindow {
   MONTH
 }
 
+enum TaskRejectionDelivery {
+  AWAITING_DELIVERY
+  DELIVERED
+}
+
 enum TaskStatusKind {
   TODO
   CLAIMED
@@ -853,6 +859,11 @@ enum TaskStatusKind {
 
 type TaskTodo {
   todo: Boolean!
+}
+
+type TaskUnansweredRejection {
+  committedAt: String!
+  delivery: TaskRejectionDelivery!
 }
 
 type TasksBacklogUnavailable {

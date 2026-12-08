@@ -2734,9 +2734,36 @@ let test_planning_retains_completed_tasks_across_refresh () =
       if !execution_calls = 1 then begin
         Eio.Promise.resolve start_first ();
         Eio.Promise.await first_released;
-        200, Yojson.Safe.from_string
-          {|{"tasks":[{"id":"t-1","title":"Task","priority":1,"status":"todo",
-                       "goal_id":"g-1"}]}|}
+        let module Tg_t = Masc_tui_protocol.Tasks_graphql_t in
+        let module Tg_j = Masc_tui_protocol.Tasks_graphql_j in
+        let module Tg_norm = Masc_tui_protocol.Planning_graphql_normalize in
+        let root : Tg_t.query_root =
+          {
+            Tg_t.tasks =
+              Tg_t.TasksSnapshot
+                {
+                  Tg_t.generated_at = "2026-11-20T00:00:00Z";
+                  tasks =
+                    [
+                      {
+                        Tg_t.task_id = "t-1";
+                        title = "Task";
+                        description = "";
+                        priority = 1;
+                        created_at = "2026-11-20T00:00:00Z";
+                        last_transition_at = "2026-11-20T00:00:00Z";
+                        goal_id = Some "g-1";
+                        lifecycle = Tg_t.TaskTodo { Tg_t.todo = true };
+                        unanswered_rejection = None;
+                      };
+                    ];
+                };
+          }
+        in
+        ( 200
+        , Tg_j.string_of_query_root root
+          |> Yojson.Safe.from_string
+          |> Tg_norm.wrap_graphql_data )
       end
       else begin
         Eio.Promise.resolve start_second ();

@@ -408,11 +408,6 @@ type pending_editor =
   | Local_editor of (unit -> unit)
   | Music_editor of string option * (unit -> unit)
 
-type planning_task_page = {
-  tasks : Wire_work.task list;
-  enrichments : (Wire_fleet.execution_keeper_enrichment list * Wire_fleet.candle_observation option) option;
-}
-
 type t = {
   sw : Eio.Switch.t;
   closed : bool Atomic.t;
@@ -428,7 +423,7 @@ type t = {
   mutable identity_health_epoch : Epoch.t;
   endpoint : Http_client.endpoint Atomic.t;
   mutable planning_task_cache :
-    (Epoch.t * planning_task_page Http_client.revalidation_slot) option;
+    (Epoch.t * Wire_work.task list Http_client.revalidation_slot) option;
   mutable planning_graphql_cache :
     (Epoch.t
     * (Wire_work.planning_snapshot * Wire_work.task_backlog_counts)
@@ -1002,25 +997,13 @@ let fetch_planning_tasks ~timeout_sec t ~epoch =
         slot in
     current_endpoint t, slot) in
   let path = Wire_work.execution_tasks_path in
-  let publish = function
-    | Some (((_ :: _), _ | [], Some _) as enrichments) ->
-      Ui_bus.publish_snapshot t.bus ~key:(Key_get (epoch, path ^ "#enrich"))
-        (Msg.Http_reply { epoch; reply = Msg.Reply_execution_enrichments enrichments })
-    | Some ([], None) | None -> () in
   match Http_client.get_revalidated ~io:t.io ~clock:t.clock ~timeout_sec ~slot ep ~path with
   | Error err -> Error (msg_error_of_http err)
-  | Ok (Unchanged page) ->
-    publish page.enrichments;
-    Ok page.tasks
+  | Ok (Unchanged tasks) -> Ok tasks
   | Ok (Body (body, remember)) ->
-    let page = decode_raw_json t body ~decode:(fun json ->
-      let enrichments = Result.to_option (Wire_fleet.decode_execution_keeper_enrichments json) in
-      publish enrichments;
-      Result.map (fun tasks -> { tasks; enrichments }) (Wire_work.decode_execution_tasks json)) in
-    remember (match page with
-      | Ok ({ enrichments = Some _; _ } as value) -> Some value
-      | Ok { enrichments = None; _ } | Error _ -> None);
-    Result.map (fun page -> page.tasks) page
+    let decoded = decode_raw_json t body ~decode:Wire_work.decode_tasks_graphql in
+    remember (Result.to_option decoded);
+    decoded
 
 (* The personal-Memory routes answer private rows, and a failed read carries
    the store's own error text. The two functions below turn a response into

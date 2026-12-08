@@ -213,7 +213,10 @@ type live_ego = { command : string; space : admission option }
   운영자가 Space 를 쥐고 있어도 읽힌다. 읽기만 하고 Space 를 건드리지 않는다(`space_status` 와 같다).
 - Profile 은 `id`, 이름, `isDefault` 를 싣는다. Space 행에는 `profileName` 도 싣는다. 운영자가 부르는 이름이 Profile 인지 Space 인지 Keeper 가 두 목록에서 가려야 하기 때문이다.
   ego 가 Space 행에 같이 주는 탭 제목은 싣지 않는다.
-- 운영자가 Space 를 쥐고 있을 때의 거절 문구가 나갈 길 둘을 말한다. 운영자를 기다리거나, 다른 Space 를 열어 계속한다.
+- Space 가 사용자에게 넘어가 있을 때의 거절 문구는 Keeper 가 혼자 할 수 있는 길을 말한다. 자기 Space 를 열어 계속한다.
+  실행 중에 넘어간 Space(`agentDelegatedToUser`)는 그 연결의 clientId 로 `take_over` 해서 되찾는다.
+  누가 넘겼는지는 거절 답에 없다. 자기 `hand_off` 나 자기 단계의 권한 창으로 넘어간 것일 때 되찾고, 아니면 자기 Space 에서 계속한다.
+  문구는 사람이 그 Space 를 쓰고 있다고 말하지 않는다. ego 는 사람 없이도 Space 를 넘긴다([실측 기록](browser-ego-spaces-measurements.md) U3).
 - `skills/browser-lanes` 와 `addons/browser/ego/skills/browser-ego` 에 같은 내용을 적는다.
 - 코드는 문자열을 비교해 Space 를 고르지 않는다. 고르는 것은 Keeper 다.
 

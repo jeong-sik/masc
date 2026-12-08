@@ -113,9 +113,11 @@ let step_failure_message = function
 
 (* ego's owner of a task space, as a TaskSpace handle and listTaskSpaces
    name it. The agent holds a space it opened until it hands the space to
-   the operator, or the operator takes it over in ego; ego then stops every
-   call on the space with EGO_TASK_SPACE_USER_IN_CONTROL until the agent
-   takes it back. A space the operator made ("user") is theirs. *)
+   the operator, or the operator takes it over in ego, or ego hands it over
+   by itself when a site raises a browser permission prompt (measurements
+   U3); ego then stops every call on the space with
+   EGO_TASK_SPACE_USER_IN_CONTROL until the agent takes it back. A space the
+   operator made ("user") is theirs. *)
 type space_owner = Agent_owner | Handed_to_operator | Operator_owner [@@deriving enumerate]
 let space_owner_to_wire = function
   | Agent_owner -> "agent"
@@ -131,13 +133,25 @@ let agent_ownership = space_owner_to_wire Agent_owner
    the body runs, so a step on a space the operator holds is refused before
    any effect. *)
 type holder = Agent_holds | Operator_holds | Either_holds
-let operator_holds_refused = "the operator holds this ego task space, so nothing was done; take it back with take_over only after the operator says they are done, or open another task space with open_space and continue there. ego ownership: "
+(* What a step is told when ego has the space in the user's control. ego
+   hands a space over without a person too (measurements U3), so the answer
+   names what the caller can do alone. Neither ego nor this connection tells
+   a hand_off another Keeper made for a person from ego's own hand-over, so
+   the way back says whose hand-over it is for. It is named only for a
+   space handed over while its task runs: takeOverTaskSpace on a space whose
+   task ended ends the nodejs process ([claim_space] below), and take_over
+   with a clientId is that call. The whole answer stays within
+   [excerpt_bytes], which cuts every error a script answers. *)
+let user_controls_refused = "ego reports this task space in the user's control, so nothing was done. To go on now, open a task space of your own with open_space."
+let handed_over_way_back = " take_over with this connection's clientId takes it back. Who handed it over is not in this answer: call it when the hand-over was yours, your hand_off once the person is done or a permission prompt on your own step."
 let agent_holds_refused = "the agent already holds this ego task space; there is nothing to take over"
 let held_by holder body = match holder with
   | Either_holds -> [body]
   | Agent_holds ->
-    ["  if (task.ownership !== " ^ Yojson.Safe.to_string (str agent_ownership) ^ ") emit({ok: false, before: true, error: "
-       ^ Yojson.Safe.to_string (str operator_holds_refused) ^ " + task.ownership});";
+    let js text = Yojson.Safe.to_string (str text) in
+    ["  if (task.ownership !== " ^ js agent_ownership ^ ") emit({ok: false, before: true, error: "
+       ^ js user_controls_refused ^ " + (task.ownership === " ^ js (space_owner_to_wire Handed_to_operator)
+       ^ " ? " ^ js handed_over_way_back ^ " : \"\") + " ^ js " ego ownership: " ^ " + task.ownership});";
      "  else {"; body; "  }"]
   | Operator_holds ->
     ["  if (task.ownership === " ^ Yojson.Safe.to_string (str agent_ownership) ^ ") emit({ok: false, before: true, error: "

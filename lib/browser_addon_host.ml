@@ -449,7 +449,7 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
                 {Browser_selection.route=Browser_lane.Live_route None;reason=Browser_selection.Explicit_browser},
                 served)
           | [] ->
-              refuse "take_over with lane=live and no clientId recovers an ego task space a worker reports as user-owned or missing; no live worker reports one"
+              refuse "take_over with lane=live and no clientId recovers an ego task space a worker reports as user-owned or missing; no live worker reports one. A task space whose ownership is agentDelegatedToUser is taken back with its connection's clientId by the Keeper whose hand_off or permission prompt handed it over"
           | _::_::_ ->
               refuse "more than one live worker reports an unavailable ego task space; inspect the inventory issues"))
     | (Automatic|Exact (Live_route _)),_ ->

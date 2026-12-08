@@ -798,6 +798,31 @@ let test_multi_account () =
                Alcotest.failf
                  "a host client asked with no request was refused for another reason: %s"
                  (Access.refusal_to_string refusal));
+            (* A Fusion seat names no request and is refused like one. The
+               one-shot answer of an exact-output lane, the Librarian's among
+               them, is the operator's call and gets the host account. *)
+            (match
+               Masc.Fusion_official_client.For_testing.host_account
+                 ~caller:Masc.Fusion_official_client.Unnamed
+                 client
+             with
+             | Error (Access.Host_account refused_client) when refused_client = client -> ()
+             | Error refusal ->
+               Alcotest.failf
+                 "an unnamed run was refused for another reason: %s"
+                 (Access.refusal_to_string refusal)
+             | Ok (_ : Access.host_account) ->
+               Alcotest.fail "an unnamed run got a host client in Multi_account");
+            (match
+               Masc.Fusion_official_client.For_testing.host_account
+                 ~caller:Masc.Fusion_official_client.Operator
+                 client
+             with
+             | Ok (_ : Access.host_account) -> ()
+             | Error refusal ->
+               Alcotest.failf
+                 "an exact-lane one-shot was refused a host client: %s"
+                 (Access.refusal_to_string refusal));
             List.iter
               (fun (label, req) ->
                 match Access.authorize_host_for req client with
@@ -833,18 +858,17 @@ let test_multi_account () =
                     label
                     (Access.refusal_to_string refusal))
               [ "registered Operator Keeper", op_turn; "Operator_call", Access.Operator_call ])
-          Access.
-            [ Acp_client Runtime_acp_client.Antigravity
-            ; Acp_client Runtime_acp_client.Kimi_code
-            ; Acp_client Runtime_acp_client.Mistral_vibe
-            ; Acp_client Runtime_acp_client.Muse_code
-            ; Api_provider
-            ; Files_api
-            ; Replacement_catalog
-            ; Web_search
-            ; Systemone_cloud
-            ; Voice_endpoint
-            ];
+          (List.map
+             (fun driver -> Access.Acp_client driver)
+             Runtime_acp_client.all_drivers
+           @ Access.
+               [ Api_provider
+               ; Files_api
+               ; Replacement_catalog
+               ; Web_search
+               ; Systemone_cloud
+               ; Voice_endpoint
+               ]);
         List.iter
           (fun (label, req) ->
             match Access.host_access_for req with

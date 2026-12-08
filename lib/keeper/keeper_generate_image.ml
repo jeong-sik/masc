@@ -596,6 +596,7 @@ let run_single_target
        (match
           Fusion_official_client.run_with_images
             ~host_tools:Fusion_official_client.Host_image_generation
+            ~caller:Fusion_official_client.Unnamed
             ~images:(Option.to_list portrait)
             ~base_dir
             ~runtime

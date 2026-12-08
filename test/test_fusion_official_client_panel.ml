@@ -574,7 +574,7 @@ accepted_reasoning_efforts = ["low"]
          (caps.accepted_reasoning_efforts=Some [Llm_provider.Reasoning_effort.Low])
      | None -> fail "colliding HTTP model row missing");
     (match in_eio_context (fun () -> Masc.Fusion_official_client.run_with_images
-       ~images:[] ~base_dir ~runtime:selected ~system_prompt:"Reply with the fixture marker."
+       ~caller:Masc.Fusion_official_client.Unnamed ~images:[] ~base_dir ~runtime:selected ~system_prompt:"Reply with the fixture marker."
        ~prompt:"Return the fixture marker." ()) with
      | Ok response -> check string "the actual native panel turn completed"
          "CLAUDE_PANEL_AUTHORITY" response.text
@@ -1064,7 +1064,7 @@ let test_a_claude_429_without_events_throttles_only_the_candidate () =
       | Some runtime -> runtime
       | None -> fail "Claude panel fixture must resolve" in
     (match in_eio_context (fun () -> Masc.Fusion_official_client.run_with_images
-       ~images:[] ~base_dir ~runtime:selected ~system_prompt:"" ~prompt:"ping" ()) with
+       ~caller:Masc.Fusion_official_client.Unnamed ~images:[] ~base_dir ~runtime:selected ~system_prompt:"" ~prompt:"ping" ()) with
      | Error (Masc.Fusion_official_client.Claude_failure
          (Runtime_claude_code.Quota_blocked { block = Runtime_claude_code.Rate_throttled; _ })) -> ()
      | Error failure -> fail (Masc.Fusion_official_client.failure_detail

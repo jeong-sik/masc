@@ -310,12 +310,25 @@ let panel_failure ~runtime_id = function
     provider_error ~runtime_id (Runtime_acp_client.error_to_string error)
 
 
-(* A host client starts on an account of the host, whoever asks for the
-   panelist: only a single-user process shares it (plan D3b). A run of this
-   client does not carry who started it, and the owner of a Keeper may start
-   a fusion run on that Keeper, so it names no request. *)
-let authorize_host client =
-  Runtime_account_access.authorize_host_without_request client
+type caller =
+  | Unnamed
+  | Operator
+
+(* A host client starts on an account of the host. A Fusion seat does not
+   carry who started it, and the owner of a Keeper may start a fusion run on
+   that Keeper, so it names no request: only a single-user process shares the
+   host with it (plan D3b). A one-shot answer of an exact-output lane is a
+   call of the operator for whichever Keeper it serves, a person's too, the
+   request its HTTP, Claude Code and Codex slots make. *)
+let host_account ~caller client =
+  match caller with
+  | Unnamed -> Runtime_account_access.authorize_host_without_request client
+  | Operator ->
+    Runtime_account_access.authorize_host_for Runtime_account_access.Operator_call client
+;;
+
+let authorize_host ~caller client =
+  host_account ~caller client
   |> Result.map_error (fun refusal ->
     Setup_failure (Runtime_account_access.refusal_to_string refusal))
 ;;
@@ -368,7 +381,7 @@ let acp_standing_of_error ~now :
   | Runtime_acp_client.Message_over_client_limit _ -> None
 ;;
 
-let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
+let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~caller ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
   let open Result.Syntax in
   (* The Codex and Claude adapters take the system prompt as an option and
      treat [None] as "client default"; the ACP hosts get it
@@ -577,7 +590,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~imag
       |> Result.map_error (fun detail -> Acp_failure (Runtime_acp_client.Invalid_config detail))
     in
     let* (_host : Runtime_account_access.host_account) =
-      authorize_host (Runtime_account_access.Acp_client execution.driver)
+      authorize_host ~caller (Runtime_account_access.Acp_client execution.driver)
     in
     let profile = Runtime_acp_client.profile_of_driver execution.driver in
     let effective_effort =
@@ -729,7 +742,7 @@ let run_panelist ~base_dir ~runtime_id ~system_prompt ?timeout_s ?output_schema 
     | Some runtime -> Ok runtime
     | None -> Error (provider_error ~runtime_id "runtime is not configured", Fusion_types.zero_usage) in
   let usage = ref Fusion_types.zero_usage in
-  run_with_images ~on_usage:(fun observed -> usage := observed) ~images:[] ~base_dir ~runtime ~system_prompt ?timeout_s
+  run_with_images ~on_usage:(fun observed -> usage := observed) ~caller:Unnamed ~images:[] ~base_dir ~runtime ~system_prompt ?timeout_s
     ?output_schema ~prompt ()
   |> Result.map (fun (response : response) -> response.text, response.usage)
   |> Result.map_error (fun failure -> panel_failure ~runtime_id failure, !usage)
@@ -746,4 +759,7 @@ module For_testing = struct
   let codex_usage = codex_usage
   let claude_quota_standing = claude_quota_standing
   let acp_standing_of_error = acp_standing_of_error
+
+  (* Reads the access the process published; a test publishes it once. *)
+  let host_account = host_account
 end

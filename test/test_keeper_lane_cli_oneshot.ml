@@ -932,7 +932,8 @@ let test_success_observation_precedes_usage_rebind_and_json () =
         (Runtime_quota_window.is_exhausted ~scope:original_scope ~now:(Time_compat.now ()));
       load_config (fixture ~claude_cli:replacement_cli ());
       seed_candidate (runtime_exn a1) in
-    (match Masc.Fusion_official_client.run_with_images ~on_usage ~images:[]
+    (match Masc.Fusion_official_client.run_with_images ~on_usage
+       ~caller:Masc.Fusion_official_client.Operator ~images:[]
        ~base_dir:dir ~runtime:original ~system_prompt:"" ~prompt:"Judge this." () with
      | Ok _ -> ()
      | Error error -> failf "original adapter failed: %s"

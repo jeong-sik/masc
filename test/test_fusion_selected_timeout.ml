@@ -166,7 +166,7 @@ let test_selected_timeout ~client ~selected_timeout ~reload ~override_s ~expect_
      check bool "the selected runtime was removed from live lookup" true
        (Option.is_none (Runtime.get_runtime_by_id "native.fixture")));
   let result = in_eio_context (fun () -> Masc.Fusion_official_client.run_with_images
-    ~images:[] ~base_dir:root ~runtime:selected ~system_prompt:""
+    ~caller:Masc.Fusion_official_client.Unnamed ~images:[] ~base_dir:root ~runtime:selected ~system_prompt:""
     ?timeout_s:override_s ~prompt:"Return the fixture marker." ()) in
   let phases = Fs_compat.load_file (Filename.concat root "trace.jsonl")
     |> String.split_on_char '\n' |> List.filter (fun row -> row <> "")

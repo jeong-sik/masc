@@ -857,7 +857,7 @@ let run_candidates_outcome
             "official-client image analysis requires the workspace base path")
         | Some base_dir ->
           (try
-             Fusion_official_client.run_with_images ~base_dir ~runtime:rt
+             Fusion_official_client.run_with_images ~caller:Fusion_official_client.Unnamed ~base_dir ~runtime:rt
                ~system_prompt:guidance.output_instruction
                ~prompt
                ~images:[{ Fusion_official_client.media_type = req.image_media_type;

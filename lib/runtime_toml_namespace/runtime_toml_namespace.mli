@@ -55,6 +55,7 @@ type t =
   | Sandbox  (** keeper sandbox and microVM settings *)
   | Web_search  (** web search provider settings *)
   | Otel  (** OpenTelemetry export settings *)
+  | Dashboard  (** dashboard execution surface settings *)
   | Lane_addons  (** Lane Add-on container engine control settings *)
   | Session  (** MCP session lifetimes *)
   | Voice_bridge  (** voice bridge timeouts *)

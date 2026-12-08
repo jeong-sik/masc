@@ -323,6 +323,19 @@ endpoint = "http://127.0.0.1:4318"
 # carries. Read at boot.
 control_command_timeout_sec = 5.0
 
+# Dashboard execution surface.
+[dashboard]
+# Seconds after a live Keeper's last action (its last tool call, or its last
+# heartbeat when it has none) at which the execution surface marks it with a
+# warning. At least 0.
+keeper_action_stale_sec = 3600.0
+# Seconds one execution surface compute (light or parameterized) may take, at
+# least 5.
+execution_timeout_sec = 120.0
+# Seconds one execution-trust compute may take, at least 1. Keep it below the
+# 60 s trust refresh interval and below execution_timeout_sec.
+execution_trust_timeout_sec = 30.0
+
 [web_search]
 # Use an HTTP(S) base with an optional port and path prefix. Omit queries and
 # fragments so masc can append the API path. A missing address fails only

@@ -38,6 +38,7 @@ type t =
   | Sandbox
   | Web_search
   | Otel
+  | Dashboard
   | Lane_addons
   | Session
   | Voice_bridge
@@ -85,6 +86,7 @@ let key = function
   | Sandbox -> "sandbox"
   | Web_search -> "web_search"
   | Otel -> "otel"
+  | Dashboard -> "dashboard"
   | Lane_addons -> "lane_addons"
   | Session -> "session"
   | Voice_bridge -> "voice_bridge"

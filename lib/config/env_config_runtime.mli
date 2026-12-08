@@ -254,11 +254,28 @@ end
 (** {1 Dashboard thresholds + render budgets} *)
 
 module Dashboard : sig
-  val keeper_action_stale_sec : float
+  val keeper_action_stale_env : string
+  val keeper_action_stale_toml_key : string
+
+  val keeper_action_stale_sec : unit -> float
+  (** [dashboard.keeper_action_stale_sec]: seconds without a Keeper action
+      before the execution surface reports it stale. *)
+
   val shell_prewarm_inner_timeout_sec : float
   val shell_prewarm_outer_timeout_sec : float
-  val execution_timeout_sec : float
-  val execution_trust_timeout_sec : float
+
+  val execution_timeout_env : string
+  val execution_timeout_toml_key : string
+
+  val execution_timeout_sec : unit -> float
+  (** [dashboard.execution_timeout_sec], at least 5. *)
+
+  val execution_trust_timeout_env : string
+  val execution_trust_timeout_toml_key : string
+
+  val execution_trust_timeout_sec : unit -> float
+  (** [dashboard.execution_trust_timeout_sec], at least 1. *)
+
   val shell_timeout_sec : float
   val shell_light_timeout_sec : float
   val full_health_refresh_timeout_sec : float

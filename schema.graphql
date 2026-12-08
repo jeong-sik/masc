@@ -97,16 +97,11 @@ type EvidenceNote {
   text: String!
 }
 
-union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask | EvidenceUnresolvable
+union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask
 
 type EvidenceTask {
   reference: String!
   taskId: String!
-  task: Task
-}
-
-type EvidenceUnresolvable {
-  reference: String!
 }
 
 union GenerateLaneCoverResult = GenerateLaneCoverSuccess | LaneCoverGeneratorUnavailable | LaneCoverValidationFailure

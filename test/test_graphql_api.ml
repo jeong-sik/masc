@@ -974,8 +974,7 @@ let goal_measurements config =
                       ... on EvidenceNote { reference text }
                       ... on EvidenceBoardPost { reference postId }
                       ... on EvidenceFusionRun { reference runId }
-                      ... on EvidenceTask { reference taskId task { taskId title } }
-                      ... on EvidenceUnresolvable { reference }
+                      ... on EvidenceTask { reference taskId }
                     }
                   }
                   ... on GoalMeasurementNotRecorded { criterionRevision }
@@ -1002,15 +1001,6 @@ let measurement_of rows goal_id =
 
 let test_goal_measurement_evidence_forms () =
   with_workspace @@ fun ~base_path:_ ~config ->
-  let task_goal = measurement_goal config ~id:"goal-task" ~condition:"Task evidence" in
-  let task =
-    match
-      Workspace.add_task_with_result config ~goal_id:task_goal.id
-        ~title:"Count the rows" ~description:"Evidence task" ~priority:1
-    with
-    | Ok v -> v
-    | Error err -> Alcotest.fail (Workspace.add_task_error_to_string err)
-  in
   (* Goal id, stored evidence, union member, member field, field value. *)
   let cases =
     [ ("goal-artifact", "artifact:reports/rows.txt", "EvidenceArtifact", "path",
@@ -1019,18 +1009,13 @@ let test_goal_measurement_evidence_forms () =
        "counted by hand")
     ; ("goal-board", "board:post-17", "EvidenceBoardPost", "postId", "post-17")
     ; ("goal-fusion", "fusion:run-9", "EvidenceFusionRun", "runId", "run-9")
-    ; ("goal-task", "task:" ^ task.task_id, "EvidenceTask", "taskId",
-       task.task_id)
-    ; ("goal-gone-task", "task:task-gone", "EvidenceTask", "taskId", "task-gone")
+    ; ("goal-task", "task:task-7", "EvidenceTask", "taskId", "task-7")
     ]
   in
   let revisions =
     List.map
       (fun (goal_id, evidence, _, _, _) ->
-        let goal =
-          if String.equal goal_id task_goal.id then task_goal
-          else measurement_goal config ~id:goal_id ~condition:goal_id
-        in
+        let goal = measurement_goal config ~id:goal_id ~condition:goal_id in
         record_goal_measurement config goal ~evidence;
         (goal_id, goal.criterion_revision))
       cases
@@ -1056,14 +1041,7 @@ let test_goal_measurement_evidence_forms () =
       check "member" member_name (member "__typename" evidence);
       check "reference" reference (member "reference" evidence);
       check field value (member field evidence))
-    cases;
-  let task_of goal_id =
-    measurement_of rows goal_id |> member "evidence" |> member "task"
-  in
-  Alcotest.(check string) "a task reference reaches the Task node"
-    "Count the rows" (task_of "goal-task" |> member "title" |> to_string);
-  Alcotest.(check string) "a task reference that names no Task reads null"
-    "null" (task_of "goal-gone-task" |> Yojson.Safe.to_string)
+    cases
 
 let test_goal_measurement_of_an_earlier_criterion_is_not_recorded () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -1101,7 +1079,7 @@ let test_goal_measurement_of_an_earlier_criterion_is_not_recorded () =
     (measurement |> member "criterionRevision" |> to_string)
 
 (* The store refuses a row whose evidence has no readable form, so such a row
-   makes the whole store unreadable rather than an EvidenceUnresolvable. *)
+   makes the whole store unreadable. *)
 let test_goal_measurement_unreadable_store () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let goal =

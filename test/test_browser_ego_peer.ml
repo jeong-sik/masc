@@ -2833,7 +2833,9 @@ let test_the_space_goes_to_the_operator_and_back () =
   check bool "a space handed over while its task runs is taken back on its connection" true
     (contains handed_over "take_over with this connection's clientId");
   check bool "by the Keeper whose hand-over it was, since the answer cannot say whose it is" true
-    (contains handed_over "Who handed it over is not in this answer: call take_over when the hand-over was yours");
+    (contains handed_over "Who handed it over is not in this answer: call it when the hand-over was yours");
+  check bool "and the answer is short enough to reach the Keeper whole, ego's owner included" true
+    (contains handed_over "ego ownership: agentDelegatedToUser");
   check string "and nothing in the space is called" "[]" (seen ());
   check bool "a second hand-off is refused the same way, with ego's owner" true
     (contains (before_effect "a second hand-off" (act Lane.Action.Hand_off)) "ego ownership: agentDelegatedToUser");

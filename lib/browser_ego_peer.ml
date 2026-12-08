@@ -140,9 +140,10 @@ type holder = Agent_holds | Operator_holds | Either_holds
    the way back says whose hand-over it is for. It is named only for a
    space handed over while its task runs: takeOverTaskSpace on a space whose
    task ended ends the nodejs process ([claim_space] below), and take_over
-   with a clientId is that call. *)
+   with a clientId is that call. The whole answer stays within
+   [excerpt_bytes], which cuts every error a script answers. *)
 let user_controls_refused = "ego reports this task space in the user's control, so nothing was done. To go on now, open a task space of your own with open_space."
-let handed_over_way_back = " take_over with this connection's clientId takes this one back. Who handed it over is not in this answer: call take_over when the hand-over was yours, after your own hand_off once the person says they are done, or after a browser permission prompt on your own step. Otherwise go on in a space of your own."
+let handed_over_way_back = " take_over with this connection's clientId takes it back. Who handed it over is not in this answer: call it when the hand-over was yours, your hand_off once the person is done or a permission prompt on your own step."
 let agent_holds_refused = "the agent already holds this ego task space; there is nothing to take over"
 let held_by holder body = match holder with
   | Either_holds -> [body]
